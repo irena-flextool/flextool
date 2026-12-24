@@ -1,28 +1,15 @@
-"""Phase C regression: silent-degrade replaces the Phase 5 strict check.
+"""Blended-weights storage methods on a solve without RP weights degrade silently.
 
 Covers the
 :func:`flextool.engine.solve._run_model._rp_methods._downgrade_rp_methods_for_non_rp_solve`
-helper introduced in Phase C of the
-``storage-binding-methods-restructure`` migration.
+helper.
 
-What changed vs. Phase 5
-------------------------
-The original Phase 5 strict check raised ``FlexToolConfigError`` when a
-node carried ``bind_within_solve_blended_weights`` but the solve's
-active timeset had no ``representative_period_weights``.  That check
-was wrong: the same storage entity can legitimately participate in
-BOTH an RP investment solve AND a chronological dispatch solve
-back-to-back.  Phase C replaces the strict check with a silent
-per-solve downgrade — the offending method is rewritten to its non-RP
-equivalent in the per-solve provider only, leaving the on-disk DB and
-upstream CSVs untouched.
-
-Note: Phase C also originally hosted a ``model/core/`` not-yet-implemented
-guard for the two RP variants whose constraint implementations were
-still pending.  Phase D landed ``bind_forward_only_blended_weights``
-and Phase E landed ``bind_within_period_blended_weights``; the guard's
-blocked-method tuple is now empty and the
-``test_not_yet_implemented_method_blocked`` case was retired.
+A node carrying ``bind_within_solve_blended_weights`` in a solve whose
+active timeset has no ``representative_period_weights`` is not an error:
+the same storage entity can legitimately participate in BOTH an RP
+investment solve AND a chronological dispatch solve back-to-back.  The
+offending method is rewritten to its non-RP equivalent in the per-solve
+provider only, leaving the on-disk DB and upstream CSVs untouched.
 """
 from __future__ import annotations
 
@@ -62,7 +49,7 @@ def _seed_storage_binding_method_provider(
 
 def _make_logger() -> logging.Logger:
     log = logging.getLogger("test_blended_weights_silent_degrade")
-    log.setLevel(logging.INFO)
+    log.setLevel(logging.DEBUG)
     return log
 
 
@@ -90,7 +77,7 @@ def test_blended_weights_node_in_non_rp_solve_downgrades_silently(
     """A node carrying ``bind_within_solve_blended_weights`` in a solve
     whose active timeset has no ``representative_period_weights`` is
     silently rewritten to ``bind_within_solve``.  No exception; one
-    info-level log line per (old, new) downgrade pair."""
+    debug-level log line per (old, new) downgrade pair."""
     provider = _seed_storage_binding_method_provider(
         rows=[
             ("ARG_H2", "bind_within_solve_blended_weights"),
@@ -101,7 +88,7 @@ def test_blended_weights_node_in_non_rp_solve_downgrades_silently(
         ],
     )
     logger = _make_logger()
-    caplog.set_level(logging.INFO,
+    caplog.set_level(logging.DEBUG,
                      logger="test_blended_weights_silent_degrade")
     # No exception expected.
     _downgrade_rp_methods_for_non_rp_solve(
@@ -125,10 +112,10 @@ def test_blended_weights_node_in_non_rp_solve_downgrades_silently(
     # naming the count, the old name and the new name.
     info_msgs = [
         rec.getMessage() for rec in caplog.records
-        if rec.levelno == logging.INFO
+        if rec.levelno == logging.DEBUG
     ]
     assert len(info_msgs) == 1, (
-        f"expected one info-level downgrade line, got {info_msgs!r}"
+        f"expected one debug-level downgrade line, got {info_msgs!r}"
     )
     msg = info_msgs[0]
     assert "3 node(s)" in msg, f"missing node count: {msg!r}"
@@ -154,7 +141,7 @@ def test_blended_weights_node_in_rp_solve_unchanged(
         rows=[("ARG_H2", "bind_within_solve_blended_weights")],
     )
     logger = _make_logger()
-    caplog.set_level(logging.INFO,
+    caplog.set_level(logging.DEBUG,
                      logger="test_blended_weights_silent_degrade")
     # Active timeset has an entry in rp_weights → RP path is correct,
     # do nothing.
@@ -174,7 +161,7 @@ def test_blended_weights_node_in_rp_solve_unchanged(
     # No info log line should have been emitted.
     info_msgs = [
         rec.getMessage() for rec in caplog.records
-        if rec.levelno == logging.INFO
+        if rec.levelno == logging.DEBUG
     ]
     assert info_msgs == [], (
         f"expected no downgrade log line on RP-active solve, got {info_msgs!r}"
@@ -201,7 +188,7 @@ def test_multi_solve_same_node_drives_both_paths(
     the non-RP provider does NOT mutate the RP provider's frame.
     """
     logger = _make_logger()
-    caplog.set_level(logging.INFO,
+    caplog.set_level(logging.DEBUG,
                      logger="test_blended_weights_silent_degrade")
 
     # (a) RP-active solve: expect no-op.
@@ -250,22 +237,9 @@ def test_multi_solve_same_node_drives_both_paths(
     # Exactly one downgrade log line — from the non-RP solve only.
     info_msgs = [
         rec.getMessage() for rec in caplog.records
-        if rec.levelno == logging.INFO
+        if rec.levelno == logging.DEBUG
     ]
     assert len(info_msgs) == 1, (
         f"expected one downgrade line (from non-RP solve), got {info_msgs!r}"
     )
     assert "dispatch" in info_msgs[0]
-
-
-# ---------------------------------------------------------------------------
-# Test 4 — Phase D + Phase E retired the model/core/ not-yet-implemented guard
-# for the two RP variants whose constraint implementations have now landed:
-#   * Phase D: bind_forward_only_blended_weights
-#   * Phase E: bind_within_period_blended_weights
-# The ``_NOT_YET_IMPLEMENTED_SBM`` tuple is now empty and there is no
-# currently-blocked RP variant to assert against; the case was removed
-# from this file.  If a future RP variant is added at the value-list
-# layer before its constraint wiring lands, reinstate a parallel test
-# here referencing that new method name.
-# ---------------------------------------------------------------------------

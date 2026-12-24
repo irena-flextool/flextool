@@ -9,7 +9,7 @@ cut to two 1-h steps; never a checked-in ``.sqlite``): node ``elec`` with a dema
 ``fuel`` at 20 €/MWh, units ``g1``, ``g2``, ``g3`` fuel -> elec, existing 100 MW each, ``min_load_efficiency`` with
 efficiency 0.5, efficiency_at_min_load 0.4 and min_load 0.5, no startup cost.
 
-Hand values (design c2 §5 and its critique, derived independently of the code): per unit online the fuel line is
+Hand values (derived independently of the code): per unit online the fuel line is
 section 0.5 · (1/0.4 − 1/0.5) / (1 − 0.5) = 0.5 MW per MW online and slope 1/0.5 − 0.5 = 1.5, so for 100 MW of
 output and N units of 100 MW online the fuel is 1.5 · 100 + 0.5 · 100 · N = 150 + 50 · N MW (check: 100 MW from one
 unit → 200 MW of fuel, η 0.5; 50 MW → 125, η 0.4).  The cost is fuel only, so the objective ratio to the

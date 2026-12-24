@@ -19,7 +19,6 @@ from flextool.engine.model import _reserve_market
 from flextool.engine.model import _delay
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _commodity_ladder
-# substrate retained for Path B — see handoff
 from flextool.engine.input._axis_enums import cast_flexdata_axes, rename_to_axis, set_global_axis_enums
 from flextool.engine.input._param_shapes import (
     activate_stochastic_time_source,
@@ -30,6 +29,10 @@ from flextool.engine.input._solve_step_aggregation import (
     deactivate_solve_step_aggregation,
 )
 from flextool.engine.preprocess.params._block_layout import BlockLayout
+from flextool.engine.preprocess.params._derived._process_method import (
+    activate_process_methods,
+    deactivate_process_methods,
+)
 from flextool.engine.preprocess.params._branch import (
     activate_branch_anchor_pairs,
     deactivate_branch_anchor_pairs,
@@ -69,7 +72,6 @@ from flextool.engine.preprocess.flex_data._load_features import (
     _load_fixed_cost,
     _load_indirect,
     _load_invest,
-    _load_node_capacity_for_scaling,
     _load_period_invest,
     _load_profiles,
     _load_roll_period_whole,
@@ -168,12 +170,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
     vocabulary is built from a ``tests.sqlite`` (or any other file) found there.  Axis Enums are active only when
     ``provider.axis_enums`` is set.
 
-    Δ.11 — ``handoff`` (in-memory :class:`SolveHandoff`) overlay
-    ------------------------------------------------------------
+    ``handoff`` (in-memory :class:`SolveHandoff`) overlay
+    -----------------------------------------------------
 
     When ``handoff`` is supplied, the loader populates the five
-    handoff-derived FlexData fields directly during the build (replacing
-    the previous post-load :func:`apply_handoff` call):
+    handoff-derived FlexData fields directly during the build:
 
       * ``p_entity_previously_invested_capacity`` / ``p_entity_invested`` ← the frames the solve emitted from
         ``realized_cohort`` (``_chain_params.emit_existing_capacity``).
@@ -237,7 +238,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             user_label="load_flextool: provider seeded",
         )
 
-    # Δ.12a — build the per-solve typed state (``SolveContext``, read
+    # Build the per-solve typed state (``SolveContext``, read
     # from the provider) up front so the apply_derived_* passes consume
     # its fields.  ``None`` when no workdir is known (handoff-only callers).
     ctx = None
@@ -262,9 +263,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             user_label="load_flextool: SolveContext ready",
         )
 
-    # ── Phase 4 — axis enum vocabulary activation ────────────────────
+    # ── Axis enum vocabulary activation ──────────────────────────────
     # Enum activation follows the provider only (``provider.axis_enums``; production leaves it None).
-    # See ``specs/enum_dtype_refactor_plan.md §Phase 4``.
     axis_enums: "dict[str, pl.Enum] | None" = getattr(
         provider, "axis_enums", None,
     )
@@ -275,17 +275,13 @@ def load_flextool(source: "Path | str | FlexInputSource",
             user_label="load_flextool: axis_enums built",
         )
 
-    # Phase 4.6 — flip the cascade-wide global on.  Every cascade module
+    # Flip the cascade-wide global on.  Every cascade module
     # that uses ``rename_to_axis`` / ``alias_to_axis`` / ``lit_axis`` /
     # ``schema_dtype`` / ``cast_dim`` picks up the Enum dtypes for the
     # duration of this load.  The ``finally`` block at the end of the
     # try below resets to ``None`` so concurrent / nested loads see a
     # clean slate.
     #
-    # The cross-axis alias sweep landed in clusters 4.0-4.5b + the
-    # 4.6 fix-up commit (canonical self-references + ``time``/``d_h``
-    # synonyms); the cross-Enum value comparisons that the activation
-    # would otherwise expose were fixed in this dispatch's Step 2.
     # Set unconditionally: a Utf8 load (``axis_enums is None``) must not run
     # under the vocabulary an earlier axis-Enum load in this process left live.
     set_global_axis_enums(axis_enums)
@@ -293,6 +289,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
     _branch_tok = None
     _stoch_tok = None
     _steps_tok = None
+    _methods_tok = None
     try:
         # Stochastic branch periods inherit the period-keyed input values of their anchor period:
         # arm the solve's (anchor, branch) pairs for the DB-direct readers before any of them runs
@@ -302,6 +299,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # authoring a stochastic-time map (the per-solve pbt fold).
         if db_reader is not None:
             _branch_tok = activate_branch_anchor_pairs(solve_branch_anchor_pairs(provider))
+            # The run's process classification (``input/process_method``) for the DB-direct producers.
+            _methods_tok = activate_process_methods(provider)
             # Warning dedupe kept on the run's reader: one reader serves every roll of a run.
             _memo = getattr(db_reader, "run_memo", None)
             _stoch_tok = activate_stochastic_time_source(
@@ -337,13 +336,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         _load_mem("load_flextool_start", "load_flextool start")
 
-        # Δ.2: build the per-solve BlockLayout once from flextool's
-        # solve_data/ block CSVs (still produced by flextool's
+        # Build the per-solve BlockLayout once from flextool's
+        # solve_data/ block frames (produced by flextool's
         # ``write_block_data_for_solve``).  Downstream block-aware helpers
-        # consume the in-memory frames instead of re-reading the same CSVs
-        # at each call site.  When the orchestrator transitions to building
-        # ``BlockLayout`` natively (Δ.3+), this load_from_solve_data call
-        # becomes a no-op or is replaced by passing the live layout in.
+        # consume the in-memory frames instead of re-reading the same frames
+        # at each call site.
         block_layout = BlockLayout.load_from_solve_data(sd, provider=provider)
 
         dt, step_dur, tsw, infl, psh = _load_time(sd, provider=provider)
@@ -394,10 +391,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # p_flow_upper_existing = existing unit count (capacity/unitsize) per (p, source, sink, d).
             # This is the *true* structural existing-capacity upper bound on
             # v_flow.  It corresponds to the .mod's RHS without invest/divest
-            # (assuming cap_coef=1).  flextool's preprocessed p_flow_max may
-            # bake in max_invest_cum (for invest-method = invest_no_limit) and
-            # is therefore looser; using p_flow_upper_existing + the explicit
-            # invest tightening on the LHS gives the tight constraint.
+            # (assuming cap_coef=1).  p_flow_upper holds the investment limit in
+            # a solve that invests and is therefore looser; using
+            # p_flow_upper_existing + the explicit invest tightening on the LHS
+            # gives the tight constraint.
             p_flow_upper_existing = Param(("p", "source", "sink", "d"),
                 base_cap_pd.rename({"base": "value"})
                            .join(proc["pss"], on="p", how="inner")
@@ -406,11 +403,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Start-up input nodes and their CO2 groups: before the CO2 loaders, whose arc gates they widen.
         startup = _load_startup_inputs(inp, sd, dt, proc["pss"], nb, nbp, source=db_reader, provider=provider)
         startup.update(_startup_co2_sets(inp, sd, startup["process_startup_node"], provider=provider))
-        flow_co2_p, flow_co2_p_noEff, co2c, co2pr, flow_co2_p_rem = _load_co2_price(
+        flow_co2_p, flow_co2_p_noEff, flow_co2_p_rem = _load_co2_price(
             inp, sd, proc["pss_eff"], proc.get("pss_noEff"),
             pss=proc.get("pss"), provider=provider,
             startup_emitters=startup["startup_from_co2_priced"] is not None)
-        (g_co2_max, flow_co2_cap, flow_co2_cap_noEff, co2_max_p, g_d_capped,
+        (g_co2_max, flow_co2_cap, flow_co2_cap_noEff, g_d_capped,
          flow_co2_cap_rem) = _load_co2_cap(
             inp, sd, proc["pss_eff"], dt, pss_noEff=proc.get("pss_noEff"),
             pss=proc.get("pss"), provider=provider,
@@ -432,22 +429,19 @@ def load_flextool(source: "Path | str | FlexInputSource",
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
              sd, proc["pss"], dt, inp, provider=provider)
-        (fc_idx, fc_coef, c_const, cdt_eq, cdt_le, cdt_ge,
-         n_inv_coef, p_inv_coef,
-         n_state_coef, n_prebuilt_coef, p_prebuilt_coef,
-         _) = _load_user_constraints(inp, proc["pss"], dt, provider=provider)
+        fc_idx, cdt_eq, cdt_le, cdt_ge = _load_user_constraints(inp, proc["pss"], dt, provider=provider)
 
-        p_up, p_lo, p_fx, prof_v, exist_cnt, avail = _load_profiles(
+        p_up, p_lo, p_fx, prof_v, exist_cnt = _load_profiles(
             inp, sd, proc["pss"], proc["unitsize"], base_cap_pd,
             provider=provider)
         # existing_count is also needed by the online/UC feature even when
         # no profile features are active; fall back to base_cap_pd directly.
         if exist_cnt is None and base_cap_pd is not None:
             exist_cnt = Param(("p", "d"), base_cap_pd.rename({"base": "value"}))
-        # availability: default to 1.0 from preprocessing — also used by UC
-        # capacity bounds; if loader didn't populate (no profile data), try
-        # to read pdtProcess_availability.csv standalone.
-        if avail is None and proc["pss"] is not None:
+        # availability: the emit's pdtProcess slice (also used by the UC capacity bounds); ``params._direct``
+        # replaces it when the DB authors one.
+        avail = None
+        if proc["pss"] is not None:
             avail_long = _slice_param(sd / "pdtProcess.csv", "process", "availability",
                                        rename_entity_to="p",
                                        provider=provider)
@@ -459,7 +453,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # solves).  p_process_existing_count (= capacity/unitsize per (p, d))
         # is needed by online + profile features — always load when processes
         # exist.
-        dtttdt = _read_step_previous(sd / "step_previous.csv", provider=provider)
+        dtttdt = _read_step_previous(sd / "step_previous.csv", dt, provider=provider)
 
         online = _load_online(inp, sd, dt, proc["pss"], source=db_reader,
                               provider=provider)
@@ -476,8 +470,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
         varcost = _load_varcost(sd, proc["pss"], provider=provider)
         _load_mem("load_varcost_end", "load_flextool: varcost loaded")
         fixed_cost = _load_fixed_cost(sd, provider=provider)
-        capacity_for_scaling = _load_node_capacity_for_scaling(sd, nb, nbp,
-                                                                provider=provider)
 
         # ─── Storage (nodeState + binding methods + dtttdt + node-balance source-side flows)
         storage = _load_storage(inp, sd, dt, nb, nbp,
@@ -515,21 +507,21 @@ def load_flextool(source: "Path | str | FlexInputSource",
                                          provider=provider)
 
         # ─── DC power flow data ──────────────────────────────────────────────
-        # Step 2.5-F Phase B: Provider holds the four DC PF frames
+        # Provider holds the four DC PF frames
         # under input/<key>; disk arm is reserved for off-cascade
         # fixture loaders without a Provider.
         dc_pf_data = _dc_power_flow.load_data(inp_dir=inp, provider=provider)
 
         # ─── Commodity price ladder data ─────────────────────────────────────
-        # Step 2.5-F Phases D + E: Provider carries the two ladder
+        # Provider carries the two ladder
         # ``input/commodity_ladder_*`` frames; disk arm reserved for
         # off-cascade fixture loaders.
         ladder_data = _commodity_ladder.load_data(
             inp_dir=inp, sd_dir=sd, provider=provider,
         )
 
-        # ─── Multi-branch stochastic data (A6) ───────────────────────────────
-        stoch_data = _load_stochastics(inp=inp, sd=sd, dt=dt, provider=provider)
+        # ─── Multi-branch stochastic data ────────────────────────────────────
+        stoch_data = _load_stochastics(inp=inp, sd=sd, provider=provider)
         _load_mem("load_stochastics_end",
                   "load_flextool: stochastics + remaining CSV loaders done")
 
@@ -588,7 +580,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             process_sink_canonical    = proc.get("pss_sink_canonical"),
             p_unitsize                = proc["unitsize"],
             p_all_entity_unitsize     = all_entity_unitsize_param,
-            p_flow_upper              = proc["flow_upper"],
             p_flow_upper_existing     = p_flow_upper_existing,
             p_slope                   = proc["slope"],
             p_commodity_price         = proc["commodity_price"],
@@ -597,14 +588,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flow_from_co2_priced = flow_co2_p,
             flow_from_co2_priced_noEff = flow_co2_p_noEff,
             flow_to_co2_priced = flow_co2_p_rem,
-            p_co2_content = co2c,
-            p_co2_price = co2pr,
 
             group_co2_max_period = g_co2_max,
             flow_from_co2_capped = flow_co2_cap,
             flow_from_co2_capped_noEff = flow_co2_cap_noEff,
             flow_to_co2_capped = flow_co2_cap_rem,
-            p_co2_max_period = co2_max_p,
             group_d_co2_capped = g_d_capped,
 
             group_co2_max_total = g_co2_max_total,
@@ -630,16 +618,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_process_sink_conversion_flow_coeff = p_sink_flow_coef,
 
             flow_constraint_idx = fc_idx,
-            p_flow_constraint_coef = fc_coef,
-            p_constraint_constant = c_const,
             cdt_eq = cdt_eq,
             cdt_le = cdt_le,
             cdt_ge = cdt_ge,
-            p_node_constraint_invested_capacity_coeff = n_inv_coef,
-            p_process_constraint_invested_capacity_coeff = p_inv_coef,
-            p_node_constraint_state_coeff = n_state_coef,
-            p_node_constraint_prebuilt_capacity_coeff = n_prebuilt_coef,
-            p_process_constraint_prebuilt_capacity_coeff = p_prebuilt_coef,
 
             process_profile_upper = p_up,
             process_profile_lower = p_lo,
@@ -655,7 +636,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             **storage,
             **varcost,
             **fixed_cost,
-            **capacity_for_scaling,
             **group_slack,
             **reserve_data,
             **ci_data,
@@ -680,7 +660,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         )
         _loadflex_prof("after_flexdata_ctor")
 
-        # Gap F final — handoff-path auxiliaries: surface the three CSVs
+        # Handoff-path auxiliaries: surface the three CSVs
         # that ``build_handoff_from_solution`` would otherwise re-read.
         # Each is lenient: file missing or empty → field stays ``None``
         # and the handoff extractor's disk fallback kicks in.
@@ -724,20 +704,14 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 provider=provider)
         flex_data.node__storage_nested_method = nsm
 
-        # Δ.3/Δ.4 — DB-direct construction.  Replaces the previous 3-pass
-        # override layering (CSV → first_wave_overrides → projection_overrides
-        # → derived_overrides_a..g).  Δ.3 collapsed the dict-overlay
-        # round-trip into linear ``apply_*`` mutations; Δ.4 deleted the nine
-        # deprecated wrapper aliases.  Each FlexData field that has a
-        # DB-direct helper is now built by exactly one helper that mutates
+        # DB-direct construction.  Each FlexData field that has a
+        # DB-direct helper is built by exactly one helper that mutates
         # ``flex_data`` directly — no dict-overlay round-trip, no "override"
-        # semantics.  See progress.md (Δ.3 / Δ.4 close stanzas).
+        # semantics.
         #
-        # NOTE: the CSV path above still populates every field as the
-        # initial seed.  In Δ.5+, when every FlexData field has a DB-direct
-        # helper, the CSV path will retire and these apply_* calls become
-        # the primary loader.
-        # Δ.12a — ctx (the provider-backed ``SolveContext``) was built at
+        # NOTE: the provider-frame path above populates every field as the
+        # initial seed.
+        # ctx (the provider-backed ``SolveContext``) was built at
         # the top of ``load_flextool`` and is threaded into apply_derived_*.
         # We deliberately DEFER the FlexData → Enum sweep until AFTER
         # ``_apply_db_overrides`` (the derived-cascade).  The cascade
@@ -828,14 +802,16 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Reader-less CSV reload: the reload's own seeds of the fields the overlay above writes.
             _dump_hooks.field_seeds(flex_data, sd, inp, provider)
 
-        # Δ.11 — overlay in-memory handoff carriers onto the FlexData built so far (the handoff is an input to
-        # the build, not a separate overlay step), then the chain-carried constants of :func:`apply_existing_chain`
-        # (db_reader is required for that path).
-        if handoff is not None:
-            sd_dir = workdir_for_db / "solve_data" if workdir_for_db is not None else None
-            flex_data = _overlay_handoff(flex_data, handoff, sd_dir, ctx=ctx,
-                                            provider=provider)
+        # The investment-chain carriers from the provider's handoff keys (:func:`_overlay_handoff`, override first):
+        # the divested capacity on every database-read sub-solve (an override can reach the first one too), the
+        # carried cohorts and the chain-carried constants of :func:`apply_existing_chain` on a sub-solve that
+        # continues a handoff (db_reader is required for that path).
+        if handoff is not None or db_reader is not None:
+            sd_dir = (workdir_for_db / "solve_data"
+                      if workdir_for_db is not None and handoff is not None else None)
+            _overlay_handoff(flex_data, sd_dir, provider=provider)
             _loadflex_prof("after_overlay_handoff")
+        if handoff is not None:
             if db_reader is not None and workdir_for_db is not None:
                 from flextool.engine.preprocess.params import _existing as _ex
                 _ex.apply_existing_chain(flex_data, db_reader, workdir_for_db,
@@ -853,8 +829,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share)
 
         # The delay's time shift over this sub-solve's steps and the inflow its delayed units realized before it
-        # (handoff/delay_history, solve._realized_delay), now that the window fractions are known (D2 of
-        # specs/release_4.8.0/realized_store/r5/spec.md).
+        # (handoff/delay_history, solve._realized_delay), now that the window fractions are known.
         if getattr(flex_data, "p_process_delay_weight", None) is not None:
             from flextool.engine.preprocess import _provider_keys as _dk
             from flextool.engine.preprocess._provider_translators import read_handoff_frame
@@ -898,11 +873,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)
 
-        # use_reference_value without fix_start: the start comes from the reference value (owner decision, Phase 5).
+        # use_reference_value without fix_start: the start comes from the reference value.
         _reference_start_as_fix_start(flex_data)
         _holding_owns_its_ends(flex_data)
 
-        # Phase 4.6 — end-of-load FlexData → Enum sweep.  With the global
+        # End-of-load FlexData → Enum sweep.  With the global
         # flipped on above, the cascade emits Enum-typed dim columns
         # throughout, but ad-hoc CSV-fallback paths inside the cascade
         # can still produce Utf8 dim columns.  Sweep the FlexData
@@ -932,6 +907,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         _loadflex_prof("return")
         return result
     finally:
+        if _methods_tok is not None:
+            deactivate_process_methods(_methods_tok)
         if _steps_tok is not None:
             deactivate_solve_step_aggregation(_steps_tok)
         if _stoch_tok is not None:
@@ -955,7 +932,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 def reference_start_shares(flex_data: "FlexData") -> dict:
     """``{node: share}``: the storage_state_reference_value at the first step each use_reference_value storage node
     (and each storage node a max holding time acts on) starts from in this solve (not carried from an earlier solve; the model's first step in the first solve).  With
-    several first steps (a stochastic fan) the first in sorted order.  Empty when there are none.
+    several first steps (a stochastic fan) the first in solve order (``FlexData.dt``).  Empty when there are none.
 
     The reference value of a step is the level at its end, so the start level (before the first step) would be the
     reference of the step before; at the model start no such step exists (and a solve's data holds only its own
@@ -975,17 +952,16 @@ def reference_start_shares(flex_data: "FlexData") -> dict:
     if not names:
         return {}
     steps = first.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")).filter(pl.col("n").is_in(sorted(names)))
-    values = promote_param_to_dt(rv, flex_data.dt)
-    values = values.collect() if isinstance(values, pl.LazyFrame) else values
+    values = promote_param_to_dt(rv, flex_data.dt).collect()
     values = values.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")).with_columns(
         value=values["value"].cast(pl.Float64))
-    hit = steps.join(values, on=["n", "d", "t"], how="inner").sort("n", "d", "t").unique("n", keep="first")
+    from flextool.engine.preprocess._step_relations import first_steps
+    hit = first_steps(steps.join(values, on=["n", "d", "t"], how="inner"), flex_data.dt, by=("n",))
     return {str(n): float(v) for n, v in hit.select("n", "value").iter_rows() if v is not None}
 
 
 def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
-    """A use_reference_value storage node without fix_start starts from the reference value at its first step (owner
-    decision, Phase 5; before, its start was free and only the matching end bounded it): it joins
+    """A use_reference_value storage node without fix_start starts from the reference value at its first step: it joins
     ``storage_fix_start`` with that share as ``p_state_start``, so every fix_start rule applies to it (the start pin,
     the matching end of storage the solve can invest in).  A node with its own fix_start keeps it
     (``model.core._prepare._check_storage_accounting`` warns where the two differ)."""
@@ -1036,7 +1012,9 @@ def _holding_owns_its_ends(flex_data: "FlexData") -> None:
     held = sorted(holding_nodes(flex_data))
     if not held:
         return
-    drop = pl.col("n").cast(pl.Utf8).is_in(held) & pl.col("kind").is_in(list(ROLL_END_CONDITIONS))
+    # A later period's start from the upper plan (period_start) goes too: such a storage starts each period at
+    # its baseline.
+    drop = pl.col("n").cast(pl.Utf8).is_in(held) & pl.col("kind").is_in([*ROLL_END_CONDITIONS, "period_start"])
     kept = sre.filter(~drop)
     flex_data.storage_roll_end = kept if kept.height > 0 else None
 
@@ -1108,7 +1086,9 @@ def _warn_fractional_integer_unit_counts(flex_data: "FlexData", db_reader: "Inpu
         us = flex_data.p_unitsize.frame
         unitsize = dict(zip(us["p"].cast(pl.Utf8).to_list(), us["value"].to_list()))
     found: dict[str, str] = {}
-    for (p,), rows in frame.sort(["p", "d"]).group_by(["p"], maintain_order=True):
+    from flextool.engine.preprocess._step_relations import in_solve_order
+    ordered = in_solve_order(frame, flex_data.dt, by=("p",)) if flex_data.dt is not None else frame.sort(["p", "d"])
+    for (p,), rows in ordered.group_by(["p"], maintain_order=True):
         counts = ", ".join(f"{v:g} in {d}" for d, v in zip(rows["d"].to_list(), rows["value"].to_list()))
         size = unitsize.get(p)
         size_txt = f" of {size:g} MW" if size is not None else ""
@@ -1145,95 +1125,30 @@ def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":
     return pl.concat([every, named]).unique().sort("kind", "p", nulls_last=True)
 
 
-def _overlay_handoff(flex_data: "FlexData", handoff,
-                       solve_data_dir: Path | None = None,
-                       *,
-                       ctx: "object | None" = None,
-                       provider: "object | None" = None) -> "FlexData":
-    """Δ.11 — internal helper used by :func:`load_flextool` to overlay an
-    in-memory :class:`SolveHandoff` onto the FlexData built from disk.
-
-    Returns a NEW FlexData with the 4 carrier-derived fields replaced
-    (uses :func:`dataclasses.replace`, original untouched).  Called from
-    inside :func:`load_flextool` when ``handoff`` is supplied — there is
-    no longer a public ``apply_handoff`` entry point; the construct-with-
-    handoff path is the only supported way to pipe an in-memory
-    :class:`SolveHandoff` into a fresh :class:`FlexData`.
-
-    Carriers overlaid (target FlexData fields):
+def _overlay_handoff(flex_data: "FlexData", solve_data_dir: Path | None = None,
+                     *,
+                     provider: "object | None" = None) -> None:
+    """Set the investment-chain carriers of a sub-solve that continues a handoff on ``flex_data`` (in place):
 
     * ``p_entity_previously_invested_capacity (e, d)`` / ``p_entity_invested (e,)`` ← the frames the solve emitted
-      from ``realized_cohort`` (``solve_data/p_entity_previously_invested_capacity`` /
-      ``solve_data/p_entity_invested``).
-    * ``p_entity_divested (e,)``  ← ``divest_cumulative``.
-    * ``p_fix_storage_quantity (n, d, t)``  ← ``fix_storage_quantity``.
+      from the handoff's ``realized_cohort`` (``solve_data/p_entity_previously_invested_capacity`` /
+      ``solve_data/p_entity_invested``); *solve_data_dir* ``None`` (a sub-solve that continues no handoff) leaves
+      them as loaded.
+    * ``p_entity_divested (e,)`` ← ``handoff/divest_cumulative`` (an ``override/`` value first,
+      :func:`~flextool.engine.preprocess._provider_translators.read_handoff_frame`).
 
-    ``p_roll_continue_state`` is not overlaid: the cascade puts the storage carry (the latest realised state at
-    the sub-solve's nesting level or deeper, ``RealizedTimeline.state_at``) into ``handoff/roll_end_state``, which the
-    loader reads; the sequential predecessor's ``roll_end_state`` is not always that state.
-
-    For each carrier, ``None`` on the handoff side leaves the FlexData
-    field untouched (snapshot wins).  Non-None replaces the entire
-    field — the handoff is the source of truth.  Rows with value=0.0
-    are filtered to match the canonical loader's behaviour (see
-    ``_read_handoff_e_d`` at L1215).
-
-    Parameters
-    ----------
-    flex_data : FlexData
-        Base FlexData (typically from ``load_flextool``) carrying the
-        sub-solve's structure (sets, profiles, methods).
-    handoff : SolveHandoff
-        Carrier set built by :func:`build_handoff_from_solution` from the
-        prior sub-solve's polar_high solution.
-    solve_data_dir : Path, optional
-        Path to the current sub-solve's ``solve_data/`` directory (the keys of the emitted frames).  ``None`` skips
-        ``p_entity_previously_invested_capacity`` / ``p_entity_invested``; the snapshot's value is used as-is.
+    ``apply_derived_f`` sets the same three on a sub-solve declared in the database; a synthetic sub-solve (a roll, a
+    nested ``<solve>_<period>``) skips it, so this is where it gets them.  ``p_fix_storage_quantity`` and
+    ``p_roll_continue_state`` are read from their ``handoff/`` keys by the storage loader on every path.
     """
-    from dataclasses import replace
-    overrides: dict = {}
-
-    # --- p_entity_previously_invested_capacity (e, d) / p_entity_invested (e,): the carried cohorts in service and
-    # all of them, as the solve emitted them from the handoff ``realized_cohort``
-    # (``_chain_params.emit_existing_capacity``): the values every other consumer reads.
+    from flextool.engine.preprocess.params._derived import (
+        p_entity_divested_from_handoff,
+        p_entity_invested_from_workdir,
+        p_entity_previously_invested_capacity_from_workdir,
+    )
     if solve_data_dir is not None:
-        from flextool.engine.preprocess.params._derived import (
-            p_entity_invested_from_workdir,
-            p_entity_previously_invested_capacity_from_workdir,
-        )
-        overrides["p_entity_previously_invested_capacity"] = p_entity_previously_invested_capacity_from_workdir(
+        flex_data.p_entity_previously_invested_capacity = p_entity_previously_invested_capacity_from_workdir(
             solve_data_dir.parent, provider=provider)
-        overrides["p_entity_invested"] = p_entity_invested_from_workdir(solve_data_dir.parent, provider=provider)
-
-    # --- divest_cumulative → p_entity_divested (e,) ---
-    if handoff.divest_cumulative is not None:
-        df = (handoff.divest_cumulative
-            .pipe(rename_to_axis, {"entity": "e"})
-            .with_columns(value=pl.col("value").cast(pl.Float64, strict=False)
-                                 .fill_null(0.0))
-            .filter(pl.col("value") != 0.0)
-            .select("e", "value"))
-        overrides["p_entity_divested"] = (
-            Param(("e",), df) if df.height > 0 else None)
-
-    # ``p_roll_continue_state`` is not overlaid: the storage carry is put by the cascade
-    # (``RealizedTimeline.state_at``) into ``handoff/roll_end_state`` and read from there (the single source).
-
-    # --- fix_storage_quantity → p_fix_storage_quantity (n, d, t) ---
-    # Phase 4.1k — read the canonical narrow field
-    # ``SolveHandoff.fix_storage_quantity`` (schema
-    # ``[node, period, step, p_fix_storage_quantity]``) populated by
-    # ``build_handoff_from_solution`` (4.1c).  Mirrors the Provider-key
-    # consumer at L2620-2641.
-    if handoff.fix_storage_quantity is not None:
-        df = (handoff.fix_storage_quantity
-            .pipe(rename_to_axis, {"node": "n", "period": "d", "step": "t",
-                     "p_fix_storage_quantity": "value"})
-            .with_columns(value=pl.col("value").cast(pl.Float64, strict=False))
-            .select("n", "d", "t", "value"))
-        overrides["p_fix_storage_quantity"] = (
-            Param(("n", "d", "t"), df) if df.height > 0 else None)
-
-    if not overrides:
-        return flex_data
-    return _assign_param_names(replace(flex_data, **overrides))
+        flex_data.p_entity_invested = p_entity_invested_from_workdir(solve_data_dir.parent, provider=provider)
+    flex_data.p_entity_divested = p_entity_divested_from_handoff(provider=provider)
+    _assign_param_names(flex_data)

@@ -92,7 +92,7 @@ def check_inflow_scaling_inputs(input_dir: Path, solve_data_dir: Path, *, provid
     """Raise / warn for scaling inputs that the inflow scaling cannot honour (see the module docstring).
 
     ``frames`` are the scaling frames of this solve (``ptNode_inflow.csv``, ``new_old_slope.csv``,
-    ``new_old_section.csv``) from :func:`._inflow_scaling._compute_inflow_scaling_frames_vectorized`.
+    ``new_old_section.csv``) from :func:`._inflow_scaling._compute_inflow_scaling_frames`.
     """
     from flextool.engine.preprocess.emit._mid_sets import derive_node_effective_type
 

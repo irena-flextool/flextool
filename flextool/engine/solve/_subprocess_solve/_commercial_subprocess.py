@@ -33,6 +33,7 @@ from flextool.engine.solve._subprocess_solve._commercial_scripts import (
 from flextool.engine.solve._subprocess_solve._common import (
     _DUAL_CAPABLE_SOLVERS,
     SolveOutcomeError,
+    SubprocessSolutionMismatch,
     _col_names_from_vars,
     _generic_col_id,
     _generic_row_id,
@@ -643,26 +644,26 @@ def _solve_commercial_subprocess(
         col_value = np.zeros(n_cols, dtype=np.float64)
         primal_dict = primal or {}
         mapped = 0
-        unrecognised = 0
+        unrecognised: list[str] = []
         for gname, val in primal_dict.items():
             cid = _generic_col_id(gname)
             if cid is None or not (0 <= cid < n_cols):
-                unrecognised += 1
+                unrecognised.append(gname)
                 continue
             col_value[cid] = float(val)
             mapped += 1
-        if unrecognised and logger is not None:
-            logger.warning(
-                "subprocess[%s]: %d/%d .sol entries had unrecognised "
-                "(non-generic) column names for solve %r — ignored",
-                solver_name, unrecognised, len(primal_dict), solve_name,
+        # Mapping such a file would put values on the wrong variables or leave columns at 0 (as the HiGHS path,
+        # :func:`._highs_subprocess._parse_highs_sol`, the solve stops).
+        if unrecognised:
+            raise SubprocessSolutionMismatch(
+                f"{solver_name!r} result file {sol_path} for solve {solve_name!r} names {len(unrecognised)} "
+                f"column(s) the LP does not have (e.g. {unrecognised[0]!r}); the solution is not used. {log_ref}"
             )
-        # A JSON result file lists only the non-zero values; a text one lists all.
-        if mapped < n_cols and logger is not None and not _is_sparse_result(solver_name, sol_path):
-            logger.warning(
-                "subprocess[%s]: %d/%d columns absent from .sol for solve "
-                "%r (defaulted to 0.0)",
-                solver_name, n_cols - mapped, n_cols, solve_name,
+        # A sparse result file (Gurobi JSON, Xpress SLX) lists only the non-zero values; the others list all.
+        if mapped < n_cols and not _is_sparse_result(solver_name, sol_path):
+            raise SubprocessSolutionMismatch(
+                f"{solver_name!r} result file {sol_path} for solve {solve_name!r} has values for {mapped} of the "
+                f"LP's {n_cols} columns; the solution is not used. {log_ref}"
             )
 
         # Duals: only the dual-capable parsers return a dict (Gurobi/COPT/

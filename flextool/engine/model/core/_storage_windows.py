@@ -5,8 +5,9 @@ The windows are :mod:`flextool.engine.model._windows` (user docs: reference/stor
 window starts from, S⁻, is the state before the window's first step f, as the storage balance sees it
 (:func:`start_sources`): the state of the step f continues from (``_self_discharge.state_links``: the previous
 step, or the wrap of a cyclic binding method), ``v_state_rp_start`` at a representative block's first step, the
-carried state (``p_roll_continue_state``) or the fix_start energy at the solve's first step, or the state of f
-itself at an open first step (no state change there).  A window that began in an earlier solve (a roll, a solve
+carried state (``p_roll_continue_state``) or the fix_start energy at the solve's first step, the upper plan's
+start of a later period of a roll (``_self_discharge.period_start_first``) at that period's first step, or the state
+of f itself at an open first step (no state change there).  A window that began in an earlier solve (a roll, a solve
 of a chain) starts from the state that solve handed over (``FlexData.window_start_state``, a point of the realized timeline
 read through the ends the solve continues from, ``solve._realized_windows``; ``window_start_handoff`` is the
 producer).
@@ -20,19 +21,14 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _self_discharge
 from flextool.engine.model import _windows
 from flextool.engine.model._common import _has_rows, _var_view
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._node_balance import start_energy_terms
+from flextool.engine.input._axis_enums import keys_utf8
 
 WHAT = "storage_balance_window"
 NODE, GROUP = "node", "group"
 _KEY = ["n", "d_f", "t_f"]
-
-
-def _utf8(frame: pl.DataFrame, cols=None) -> pl.DataFrame:
-    """``frame`` with ``cols`` (default: every key column, i.e. not numeric or Boolean) as Utf8."""
-    if cols is None:
-        cols = [c for c, t in frame.schema.items() if not (t.is_numeric() or t == pl.Boolean)]
-    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in cols if c in frame.columns])
 
 
 def node_lengths(d) -> "pl.DataFrame | None":
@@ -40,9 +36,9 @@ def node_lengths(d) -> "pl.DataFrame | None":
     param, state = getattr(d, "p_storage_balance_window", None), getattr(d, "nodeState", None)
     if param is None or not _has_rows(state):
         return None
-    out = (_utf8(param.frame, ("n", "d"))
-           .join(_utf8(state.select("n")), on="n", how="semi")
-           .join(_utf8(d.dt.select("d").unique()), on="d", how="semi"))
+    out = (keys_utf8(param.frame, ("n", "d"))
+           .join(keys_utf8(state.select("n")), on="n", how="semi")
+           .join(keys_utf8(d.dt.select("d").unique()), on="d", how="semi"))
     return out.select("n", "d", "value") if out.height > 0 else None
 
 
@@ -53,10 +49,10 @@ def group_lengths(d) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
                              getattr(d, "nodeState", None))
     if param is None or not _has_rows(members) or not _has_rows(state):
         return None
-    members = _utf8(members, ("g", "n")).join(_utf8(state.select("n")), on="n", how="semi")
-    lengths = (_utf8(param.frame, ("g", "d"))
+    members = keys_utf8(members, ("g", "n")).join(keys_utf8(state.select("n")), on="n", how="semi")
+    lengths = (keys_utf8(param.frame, ("g", "d"))
                .join(members.select("g").unique(), on="g", how="semi")
-               .join(_utf8(d.dt.select("d").unique()), on="d", how="semi"))
+               .join(keys_utf8(d.dt.select("d").unique()), on="d", how="semi"))
     if lengths.height == 0:
         return None
     return lengths.select("g", "d", "value"), members.join(lengths.select("g").unique(), on="g", how="semi")
@@ -67,7 +63,7 @@ def storage_of(d) -> dict[str, str]:
     link = getattr(d, "storage_state_node", None)
     if not _has_rows(link):
         return {}
-    return {str(n): str(s) for s, n in _utf8(link.select("storage", "n")).iter_rows()}
+    return {str(n): str(s) for s, n in keys_utf8(link.select("storage", "n")).iter_rows()}
 
 
 def _storage_names(d, nodes) -> list[str]:
@@ -86,7 +82,7 @@ def _check(d, nodes: "pl.DataFrame | None", groups) -> None:
     all_nodes = pl.concat(windowed, how="vertical").unique() if windowed else None
     nsb = getattr(d, "nodeStateBlock", None)
     if all_nodes is not None and _has_rows(nsb):
-        bad = all_nodes.join(_utf8(nsb.select("n")), on="n", how="semi")
+        bad = all_nodes.join(keys_utf8(nsb.select("n")), on="n", how="semi")
         if bad.height > 0:
             raise FlexToolConfigError(
                 f"storage {', '.join(repr(s) for s in _storage_names(d, bad['n'].to_list()))}: {WHAT} cannot be used "
@@ -99,13 +95,13 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | Non
     coarse = getattr(d, "node_coarse_step", None)
     if not _has_rows(coarse):
         return
-    coarse = _utf8(coarse.select("n", "d", "b_first", "t"))
+    coarse = keys_utf8(coarse.select("n", "d", "b_first", "t"))
     per = steps if key == "n" else steps.join(members, on="g", how="inner")
     split = (per.join(coarse, on=["n", "d", "t"], how="inner")
              .group_by(key, "n", "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
              .filter(pl.col("_k") > 1))
     if split.height > 0:
-        row = split.sort(key, "d", "b_first").row(0, named=True)
+        row = in_solve_order(split, d.dt, by=(key,), step="b_first").row(0, named=True)
         name = _storage_names(d, [row["n"]])[0] if key == "n" else f"group '{row['g']}'"
         raise FlexToolConfigError(
             f"storage {name if key == 'g' else repr(name)}: {WHAT} puts a window boundary inside the coarse step "
@@ -122,13 +118,15 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
     """``firsts`` (any row columns, ``n``, ``d_f``, ``t_f``: a node and the first step of a window) with ``src`` and
     ``(d_s, t_s)``: where the state before that step lies.  ``src``: ``state`` (v_state at (d_s, t_s): the linked
     previous step, or f itself at an open first step), ``rp_start`` (v_state_rp_start at f), ``roll`` (the carried
-    state) or ``fix_start`` (the fix_start energy); (d_s, t_s) null for the last two.  Raises when a step has no
+    state), ``period_start`` (the upper plan's start of a later period of a roll,
+    :func:`_self_discharge.period_start_first`) or ``fix_start`` (the fix_start energy); (d_s, t_s) null for the
+    last three.  Raises when a step has no
     previous state (an internal error)."""
     has_rp = _has_rows(getattr(d, "nodeState_rp", None))
     has_nsb = _has_rows(getattr(d, "nodeStateBlock", None))
     links = (_self_discharge.previous_steps(_self_discharge.state_links(d, has_rp=has_rp, has_nsb=has_nsb))
              .rename({"d": "d_f", "t": "t_f", "d_prev": "d_s", "t_prev": "t_s"}))
-    rest = _utf8(firsts, [c for c in firsts.columns if c in ("n", "g", "d_f", "t_f", "d_end", "t_end", "period")])
+    rest = keys_utf8(firsts, [c for c in firsts.columns if c in ("n", "g", "d_f", "t_f", "d_end", "t_end", "period")])
     parts = [rest.join(links, on=_KEY, how="inner").with_columns(src=pl.lit("state"))]
     rest = rest.join(links.select(_KEY).unique(), on=_KEY, how="anti")
 
@@ -136,7 +134,7 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
         nonlocal rest
         if not _has_rows(cells) or rest.height == 0:
             return
-        cells = _utf8(cells.select("n", "d", "t")).rename({"d": "d_f", "t": "t_f"}).unique()
+        cells = keys_utf8(cells.select("n", "d", "t")).rename({"d": "d_f", "t": "t_f"}).unique()
         hit = rest.join(cells, on=_KEY, how="semi")
         parts.append(hit.with_columns(src=pl.lit(src),
                                       d_s=pl.col("d_f") if same_step else pl.lit(None, pl.Utf8),
@@ -144,9 +142,10 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
         rest = rest.join(cells, on=_KEY, how="anti")
 
     if has_rp and _has_rows(getattr(d, "rp_block_first", None)):
-        take(_utf8(d.nodeState_rp.select("n")).join(_utf8(d.rp_block_first.select("d", "t")), how="cross"),
+        take(keys_utf8(d.nodeState_rp.select("n")).join(keys_utf8(d.rp_block_first.select("d", "t")), how="cross"),
              "rp_start", True)
     take(_self_discharge.roll_first(d), "roll", False)
+    take(_self_discharge.period_start_first(d), "period_start", False)
     take(_self_discharge.fix_start_first(d), "fix_start", False)
     take(_self_discharge.open_first(d), "state", True)
     if rest.height > 0:
@@ -205,7 +204,7 @@ def group_sum(b: _Build, term, gmap: pl.DataFrame, g_dtype):
     """``term`` (n, d, t; a Param or an expression) summed over the storages of each group: (g, d, t) at the rows of
     ``gmap`` (g, n, d, t; typed as v_state, ``g`` as ``g_dtype``)."""
     if isinstance(term, Param):
-        frame = (_utf8(term.frame).join(_utf8(gmap), on=["n", "d", "t"], how="inner")
+        frame = (keys_utf8(term.frame).join(keys_utf8(gmap), on=["n", "d", "t"], how="inner")
                  .group_by("g", "d", "t").agg(pl.col("value").sum()).sort("g", "d", "t"))
         return Param(("g", "d", "t"), _typed(b, frame, g_dtype=g_dtype))
     return Sum(Where(term, gmap), over=("n",))
@@ -237,10 +236,15 @@ def _start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) ->
             terms[f"start_{name}"] = -term
     const = rows.filter(pl.col("src") == "roll").drop("carried")
     if const.height > 0:
-        roll = _utf8(d.p_roll_continue_state.frame.select("n", "value"))
+        roll = keys_utf8(d.p_roll_continue_state.frame.select("n", "value"))
         const = const.join(roll, on="n", how="inner").select(*row_keys, "value")
     else:
         const = pl.DataFrame(schema={**{k: pl.Utf8 for k in row_keys}, "value": pl.Float64})
+    planned = rows.filter(pl.col("src") == "period_start")
+    if planned.height > 0:
+        planned = planned.join(_self_discharge.period_start_first(d).rename({"d": "d_f", "t": "t_f"}),
+                               on=["n", "d_f", "t_f"], how="inner").select(*row_keys, "value")
+        const = pl.concat([const, planned], how="vertical")
     carried = rows.filter(pl.col("carried").is_not_null()).select(*row_keys, pl.col("carried").alias("value"))
     seam_terms, seam_const = _seam_start_terms(b, rows, row_keys, g_dtype)
     terms.update(seam_terms)
@@ -331,6 +335,8 @@ def _eq_storage_balance_window(b: _Build) -> None:
     #     v_state_rp_start[n,d,f] at a representative block's first step, v_state[n,d,f] at an open first step;
     #     the carried state roll_continue_state[n] / the fix_start energy storage_state_start[n]·(existing[n,d] +
     #     invested·su − retired·su) at the solve's first step (constants and capacity terms, MWh);
+    #     the upper plan's start period_start[n,d] (MWh) at the first step of a later period of a roll
+    #     (_self_discharge.period_start_first);
     #     the carried window start (window_start_state, MWh) when w began in an earlier solve;
     #     + B[n,d_f] − B_prev[n] where f is a max holding time's seam (the first step of a period whose state continues
     #     from another period, as in nodeBalance_eq: _storage_holding.seam_terms)

@@ -140,7 +140,7 @@ def test_csv_files_agree_on_each_parameter() -> None:
 
 def test_combine_by_kind() -> None:
     """2 h steps (equal durations): MEAN 100/300 → 200; HARMONIC 0.4/0.5 → the mean of 1/η is (2.5 + 2.0)/2 = 2.25,
-    so η = 1/2.25 and 1/η = 2.25 exactly (critique M1: not the mean η 0.45, whose 1/η is 2.2̅); SUM −100/−300 →
+    so η = 1/2.25 and 1/η = 2.25 exactly (not the mean η 0.45, whose 1/η is 2.2̅); SUM −100/−300 →
     −400; LAST 0.5/0.7 → 0.7."""
     assert combine(Agg.MEAN, [100.0, 300.0], [1.0, 1.0]) == 200.0
     eta = combine(Agg.HARMONIC, [0.4, 0.5], [1.0, 1.0])
@@ -355,7 +355,7 @@ def test_behaviour_change_notice_names_the_changed_entities(coded_log) -> None:
 
 
 # ---------------------------------------------------------------------------
-# C-13 WP-A fix pass: exact means, the vectorised kernel, the roll's steps, timeline edge cases
+# Exact means, the vectorised kernel, the roll's steps, timeline edge cases
 
 
 def test_harmonic_is_exact_for_large_efficiencies() -> None:

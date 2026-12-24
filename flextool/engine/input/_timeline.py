@@ -8,8 +8,8 @@ Architecture notes
   here.  Quirks:
 
   - the ``representative_period_weights`` decoder accepts BOTH
-    :class:`spinedb_api.Map` and ``list[tuple]`` shapes (Spine API quirk;
-    see ``audit/solve_orchestration_plan.md §3.2``); ``timeset_weights``
+    :class:`spinedb_api.Map` and ``list[tuple]`` shapes (Spine API
+    quirk); ``timeset_weights``
     is read from the raw Map and its index shape-checked.
   - ``new_step_durations`` is solve-scoped as of DB v50 (was
     timeset-scoped pre-v50; ``update_flextool/db_migration/`` upgrades
@@ -64,18 +64,12 @@ from flextool.engine.input._active_time import (
     get_active_time,
     make_period_block,
     make_step_jump,
-    make_steps,
-    make_timeset_timeline,
     separate_period_and_timeseries_data,
 )
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._market_config import stages_of_designs
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
-from flextool.engine.input._solve_config import (
-    DictMode,
-    get_single_entities,
-    params_to_dict,
-)
+from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
 )
@@ -128,7 +122,7 @@ class TimelineConfig:
         timeset_name -> {timestep: weight}.  Raw user input; runner
         normalizes during ``write_timeset_cost_weight``.
     stochastic_timesteps : defaultdict[str, list[tuple]]
-        Mutable — populated during the solve loop (Γ.8.C).
+        Mutable — populated during the solve loop.
     original_timeline : defaultdict[str, str]
         new_timeline_name -> original_timeline_name.
     """
@@ -250,6 +244,7 @@ class TimelineConfig:
         Mirrors :meth:`flextool.engine.input._solve_config.SolveConfig.load_from_db_url`
         — same pattern.
         """
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import open_database_mapping
         from spinedb_api.filters.scenario_filter import (
             apply_scenario_filter_to_subqueries,
@@ -261,6 +256,7 @@ class TimelineConfig:
         if "://" not in url:
             url = sqlite_url_string(url)
         with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)
             apply_scenario_filter_to_subqueries(db, scenario)
             # Pre-warm caches — see SolveConfig.load_from_db_url for
             # the rationale.  Measured 1.76× speedup on large customer
@@ -268,32 +264,6 @@ class TimelineConfig:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             return cls.load_from_db(db, logger)
-
-    @classmethod
-    def load_from_source(
-        cls,
-        source: object,
-        logger: logging.Logger | None = None,
-    ) -> "TimelineConfig":
-        """Load via the :class:`InputSource` Protocol (Γ.8.D wiring).
-
-        Currently only :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
-        sources are supported — they expose ``db_url`` and ``scenario`` so
-        the canonical :meth:`load_from_db_url` path can be reused.
-        In-memory and CSV-backed sources are deferred to Γ.8.D.
-        """
-        from flextool.engine.input._spinedb_reader import SpineDbReader
-
-        if isinstance(source, SpineDbReader):
-            return cls.load_from_db_url(
-                source.db_url, source.scenario, logger=logger
-            )
-        raise NotImplementedError(
-            f"TimelineConfig.load_from_source does not yet support "
-            f"{type(source).__name__!r} sources.  Use load_from_db / "
-            f"load_from_db_url with a Spine DB for now; the in-memory and "
-            f"CSV adapters land in Gamma.8.D when chain.run_chain is rewired."
-        )
 
     # ------------------------------------------------------------------
     # Methods
@@ -1211,7 +1181,7 @@ def _provider_get_or_read(
 ) -> "pl.DataFrame | None":
     """Return the frame for *key* from the Provider.
 
-    Provider-only — the disk fallback was deleted in Step 2.5.
+    Provider-only, no disk fallback.
     Returns ``None`` when the Provider is missing or doesn't carry
     *key*.  Callers that previously seeded inputs to disk without
     populating the Provider must now seed the Provider directly.
@@ -1356,7 +1326,5 @@ __all__ = [
     "get_active_time",
     "make_step_jump",
     "make_period_block",
-    "make_steps",
-    "make_timeset_timeline",
     "separate_period_and_timeseries_data",
 ]

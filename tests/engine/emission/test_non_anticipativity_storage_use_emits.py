@@ -11,12 +11,16 @@ weight-0 phantom trunk.)
 The constraint pins the per-(n, t) net storage charge equal FORECAST-TO-
 FORECAST: the raw ``{(d, b) ∈ period__branch : d != b ∧ b ∈ period_in_use}``
 cohort is re-grounded (per anchor group) to a forecast star keyed on the
-deterministic reference forecast ``d_ref`` (the lexicographically smallest
-forecast — ``period1_lower`` here), tying the OTHER forecasts to it and
-NEVER to the phantom trunk ``period1``.  For this fixture: 1 stoch node ×
-3 sibling pairs (``period1_lower`` → ``period1_mid`` / ``period1_realized``
-/ ``period1_upper``, with the trunk ``period1`` dropped as a weight-0
-phantom) × 48 realised-dispatch timesteps = 144 LP rows.
+reference forecast ``d_ref`` (the first forecast in solve order, i.e. in
+``stochastic_branches`` order; never by name), tying the OTHER forecasts to
+it and NEVER to the phantom trunk ``period1``.  The fixture's solve
+``2day_dispatch`` lists ``stochastic_branches`` of ``period1`` as
+``realized, upper, lower, mid`` (all ``no``), so ``d_ref`` is
+``period1_realized``.  For this fixture: 1 stoch node × 3 sibling pairs
+(``period1_realized`` → ``period1_upper`` / ``period1_lower`` /
+``period1_mid``, with the trunk ``period1`` dropped as a weight-0
+phantom) × 48 realised-dispatch timesteps = 144 LP rows.  Any reference
+gives the same ties (a star over the same four forecasts).
 
 Also asserts the three other non-anticipativity families are absent
 (no v_online / v_reserve in this fixture).
@@ -53,12 +57,13 @@ def test_non_anticipativity_storage_use_emits_full_shape(
     # Domain shape.  stoch_nodes via groupStochastic ∩ group_node:
     # add_stochastics group → hydro_reservoir.  The 2day fixture is now a
     # genuine 4-forecast fan (realized retagged to a forecast), so the
-    # forecast-to-forecast star is d_ref=period1_lower → {period1_mid,
-    # period1_realized, period1_upper}: 3 sibling pairs (the trunk period1
+    # forecast-to-forecast star is d_ref=period1_realized (first in the
+    # stochastic_branches list realized, upper, lower, mid) → {period1_upper,
+    # period1_lower, period1_mid}: 3 sibling pairs (the trunk period1
     # is a weight-0 phantom, never an anchor).  dtna: 48 rows re-keyed onto
     # d_ref.  Total: 1 × 3 × 48 = 144 LP rows.
     n_stoch_nodes = 1   # hydro_reservoir
-    n_db_pairs = 3      # period1_lower → {period1_mid, period1_realized, period1_upper}
+    n_db_pairs = 3      # period1_realized → {period1_upper, period1_lower, period1_mid}
     n_dtna = data.dt_non_anticipativity.height
     assert n_dtna == 48
     expected = n_stoch_nodes * n_db_pairs * n_dtna
@@ -76,9 +81,9 @@ def test_non_anticipativity_storage_use_emits_full_shape(
     assert set(over.columns) >= {"n", "d", "b", "t"}
     over_u = over.with_columns(
         pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8))
-    assert set(over_u["d"].unique().to_list()) == {"period1_lower"}
+    assert set(over_u["d"].unique().to_list()) == {"period1_realized"}
     assert set(over_u["b"].unique().to_list()) == {
-        "period1_mid", "period1_realized", "period1_upper"}
+        "period1_upper", "period1_lower", "period1_mid"}
     assert "period1" not in over_u["d"].unique().to_list()
     assert "period1" not in over_u["b"].unique().to_list()
 

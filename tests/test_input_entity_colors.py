@@ -297,6 +297,24 @@ def test_seed_adds_entities_additively(tmp_path):
     assert before != (project / "plot_settings.yaml").read_text(encoding="utf-8")
 
 
+def test_seed_reads_a_database_named_by_a_filtered_url(tmp_path):
+    """A Spine Toolbox URL with a filter query (``?spinedbfilter=...``) names the same file: its entities are
+    seeded (before, the query stayed in the path, the file "did not exist" and the source was skipped)."""
+    from spinedb_api.filters.scenario_filter import scenario_filter_config
+    from spinedb_api.filters.tools import append_filter_config
+
+    url = _build_input_db(tmp_path / "in.sqlite", {"unit": ["coal_plant"]})
+    with open_database_mapping(url) as db:
+        db.add_update_item("scenario", name="S")
+        db.add_update_item("scenario_alternative", scenario_name="S", alternative_name="Base", rank=1)
+        db.commit_session("scenario S")
+    project = _project_with_settings(tmp_path)
+    filtered = append_filter_config(url, scenario_filter_config("S"))
+    assert "?spinedbfilter=" in filtered
+    assert seed_input_entity_colors(project, [filtered]) is True
+    assert "coal_plant" in _load(project / "plot_settings.yaml")["entities"]["unit"]
+
+
 def test_seed_prunes_entities_no_longer_in_db(tmp_path):
     """The input DB is the authoritative full set: an entity present in the
     file but absent from the DB is removed on seed."""
@@ -413,10 +431,13 @@ def test_seed_storage_defaults_never_equal_connection_defaults(tmp_path):
     after = _load(pf)["entities"]
     tab20 = [to_hex(c) for c in colormaps["tab20"].colors]
     tab20b = [to_hex(c) for c in colormaps["tab20b"].colors]
-    # By hand: the names sorted, each class from the start of its palette, cycling after 20.
+    # By hand: the names sorted, each takes the first color of its class's palette that the class has not used,
+    # then the least used (the palette again from its start).  Connections: c00..c19 tab20[0..19], c20..c24
+    # tab20[0..4].  Storages: s00 keeps the user's color (not in tab20b), so s01..s20 take tab20b[0..19] and
+    # s21..s24 tab20b[0..3].
     assert after["connection"] == {name: tab20[i % 20] for i, name in enumerate(connections)}
     assert after["storage"]["s00"] == "#1f77b4"
     assert {k: v for k, v in after["storage"].items() if k != "s00"} == {
-        name: tab20b[i % 20] for i, name in enumerate(storages) if name != "s00"
+        name: tab20b[(i - 1) % 20] for i, name in enumerate(storages) if name != "s00"
     }
     assert not set(tab20) & set(tab20b)

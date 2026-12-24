@@ -1,4 +1,4 @@
-"""Diagnostic for drop-levels uniqueness through ``run_chain`` +
+"""Diagnostic for drop-levels uniqueness through ``run_chain_from_db`` +
 ``apply_handoff``.
 
 Mirrors flextool's ``test_drop_levels_rolling.py`` (a regression test
@@ -68,7 +68,7 @@ def test_chain_realized_cohort_handoff_is_unique_across_rolling_solves(
     that the equivalent invariant holds on the IN-MEMORY carriers
     polar_high actually produces.
 
-    Δ.12e — the native cascade always threads handoff in-memory between
+    The native cascade always threads handoff in-memory between
     solves (the legacy ``use_handoff_overlay`` knob retired with the
     file-symlink driver), so the equivalence between "cold" and
     "overlay" modes the original test asserted is now structural: there

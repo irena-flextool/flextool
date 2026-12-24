@@ -1,9 +1,6 @@
 """Per-solve in-memory state — the typed replacement for ``solve_data/``.
 
-Δ.12a — port per-solve preprocessing metadata into engine.
-
-This module hosts :class:`SolveContext`, the typed dataclass the
-:doc:`audit/native_data_path_design_solve_context` schematic specifies.
+This module hosts :class:`SolveContext`, a typed dataclass.
 It wraps the per-solve preprocessing artefacts (the ``solve_data/*``
 frames the per-solve emitters put into the sub-solve's
 :class:`~flextool.engine.preprocess._flex_data_provider.FlexDataProvider`)
@@ -18,21 +15,16 @@ of going through this object is:
 1. **Single funnel** — every per-solve frame is fetched from the
    provider in one place and cached on the context.
 2. **Typed entry points** — the most-consumed metadata
-   (``solveFirst``, ``realized_periods``, ``period_in_use``,
-   ``period_branch``, etc.) is parsed once into typed
+   (``solve_name``, ``period_in_use``, ``period_branch``, etc.) is parsed once into typed
    Python state and exposed as named attributes.  Helpers that today
    re-derive these from raw CSVs each call (e.g.
    ``_read_active_solve``, ``_read_realize_invest_periods``) consume the
    typed fields.
-3. **Future cutover seam** — when Δ.12c lands, the typed-fields
-   constructor swaps to populate from
-   :class:`~flextool.engine.input._solve_state.RunnerState` directly
-   (``state.solve.realized_periods[solve_name]``,
-   ``state.timeline.dt_for_solve(solve_name)``).  Helpers don't change.
-
-See :doc:`audit/native_data_path_design_solve_context` for the design
-rationale and :doc:`audit/handoff_csv_retirement.md` for the broader
-CSV-retirement plan.
+3. **Cutover seam** — the typed-fields constructor could populate
+   from :class:`~flextool.engine.input._solve_state.RunnerState`
+   directly (``state.solve.realized_periods[solve_name]``,
+   ``state.timeline.dt_for_solve(solve_name)``) without changing the
+   helpers.
 """
 from __future__ import annotations
 
@@ -42,6 +34,7 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._axis_enums import schema_dtype
+from flextool.engine.preprocess._provider_io import _provider_key
 
 
 # ---------------------------------------------------------------------------
@@ -70,16 +63,6 @@ class SolveContext:
     solve_name : str | None
         Active solve as written to ``solve_data/solve_current.csv``.
         ``None`` for fixtures without per-solve preprocessing.
-    solveFirst : bool
-        ``True`` iff this is the first sub-solve in a multi-solve cascade
-        (per ``solve_data/p_model.csv:solveFirst``).  Default ``True``
-        (single-solve fixtures behave as first-of-chain).
-    realized_periods : set[str]
-        Periods realized this solve (``realized_dispatch.csv`` distinct
-        ``period`` column).  Empty when the file is missing.
-    realized_invest_periods : set[str]
-        Periods where invest was realized this solve
-        (``realized_invest_periods_of_current_solve.csv``).
     period_in_use : pl.DataFrame
         ``[d]`` distinct frame from ``period_in_use_set.csv``.  This is
         the authoritative active-period set INCLUDING any stochastic-
@@ -96,9 +79,6 @@ class SolveContext:
 
     workdir: Path
     solve_name: str | None = None
-    solveFirst: bool = True
-    realized_periods: set[str] = field(default_factory=set)
-    realized_invest_periods: set[str] = field(default_factory=set)
     # Provider stashed at construction so the lazy DataFrame property
     # loaders can consult it without re-plumbing the kwarg through every
     # caller.  Required: a lazy loader raises ``ValueError`` on None.
@@ -126,10 +106,9 @@ class SolveContext:
         repr=False,
     )
 
-    # ── Path B Cat B (WriterSnapshot top-7) extensions ──────────────────
+    # ── Per-solve writer artefacts ──────────────────────────────────────
     # Per-solve preprocessing artefacts written by ``_solve_writers``
-    # / ``_period_calc`` and consumed by the cascade (audit
-    # `specs/in_cascade_csv_audit.md` §Category B).  Lazy-loaded on first
+    # / ``_period_calc`` and consumed by the cascade.  Lazy-loaded on first
     # attribute access — same pattern as ``period_in_use`` /
     # ``period_branch`` above.  Schemas mirror the renamed canonical form
     # the cascade helpers themselves construct, so callers can swap a
@@ -184,11 +163,7 @@ class SolveContext:
                       *, provider: "object | None" = None) -> "SolveContext":
         """Construct a SolveContext for *workdir* from *provider*.
 
-        Eagerly reads only the cheap typed scalars
-        (``solve_name``, ``solveFirst``, ``realized_periods``,
-        ``realized_invest_periods``) — small single-column frames
-        consumed by the apply_derived_* boundary checks that gate the
-        rest of the cascade.
+        Eagerly reads only ``solve_name`` (``solve_data/solve_current``).
 
         The DataFrame-shaped fields (``period_in_use``, ``period_branch``,
         and the other frames) are loaded **lazily**
@@ -200,17 +175,8 @@ class SolveContext:
         """
         _require_provider(provider, "SolveContext.from_workdir")
         wd = Path(workdir)
-        sd = wd / "solve_data"
         ctx = cls(workdir=wd, provider=provider)
         ctx.solve_name = _read_active_solve(wd, provider=provider)
-        ctx.solveFirst = _read_solve_first(wd, provider=provider)
-        ctx.realized_periods = _read_realized_dispatch_periods(
-            sd / "realized_dispatch.csv", provider=provider,
-        )
-        ctx.realized_invest_periods = _read_period_set(
-            sd / "realized_invest_periods_of_current_solve.csv",
-            provider=provider,
-        )
         return ctx
 
     # ------------------------------------------------------------------
@@ -237,14 +203,13 @@ class SolveContext:
             self._period_branch_loaded = True
         return self._period_branch
 
-    # ── Path B Cat B (WriterSnapshot top-7) accessors ─────────────────
+    # ── Per-solve writer artefact accessors ───────────────────────────
     @property
     def steps_in_use(self) -> pl.DataFrame:
         """``[d, t, step_duration]`` from ``steps_in_use.csv`` —
         canonical column names.  Empty when the file is missing.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_active_steps.py::_dt_period_active_steps_from_workdir``,
+        Cascade helpers that would re-read the CSV (``_derived/_active_steps.py::_dt_period_active_steps_from_workdir``,
         ``_derived/_ladder.py::p_f_d_k_from_source``; ``_branch._readers.steps_in_use_lf``) should prefer this typed accessor.
         """
         if not self._steps_in_use_loaded:
@@ -262,8 +227,8 @@ class SolveContext:
         ``_calc`` variant when only that file exists.  Empty when neither
         is present.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_ladder.py::p_f_d_k_from_source``) should prefer this
+        Cascade helpers that would re-read the CSV
+        (``_derived/_ladder.py::p_f_d_k_from_source``) should prefer this
         typed accessor.
         """
         if not self._period_share_loaded:
@@ -279,8 +244,7 @@ class SolveContext:
         column names already present at writer side).  Empty when the
         file is missing.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_existing_capacity.py::_read_p_entity_all_existing_csv``) should prefer this
+        Cascade helpers that would re-read the CSV (``_derived/_existing_capacity.py::_read_p_entity_all_existing_csv``) should prefer this
         typed accessor.
         """
         if not self._p_entity_all_existing_loaded:
@@ -313,7 +277,7 @@ class SolveContext:
         (rename ``period`` → ``d``, ``branch`` → ``time_branch``).
         Empty when the file is missing.
 
-        Continuation fan-out: ``dtttdt_from_source`` walks this map so
+        Continuation fan-out: ``dtttdt_with_jump_from_source`` walks this map so
         a continuation branch period wraps to the nearest earlier
         period sharing the same time-branch instead of self-wrapping.
         Columns stay ``Utf8`` — the ``time_branch`` vocabulary (DB
@@ -371,25 +335,15 @@ def _carrier_miss(path: Path, consumer: str) -> "FlexDataError":
         f"(consumer: {consumer}).  This per-solve frame must be "
         f"populated by its emitter before SolveContext consumes it.  "
         f"Check that the producer ran and registered under the canonical "
-        f"key '{_provider_key_for(path)}'."
+        f"key '{_provider_key(path)}'."
     )
-
-
-def _provider_key_for(path: Path) -> str:
-    """Return the canonical Provider key for *path* (parent/stem)."""
-    parent = path.parent.name
-    stem = path.stem
-    if parent:
-        return f"{parent}/{stem}"
-    return stem
 
 
 class FlexDataError(RuntimeError):
     """Raised when the Provider lacks a carrier the cascade requires.
 
     This is a programming/wiring error — surfaced rather than worked
-    around so the broken edge is visible.  See ``specs/enum_dtype_refactor_plan.md``
-    §Phase 3 for the rationale (no silent disk-fallback arms).
+    around so the broken edge is visible (no silent disk-fallback arms).
     """
 
 
@@ -397,7 +351,6 @@ def _provider_fetch_or_raise(
     provider: "object", path: Path, consumer: str,
 ) -> pl.DataFrame:
     """Fetch *path*'s carrier from *provider* strictly; raise on miss."""
-    from flextool.engine.preprocess._provider_io import _provider_key
     key = _provider_key(path)
     if provider.has(key):
         df = provider.get(key)
@@ -429,7 +382,6 @@ def _read_active_solve(workdir: Path,
     Reads ``solve_data/solve_current`` from *provider* (required:
     ``None`` raises ``ValueError``).  Key absent or empty → ``None``.
     """
-    from flextool.engine.preprocess._provider_io import _provider_key
     _require_provider(provider, "SolveContext._read_active_solve")
     p = workdir / "solve_data" / "solve_current.csv"
     if not provider.has(_provider_key(p)):
@@ -439,85 +391,6 @@ def _read_active_solve(workdir: Path,
         return None
     col = df.columns[0]
     return df[col][0]
-
-
-def _read_solve_first(work_folder: Path,
-                       *, provider: "object | None" = None) -> bool:
-    """The ``solveFirst`` flag of ``p_model.csv`` (the run's first sub-solve).
-
-    Reads ``modelParam == 'solveFirst'`` from ``p_model.csv``.  Resolves
-    in order: ``solve_data/p_model.csv`` → ``input/p_model.csv`` → True.
-    """
-    from flextool.engine.preprocess._provider_io import _provider_key
-    _require_provider(provider, "SolveContext._read_solve_first")
-
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    for cand in ("solve_data/p_model.csv", "input/p_model.csv"):
-        path = work_folder / cand
-        key = _provider_key(path)
-        if not provider.has(key):
-            continue
-        df = provider.get(key)
-        if "modelParam" not in df.columns or "p_model" not in df.columns:
-            return True
-        for r in df.iter_rows(named=True):
-            if _cell_str(r["modelParam"]) == "solveFirst":
-                try:
-                    return bool(int(_cell_str(r["p_model"])))
-                except (ValueError, TypeError):
-                    return True
-        # Frame existed but didn't contain the flag — treat as default.
-        return True
-    return True
-
-
-def _read_period_set(path: Path,
-                      *, provider: "object | None" = None) -> set[str]:
-    """Read a single-column period frame (one period per row) from *provider*."""
-    from flextool.engine.preprocess._provider_io import _provider_key
-    _require_provider(provider, "SolveContext._read_period_set")
-
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    key = _provider_key(path)
-    if not provider.has(key):
-        return set()
-    df = provider.get(key)
-    out: set[str] = set()
-    if df.width == 0:
-        return out
-    col0 = df.columns[0]
-    for value in df.get_column(col0):
-        c0 = _cell_str(value)
-        if c0:
-            out.add(c0)
-    return out
-
-
-def _read_realized_dispatch_periods(path: Path,
-                                     *, provider: "object | None" = None) -> set[str]:
-    """Read distinct periods from ``solve_data/realized_dispatch`` in *provider*."""
-    from flextool.engine.preprocess._provider_io import _provider_key
-    _require_provider(provider, "SolveContext._read_realized_dispatch_periods")
-
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    key = _provider_key(path)
-    if not provider.has(key):
-        return set()
-    df = provider.get(key)
-    if "period" not in df.columns:
-        return set()
-    out: set[str] = set()
-    for value in df.get_column("period"):
-        c = _cell_str(value)
-        if c:
-            out.add(c)
-    return out
 
 
 def _read_frame(path: Path,
@@ -542,10 +415,10 @@ def _load_period_in_use(path: Path,
 
     Preserves CSV row order (``unique(maintain_order=True)``) so callers
     that consume the frame as an ordered list of periods (e.g. the
-    canonical-order reorder in ``_dt_period_active_steps``) get the
+    period order of ``_dt_period_active_steps_from_workdir``) get the
     same active_time_list ordering the workdir CSV exposes.
 
-    Phase 4.6 — cast the renamed ``d`` column to the canonical axis
+    Cast the renamed ``d`` column to the canonical axis
     Enum when activation is on so downstream joins against cascade
     frames (which are Enum-typed) match dtypes.
     """
@@ -573,7 +446,7 @@ def _load_period_branch(path: Path,
                          *, provider: "object | None" = None) -> pl.DataFrame:
     """Load ``period__branch.csv`` as ``[d_anchor, b]``.
 
-    Phase 4.6 — under activation cast the dim columns to the canonical
+    Under activation cast the dim columns to the canonical
     axis enums so downstream joins see Enum dtypes consistently.
     """
     from flextool.engine.input._axis_enums import (
@@ -622,7 +495,7 @@ def _load_steps_in_use(path: Path,
     ``step`` / ``time`` → ``t``; this helper centralises that rename
     so the cascade sees the canonical form directly.
 
-    Phase 4.6 — cast ``d``/``t`` to canonical axis enums when
+    Cast ``d``/``t`` to canonical axis enums when
     activation is on so downstream joins (against cascade frames that
     are Enum-typed) match dtypes.
     """
@@ -669,7 +542,6 @@ def _load_period_share(solve_data_dir: Path,
     gives every consumer the same semantics.  *provider* is required
     (``None`` raises ``ValueError``); no disk read.
     """
-    from flextool.engine.preprocess._provider_io import _provider_key
     _require_provider(provider, "SolveContext._load_period_share")
     empty = pl.DataFrame(schema={"d": pl.Utf8, "value": pl.Float64})
     cand_paths = (

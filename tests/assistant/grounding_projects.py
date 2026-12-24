@@ -1,4 +1,4 @@
-"""The synthetic project of the assistant's grounding questions (P3 §6.2).  Test support, not collected.
+"""The synthetic project of the assistant's grounding questions.  Test support, not collected.
 
 The input data is ``tests/fixtures/tests.json`` (through ``json_to_db``, migrated to this FlexTool) with the
 override alternatives of :data:`GROUNDING_OVERRIDES`, each appended by ``add_override_alternative`` (the scenario
@@ -40,7 +40,7 @@ FIXTURE_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
 #: The project folder's name (a space and an ``ä``: paths the tools must handle).
 PROJECT_NAME = "Grounding project ä"
 SOURCE_NAME = "grounding.sqlite"
-#: The marker the runner requires (P3-D10): ``{format, set_version, fingerprint, source_sha256, solved, runs}``;
+#: The marker the runner requires: ``{format, set_version, fingerprint, source_sha256, solved, runs}``;
 #: ``runs`` maps each ``output_parquet`` folder to the ``run_id`` of its final status.
 MARKER_FILE = ".flextool_grounding_project.json"
 MARKER_FORMAT = 2
@@ -271,7 +271,7 @@ def _number_sources(project: Path) -> int:
     settings = load_project_settings(project)
     InputSourceManager(project, settings).refresh()
     save_project_settings(project, settings)
-    number = settings.input_source_numbers.get(SOURCE_NAME)
+    number = settings.input_source_numbers.get(f"input_sources/{SOURCE_NAME}")
     if number is None:
         raise GroundingBuildError(f"{SOURCE_NAME} got no source number")
     return int(number)

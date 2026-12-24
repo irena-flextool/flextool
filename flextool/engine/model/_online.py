@@ -28,9 +28,9 @@ from polar_high import Param, Sum, Where
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._ramp_links import online_free_start_cells
-from flextool.engine.model import _coarse_flows, _extend, _retire_built
+from flextool.engine.model import _capacity, _coarse_flows
 from flextool.engine.model._common import (
-    _capped_arcs, _coef_factor, _drop_uncapped, _entity_rows, _has_rows, _indirect_input_cap,
+    _capped_arcs, _coef_factor, _drop_uncapped, _has_rows, _indirect_input_cap,
     _indirect_sum_arcs, _utf8_keys, _var_view,
 )
 
@@ -176,34 +176,8 @@ def add_constraints(b: "_Build") -> None:
         #   invest_term = −invested[p,d]
         #   divest_term = +retired[p,d]
         # They sit on the LHS of the rows whose capacity is existing + invested − divested.
-        invest_term = None
-        divest_term = None
-        if b.v_invest_p is not None:
-            v_inv_at_uc = _var_view(b.v_invest_p, f"__at_invest_uc{sfx}", {"d": "d_invest"}, to_axis=True)
-            edd_inv_p_uc = _entity_rows(b.cap.alive, "e", online_set, "p")
-            if edd_inv_p_uc.height > 0:
-                invest_term = -Sum(Where(v_inv_at_uc, edd_inv_p_uc), over=("d_invest",))
-        if b.v_divest_p is not None:
-            v_div_at_uc = _var_view(b.v_divest_p, f"__at_divest_uc{sfx}", {"d": "d_divest"}, to_axis=True)
-            # online_set and the retirements carry different p vocabularies: cast before the join.
-            retired_p = b.cap.retired_frame("p")
-            p_on = online_set.select(pl.col("p").cast(retired_p.schema["p"], strict=False)).unique()
-            edd_div_p_uc = retired_p.join(p_on, on="p", how="semi")
-            if edd_div_p_uc.height > 0:
-                divest_term = Sum(Where(v_div_at_uc, edd_div_p_uc), over=("d_divest",))
-        built = _retire_built.retired(b, "p")
-        if built is not None:
-            # The model-built capacity retired so far (_retire_built), restricted to this class.
-            built_rows = _retire_built.retired_frame(b, "p")
-            p_on = online_set.select(pl.col("p").cast(built_rows.schema["p"], strict=False)).unique()
-            built_rows = built_rows.join(p_on, on="p", how="semi")
-            if built_rows.height > 0:
-                built_term = Where(built, built_rows)
-                divest_term = built_term if divest_term is None else divest_term + built_term
-        ext_term = _extend.capacity_term(b, "p", online_set)
-        if ext_term is not None:
-            # The extended capacity in service (_extend), restricted to this class: capacity, not investment.
-            divest_term = -ext_term if divest_term is None else divest_term - ext_term
+        invested, divest_term = _capacity.process_in_service(b, online_set, f"_uc{sfx}")
+        invest_term = None if invested is None else -invested
 
         def _lhs_with_invdiv(var, key):
             lhs: dict = {key: var}

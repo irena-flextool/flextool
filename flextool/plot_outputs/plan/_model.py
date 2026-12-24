@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # stale plans get recomputed instead of silently mis-applied. Old JSONs
 # without a schema_version (or with a lower one) are ignored by
 # load_plot_plan and the GUI's compute_live_plan path takes over.
-PLAN_SCHEMA_VERSION = 4
+PLAN_SCHEMA_VERSION = 5
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +187,10 @@ class PlotPlan:
     # processed_df has the member number as an outer column level, each file's title is in batch_titles.
     joined_members: bool = False
     batch_titles: list[str] | None = None
+
+    # The bars-only length of each bar subplot (plot_bars.bar_subplot_extents), by position in
+    # effective_plot_specs, filled on screen by fit_area when a fit needs it (never saved).
+    bar_extents: dict[int, float] | None = field(default=None, repr=False, compare=False)
 
 
 # ---------------------------------------------------------------------------

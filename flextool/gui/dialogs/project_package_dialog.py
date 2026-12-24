@@ -25,7 +25,7 @@ from flextool import project_package as pp
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,7 @@ class ExportDialog(tk.Toplevel):
         target_dir: Path | None = None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self._parent = parent
         self._project_dir = Path(project_dir)
         self._jobs_running = jobs_running
@@ -369,6 +370,7 @@ class ImportDialog(tk.Toplevel):
         solver_config_dir: Path | list[Path] | None = None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self._projects_dir = Path(projects_dir)
         self._solver_config_dir = solver_config_dir
         self.result: str | None = None

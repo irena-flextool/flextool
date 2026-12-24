@@ -1213,7 +1213,6 @@ def test_fix_start_end_mapping_rewrites_only_fix_start_end_nodes():
     """The per-solve mapping: a fix_start_end node's cyclic method becomes its forward-only equivalent (blended →
     forward-only blended); bind_forward_only, bind_intraperiod_blocks (the model chains its blocks forward) and the
     nodes of the other start / end methods keep their method."""
-    import logging
 
     from flextool.engine.solve._run_model._rp_methods import _fix_start_end_chains_forward
 
@@ -1227,7 +1226,7 @@ def test_fix_start_end_mapping_rewrites_only_fix_start_end_nodes():
                                                             "storage_binding_method": list(methods.values())}),
         "input/node__storage_start_end_method": pl.DataFrame({"node": list(start_end),
                                                               "storage_start_end_method": list(start_end.values())})})
-    _fix_start_end_chains_forward(solve="s", provider=provider, logger=logging.getLogger("test"))
+    _fix_start_end_chains_forward(solve="s", provider=provider)
     got = dict(provider.get("input/node__storage_binding_method").iter_rows())
     assert got == {"a": "bind_forward_only", "b": "bind_forward_only", "c": "bind_forward_only",
                    "d": "bind_forward_only_blended_weights", "e": "bind_forward_only_blended_weights",
@@ -1235,12 +1234,13 @@ def test_fix_start_end_mapping_rewrites_only_fix_start_end_nodes():
                    "i": "bind_within_solve"}
 
 
-def test_fix_start_end_blocks_line_is_logged_once_per_solve(caplog):
-    """The rolls of one solve share the binding-method frame: the cyclic mapping is logged once (the frame is then
-    mapped), and the bind_intraperiod_blocks line, whose method stays, is also logged once per complete solve and
-    node, not once per roll."""
+def test_fix_start_end_note_is_shown_once_per_solve(caplog):
+    """The rolls of one solve share the binding-method frame: note W-0710 names the mapped node and the
+    bind_intraperiod_blocks node (whose method stays) in one line for the complete solve, not once per roll; another
+    solve gets its own line.  The note shows (INFO), unlike the runner logger, which the cascade pins at ERROR."""
     import logging
 
+    from flextool import run_warnings
     from flextool.engine.solve._run_model._rp_methods import _fix_start_end_chains_forward
 
     provider = _Provider({
@@ -1248,16 +1248,20 @@ def test_fix_start_end_blocks_line_is_logged_once_per_solve(caplog):
             "bind_within_solve", "bind_intraperiod_blocks"]}),
         "input/node__storage_start_end_method": pl.DataFrame({"node": ["a", "g"], "storage_start_end_method": [
             "fix_start_end", "fix_start_end"]})})
-    logged: set = set()
-    with caplog.at_level(logging.INFO, logger="test"):
-        for k in range(3):
-            _fix_start_end_chains_forward(solve=f"d_roll_{k}", provider=provider, logger=logging.getLogger("test"),
-                                          complete_solve_name="d", logged=logged)
-        _fix_start_end_chains_forward(solve="other", provider=provider, logger=logging.getLogger("test"),
-                                      complete_solve_name="other", logged=logged)
-    lines = [r.getMessage() for r in caplog.records]
-    assert sum("'a'" in m for m in lines) == 1
-    assert [m.split("'")[1] for m in lines if "'g'" in m] == ["d_roll_0", "other"]
+    run_warnings.start_run()
+    try:
+        with caplog.at_level(logging.INFO, logger=run_warnings.LOGGER_NAME):
+            for k in range(3):
+                _fix_start_end_chains_forward(solve=f"d_roll_{k}", provider=provider, complete_solve_name=f"d_roll_{k}")
+            _fix_start_end_chains_forward(solve="other", provider=provider, complete_solve_name="other")
+        lines = [r.getMessage() for r in caplog.records
+                 if r.name == run_warnings.LOGGER_NAME and r.levelno == logging.INFO]
+    finally:
+        run_warnings.start_run()
+    assert lines == [
+        "Note: storage_binding_method not used with fix_start_end in 'd' (2 cases, e.g. 'a') [W-0710]",
+        "Note: storage_binding_method not used with fix_start_end in 'other' ('g') [W-0710]",
+    ], lines
 
 
 # ---------------------------------------------------------------------------

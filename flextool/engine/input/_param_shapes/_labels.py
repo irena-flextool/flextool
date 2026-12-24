@@ -59,7 +59,7 @@ def _normalise_label(n: "str | None") -> "str | None":
 # For facet-leaf shapes every slot is ``None`` — the author chooses the
 # ``index_name`` per parameter value (``"tier"``, ``"i"``, ``"x"``, ...
 # are all valid) so structural detection MUST NOT rely on a canonical
-# label.  Phase A routes facet recognition through the registry
+# label.  Facet recognition goes through the registry
 # allow-list in :func:`resolve_param_shape` instead (see
 # :func:`_recognise_facet_shape`).  Listing the slots as ``None`` here
 # documents "label-agnostic" semantics — and keeps
@@ -142,8 +142,7 @@ def _shape_from_indices(index_names: "list[str | None]",
     here for *explicit* mismatches.  Empty / ``None`` / spinedb_api's
     ``"x"`` silent default propagate as ambiguity → ``return None``,
     letting the caller fall through to whatever non-resolver pathway
-    the seed used to fill (see Δ.18+ punch-list to clean up fixtures
-    that author Maps without ``index_name``).
+    the seed used to fill.
 
     Returns ``None`` when at least one level is a silent default
     (cannot disambiguate without DB-side authoring fix).
@@ -159,7 +158,7 @@ def _shape_from_indices(index_names: "list[str | None]",
     # falls back).  We DON'T raise here because the spinedb_api default
     # is a silent oversight, not a deliberate mismatch.
     #
-    # Phase A note: registry-driven recognition of facet-leaf shapes
+    # Registry-driven recognition of facet-leaf shapes
     # (``MAP_TIER_FACET``, ``MAP_PERIOD_TIER_FACET``) does NOT live
     # here — :func:`resolve_param_shape` handles it via the allow-list
     # because the user can author any ``index_name`` they want for the

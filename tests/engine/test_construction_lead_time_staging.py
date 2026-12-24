@@ -11,7 +11,7 @@ period falls in the (pre-reveal) window it is already tied.
 
 This pins the provable backbone of §4.2 without the LP: **which order
 periods can make capacity available at the reveal period** under each lead
-time.  On the §4.2 calendar (p1=0, p2=5, p3=8, p4=20), reveal at p3, window
+time.  On the §4.2 calendar (p1=0, p2=5, p3=8, p4=20: ``years_represented`` 5, 3, 12, 1), reveal at p3, window
 = {p1, p2}:
 
 * solar (L=1) — a post-reveal order (p3) already serves p3 -> REACTS
@@ -31,7 +31,8 @@ from flextool.engine.preprocess.params._cohorts import invest_alive, invest_coho
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
 
 PERIODS = ["p1", "p2", "p3", "p4"]
-YEARS = [0.0, 5.0, 8.0, 20.0]
+# The periods start at 0, 5, 8 and 20 years; the horizon ends at 21.
+YEARS_REPRESENTED = [5.0, 3.0, 12.0, 1.0]
 REVEAL = "p3"
 WINDOW = {"p1", "p2"}  # pre-reveal (shared investment periods)
 
@@ -61,9 +62,9 @@ def _source(entity, lead, method="closest_seam"):
     return _StubSource(
         {"unit": pl.DataFrame({"name": [entity]})},
         {
-            ("solve", "years_from_start"): pl.DataFrame({
+            ("solve", "years_represented"): pl.DataFrame({
                 "name": ["s"] * len(PERIODS),
-                "period": PERIODS, "value": YEARS,
+                "period": PERIODS, "value": YEARS_REPRESENTED,
             }),
             ("unit", "lifetime_method"): pl.DataFrame(
                 {"name": [entity], "value": ["reinvest_automatic"]}),

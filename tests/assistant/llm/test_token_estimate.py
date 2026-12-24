@@ -1,4 +1,4 @@
-"""The digit-aware token estimate stays above real tokenizers on result JSON (P3 §8 test 11; critique B2).
+"""The digit-aware token estimate stays above real tokenizers on result JSON.
 
 ``data/result_floats.json`` is a committed query result (two nodes × time steps, values with 10 significant
 digits, as query_result rounds them), 5 995 characters.  Its token counts were computed once, offline, by an
@@ -29,5 +29,5 @@ def test_the_estimate_is_not_below_the_real_tokenizers():
     estimate = approx_tokens(text, "json")
     assert estimate >= QWEN25_TOKENS
     assert estimate >= O200K_TOKENS
-    # …and does not over-estimate o200k by more than the critique's measured 1.8×.
+    # …and does not over-estimate o200k by more than the measured 1.8×.
     assert estimate <= 1.8 * O200K_TOKENS

@@ -43,6 +43,7 @@ from flextool.engine.preprocess._provider_io import (
     _read_keyed3_float,
     _read_keyed4_float,
     _read_keyed5_float,
+    _read_pairs_to_dict,
     _read_singles,
 )
 
@@ -135,25 +136,6 @@ def _read_pdt(path: Path,
     return out
 
 
-def _read_p_3(path: Path,
-               *, provider: "object | None" = None) -> dict[tuple[str, str, str], float]:
-    """4-col frame: (e1, e2, param, value)."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c = [_cell_str(row[i]) for i in range(3)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2])] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
 def _read_pbt_3(path: Path,
                  *, provider: "object | None" = None) -> dict[tuple[str, str, str, str, str, str], float]:
     """7-col frame: (e1, e2, param, branch, time_start, time, value)."""
@@ -170,39 +152,6 @@ def _read_pbt_3(path: Path,
                 out[(c[0], c[1], c[2], c[3], c[4], c[5])] = float(row[6])
             except (ValueError, TypeError):
                 continue
-    return out
-
-
-def _read_pairs_to_dict(path: Path, key_col: int,
-                         *, provider: "object | None" = None) -> dict[str, list[str]]:
-    """Generic two-col frame → ``key_col → list[other_col]``."""
-    out: dict[str, list[str]] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    other_col = 1 - key_col
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.setdefault((c0, c1)[key_col], []).append((c0, c1)[other_col])
-    return out
-
-
-def _read_period_branch(path: Path,
-                         *, provider: "object | None" = None) -> dict[str, list[str]]:
-    """Build ``d → [db]`` from ``period__branch`` (col0=db, col1=d)."""
-    out: dict[str, list[str]] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.setdefault(c1, []).append(c0)
     return out
 
 
@@ -233,7 +182,7 @@ def _read_period_branch(path: Path,
 # * a period of a solve that runs ``dispatch_realization_method`` ``deterministic`` with ``stochastic_branches``
 #   (``read_first`` = ``flat``): the realized branch flattened into one timeline.  Its rows list the analysis times
 #   of the ``realized: yes`` rows, the one nearest to the solve's or roll's start first (``_stochastic.
-#   realized_analysis_times``), one tier each: a value cell reads the nearest analysis time whose realized series
+#   RealizedTimes``), one tier each: a value cell reads the nearest analysis time whose realized series
 #   has a value for it.  A step no realized series covers is an input error
 #   (:func:`_check_pre_reveal_reads_have_forecast`).
 #
@@ -389,7 +338,7 @@ def _anchor_fan_members(period_branch_csv: Path,
 # and how the user puts it in a group with ``include_stochastics``.
 def _subject(kind: str, ent: tuple, labels: "dict[str, str] | None" = None) -> str:
     """How a message names entity *ent* of *kind*; *labels* (``{state node: storage}``) names a built-in storage's
-    internal state node by its storage (D16)."""
+    internal state node by its storage."""
     if kind == "node" and labels and ent[0] in labels:
         return f"storage '{labels[ent[0]]}'"
     if kind == "reserve":
@@ -846,7 +795,7 @@ def inherit_pd_branch_periods(pd: dict, pe_for_d: "dict[str, list[str]]", *,
 
     Returns ``pd`` itself when nothing is added (deterministic solves: every pair is a self row; no
     polars frame is built then).  Otherwise a new dict: the authored entries first, the inherited
-    ones after.  Both the legacy loops and their vectorized twins read the result.
+    ones after.
     """
     periods = set(periods)
     candidates = sorted({(a, br) for br, anchors in pe_for_d.items() if br in periods
@@ -928,7 +877,7 @@ class PdLookup:
     ) -> None:
         self._pd = _read_keyed3_float(pd_csv, provider=provider)
         self._p = _read_keyed2_float(p_csv, provider=provider)
-        self._branches_for_d = _read_period_branch(period_branch_csv, provider=provider)
+        self._branches_for_d = _read_pairs_to_dict(period_branch_csv, key_col=1, provider=provider)
 
     def get(self, e: str, param: str, d: str) -> float:
         if (e, param, d) in self._pd:
@@ -1127,7 +1076,7 @@ class PdtLookupPerSide:
         self._pbt = _read_pbt_3(pbt_csv, provider=provider)
         self._pd = _read_keyed4_float(pd_csv, provider=provider)
         self._pt = _read_keyed4_float(pt_csv, provider=provider)
-        self._p = _read_p_3(p_csv, provider=provider)
+        self._p = _read_keyed3_float(p_csv, provider=provider)
         self._ts_for_d = _read_pairs_to_dict(period_time_first_csv, key_col=0, provider=provider)
         self._tb_for_d = _read_pairs_to_dict(solve_branch_csv, key_col=0, provider=provider)
         self._pe_for_d = _read_pairs_to_dict(period_branch_csv, key_col=1, provider=provider)

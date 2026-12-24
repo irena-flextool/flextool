@@ -22,7 +22,6 @@ the actual displayed figure's fill colors before and after the edit.
 Must run under ``xvfb-run -a`` (creates a real Tk root).
 """
 
-import threading
 import tkinter as tk
 
 import matplotlib
@@ -76,6 +75,9 @@ class _FakeCanvas:
     def show_message(self, text):
         self.message = text
 
+    def available_size_in(self):
+        return None             # not laid out: the configured sizes
+
 
 class _SyncExecutor:
     """Run submitted work inline so the (single-threaded) test stays on the
@@ -104,8 +106,6 @@ class _RecolorViewer(ResultViewer):
         # Dispatch order/ylim caches _apply_color_settings invalidates.
         self._dispatch_ylims = {}
         self._dispatch_columns = {}
-        self._figure_cache = {}
-        self._figure_cache_lock = threading.Lock()
         self._parquet_cache_key = ("", "")
         self._parquet_cache_df = None
         self._break_times_cache = {}
@@ -121,13 +121,11 @@ class _RecolorViewer(ResultViewer):
         scen, entry, variant = self._replot_target
         self._display_from_parquet(scen, entry, variant)
 
-    # With the synchronous executor everything runs on the main thread, so
-    # after(0, cb) fires the callback inline exactly as Tk eventually would.
-    def after(self, ms, func=None, *args):
-        if func is None:
-            return None
-        func(*args)
-        return None
+    # With the synchronous executor everything runs on the main thread, so the
+    # post to the main thread runs the callback inline exactly as the main
+    # window's queue eventually would.
+    def _post_to_main(self, fn, *args):
+        fn(*args)
 
     # Real PlotConfig from our in-memory config dict.
     def _load_plot_config(self, result_key, sub_config):
@@ -151,9 +149,6 @@ class _RecolorViewer(ResultViewer):
         return None
 
     def _cancel_placeholder(self):
-        return None
-
-    def _prefetch_adjacent(self, *a, **k):
         return None
 
     def _get_axis_manifest(self):
@@ -436,17 +431,21 @@ def test_display_dispatch_iid_records_last_iid():
         _display_node_dispatch=lambda scen, node: rendered.append(("node", node)),
         _plot_canvas=types.SimpleNamespace(show_message=lambda m: None),
         _offer_dispatch_views=lambda scen, kind, entity: "Dispatch",
+        _supersede_render=lambda: None,
+        _file_index=0,
+        _file_count=1,
+        _update_file_nav=lambda: None,
     )
     route = types.MethodType(ResultViewer._display_dispatch_iid, stub)
 
-    route("S1", "dispatch_Ireland")           # nodeGroup
-    assert stub._last_dispatch_iid == "dispatch_Ireland"
+    route("S1", "dispatch_north")           # nodeGroup
+    assert stub._last_dispatch_iid == "dispatch_north"
     route("S1", "dispatchnode_n1")            # node
     assert stub._last_dispatch_iid == "dispatchnode_n1"
     # The non-plotting "Ungrouped nodes" container must NOT overwrite it.
     route("S1", "dispatch_Ungrouped nodes")
     assert stub._last_dispatch_iid == "dispatchnode_n1"
-    assert rendered == [("group", "Ireland"), ("node", "n1")]
+    assert rendered == [("group", "north"), ("node", "n1")]
 
 
 def test_trigger_replot_dispatch_falls_back_to_last_iid_when_no_selection():
@@ -477,22 +476,50 @@ def test_trigger_replot_dispatch_falls_back_to_last_iid_when_no_selection():
             _last_dispatch_iid=last,
             _plot_canvas=types.SimpleNamespace(show_message=lambda m: None),
             _display_dispatch_iid=lambda scen, iid: calls.append((scen, iid)),
+            _supersede_render=lambda: None,
         )
 
     # Empty selection → falls back to the last rendered dispatch iid.
-    replot = types.MethodType(ResultViewer._trigger_replot, _make((), "dispatch_Ireland"))
+    replot = types.MethodType(ResultViewer._trigger_replot, _make((), "dispatch_north"))
     replot()
-    assert calls == [("S1", "dispatch_Ireland")]
+    assert calls == [("S1", "dispatch_north")]
 
     # Live selection present → uses it (preferred over the fallback).
     calls.clear()
     replot = types.MethodType(
-        ResultViewer._trigger_replot, _make(("dispatch_Cyprus",), "dispatch_Ireland"))
+        ResultViewer._trigger_replot, _make(("dispatch_south",), "dispatch_north"))
     replot()
-    assert calls == [("S1", "dispatch_Cyprus")]
+    assert calls == [("S1", "dispatch_south")]
 
     # No selection and no last iid → clean no-op (no crash).
     calls.clear()
     replot = types.MethodType(ResultViewer._trigger_replot, _make((), None))
     replot()
     assert calls == []
+
+
+@pytest.mark.parametrize(("plan_result", "message"),
+                         [(RuntimeError("boom"), "Plot error: boom"),
+                          (None, "No plottable data for Storage state")])
+def test_a_plot_without_a_plan_shows_why(tk_root, tmp_path, monkeypatch, plan_result, message):
+    """The plan is the viewer's only way to draw a plot: when it cannot be built the error is shown (no figure
+    drawn another way), and a plan without data says so."""
+    import shutil
+
+    import flextool.plot_outputs.plan as plan_mod
+
+    proj, settings_path, plot_cfg = _make_project(tmp_path, legacy_plan=False, empty_initial=False)
+    shutil.rmtree(proj / "output_parquet" / SCEN / "plot_plans")      # no saved plan: computed live
+
+    def _live_plan(*args, **kwargs):
+        if isinstance(plan_result, Exception):
+            raise plan_result
+        return plan_result
+
+    monkeypatch.setattr(plan_mod, "compute_live_plan", _live_plan)
+    viewer = _RecolorViewer(tk_root, proj, plot_cfg, settings_path)
+    viewer._file_count, viewer._file_index = 5, 2          # the previous plot's pages
+    viewer._display_from_parquet(SCEN, None, _Variant())
+    assert viewer._plot_canvas.figure is None
+    assert viewer._plot_canvas.message == message
+    assert (viewer._file_count, viewer._file_index) == (1, 0)

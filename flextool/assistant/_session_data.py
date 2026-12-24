@@ -90,11 +90,11 @@ SESSION_MESSAGES: dict[str, str] = {
                        "question uses fewer steps."),
 }
 
-#: The kinds of the session's own user messages (P3 §4.7): the note request, the first message of a fresh context and
+#: The kinds of the session's own user messages: the note request, the first message of a fresh context and
 #: the "tool limit reached" instruction.  One the model did not answer is dropped, never merged into a question.
 CONTROL_KINDS = frozenset({"note_request", "continuation", "limit"})
 
-#: The compaction rhythm without a budget (P1-O4).
+#: The compaction rhythm without a budget.
 DEFAULT_COMPACTION_EVERY = 6
 DEFAULT_KEEP_RECENT_TURNS = 2
 #: A local model's reply whose reported prompt fills this share of the loaded context was cut by the server.
@@ -127,12 +127,12 @@ class TurnCaps:
     max_rounds: int = 8
     max_calls_per_round: int = 8
     max_output_tokens: int | None = None        # None: the preset's default
-    max_calls_per_turn: int | None = None       # None: no limit per question (P1)
-    max_continuations: int = 0                  # fresh-context parts after the first (P3 §4.7)
+    max_calls_per_turn: int | None = None       # None: no limit per question
+    max_continuations: int = 0                  # fresh-context parts after the first
 
     @classmethod
     def for_tier(cls, tier: str, *, free_tier: bool = False) -> TurnCaps:
-        """The caps of a level (internal or user-facing name) without a window (P3 §4.1)."""
+        """The caps of a level (internal or user-facing name) without a window."""
         b = (budget_module.FREE_TIER_BUDGETS if free_tier else budget_module.LEVEL_BUDGETS)[prompt.level_name(tier)]
         return cls(max_rounds=b.max_rounds, max_calls_per_round=b.max_calls_per_round,
                    max_calls_per_turn=b.max_calls_per_turn, max_continuations=b.max_continuations)
@@ -147,7 +147,7 @@ class TurnCaps:
 
 def result_caps_for(tier: str, facts: ModelFacts | None, override: str | None = None, *,
                     local: bool = False) -> caps_module.Caps:
-    """The result caps of a level for a model with *facts* (P3 §4.3): the window's caps (defaults and ceilings),
+    """The result caps of a level for a model with *facts*: the window's caps (defaults and ceilings),
     with *override* (``--result-cap``) as the defaults under them."""
     from flextool.assistant.tiers import context_window
 
@@ -174,7 +174,7 @@ class TurnResult:
     usage: list[Usage] = field(default_factory=list)
     requests: list[RequestTokens] = field(default_factory=list)     # one per request that reached the model
     calls: int = 0                  # tool calls the model asked for and that counted against the turn
-    continuations: int = 0          # fresh-context parts after the first (P3 §4.7)
+    continuations: int = 0          # fresh-context parts after the first
     repeated: bool = False          # stopped because a fresh part repeated earlier tool calls
 
 
@@ -204,7 +204,7 @@ def normalise_tool_name(name: str) -> str:
 
 
 def internal_fault(exc: BaseException) -> LLMError:
-    """The error of a turn that ended on an exception of FlexTool itself (review G11, C5-3): a conversation file of
+    """The error of a turn that ended on an exception of FlexTool itself: a conversation file of
     a newer FlexTool says so; anything else is an internal fault to report."""
     if isinstance(exc, _files.NewerFormat):
         return make_error(InternalFault, "newer_format", ErrorContext(), message_fields={"text": str(exc)})
@@ -230,7 +230,7 @@ class _Carried:
 
 
 #: Free-text arguments, compared without case and inner spacing (search_docs, find_result_tables).  Every other
-#: text is a name, and FlexTool names are case-sensitive (review G11, C5-5).
+#: text is a name, and FlexTool names are case-sensitive.
 _CASE_FREE_ARGS = frozenset({"query"})
 
 

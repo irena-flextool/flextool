@@ -140,7 +140,7 @@ def test_scenario_csv_sidecars(test_db_url: str, test_solver_config_dir: Path, t
         output_config_path=str(REPO_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
         fallback_output_location=str(tmp_path), raw_output_dir=str(tmp_path / "output_raw"),
         write_methods=["csv"], solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=last.flex_data_provider,
     )
     csv_dir = tmp_path / "output_csv" / SCENARIO

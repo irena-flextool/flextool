@@ -1,6 +1,6 @@
 """Build the small FlexTool database of the item 230 solver checks.
 
-Used by ``test_item230_commercial_shims.py`` and, with real solver licences, by hand (see
+Used by ``test_commercial_solver_shims.py`` and, with real solver licences, by hand (see
 ``specs/item230_colleague_checklist.md``)::
 
     python tests/engine/commercial_shim/make_check_db.py <folder>

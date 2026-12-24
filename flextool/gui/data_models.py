@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 #: The UI body font size, in points, until the user picks another (UI settings -> UI font size).
 DEFAULT_FONT_SIZE_PT = 9
@@ -163,7 +164,9 @@ class ProjectSettings:
     calib_rp_scenario_mode: str = "add"  # "detached" | "add" | "new_scenario"
     calib_selected_solves: list[str] = field(default_factory=list)
     calib_max_iterations: int = 8
-    calib_sizing: str = "timed"  # "timed" | "uniform"
+    # "timed" | "uniform"; the calibrator's DEFAULT_SIZING (calibrate/_sizing.py),
+    # kept literal so the window does not import the engine at start; a test pins it.
+    calib_sizing: str = "timed"
     calib_overshoot_pct: float = 0.0
     calib_damping_first: float = 1.0
     calib_damping_remaining: float = 0.5
@@ -174,7 +177,8 @@ class ProjectSettings:
     single_plot_settings: PlotSettings = field(default_factory=PlotSettings)
     comparison_plot_settings: PlotSettings = field(default_factory=PlotSettings)
 
-    # Input source numbers: source name -> number (live sources only).
+    # Input source numbers of the live sources, keyed by the source's project-relative path
+    # (``scenario_key.source_key``: ``input_sources/<file>`` or the external reference's path).
     input_source_numbers: dict[str, int] = field(default_factory=dict)
 
     # Persistent per-number source identity: str(number) -> SourceRecord.
@@ -187,24 +191,29 @@ class ProjectSettings:
     # Files are read in place (not copied into input_sources/).
     external_refs: dict[str, str] = field(default_factory=dict)
 
-    # Bare-name ownership for executed scenario folders.
-    # Maps scenario_name -> source_number. Scenarios in this map write to
-    # ``output_parquet/<name>/`` (no suffix); other sources with the same
-    # scenario name write to ``output_parquet/<name>_<src#>/``.
+    # The source of a bare result folder ``output_parquet/<name>/`` written by a FlexTool version that wrote
+    # bare folders from the window: scenario_name -> source_number.  Read only; new runs write
+    # ``output_parquet/<name>_<src#>/`` (``scenario_key``).
     bare_output_owners: dict[str, int] = field(default_factory=dict)
 
-    # Ordered list of scenario names for execution
+    # Every scenario list below holds the keys "<source number>|<scenario>" (scenario_key.format_key; a result
+    # folder written from outside the window is "0|<folder>").
+
+    # The order of the available scenarios
     scenario_order: list[str] = field(default_factory=list)
 
-    # User-ordered list of executed-scenario names for the result viewer
-    # tree (drag/Alt+Up/Down reordering). New scenarios are appended at the
-    # end of this list when first seen. Names that no longer exist on disk
+    # User-ordered list of the result folders for the result viewer's comparison
+    # tree (drag/Alt+Up/Down reordering). New folders are appended at the
+    # end of this list when first seen. Folders that no longer exist on disk
     # are pruned at next scan.
     executed_scenario_order: list[str] = field(default_factory=list)
 
     # Scenarios used for the last comparison outputs
     comp_plots_scenarios: list[str] = field(default_factory=list)
     comp_excel_scenarios: list[str] = field(default_factory=list)
+    # The workbook the last comparison Excel wrote, relative to the project folder
+    # (project_paths.comparison_workbook: its name gives only the member count).
+    comp_excel_workbook: str = ""
 
     # Scenarios ticked in the result-viewer comparison mode. Distinct from
     # comp_plots_scenarios (which tracks the last run) because the viewer's
@@ -212,9 +221,9 @@ class ProjectSettings:
     comp_viewer_scenarios: list[str] = field(default_factory=list)
 
     # Persisted checkbox states
-    checked_input_sources: list[str] = field(default_factory=list)    # source names
+    checked_input_sources: list[str] = field(default_factory=list)    # source keys (scenario_key.source_key)
     checked_available_scenarios: list[str] = field(default_factory=list)  # "source_number|name" keys
-    checked_executed_scenarios: list[str] = field(default_factory=list)   # scenario names
+    checked_executed_scenarios: list[str] = field(default_factory=list)   # "source_number|name" keys
 
     # Result viewer settings
     viewer_settings: ViewerSettings = field(default_factory=ViewerSettings)
@@ -227,19 +236,12 @@ class ProjectSettings:
     # Per-project execution limits — primary source of truth for the
     # execution manager.  Defaults match the conservative single-job
     # profile the user prefers as a baseline (1 worker, 1 core, auto
-    # budget, 0.5 GB reserve, no swap).  GlobalSettings still carries
-    # the same fields as a legacy fallback; see ExecutionManager.
+    # budget, 0.5 GB reserve, no swap).
     execution_limits: "ExecutionLimits" = field(
         default_factory=lambda: ExecutionLimits()
     )
-    # Last chosen "Max. parallel executions" for this project. 0 means
-    # "use the GlobalSettings fallback"; otherwise an explicit value
-    # honoured by ExecutionManager.
+    # Last chosen "Max. parallel executions" for this project.
     max_workers: int = 1
-
-    # Transient flag (not persisted): set by execution manager when scenarios
-    # finish, cleared by the result viewer when it picks up the changes.
-    scenarios_changed: bool = field(default=False, repr=False)
 
 
 @dataclass
@@ -247,9 +249,7 @@ class ExecutionLimits:
     """Per-machine resource limits for FlexTool subprocess execution.
 
     Primary storage is ``ProjectSettings.execution_limits`` (per-project
-    settings.yaml).  ``GlobalSettings.execution_limits`` is retained as a
-    legacy fallback for projects whose settings.yaml predates the
-    per-project field.  A value of 0 / 0.0 means "auto" (compute at
+    settings.yaml).  A value of 0 / 0.0 means "auto" (compute at
     dispatch time from system info).
     """
     max_cores_per_job: int = 1            # "Threads per run": passed as --threads to each subprocess
@@ -273,14 +273,6 @@ class GlobalSettings:
     exec_jobs_geometry: dict[str, str] = field(default_factory=dict)
     # Saved main-window placement, same per-configuration scheme as above.
     main_window_geometry: dict[str, str] = field(default_factory=dict)
-    # Legacy fallback for projects whose settings.yaml predates the
-    # per-project ``max_workers`` field.  0 means "not set yet".
-    max_workers: int = 0
-    # Legacy fallback for projects whose settings.yaml predates the
-    # per-project ``execution_limits`` field.  ExecutionManager reads
-    # ProjectSettings first and only consults this when the project
-    # field is missing / empty.
-    execution_limits: ExecutionLimits = field(default_factory=ExecutionLimits)
     font_size_pt: int = DEFAULT_FONT_SIZE_PT  # body / menu / heading base size
     code_font_size_pt: int = 0    # TkFixedFont (logs, code views); 0 = auto = body
     # Check PyPI / the git remote for a newer version once at startup.
@@ -301,7 +293,7 @@ class SourceRecord:
     """Persistent identity of an input source, keyed by its source number.
 
     Stored in ``ProjectSettings.source_registry`` as ``str(number) ->
-    SourceRecord``. Unlike ``input_source_numbers`` (a live name→number
+    SourceRecord``. Unlike ``input_source_numbers`` (a live path→number
     index), this record **survives deletion of the underlying file** so
     that:
 
@@ -348,14 +340,36 @@ class InputSourceInfo:
     frozen_label: str | None = None
     # The frozen marker and version for the status tooltip ("" when not frozen).
     frozen_note: str = ""
+    # The FlexTool data version a workbook (xlsx, ods) records, None for a database or a workbook without one;
+    # the row shows it when it is not this FlexTool's (``version_mark``).
+    data_version: int | None = None
+
+    @property
+    def key(self) -> str:
+        """The source's identity (``scenario_key.source_key``): its project-relative path.  An internal and an
+        external file may have the same name, never the same key."""
+        from flextool.scenario_key import source_key
+
+        return source_key(self.name, self.external_rel_path)
+
+    @property
+    def version_mark(self) -> str:
+        """`` (v<N>)`` after the row's name when the workbook's data version is not this FlexTool's, else ``""``."""
+        from flextool.update_flextool import FLEXTOOL_DB_VERSION
+
+        if self.data_version is None or self.data_version == FLEXTOOL_DB_VERSION:
+            return ""
+        return f" (v{self.data_version})"
 
 
 @dataclass
 class ScenarioInfo:
-    """Information about an available scenario."""
+    """Information about an available scenario.  ``source_path`` is the source's file (an external reference
+    resolved), which a run reads: two sources may have the same ``source_name``."""
     name: str
     source_number: int
     source_name: str
+    source_path: Path
 
 
 @dataclass

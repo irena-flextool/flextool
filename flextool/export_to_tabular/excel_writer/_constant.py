@@ -1,5 +1,4 @@
-"""The constant and link sheets, in the v1 and the v2 (self-describing) format, with the row collectors of the
-constant sheets.
+"""The constant and link sheets, with the row collectors of the constant sheets.
 
 Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstring)."""
 
@@ -9,38 +8,40 @@ from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
 
-from spinedb_api import Map
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
-    description_cell_value,
     add_navigate_link,
-    auto_column_width,
-    format_constant_sheet,
     format_constant_sheet_v2,
-    format_link_sheet,
     format_link_sheet_v2,
     finish_link_sheet,
     finish_standard_sheet,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import ENTITY_DESCRIPTION, ENTITY_EXISTENCE
 from flextool.export_to_tabular.excel_writer._common import (
     _find_alternatives_for_entity,
     _get_direction,
     _get_extra_columns_for_entity,
+    _index_texts,
     _is_array,
     _is_map,
     _is_scalar,
+    _leaf,
     _to_native,
+    add_entity_description,
+    home_marker,
+    merge_orders,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
+    ENTITY_COLUMNS_METADATA,
     _add_data_validation,
     _build_entity_def_label,
+    list_validation,
     _build_filter_label,
     _get_param_data_type,
     _get_param_default_string,
-    _lock_metadata_cells,
     _outline_parameter_groups,
     _param_description,
     _param_notes,
@@ -48,297 +49,6 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _write_metadata_rows,
     _write_param_reference,
 )
-
-
-# ---------------------------------------------------------------------------
-# Constant sheet
-# ---------------------------------------------------------------------------
-
-
-def write_constant_sheet(
-    ws: Worksheet,
-    spec: SheetSpec,
-    db_contents: DatabaseContents,
-) -> None:
-    """Write a constant-layout sheet."""
-    # Build header columns
-    headers: list[str] = ["alternative"]
-    headers.extend(spec.entity_columns)
-    headers.extend(spec.extra_entity_columns)
-    # Pre-EA params (e.g. node_type for node_c) go before Entity Alternative
-    if spec.pre_ea_params:
-        headers.extend(spec.pre_ea_params)
-    if spec.has_entity_alternative:
-        headers.append("Entity Alternative")
-    if spec.direction_column:
-        headers.append(spec.direction_column)
-    if spec.unpack_index_column:
-        headers.append(spec.unpack_index_column)
-
-    # Parameter columns (pre_ea_params already in headers, not repeated here)
-    param_headers: list[str] = list(spec.parameter_names)
-
-    all_headers = headers + param_headers
-
-    # --- Row 1: descriptions ---
-    ws.cell(row=1, column=1, value="navigate")
-    len(headers)
-    for col_idx, hdr in enumerate(all_headers, start=1):
-        if hdr == "Entity Alternative":
-            ws.cell(row=1, column=col_idx, value="Whether the entity is active in this alternative.")
-        elif hdr in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[hdr]))
-
-    # --- Row 2: headers ---
-    for col_idx, hdr in enumerate(all_headers, start=1):
-        ws.cell(row=2, column=col_idx, value=hdr)
-
-    # --- Collect data rows ---
-    data_rows: list[list[Any]] = []
-
-    if spec.unpack_index_column:
-        _collect_unpack_rows(data_rows, spec, db_contents, headers, param_headers)
-    else:
-        _collect_constant_rows(data_rows, spec, db_contents, headers, param_headers)
-
-    # --- Sort rows ---
-    data_rows.sort(key=lambda r: tuple(str(v) if v is not None else "" for v in r))
-
-    # --- Write data rows ---
-    for row_idx, row_data in enumerate(data_rows, start=3):
-        for col_idx, value in enumerate(row_data, start=1):
-            if value is not None:
-                ws.cell(row=row_idx, column=col_idx, value=value)
-
-    # --- Formatting ---
-    n_entity_cols = len(spec.entity_columns)
-    n_extra = len(spec.extra_entity_columns) + len(spec.pre_ea_params)
-    if spec.has_entity_alternative:
-        n_extra += 1
-    if spec.direction_column:
-        n_extra += 1
-    if spec.unpack_index_column:
-        n_extra += 1
-
-    format_constant_sheet(ws, n_entity_cols, n_extra, has_entity_alt=False)
-    add_navigate_link(ws)
-    auto_column_width(ws)
-
-
-def _collect_constant_rows(
-    data_rows: list[list[Any]],
-    spec: SheetSpec,
-    db_contents: DatabaseContents,
-    headers: list[str],
-    param_headers: list[str],
-) -> None:
-    """Collect rows for a regular (non-unpack) constant sheet."""
-    for entity_class in spec.entity_classes:
-        entities = db_contents.entities.get(entity_class, [])
-        direction = _get_direction(entity_class, spec)
-
-        for entity in entities:
-            entity_byname = entity["entity_byname"]
-            alts = _find_alternatives_for_entity(
-                entity_class, entity_byname, spec, db_contents
-            )
-
-            for alt in alts:
-                row: list[Any] = [alt]
-
-                # Entity elements
-                for elem in entity_byname:
-                    row.append(str(_to_native(elem)))
-
-                # Extra entity columns
-                if spec.extra_entity_columns:
-                    extras = _get_extra_columns_for_entity(
-                        entity_byname, entity_class, spec, db_contents
-                    )
-                    row.extend(extras)
-
-                # Pre-EA params (e.g. node_type for node_c)
-                for pname in spec.pre_ea_params:
-                    key = (entity_class, entity_byname, pname, alt)
-                    value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_scalar(value):
-                        row.append(_to_native(value))
-                    else:
-                        row.append(None)
-
-                # Entity Alternative (after entity cols + pre-EA, before direction)
-                if spec.has_entity_alternative:
-                    ea_key = (entity_class, entity_byname, alt)
-                    ea_val = db_contents.entity_alternatives.get(ea_key)
-                    row.append(ea_val if ea_val is not None else None)
-
-                # Direction
-                if spec.direction_column:
-                    row.append(direction)
-
-                # Parameter values — check for Arrays that need expansion
-                param_values: list[Any] = []
-                has_array = False
-                array_param_idx: int | None = None
-                array_elements: list[Any] = []
-
-                for pi, pname in enumerate(spec.parameter_names):
-                    key = (entity_class, entity_byname, pname, alt)
-                    value = db_contents.parameter_values.get(key)
-
-                    if value is None:
-                        param_values.append(None)
-                    elif _is_map(value):
-                        # Maps go on _p or _t sheets, not constant
-                        param_values.append(None)
-                    elif _is_array(value):
-                        has_array = True
-                        array_param_idx = pi
-                        array_elements = [_to_native(v) for v in value.values]
-                        param_values.append(None)  # placeholder
-                    elif _is_scalar(value):
-                        param_values.append(_to_native(value))
-                    else:
-                        param_values.append(None)
-
-                if has_array and array_elements:
-                    # Expand: one row per array element
-                    for elem in array_elements:
-                        expanded_row = list(row)
-                        expanded_params = list(param_values)
-                        expanded_params[array_param_idx] = elem
-                        expanded_row.extend(expanded_params)
-                        data_rows.append(expanded_row)
-                else:
-                    row.extend(param_values)
-                    data_rows.append(row)
-
-
-def _collect_unpack_rows(
-    data_rows: list[list[Any]],
-    spec: SheetSpec,
-    db_contents: DatabaseContents,
-    headers: list[str],
-    param_headers: list[str],
-) -> None:
-    """Collect rows for an unpacked-Map constant sheet (e.g. constraint coefficients)."""
-    for entity_class in spec.entity_classes:
-        entities = db_contents.entities.get(entity_class, [])
-        direction = _get_direction(entity_class, spec)
-
-        for entity in entities:
-            entity_byname = entity["entity_byname"]
-            alts = _find_alternatives_for_entity(
-                entity_class, entity_byname, spec, db_contents
-            )
-
-            for alt in alts:
-                # Collect all map indexes across all unpack params
-                all_indexes: set[str] = set()
-                param_maps: dict[str, Map] = {}
-
-                for pname in spec.parameter_names:
-                    key = (entity_class, entity_byname, pname, alt)
-                    value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_map(value):
-                        param_maps[pname] = value
-                        for idx in value.indexes:
-                            all_indexes.add(str(_to_native(idx)))
-
-                if not all_indexes:
-                    continue
-
-                for idx_val in sorted(all_indexes):
-                    row: list[Any] = [alt]
-
-                    # Entity elements
-                    for elem in entity_byname:
-                        row.append(str(_to_native(elem)))
-
-                    # Extra entity columns
-                    if spec.extra_entity_columns:
-                        extras = _get_extra_columns_for_entity(
-                            entity_byname, entity_class, spec, db_contents
-                        )
-                        row.extend(extras)
-
-                    # Pre-EA params
-                    for pre_pname in spec.pre_ea_params:
-                        pre_key = (entity_class, entity_byname, pre_pname, alt)
-                        pre_val = db_contents.parameter_values.get(pre_key)
-                        if pre_val is not None and _is_scalar(pre_val):
-                            row.append(_to_native(pre_val))
-                        else:
-                            row.append(None)
-
-                    # Entity Alternative (after entity cols + pre-EA, before direction)
-                    if spec.has_entity_alternative:
-                        ea_key = (entity_class, entity_byname, alt)
-                        ea_val = db_contents.entity_alternatives.get(ea_key)
-                        row.append(ea_val if ea_val is not None else None)
-
-                    # Direction
-                    if spec.direction_column:
-                        row.append(direction)
-
-                    # Unpack index column
-                    row.append(idx_val)
-
-                    # Parameter values
-                    for pname in spec.parameter_names:
-                        m = param_maps.get(pname)
-                        if m is not None:
-                            # Find the value at this index
-                            found = False
-                            for mi, mv in zip(m.indexes, m.values):
-                                if str(_to_native(mi)) == idx_val:
-                                    row.append(_to_native(mv))
-                                    found = True
-                                    break
-                            if not found:
-                                row.append(None)
-                        else:
-                            row.append(None)
-
-                    data_rows.append(row)
-
-
-# ---------------------------------------------------------------------------
-# Link sheet
-# ---------------------------------------------------------------------------
-
-
-def write_link_sheet(
-    ws: Worksheet,
-    spec: SheetSpec,
-    db_contents: DatabaseContents,
-) -> None:
-    """Write a link-only (relationship) sheet."""
-    # Row 1: headers = entity dimension names
-    for col_idx, col_name in enumerate(spec.entity_columns, start=1):
-        ws.cell(row=1, column=col_idx, value=col_name)
-
-    # Collect and sort entity rows
-    entity_class = spec.entity_classes[0] if spec.entity_classes else None
-    if not entity_class:
-        format_link_sheet(ws)
-        auto_column_width(ws)
-        return
-
-    entities = db_contents.entities.get(entity_class, [])
-    rows: list[tuple] = []
-    for entity in entities:
-        byname = entity["entity_byname"]
-        rows.append(tuple(str(_to_native(v)) for v in byname))
-
-    rows.sort()
-
-    for row_idx, row_data in enumerate(rows, start=2):
-        for col_idx, value in enumerate(row_data, start=1):
-            ws.cell(row=row_idx, column=col_idx, value=value)
-
-    format_link_sheet(ws)
-    auto_column_width(ws)
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +68,8 @@ def write_constant_sheet_v2(
     Layout:
         Row 1: navigate | (empty) | description | desc/param descriptions...
         Row 2: (empty)  | (empty) | data type   | string/float...
-        Row 3: alternative | entity: X | [filter:] [index:] parameter | [entity existence] | param names...
+        Row 3: alternative | entity: X | [filter:] [index:] parameter | [entity existence | entity description]
+               | param names...
         Row 4+: data
     """
     # Determine the definition column position
@@ -399,14 +110,14 @@ def write_constant_sheet_v2(
     # Build right-side columns (from def_col onward)
     right_cols: list[str] = ["parameter"]
     if spec.has_entity_alternative:
-        right_cols.append("entity existence")
+        right_cols.extend((ENTITY_EXISTENCE, ENTITY_DESCRIPTION))
     # All parameters (pre_ea_params + parameter_names)
     all_params = list(spec.pre_ea_params) + list(spec.parameter_names)
     right_cols.extend(all_params)
 
     ws.cell(row=1, column=1, value="navigate")
-    ea_offset = 1 if spec.has_entity_alternative else 0
-    ea_meta = [("Entity existence", "string", None)] if spec.has_entity_alternative else []
+    ea_offset = 2 if spec.has_entity_alternative else 0
+    ea_meta = ENTITY_COLUMNS_METADATA if spec.has_entity_alternative else []
     def_row = _write_metadata_rows(ws, def_col, ea_meta + [
         (_param_description(spec, db_contents, pname),
          _get_param_data_type(pname, spec.entity_classes, db_contents, layout="constant"),
@@ -455,7 +166,7 @@ def write_constant_sheet_v2(
     param_data_start = def_col + 1
     if spec.has_entity_alternative:
         ea_data_col = def_col + 1
-        param_data_start = def_col + 2
+        param_data_start = def_col + 3
 
     param_col_map: dict[str, int] = {}
     for i, pname in enumerate(all_params):
@@ -486,10 +197,8 @@ def write_constant_sheet_v2(
             param_col_map=param_col_map,
         )
 
-    # --- Sort rows ---
-    data_rows.sort(key=lambda r: tuple(
-        str(v) if v is not None else "" for _, v in r
-    ))
+    # --- Sort rows by alternative and entity (stable: the rows of an entity-alternative keep their order) ---
+    data_rows.sort(key=lambda r: tuple(str(v) for col, v in r if col < def_col and col != unpack_data_col))
 
     # --- Write data rows (starting at data_start_row) ---
     for row_idx, row_cells in enumerate(data_rows, start=data_start_row):
@@ -501,7 +210,7 @@ def write_constant_sheet_v2(
     last_data_col = def_col + len(right_cols) - 1
     _write_param_reference(
         ws, last_data_col + 1, spec, db_contents, header_row=def_row,
-        n_data_rows=len(data_rows), layout="constant",
+        layout="constant",
         shown_params=all_params + list(spec.omitted_params),
     )
 
@@ -526,16 +235,9 @@ def write_constant_sheet_v2(
 
     # --- Filter dropdown for merged classes ---
     if filter_col_pos is not None and spec.direction_map:
-        from openpyxl.worksheet.datavalidation import DataValidation
         from openpyxl.utils import get_column_letter
         filter_values = sorted(set(spec.direction_map.values()))
-        filter_list = ",".join([""] + filter_values)
-        dv_filter = DataValidation(
-            type="list",
-            formula1=f'"{filter_list}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv_filter = list_validation(filter_values, ws.title, spec.direction_column or "the filter")
         dv_filter.error = f"Select: {', '.join(filter_values)}"
         dv_filter.errorTitle = spec.direction_column or "Filter"
         cl = get_column_letter(filter_col_pos)
@@ -553,14 +255,6 @@ def write_constant_sheet_v2(
     )
     _outline_parameter_groups(ws, spec, db_contents, {c: p for p, c in param_col_map.items()}, def_row)
 
-    # --- Lock metadata ---
-    _lock_metadata_cells(
-        ws,
-        meta_rows=def_row,
-        meta_cols=def_col,
-        data_start_row=data_start_row,
-        data_start_col=1,
-    )
     return _params_without_values(data_rows, param_col_map)
 
 
@@ -588,6 +282,7 @@ def _collect_constant_rows_v2(
             alts = _find_alternatives_for_entity(
                 entity_class, entity_byname, spec, db_contents
             )
+            first_row = len(data_rows)
 
             for alt in alts:
                 cells: list[tuple[int, Any]] = []
@@ -628,6 +323,10 @@ def _collect_constant_rows_v2(
 
                 for pname in all_params:
                     key = (entity_class, entity_byname, pname, alt)
+                    marker = home_marker(spec, db_contents, key)
+                    if marker is not None:
+                        param_values[pname] = marker
+                        continue
                     value = db_contents.parameter_values.get(key)
 
                     if value is None:
@@ -660,6 +359,9 @@ def _collect_constant_rows_v2(
                             cells.append((param_col_map[pname], param_values[pname]))
                     data_rows.append(cells)
 
+            if ea_data_col is not None:
+                add_entity_description(data_rows, first_row, ea_data_col + 1, entity)
+
 
 def _collect_unpack_rows_v2(
     data_rows: list[list[tuple[int, Any]]],
@@ -686,22 +388,35 @@ def _collect_unpack_rows_v2(
             )
 
             for alt in alts:
-                # Collect all map indexes across all unpack params
-                all_indexes: set[str] = set()
-                param_maps: dict[str, Map] = {}
-
+                # Each Map's index texts and cells in its own order; the rows keep every value's order
+                # (merge_orders), a value that cannot share them gets rows of its own.  The markers of null and
+                # empty values (on their home sheet) go on a row without an index.
+                indexed: list[tuple[str, list[str], list[Any]]] = []
+                markers: list[tuple[int, str]] = []
                 for pname in spec.parameter_names:
                     key = (entity_class, entity_byname, pname, alt)
+                    marker = home_marker(spec, db_contents, key)
+                    if marker is not None:
+                        markers.append((param_col_map[pname], marker))
+                        continue
                     value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_map(value):
-                        param_maps[pname] = value
-                        for idx in value.indexes:
-                            all_indexes.add(str(_to_native(idx)))
+                    if value is not None and _is_map(value) and len(value.indexes):
+                        indexed.append((pname, _index_texts(value.indexes), [_leaf(v) for v in value.values]))
 
-                if not all_indexes:
-                    continue
+                order, apart = merge_orders([texts for _pname, texts, _cells in indexed])
+                shared = [(param_col_map[pname], dict(zip(texts, cells)))
+                          for n, (pname, texts, cells) in enumerate(indexed) if n not in apart]
+                rows: list[tuple[str | None, list[tuple[int, Any]]]] = []
+                if markers:
+                    rows.append((None, markers))
+                for idx_val in order:
+                    rows.append((idx_val, [(col, by_index[idx_val]) for col, by_index in shared
+                                           if idx_val in by_index]))
+                for n in apart:
+                    pname, texts, values = indexed[n]
+                    rows.extend((idx_val, [(param_col_map[pname], value)]) for idx_val, value in zip(texts, values))
 
-                for idx_val in sorted(all_indexes):
+                for idx_val, value_cells in rows:
                     cells: list[tuple[int, Any]] = []
 
                     # Alternative
@@ -726,7 +441,7 @@ def _collect_unpack_rows_v2(
                         cells.append((filter_data_col, direction))
 
                     # Unpack index value
-                    if unpack_data_col is not None:
+                    if unpack_data_col is not None and idx_val is not None:
                         cells.append((unpack_data_col, idx_val))
 
                     # Entity existence
@@ -736,14 +451,7 @@ def _collect_unpack_rows_v2(
                         if ea_val is not None:
                             cells.append((ea_data_col, ea_val))
 
-                    # Parameter values from maps
-                    for pname in spec.parameter_names:
-                        m = param_maps.get(pname)
-                        if m is not None:
-                            for mi, mv in zip(m.indexes, m.values):
-                                if str(_to_native(mi)) == idx_val:
-                                    cells.append((param_col_map[pname], _to_native(mv)))
-                                    break
+                    cells.extend(value_cells)
 
                     # Pre-EA scalar params (these are not maps)
                     for pname in spec.pre_ea_params:
@@ -769,18 +477,18 @@ def write_link_sheet_v2(
 
     Layout:
         Row 1: navigate
-        Row 2: 'entity: X, Y' | dim1_name | dim2_name [| alternative | entity existence]
-        Row 3+: (empty)       | dim1_val  | dim2_val  [| alt       | TRUE / FALSE]
+        Row 2: 'entity: X, Y' | dim1_name | dim2_name [| alternative | entity existence | entity description]
+        Row 3+: (empty)       | dim1_val  | dim2_val  [| alt       | TRUE / FALSE     | text]
 
     With the entity existence columns, an entity whose activity is set in some alternatives has one row per such
-    alternative; any other entity has one row without them.
+    alternative; any other entity has one row without them.  The entity's description is on its first row.
     """
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
 
     entity_class = spec.entity_classes[0] if spec.entity_classes else None
     n_dims = len(spec.entity_columns)
-    n_cols = n_dims + (2 if spec.has_entity_alternative else 0)
+    n_cols = n_dims + (3 if spec.has_entity_alternative else 0)
 
     # Row 1: navigate
     ws.cell(row=1, column=1, value="navigate")
@@ -792,7 +500,8 @@ def write_link_sheet_v2(
         ws.cell(row=2, column=col_idx, value=col_name)
     if spec.has_entity_alternative:
         ws.cell(row=2, column=2 + n_dims, value="alternative")
-        ws.cell(row=2, column=3 + n_dims, value="entity existence")
+        ws.cell(row=2, column=3 + n_dims, value=ENTITY_EXISTENCE)
+        ws.cell(row=2, column=4 + n_dims, value=ENTITY_DESCRIPTION)
 
     if not entity_class:
         format_link_sheet_v2(ws)
@@ -806,11 +515,14 @@ def write_link_sheet_v2(
             if cls == entity_class:
                 activity.setdefault(tuple(byname), []).append((alt, active))
 
-    # Collect and sort entity rows
+    # Collect and sort entity rows; the description (on sheets with the existence columns) on an entity's first
     rows: list[tuple] = []
+    descriptions: dict[tuple, str] = {}
     for entity in db_contents.entities.get(entity_class, []):
         byname = tuple(entity["entity_byname"])
         names = tuple(str(_to_native(v)) for v in byname)
+        if spec.has_entity_alternative and entity.get("description"):
+            descriptions[names] = entity["description"]
         alts = sorted(activity.get(byname, []))
         if alts:
             rows.extend(names + (alt, "TRUE" if active else "FALSE") for alt, active in alts)
@@ -822,6 +534,9 @@ def write_link_sheet_v2(
     for row_idx, row_data in enumerate(rows, start=3):
         for col_idx, value in enumerate(row_data, start=2):
             ws.cell(row=row_idx, column=col_idx, value=value)
+        description = descriptions.pop(row_data[:n_dims], None)
+        if description:
+            ws.cell(row=row_idx, column=4 + n_dims, value=description)
 
     format_link_sheet_v2(ws)
     add_navigate_link(ws)
@@ -834,11 +549,3 @@ def write_link_sheet_v2(
         dv.sqref = f"{letter}3:{letter}{len(rows) + 500}"
         ws.add_data_validation(dv)
 
-    # --- Lock metadata ---
-    _lock_metadata_cells(
-        ws,
-        meta_rows=2,
-        meta_cols=1,
-        data_start_row=3,
-        data_start_col=2,
-    )

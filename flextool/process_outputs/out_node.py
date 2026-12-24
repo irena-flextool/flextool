@@ -80,9 +80,6 @@ def node_summary(par, s, v, r, debug):
 
     # Upward slack
     upward_slack_data = v.q_state_up.loc[:, v.q_state_up.columns.get_level_values('node').isin(balanced_nodes.intersection(nodes))].clip(lower=0)
-    # node_capacity_for_scaling is complete over nodeBalance ∪
-    # nodeBalancePeriod (⊇ q_state nodes), so direct column indexing is safe.
-    upward_slack_data = upward_slack_data.mul(par.node_capacity_for_scaling[upward_slack_data.columns], axis=1)
     upward_slack_cols = node_dt.columns[
                         node_dt.columns.get_level_values('node').isin(upward_slack_data.columns.get_level_values('node'))
                         & node_dt.columns.get_level_values('category').isin(['Loss of load'])]
@@ -126,7 +123,6 @@ def node_summary(par, s, v, r, debug):
 
     # Downward slack (negative)
     downward_slack_data = (-v.q_state_down.loc[:, v.q_state_down.columns.get_level_values('node').isin(balanced_nodes.intersection(nodes))]).clip(upper=0)
-    downward_slack_data = downward_slack_data.mul(par.node_capacity_for_scaling[downward_slack_data.columns], axis=1)
     downward_slack_cols = node_dt.columns[
                         node_dt.columns.get_level_values('node').isin(downward_slack_data.columns.get_level_values('node'))
                         & node_dt.columns.get_level_values('category').isin(['Excess load'])]
@@ -206,7 +202,7 @@ def node_additional_results(par, s, v, r, debug):
         results.append((v.dual_node_balance_period, 'node_prices_d_e'))
 
     # 2. Node upward slack (a storage's state is in storage_state_dt_e, out_storage) (MW at timestep; multiply by step_duration for MWh period)
-    upward_slack = v.q_state_up.mul(par.node_capacity_for_scaling[s.node_balance.union(s.node_balance_period)], level=0).clip(lower=0)
+    upward_slack = v.q_state_up.clip(lower=0)
     results.append((upward_slack, 'node_slack_up_dt_e'))
     upward_slack_d = annualize_dt_to_d(
         upward_slack, par.timestep_weight, par.complete_period_share_of_year,
@@ -214,7 +210,7 @@ def node_additional_results(par, s, v, r, debug):
     results.append((upward_slack_d, 'node_slack_up_d_e'))
 
     # 3. Node downward slack (MW at timestep; multiply by step_duration for MWh period)
-    downward_slack = v.q_state_down.mul(par.node_capacity_for_scaling[s.node_balance.union(s.node_balance_period)], level=0).clip(lower=0)
+    downward_slack = v.q_state_down.clip(lower=0)
     results.append((downward_slack, 'node_slack_down_dt_e'))
     downward_slack_d = annualize_dt_to_d(
         downward_slack, par.timestep_weight, par.complete_period_share_of_year,

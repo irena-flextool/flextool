@@ -80,9 +80,6 @@ def state_plan(b: _Build) -> _Plan:
     return b.profile_fee_plans["state"]
 
 
-def _frame(param: Param) -> pl.DataFrame:
-    frame = param.frame
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def _join(left: pl.DataFrame, right: pl.DataFrame, on: "list[str]", how: str = "inner") -> pl.DataFrame:
@@ -106,7 +103,7 @@ def fee_groups(d, kind: str) -> "tuple[tuple[str, ...], dict, dict]":
     # (keys…, d) of each priced side, whether its fee is one unlimited tier there.
     by_side = {}
     for side, (_fee, quantity) in fees.items():
-        by_side[side] = (_frame(quantity).group_by(*keys, "d")
+        by_side[side] = (quantity.frame.group_by(*keys, "d")
                          .agg(((pl.len() == 1) & pl.col("value").is_infinite().all()).alias(f"{side}_single"))
                          .with_columns(pl.lit(True).alias(side)))
     cells = pl.concat([f.select(*keys, "d") for f in by_side.values()], how="vertical_relaxed").unique()
@@ -167,11 +164,11 @@ def _plan(b: _Build, kind: str) -> _Plan:
 def _declare(b: _Build, kind: str, side: str, index: pl.DataFrame, quantity: Param):
     """The deviation variable of ``side`` over ``index`` with the tier caps of ``quantity`` in the row's units."""
     d = b.d
-    qty = _frame(quantity)
+    qty = quantity.frame
     if kind == "flow":
-        size, on = _frame(d.p_unitsize), ["p"]
+        size, on = d.p_unitsize.frame, ["p"]
     else:
-        size, on = _frame(d.p_state_unitsize), ["n"]
+        size, on = d.p_state_unitsize.frame, ["n"]
     qty = (_join(qty, size.select(*on, pl.col("value").alias("__us")), on)
            .with_columns(value=pl.col("value") / pl.col("__us")).drop("__us"))
     caps = Param(quantity.dims, qty.select(*quantity.dims, "value"))
@@ -273,7 +270,7 @@ def objective_terms(b: _Build) -> "Expr | None":
     if flow.determined:
         invested, divested = flow_in_service(b)
         for side, cells in flow.determined.items():
-            fee = _join(_frame(flow.fees[side][0]), cells, [*ARC_KEYS, "d"], how="semi")
+            fee = _join(flow.fees[side][0].frame, cells, [*ARC_KEYS, "d"], how="semi")
             dims = tuple(c for c in flow.fees[side][0].dims if c != TIER)
             weight = Param(dims, fee.select(*dims, "value")) * d.p_unitsize * b.op_factor
             cap_lhs, rhs = flow_limit_terms(b, cells.select(*ARC_KEYS).unique(), invested, divested)
@@ -281,7 +278,6 @@ def objective_terms(b: _Build) -> "Expr | None":
             for term in (b.v_flow, *cap_lhs.values()):
                 pieces.append(Sum(term * weight) * sign)
             constant = (rhs * weight).frame
-            constant = constant.collect() if isinstance(constant, pl.LazyFrame) else constant
             total = constant.sort([c for c in constant.columns if c != "value"])["value"].sum()
             if total:
                 b.m.add_obj_constant(-sign * float(total) * b.scale_the_objective)

@@ -8,9 +8,9 @@ v65 makes two related schema changes in one migration:
    multiplier that offsets representative-period VRE optimism.
 2. Converts the old ``group.has_capacity_margin`` yes/no flag into
    ``group.capacity_margin_method`` (enum ``capacity_margin_methods`` =
-   {none, manual}, default ``none``).  ``yes`` -> ``manual``; ``no`` /
-   absent -> the default ``none`` (no row).  The old flag definition is
-   removed.
+   {none, manual}, default ``none``).  ``yes`` -> ``manual``; ``no`` ->
+   ``none`` in its own alternative (it overrides a lower ``yes``); absent ->
+   the default ``none`` (no row).  The old flag definition is removed.
 """
 
 from __future__ import annotations
@@ -218,8 +218,10 @@ def _capacity_margin_methods(url: str) -> tuple[bool, dict]:
 
 def test_value_conversion_yes_to_manual(tmp_path: Path) -> None:
     """``has_capacity_margin='yes'`` becomes ``capacity_margin_method='manual'``
-    in the same alternative at v65; a ``'no'`` group gets no row (defaults to
-    none).  The rest of the chain renames ``manual`` -> ``absolute`` (v80).
+    in the same alternative at v65; a ``'no'`` becomes ``'none'`` in its own
+    alternative (Base): an explicit ``no`` switches the margin off over a
+    ``yes`` of a lower alternative, so it must stay a row.  The rest of the
+    chain renames ``manual`` -> ``absolute`` (v80); ``none`` stays.
     """
     db_path = tmp_path / "v64_flags.sqlite"
     url = f"sqlite:///{db_path.resolve()}"
@@ -231,15 +233,17 @@ def test_value_conversion_yes_to_manual(tmp_path: Path) -> None:
     assert not has_flag
     # g_yes converted to 'manual' in the SAME alternative (scen_a).
     assert by_entity.get((("g_yes",), "scen_a")) == "manual"
-    # g_no has NO capacity_margin_method row (defaults to none).
-    assert not any(ent == ("g_no",) for (ent, _alt) in by_entity)
+    # g_no's explicit 'no' (Base) is a 'none' row there.
+    assert by_entity.get((("g_no",), "Base")) == "none"
+    assert len(by_entity) == 2
 
     migrate_database(url)
     has_flag, by_entity = _capacity_margin_methods(url)
     assert not has_flag
     # End of the chain: v80 renamed 'manual' to 'absolute'.
     assert by_entity.get((("g_yes",), "scen_a")) == "absolute"
-    assert not any(ent == ("g_no",) for (ent, _alt) in by_entity)
+    assert by_entity.get((("g_no",), "Base")) == "none"
+    assert len(by_entity) == 2
 
 
 def test_migration_is_idempotent(tmp_path: Path) -> None:

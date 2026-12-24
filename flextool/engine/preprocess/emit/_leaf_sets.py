@@ -257,23 +257,6 @@ def derive_reserve_upDown_group(input_dir: Path,
     )
 
 
-def derive_def_optional_yes(input_dir: Path,
-                             *, provider: "object | None" = None,
-                             ) -> pl.DataFrame:
-    """def_optional_outputs filtered to 'yes' and not overridden 'no'."""
-    explicit = _read_csv(input_dir / "optional_outputs.csv",
-                         ["output", "value"], provider=provider)
-    explicit_no = explicit.filter(pl.col("value") == "no").select("output")
-    defaults = _read_csv(input_dir / "def_optional_outputs.csv",
-                          ["output", "value"], provider=provider)
-    return (
-        defaults.filter(pl.col("value") == "yes")
-                .join(explicit_no, on="output", how="anti")
-                .select("output")
-                .unique(maintain_order=True)
-    )
-
-
 def derive_process_delayed(solve_data_dir: Path,
                             *, provider: "object | None" = None,
                             ) -> pl.DataFrame:
@@ -319,14 +302,12 @@ def derive_time_set(input_dir: Path,
 def derive_enable_optional_outputs(solve_data_dir: Path,
                                     *, provider: "object | None" = None,
                                     ) -> pl.DataFrame:
-    """Union of optional_yes and def_optional_yes (order: optional first)."""
+    """The optional outputs set to 'yes' (``optional_yes``; the only optional output, ``model.output_horizon``,
+    defaults to 'no')."""
     a = _read_csv(solve_data_dir / "optional_yes.csv", ["output"],
                   provider=provider)
-    b = _read_csv(solve_data_dir / "def_optional_yes.csv", ["output"],
-                  provider=provider)
     return (
-        pl.concat([a, b], how="vertical")
-          .filter(pl.col("output") != "")
+        a.filter(pl.col("output") != "")
           .select("output")
           .unique(maintain_order=True)
     )
@@ -339,7 +320,7 @@ def derive_node_state_subset(
     """Filter nodeState by one or more storage_binding_method values.
 
     ``binding_method`` is either a single string or a tuple of strings.
-    For ``nodeState_rp`` (Phase D onwards) the caller passes the tuple
+    For ``nodeState_rp`` the caller passes the tuple
     ``("bind_within_solve_blended_weights",
        "bind_forward_only_blended_weights")`` so the resulting set is
     the UNION of every node carrying either RP-flavoured method — the
@@ -388,21 +369,6 @@ def derive_solve_period(input_dir: Path,
     )
 
 
-def derive_timeline(input_dir: Path,
-                     *, provider: "object | None" = None,
-                     ) -> pl.DataFrame:
-    """``timeline`` projected from input/timesets__timeline.csv (col 1)."""
-    df = _read_csv(
-        input_dir / "timesets__timeline.csv", ["tb", "timeline"],
-        provider=provider,
-    )
-    return (
-        df.filter(pl.col("timeline") != "")
-          .select("timeline")
-          .unique(maintain_order=True)
-    )
-
-
 def derive_commodity_tier_ann(input_dir: Path,
                                *, provider: "object | None" = None,
                                ) -> pl.DataFrame:
@@ -442,14 +408,6 @@ def emit_reserve_upDown_group(input_dir: Path, solve_data_dir: Path,
           derive_reserve_upDown_group(input_dir, provider=provider))
 
 
-def emit_def_optional_yes(input_dir: Path, solve_data_dir: Path,
-                           *, provider) -> None:
-    """Emit ``def_optional_yes`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/def_optional_yes.csv",
-          derive_def_optional_yes(input_dir, provider=provider))
-
-
 def emit_process_delayed(input_dir: Path, solve_data_dir: Path,
                           *, provider) -> None:
     """Emit ``process_delayed`` to the Provider."""
@@ -483,7 +441,7 @@ def emit_node_state_subsets(solve_data_dir: Path,
                              *, provider) -> None:
     """Emit ``node_state_subsets`` to the Provider.
 
-    Phase E: ``nodeState_rp`` is the UNION of every node carrying any
+    ``nodeState_rp`` is the UNION of every node carrying any
     of the three blended-weights methods —
     ``bind_within_solve_blended_weights`` (across-solve cyclic
     closure), ``bind_within_period_blended_weights`` (per-FlexTool-
@@ -516,7 +474,5 @@ def emit_simple_setof_projections(input_dir: Path, solve_data_dir: Path,
     del solve_data_dir
     _emit(provider, "solve_data/solve_period.csv",
           derive_solve_period(input_dir, provider=provider))
-    _emit(provider, "solve_data/timeline.csv",
-          derive_timeline(input_dir, provider=provider))
     _emit(provider, "solve_data/commodity__tier_ann.csv",
           derive_commodity_tier_ann(input_dir, provider=provider))

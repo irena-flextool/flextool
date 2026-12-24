@@ -38,6 +38,15 @@ def _patch_nested_fix_price(data: dict) -> dict:
     return _nested(data, "nested_fix_price", "fix_price")
 
 
+def _patch_nested_follow_quantity(data: dict) -> dict:
+    """follow_quantity: each roll's horizon ends at least at the planned level (a shortfall costs 500 per MWh),
+    the end of the model at least at the plan (a hard floor)."""
+    data = _nested(data, "nested_follow_quantity", "follow_quantity")
+    data["parameter_values"].append(["storage", "battery", "storage_nested_shortfall_penalty", _pack(500.0),
+                                     "nested_follow_quantity"])
+    return data
+
+
 def _rp_weights(bases: list[str], reps: tuple[str, str]) -> dict:
     data = []
     for i, b in enumerate(bases):
@@ -254,12 +263,36 @@ def _patch_ramp_midhorizon(data: dict) -> dict:
 def _patch_uc_midhorizon(data: dict) -> dict:
     """ramp_midhorizon with unit ``base`` online (linear, min_load 0.2, startup_cost 50): several p2040
     branches continue from the same p2035 trunk step, so that step's online predecessor (the trunk's online)
-    and ramp pre-shutdown successor fan out to several branches (critique item 1's branch-point fix)."""
+    and ramp pre-shutdown successor fan out to several branches."""
     data = _patch_ramp_midhorizon(data)
     return _overlay(data, name="uc_midhorizon", base="ramp_midhorizon",
                     values=[["unit", "base", "startup_method", "linear"],
                             ["unit", "base", "min_load", 0.2],
                             ["unit", "base", "startup_cost", 50.0]])
+
+
+def _patch_uc_midhorizon_input(data: dict) -> dict:
+    """uc_midhorizon with unit ``peak`` (50 MW, integer online, min_load 0.2): fuel (node ``fuel``, supply 500 MW)
+    to elec and node ``steam`` (two outputs: an indirect unit), ramped on its elec output and its fuel input; and
+    ``base`` (linear online) the same way, ramped on its fuel input: the branch shut-down rows of the output and the
+    input arcs, linear and integer."""
+    data = _patch_uc_midhorizon(data)
+    return _overlay(data, name="uc_midhorizon_input", base="uc_midhorizon",
+                    entities=[["node", "fuel"], ["node", "steam"], ["unit__inputNode", ["base", "fuel"]],
+                              ["unit__outputNode", ["base", "steam"]],
+                              ["unit", "peak"], ["unit__inputNode", ["peak", "fuel"]],
+                              ["unit__outputNode", ["peak", "elec"]], ["unit__outputNode", ["peak", "steam"]]],
+                    values=[["node", "fuel", "node_type", "balance"], ["node", "fuel", "inflow", 500.0],
+                            ["node", "fuel", "penalty_up", 10000.0], ["node", "fuel", "penalty_down", 1.0],
+                            ["node", "steam", "node_type", "balance"], ["node", "steam", "inflow", -5.0],
+                            ["node", "steam", "penalty_up", 100.0], ["node", "steam", "penalty_down", 1.0],
+                            *_ramp_on("unit__inputNode", ["base", "fuel"], 0.002),
+                            ["unit", "peak", "existing", 50.0], ["unit", "peak", "efficiency", 1.0],
+                            ["unit", "peak", "startup_method", "integer"], ["unit", "peak", "min_load", 0.2],
+                            ["unit", "peak", "startup_cost", 20.0],
+                            ["unit__outputNode", ["peak", "elec"], "other_operational_cost", 30.0],
+                            *_ramp_on("unit__outputNode", ["peak", "elec"], 0.002),
+                            *_ramp_on("unit__inputNode", ["peak", "fuel"], 0.002)])
 
 
 def _patch_ramp_stoch_rolling(data: dict) -> dict:

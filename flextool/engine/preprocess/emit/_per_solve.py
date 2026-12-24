@@ -2,10 +2,9 @@
 
 Two preprocessing families called per-solve (not per-write-input):
 
-* ``per_solve_sets.write_per_solve_sets`` — ~24 set-projection / union
-  outputs covering ``branch_set``, ``year_set``, ``period_*_set``,
-  ``rp_*_set``, ``dt*``, ``period__timeline_set``, ``cnd_ladder*`` and
-  the small storage-fix / online sets.
+* ``emit_per_solve_sets`` — the set-projection / union outputs the loaders read:
+  ``period_*_set``, ``dt_realize_dispatch_set``, ``dt_non_anticipativity_set``,
+  ``period__timeline_set``, ``cnd_ladder*`` and the online sets.
 * ``invest_divest_sets.write_invest_divest_sets`` +
   ``write_ed_invest_forbidden_no_investment`` — the
   ed_invest / ed_divest / edd_invest family + the gd_* group
@@ -27,7 +26,6 @@ import polars as pl
 
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._lifetime_roles import NO_REINVESTMENT
-from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_singles, _read_raw_pairs
 from flextool.engine.preprocess.params._branch import fan_period_labels
 from flextool.engine.preprocess.params._cohorts import eol_methods_of
@@ -157,18 +155,10 @@ def emit_per_solve_sets(
 
     df = _read_csv(solve_data_dir / "period__branch.csv", ["period", "branch"], provider=provider)
     branch_pairs = [(d, b) for d, b in zip(_project_values(df, 0), _project_values(df, 1)) if d and b]
-    _emit_singles(provider, "solve_data/branch_set.csv", "branch",
-                  _project_column(df, 1))
+    branches = _project_column(df, 1)
 
-    df = _read_csv(solve_data_dir / "p_years_represented.csv",
-                   ["period", "year"], provider=provider)
-    _emit_singles(provider, "solve_data/year_set.csv", "year",
-                  _project_column(df, 1))
-
-    df = _read_csv(solve_data_dir / "steps_in_timeline.csv",
-                   ["period", "step"], provider=provider)
-    _emit_singles(provider, "solve_data/period_from_period_time_set.csv",
-                  "period", _project_column(df, 0))
+    periods_in_timeline = _project_column(
+        _read_csv(solve_data_dir / "steps_in_timeline.csv", ["period", "step"], provider=provider), 0)
 
     df = _read_csv(solve_data_dir / "steps_in_use.csv",
                    ["period", "time"], provider=provider)
@@ -177,63 +167,13 @@ def emit_per_solve_sets(
     # A period label with steps (a split realization roll's label: it dispatches its jump) has cells of its own:
     # they are neither tied to the forecasts nor without ladder purchases.
     label_steps_own = fan_period_labels(set(branch_pairs)) & set(_project_column(df, 0))
-    _emit_singles(provider, "solve_data/time_in_use_set.csv", "time",
-                  _project_column(df, 1))
 
-    df = _read_csv(solve_data_dir / "steps_complete_solve.csv",
-                   ["period", "time"], provider=provider)
-    _emit_singles(provider, "solve_data/complete_time_in_use_set.csv", "time",
-                  _project_column(df, 1))
-
-    # rp_base_period_set / rp_rep_period_set used to be derived here from
-    # rp_weights.csv, but emit_per_solve_sets runs BEFORE emit_rp_data in
-    # the cascade — the Provider doesn't yet hold ``rp_weights`` at this
-    # point, so the derivation always wrote empty frames.  Both sets are
-    # now emitted by ``_solve_writers._compute_rp_frames`` (which
-    # owns the rp_weights data) so they land populated for the RP path
-    # and empty under ``emit_empty_rp_data`` for the non-RP path.
-
-    df = _read_csv(solve_data_dir / "period_block_time.csv",
-                   ["period", "block_first", "step"], provider=provider)
-    pb_pairs = [
-        (p, b) for p, b in zip(df["period"].to_list(),
-                               df["block_first"].to_list())
-        if p and b
-    ]
-    pb_dedup: list[tuple[str, str]] = []
-    seen: dict[tuple[str, str], None] = {}
-    for r in pb_pairs:
-        if r not in seen:
-            seen[r] = None
-            pb_dedup.append(r)
-    _emit_tuples(provider, "solve_data/period_block_set.csv",
-                 ("period", "block_first"), pb_dedup)
-
-    df = _read_csv(
-        solve_data_dir / "step_previous.csv",
-        ["period", "time", "time_previous", "tprev_within_ts",
-         "period_previous", "tprev_within_solve"], provider=provider
-    )
-    triples = list(zip(
-        df["period"].to_list(),
-        df["time"].to_list(),
-        df["time_previous"].to_list(),
-    ))
-    seen3: dict[tuple[str, str, str], None] = {}
-    dtt_rows: list[tuple[str, str, str]] = []
-    for r in triples:
-        if all(r) and r not in seen3:
-            seen3[r] = None
-            dtt_rows.append(r)
-    _emit_tuples(provider, "solve_data/dtt_set.csv",
-                 ("period", "time", "time_previous"), dtt_rows)
+    # rp_base_period_set comes from ``_solve_writers._compute_rp_frames`` (it owns the rp_weights data, which
+    # this function runs before).
 
     pa = _read_csv(input_dir / "periods_available.csv", ["period"], provider=provider)
-    pfpt = _read_csv(
-        solve_data_dir / "period_from_period_time_set.csv", ["period"], provider=provider
-    )
     seen_p: dict[str, None] = {}
-    for v in pa["period"].to_list() + pfpt["period"].to_list():
+    for v in pa["period"].to_list() + periods_in_timeline:
         if v and v not in seen_p:
             seen_p[v] = None
     _emit_singles(provider, "solve_data/period_set.csv", "period",
@@ -247,37 +187,11 @@ def emit_per_solve_sets(
         for v in _read_csv(solve_data_dir / fname, ["period"], provider=provider)["period"].to_list():
             if v and v not in seen_pa:
                 seen_pa[v] = None
-    for v in _read_csv(solve_data_dir / "branch_set.csv", ["period"], provider=provider)["period"].to_list():
+    for v in branches:
         if v and v not in seen_pa:
             seen_pa[v] = None
     _emit_singles(provider, "solve_data/periodAll_set.csv", "period",
                   list(seen_pa.keys()))
-
-    seen_b: dict[str, None] = {}
-
-    df = _read_csv(solve_data_dir / "entity_block.csv", ["entity", "block"], provider=provider)
-    for v in df["block"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-
-    df = _read_csv(solve_data_dir / "block_step_duration.csv",
-                   ["block", "period", "step", "duration"], provider=provider)
-    for v in df["block"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-
-    df = _read_csv(solve_data_dir / "overlap_set.csv",
-                   ["period", "b_coarse", "t_coarse",
-                    "b_fine", "t_fine", "fraction"], provider=provider)
-    for v in df["b_coarse"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-    for v in df["b_fine"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-
-    _emit_singles(provider, "solve_data/block_set.csv", "block",
-                  list(seen_b.keys()))
 
     spt = _read_csv(input_dir / "timesets_in_use.csv",
                     ["solve", "period", "timeset"], provider=provider)
@@ -321,13 +235,6 @@ def emit_per_solve_sets(
             drd_pairs.append(r)
     _emit_tuples(provider, "solve_data/dt_realize_dispatch_set.csv",
                  ("period", "time"), drd_pairs)
-
-    drp_seen: dict[str, None] = {}
-    for d, _t in drd_pairs:
-        if d not in drp_seen:
-            drp_seen[d] = None
-    _emit_singles(provider, "solve_data/d_realized_period_set.csv", "period",
-                  list(drp_seen.keys()))
 
     # The operational non-anticipativity set, the single source of truth that dt_non_anticipativity_lf reads
     # back; see the emit_per_solve_sets docstring.
@@ -448,49 +355,12 @@ def emit_per_solve_sets(
                  ("commodity", "node", "period", "tier"),
                  list(union4.keys()))
 
-    spv_df = _read_csv(
-        solve_data_dir / "step_previous.csv",
-        ["period", "time", "time_previous", "tprev_within_ts",
-         "period_previous", "tprev_within_solve"], provider=provider
-    )
-    quads_raw = list(zip(
-        spv_df["period_previous"].to_list(),
-        spv_df["tprev_within_solve"].to_list(),
-        spv_df["period"].to_list(),
-        spv_df["time"].to_list(),
-    ))
-    seen_q: dict[tuple[str, str, str, str], None] = {}
-    quads: list[tuple[str, str, str, str]] = []
-    for r in quads_raw:
-        if all(r) and r not in seen_q:
-            seen_q[r] = None
-            quads.append(r)
-    _emit_tuples(provider, "solve_data/dtdt_next_set.csv",
-                 ("period_prev", "time_prev_solve", "period", "time"), quads)
-
-    # Phase 4.1g — derive ``n_fix_storage_{quantity,price,usage}_set`` from
-    # the canonical handoff Provider keys (``handoff/fix_storage_<metric>``,
-    # schema ``[node, period, step, p_fix_storage_<metric>]``).  Only the
-    # ``node`` column is consumed; the translator seeds these keys at
-    # iteration start, replacing the legacy ``solve_data/fix_storage_*``
-    # Provider read path ahead of the wide-field deletion in 4.1k.
-    from flextool.engine.preprocess._provider_translators import read_handoff_frame
-    for handoff_key, dst in (
-        (K.HANDOFF_FIX_STORAGE_QUANTITY, "n_fix_storage_quantity_set.csv"),
-        (K.HANDOFF_FIX_STORAGE_PRICE,    "n_fix_storage_price_set.csv"),
-        (K.HANDOFF_FIX_STORAGE_USAGE,    "n_fix_storage_usage_set.csv"),
-    ):
-        df = read_handoff_frame(provider, handoff_key)
-        if df is None:
-            nodes: list[str] = []
-        else:
-            nodes = _project_column(df, 0)
-        _emit_singles(provider, f"solve_data/{dst}", "node", nodes)
-
-    proc_online = frozenset(
+    # The online processes in their process_online row order (not a set's hash order): the frame's rows are the
+    # same in every process.
+    proc_online = list(dict.fromkeys(
         v for v in _read_csv(solve_data_dir / "process_online.csv",
                              ["process"], provider=provider)["process"].to_list() if v
-    )
+    ))
     # Online variables live on every step of the solve, like the flows they bound (a unit or connection in a
     # coarse new_stepduration group too: membership has no effect on time resolution).
     su_df = _read_csv(solve_data_dir / "steps_in_use.csv",
@@ -557,7 +427,7 @@ def _invest_window(source, solve_data_dir: Path, provider, ed_invest_pairs: list
 def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
                              *, provider, source=None) -> None:
     """Emit the investment and retirement sets to the Provider (``ed_invest`` / ``ed_divest`` and their per-period,
-    cumulative and process / node subsets, ``edd_invest``, the ``gd_*`` group sets) under ``solve_data/<basename>``
+    cumulative and process / node subsets, ``edd_invest``, the ``g_*_period`` group sets) under ``solve_data/<basename>``
     keys via :func:`_emit` (dual-key registration).  ``source`` is the run's input-database reader
     (``RunnerState.input_source``): the investment window (:func:`_invest_window`) reads the lifetimes and lead
     times from it.
@@ -581,13 +451,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     for e, m in eim:
         methods_for_e.setdefault(e, set()).add(m)
 
-    group_invest = _read_raw_singles(solve_data_dir / "group_invest.csv", provider=provider)
-    group_divest = _read_raw_singles(solve_data_dir / "group_divest.csv", provider=provider)
-    del group_divest
-    group_entity = _read_raw_pairs(solve_data_dir / "group_entity.csv", provider=provider)
-    entities_for_g: dict[str, list[str]] = {}
-    for g, e in group_entity:
-        entities_for_g.setdefault(g, []).append(e)
     gim = _read_raw_pairs(input_dir / "group__invest_method.csv", provider=provider)
     methods_for_g: dict[str, set[str]] = {}
     for g, m in gim:
@@ -598,7 +461,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     ed_invest_pairs: list[tuple[str, str]] = [(e, d) for e in entityInvest for d in period_invest]
     _emit_tuples(provider, "solve_data/ed_invest.csv",
                  ("entity", "period"), ed_invest_pairs)
-    ed_invest_set = frozenset(ed_invest_pairs)
 
     # Only capacity that existed before the run can be retired: a period without pre-existing capacity (none
     # given, or past its end of life) has no retirement option.
@@ -609,7 +471,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
                                               if (e, d) in pre_existing]
     _emit_tuples(provider, "solve_data/ed_divest.csv",
                  ("entity", "period"), ed_divest_pairs)
-    ed_divest_set = frozenset(ed_divest_pairs)
 
     rows = [(e, d) for e, d in ed_invest_pairs
             if methods_for_e.get(e, set()) & _INVEST_PERIOD_METHODS]
@@ -653,65 +514,14 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     _emit_tuples(provider, "solve_data/edd_invest.csv", ("entity", "period_history", "period"),
                  _invest_window(source, solve_data_dir, provider, ed_invest_pairs, period_in_use, entity_set,
                                 period_with_history))
-    _ = ed_divest_set
 
-    gd_invest_pairs: list[tuple[str, str]] = []
-    for g in group_invest:
-        ents = entities_for_g.get(g, ())
-        for d in period_invest:
-            if any((e, d) in ed_invest_set for e in ents):
-                gd_invest_pairs.append((g, d))
-    _emit_tuples(provider, "solve_data/gd_invest.csv",
-                 ("group", "period"), gd_invest_pairs)
-    _emit_tuples(provider, "solve_data/gd_divest.csv",
-                 ("group", "period"), gd_invest_pairs[:])
-
-    # #67 — a group's per-period invest/divest cap must reach the branch periods of its own
-    # invest periods too: under recourse a branch period is itself an invest period
-    # (``ed_invest_period_set`` already carries it, via ``ed_invest_set_from_source``'s
-    # ``_expand_invest_branch_periods``), so ``maxInvestGroup_entity_period_p``'s row domain
-    # needs a row there exactly as the entity cap already does — otherwise only the entity's
-    # own (looser) cap applies in the branches.  Flag-off, or no branches, is a no-op
-    # (byte-parity); ``gd_invest.csv`` / ``gd_divest.csv`` above are untouched.
-    #
-    # This stage has no per-entity, per-branch-period eligibility data of its own (``ed_invest``
-    # above is anchor-only: this pass never visits a branch period, so a membership test against
-    # it here would always be false and silently drop every branch row again). Listing every branch here and no more is deliberate: whether
-    # a given member actually has the variable at a given branch period is decided downstream,
-    # where the real (branch-aware, zero-respecting) variable domain is known --
-    # ``_eq_group_entity_period`` scopes its constraint rows to that, not to this listing alone
-    # (#82-adjacent fix: a branch-native 0 beating the anchor's value must not leave a vacuous
-    # 0 ≥ positive-floor row here).
-    gd_invest_pairs_period = list(gd_invest_pairs)
-    seen_period_pairs = set(gd_invest_pairs_period)
-    for g in group_invest:
-        anchors_for_g: list[str] = []
-        seen_anchor: set[str] = set()
-        for gg, d in gd_invest_pairs:
-            if gg == g and d not in seen_anchor:
-                anchors_for_g.append(d)
-                seen_anchor.add(d)
-        if not anchors_for_g:
-            continue
-        expanded = _expand_invest_branch_periods(
-            anchors_for_g, solve_data_dir.parent, provider=provider) or []
-        for d in expanded:
-            if (g, d) not in seen_period_pairs:
-                gd_invest_pairs_period.append((g, d))
-                seen_period_pairs.add((g, d))
-
-    rows = [
-        (g, d) for g, d in gd_invest_pairs_period
-        if methods_for_g.get(g, set()) & _INVEST_PERIOD_METHODS
-    ]
-    _emit_tuples(provider, "solve_data/gd_invest_period.csv",
-                 ("group", "period"), rows)
-    rows = [
-        (g, d) for g, d in gd_invest_pairs_period
-        if methods_for_g.get(g, set()) & _DIVEST_PERIOD_METHODS
-    ]
-    _emit_tuples(provider, "solve_data/gd_divest_period.csv",
-                 ("group", "period"), rows)
+    # The groups with a per-period invest / retire limit (groups.md: an *invest …_period* / *retire …_period*
+    # option in the group's invest_method), in input order.  Which (group, period) gets a row is the model's
+    # (_cumulative_invest._eq_group_entity_period): the periods where a member has the variable.
+    _emit_tuples(provider, "solve_data/g_invest_period.csv", ("group",),
+                 [(g,) for g in methods_for_g if methods_for_g[g] & _INVEST_PERIOD_METHODS])
+    _emit_tuples(provider, "solve_data/g_divest_period.csv", ("group",),
+                 [(g,) for g in methods_for_g if methods_for_g[g] & _DIVEST_PERIOD_METHODS])
 
 
 def emit_ed_invest_forbidden_no_investment(

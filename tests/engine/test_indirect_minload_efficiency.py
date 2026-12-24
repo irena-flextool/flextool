@@ -220,8 +220,7 @@ def test_reported_input_cost_and_co2(tmp_path_factory) -> None:
             write_methods=["csv"], fallback_output_location=str(work),
             raw_output_dir=str(work / "output_raw"),
             solution=last.solution, solve_name=last.solve_name,
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution)
-                         for s in steps.values()],
+            flex_data=last.flex_data,
             flex_data_provider=last.flex_data_provider,
         )
     out_dir = work / "output_csv" / scen

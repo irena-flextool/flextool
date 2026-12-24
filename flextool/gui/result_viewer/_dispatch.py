@@ -22,7 +22,7 @@ from flextool.scenario_comparison.dispatch_data import (
     prepare_dispatch_data,
     prepare_node_dispatch_data,
 )
-from flextool.scenario_comparison.dispatch_mappings import load_dispatch_mappings, resolve_data_scenario_tag
+from flextool.scenario_comparison.dispatch_mappings import load_dispatch_mappings
 from flextool.scenario_comparison.dispatch_plots import _build_dispatch_figure
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
 from flextool.gui.result_viewer._helpers import (
@@ -35,6 +35,17 @@ from flextool.gui.result_viewer._helpers import (
     logger,
 )
 
+
+
+def show_dispatch_or_error(viewer, display, scenario: str, entity: str) -> None:
+    """Show the dispatch of *entity* with *display* (the viewer's ``_display_dispatch`` or
+    ``_display_node_dispatch``); an error in preparing or drawing it is shown in the plot area and logged with its
+    traceback, as a plot's error is, never an empty plot."""
+    try:
+        display(scenario, entity)
+    except Exception as exc:  # noqa: BLE001 - any failure is the plot's error, shown to the user
+        logger.error("Dispatch of %s (%s): the plot could not be built", entity, scenario, exc_info=True)
+        viewer._plot_canvas.show_message(f"Plot error: {exc}")
 
 class DispatchMixin:
     """The result viewer's dispatch mode."""
@@ -55,6 +66,8 @@ class DispatchMixin:
         every available dispatch node that belongs to no displayed
         nodeGroup.
         """
+        # What was shown last (a nodeGroup, or a node under one): selected again when this tree has it.
+        keep = self._last_dispatch_target()
         # Clear existing tree and entry map
         for item in self._plot_tree.get_children():
             self._plot_tree.delete(item)
@@ -112,6 +125,7 @@ class DispatchMixin:
         )
 
         first_iid: str | None = None
+        kept_iid: str | None = None
         for parent_idx, (parent_label, child_nodes) in enumerate(tree):
             parent_iid = f"{_DISPATCH_GROUP_PREFIX}{parent_label}"
             self._plot_tree.insert(
@@ -130,12 +144,33 @@ class DispatchMixin:
                 self._plot_tree.insert(
                     parent_iid, "end", iid=child_iid, text=node,
                 )
+                if keep == (parent_label, node):
+                    kept_iid = child_iid
+            if keep == (parent_label, None):
+                kept_iid = parent_iid
 
-        # Select first item (a nodeGroup parent — or the "Ungrouped nodes"
-        # parent when no nodeGroups are flagged).
-        if first_iid is not None:
-            self._plot_tree.selection_set(first_iid)
-            self._plot_tree.see(first_iid)
+        # Select what was shown last when this scenario has it, else the first item (a nodeGroup parent — or the
+        # "Ungrouped nodes" parent when no nodeGroups are flagged).
+        selected = kept_iid or first_iid
+        if selected is not None:
+            self._plot_tree.selection_set(selected)
+            self._plot_tree.see(selected)
+
+    def _last_dispatch_target(self) -> tuple[str, str | None] | None:
+        """``(nodeGroup label, node or None)`` of the dispatch item rendered last while it is still in the tree
+        (a node's iid is positional, so the pair finds it again in another scenario's tree); ``None`` otherwise."""
+        iid = self._last_dispatch_iid
+        if not iid or not self._plot_tree.exists(iid):
+            return None
+        if iid.startswith(_DISPATCH_NODE_PREFIX):
+            node = self._dispatch_node_iids.get(iid)
+            parent = self._plot_tree.parent(iid)
+            if node is None or not parent.startswith(_DISPATCH_GROUP_PREFIX):
+                return None
+            return parent[len(_DISPATCH_GROUP_PREFIX):], node
+        if iid.startswith(_DISPATCH_GROUP_PREFIX):
+            return iid[len(_DISPATCH_GROUP_PREFIX):], None
+        return None
 
     def _load_dispatch_data(self, scenario: str) -> bool:
         """Load dispatch data for a scenario. Returns True if successful."""
@@ -153,7 +188,7 @@ class DispatchMixin:
         # folder identity, overwriting any model-scenario tag baked in at
         # write time, so the folder name is the single dispatch identity
         # (matches combine_parquet_files, which re-tags the results the same
-        # way).  See specs/dispatch_scenario_identity_retag.md.
+        # way).
         mapping_fields: dict[str, pd.DataFrame | None] = {}
         for key, df in raw_mappings.items():
             if df is not None and not df.empty:
@@ -163,12 +198,8 @@ class DispatchMixin:
                 mapping_fields[key] = df_copy
             else:
                 mapping_fields[key] = df
+        # Data and mappings are now both tagged by the folder identity (``_dispatch_scenario``), which slices them.
         self._dispatch_mappings = DispatchMappings(**mapping_fields)
-        # Data and mappings are now both tagged by the folder identity, so
-        # the cached slice key is just the folder name.
-        self._dispatch_data_tag = resolve_data_scenario_tag(
-            self._dispatch_mappings, scenario,
-        )
 
         # Load TimeSeriesResults
         scenario_folders = build_scenario_folders_from_dir(
@@ -180,65 +211,6 @@ class DispatchMixin:
 
         self._dispatch_scenario = scenario
         return True
-
-    def _load_dispatch_metadata(self) -> dict | None:
-        """Load cross-scenario dispatch metadata (ylims, columns) if available.
-
-        Resolution order (Phase D):
-
-        1. If ``output_parquet_comparison/_dispatch_metadata.json`` exists
-           AND ``output_parquet_comparison/_metadata.json`` records the
-           same viewer-scenarios set as
-           :meth:`_get_comparison_viewer_scenarios`, use the combined
-           file (authoritative for the locked-in viewer set).
-        2. Else compute via
-           :func:`union_dispatch_metadata` over the per-scenario
-           ``output_parquet/<scenario>/_dispatch_metadata.json`` files.
-           Missing per-scenario files contribute nothing (silently
-           skipped, like Phase C's availability union).
-        3. Else ``None``.
-        """
-        if hasattr(self, '_dispatch_metadata_cache'):
-            return self._dispatch_metadata_cache
-
-        import json
-        from flextool.scenario_comparison.dispatch_plots import (
-            union_dispatch_metadata,
-        )
-
-        viewer_scenarios = self._get_comparison_viewer_scenarios()
-        viewer_set = {str(s) for s in viewer_scenarios}
-
-        combined_path = (
-            project_paths.parquet_comparison_dir(self._project_path)
-            / "_dispatch_metadata.json"
-        )
-        if combined_path.exists():
-            metadata_scenarios = set(self._read_metadata_scenarios())
-            if metadata_scenarios == viewer_set and viewer_set:
-                try:
-                    with open(combined_path, "r", encoding="utf-8") as f:
-                        self._dispatch_metadata_cache = json.load(f)
-                    return self._dispatch_metadata_cache
-                except (json.JSONDecodeError, OSError):
-                    pass  # fall through to union
-
-        if viewer_scenarios:
-            try:
-                meta = union_dispatch_metadata(
-                    self._project_path, list(viewer_scenarios),
-                )
-                if meta.get("nodeGroups"):
-                    self._dispatch_metadata_cache = meta
-                    return self._dispatch_metadata_cache
-            except Exception:  # noqa: BLE001
-                logger.warning(
-                    "Failed to union per-scenario dispatch metadata",
-                    exc_info=True,
-                )
-
-        self._dispatch_metadata_cache = None
-        return None
 
     def _render_first_dispatch_figure(self) -> None:
         """Render the first dispatch nodeGroup for the selected scenario.
@@ -270,15 +242,21 @@ class DispatchMixin:
         "Ungrouped nodes" parent is a pure container with no plot of its
         own, so selecting it shows a hint.
         """
+        self._supersede_render()
+        # One page unless the ramp frequency view pages its periods (it starts from the page shown).
+        page = self._file_index
+        self._file_count = 1
+        self._file_index = 0
+        self._update_file_nav()
         if iid.startswith(_DISPATCH_NODE_PREFIX):
             node = self._dispatch_node_iids.get(iid)
             if node is not None:
                 self._last_dispatch_iid = iid
                 view = self._offer_dispatch_views(scenario, "node", node)
                 if view == _DISPATCH_VIEWS[0]:
-                    self._display_node_dispatch(scenario, node)
+                    show_dispatch_or_error(self, self._display_node_dispatch, scenario, node)
                 else:
-                    self._display_ramp(scenario, "node", node, view)
+                    self._display_ramp(scenario, "node", node, view, page)
             return
         if iid.startswith(_DISPATCH_GROUP_PREFIX):
             label = iid[len(_DISPATCH_GROUP_PREFIX):]
@@ -291,9 +269,9 @@ class DispatchMixin:
             self._last_dispatch_iid = iid
             view = self._offer_dispatch_views(scenario, "group", label)
             if view == _DISPATCH_VIEWS[0]:
-                self._display_dispatch(scenario, label)
+                show_dispatch_or_error(self, self._display_dispatch, scenario, label)
             else:
-                self._display_ramp(scenario, "group", label, view)
+                self._display_ramp(scenario, "group", label, view, page)
 
     def _dispatch_view_name(self) -> str:
         """The view the user chose for the dispatch-tree items (one of ``_DISPATCH_VIEWS``; Dispatch by default).
@@ -334,7 +312,7 @@ class DispatchMixin:
 
         if not self._load_dispatch_data(scenario):
             return "no_table"
-        frame = scenario_frame(self._dispatch_results, entity_kind_table(kind), self._dispatch_data_tag)
+        frame = scenario_frame(self._dispatch_results, entity_kind_table(kind), self._dispatch_scenario)
         if frame is None:
             return "no_table"
         return "ok" if entity_columns(frame, entity) is not None else "no_entity"
@@ -344,14 +322,16 @@ class DispatchMixin:
         var = getattr(self, "_dispatch_view", None)
         if var is not None:
             self._dispatch_view_choice = var.get()
+        self._file_index = 0
         scenarios = self._get_selected_scenarios()
         iid = self._last_dispatch_iid
         if scenarios and iid and self._plot_tree.exists(iid):
             self._display_dispatch_iid(scenarios[0], iid)
 
-    def _display_ramp(self, scenario: str, kind: str, entity: str, view: str) -> None:
-        """Render the ramp envelope (over the Start / Duration window) or the ramp frequency (every period) of
-        the node or nodeGroup *entity* (*kind* ``"node"`` / ``"group"``)."""
+    def _display_ramp(self, scenario: str, kind: str, entity: str, view: str, page: int = 0) -> None:
+        """Render the ramp envelope (over the Start / Duration window) or the ramp frequency (every period; its
+        page *page* when the periods do not fit the plot area) of the node or nodeGroup *entity* (*kind*
+        ``"node"`` / ``"group"``)."""
         from flextool.plot_outputs.color_template import load_color_template
         from flextool.scenario_comparison.ramp_plots import (
             build_ramp_envelope_figure,
@@ -360,6 +340,8 @@ class DispatchMixin:
             entity_kind_table,
             histogram_data,
             ramp_band_colors,
+            ramp_histogram_pages,
+            ramp_histogram_size,
             ramp_rate_unit,
             scenario_frame,
             timestep_hours,
@@ -370,7 +352,7 @@ class DispatchMixin:
             self._plot_canvas.show_message(f"Could not load dispatch data for {scenario}")
             return
         results = self._dispatch_results
-        tag = self._dispatch_data_tag
+        tag = self._dispatch_scenario
         frame = scenario_frame(results, entity_kind_table(kind), tag)
         if frame is None:
             self._plot_canvas.show_message(
@@ -388,14 +370,19 @@ class DispatchMixin:
             return
         template = load_color_template(resolve_plot_settings_path(self._project_path))
         unit = ramp_rate_unit(_scenario_unit_context(self, scenario), **{kind: entity})
+        area = self._plot_canvas.available_size_in()
         if view == _DISPATCH_VIEWS[1]:
             self._update_time_range(len(env))
             start = self._start_var.get()
             fig = build_ramp_envelope_figure(
                 env, f"{entity} \u2014 {scenario}: ramp envelope", unit=unit,
                 colors=ramp_band_colors(template), timeline=(start, start + self._duration_var.get()),
-                break_times=self._load_break_times(scenario), max_height_in=self._fit_step_plot(),
+                break_times=self._load_break_times(scenario), area=area,
             )
+            if fig is None:
+                self._plot_canvas.show_message(f"No ramp data for {entity} in this window")
+                return
+            self._show_step_figure(fig, area)
         else:
             trans = transition_hours(results, tag, env.index)
             if trans.isna().all():
@@ -407,11 +394,27 @@ class DispatchMixin:
                 )
                 return
             data = histogram_data({tag: env}, {tag: trans}, {tag: timestep_hours(results, tag, env.index)})
-            self._fit_state = None      # the ramp frequency figure keeps its size
-            fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit)
-        if fig is None:
-            self._plot_canvas.show_message(f"No ramp data for {entity} in this window")
-            return
+            if not data:
+                self._plot_canvas.show_message(f"No ramp data for {entity}")
+                return
+            # The periods that do not fit the plot area's height are pages (File i/N).
+            pages = ramp_histogram_pages(len(data), area[1] if area else None)
+            self._file_count = len(pages)
+            self._file_index = min(page, len(pages) - 1)
+            self._update_file_nav()
+            periods = pages[self._file_index]
+            fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit,
+                                              area=area, periods=periods)
+            self._fit_state = ("histogram", len(data), pages, self._file_index,
+                               ramp_histogram_size(len(periods), area))
+            self._plot_canvas.display_figure(fig)
+
+    def _show_step_figure(self, fig, area) -> None:
+        """Display a dispatch or ramp-envelope figure (one page), remembering the layout that fits *area* (the plot
+        area it was drawn for) so that a resize that changes it replots."""
+        from flextool.scenario_comparison.dispatch_plots import step_plot_layout
+
+        self._fit_state = ("step", fig.flextool_step_size, step_plot_layout(area, *fig.flextool_step_size))
         self._file_count = 1
         self._file_index = 0
         self._update_file_nav()
@@ -460,13 +463,35 @@ class DispatchMixin:
             self._dispatch_ylims.clear()
             self._dispatch_order_settings_mtime = mtime
 
+    def _stable_dispatch_axes(self, scenario: str, key: str, df: pd.DataFrame, inflow, timeline) -> tuple:
+        """``(df with the stable columns, ylim)`` of the dispatch plot *key* (a nodeGroup, or a node's
+        ``dispatchnode_`` key) of *scenario* over *timeline*.
+
+        The y-range is the scenario's own, widened over the Start / Duration windows shown of it so far (the axis
+        stays put while paging), with a 5 % margin; another scenario starts its own.  The columns are the union over
+        every render of *key*, in first-seen order (a column missing here is zero), so the legend and the stacking
+        stay the same across scenarios."""
+        from flextool.scenario_comparison.dispatch_plots import _compute_ylim
+
+        ymin, ymax = _compute_ylim(df, timeline, inflow)
+        if (scenario, key) in self._dispatch_ylims:
+            old_min, old_max = self._dispatch_ylims[(scenario, key)]
+            ymin, ymax = min(old_min, ymin), max(old_max, ymax)
+        self._dispatch_ylims[(scenario, key)] = (ymin, ymax)
+        columns = self._dispatch_columns.setdefault(key, [])
+        columns += [c for c in df.columns if c not in columns]
+        for col in columns:
+            if col not in df.columns:
+                df[col] = 0.0
+        margin = (ymax - ymin) * 0.05
+        return df[columns], (ymin - margin, ymax + margin)
+
     def _display_node_dispatch(self, scenario: str, node: str) -> None:
         """Render and display an individual node dispatch plot."""
         self._maybe_invalidate_dispatch_order_on_settings_change()
         from flextool.plot_outputs.color_template import (
             resolve_dispatch_colors_and_order,
         )
-        from flextool.scenario_comparison.dispatch_plots import _compute_ylim
 
         if not self._load_dispatch_data(scenario):
             self._plot_canvas.show_message(
@@ -490,7 +515,7 @@ class DispatchMixin:
             template.get('categories', {}).get('dispatch', {}).keys()
         )
         df_node, inflow = prepare_node_dispatch_data(
-            results, self._dispatch_data_tag, node, config_order=config_order,
+            results, self._dispatch_scenario, node, config_order=config_order,
             special_order=special_order,
         )
 
@@ -509,31 +534,8 @@ class DispatchMixin:
         duration = self._duration_var.get()
         timeline = (start, start + duration)
 
-        # Accumulate ylims + column order across scenarios for this node.
         node_key = f"{_DISPATCH_NODE_PREFIX}{node}"
-        ymin, ymax = _compute_ylim(df_node, timeline, inflow)
-        if node_key in self._dispatch_ylims:
-            old_min, old_max = self._dispatch_ylims[node_key]
-            self._dispatch_ylims[node_key] = (
-                min(old_min, ymin), max(old_max, ymax),
-            )
-            for col in df_node.columns:
-                if col not in self._dispatch_columns[node_key]:
-                    self._dispatch_columns[node_key].append(col)
-        else:
-            self._dispatch_ylims[node_key] = (ymin, ymax)
-            self._dispatch_columns[node_key] = list(df_node.columns)
-
-        acc_min, acc_max = self._dispatch_ylims[node_key]
-        margin = (acc_max - acc_min) * 0.05
-        ylim = (acc_min - margin, acc_max + margin)
-
-        for col in self._dispatch_columns[node_key]:
-            if col not in df_node.columns:
-                df_node[col] = 0.0
-        df_node = df_node[
-            [c for c in self._dispatch_columns[node_key] if c in df_node.columns]
-        ]
+        df_node, ylim = self._stable_dispatch_axes(scenario, node_key, df_node, inflow, timeline)
 
         break_times = self._load_break_times(scenario)
 
@@ -544,6 +546,7 @@ class DispatchMixin:
             template, [str(c) for c in df_node.columns],
         )
 
+        area = self._plot_canvas.available_size_in()
         fig = _build_dispatch_figure(
             df_node, inflow,
             title=f"{node} — {scenario}",
@@ -552,23 +555,16 @@ class DispatchMixin:
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
-            max_height_in=self._fit_step_plot(),
+            area=area,
         )
 
         if fig is None:
             self._plot_canvas.show_message(f"No plottable data for {node}")
             return
-
-        self._file_count = 1
-        self._file_index = 0
-        self._update_file_nav()
-
-        self._plot_canvas.display_figure(fig)
+        self._show_step_figure(fig, area)
 
     def _display_dispatch(self, scenario: str, node_group: str) -> None:
         """Render and display a dispatch plot for a nodeGroup."""
-        from flextool.scenario_comparison.dispatch_plots import _compute_ylim
-
         self._maybe_invalidate_dispatch_order_on_settings_change()
         if not self._load_dispatch_data(scenario):
             self._plot_canvas.show_message(f"Could not load dispatch data for {scenario}")
@@ -602,7 +598,7 @@ class DispatchMixin:
         # Prepare dispatch data — slice by the in-data scenario tag, which
         # may differ from the folder name (GUI run-index suffix).
         df_dispatch, inflow = prepare_dispatch_data(
-            results, mappings, self._dispatch_data_tag, node_group,
+            results, mappings, self._dispatch_scenario, node_group,
             config_order=config_order, special_order=special_order,
         )
 
@@ -617,38 +613,10 @@ class DispatchMixin:
         duration = self._duration_var.get()
         timeline = (start, start + duration)
 
-        # Accumulate ylims and column order across scenarios for this nodeGroup
-        ymin, ymax = _compute_ylim(df_dispatch, timeline, inflow)
-        if node_group in self._dispatch_ylims:
-            old_min, old_max = self._dispatch_ylims[node_group]
-            self._dispatch_ylims[node_group] = (min(old_min, ymin), max(old_max, ymax))
-            # Add new columns preserving existing order
-            for col in df_dispatch.columns:
-                if col not in self._dispatch_columns[node_group]:
-                    self._dispatch_columns[node_group].append(col)
-        else:
-            self._dispatch_ylims[node_group] = (ymin, ymax)
-            self._dispatch_columns[node_group] = list(df_dispatch.columns)
-
-        # Apply accumulated ylim with margin
-        acc_min, acc_max = self._dispatch_ylims[node_group]
-        margin = (acc_max - acc_min) * 0.05
-        ylim = (acc_min - margin, acc_max + margin)
-
-        # Ensure consistent column order across scenarios
-        for col in self._dispatch_columns[node_group]:
-            if col not in df_dispatch.columns:
-                df_dispatch[col] = 0.0
-        df_dispatch = df_dispatch[[c for c in self._dispatch_columns[node_group] if c in df_dispatch.columns]]
-
-        # Scale the y-axis to THIS scenario's own dispatch, mirroring the
-        # per-node path (_display_node_dispatch).  We deliberately do NOT merge
-        # the cross-scenario comparison-metadata ylim here: unioning ylims
-        # across scenarios of very different magnitude (e.g. a represented-
-        # period solve vs an 8760 h trade-only snapshot ~1000x larger) forces
-        # the smaller scenario onto the larger one's axis and squashes its
-        # flows into a flat line at the bottom.  Per-scenario scaling keeps
-        # every nodeGroup dispatch plot readable.
+        # The y-axis is THIS scenario's own (_stable_dispatch_axes): unioning it across scenarios of very
+        # different magnitude (e.g. a represented-period solve vs an 8760 h trade-only snapshot ~1000x larger)
+        # would force the smaller scenario onto the larger one's axis and squash its flows into a flat line.
+        df_dispatch, ylim = self._stable_dispatch_axes(scenario, node_group, df_dispatch, inflow, timeline)
 
         # Load break times
         break_times = self._load_break_times(scenario)
@@ -660,7 +628,7 @@ class DispatchMixin:
             template, [str(c) for c in df_dispatch.columns]
         )
 
-        # Build figure
+        area = self._plot_canvas.available_size_in()
         fig = _build_dispatch_figure(
             df_dispatch, inflow,
             title=f"{node_group} \u2014 {scenario}",
@@ -669,16 +637,10 @@ class DispatchMixin:
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
-            max_height_in=self._fit_step_plot(),
+            area=area,
         )
 
         if fig is None:
             self._plot_canvas.show_message(f"No plottable data for {node_group}")
             return
-
-        # No file navigation for dispatch (single figure per nodeGroup)
-        self._file_count = 1
-        self._file_index = 0
-        self._update_file_nav()
-
-        self._plot_canvas.display_figure(fig)
+        self._show_step_figure(fig, area)

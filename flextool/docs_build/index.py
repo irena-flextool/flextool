@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from flextool.assistant.textsearch import term_counts
-from flextool.docs_build import render_pages, scope, write_text_atomic
+from flextool._atomic_write import write_text_atomic
+from flextool.docs_build import render_pages, scope
 
 CHUNK_MAX = 6000
 CHUNK_LEVELS = 3                # headings of this level and above start a chunk

@@ -5,9 +5,10 @@ A mixin of :class:`flextool.gui.main_window.MainWindow`.
 from __future__ import annotations
 
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk, simpledialog
 
-from flextool.gui.project_utils import get_projects_dir, list_projects, rename_project
+from flextool.gui.project_utils import get_projects_dir, list_projects, project_name_problem, rename_project
 from flextool.gui.settings_io import (
     load_project_settings,
     save_global_settings,
@@ -15,6 +16,7 @@ from flextool.gui.settings_io import (
     solver_defaults_notice,
 )
 from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
+from flextool.gui.dialogs.project_dialog import PROJECT_JOBS_RUNNING
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
 from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
@@ -24,12 +26,25 @@ from flextool.gui.main_window._helpers import (
     STATUS_EDITING,
     STATUS_OK,
     _DOCS_EXECUTION,
-    _EXT_IID_PREFIX,
     _STOP_AND_CLOSE,
     _STOP_AND_SWITCH,
-    _source_name_from_iid,
     logger,
 )
+
+
+def _closing_note(window: tk.Tk, text: str) -> tk.Toplevel | None:
+    """Hide *window* (the main window) and show a small note saying what closing waits for (``None`` if Tk
+    refuses)."""
+    try:
+        window.withdraw()
+        note = tk.Toplevel(window)
+        note.title("FlexTool")
+        note.protocol("WM_DELETE_WINDOW", lambda: None)  # closing is already under way
+        ttk.Label(note, text=text, padding=16).pack()
+        note.update()
+        return note
+    except tk.TclError:
+        return None
 
 
 class ProjectMixin:
@@ -65,6 +80,10 @@ class ProjectMixin:
             )
             return
 
+        if self._project_jobs_running(self.current_project):
+            message_box.tell(self, "Wait for the runs to finish", PROJECT_JOBS_RUNNING)
+            return
+
         new_name = simpledialog.askstring(
             "Rename project",
             f"New name for '{self.current_project}':",
@@ -74,10 +93,14 @@ class ProjectMixin:
         if not new_name or new_name.strip() == self.current_project:
             return
         new_name = new_name.strip()
+        reason = project_name_problem(new_name)
+        if reason is not None:
+            message_box.tell(self, "Choose another project name", reason, kind="warning")
+            return
 
         # The AI assistant's chat window closes first and its workers get a
         # moment to finish; one still running a tool call refuses the rename.
-        if not self._assistant.before_project_change(self.current_project):
+        if not self._before_project_change(self.current_project):
             message_box.tell(self, "Wait for the AI assistant", ASSISTANT_STILL_FINISHING)
             return
         try:
@@ -124,7 +147,7 @@ class ProjectMixin:
 
         dlg = ProjectDialog(
             self, current_project=self.current_project,
-            before_project_change=self._assistant.before_project_change,
+            before_project_change=self._before_project_change,
             jobs_running=self._project_jobs_running,
         )
 
@@ -155,6 +178,52 @@ class ProjectMixin:
             if self.current_project and not deleted:
                 self._assistant.ensure_open(self.current_project)
 
+    def _before_project_change(self, name: str) -> bool:
+        """Project *name* is about to be renamed or deleted: the AI assistant is asked (``False`` refuses the
+        change); when allowed and *name* is the open project, its result viewer and Calibrate dialog close (saving
+        into the folder while it is still there)."""
+        if not self._assistant.before_project_change(name):
+            return False
+        if name == self.current_project:
+            self._close_result_viewer()
+            self._close_calibrate_dialog()
+        return True
+
+    def _close_result_viewer(self) -> None:
+        """Close the result viewer through its close path (settings saved while the project folder exists, its
+        Tcl hooks released)."""
+        viewer, self._result_viewer = self._result_viewer, None
+        if viewer is not None and viewer.winfo_exists():
+            viewer.close()
+
+    def _close_calibrate_dialog(self) -> None:
+        """Close the Calibrate dialog of the open project: it would launch jobs into that project.  Its settings are
+        flushed while the project folder exists."""
+        dialog, self._calibrate_dialog = self._calibrate_dialog, None
+        if dialog is None or not dialog.winfo_exists():
+            return
+        if self.current_project and (get_projects_dir() / self.current_project).is_dir():
+            dialog._on_close()
+        else:
+            dialog.destroy()
+
+    def _retire_execution_mgr(self, reason: str) -> None:
+        """Stop the open project's jobs and drop its execution manager and output-action manager (the manager's
+        watchdog stops; nothing keeps the old manager once its workers end)."""
+        mgr, self.execution_mgr = self.execution_mgr, None
+        self.output_action_mgr = None
+        if mgr is not None:
+            try:
+                mgr.retire(reason)
+            except Exception:
+                logger.warning("Failed to stop the execution jobs of the project", exc_info=True)
+
+    def _clear_xlsx_preconversion(self) -> None:
+        """Forget a running Excel pre-conversion (its worker belongs to the manager being dropped)."""
+        self._xlsx_converting_sources.clear()
+        self._xlsx_conversion_queue.clear()
+        self._xlsx_pending_scenarios.clear()
+
     def _project_jobs_running(self, name: str) -> bool:
         """Whether project *name* has running or pending execution jobs (only the open project can)."""
         return (name == self.current_project and self.execution_mgr is not None
@@ -164,22 +233,28 @@ class ProjectMixin:
         """Tear down per-project state after the open project is deleted."""
         # Close child windows tied to the deleted project.
         self._assistant.close_for_project()
-        if self.execution_mgr is not None:
-            try:
-                self.execution_mgr.kill_all(KILL_REASON_PROJECT_DELETED)
-            except Exception:
-                logger.warning(
-                    "Failed to kill execution jobs after project deletion",
-                    exc_info=True,
-                )
+        self._retire_execution_mgr(KILL_REASON_PROJECT_DELETED)
+        self._clear_xlsx_preconversion()
         if self.execution_window is not None and self.execution_window.winfo_exists():
             self.execution_window.destroy()
         self.execution_window = None
-        if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.destroy()
-        self._result_viewer = None
-        self.execution_mgr = None
-        self.output_action_mgr = None
+        self._close_result_viewer()
+        self._close_calibrate_dialog()
+
+        # Nothing of the deleted project stays in the window: its lists, managers, lock check and message list.
+        if self._lock_check_timer_id is not None:
+            try:
+                self.after_cancel(self._lock_check_timer_id)
+            except tk.TclError:
+                pass
+            self._lock_check_timer_id = None
+        self._clear_all_lists()
+        self._show_project_lists(False)
+        self.input_source_mgr = None
+        self.avail_scenario_mgr = None
+        self.exec_scenario_mgr = None
+        if getattr(self, "_messages", None) is not None:
+            self._messages.close_project()
 
         self.current_project = None
         # Clear "recent project" so a future launch doesn't try to
@@ -228,9 +303,10 @@ class ProjectMixin:
         if confirm is None:
             return
 
-        # The AI assistant window writes its size at close, so it closes
-        # before the saved sizes are cleared.
+        # The AI assistant window and the result viewer write their sizes at close, so they close before the saved
+        # sizes are cleared.
         self._assistant.close_window()
+        self._close_result_viewer()
 
         # Project-scoped settings (viewer) — only if a project is loaded
         if self.current_project:
@@ -264,10 +340,6 @@ class ProjectMixin:
             )
 
         # Close any open child windows so defaults take effect next open
-        if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.destroy()
-        self._result_viewer = None
-
         if self.execution_window is not None and self.execution_window.winfo_exists():
             self.execution_window.destroy()
         self.execution_window = None
@@ -289,18 +361,17 @@ class ProjectMixin:
                 # Reset the combo back – it already shows the new name
                 self.project_combo.set(self.current_project or "")
                 return
-            self.execution_mgr.kill_all(KILL_REASON_PROJECT_SWITCHED)
 
+        # The previous project's jobs stop and its manager goes; an Excel pre-conversion it ran is forgotten.
+        self._retire_execution_mgr(KILL_REASON_PROJECT_SWITCHED)
+        self._clear_xlsx_preconversion()
         # The AI assistant's chat window belongs to the previous project.
         self._assistant.close_for_project()
         if self.execution_window is not None and self.execution_window.winfo_exists():
             self.execution_window.destroy()
         self.execution_window = None
-        if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.destroy()
-        self._result_viewer = None
-        self.execution_mgr = None
-        self.output_action_mgr = None
+        self._close_result_viewer()
+        self._close_calibrate_dialog()
 
         self.current_project = name
 
@@ -321,13 +392,7 @@ class ProjectMixin:
         # Load project settings
         projects_dir = get_projects_dir()
         project_path = projects_dir / name
-        # A project imported by an earlier 4.4 build has its shipped solver options in imported_solver_config/,
-        # which no run reads: rename it to solver_config/ (screened) before any job of the project is built.
         from flextool._solver_config_source import note_project_set_up_here
-        from flextool.project_package import adopt_imported_solver_config
-        for line in adopt_imported_solver_config(project_path):
-            logger.info(line)
-            print(line, flush=True)
         # Item 240 B3: a project whose solver_config/ holds nothing but FlexTool's defaults, with no received file
         # waiting for review, is noted as set up here, so option files put there later are trusted.
         note_project_set_up_here(project_path)
@@ -337,8 +402,17 @@ class ProjectMixin:
             nonlocal solver_defaults_reset
             solver_defaults_reset = True
 
+        unreadable: dict[str, str | None] = {}
+
+        def _on_unreadable(reason: str, kept_copy: Path | None) -> None:
+            # Logged by the loader; listed as a message below (the project's message list does not exist yet).
+            from flextool.project_paths import settings_file
+
+            unreadable.update(file=settings_file(project_path).name, reason=reason,
+                              kept_copy=kept_copy.name if kept_copy is not None else None)
+
         self.project_settings = load_project_settings(
-            project_path, on_solver_defaults_reset=_on_solver_defaults_reset,
+            project_path, on_solver_defaults_reset=_on_solver_defaults_reset, on_unreadable=_on_unreadable,
         )
         if solver_defaults_reset:
             # Printed once: saving records the updated solver settings (their revision) in settings.yaml.  The
@@ -370,17 +444,24 @@ class ProjectMixin:
 
             self._messages.open_project(name, sources=project_sources(self, project_path, name),
                                         folder=project_path)
-            if solver_defaults_reset and self._messages.center is not None:
+            if (solver_defaults_reset or unreadable) and self._messages.center is not None:
                 from datetime import datetime
 
                 from flextool.gui.messages import project_key
 
-                self._messages.center.post_event(
-                    "solver_defaults_updated", project_key(project_path), f"Project {name}",
-                    run=datetime.now().isoformat(timespec="seconds"),
-                )
+                now = datetime.now().isoformat(timespec="seconds")
+                if solver_defaults_reset:
+                    self._messages.center.post_event(
+                        "solver_defaults_updated", project_key(project_path), f"Project {name}", run=now,
+                    )
+                if unreadable:
+                    self._messages.center.post_event(
+                        "settings_unreadable", project_key(project_path), f"Project {name}", run=now,
+                        facts=unreadable,
+                    )
 
         self._clear_all_lists()
+        self._show_project_lists(True)
         self._refresh_input_sources(trigger="project_open")
         self._refresh_executed_scenarios()
 
@@ -398,6 +479,29 @@ class ProjectMixin:
 
         # Keep the AI assistant's runtime context file of this project.
         self._assistant.project_opened(name)
+
+    def _show_project_lists(self, shown: bool) -> None:
+        """Show the input-source and scenario lists (*shown*: a project is open), or cover each with a placeholder
+        that says to open a project; Add and Refresh work only with a project."""
+        covers = getattr(self, "_list_covers", None)
+        if covers is None:
+            covers = []
+            for i, frame in enumerate(self._list_frames):
+                text = ("No project is open. Choose one in the Project list at the top, or create one with "
+                        "Projects\u2026") if i == 0 else ""
+                covers.append(ttk.Label(frame, text=text, anchor="nw", justify="left",
+                                        wraplength=self._char_width * 30,
+                                        padding=(self._char_width, self._line_height // 2)))
+            self._list_covers = covers
+        for cover in covers:
+            if shown:
+                cover.place_forget()
+            else:
+                cover.place(relx=0, rely=0, relwidth=1, relheight=1)
+                cover.lift()
+        state = ["!disabled"] if shown else ["disabled"]
+        self.add_source_btn.state(state)
+        self.refresh_btn.state(state)
 
     def _clear_all_lists(self) -> None:
         """Clear all treeview widgets."""
@@ -423,17 +527,7 @@ class ProjectMixin:
         if not mgr.has_pending_or_running():
             mgr.cleanup()
             return
-        note: tk.Toplevel | None = None
-        try:
-            self.withdraw()
-            note = tk.Toplevel(self)
-            note.title("FlexTool")
-            note.protocol("WM_DELETE_WINDOW", lambda: None)  # closing is already under way
-            ttk.Label(note, text="Stopping the runs and finishing their run records\u2026",
-                      padding=16).pack()
-            note.update()
-        except tk.TclError:
-            note = None
+        note = _closing_note(self, "Stopping the runs and finishing their run records\u2026")
 
         def progress() -> None:
             if note is not None:
@@ -450,6 +544,25 @@ class ProjectMixin:
                     note.destroy()
                 except tk.TclError:
                     pass
+
+    def _wait_for_runtime_files(self) -> None:
+        """Let a start-up seeding still running (``_start_runtime_files``) finish before the process ends: a
+        database cut off half-written would stay broken (every later start finds it and keeps it)."""
+        done = self._runtime_files_done
+        if done.is_set():
+            return
+        note = _closing_note(self, "Finishing the set-up of FlexTool's files in this folder\u2026")
+        while not done.wait(0.1):
+            if note is not None:
+                try:
+                    note.update()
+                except tk.TclError:
+                    pass
+        if note is not None:
+            try:
+                note.destroy()
+            except tk.TclError:
+                pass
 
     def _on_close(self) -> None:
         """Save state and close the application."""
@@ -494,9 +607,7 @@ class ProjectMixin:
             pass
 
         # Clear xlsx pre-conversion state
-        self._xlsx_converting_sources.clear()
-        self._xlsx_conversion_queue.clear()
-        self._xlsx_pending_scenarios.clear()
+        self._clear_xlsx_preconversion()
 
         # Close execution window if open
         try:
@@ -509,11 +620,9 @@ class ProjectMixin:
 
         # Close result viewer if open
         try:
-            if self._result_viewer is not None and self._result_viewer.winfo_exists():
-                self._result_viewer.destroy()
+            self._close_result_viewer()
         except Exception:
-            pass
-        self._result_viewer = None
+            logger.exception("Error closing the result viewer")
 
         # Save all current settings
         if self.current_project:
@@ -563,6 +672,7 @@ class ProjectMixin:
         except Exception:
             logger.exception("Error saving main-window geometry during close")
 
+        self._wait_for_runtime_files()
         try:
             self.destroy()
         except Exception:
@@ -588,28 +698,13 @@ class ProjectMixin:
 
         changed = False
 
-        def is_external(iid):
-            return iid.startswith(_EXT_IID_PREFIX)
-
-        sources_by_name = {s.name: s for s in self.input_source_mgr._sources}
         for item in self.input_sources_tree.get_children():
             values = self.input_sources_tree.item(item, "values")
-            if not values:
+            source = self._source_for_iid(item)
+            if not values or source is None:
                 continue
-            source_name = _source_name_from_iid(item)
             old_status_char = values[3]
-            if is_external(item):
-                source = next(
-                    (s for s in self.input_source_mgr._sources
-                     if s.name == source_name and s.external_rel_path),
-                    None,
-                )
-            else:
-                source = sources_by_name.get(source_name)
-            if source is not None:
-                filepath = self.input_source_mgr.resolve_path(source)
-            else:
-                filepath = self.input_source_mgr.input_dir / source_name
+            filepath = self.input_source_mgr.resolve_path(source)
 
             if not filepath.exists():
                 continue
@@ -618,12 +713,12 @@ class ProjectMixin:
             # For sqlite files, also check if a tracked editor process is running
             if (
                 not is_locked
-                and source_name.lower().endswith(".sqlite")
-                and self.db_editor_mgr.is_editor_running(source_name)
+                and filepath.suffix.lower() == ".sqlite"
+                and self.db_editor_mgr.is_editor_running(filepath)
             ):
                 is_locked = True
             # Also treat sources being pre-converted as locked
-            if not is_locked and source_name in self._xlsx_converting_sources:
+            if not is_locked and filepath in self._xlsx_converting_sources:
                 is_locked = True
             if is_locked and old_status_char != STATUS_EDITING:
                 self.input_sources_tree.set(item, "status", STATUS_EDITING)
@@ -643,39 +738,3 @@ class ProjectMixin:
 
     # ── Button enable/disable during operations ───────────────────────
 
-    def _set_buttons_enabled(self, enabled: bool) -> None:
-        """Enable or disable major action buttons.
-
-        This is a safeguard against clicking buttons while the GUI is
-        processing an operation.
-        """
-        state = "normal" if enabled else "disabled"
-        buttons = [
-            self.add_source_btn,
-            self.edit_source_btn,
-            self.convert_source_btn,
-            self.delete_source_btn,
-            self.refresh_btn,
-            self.add_to_execution_btn,
-            self.calibrate_btn,
-            self.delete_results_btn,
-            self.plot_menu_btn,
-            self.execution_menu_btn,
-            self.view_results_btn,
-        ]
-        for btn in buttons:
-            try:
-                btn.configure(state=state)
-            except Exception:
-                pass
-        # Output status buttons
-        for btn in self.output_status_labels.values():
-            try:
-                btn.configure(state=state)
-            except Exception:
-                pass
-        for btn in self.output_action_btns.values():
-            try:
-                btn.configure(state=state)
-            except Exception:
-                pass

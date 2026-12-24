@@ -105,7 +105,7 @@ def test_given_flags_are_not_written_into_the_environment(clean_env, monkeypatch
                                               "benders_workers", "presolve", "user_bound_scale")} == {
         "scaling": "basic", "save_memory": True, "warm_start": True, "highs_threads": 3, "benders_workers": 2,
         "presolve": "off", "user_bound_scale": -3}
-    assert seen["highs_overrides"] == {"threads": 3, "parallel": "on", "presolve": "off"}
+    assert seen["highs_overrides"] == {"threads": 3, "parallel": "on", "presolve": "off", "user_bound_scale": -3}
 
 
 def test_threads_flag_reaches_highs_and_the_header(clean_env, monkeypatch, tmp_path, capsys):

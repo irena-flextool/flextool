@@ -37,7 +37,7 @@ if str(HERE) not in sys.path:
 DATA_DIR = HERE / "data"
 
 
-# Phase 3d: canonical cross-cluster sweep list is exported from
+# The canonical cross-cluster sweep list is exported from
 # ``_parity_sweep.py`` (a sibling module, not conftest) so test files
 # can import it without pytest's conftest discovery firing.
 from _parity_sweep import PARITY_SWEEP_CASES  # noqa: F401,E402

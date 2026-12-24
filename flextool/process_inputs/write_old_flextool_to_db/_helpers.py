@@ -18,6 +18,7 @@ from flextool.process_inputs.read_old_flextool import (
     UnitTimeSeries,
     UnitType,
 )
+from flextool.process_inputs.write_to_input_db import add_or_report
 from flextool.process_inputs.write_old_flextool_to_db._report import (
     ImportStrictError,
     _Counters,
@@ -32,6 +33,84 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _refused(counters: _Counters, what: str, exc: SpineDBAPIError | None) -> None:
+    """A write the database refused (*what*, with the reason *exc* unless it is in *what*): listed in the report
+    (a ``strict`` import stops at the first)."""
+    message = what if exc is None else f"{what}: {exc}"
+    if counters.strict:
+        raise ImportStrictError(f"Could not add {message}") from exc
+    logger.warning("Could not add %s", message)
+    counters.failed.append(message)
+
+
+def _add_item(
+    db: DatabaseMapping,
+    item_type: str,
+    counters: _Counters,
+    lookup: dict[str, Any] | None = None,
+    **fields: Any,
+) -> None:
+    """Add an ``alternative``, ``scenario`` or ``scenario_alternative`` item with *fields*.  One the database has
+    already (found by *lookup*, else by *fields*) is used; any other refusal is listed (:func:`_refused`)."""
+    problems: list[str] = []
+    add_or_report(problems, lambda: getattr(db, f"add_{item_type}")(**fields),
+                  lambda: bool(db.get_item(item_type, **(lookup if lookup is not None else fields))),
+                  f"{item_type} {', '.join(str(v) for v in fields.values())}")
+    for problem in problems:
+        _refused(counters, problem, None)
+
+
+def _add_scenario(db: DatabaseMapping, name: str, alternatives: list[str], counters: _Counters) -> None:
+    """Add the scenario *name* with *alternatives* in rank order 1, 2, ... (:func:`_add_item`)."""
+    _add_item(db, "scenario", counters, name=name)
+    for rank, alternative in enumerate(alternatives, start=1):
+        _add_item(db, "scenario_alternative", counters,
+                  lookup={"scenario_name": name, "alternative_name": alternative},
+                  scenario_name=name, alternative_name=alternative, rank=rank)
+
+
+def _add_entity_and_activity(
+    db: DatabaseMapping,
+    class_name: str,
+    byname: tuple[str, ...],
+    alt_name: str,
+    counters: _Counters,
+    entities_added: set[tuple[str, tuple[str, ...]]],
+    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+    active: bool = True,
+) -> bool:
+    """Add the entity *byname* of *class_name* (unless this import or the database has it) and its activity
+    *active* in *alt_name*; a refused write is listed (:func:`_refused`).  Whether the entity was added now."""
+    added = False
+    named = f"{class_name} {'/'.join(byname)}"
+    key = (class_name, byname)
+    if key not in entities_added:
+        entities_added.add(key)
+        try:
+            db.add_entity(entity_class_name=class_name, entity_byname=byname)
+            added = True
+        except SpineDBAPIError as exc:
+            if not db.get_item("entity", entity_class_name=class_name, entity_byname=byname):
+                _refused(counters, named, exc)
+
+    ea_key = (class_name, byname, alt_name)
+    if ea_key not in entity_alts_added:
+        entity_alts_added.add(ea_key)
+        try:
+            db.add_entity_alternative(
+                entity_class_name=class_name,
+                entity_byname=byname,
+                alternative_name=alt_name,
+                active=active,
+            )
+            counters.entity_alternatives += 1
+        except SpineDBAPIError as exc:
+            if not db.get_item("entity_alternative", entity_class_name=class_name, entity_byname=byname,
+                               alternative_name=alt_name):
+                _refused(counters, f"activity of {named} [{alt_name}]", exc)
+    return added
+
+
 def _add_entity(
     db: DatabaseMapping,
     class_name: str,
@@ -42,31 +121,8 @@ def _add_entity(
     entity_alts_added: set[tuple[str, tuple[str, ...], str]],
 ) -> None:
     """Add a 0-dimensional entity and its entity_alternative."""
-    key = (class_name, (name,))
-    if key not in entities_added:
-        entities_added.add(key)
-        try:
-            db.add_entity(entity_class_name=class_name, name=name)
-            counters.entities += 1
-        except SpineDBAPIError as exc:
-            logger.debug("Entity %s '%s' may already exist: %s", class_name, name, exc)
-
-    ea_key = (class_name, (name,), alt_name)
-    if ea_key not in entity_alts_added:
-        entity_alts_added.add(ea_key)
-        try:
-            db.add_entity_alternative(
-                entity_class_name=class_name,
-                entity_byname=(name,),
-                alternative_name=alt_name,
-                active=True,
-            )
-            counters.entity_alternatives += 1
-        except SpineDBAPIError as exc:
-            logger.debug(
-                "Entity alternative %s '%s' alt='%s' may already exist: %s",
-                class_name, name, alt_name, exc,
-            )
+    if _add_entity_and_activity(db, class_name, (name,), alt_name, counters, entities_added, entity_alts_added):
+        counters.entities += 1
 
 
 def _add_relationship(
@@ -79,33 +135,8 @@ def _add_relationship(
     entity_alts_added: set[tuple[str, tuple[str, ...], str]],
 ) -> None:
     """Add a multi-dimensional entity (relationship) and its entity_alternative."""
-    key = (class_name, elements)
-    if key not in entities_added:
-        entities_added.add(key)
-        try:
-            db.add_entity(entity_class_name=class_name, entity_byname=elements)
-            counters.relationships += 1
-        except SpineDBAPIError as exc:
-            logger.debug(
-                "Relationship %s %s may already exist: %s", class_name, elements, exc,
-            )
-
-    ea_key = (class_name, elements, alt_name)
-    if ea_key not in entity_alts_added:
-        entity_alts_added.add(ea_key)
-        try:
-            db.add_entity_alternative(
-                entity_class_name=class_name,
-                entity_byname=elements,
-                alternative_name=alt_name,
-                active=True,
-            )
-            counters.entity_alternatives += 1
-        except SpineDBAPIError as exc:
-            logger.debug(
-                "Relationship entity_alt %s %s alt='%s' may already exist: %s",
-                class_name, elements, alt_name, exc,
-            )
+    if _add_entity_and_activity(db, class_name, elements, alt_name, counters, entities_added, entity_alts_added):
+        counters.relationships += 1
 
 
 def _add_param(
@@ -132,14 +163,13 @@ def _add_param(
         )
         counters.parameters += 1
     except SpineDBAPIError as exc:
-        message = (
-            f"{class_name}.{param_name} {'/'.join(entity_byname)} "
-            f"[{alt_name}]: {exc}"
-        )
-        if counters.strict:
-            raise ImportStrictError(f"Could not add param {message}") from exc
-        logger.warning("Could not add param %s", message)
-        counters.failed.append(message)
+        what = f"{class_name}.{param_name} {'/'.join(entity_byname)} [{alt_name}]"
+        if db.get_item("parameter_value", entity_class_name=class_name, entity_byname=entity_byname,
+                       parameter_definition_name=param_name, alternative_name=alt_name):
+            # An import with --no-purge into a database that has the value: kept.
+            logger.warning("The database already has %s: kept, the workbook's value is not imported.", what)
+        else:
+            _refused(counters, what, exc)
 
 
 def _add_param_if_set(
@@ -195,13 +225,18 @@ def _get_unit_name(unit: UnitInstance) -> str:
     return f"{unit.unit_type}_{unit.output_node}"
 
 
-def _unit_has_storage(unit: UnitInstance) -> bool:
-    """Return True if the unit has existing or investable storage capacity."""
-    return (
-        (unit.storage_mwh is not None and unit.storage_mwh != 0)
-        or (unit.invested_storage_mwh is not None and unit.invested_storage_mwh > 0)
-        or (unit.max_invest_mwh is not None and unit.max_invest_mwh > 0)
-    )
+def _ft2_has_storage(storage: float | None, invested: float | None, max_mw: float | None,
+                     max_mwh: float | None, ratio: float | None) -> bool:
+    """FT2 ``unit_storage`` (``flexModel.mod`` 190-195): a storage, invested storage or ``max invest (MWh)``, or a
+    ``max invest (MW)`` with a ``fixed kW/kWh ratio``.  A unitGroup MWh limit does not make one."""
+    return (bool(storage) or _positive(invested) or _positive(max_mwh)
+            or (_positive(max_mw) and _positive(ratio)))
+
+
+def _unit_has_storage(unit: UnitInstance, data: OldFlexToolData) -> bool:
+    """Whether *unit* has a storage in FlexTool 2 (:func:`_ft2_has_storage`)."""
+    return _ft2_has_storage(unit.storage_mwh, unit.invested_storage_mwh, unit.max_invest_mw, unit.max_invest_mwh,
+                            _get_unit_type_param(data, unit, "fixed kw/kwh ratio"))
 
 
 def _ft2_capacity(capacity: float | None, invested: float | None) -> float | None:
@@ -220,32 +255,62 @@ def _ft2_capacity(capacity: float | None, invested: float | None) -> float | Non
     return (capacity or 0.0) + (invested or 0.0)
 
 
-def _storage_max_invest(
-    max_mw: float | None, max_mwh: float | None, ratio: float | None,
+def _ft2_max_invest(
+    max_mw: float | None, max_mwh: float | None, ratio: float | None, *,
+    group_max_mw: float | None = None, group_max_mwh: float | None = None,
 ) -> tuple[float, float]:
-    """(MW, MWh) investment limits of an FT2 storage unit.
+    """(MW, MWh) investment limits of an FT2 unit, ``inf`` for no limit and 0 for no investment.
 
-    ``flexModel.mod`` ``p_unit_max_invest_MW`` / ``p_unit_max_invest_MWh``:
-    each is its own ``max invest`` when given, else the other one through the
-    ``fixed kW/kWh ratio`` (MW = ratio x MWh), else 0.  (The unitGroup
-    fallback is not per unit.)
+    ``flexModel.mod`` ``p_unit_max_invest_MW`` / ``p_unit_max_invest_MWh`` (247-266): each is the unit's own
+    ``max invest`` when given, else the other one through the ``fixed kW/kWh ratio`` (MW = ratio x MWh), else no
+    limit (``10e100``) when the unit's unitGroup has a maximum of that kind (``maximum_MW_unitGroup`` /
+    ``maximum_MWh_unitGroup`` then bound the members together), else 0.  The MWh limit is for a unit with a storage
+    (:func:`_ft2_has_storage`) only; the caller decides that.
     """
-    mw = max_mw if max_mw is not None and max_mw > 0 else 0.0
-    mwh = max_mwh if max_mwh is not None and max_mwh > 0 else 0.0
-    has_ratio = ratio is not None and ratio > 0
-    out_mw = mw if mw > 0 else (mwh * ratio if has_ratio and mwh > 0 else 0.0)
-    out_mwh = mwh if mwh > 0 else (mw / ratio if has_ratio and mw > 0 else 0.0)
+    mw = max_mw if _positive(max_mw) else 0.0
+    mwh = max_mwh if _positive(max_mwh) else 0.0
+    has_ratio = _positive(ratio)
+    out_mw = (mw if mw > 0 else mwh * ratio if has_ratio and mwh > 0
+              else float("inf") if _positive(group_max_mw) else 0.0)
+    out_mwh = (mwh if mwh > 0 else mw / ratio if has_ratio and mw > 0
+               else float("inf") if _positive(group_max_mwh) else 0.0)
     return out_mw, out_mwh
 
 
-def _get_unit_node_name(unit: UnitInstance) -> str:
+def _unit_group_max(data: OldFlexToolData, unit: UnitInstance) -> tuple[float | None, float | None]:
+    """(max invest MW, max invest MWh) of *unit*'s unitGroup, (None, None) without one."""
+    group = next((ug for ug in data.unit_groups if unit.unit_group and ug.name == unit.unit_group), None)
+    return (None, None) if group is None else (group.max_invest_mw, group.max_invest_mwh)
+
+
+def _unit_max_invest(data: OldFlexToolData, unit: UnitInstance) -> tuple[float, float]:
+    """The workbook's (MW, MWh) investment limits of *unit* (:func:`_ft2_max_invest`); MWh 0 without a storage."""
+    group_mw, group_mwh = _unit_group_max(data, unit)
+    mw, mwh = _ft2_max_invest(unit.max_invest_mw, unit.max_invest_mwh,
+                              _get_unit_type_param(data, unit, "fixed kw/kwh ratio"),
+                              group_max_mw=group_mw, group_max_mwh=group_mwh)
+    return mw, mwh if _unit_has_storage(unit, data) else 0.0
+
+
+def _get_unit_node_name(unit: UnitInstance, data: OldFlexToolData) -> str:
     """Generate the input node name for a non-charger/discharger unit.
 
-    Uses '_storage' if the unit has storage capacity or investment,
+    Uses '_storage' if the unit has a storage (:func:`_unit_has_storage`),
     '_node' otherwise (pure inflow / run-of-river).
     """
-    suffix = "_storage" if _unit_has_storage(unit) else "_node"
+    suffix = "_storage" if _unit_has_storage(unit, data) else "_node"
     return f"{_get_unit_name(unit)}{suffix}"
+
+
+def _inflow_storage_node(data: OldFlexToolData, unit: UnitInstance) -> str | None:
+    """The storage node of an inflow unit (a reservoir: an inflow, a storage, no ``eff charge``), the node
+    ``_write_inflow_units`` writes for it; None for any other unit."""
+    if not (unit.inflow_profile and unit.output_node) or _has_eff_charge(unit, data):
+        return None
+    inflow = _find_inflow_profile(data, unit.inflow_profile)
+    if inflow is None or not inflow.data or not _unit_has_storage(unit, data):
+        return None
+    return _get_unit_node_name(unit, data)
 
 
 def _get_master_param(data: OldFlexToolData, key: str, default: float = 0.0) -> float:

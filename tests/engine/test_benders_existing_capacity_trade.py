@@ -1,6 +1,6 @@
 """Benders decomposition of trade connections with FIXED EXISTING capacity.
 
-The Phase-2/3 Benders master originally REQUIRED every cross-region trade
+The Benders master originally REQUIRED every cross-region trade
 connection to be investment-eligible (a guard in
 ``_BendersMaster._build_flextool_master`` that raised
 ``"connection ... has no pd_invest_set period"``).  That blocked exactly the
@@ -61,7 +61,7 @@ INVEST_SCENARIO = "lh2_three_region_invest"
 # C's low-wind hours; elec_C's price is 0 whenever wind_C produces, so a new
 # MW of wind_C earns 0 against its 3 547.62 CUR/MW·a annuity (A and B earn
 # exactly the annuity).  An hourly h2 grid would build ~838 MW of wind_C, the
-# amount C built before c15b's coarse-group fix (oracle batch F §4).
+# amount C built before the coarse-group balance was fixed.
 INVEST_UNITS = {"wind_A", "wind_B"}
 
 
@@ -149,7 +149,7 @@ def test_benders_existing_only_converges_to_monolith(base_data, base_monolith):
     M = float(base_monolith.obj)
     res = solve_benders(
         base_data, REGIONS, max_iters=40, tol=1e-4,
-        monolith_objective=M, master="flextool",
+        monolith_objective=M,
     )
     assert res.converged, f"Benders did not converge (gap={res.gap:.3e})"
 
@@ -282,7 +282,7 @@ def test_benders_invest_over_existing_pipes_matches_monolith(invest_solve_data):
 
     res = solve_benders(
         data, REGIONS, max_iters=40, tol=1e-4,
-        monolith_objective=M, master="flextool",
+        monolith_objective=M,
     )
     assert res.converged, f"Benders did not converge (gap={res.gap:.3e})"
     assert res.lower_bound <= M * (1 + 1e-6), (

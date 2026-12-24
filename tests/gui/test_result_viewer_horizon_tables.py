@@ -66,7 +66,6 @@ class _Viewer(ResultViewer):
         self._root = root
         self._project_path = project_path
         self._single_config_path = package_data_path("schemas/default_plots.yaml")
-        self._yaml_cache = {}
         self._plot_canvas = _Canvas()
         self._live_plan = None
         self._live_plan_key = None

@@ -7,7 +7,7 @@ The pattern is:
      on the cascade's last sub-solve).
   2. Build the LP — but **do not solve**.  Emission tests inspect what
      the model emits, not what HiGHS computes.
-  3. Use :meth:`Problem.cstr_row_count` (engine API added in Phase 3) to
+  3. Use :meth:`Problem.cstr_row_count` (engine API) to
      assert the expected row count.
 
 A failing emission test isolates a "constraint family was declared but

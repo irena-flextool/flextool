@@ -233,7 +233,7 @@ def test_the_aggregation_guard(rctx) -> None:
 
 
 def test_placeholder_query_arguments_mean_no_argument(rctx) -> None:
-    """B1, T1: an empty map, a sort or time_range with an empty required key, top_n 0 and agg "none" are left out;
+    """An empty map, a sort or time_range with an empty required key, top_n 0 and agg "none" are left out;
     a filter map keeps its real entries.  node_prices_dt_e means by period: p2020 (30+40+50+10+20+30)/6 = 30,
     p2025 (60+70+80+40+50+60)/6 = 60; west only: (30+40+50)/3 = 40, (60+70+80)/3 = 70."""
     def without_notes(out: dict) -> dict:          # a later call names the session's unit note by its key only
@@ -361,7 +361,7 @@ def test_mixed_unit_tables(rctx) -> None:
 def test_values_of_a_period_table_and_a_membership_set(rctx, results_project: Path) -> None:
     out = _call(rctx, "query_result", run="base_1", table="unit_outputNode_d_ee", filters={"node": ["west"]})
     assert out["applied"]["mode"] == "values"
-    # B1 T6: a scaled copy for reading (1 000 MWh/a is ≈1 GWh/a; under 1 000 MWh/a none).
+    # A scaled copy for reading (1 000 MWh/a is ≈1 GWh/a; under 1 000 MWh/a none).
     assert sorted(_rows(out), key=str) == [
         ("p2020", "coal_plant", "west", 1000.0, "≈1 GWh/a"), ("p2020", "wind_plant", "west", 300.0, None),
         ("p2025", "coal_plant", "west", 2000.0, "≈2 GWh/a"), ("p2025", "wind_plant", "west", 0.0, None)]
@@ -513,7 +513,7 @@ OVERVIEW_HIGH = {"scenario": "high",
 
 
 def test_compare_runs_overview(tmp_path: Path, tests_db: Path) -> None:
-    """Agent feedback waste 2: without group_by, agg, sort, top_n and by_difference, each run's totals per period
+    """Without group_by, agg, sort, top_n and by_difference, each run's totals per period
     and category, in key order (not by difference); entities added up where that is meaningful.  Before: one row
     per series, largest difference first."""
     project = make_project(tmp_path, tests_db)
@@ -549,7 +549,7 @@ def test_compare_runs_overview(tmp_path: Path, tests_db: Path) -> None:
     assert "totals" not in out
     assert "The values are not added up over node (they are prices or ratios); each node is shown." in out["notes"]
 
-    # Power per node (review M3: nodes may hold different carriers, so power is not added up over them): the
+    # Power per node (nodes may hold different carriers, so power is not added up over them): the
     # mean over time of the node's units' sum at each step.  base west p2020 (15 + 20 + 45)/3 = 26.67, p2025
     # (40 + 50 + 60)/3 = 50; base east (gas_plant) p2020 (1 + 2 + 3)/3 = 2, p2025 (4 + 5)/2 = 4.5 (no value at
     # the last step); high west (25 + 40 + 75)/3 = 46.67 and (80 + 100 + 120)/3 = 100; high has no east.
@@ -559,7 +559,7 @@ def test_compare_runs_overview(tmp_path: Path, tests_db: Path) -> None:
                           ("p2020", "east", 2.0, None, None), ("p2025", "west", 50.0, 100.0, 50.0),
                           ("p2025", "east", 4.5, None, None)]
     assert out["applied"]["agg"] == "mean" and out["applied"]["group_by"] == ["period", "node"]
-    # Review M2: the first note says what was computed (the mean of the units' sum), not a mean over units.
+    # The first note says what was computed (the mean of the units' sum), not a mean over units.
     assert out["notes"][0] == ("Totals per period, node (mean of the sum over unit: the values are added up over "
                                "unit at each time step first, then the mean is taken over time). by_difference true "
                                "gives each series, largest difference first.")
@@ -594,7 +594,7 @@ def overview_ctx(tmp_path: Path, tests_db: Path):
 
 
 def test_compare_runs_overview_totals_say_when_they_are_cut(overview_ctx) -> None:
-    """Cycle 1 review m4: totals are cut at max_rows and to the result cap like the rows, and say so.  Before:
+    """Totals are cut at max_rows and to the result cap like the rows, and say so.  Before:
     cut at max_rows without a note, and never fitted (one long totals list could push out every row)."""
     from flextool.assistant.tools.results import _fit_totals
 
@@ -615,7 +615,7 @@ def test_compare_runs_overview_totals_say_when_they_are_cut(overview_ctx) -> Non
 
 
 def test_compare_runs_overview_says_when_it_falls_back(overview_ctx, monkeypatch) -> None:
-    """m5: when both overview queries are refused, each series is shown with a note that says why; any other
+    """When both overview queries are refused, each series is shown with a note that says why; any other
     refusal (not an aggregation's) is the caller's at once.  Before: no note, and a refusal of any kind was
     taken as "totals not meaningful"."""
     from flextool.assistant.errors import ToolError
@@ -647,7 +647,7 @@ def test_compare_runs_overview_says_when_it_falls_back(overview_ctx, monkeypatch
 
 
 def test_energy_units() -> None:
-    """M3: power and energy units (of a node's carrier) against units that add up across carriers."""
+    """Power and energy units (of a node's carrier) against units that add up across carriers."""
     from flextool.assistant.unit_wording import is_energy_unit
 
     assert all(is_energy_unit(u) for u in ("MW", "MWh", "MWh/a", "MW·s", "MW·s/a", "kW", "GWh", "MVA"))
@@ -656,7 +656,7 @@ def test_energy_units() -> None:
 
 
 def test_compare_runs_description_matches_its_rule() -> None:
-    """Critique M2: compare_runs states its own rule for a call without group_by and agg, and not query_result's
+    """compare_runs states its own rule for a call without group_by and agg, and not query_result's
     per-series summary; filters and time_range narrow the overview."""
     from flextool.assistant.registry import all_tools
     from flextool.assistant.tools import results

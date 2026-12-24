@@ -3,7 +3,7 @@
 Exercises the P2 chain end to end (``commissioning_year_lf`` ->
 ``period_walk_iterator`` commission injection -> availability filters ->
 the investment cohorts' ``invest_alive`` view) against a hand-built source on the design §2.3 uneven
-calendar (seams ``S = {0, 5, 8, 20}``), without invoking the LP.  Pins:
+calendar (seams ``S = {0, 5, 8, 20, 21}``: ``years_represented`` 5, 3, 12, 1), without invoking the LP.  Pins:
 
 * §7a deterministic lag — the alive (order -> available) set shifts by the
   snapped commissioning year, per method;
@@ -29,8 +29,8 @@ from flextool.engine.preprocess.params._existing import (
 )
 
 PERIODS = ["p1", "p2", "p3", "p4"]
-YEARS = [0.0, 5.0, 8.0, 20.0]
-YR = dict(zip(PERIODS, YEARS))
+# The periods start at 0, 5, 8 and 20 years; the horizon ends at 21.
+YEARS_REPRESENTED = [5.0, 3.0, 12.0, 1.0]
 
 
 class _StubSource:
@@ -61,7 +61,7 @@ def _years_df() -> pl.DataFrame:
     return pl.DataFrame({
         "name": ["s"] * len(PERIODS),
         "period": PERIODS,
-        "value": YEARS,
+        "value": YEARS_REPRESENTED,
     })
 
 
@@ -69,7 +69,7 @@ def _source(*, entity="nuke", lifetime_method="reinvest_automatic",
             life=None, lead=None, method=None) -> _StubSource:
     entities = {"unit": pl.DataFrame({"name": [entity]})}
     params: dict[tuple[str, str], pl.DataFrame] = {
-        ("solve", "years_from_start"): _years_df(),
+        ("solve", "years_represented"): _years_df(),
         ("unit", "lifetime_method"): pl.DataFrame(
             {"name": [entity], "value": [lifetime_method]}),
     }
@@ -159,7 +159,7 @@ def _commission(src, orders):
 
 
 def _with_years_represented(src):
-    """The calendar's periods last 5, 3, 12 and 5 years: the horizon ends at 25."""
+    """p4 lasts 5 years instead of 1: the periods still start at 0, 5, 8 and 20; the horizon ends at 25."""
     src._params[("solve", "years_represented")] = pl.DataFrame(
         {"name": ["s"] * 4, "period": PERIODS, "value": [5.0, 3.0, 12.0, 5.0]})
     return src

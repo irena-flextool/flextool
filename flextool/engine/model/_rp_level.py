@@ -69,9 +69,13 @@ def rp_period_start_levels(d, values) -> "pl.DataFrame | None":
     inter, state, start = values("v_state_inter"), values("v_state"), values("v_state_rp_start")
     if inter is None or state is None or start is None:
         return None
+    if not _has_rows(getattr(d, "rp_base_first", None)):
+        return None
     nodes = rp.select(pl.col("n").cast(pl.Utf8)).unique()
-    root = (inter.join(nodes, on="n", how="semi")
-            .sort("n", "d", "b").group_by("n", "d", maintain_order=True).first())
+    # The first base period of each period: the earliest on the timeline (rp_base_first), never by name.
+    first = d.rp_base_first.select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8))
+    root = (inter.join(nodes, on="n", how="semi").join(first, on=["d", "b"], how="semi")
+            .sort("n", "d"))
     rep = d.rp_base__rep.frame.select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8), pl.col("r").cast(pl.Utf8),
                                       pl.col("value").alias("w"))
     last = d.p_rp_last_step.select(pl.col("d").cast(pl.Utf8), pl.col("r").cast(pl.Utf8),

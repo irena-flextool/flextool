@@ -1,11 +1,13 @@
 """The input checks of #104 / #213 / #170, items 46 / 65 and audit bug 8 raise nothing on the shipped data.
 
 Every scenario of ``tests/fixtures/tests.json``, of ``h2_trade_parity.json`` (representative periods), of
-``stoch_two_period.json`` and ``stochastics.json`` (stochastic branch periods) and of each canonical JSON
+``stoch_two_period.json`` and ``stochastics.json`` (stochastic branch periods), of the three
+``lh2_three_region*.json`` (a tests.json schema with its own topology, periods y2030 / y2040) and of each canonical JSON
 (``flextool/schemas/canonical_databases``) is read as ``input_derivation.run`` reads it (the profile alternatives from the whole database, then the scenario
 filter) and goes through ``validate_profile_links``, ``validate_basic_sanity``,
 ``validate_zero_conversion_coeff``, ``validate_period_keys`` (with the whole database's periods) and
-``validate_timeline_timestep_duration`` (no solve), then ``warn_node_connections`` (#276).  ``case14_dc_power_flow.json``
+``validate_timeline_timestep_duration`` (no solve), then ``warn_node_connections`` (#276), ``validate_names``,
+``validate_connection_nodes`` and ``validate_constraint_keys`` (with the whole database's constraints).  ``case14_dc_power_flow.json``
 and ``null_override_clears_map.json`` are read too (they hold nodes the #276 check names).  None may raise, and none
 may warn except as listed in ``EXPECTED``: every zero ``conversion_flow_coeff`` of these files is tied by a user
 constraint, and the maps keyed by constraint names (``constraint_flow_coeff``) are not period maps.  The expected
@@ -33,7 +35,8 @@ CANONICAL = sorted(Path(str(package_data_path("schemas/canonical_databases"))).g
 # h2_trade_parity: representative periods; stoch_two_period / stochastics: stochastic branch periods.
 SOURCES = [FLEXTOOL_ROOT / "tests" / "fixtures" / name
            for name in ("tests.json", "h2_trade_parity.json", "stoch_two_period.json", "stochastics.json",
-                        "case14_dc_power_flow.json", "null_override_clears_map.json")] + CANONICAL
+                        "case14_dc_power_flow.json", "null_override_clears_map.json", "lh2_three_region.json",
+                        "lh2_three_region_rp_invest.json", "lh2_three_region_trade_invest.json")] + CANONICAL
 
 
 # The coded warnings of a scenario as ``<code> <name>: <details>`` lines (tests/_support/coded_warnings.py).
@@ -110,6 +113,7 @@ def _check_scenarios(url: str) -> dict[str, str]:
         db.fetch_all("parameter_value")
         alternatives = v.value_alternatives(db, "profile", "profile")
         whole = v.database_time_facts(db)
+        constraints = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
         for scenario in scenarios:
             api.filters.scenario_filter.scenario_filter_from_dict(
                 db, api.filters.scenario_filter.scenario_filter_config(scenario))
@@ -126,6 +130,9 @@ def _check_scenarios(url: str) -> dict[str, str]:
                     v.validate_timeline_timestep_duration(view)
                     v.validate_period_keys(backend, whole)
                     v.warn_node_connections(view)
+                    v.validate_names(db)
+                    v.validate_connection_nodes(db)
+                    v.validate_constraint_keys(db, constraints)
             finally:
                 _clear_scenario_filter(db)
             texts[scenario] = "".join(f"{call.code} {name}: {call.details.get(name, '')}\n"

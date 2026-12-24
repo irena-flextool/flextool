@@ -195,7 +195,6 @@ class TestWeightConservation:
         forced = force_include.compute_forced_indices(
             profiles,
             inflows,
-            demand_scalars,
             keys,
             PERIOD_LENGTH,
             n_base,

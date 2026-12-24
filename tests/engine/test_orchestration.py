@@ -1,4 +1,4 @@
-"""Γ.8.D end-to-end parity tests for the native orchestrator.
+"""End-to-end parity tests for the native orchestrator.
 
 Validates that ``run_chain_from_db`` (the native polar_high entry point)
 produces objective values matching flextool's reference at
@@ -8,12 +8,6 @@ produces objective values matching flextool's reference at
    multi-model configurations.
 2. ``build_handoff_from_solution`` populates all 9 carriers when the
    underlying CSVs / variables are present.
-
-Δ.12e — the four feature-flag tests guarding the legacy
-file-symlink ``run_chain(native=False)`` driver were retired with
-the legacy code path.  ``run_chain`` is now a thin compat shim that
-always delegates to native; tests for legacy driver semantics no
-longer apply.
 
 The parity sweep uses the same fixture-discovery pattern as
 ``test_solve_config_parity._discover_fixtures`` so adding a new
@@ -36,7 +30,6 @@ from flextool.engine import (
     run_orchestration,
 )
 from flextool.engine.input._solve_config import (
-    HiGHSConfig,
     SolveConfig,
     SolverSettings,
 )
@@ -65,7 +58,6 @@ def _make_minimal_state(model_solve: dict | None = None) -> RunnerState:
         model_solve=defaultdict(list, model_solve or {}),
         solve_modes={},
         rolling_times=defaultdict(list),
-        highs=HiGHSConfig(presolve={}, method={}, parallel={}),
         solver_settings=SolverSettings(
             solvers={}, precommand={}, arguments={},
         ),
@@ -169,18 +161,12 @@ def test_realized_totals_populate_from_the_solution(scenario_run) -> None:
     assert parts["commodity"] is None
 
 
-# Δ.1 — the legacy ``test_build_handoff_from_solution_periods_already_emitted_propagates``
-# test was retired; the carrier moved to ``OutputWriterState`` and
-# ``test_output_writer.test_output_writer_state_periods_already_emitted_accumulates``
-# covers the new home's accumulation across cascade rolls.
-
-
 # ---------------------------------------------------------------------------
 # Native vs flextool obj parity sweep.
 # ---------------------------------------------------------------------------
 
 
-# Phase 3d: curated parity sweep — see conftest.PARITY_SWEEP_CASES.
+# Curated parity sweep — see _parity_sweep.PARITY_SWEEP_CASES.
 from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
 
 
@@ -193,7 +179,7 @@ def _native_sweep_cases() -> list[tuple[str, str, str]]:
 
 # Single curated fixture — running every fixture through the native
 # orchestrator in a parametrize is too slow (~5-10 minutes per fixture
-# for the FlexToolRunner.write_input pass).  The smoke test above
+# for the input-derivation pass).  The smoke test above
 # covers the end-to-end path; the dedicated chain tests
 # (test_flex_chain_*.py) cover the multi-solve cascade.  This sweep is
 # *opt-in* via FLEXTOOL_NATIVE_PARITY_SWEEP=1.
@@ -207,8 +193,7 @@ NATIVE_SWEEP_ENABLED = os.environ.get("FLEXTOOL_NATIVE_PARITY_SWEEP", "") == "1"
 # not papering over a regression: every value here matches the
 # tolerance the test_flex_*.py file for that fixture already uses.
 _FIXTURE_OBJ_TOLERANCE: dict[str, float] = {
-    # work_test_a_lot has a documented ~6e-5 residual; see
-    # audit/test_a_lot_residual.md and test_flex_test_a_lot.py:58.
+    # work_test_a_lot has a ~6e-5 residual.
     "work_test_a_lot": 1e-4,
     "work_test_a_lot_but_not_multi_year": 1e-4,
 }
@@ -233,14 +218,13 @@ _FIXTURES_DERIVATIVE_PATCH: set[str] = {
 # Fixtures where flextool's preprocessing emits ``pdGroup_capacity_margin.csv``
 # (or related capacity-margin files) only when run from the original
 # ``_gen_*.py`` pipeline that produced the committed snapshot.  Re-running
-# preprocessing fresh from the DB via ``FlexToolRunner.write_input``
-# (the path Γ.8.D's native orchestrator takes) drops this file because
+# preprocessing fresh from the DB via the input derivation
+# (the path the native orchestrator takes) drops this file because
 # something in the input path differs.  The CSV-path single-solve parity
 # tests for these fixtures continue to pass (the snapshot was generated
 # with the file present); the native cascade can't reproduce.
 #
-# This is a preprocessing-coverage gap, not an override-chain bug —
-# documented for follow-up but out of Γ.8.E scope.
+# This is a preprocessing-coverage gap, not an override-chain bug.
 _FIXTURES_NATIVE_PREPROCESS_GAP: set[str] = {
     "work_network_coal_wind_capacity_margin",
     "work_network_coal_wind_reserve_co2_capacity_margin",
@@ -250,7 +234,7 @@ _FIXTURES_NATIVE_PREPROCESS_GAP: set[str] = {
 @pytest.mark.skipif(
     not NATIVE_SWEEP_ENABLED,
     reason=(
-        "set FLEXTOOL_NATIVE_PARITY_SWEEP=1 to run the full Γ.8.D parity "
+        "set FLEXTOOL_NATIVE_PARITY_SWEEP=1 to run the full native parity "
         "sweep across every fixture (slow — ~5min per fixture)"
     ),
 )
@@ -271,9 +255,8 @@ def test_native_orchestration_obj_parity(
 
     The parity bar: every per-solve obj produced by
     ``run_chain_from_db`` matches the flextool reference at
-    ``output_raw/v_obj__<solve>.parquet``.  Pre-Γ.8.E this only
-    checked optimality; Γ.8.E's cascade-gap fix made the obj
-    comparison meaningful so the test now asserts numerical parity.
+    ``output_raw/v_obj__<solve>.parquet`` (numerical parity, not only
+    optimality).
     """
     work = scenario_workdir(scenario, db_fixture=db_fixture)
     sqlite = work / "tests.sqlite"
@@ -322,22 +305,19 @@ def test_native_orchestration_obj_parity(
 # Storage-fixing handoff: in-memory write helper.
 # ---------------------------------------------------------------------------
 #
-# Phase 4.1i — the unit-level disk-fan-out test for
-# ``write_fix_storage_files_from_handoff`` was deleted alongside the
-# helper itself.  No equivalent test on the ``handoff/*`` Provider
-# path lives here: end-to-end coverage of the per-metric handoff
+# No test on the ``handoff/*`` Provider path lives here: end-to-end coverage of the per-metric handoff
 # routing belongs in the rolling/chain handoff suites.
 
 
 # ---------------------------------------------------------------------------
-# Roll-counter reset semantics — R-O5.
+# Roll-counter reset semantics.
 # ---------------------------------------------------------------------------
 
 
 def test_roll_counter_resets_between_invocations(tmp_path) -> None:
     """Calling ``run_orchestration`` twice with the same SolveConfig
-    must produce identical roll naming on both calls.  R-O5 in the
-    audit's risk register: ``state.solve.roll_counter[solve] += 1``
+    must produce identical roll naming on both calls:
+    ``state.solve.roll_counter[solve] += 1``
     is a class-attribute mutation and must reset between top-level
     invocations or sibling rolls collide on the second call.
 
@@ -355,6 +335,6 @@ def test_roll_counter_resets_between_invocations(tmp_path) -> None:
     # helper directly — same call the orchestrator makes at the top.
     state.solve.roll_counter = state.solve.make_roll_counter()
     assert state.solve.roll_counter == {"s1": 0}, (
-        "make_roll_counter must reset rolling_window solves to 0 — "
-        "R-O5 mitigation."
+        "make_roll_counter must reset rolling_window solves to 0 so a "
+        "second invocation names its rolls like the first."
     )

@@ -44,7 +44,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``source`` is the entity-union (``e``) enum; ``nb["n"]`` is the
     # narrower node (``n``) enum.  Use a semi-join keyed on the node
     # rename (cast against ``e`` via rename_to_axis) so the membership
-    # filter survives Phase 4 activation without a cross-vocab is_in.
+    # filter survives axis-Enum activation without a cross-vocab is_in.
     # ``n`` is then aliased from the surviving e-typed source column
     # (all surviving values are nodes per the semi-join, but the dtype
     # stays e so the downstream block-compat join with eb_l.n (also
@@ -85,12 +85,11 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
             .collect())
 
     # dtttdt — needed for ramps and online dynamics regardless of storage.
-    dtttdt = _read_step_previous(sd / "step_previous.csv", provider=provider)
+    dtttdt = _read_step_previous(sd / "step_previous.csv", dt, provider=provider)
 
     blank = dict(
         nodeState = None, nodeState_dt = None, nodeState_first_dt = None,
         p_state_upper = None, p_state_unitsize = None,
-        p_state_self_discharge = None, p_state_start = None,
         p_state_existing_capacity = None,
         storage_bind_within_timeblock = None,
         storage_bind_forward_only = None,
@@ -106,10 +105,6 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         dtttdt = dtttdt,
         dtttdt_forward_only = None,
         nodeStateBlock = None,
-        period_block = None,
-        period_block_succ = None,
-        period_block_time = None,
-        dtttdt_block_interior = None,
         period_block_chain = None,
         nodeState_rp = None,
         rp_base_period_set = None,
@@ -136,10 +131,6 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         period_branch = None,
         period_last = None,
         nodeState_last_dt = None,
-        node_profile_upper = None,
-        node_profile_lower = None,
-        node_profile_fixed = None,
-        p_node_availability = None,
     )
     ns_path = sd / "nodeState.csv"
     if not _provider_has(provider, "solve_data/nodeState", ns_path):
@@ -148,7 +139,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     if nodeState.height == 0:
         return blank
 
-    # Phase E.3: ``nodeState_dt`` is no longer materialised here.
+    # ``nodeState_dt`` is not materialised here.
     # Consumers call ``_pdt_join.compute_nodeState_dt`` on demand.
     # ``nodeState_first_dt`` below stays materialised — it's a small
     # one-row-per-node slice and the CSV-fallback resolution for
@@ -160,12 +151,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # term (mod:2196).  ``period_first.csv`` is the legacy single-solve
     # source (often empty in nested / rolling-horizon fixtures), so we
     # prefer ``period_first_of_solve.csv`` when it has rows; otherwise
-    # fall back to ``period_first.csv``; otherwise the first dt period.
-    # TODO(Δ.18+): no canonical helper yet for ``nodeState_first_dt`` —
-    # the override-chain produces ``period_branch`` / ``dtt_timeline_matching``
-    # but not the simple per-(n, d) first timestep.  ``_read_period_first``
-    # in ``_derived`` reads similar data but is workdir-only and
-    # used by the existing-chain helper.
+    # fall back to ``period_first.csv``; otherwise the first dt period (solve order).
     fpos_path = sd / "period_first_of_solve.csv"
     fp_path = sd / "period_first.csv"
     first_period = None
@@ -178,29 +164,26 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if df.height > 0:
             first_period = df.pipe(rename_to_axis, {"period": "d"}).select("d").unique()
     if first_period is None:
-        # Fallback: take the lexicographically smallest period.
-        first_period = (dt.select("d").unique()
-                          .sort("d").head(1))
-    # Phase E.3: build ``first_dt`` lazily from ``nodeState`` × ``dt``
-    # without persisting the full cross-product on ``flex_data``.
+        # Fallback: the solve's first period (the first row of dt, solve order).
+        first_period = dt.select("d").head(1)
+    # The first step (in solve order) of each first period, for every state node.
+    from flextool.engine.preprocess._step_relations import first_steps
+    first_names = [str(x) for x in first_period["d"].cast(pl.Utf8).to_list()]
+    first_of_period = first_steps(dt.filter(pl.col("d").cast(pl.Utf8).is_in(first_names)), dt)
     first_dt = (
         nodeState.lazy()
-        .join(dt.lazy(), how="cross")
-        .join(first_period.lazy(), on="d", how="inner")
-        .group_by("n", "d")
-        .agg(pl.col("t").min().alias("t"))
+        .join(first_of_period.lazy(), how="cross")
         .select("n", "d", "t")
-        .sort("n", "d")  # group_by order varies run to run
+        .sort("n", "d")
         .collect()
     )
 
-    # Δ.18 — restore CSV-fallback seeds for ``p_state_existing_capacity``
-    # / ``p_state_unitsize`` / ``p_state_upper``.  They were dropped in
-    # Δ.17 batch 1 because ``apply_derived_e`` was authoritative — but
-    # for synthetic per-sub-solve fixtures the per-solve override chain
-    # is skipped (workdir's ``solve_current.csv`` names a solve not in
-    # Spine, see ``_apply_db_overrides`` Δ.18 gate) and the snapshot CSV
-    # is the only source.  When the override does run, it overlays
+    # CSV-fallback seeds for ``p_state_existing_capacity`` /
+    # ``p_state_unitsize`` / ``p_state_upper``.  ``apply_derived_e`` is
+    # authoritative, but for synthetic per-sub-solve fixtures the
+    # per-solve override chain is skipped (workdir's ``solve_current.csv``
+    # names a solve not in Spine, see the synthetic-solve gate in
+    # ``_apply_db_overrides``) and the snapshot CSV is the only source.  When the override does run, it overlays
     # these via ``setattr`` so the seed becomes inert.
     if unitsize is not None and cap_pd is not None and nodeState is not None:
         cap_long = _read_capacity(sd / "p_entity_all_existing.csv", provider=provider)
@@ -225,12 +208,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     else:
         state_unitsize = state_existing_capacity = state_upper = None
 
-    # Δ.12-drop: ``state_self_discharge`` (``p_state_self_discharge``) and
-    # ``state_start`` (``p_state_start``) seeds dropped — both are now
-    # produced authoritatively by ``params._direct`` via
-    # ``p_state_self_discharge_from_source`` / ``p_state_start_from_source``.
-    state_self_discharge = None
-    state_start = None
+    # ``p_state_self_discharge`` / ``p_state_start`` come from ``params._direct``.
 
     # Binding methods (sd-level, per node).
     # NOTE: the .mod attaches a (v_state[t] - v_state[t-1]) term in
@@ -259,17 +237,14 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     binding_forward_only = None
     binding_within_solve = None
     binding_within_period = None
-    # Phase C — ``binding_within_solve_blended_weights`` is also derived
+    # ``binding_within_solve_blended_weights`` is also derived
     # here from the per-solve provider so the partition reflects any
     # cascade-applied silent downgrade (see
     # :func:`._run_model._rp_methods._downgrade_rp_methods_for_non_rp_solve`).
     # apply_projection_params no longer touches this field — the
     # per-solve CSV is the single source of truth.
     binding_within_solve_blended_weights = None
-    # Phase C — not-yet-implemented methods.  Loaded so the model/core/
-    # guard can surface a precise error instead of silently emitting
-    # zero state-change residuals.  Constraint wiring lands in Phases
-    # D / E of the storage-binding-methods restructure.
+    # The other blended-weights methods (``model/core/_rp_storage.py``).
     binding_within_period_blended_weights = None
     binding_forward_only_blended_weights = None
     if _provider_has(provider, "solve_data/node__storage_binding_method", sbm_path):
@@ -310,16 +285,14 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``t_previous_within_solve`` lag column) BUT the .mod omits the
     # state-change term at the very first timestep of the first period
     # (flextool.mod:2188).  We model that exemption by dropping the
-    # corresponding row from the lag frame — the wrap row whose
-    # ``t_previous_within_solve`` jumps backwards.  Sorting by (d, t)
-    # and dropping the first row is equivalent for single-solve fixtures
-    # (the native engine is single-solve per build).
+    # corresponding row from the lag frame: the row of the solve's first
+    # step (the first step of dt, solve order).
     dtttdt_forward_only_df = None
     if binding_forward_only is not None and dtttdt is not None and dtttdt.height > 0:
         from flextool.engine.preprocess.params._derived import (
             dtttdt_forward_only_from_dtttdt, read_period_first_of_solve)
         dtttdt_forward_only_df = dtttdt_forward_only_from_dtttdt(
-            dtttdt, read_period_first_of_solve(sd, provider=provider))
+            dtttdt, dt, read_period_first_of_solve(sd, provider=provider))
 
     # The seed value of the bind_within_solve lag.  _derived.apply_derived_e recomputes it from the source dtttdt
     # with the same dtttdt_within_solve_from_dtttdt and overwrites this one: that value is authoritative, and the
@@ -329,11 +302,11 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         from flextool.engine.preprocess.params._derived import (
             dtttdt_within_solve_from_dtttdt, read_period_first_of_solve)
         dtttdt_within_solve_df = dtttdt_within_solve_from_dtttdt(
-            dtttdt, read_period_first_of_solve(sd, provider=provider))
+            dtttdt, dt, read_period_first_of_solve(sd, provider=provider))
 
     dtttdt_within_period_df = None
     if binding_within_period is not None and dtttdt is not None and dtttdt.height > 0:
-        dtttdt_within_period_df = _within_period_lag(dtttdt, _split_period_branch(sd, provider))
+        dtttdt_within_period_df = _within_period_lag(dtttdt, _split_period_branch(sd, provider), dt)
 
     # node__storage_start_end_method is read by .mod from input/
     # (flextool.mod:662) — that's the canonical user-input source.
@@ -443,21 +416,14 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if use_reference_value.height == 0:
             use_reference_value = None
 
-    # Δ.17c Gap C: ``p_storage_state_reference_value`` produced
-    # authoritatively by ``params._direct`` via
-    # ``p_storage_state_reference_value_from_source`` (uses the
-    # ``_param_shapes`` resolver — full scalar / 1d_map[period] /
-    # 1d_map[time] / 2d_map[period,time] cascade).  The
-    # ``use_reference_value`` consumer-side filter runs in params._direct
-    # — kept here as None so the override path takes ownership.
-    p_ssrv = None
+    # ``p_storage_state_reference_value`` comes from ``params._direct`` (which also applies the
+    # ``use_reference_value`` filter).
 
-    # B1a — load ``p_storage_state_reference_price`` (n, d) from the canonical
+    # Load ``p_storage_state_reference_price`` (n, d) from the canonical
     # ``solve_data/p_storage_state_reference_price.csv`` emitted by
     # ``_arc_unions.emit_p_storage_state_reference_price``.  Schema is
     # ``(node, period, value)``; per-(node, period) parameter consumed by
-    # B1b's ``use_reference_price`` objective term.  Field is loaded but
-    # unused at this commit; B1b adds the consumer.
+    # the ``use_reference_price`` objective term.
     p_storage_state_reference_price = None
     psrp_path = sd / "p_storage_state_reference_price.csv"
     if _provider_has(provider, "solve_data/p_storage_state_reference_price",
@@ -483,7 +449,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ─── Intraperiod-block (bind_intraperiod_blocks) sets ────────────────
     # Used by ``stateConstantWithinBlock_eq`` and ``nodeBalanceBlock_eq``
     # in model/core/ for nodes whose binding method is ``bind_intraperiod_blocks``.
-    # Δ.18 — CSV-fallback seed for ``nodeStateBlock`` (the bind_intraperiod_blocks
+    # CSV-fallback seed for ``nodeStateBlock`` (the bind_intraperiod_blocks
     # nodes).  ``apply_derived_e`` (``nodeStateBlock_from_source``) overlays the
     # same set when active; for dump_csvs roundtrip workdirs (no DB) the
     # canonical CSV is the only source.
@@ -493,10 +459,8 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         nsb_df_seed = _provider_read(provider, "solve_data/nodeStateBlock", nsb_path_seed)
         if nsb_df_seed.height > 0 and "node" in nsb_df_seed.columns:
             nodeStateBlock = nsb_df_seed.pipe(rename_to_axis, {"node": "n"}).select("n").unique()
-    period_block = None
-    period_block_succ = None
-    period_block_time = None
-    dtttdt_block_interior = None
+    # ``period_block`` / ``period_block_succ`` / ``period_block_time`` / ``dtttdt_block_interior`` come from
+    # ``apply_derived_e`` (``_derived._storage``) and, on a synthetic sub-solve, ``_db_overrides``.
 
     # ─── RP-blended-weights (bind_within_solve_blended_weights) sets / params ───
     # Eight per-solve frames driving the .mod's intra-period state-change
@@ -505,8 +469,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``_leaf_sets.emit_node_state_subsets`` (nodeState_rp),
     # ``_per_solve`` (rp_base_period_set), and
     # ``_solve_writers._compute_rp_frames`` (chain / first / last /
-    # block_first / block_start_last / weights).  Loaded here; model/core/
-    # wiring lands in Phase 5+.
+    # block_first / block_start_last / weights).
     from flextool.engine.preprocess import _provider_keys as _K_rp
     nodeState_rp = None
     nsrp_path = sd / "nodeState_rp.csv"
@@ -597,8 +560,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
                     f"FlexData loader (backstop check): nodeState_rp is "
                     f"non-empty ({nodeState_rp.height} node(s)) but the "
                     f"tightly-coupled field `{_name}` is missing or "
-                    f"empty.  Under the storage-binding-methods-restructure "
-                    f"(Phase C onwards), the per-solve downgrade in "
+                    f"empty.  The per-solve downgrade in "
                     f"_run_model._rp_methods._downgrade_rp_methods_for_non_rp_solve "
                     f"normally strips bind_within_solve_blended_weights "
                     f"to bind_within_solve when a solve's active "
@@ -633,15 +595,14 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
             if row.height > 0:
                 p_nested_solve_first = bool(int(row[value_col][0]))
 
-    # Phase 4.2-0 — read the rolling end-state carrier from the canonical
+    # Read the rolling end-state carrier from the canonical
     # handoff Provider key (``handoff/roll_end_state``, schema
     # ``[node, value]``).  The translator populates the key from
-    # the carried ``RealizedEnd.roll_end_state`` at iteration start; the legacy
-    # ``solve_data/p_roll_continue_state`` CSV-fallback path is gone.
+    # the carried ``RealizedEnd.roll_end_state`` at iteration start.
     #
     # The cascade fills both keys from the realized timeline (``RealizedTimeline.state_at``): they hold the same frame, the latest state realised
-    # before this sub-solve at its nesting level or deeper (which gives the upward feedback of
-    # specs/feature_fixes.md §1: a storage roll continues from the dispatch realised below it).  An external
+    # before this sub-solve at its nesting level or deeper (which gives the upward feedback: a storage roll
+    # continues from the dispatch realised below it).  An external
     # override of either key wins (read_handoff_frame); the upward key is preferred when both are populated.
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
@@ -660,13 +621,12 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if df_rcs.height > 0:
             p_roll_continue_state = Param(("n",), df_rcs)
 
-    # Phase 4.1d — read the rolling-handoff fix_storage_quantity carrier
+    # Read the rolling-handoff fix_storage_quantity carrier
     # from the canonical handoff Provider key
     # (``handoff/fix_storage_quantity``, schema
     # ``[node, period, step, p_fix_storage_quantity]``).  The translator
     # populates the key from ``SolveHandoff.fix_storage_quantity`` at
-    # iteration start; the legacy ``solve_data/fix_storage_quantity``
-    # read path is gone.
+    # iteration start.
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
     p_fix_storage_quantity = None
@@ -693,13 +653,12 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         n_fix_storage_quantity = fsq_frame.select("n").unique(maintain_order=True)
         ndt_fix_storage_quantity = fsq_frame.select("n", "d", "t").unique(maintain_order=True)
 
-    # Phase B4-pre — read the rolling-handoff fix_storage_usage carrier
+    # Read the rolling-handoff fix_storage_usage carrier
     # from the canonical handoff Provider key
     # (``handoff/fix_storage_usage``, schema
-    # ``[node, period, step, p_fix_storage_usage]``).  Populated by B3's
-    # extractor; consumed by the B4 constraint (added in the next commit).
-    # Loader-only at this commit — fields exist on FlexData but are not
-    # yet referenced by any LP block, so zero LP effect.
+    # ``[node, period, step, p_fix_storage_usage]``).  Populated by the
+    # handoff extractor (``_handoff``); consumed by the fix_storage_usage
+    # constraint in ``model/core/_node_balance.py``.
     p_fix_storage_usage = None
     df_fsu = read_handoff_frame(provider, K.HANDOFF_FIX_STORAGE_USAGE)
     if df_fsu is not None and df_fsu.height > 0:
@@ -766,11 +725,8 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
                 period_branch = None
 
     # period_last: (d,).
-    # TODO(Δ.18+): no canonical helper yet for ``period_last`` — this is
-    # preprocessing-only data (flextool's per-solve last-period anchor for
-    # storage/handoff binding).  The override-chain produces
-    # ``dtt_timeline_matching`` / ``period_branch`` / handoff carriers but
-    # not the simple ``period_last`` set frame.
+    # The emit's ``period_last`` (the solve's last period) anchors the storage
+    # and hand-off bindings.
     period_last_df = None
     pl_path = sd / "period_last.csv"
     if _provider_has(provider, "solve_data/period_last", pl_path):
@@ -791,43 +747,27 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if nodeState_last_dt.height == 0:
             nodeState_last_dt = None
 
-    # Δ.17 — ``node_profile_upper`` / ``node_profile_lower`` /
-    # ``node_profile_fixed`` produced authoritatively by
-    # ``apply_projection_params`` (Γ.2 SIMPLE_PROJECTIONS).  Verified
-    # row-by-row parity across all 72 work_* fixtures with
-    # node__profile__profile_method.csv.  Seed dropped (1
-    # ``_read_csv_file`` call retired).
-    node_profile_upper_df = node_profile_lower_df = node_profile_fixed_df = None
-
-    # Δ.17c Gap C: ``p_node_availability`` produced authoritatively by
-    # ``params._direct`` via ``p_node_availability_from_source``
-    # (uses the ``_param_shapes`` resolver — full broadcast cascade with
-    # explicit allow-list).  Local pdtNode.csv slice dropped.
-    p_node_avail = None
+    # ``node_profile_*`` come from ``apply_projection_params``, ``p_node_availability`` from ``params._direct``.
 
     return dict(
         nodeState = nodeState,
-        # Phase E.3: ``nodeState_dt`` no longer materialised; consumers
+        # ``nodeState_dt`` is not materialised; consumers
         # call ``_pdt_join.compute_nodeState_dt`` on demand.
         nodeState_dt = None,
         nodeState_first_dt = first_dt,
         p_state_upper = state_upper,
         p_state_unitsize = state_unitsize,
-        p_state_self_discharge = state_self_discharge,
-        p_state_start = state_start,
         p_state_existing_capacity = state_existing_capacity,
         storage_bind_within_timeblock = binding_within_timeblock,
         storage_bind_forward_only = binding_forward_only,
         storage_bind_within_solve = binding_within_solve,
         storage_bind_within_period = binding_within_period,
-        # Phase C — single source of truth for the RP-flavoured partition
+        # Single source of truth for the RP-flavoured partition
         # is the per-solve CSV; apply_projection_params no longer
         # contributes here so the cascade's silent-downgrade rewrite
         # propagates correctly.
         storage_bind_within_solve_blended_weights = binding_within_solve_blended_weights,
-        # Phase C — not-yet-implemented method partitions; consumed by
-        # the model/core/ guard which raises FlexToolConfigError when
-        # non-empty.
+        # The other blended-weights partitions (``model/core/_rp_storage.py``).
         storage_bind_within_period_blended_weights = binding_within_period_blended_weights,
         storage_bind_forward_only_blended_weights = binding_forward_only_blended_weights,
         storage_fix_start = fix_start,
@@ -837,17 +777,12 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         rp_storage_window = rp_storage_window,
         storage_roll_end = roll_end,
         storage_use_reference_value = use_reference_value,
-        p_storage_state_reference_value = p_ssrv,
         p_storage_state_reference_price = p_storage_state_reference_price,
         dtttdt = dtttdt,
         dtttdt_forward_only = dtttdt_forward_only_df,
         dtttdt_within_solve = dtttdt_within_solve_df,
         dtttdt_within_period = dtttdt_within_period_df,
         nodeStateBlock = nodeStateBlock,
-        period_block = period_block,
-        period_block_succ = period_block_succ,
-        period_block_time = period_block_time,
-        dtttdt_block_interior = dtttdt_block_interior,
         period_block_chain = period_block_chain,
         nodeState_rp = nodeState_rp,
         rp_base_period_set = rp_base_period_set,
@@ -874,8 +809,4 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         period_branch = period_branch,
         period_last = period_last_df,
         nodeState_last_dt = nodeState_last_dt,
-        node_profile_upper = node_profile_upper_df,
-        node_profile_lower = node_profile_lower_df,
-        node_profile_fixed = node_profile_fixed_df,
-        p_node_availability = p_node_avail,
     )

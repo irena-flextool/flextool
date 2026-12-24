@@ -12,8 +12,13 @@ from flextool.update_flextool.db_migration.common import (
     _rename_or_drop_parameter_definition,
     _reused_later,
     _upsert_definition,
+    add_floor_alternative,
     add_value_list_manual,
     remove_parameters_manual,
+    plan_scenario_writes,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
 )
 
 
@@ -259,24 +264,37 @@ def _migrate_v36(db) -> None:
     # Only entities whose flow_coefficient was *explicitly set*
     # are affected; those relying on the default 1.0 already
     # get max/min = 1.0 from the defaults introduced in v35.
+    # An explicit 1.0 gets max/min = 1.0 where it overrides a
+    # lower alternative's other value in a scenario
+    # (_v36_one_overrides): there the derived rows of the lower
+    # alternative would otherwise apply.
     db.mapped_table("parameter_value")
+    scenarios = scenario_alternatives(db)
     for cls in ("unit__outputNode", "unit__inputNode") if not _v38_ran(db, 36) else ():
         caps = _float_values(db, cls, ("max_capacity_coefficient", "min_capacity_coefficient"))
         existing = list(db.find_parameter_values(
             entity_class_name=cls,
             parameter_definition_name="flow_coefficient"))
+        # A null row reads the default 1.0 (it hides the rows below it).
+        coefs: dict[tuple, dict[str, float]] = {}
+        for pv in existing:
+            if pv["parsed_value"] is None:
+                coefs.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = 1.0
+        for (_name, byname, alternative), coef in _float_values(db, cls, ("flow_coefficient",)).items():
+            coefs.setdefault(byname, {})[alternative] = coef
         for pv in existing:
             try:
-                coef = float(pv["parsed_value"])
+                coef = 1.0 if pv["parsed_value"] is None else float(pv["parsed_value"])
             except (TypeError, ValueError):
                 continue
-            # Skip default-valued rows — backfill is a no-op.
             if coef == 1.0:
-                continue
-            if cls == "unit__outputNode" and coef != 0.0 and _v37_flipped(caps, pv, 1.0 / coef):
+                if not _v36_one_overrides(scenarios, coefs[tuple(pv["entity_byname"])], pv["alternative_name"]):
+                    continue
+                max_cap = 1.0
+            elif cls == "unit__outputNode" and coef != 0.0 and _v37_flipped(caps, pv, 1.0 / coef):
                 _already_applied(36, f"{cls} {tuple(pv['entity_byname'])} flow_coefficient is flipped")
                 continue
-            if cls == "unit__outputNode":
+            elif cls == "unit__outputNode":
                 max_cap = coef
             else:
                 max_cap = (1.0 / coef) if coef != 0 else 0.0
@@ -291,13 +309,22 @@ def _migrate_v36(db) -> None:
                     parameter_definition_name=pname,
                     alternative_name=pv["alternative_name"],
                     value=value, type=vtype)
-    try:
-        _commit_step(db,
-            "Backfilled max_capacity_coefficient and "
-            "min_capacity_coefficient from flow_coefficient for "
-            "entities where flow_coefficient != 1.0")
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "Backfilled max_capacity_coefficient and "
+        "min_capacity_coefficient from flow_coefficient for "
+        "entities where flow_coefficient != 1.0")
+
+
+def _v36_one_overrides(scenarios: dict[str, list[str]], coefs: dict[str, float], alternative: str) -> bool:
+    """The ``flow_coefficient`` 1.0 (or null: the default 1.0) of an entity in *alternative* (*coefs* ``{alternative:
+    value}``) is above another value in a scenario: v36 writes the derived ``max/min_capacity_coefficient`` of that value in its alternative,
+    which the scenario would read in place of the 1.0's (the default)."""
+    for alternatives in scenarios.values():
+        if alternative in alternatives:
+            below = alternatives[:alternatives.index(alternative)]
+            if any(coefs.get(lower, 1.0) != 1.0 for lower in below):
+                return True
+    return False
 
 
 def _migrate_v37(db) -> None:
@@ -331,13 +358,47 @@ def _migrate_v37(db) -> None:
             "parameter_value",
             id=pv["id"],
             value=new_val, type=new_type)
-    try:
-        _commit_step(db,
-            "Flipped unit__outputNode.flow_coefficient values "
-            "to 1/x to match the new multiplicative semantics "
-            "on the sink side of the balance")
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "Flipped unit__outputNode.flow_coefficient values "
+        "to 1/x to match the new multiplicative semantics "
+        "on the sink side of the balance")
+
+
+def _v38_node_type_plan(balance: dict[str, bool], storage: dict[str, bool], current: dict[str, object],
+                        scenarios: dict[str, list[str]]):
+    """Where ``node_type`` goes for one node whose flags ``has_balance`` / ``has_storage`` are *balance* / *storage*
+    ``{alternative: is yes}`` (a null row: not yes) and whose ``node_type`` rows (``balance_within_period`` or null,
+    and the floor's ``commodity``) are *current*.  Pure; returns the plan and the scenarios that read storage without
+    balance.
+
+    In each scenario with a flag or a ``node_type`` row of its own, the two flags and ``node_type`` resolve along the
+    ranking (no row: no; a winning null hides the rows below it) and give ``balance_within_period`` (``node_type``:
+    it wins over the flags, as in one alternative), else ``storage``, else ``balance``, else ``commodity``, written
+    in the highest-ranked of the winning alternatives (a null ``node_type`` would read the new default ``balance``).
+    An alternative with flags that decides no scenario gets the value of its own flags; where scenarios need
+    different values in one alternative it keeps its own and those scenarios are unmet
+    (:func:`~.common.plan_scenario_writes`)."""
+    def value(nt, hb: bool, hs: bool) -> str:
+        return "balance_within_period" if nt == "balance_within_period" else (
+            "storage" if hs else "balance" if hb else "commodity")
+
+    own_rows = {a: v for a, v in current.items() if v is None or v == "balance_within_period"}
+    wanted = {}
+    storage_alone = []
+    for scenario, alts in scenarios.items():
+        b_win, s_win = winning_alternative(alts, balance), winning_alternative(alts, storage)
+        nt_win = winning_alternative(alts, own_rows)
+        if b_win is None and s_win is None and nt_win is None:
+            continue
+        nt = own_rows.get(nt_win)
+        hb, hs = balance.get(b_win, False), storage.get(s_win, False)
+        where = max((w for w in (b_win, s_win, nt_win) if w is not None), key=alts.index)
+        wanted[scenario] = (where, value(nt, hb, hs))
+        if hs and not hb and nt != "balance_within_period":
+            storage_alone.append(scenario)
+    own = {alt: value(None, balance.get(alt, False), storage.get(alt, False))
+           for alt in sorted(set(balance) | set(storage)) if alt not in current}
+    return plan_scenario_writes(scenarios, wanted, current=current, fallback=own), storage_alone
 
 
 def _migrate_v38(db) -> None:
@@ -379,82 +440,64 @@ def _migrate_v38(db) -> None:
         ),
     )
 
-    # 3. Derive node_type from the old flags for every (node, alt)
-    #    pair that has any relevant data, and explicitly write
-    #    'commodity' for node entities that had no flag anywhere
-    #    so their prior 'no balance' semantics are preserved.
-    def _is_yes(pv):
-        val = pv.get("parsed_value")
-        return val is not None and str(val).lower() == "yes"
+    # 3. Derive node_type from the old flags, per scenario: before
+    #    v38 each flag was its own parameter, resolved by the
+    #    scenario's ranking (_v38_node_type_plan).  The nodes with no
+    #    flag in a scenario read the 'commodity' floor below.
+    floor_alt = "default_node_type_from_migration"
+    # The floor goes with the flags' removal (one commit): without both flags it is there, and the
+    # nodes and scenarios made since then must not get it.
+    write_floor = (any(db.get_item("parameter_definition", entity_class_name="node", name=name)
+                       for name in ("has_balance", "has_storage"))
+                   or not _already_applied(38, "node.has_balance and has_storage are removed"))
 
-    has_balance_by_key = {
-        (pv["entity_byname"], pv["alternative_name"]): _is_yes(pv)
-        for pv in db.find_parameter_values(
-            entity_class_name="node",
-            parameter_definition_name="has_balance",
-        )
-    }
-    has_storage_by_key = {
-        (pv["entity_byname"], pv["alternative_name"]): _is_yes(pv)
-        for pv in db.find_parameter_values(
-            entity_class_name="node",
-            parameter_definition_name="has_storage",
-        )
-    }
-    existing_node_type_keys = {
-        (pv["entity_byname"], pv["alternative_name"])
-        for pv in db.find_parameter_values(
-            entity_class_name="node",
-            parameter_definition_name="node_type",
-        )
-    }
+    def _rows(name):
+        out: dict[tuple, dict[str, object]] = {}
+        for pv in db.find_parameter_values(entity_class_name="node", parameter_definition_name=name):
+            out.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv.get("parsed_value")
+        return out
 
-    all_keys_with_flags = (
-        set(has_balance_by_key.keys())
-        | set(has_storage_by_key.keys())
-        | existing_node_type_keys
-    )
-
-    for key in all_keys_with_flags:
-        if key in existing_node_type_keys:
-            # Explicit node_type already present — the only
-            # pre-v38 value was 'balance_within_period' and it
-            # wins over any has_balance / has_storage flag on
-            # the same (node, alt) pair.
+    balance, storage, node_types = _rows("has_balance"), _rows("has_storage"), _rows("node_type")
+    scenarios = {s: ([floor_alt] if write_floor and alts else []) + alts
+                 for s, alts in scenario_alternatives(db).items()}
+    unreproduced = []
+    for node in sorted(set(balance) | set(storage) | set(node_types)):
+        current = dict(node_types.get(node, {}))
+        if any(v not in (None, "balance_within_period") for v in current.values()):
+            # Only this step writes the other members: a rerun after a kill inside its removals.
+            _already_applied(38, f"node {node[0]} has its node_type")
             continue
-        hb = has_balance_by_key.get(key, False)
-        hs = has_storage_by_key.get(key, False)
-        if hs:
-            if not hb:
-                # Pre-v38 this combination was rejected at solve
-                # time, but the data is recoverable: storage
-                # implies balance, so migrate as
-                # node_type='storage' and warn so the user can
-                # verify intent.
-                logging.warning(
-                    "Node '%s' (alternative '%s'): "
-                    "has_storage=yes with has_balance!=yes — "
-                    "this combination was rejected at solve time "
-                    "prior to v38.  Migrating as "
-                    "node_type='storage' (storage implies "
-                    "balance).  Verify that the resulting node "
-                    "balance is the intended behaviour.",
-                    key[0][0], key[1],
-                )
-            new_type = "storage"
-        elif hb:
-            new_type = "balance"
-        else:
-            new_type = "commodity"
-        value, vtype = to_database(new_type)
-        db.add_update_item(
-            "parameter_value",
-            entity_class_name="node",
-            entity_byname=key[0],
-            parameter_definition_name="node_type",
-            alternative_name=key[1],
-            value=value, type=vtype,
-        )
+        if write_floor:
+            current[floor_alt] = "commodity"
+        plan, storage_alone = _v38_node_type_plan(
+            {a: str(v).lower() == "yes" for a, v in balance.get(node, {}).items()},
+            {a: str(v).lower() == "yes" for a, v in storage.get(node, {}).items()},
+            current, scenarios)
+        if storage_alone:
+            # Pre-v38 this combination was rejected at solve time, but
+            # the data is recoverable: storage implies balance.
+            logging.warning(
+                "Node '%s' in %s: has_storage=yes with has_balance!=yes — this combination was rejected at solve "
+                "time prior to v38.  Migrating as node_type='storage' (storage implies balance).  Verify that the "
+                "resulting node balance is the intended behaviour.", node[0], scenarios_text(storage_alone))
+        if plan.unmet:
+            unreproduced.append(f"  node {node[0]} in {scenarios_text(sorted(plan.unmet))}")
+        for alternative, new_type in plan.writes.items():
+            value, vtype = to_database(new_type)
+            db.add_update_item(
+                "parameter_value",
+                entity_class_name="node",
+                entity_byname=node,
+                parameter_definition_name="node_type",
+                alternative_name=alternative,
+                value=value, type=vtype,
+            )
+    if unreproduced:
+        print("v38: has_balance and has_storage are now one node_type per alternative; these scenarios combined "
+              "the flags from alternatives that other scenarios use differently, so they read another node_type "
+              "now; set it in a higher alternative of theirs:")
+        for line in unreproduced:
+            print(line)
 
     # Preserve the pre-v38 'no balance' default for nodes that
     # have no explicit node_type.  The new schema default is
@@ -479,43 +522,14 @@ def _migrate_v38(db) -> None:
     # repair databases already migrated by the previous, buggy
     # v38 step — those need the stray node_type values cleaned
     # up by hand.)
-    floor_alt = "default_node_type_from_migration"
-    # The floor goes with the flags' removal (one commit): without both flags it is there, and the
-    # nodes and scenarios made since then must not get it.
-    write_floor = (any(db.get_item("parameter_definition", entity_class_name="node", name=name)
-                       for name in ("has_balance", "has_storage"))
-                   or not _already_applied(38, "node.has_balance and has_storage are removed"))
     if write_floor:
-        db.add_update_item(
-            "alternative",
-            name=floor_alt,
-            description=(
-                "Auto-created by the v38 migration: carries the "
-                "'commodity' fallback node_type (pre-v38 'no "
-                "balance' default).  Pinned to the lowest rank of "
-                "every scenario so any explicit 'balance'/'storage'/"
-                "'balance_within_period' overrides it."
-            ),
-        )
-
-    # Add the floor alternative to every scenario at a rank
-    # strictly below the scenario's current minimum.
-    scen_name_by_id = {
-        s["id"]: s["name"] for s in db.find_scenarios()
-    }
-    min_rank_by_scenario: dict = {}
-    for sa in db.find_scenario_alternatives():
-        sid = sa["scenario_id"]
-        r = sa["rank"]
-        if sid not in min_rank_by_scenario or r < min_rank_by_scenario[sid]:
-            min_rank_by_scenario[sid] = r
-    for sid, min_rank in min_rank_by_scenario.items() if write_floor else ():
-        db.add_update_item(
-            "scenario_alternative",
-            scenario_name=scen_name_by_id[sid],
-            alternative_name=floor_alt,
-            rank=min_rank - 1,
-        )
+        add_floor_alternative(
+            db, floor_alt,
+            "Auto-created by the v38 migration: carries the "
+            "'commodity' fallback node_type (pre-v38 'no "
+            "balance' default).  Pinned to the lowest rank of "
+            "every scenario so any explicit 'balance'/'storage'/"
+            "'balance_within_period' overrides it.")
 
     # Write the 'commodity' floor for every node.  Nodes that
     # got 'balance'/'storage' from the flags (or carry
@@ -545,14 +559,11 @@ def _migrate_v38(db) -> None:
         else:
             _already_applied(38, f"value list {vl_name} is removed")
 
-    try:
-        _commit_step(db,
-            "v38: consolidated has_balance, has_storage and "
-            "node_type ('balance_within_period') into a single "
-            "node_type parameter with four values"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v38: consolidated has_balance, has_storage and "
+        "node_type ('balance_within_period') into a single "
+        "node_type parameter with four values"
+    )
 
 
 def _migrate_v39(db) -> None:
@@ -579,13 +590,10 @@ def _migrate_v39(db) -> None:
             "issues (default 1,000,000)."
         ),
     )
-    try:
-        _commit_step(db,
-            "v39: added model.max_flow_for_unconstrained_variables "
-            "(replaces hard-coded 1e6 in flextool.mod)"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v39: added model.max_flow_for_unconstrained_variables "
+        "(replaces hard-coded 1e6 in flextool.mod)"
+    )
 
 
 def _migrate_v40(db) -> None:
@@ -675,16 +683,13 @@ def _migrate_v40(db) -> None:
         name="increase_reserve_ratio",
         parameter_type_list=("float",),
     )
-    try:
-        _commit_step(db,
-            "v40: added commodity.price_method, commodity.unitsize, "
-            "commodity.price_ladder_cumulative and "
-            "commodity.price_ladder_annual (no LP behaviour yet); "
-            "corrected reserve__upDown__unit__node."
-            "increase_reserve_ratio parameter_type_list str -> float"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v40: added commodity.price_method, commodity.unitsize, "
+        "commodity.price_ladder_cumulative and "
+        "commodity.price_ladder_annual (no LP behaviour yet); "
+        "corrected reserve__upDown__unit__node."
+        "increase_reserve_ratio parameter_type_list str -> float"
+    )
 
 
 def _migrate_v41(db) -> None:
@@ -756,12 +761,9 @@ def _migrate_v41(db) -> None:
             "v41: removed node.storate_state_end",
         )
 
-    try:
-        _commit_step(db,
-            "v41: fix storate_state_end typo -> storage_state_end"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v41: fix storate_state_end typo -> storage_state_end"
+    )
 
 
 def _migrate_v42(db) -> None:
@@ -940,22 +942,16 @@ def _migrate_v42(db) -> None:
     for vl_name in ("output_node_flows", "output_results"):
         vls = list(db.find_parameter_value_lists(name=vl_name))
         if vls:
-            try:
-                db.remove_items("parameter_value_list", vls[0]["id"])
-            except SpineDBAPIError:
-                pass
+            db.remove_items("parameter_value_list", vls[0]["id"])
 
-    try:
-        _commit_step(db,
-            "v42: renamed output_node_flows -> "
-            "output_nodeGroup_dispatch, output_aggregate_flows "
-            "-> flow_aggregator; split output_results into "
-            "output_nodeGroup_indicators + "
-            "output_flowGroup_indicators based on group "
-            "memberships"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v42: renamed output_node_flows -> "
+        "output_nodeGroup_dispatch, output_aggregate_flows "
+        "-> flow_aggregator; split output_results into "
+        "output_nodeGroup_indicators + "
+        "output_flowGroup_indicators based on group "
+        "memberships"
+    )
 
 
 def _migrate_v43(db) -> None:
@@ -985,17 +981,14 @@ def _migrate_v43(db) -> None:
             "flow_aggregator",
         ):
             _upsert_definition(db, 43, "group", param_name, parameter_group_name="Outputs")
-    try:
-        _commit_step(db,
-            "v43: added 'Outputs' parameter_group and tagged "
-            "the four group-level output parameters "
-            "(output_nodeGroup_dispatch, "
-            "output_nodeGroup_indicators, "
-            "output_flowGroup_indicators, flow_aggregator) "
-            "with it"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v43: added 'Outputs' parameter_group and tagged "
+        "the four group-level output parameters "
+        "(output_nodeGroup_dispatch, "
+        "output_nodeGroup_indicators, "
+        "output_flowGroup_indicators, flow_aggregator) "
+        "with it"
+    )
 
 
 def _float_values(db, entity_class_name: str, names) -> dict:

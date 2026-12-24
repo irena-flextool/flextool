@@ -19,11 +19,10 @@ class AxisName(Enum):
     """Canonical axis identifiers for parameter-shape declarations.
 
     Sourced from ``flextool/schemas/flextool_axis_contract.json`` axes —
-    each member's value is the axis's `name` in that contract.  Phase A
-    introduces only the axes that participate in declared parameter
-    shapes today (period ``d``, time ``t``, tier ``i``).  Adding
-    ``block`` / ``branch`` / etc. is a follow-up when the registry
-    grows entries that use them.
+    each member's value is the axis's `name` in that contract.  Only the
+    axes that participate in declared parameter shapes are members
+    (period ``d``, time ``t``, tier ``i``, load).  ``block`` / ``branch``
+    / etc. are added when the registry grows entries that use them.
 
     Note: the model-internal ``ROLL`` axis is intentionally NOT included
     — rolling boundaries are an engine concern, never authored as a
@@ -42,7 +41,7 @@ class AxisName(Enum):
 class LeafKind(Enum):
     """Leaf value kind for parameter shape declarations.
 
-    Phase A introduces three kinds:
+    Three kinds:
 
     * ``NUMERIC`` — the historical default; a scalar Float (or Int that
       casts cleanly).  Every pre-existing :class:`Shape` member declares
@@ -56,9 +55,7 @@ class LeafKind(Enum):
       commodity price-ladder shapes — Spine encodes the per-tier
       ``{price, quantity}`` record as a third Map level.
 
-    Phase A consumers only need the leaf kind for documentation and
-    Phase B reader-routing.  ``resolve_param_shape`` accepts the new
-    leaf-kind shapes structurally; the reader/writer wiring is Phase B.
+    ``resolve_param_shape`` accepts the leaf-kind shapes structurally.
     """
 
     NUMERIC = "numeric"
@@ -66,7 +63,7 @@ class LeafKind(Enum):
     FACET_PRICE_QUANTITY = "facet[price,quantity]"
 
 
-# Frozen facet sets — kept here so ``ParamAxes`` and any Phase B reader
+# Frozen facet sets — kept here so ``ParamAxes`` and the facet readers
 # can share a single source of truth without re-importing across modules.
 _FACET_PRICE_QUANTITY: frozenset[str] = frozenset(("price", "quantity"))
 
@@ -74,15 +71,14 @@ _FACET_PRICE_QUANTITY: frozenset[str] = frozenset(("price", "quantity"))
 class Shape(Enum):
     """Recognised parameter shapes.
 
-    The string values mirror the user's notation in the dispatch /
-    open-issues doc (e.g. ``"1d_map[period]"``).  Each member maps to a
+    The string values use the ``"1d_map[period]"`` notation.  Each member maps to a
     ``ParamAxes(map_levels, leaf)`` view via :data:`_SHAPE_AXES` for
     callers that prefer the (axes, leaf) decomposition over the enum tag.
 
     The original (period, time)-broadcast family — ``SCALAR``,
     ``MAP_PERIOD``, ``MAP_TIME``, ``MAP_PERIOD_TIME``, ``MAP_TIME_PERIOD``
     — covers every entry routed through ``broadcast_to_period[_time]``
-    today.  Phase A adds three new members:
+    today.  Three more members carry other leaf kinds:
 
     * ``SCALAR_STR`` — terminal scalar string (no map levels), value
       constrained by a ``parameter_value_list``.  Used by the
@@ -95,15 +91,10 @@ class Shape(Enum):
       ``Map(period -> Map(tier -> {price, quantity}))``.  Used by the
       depth-3 variant of ``commodity.price_ladder_annual``.
 
-    The Phase A choice was (a) — extend this enum in-place — because the
-    existing ``Shape`` use sites (3 test files + ``params._direct``
-    imports only the resolver / broadcasters, not the enum members
-    directly) confine the blast radius to this module.  A natural
-    follow-up (option b in the Phase A design doc) is to make ``Shape``
-    a derived view over ``ParamAxes(map_levels, leaf)`` and let
-    registry entries quote axis tuples directly — useful when the
-    contract grows axes like ``block`` / ``branch``.  For now the
-    enum-extension keeps the diff minimal.
+    A possible alternative is to make ``Shape`` a derived view over
+    ``ParamAxes(map_levels, leaf)`` and let registry entries quote axis
+    tuples directly — useful when the contract grows axes like
+    ``block`` / ``branch``.
     """
 
     SCALAR = "scalar"
@@ -132,10 +123,8 @@ class ParamAxes:
     ``ParamAxes(map_levels=(AxisName.D, AxisName.I),
                 leaf=LeafKind.FACET_PRICE_QUANTITY)``.
 
-    Phase A does not consume ``ParamAxes`` from the resolver — it's a
-    pure documentation/derived view, accessible via
-    :func:`shape_to_axes`.  Phase B will use it to route the new
-    parameter families through reader-side shape probing.
+    The resolver does not consume ``ParamAxes`` — it's a derived view,
+    accessible via :func:`shape_to_axes`.
     """
 
     map_levels: tuple[AxisName, ...]
@@ -147,7 +136,7 @@ class ParamAxes:
 # ---------------------------------------------------------------------------
 
 
-# Per-shape ``ParamAxes`` view.  Phase A consumers can read this to
+# Per-shape ``ParamAxes`` view.  Consumers can read this to
 # decompose a :class:`Shape` into its outer-axis tuple + leaf kind
 # without inspecting the enum tag string.  Kept in sync with the
 # :class:`Shape` enum — every member must have an entry here.
@@ -176,7 +165,7 @@ def shape_to_axes(shape: Shape) -> ParamAxes:
     Stable read-only accessor — consumers should prefer this over
     indexing :data:`_SHAPE_AXES` directly so the module stays free to
     refactor the storage representation later (e.g. derive Shape from
-    ParamAxes if option (b) in the Phase A design is adopted).
+    ParamAxes).
     """
     return _SHAPE_AXES[shape]
 
@@ -184,8 +173,8 @@ def shape_to_axes(shape: Shape) -> ParamAxes:
 def facet_keys(leaf: LeafKind) -> "frozenset[str]":
     """Return the facet-key set for a facet-dict :class:`LeafKind`.
 
-    Raises :class:`KeyError` when *leaf* isn't a facet leaf.  Phase B
-    readers use this when projecting facet-keyed leaves into columnar
+    Raises :class:`KeyError` when *leaf* isn't a facet leaf.  Readers
+    use this when projecting facet-keyed leaves into columnar
     form (one column per facet) — exposing the contract here keeps the
     facet vocabulary in a single place.
     """

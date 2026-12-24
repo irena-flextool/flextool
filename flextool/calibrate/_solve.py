@@ -5,7 +5,7 @@ The calibrator does **not** solve in-process: it launches a fresh
 address space per solve, matching how the model is run in production) and
 then reads the produced parquet outputs.  This module owns that launch —
 building the argv (with the warm-start flags), capturing the launch
-time (needed by the solve-success detector's freshness check), and running
+time (the iteration's solve time), and running
 the subprocess with its stdout+stderr merged into one captured stream.
 
 Warm start
@@ -41,26 +41,24 @@ from flextool import project_paths
 from flextool._solver_config_source import split_solver_config_dirs
 from flextool.run_options import Resolved, RunOptions
 from flextool._child_python import child_env, python_module_argv
-from flextool.sqlite_url import sqlite_url_string
+from flextool.sqlite_url import as_db_url
 
 
 @dataclass
 class SolveRun:
     """Raw record of one ``cmd_run_flextool`` subprocess.
 
-    ``returncode`` — the subprocess exit code (a weak success signal; see
+    ``returncode`` — the subprocess exit code (see
                      :mod:`flextool.calibrate._solve_status`).
     ``started_at`` — POSIX wall-clock time captured immediately before the
-                     subprocess launched, for the detector's freshness check.
+                     subprocess launched (the iteration's solve time).
     ``assess_dir`` — the directory that directly holds this run's result
-                     parquets (``<out_root>/output_parquet/<scenario>``).
-    ``stdout``     — the merged stdout+stderr text of the subprocess.
+                     parquets (``<out_root>/output_parquet/<out_subdir or scenario>``).
     """
 
     returncode: int
     started_at: float
     assess_dir: Path
-    stdout: str
 
 
 def run_solve(
@@ -70,6 +68,7 @@ def run_solve(
     work_dir: Path,
     out_root: Path,
     cache_dir: Path,
+    out_subdir: str | None = None,
     threads: int | None = None,
     launcher: str = "calibrator",
     solver_config_dir: Path | Sequence[Path] | None = None,
@@ -89,11 +88,15 @@ def run_solve(
         (``--work-folder``).
     out_root:
         Output-location root (``--output-location``); results land under
-        ``out_root/output_parquet/<scenario>/``.
+        ``out_root/output_parquet/<out_subdir>/``.
     cache_dir:
         Warm-start basis-cache directory, shared across iterations
         (``--basis-cache-dir``).  Keep it stable across the whole
         calibration run so HiGHS can reuse the prior iteration's basis.
+    out_subdir:
+        The result folder under ``output_parquet/`` (``--output-subdir``); ``None`` sends no flag and the folder is
+        the scenario name.  The FlexTool window passes ``<scenario>_<source number>``, the folder of the scenario's
+        regular runs.
     threads:
         Thread budget of each solve (``--threads``); ``None`` sends no flag (the child inherits the
         environment's ``FLEXTOOL_THREADS``, else uses the available cores).
@@ -108,30 +111,27 @@ def run_solve(
         The folders the FlexTool window found, highest first (``--workspace-solver-config-dir`` once per folder:
         each trusted only when this computer set its workspace or project up); ``None`` sends no flag.
 
-    The solve runs under the ``flextool-run`` supervisor, which writes the run's ``_run.log``; its output still
-    comes back here in ``stdout``.  The child inherits this process's environment, plus ``PYTHONSAFEPATH=1``
-    (:mod:`flextool._child_python`).
+    The solve runs under the ``flextool-run`` supervisor, which writes the run's ``_run.log``; its output goes to
+    this process's own output as it comes (the calibrator's console or job log shows the solve's progress).  The
+    child inherits this process's environment, plus ``PYTHONSAFEPATH=1`` (:mod:`flextool._child_python`).
     """
     argv = solve_argv(
-        url, scenario, work_dir=work_dir, out_root=out_root, cache_dir=cache_dir, threads=threads, launcher=launcher,
-        solver_config_dir=solver_config_dir, workspace_solver_config_dir=workspace_solver_config_dir,
+        url, scenario, work_dir=work_dir, out_root=out_root, cache_dir=cache_dir, out_subdir=out_subdir,
+        threads=threads, launcher=launcher, solver_config_dir=solver_config_dir,
+        workspace_solver_config_dir=workspace_solver_config_dir,
     )
-    assess_dir = project_paths.parquet_dir(out_root) / scenario
+    assess_dir = project_paths.parquet_dir(out_root) / (out_subdir or scenario)
 
     started_at = time.time()
-    proc = subprocess.run(
-        argv,
-        env=child_env(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    # Streamed through, not captured: an hour-long iteration shows its progress, and its output is not kept in
+    # memory (the supervisor writes the run's _run.log).  The exit code is the caller's verdict
+    # (:mod:`flextool.calibrate._solve_status`); a stop goes through the stop file the supervisor watches.
+    proc = subprocess.run(argv, env=child_env(), stderr=subprocess.STDOUT)
 
     return SolveRun(
         returncode=proc.returncode,
         started_at=started_at,
         assess_dir=assess_dir,
-        stdout=proc.stdout or "",
     )
 
 
@@ -142,6 +142,7 @@ def solve_argv(
     work_dir: Path,
     out_root: Path,
     cache_dir: Path,
+    out_subdir: str | None = None,
     threads: int | None = None,
     launcher: str = "calibrator",
     solver_config_dir: Path | Sequence[Path] | None = None,
@@ -152,7 +153,7 @@ def solve_argv(
     ``python -m flextool_run_supervisor`` followed by ``cmd_run_flextool`` arguments: the supervisor passes them
     to the engine unchanged and owns the run's ``_run.log``.
     """
-    url_norm = url if "://" in url else sqlite_url_string(url)
+    url_norm = as_db_url(url)
     chosen = {
         "warm_start": Resolved(True, "cli"),
         "basis_cache_dir": Resolved(str(cache_dir), "cli"),
@@ -175,6 +176,7 @@ def solve_argv(
         str(work_dir),
         "--output-location",
         str(out_root),
+        *(["--output-subdir", out_subdir] if out_subdir else []),
         "--write-methods",
         "parquet",
         *warm.to_argv(),

@@ -52,25 +52,21 @@ class _PickerDiscovery:
 
     def _merge_scenarios_from_folders(self) -> None:
         """Add newly discovered scenario folder names to the working
-        ``scenarios`` section with a default palette color (add-only — never
-        prunes, never overwrites an existing/edited color).  Called on open so
+        ``scenarios`` section, each with the first tab10 color unused in it
+        (add-only — never prunes, never overwrites an existing/edited color).  Called on open so
         the always-shown scenarios tab is immediately useful.
         """
         names = self._discover_scenario_names()
         if not names:
             return
         from flextool.scenario_comparison.config_builder import (
-            assign_palette_colors,
+            add_names_with_unused_colors,
         )
 
         scenarios = self._data.get("scenarios")
         scenarios = scenarios if isinstance(scenarios, dict) else {}
-        new_names = [n for n in names if n not in scenarios]
-        if not new_names:
-            return
-        for name, color in assign_palette_colors(new_names).items():
-            scenarios[name] = color
-        self._data["scenarios"] = scenarios
+        if add_names_with_unused_colors(scenarios, names, use_tab10=True):
+            self._data["scenarios"] = scenarios
 
     def _merge_categories_from_default(self) -> None:
         """Add every category section of :data:`_CATEGORY_SECTIONS` that the
@@ -98,49 +94,20 @@ class _PickerDiscovery:
             categories[name] = copy.deepcopy(default[name])
         self._data["categories"] = categories
 
-    def _discover_dispatch_sources(
-        self,
-    ) -> tuple[dict[str, set[str]], dict[str, float]]:
-        """Discover dispatch entities + per-entity std dev from output parquet.
+    def _read_dispatch_names(self) -> tuple[dict[str, set[str]], list[tuple[str, set[str]]]]:
+        """The entity names the dispatch output draws, from the mapping files of each result folder only.
 
-        PRIMARY discovery source: the solved ``output_parquet`` — i.e. exactly
-        what the dispatch plots draw.  For every executed-scenario folder
-        (``_``-prefixed manifest dirs skipped) the dispatch bundle is loaded
-        with :func:`~flextool.scenario_comparison.dispatch_data.load_dispatch_bundle`
-        (the same load sequence the result viewer uses), then:
+        For every executed-scenario folder (``_``-prefixed manifest dirs skipped):
+        :func:`~flextool.scenario_comparison.config_builder.discover_dispatch_entities` on its mappings
+        (:func:`~flextool.scenario_comparison.dispatch_data.load_scenario_dispatch_mappings`) classifies the names
+        into ``nodeGroup`` / ``flowGroup`` / ``unit`` / ``connection`` (processGroup ``group_aggregate`` names —
+        e.g. ``Fossil`` — land in ``flowGroup``); the built-in storages the dispatch draws are the ``storage``
+        level of ``storage_node_flow_dt_ee``, read from that file's footer.  No result values are read.
 
-        * :func:`~flextool.scenario_comparison.config_builder.discover_dispatch_entities`
-          classifies the discovered names into ``nodeGroup`` / ``flowGroup`` /
-          ``unit`` / ``connection`` (processGroup ``group_aggregate`` names —
-          e.g. ``Fossil`` — land in ``flowGroup``), unioned across folders;
-          the built-in storages the dispatch draws (``storage_node_flow_dt_ee``)
-          land in ``storage``;
-        * :meth:`_accumulate_dispatch_std` runs
-          :func:`~flextool.scenario_comparison.dispatch_data.prepare_dispatch_data`
-          per dispatch node_group and records a per-entity std dev (max across
-          node_groups / scenarios) used to order newly-discovered entries.
-
-        The ``node`` class is intentionally NOT discovered here:
-        ``discover_dispatch_entities`` omits nodes (node colors are
-        dataset-coupled), so the node tab stays file-driven.
-
-        Robust by construction: a missing ``output_parquet``, empty / partial
-        scenario folders, unreadable parquet, a scenario with no dispatch
-        groups, and per-node_group prepare failures are all skipped — never
-        raising.  Returns ``({class -> names}, {entity -> std})`` with empty
-        sets/map when nothing is discoverable.  The result is computed once per
-        window (the on-open merge and the flowGroup display filter both read it).
+        The ``node`` class is intentionally NOT discovered here: ``discover_dispatch_entities`` omits nodes (node
+        colors are dataset-coupled), so the node tab stays file-driven.  A folder that cannot be read is logged and
+        skipped.  Returns ``({class -> names}, [(folder, its names)])``, the folders in name order.
         """
-        cached = getattr(self, "_dispatch_sources", None)
-        if cached is not None:
-            return cached
-        self._dispatch_sources = self._read_dispatch_sources()
-        return self._dispatch_sources
-
-    def _read_dispatch_sources(
-        self,
-    ) -> tuple[dict[str, set[str]], dict[str, float]]:
-        """The discovery of :meth:`_discover_dispatch_sources`, from the output parquet."""
         parquet_dir = project_paths.parquet_dir(self._settings_path.parent)
         per_class: dict[str, set[str]] = {
             "nodeGroup": set(),
@@ -149,50 +116,67 @@ class _PickerDiscovery:
             "connection": set(),
             "storage": set(),
         }
-        std_by_entity: dict[str, float] = {}
+        folders: list[tuple[str, set[str]]] = []
         if not parquet_dir.is_dir():
-            return per_class, std_by_entity
+            return per_class, folders
 
-        from flextool.scenario_comparison.config_builder import (
-            discover_dispatch_entities,
-        )
-        from flextool.scenario_comparison.dispatch_data import (
-            load_dispatch_bundle,
-        )
+        from flextool.lean_parquet import lean_parquet_layout
+        from flextool.scenario_comparison.config_builder import discover_dispatch_entities
+        from flextool.scenario_comparison.dispatch_data import load_scenario_dispatch_mappings
 
         for scen_dir in sorted(parquet_dir.iterdir()):
             if not scen_dir.is_dir() or scen_dir.name.startswith("_"):
                 continue
             scenario = scen_dir.name
             try:
+                mappings = load_scenario_dispatch_mappings(parquet_dir, scenario)
+                if mappings is None:
+                    continue
+                discovered = {cls: set(discover_dispatch_entities(mappings, []).get(cls, [])) for cls in per_class}
+                storage_file = scen_dir / "storage_node_flow_dt_ee.parquet"
+                if storage_file.is_file():
+                    layout = lean_parquet_layout(storage_file)
+                    if "storage" in layout.col:
+                        discovered["storage"].update(layout.level_values("storage"))
+            except Exception as exc:  # an unreadable / partial result folder: skipped
+                logger.warning("Cannot read the dispatch entities of %s: %s", scenario, exc)
+                continue
+            names: set[str] = set()
+            for cls, found in discovered.items():
+                per_class[cls].update(found)
+                names.update(found)
+            folders.append((scenario, names))
+        return per_class, folders
+
+    def _std_of_new_names(self, new_names: set[str], folders: list[tuple[str, set[str]]]) -> dict[str, float]:
+        """Per-entity dispatch std devs for ordering *new_names*, read from as few result folders as cover them.
+
+        The folders are taken in order; one whose names include a new name not yet covered is loaded
+        (:func:`~flextool.scenario_comparison.dispatch_data.load_dispatch_bundle`) and its std devs accumulated
+        (:meth:`_accumulate_dispatch_std`), so a project of many runs of one model loads one folder, and a file
+        that already lists every name loads none.  A folder that cannot be loaded is logged and skipped.
+        """
+        std_by_entity: dict[str, float] = {}
+        remaining = set(new_names)
+        if not remaining:
+            return std_by_entity
+        from flextool.scenario_comparison.dispatch_data import load_dispatch_bundle
+
+        parquet_dir = project_paths.parquet_dir(self._settings_path.parent)
+        for scenario, names in folders:
+            if not names & remaining:
+                continue
+            remaining -= names
+            try:
                 bundle = load_dispatch_bundle(parquet_dir, scenario)
             except Exception as exc:  # unreadable / partial parquet bundle
-                logger.warning(
-                    "Cannot load dispatch bundle for %s: %s", scenario, exc,
-                )
+                logger.warning("Cannot load dispatch bundle for %s: %s", scenario, exc)
                 continue
-            if bundle is None:
-                continue
-            mappings, results = bundle
-            try:
-                discovered = discover_dispatch_entities(mappings, [])
-            except Exception as exc:
-                logger.warning(
-                    "discover_dispatch_entities failed for %s: %s",
-                    scenario, exc,
-                )
-                discovered = {}
-            for cls in per_class:
-                per_class[cls].update(discovered.get(cls, []))
-            storage_flow = getattr(results, "storage_node_flow_dt_ee", None)
-            if storage_flow is not None and "storage" in storage_flow.columns.names:
-                per_class["storage"].update(
-                    str(name) for name in storage_flow.columns.unique(level="storage")
-                )
-            self._accumulate_dispatch_std(
-                mappings, results, scenario, std_by_entity,
-            )
-        return per_class, std_by_entity
+            if bundle is not None:
+                self._accumulate_dispatch_std(*bundle, scenario, std_by_entity)
+            if not remaining:
+                break
+        return std_by_entity
 
     def _accumulate_dispatch_std(
         self, mappings, results, scenario: str,
@@ -228,10 +212,10 @@ class _PickerDiscovery:
                     results, mappings, scenario, str(node_group),
                     config_order=None,
                 )
-            except Exception as exc:
-                logger.warning(
+            except Exception as exc:  # the order of new names only: logged with its traceback, the window opens
+                logger.error(
                     "prepare_dispatch_data failed (%s / %s): %s",
-                    scenario, node_group, exc,
+                    scenario, node_group, exc, exc_info=True,
                 )
                 continue
             if df_dispatch is None or df_dispatch.empty:
@@ -270,69 +254,59 @@ class _PickerDiscovery:
 
         return sorted(new_names, key=key)
 
-    def _discover_all_entities(
-        self,
-    ) -> tuple[dict[str, set[str]], dict[str, float]]:
-        """Per-class entity names + per-entity std dev for the on-open merge.
+    def _discover(self, known: dict[str, set[str]]) -> tuple[dict[str, set[str]], dict[str, float], set[str]]:
+        """The on-open discovery, run on a worker thread (no Tk, no ``self._data``): ``(names by class, std devs of
+        the names *known* lacks, dispatch-aggregator flowGroups)``.
 
-        Source of truth for the add-only on-open merge
-        (:meth:`_merge_entities_from_sources`), so the discovery policy lives
-        in one place.
-
-        * **PRIMARY** — dispatch entities discovered from the solved
-          ``output_parquet`` (:meth:`_discover_dispatch_sources`).  This is
-          what the plots actually draw, and it carries the std devs used to
-          order new entries.  Node is not covered here (file-driven).
-        * **FALLBACK** — only when there is NO dispatch output to discover
-          from (e.g. the pre-solve PNG-batch dialog on a project that hasn't
-          solved yet) is the input DB consulted (:meth:`_discover_input_dbs`
-          + :meth:`_fetch_entity_union`).  The DB fallback yields no std devs
-          (new entries then order by name).
-
-        Returns ``({class -> set of names}, {entity -> std})``.  Never raises
-        for a missing ``output_parquet`` or DB (both contribute nothing).
+        * Names: the dispatch entities of the solved ``output_parquet`` (:meth:`_read_dispatch_names` — what the
+          plots draw); only when there is NO dispatch output (a project not solved yet) the input DBs
+          (:meth:`_discover_input_dbs` + :meth:`_fetch_entity_union`), without std devs (new entries then order by
+          name).
+        * Std devs (:meth:`_std_of_new_names`): only for the names the file's sections (*known*, ``{class ->
+          names}``) lack, the one-time order of new entries.
+        * Aggregators: the parquet ``group_aggregate`` flowGroups ∪ every input-DB flowGroup whose
+          ``flow_aggregator`` is ``dispatch_plots_only`` or ``both``
+          (:func:`~flextool.scenario_comparison.input_entity_colors.fetch_flow_aggregator_flowgroups`); a DB that
+          cannot be read is logged and skipped.  The set is the flowGroup tab's display filter.
         """
-        per_class, std_by_entity = self._discover_dispatch_sources()
+        per_class, folders = self._read_dispatch_names()
+        aggregators = set(per_class["flowGroup"])
+        urls = self._discover_input_dbs()
         if any(per_class.values()):
-            return per_class, std_by_entity
-        # Fallback: input DB(s).  No std devs → new entries order by name.
-        return self._fetch_entity_union(self._discover_input_dbs()), {}
+            new = {name for cls, names in per_class.items() for name in names - known.get(cls, set())}
+            std_by_entity = self._std_of_new_names(new, folders)
+        else:
+            std_by_entity = {}
+            try:
+                per_class = self._fetch_entity_union(urls)
+            except Exception as exc:  # an input DB that cannot be read: no names, the aggregators still read
+                logger.warning("Entity discovery from the input databases failed: %s", exc)
 
-    def _merge_entities_from_sources(self) -> None:
-        """Additively seed entities from the solved dispatch output (DB fallback).
+        from flextool.scenario_comparison.input_entity_colors import fetch_flow_aggregator_flowgroups
 
-        Called on open so the entity tabs are populated immediately (fixes
-        the symptom where entities only appeared after a manual "Refresh",
-        and where output-only aggregates like ``Fossil`` were never listable).
-        Discovery is parquet-first with a DB fallback
-        (:meth:`_discover_all_entities`).  **Add-only**: newly discovered
-        names (per class) are appended, ORDERED among themselves by std dev
-        (:meth:`_order_new_names_by_std` — a one-time default matching the
-        dispatch render's stacking order) with a default palette color
-        (:func:`assign_palette_colors`); existing entries — including any
-        edited color and the current order — are never touched, and nothing
-        is pruned.  Node is not seeded from parquet (file-driven; see
-        :meth:`_discover_dispatch_sources`).
+        for url in urls:
+            try:
+                aggregators |= fetch_flow_aggregator_flowgroups(url)
+            except Exception as exc:  # per-DB read must not break the filter
+                logger.warning("flow_aggregator read failed for %s: %s", url, exc)
+        return per_class, std_by_entity, aggregators
 
-        Mutates ``self._data['entities']`` in memory only and records NO undo
-        step; Cancel reverts via the on-disk text snapshot, exactly like
-        :meth:`_merge_scenarios_from_folders`.  Any discovery failure (e.g. a
-        corrupt input DB) is logged and skipped so opening the picker is never
-        broken.
+    def _merge_discovered(
+        self, data: dict, discovered: dict[str, set[str]], std_by_entity: dict[str, float],
+    ) -> bool:
+        """Add the *discovered* entity names to the ``entities`` sections of *data*; whether any was added.
+
+        **Add-only**: newly discovered names (per class) are appended, ORDERED among themselves by std dev
+        (:meth:`_order_new_names_by_std` — a one-time default matching the dispatch render's stacking order), each
+        with the first palette color unused in its class (:func:`add_names_with_unused_colors`); existing entries —
+        including any edited color and the current order — are never touched, and nothing is pruned.  It records
+        no undo step and does not write the file (only an edit does); Cancel restores the on-open text.
         """
-        try:
-            discovered, std_by_entity = self._discover_all_entities()
-        except Exception as exc:  # never let discovery break the window open
-            logger.warning("Entity discovery on open failed: %s", exc)
-            return
-        if not any(discovered.values()):
-            return
-
         from flextool.scenario_comparison.config_builder import (
-            assign_palette_colors,
+            add_names_with_unused_colors,
         )
 
-        entities = self._data.get("entities")
+        entities = data.get("entities")
         entities = entities if isinstance(entities, dict) else {}
         changed = False
         for cls, names in discovered.items():
@@ -340,56 +314,17 @@ class _PickerDiscovery:
                 continue
             section = entities.get(cls)
             section = section if isinstance(section, dict) else {}
-            # Add-only: append names not already present, ordered by std dev;
-            # keep existing entries' order + values untouched.
             new_names = self._order_new_names_by_std(
                 [n for n in names if n not in section], std_by_entity,
             )
             if not new_names:
                 continue
-            for name, color in assign_palette_colors(new_names, entity_class=cls).items():
-                section[name] = color
+            add_names_with_unused_colors(section, new_names, entity_class=cls)
             entities[cls] = section
             changed = True
         if changed:
-            self._data["entities"] = entities
-
-    def _compute_dispatch_flowgroup_aggregators(self) -> set[str]:
-        """flowGroups that are dispatch aggregators (for the display filter).
-
-        The set is the UNION of:
-
-        * the parquet ``group_aggregate`` flowGroup names discovered from the
-          solved ``output_parquet`` (:meth:`_discover_dispatch_sources` —
-          exactly the aggregates the dispatch plots draw, e.g. ``Fossil``), and
-        * every input-DB flowGroup whose ``flow_aggregator`` parameter is
-          ``dispatch_plots_only`` or ``both``
-          (:func:`~flextool.scenario_comparison.input_entity_colors.fetch_flow_aggregator_flowgroups`,
-          one DB open each over :meth:`_discover_input_dbs`).
-
-        Each source is individually guarded so one failing does not lose the
-        other; a total failure yields an empty set, which
-        :meth:`_add_category` treats as "do not filter" (show all flowGroups).
-        """
-        aggregators: set[str] = set()
-        try:
-            per_class, _std = self._discover_dispatch_sources()
-            aggregators |= set(per_class.get("flowGroup", set()))
-        except Exception as exc:  # parquet discovery must not break the filter
-            logger.warning("Dispatch flowGroup discovery failed: %s", exc)
-
-        from flextool.scenario_comparison.input_entity_colors import (
-            fetch_flow_aggregator_flowgroups,
-        )
-
-        for url in self._discover_input_dbs():
-            try:
-                aggregators |= fetch_flow_aggregator_flowgroups(url)
-            except Exception as exc:  # per-DB read must not break the filter
-                logger.warning(
-                    "flow_aggregator read failed for %s: %s", url, exc,
-                )
-        return aggregators
+            data["entities"] = entities
+        return changed
 
     def _fetch_entity_union(self, db_urls: list[str]) -> dict[str, set[str]]:
         """Union per-class entity names across every input DB (one open each).

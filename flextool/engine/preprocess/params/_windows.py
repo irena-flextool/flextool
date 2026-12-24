@@ -35,7 +35,7 @@ def window_length(source: "InputSource", entity_class: str, name: str, dim: str,
     param = broadcast_to_period(resolve_param_shape(source, entity_class, name, period_filter=dt), dim, dt)
     if param is None:
         return None
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     frame = frame.with_columns(pl.col("value").cast(pl.Float64))
     if "d" not in param.dims:   # a constant: every period of the solve
         frame = frame.join(dt.select("d").unique(maintain_order=True), how="cross")

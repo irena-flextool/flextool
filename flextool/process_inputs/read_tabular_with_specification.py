@@ -4,12 +4,9 @@ import json
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 import logging
-import argparse
 from spinedb_api import to_database, Map, Array
 
-# Backward-compatible value remapping for renamed parameter values.
-_VALUE_REMAP: dict[str, str] = {
-}
+from flextool.process_inputs.cell_workbook import is_ods
 
 # Backward-compatible remapping for parameter *names* that older
 # specification-format Excel sheets still carry in their header row but that
@@ -32,12 +29,17 @@ _VALUE_REMAP: dict[str, str] = {
 # is_active here, and ``_add_parameters`` intercepts ``is_active`` and writes
 # an ``entity_alternative`` row directly (the import schema has no is_active
 # definition, so it can't be stored as a parameter).
+# The group_c columns of the FlexTool 3.17+ template (never in a database schema):
+#   invest_max_cumulative -> cumulative_max_capacity (group)
+#   invest_min_cumulative -> cumulative_min_capacity (group)
 _PARAMETER_NAME_REMAP: dict[str, str] = {
     "period_timeblockSet": "period_timeset",
     "block_duration": "timeset_duration",
     "has_state": "has_storage",
     "variable_cost": "other_operational_cost",
     "can_provide": "is_active",
+    "invest_max_cumulative": "cumulative_max_capacity",
+    "invest_min_cumulative": "cumulative_min_capacity",
 }
 
 # Older specification-format Excels name the time-structure sheets with the
@@ -88,12 +90,17 @@ _HEADER_ALIASES: dict[str, str] = {
 # Parameter-specific remapping of legacy *values* (a global remap would also
 # rewrite an entity or alternative that happens to carry the same name).
 # Older templates named the solve modes by what they did; the schema knows
-# only how the solve is sequenced.
+# only how the solve is sequenced.  The FlexTool 3.17-3.19 model read a group's
+# cumulative capacity limits with the invest_method 'invest_cumulative' (never in
+# the value list), the same limits later versions read with 'cumulative_limits'.
 _PARAMETER_VALUE_REMAP: dict[str, dict[str, str]] = {
     "solve_mode": {
         "invest": "single_solve",
         "dispatch_single": "single_solve",
         "dispatch_rolling": "rolling_window",
+    },
+    "invest_method": {
+        "invest_cumulative": "cumulative_limits",
     },
 }
 
@@ -109,6 +116,20 @@ _ZERO_FILL_PERIOD_PARAMETERS: frozenset[str] = frozenset({
 
 _ACTIVE_TRUE = frozenset({"yes", "true", "1", "1.0"})
 _ACTIVE_FALSE = frozenset({"no", "false", "0", "0.0", ""})
+
+
+def open_workbook(path: str | Path) -> pd.ExcelFile:
+    """The workbook *path* (.xlsx or .ods), opened once for all the sheets an import reads (calamine; openpyxl for an
+    .xlsx calamine cannot open; an .ods only calamine reads, so its error is the one reported)."""
+    try:
+        return pd.ExcelFile(path, engine='calamine')
+    except Exception as calamine_exc:
+        if is_ods(path):
+            raise ValueError(f"'{path}' cannot be read as an ODS workbook: {calamine_exc}") from calamine_exc
+        try:
+            return pd.ExcelFile(path, engine='openpyxl')
+        except Exception as exc:
+            raise ValueError(f"'{path}' cannot be read as an Excel or ODS workbook: {exc}") from exc
 
 
 def _parse_activity(value: Any) -> Optional[bool]:
@@ -134,7 +155,6 @@ def _remap_value(value: Any, parameter_name: Optional[str] = None) -> Any:
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, str):
-        value = _VALUE_REMAP.get(value, value)
         if parameter_name is not None:
             value = _PARAMETER_VALUE_REMAP.get(parameter_name, {}).get(value, value)
     return value
@@ -192,10 +212,6 @@ class TabularReader:
         with open(self.spec_file_path, 'r', encoding='utf-8') as f:
             return json.load(f)
 
-    def get_source_type(self) -> str:
-        """Get the source type from specifications (ExcelReader or DatapackageReader)."""
-        return self.specifications.get("source_type", "DatapackageReader")
-
     def get_table_names(self) -> List[str]:
         """Get all table names defined in the specification."""
         return list(self.specifications.get("tables", {}).keys())
@@ -226,12 +242,6 @@ class TabularReader:
         table_key = table_name.replace('.csv', '').lower()
         table_column_types = self.specifications.get("tables", {}).get(table_key, {}).get("column_types", {})
         return table_column_types
-
-    def get_table_row_types(self, table_name: str) -> Dict[str, str]:
-        """Get row type specifications for a table."""
-        table_key = table_name.replace('.csv', '').lower()
-        table_row_types = self.specifications.get("tables", {}).get(table_key, {}).get("row_types", {})
-        return table_row_types
 
     def get_table_layout(self, table_name: str) -> Dict[str, Any]:
         """The header layout of a table in the current template (may be empty).
@@ -765,26 +775,14 @@ class TabularReader:
 
     # ==================== Reading Methods ====================
 
-    def read_excel_sheet(self, excel_file_path: str, sheet_name: str) -> Tuple[pd.DataFrame, Dict, Dict]:
-        """Read a single Excel/ODS sheet and return raw DataFrame with metadata.
-
-        Consolidates the functionality of read_excel_with_spec and _read_excel_with_options
-        into a single method for simplicity.
-
-        Args:
-            excel_file_path: Path to Excel (.xlsx) or ODS (.ods) file
-            sheet_name: Name of sheet to read
+    def read_excel_sheet(self, workbook: pd.ExcelFile, sheet_name: str) -> Tuple[pd.DataFrame, Dict, Dict]:
+        """Read a single sheet of an Excel/ODS workbook (:func:`open_workbook`) as a raw DataFrame.
 
         Returns:
             Tuple of (raw_df, column_types)
-            - raw_df: Raw pandas DataFrame with no header processing
+            - raw_df: Raw pandas DataFrame with no header processing (``None`` when the workbook lacks the sheet)
             - column_types: Dictionary mapping column indices to types
-
-        Raises:
-            ValueError: If sheet not in specification
         """
-        Path(excel_file_path)
-
         # Check if table is selected for processing
         if not self.is_table_selected(sheet_name):
             self.logger.info(f"Skipping {sheet_name} - not in selected tables")
@@ -797,18 +795,10 @@ class TabularReader:
         # gives them: numbers stay numbers and text stays text.
         table_column_types = dict(self.get_table_column_types(sheet_name.lower()))
 
-        # Check if the sheet exists in the file before trying to read it
-        import openpyxl
-        try:
-            wb_check = openpyxl.load_workbook(excel_file_path, read_only=True, data_only=True)
-            available_sheets = wb_check.sheetnames
-            wb_check.close()
-        except Exception:
-            available_sheets = []
-
         # Resolve the physical sheet to read.  The spec table name and the
         # sheet name are normally identical, but legacy Excels name the
         # time-structure sheets differently — fall back to a known alias.
+        available_sheets = workbook.sheet_names
         physical_sheet = sheet_name
         if physical_sheet not in available_sheets:
             physical_sheet = next(
@@ -820,11 +810,15 @@ class TabularReader:
                 return None, {}
 
         try:
-            raw_df = pd.read_excel(excel_file_path, sheet_name=physical_sheet, engine='calamine', header=None, na_filter=True)
-        except Exception:
+            raw_df = workbook.parse(sheet_name=physical_sheet, header=None, na_filter=True)
+        except Exception as calamine_exc:
+            if is_ods(workbook.io):
+                raise ValueError(f"Sheet '{physical_sheet}' of the ODS workbook cannot be read: "
+                                 f"{calamine_exc}") from calamine_exc
             try:
                 self.logger.info(f"Calamine engine could not read sheet '{physical_sheet}', trying openpyxl.")
-                raw_df = pd.read_excel(excel_file_path, sheet_name=physical_sheet, engine='openpyxl', header=None, na_filter=True)
+                raw_df = pd.read_excel(workbook.io, sheet_name=physical_sheet, engine='openpyxl', header=None,
+                                       na_filter=True)
             except Exception as e2:
                 raise ValueError(f"Both calamine and openpyxl engines failed for sheet '{physical_sheet}'") from e2
 
@@ -1208,7 +1202,8 @@ class TabularReader:
             elif rulez.get('ParameterValue'):
                 df_work = df_work.reset_index(level='ParameterValue')
             else:
-                raise(f'No Entity nor Elements and also no ExpandedValue or Parametervalue for {mapping_info["rules"]}')
+                raise RuntimeError(f'No Entity nor Elements and also no ExpandedValue or ParameterValue for '
+                                   f'{mapping_info["rules"]}')
             columns_array = [[(rulez['Entity']['value'],)]]
             df_work.columns = pd.MultiIndex.from_arrays(columns_array, names=['Entity_byname'])
             skip_cols = set()
@@ -1355,148 +1350,3 @@ class TabularReader:
             df_work.columns = df_work.columns.droplevel(none_level_pos)
 
         return df_work, ent_set_list, ent_alt_zip, None, None
-
-    def _build_column_key(self, item: Dict) -> Tuple:
-        """Build column key tuple: (entity_class, parameter_definition, alternative, entity).
-
-        entity_class and entity can be tuples for multi-dimensional entities.
-        """
-        entity_class = item.get('EntityClass')
-
-        # Build entity_class tuple if multi-dimensional
-        if 'Dimension' in item:
-            # Get dimensions if they exist
-            dimensions = []
-            i = 0
-            while f'Dimension_{i}' in item:
-                dimensions.append(item[f'Dimension_{i}'])
-                i += 1
-            if dimensions:
-                entity_class = tuple(dimensions)
-
-        parameter_definition = item.get('ParameterDefinition')
-        alternative = item.get('Alternative', 'Base')
-
-        # Build entity tuple if multi-dimensional
-        entity_elements = []
-        i = 0
-        while f'Element_{i}' in item:
-            entity_elements.append(str(item[f'Element_{i}']))
-            i += 1
-
-        if entity_elements:
-            entity = tuple(entity_elements)
-        elif 'Entity' in item:
-            entity = str(item['Entity'])
-        else:
-            entity = None
-
-        return (entity_class, parameter_definition, alternative, entity)
-
-    def _build_row_index(self, item: Dict, pv_type: str) -> Any:
-        """Build row index for map/array parameters.
-
-        For scalar values: returns 0 (default index)
-        For maps: returns the index value from ParameterValueIndex
-        For arrays: returns the array index
-        """
-        if pv_type in ['map', 'array']:
-            # Get index from ParameterValueIndex
-            if 'ParameterValueIndex' in item:
-                return item['ParameterValueIndex']
-
-        # Default: scalar value, use index 0
-        return 0
-
-    def _build_dataframe_from_column_data(self, column_data: Dict[Tuple, Dict]) -> pd.DataFrame:
-        """Build DataFrame from column_data dictionary.
-
-        Args:
-            column_data: Dict mapping column_key -> {row_index -> value}
-
-        Returns:
-            DataFrame with multi-index columns
-        """
-        if not column_data:
-            # Return empty DataFrame with appropriate structure
-            return pd.DataFrame()
-
-        # Create DataFrame from nested dict
-        df = pd.DataFrame(column_data)
-
-        # Set multi-index column names
-        if len(df.columns) > 0:
-            df.columns = pd.MultiIndex.from_tuples(
-                df.columns,
-                names=['entity_class', 'parameter_definition', 'alternative', 'entity']
-            )
-
-        return df
-
-
-if __name__ == "__main__":
-    # Set up argument parser
-    parser = argparse.ArgumentParser(
-        description='Read data from CSV, Excel (.xlsx), or ODS (.ods) files using specification mappings'
-    )
-    parser.add_argument(
-        '--mode',
-        choices=['csv', 'excel'],
-        default='csv',
-        help='Source mode: csv for CSV files, excel for Excel/ODS files (supports .xlsx and .ods) (default: csv)'
-    )
-    parser.add_argument(
-        '--spec',
-        type=str,
-        default='import_flex_mod.json',
-        help='Path to the specification JSON file (default: import_flex_mod.json)'
-    )
-    parser.add_argument(
-        '--input',
-        type=str,
-        default='output',
-        help='Input path: directory for CSV mode, file path (.xlsx or .ods) for Excel mode (default: output)'
-    )
-
-    args = parser.parse_args()
-
-    # Set up logging
-    logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    logger = logging.getLogger(__name__)
-
-    # Initialize the TabularReader with the specification file
-    reader = TabularReader(args.spec)
-
-    # Get the source type from specification
-    source_type = reader.get_source_type()
-    logger.info(f"Specification source type: {source_type}")
-    logger.info(f"Running in {args.mode} mode")
-
-    # Process tables/sheets one at a time using streaming approach
-    selected_tables = reader.get_selected_table_names()
-    logger.info(f"Processing {len(selected_tables)} selected tables")
-
-    tables_read = 0
-    for table_name in selected_tables:
-        try:
-            if args.mode == 'csv':
-                csv_file = Path(args.input) / f"{table_name}.csv"
-                df, mappings, column_types = reader.read_csv_file(str(csv_file))
-            elif args.mode == 'excel':
-                df, mappings, column_types = reader.read_excel_sheet(args.input, table_name)
-            else:
-                continue
-
-            if not df.empty:
-                logger.info(f"Successfully read {table_name}: {df.shape}")
-                tables_read += 1
-                # Here you would process the data further if needed
-            else:
-                logger.info(f"Skipped {table_name} - no data")
-
-        except Exception as e:
-            logger.error(f"Error reading {table_name}: {e}")
-            continue
-
-    logger.info(f"Finished processing. Total tables/sheets read: {tables_read}")
-

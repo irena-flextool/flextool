@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ._common import _chain, _overlay, _pmap, _storage, _tmap
 from ._invest_reserve import _reserve
-from ._ramp_aggregation import _RAMP_COAL, _nested
+from ._ramp_aggregation import _RAMP_COAL, _nested, _patch_nested_fix_quantity
 
 # ---- coarse new_stepduration groups (c15b: Q1 #11, #12, #33, #36, #8) ----
 
@@ -179,8 +179,27 @@ def _patch_rp_stoch_midhorizon(data: dict) -> dict:
 
 
 def _patch_rp_stoch_first_period(data: dict) -> dict:
-    """Forecasts open at y2030 (the first period): rp_inter_period_fan_start ties lh2_B's chain starts."""
+    """Forecasts open at y2030 (the first period).  Every forecast starts lh2_B's chain from fix_start
+    (rp_inter_period_start_fix), so no chain start is tied across them (``rp_stoch_free_start`` has the fan-start
+    tie); an investment solve ties no operation either."""
     return _rp_stoch(data, "rp_stoch_first_period", "y2030", "t0001")
+
+
+def _patch_rp_stoch_dispatch(data: dict) -> dict:
+    """rp_stoch_first_period as a dispatch solve (``lh2_rp_dispatch``: the invest solve's settings without its invest
+    periods) with the lh2 chains starting free: a solve that invests ties no operation, this one ties the forecasts
+    over its committed window, so lh2_B's representative block starts are tied across the forecasts
+    (non_anticipativity_rp_block_start)."""
+    new = "lh2_rp_dispatch"
+    data = _rp_stoch(data, "rp_stoch_dispatch_fan", "y2030", "t0001")
+    copied = [r for r in data["parameter_values"] if r[0] == "solve" and r[1] == _RP_SOLVE
+              and r[2] not in ("invest_periods", "realized_invest_periods")]
+    data = _overlay(data, name="rp_stoch_dispatch", base="rp_stoch_dispatch_fan", entities=[["solve", new]],
+                    values=[["model", "flexTool", "solves", {"type": "array", "value_type": "str", "data": [new]}]]
+                    + [["storage", n, "storage_start_end_method", "fix_nothing"] for n in _RP_METHODS_MIX])
+    # The packed values of the invest solve, under the new solve and in the override alternative.
+    data["parameter_values"] += [["solve", new, r[2], r[3], "rp_stoch_dispatch"] for r in copied]
+    return data
 
 
 def _patch_rsd_storage_reserve(data: dict) -> dict:
@@ -243,6 +262,41 @@ def _patch_nested_fix_quantity_reference(data: dict) -> dict:
     data = _nested(data, "nested_fix_quantity_reference_base", "fix_quantity")
     return _overlay(data, name="nested_fix_quantity_reference", base="nested_fix_quantity_reference_base",
                     values=[["storage", "battery", "storage_solve_horizon_method", "use_reference_value"]])
+
+
+def _nested_unhanded(data: dict, name: str, values: list) -> dict:
+    """nested_fix_quantity with the battery bind_within_solve + fix_start (start 0.1 of 50 MWh) and horizon method
+    free, plus ``values``: the dispatch rolls start from fix_start, not from the storage solve's targets."""
+    data = _patch_nested_fix_quantity(data)
+    return _overlay(data, name=name, base="nested_fix_quantity", values=[
+        ["storage", "battery", "storage_binding_method", "bind_within_solve"],
+        ["storage", "battery", "storage_solve_horizon_method", "free"], *values])
+
+
+def _periods(*periods: str) -> dict:
+    return {"type": "array", "value_type": "str", "data": list(periods)}
+
+
+def _patch_nested_close_share(data: dict) -> dict:
+    """The storage solve realises p2030 + p2035 and hands only p2020 + p2025 to the dispatch, which realises p2020 +
+    p2025 in one roll of 288 h (the four 72-h periods): the roll is the instance's first and closing one, its
+    horizon ends at p2035 t0072 where no upper target lies, so the end is pinned at the fix_start share of the
+    capacity in service (storage_state_roll_close_share, = 0.1 x 50 MWh)."""
+    return _nested_unhanded(data, "nested_close_share", [
+        ["solve", "storage_fullYear_6h", "plans_to_lower_solve_periods", _periods("p2020", "p2025")],
+        ["solve", "storage_fullYear_6h", "realized_periods", _periods("p2030", "p2035")],
+        ["solve", "dispatch_fullYear_roll", "realized_periods", _periods("p2020", "p2025")],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 288.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 288.0]])
+
+
+def _patch_nested_anchor_share(data: dict) -> dict:
+    """The storage solve hands p2025-p2035 but not p2020 (horizon 36 h, jump 24 h): the first dispatch roll's
+    horizon ends at p2020 t0036, inside a period without an upper target, so it is anchored at least at the
+    fix_start share of the capacity in service (storage_state_roll_anchor_share, >= 0.1 x 50 MWh)."""
+    return _nested_unhanded(data, "nested_anchor_share", [
+        ["solve", "storage_fullYear_6h", "plans_to_lower_solve_periods", _periods("p2025", "p2030", "p2035")],
+        ["solve", "storage_fullYear_6h", "realized_periods", _periods("p2020", "p2025", "p2030", "p2035")]])
 
 
 def _patch_storage_fix_start_end_blocks(data: dict) -> dict:
@@ -309,6 +363,18 @@ def _patch_rolling_intraperiod_blocks(data: dict) -> dict:
                             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 48.0]])
 
 
+def _patch_rolling_blocks_fix_start(data: dict) -> dict:
+    """rolling_intraperiod_blocks with horizon 48 h, jump 24 h and the battery's horizon method free: roll 0 begins
+    p2020 at its first step and holds it in part, so its blocks chain forward from fix_start and its horizon end is
+    anchored at the fix_start share of the capacity (storage_state_roll_anchor_share); the later rolls continue from
+    the carry."""
+    data = _patch_rolling_intraperiod_blocks(data)
+    return _overlay(data, name="rolling_blocks_fix_start", base="rolling_intraperiod_blocks", values=[
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 48.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 24.0],
+        ["storage", "battery", "storage_solve_horizon_method", "free"]])
+
+
 def _patch_coarse_stoch(data: dict) -> dict:
     """stochastic 2-day dispatch with hydro_reservoir in a 24-h group: coarse rows in every period incl.
     the forecast branches."""
@@ -356,7 +422,7 @@ _INVEST_LOAD = dict(steps=8, inflow=[0.0] * 4 + [-10.0] * 4, cheap_avail=[1.0] *
 
 
 def _patch_st_round_trip_invest(data: dict) -> dict:
-    """round_trip invested from nothing with invest costs on the energy and the flow (each part on its own, D48)."""
+    """round_trip invested from nothing with invest costs on the energy and the flow (each part on its own)."""
     return _builtin_storage(data, "st_round_trip_invest", _storage_base(**_INVEST_LOAD),
                             storage_method="round_trip_combined_limit", efficiency=0.81, unit_size_energy=100.0,
                             unit_size_flow=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,

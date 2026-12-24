@@ -1,4 +1,4 @@
-"""Γ.3.A — time and weighting (§3.1, §3.18): ``dt`` / ``p_step_duration``, ``p_period_share``,
+"""Time and weighting: ``dt`` / ``p_step_duration``, ``p_period_share``,
 ``p_window_fraction``, the bookkeeping periods, ``p_years_represented_d``, ``p_timestep_weight``, the branch
 weights, and :func:`apply_derived_a`."""
 from __future__ import annotations
@@ -25,6 +25,7 @@ from flextool.engine.preprocess.params._branch import (
 )
 from flextool.engine.preprocess.params._per_solve_sets import (
     solve_period_timeset_frame,
+    timeline_steps_lf,
     timeset_duration_lf,
     timeset_timeline_lf,
 )
@@ -35,19 +36,17 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
+from flextool.engine.preprocess.params._projection._common import _try_param_in_map_order
 from flextool.engine.preprocess.params._derived._scope import (
     _ctx_read,
     _labels_of_pairs,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _try_param,
     _try_param_explicit,
 )
-from flextool.engine.preprocess.params._derived._inflation import (
-    _years_for_period_from_source,
-    p_inflation_op_from_source,
-)
+from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
 from flextool.engine.preprocess.params._derived._existing_capacity import p_process_existing_count_from_source
 
 
@@ -67,7 +66,7 @@ def dt_and_step_duration_from_source(
     """Compute the per-(d, t) ``dt`` set and ``p_step_duration`` Param
     for the active solve.
 
-    Algorithm (audit §3.1.1):
+    Algorithm:
 
       1. ``solve.realized_periods`` → list of periods active in this solve.
       2. ``solve.period_timeset[active_solve, period]`` → timeset for each
@@ -92,13 +91,13 @@ def dt_and_step_duration_from_source(
     # union of realized_periods + invest_periods.
     realized_p = None
     if ctx is not None and ctx.period_in_use.height > 0:
-        realized_p = ctx.period_in_use.lazy().select("d").unique()
+        realized_p = ctx.period_in_use.lazy().select("d").unique(maintain_order=True)
     elif workdir is not None:
         piu = _ctx_read(ctx, workdir, "period_in_use_set.csv", provider=provider)
         if piu is not None and piu.height > 0 and "period" in piu.columns:
             realized_p = (piu.lazy()
                             .select(alias_to_axis("period", "d"))
-                            .unique())
+                            .unique(maintain_order=True))
     if realized_p is None:
         parts: list[pl.LazyFrame] = []
         _live = get_global_axis_enums()
@@ -112,7 +111,19 @@ def dt_and_step_duration_from_source(
                            .select(alias_to_axis("value", "d")))
         if not parts:
             return None
-        realized_p = pl.concat(parts).unique()
+        # The solve's period order is the order of its period_timeset map (a period only in invest_periods may
+        # come before the realized ones); periods without a row there keep the arrays' order after them.
+        order: list[str] = []
+        pt_map = _try_param_in_map_order(source, "solve", "period_timeset")
+        if pt_map is not None and len(pt_map.columns) == 3:
+            order = [str(x) for x in pt_map.filter(pl.col("name") == active_solve)[pt_map.columns[1]].to_list()]
+        rank = {p: i for i, p in enumerate(order)}
+        realized_p = (pl.concat(parts).unique(maintain_order=True)
+                      .with_columns(__o=pl.col("d").cast(pl.Utf8).replace_strict(rank, default=len(rank),
+                                                                                 return_dtype=pl.Int64))
+                      .sort("__o", maintain_order=True).drop("__o"))
+    # The periods in solve order (period_in_use_set, else period_timeset's order): dt's row order below.
+    realized_p = realized_p.with_row_index("__dpos")
 
     # period → timeset of the active solve: ``solve.period_timeset``, or the
     # Rule 1 / 5b default of ``create_assumptive_parts`` (item #175).
@@ -166,24 +177,10 @@ def dt_and_step_duration_from_source(
         if labels:
             realized_p = realized_p.filter(~pl.col("d").cast(pl.Utf8).is_in(sorted(labels)))
 
-    tl_dur = _try_param(source, "timeline", "timestep_duration")
-    if tl_dur is None:
+    # The timeline's steps in list order, ``rank`` their position (never sorted by name).
+    tl = timeline_steps_lf(source)
+    if tl is None:
         return None
-    # timeline.timestep_duration: name=timeline, <step_col>, value=duration.
-    tl_cols = tl_dur.columns
-    tl_step_col = next((c for c in ("t", "step", "timestep", "x")
-                          if c in tl_cols and c != "name" and c != "value"),
-                        None)
-    if tl_step_col is None:
-        return None
-    tl = (tl_dur.lazy()
-                .select(pl.col("name").alias("timeline"),
-                        alias_to_axis(tl_step_col, "t"),
-                        pl.col("value").cast(pl.Float64).alias("step_duration")))
-    # Determine step rank within each timeline (sort by t lex order, which
-    # matches t0001 < t0002 < ... in flextool's canonical naming).
-    tl = tl.sort(["timeline", "t"]) \
-            .with_columns(rank=pl.col("t").cum_count().over("timeline"))
 
     # ``timeset.timeline`` / ``timeset.timeset_duration``, through the
     # shared single-timeline defaults (item #171, Rules 2/3 — see
@@ -233,11 +230,12 @@ def dt_and_step_duration_from_source(
                   .filter((pl.col("rank") >= pl.col("start_rank"))
                           & (pl.col("rank") < pl.col("start_rank")
                               + pl.col("count").cast(pl.Int64))))
+    # Rows in solve order: periods in order, each period's steps in timeline order (``FlexData.dt``'s row order).
     out = (expanded
+            .sort("__dpos", "rank")
             .select("d", pl.col("t"),
                     pl.col("step_duration").alias("value"))
-            .unique()
-            .sort("d", "t")
+            .unique(maintain_order=True)
             .collect())
     if out.height == 0:
         return None
@@ -492,11 +490,10 @@ def p_timestep_weight_from_source(
       — objective, outputs, inflow scaling — rather than re-folding the
       weights against ``source`` here.
 
-    The ``active_solve`` argument was added in Γ.8.E so the helper can
+    The ``active_solve`` argument lets the helper
     filter ``solve.period_timeset`` to the right solve when running in
-    multi-solve cascades.  Backward-compat: ``None`` falls back to a
-    no-op (returns the dense 1.0 default) for any caller still on the
-    Γ.3.A signature.
+    multi-solve cascades.  ``None`` falls back to a
+    no-op (returns the dense 1.0 default).
     """
     if dt is None:
         return None
@@ -615,72 +612,6 @@ def p_timestep_weight_from_source(
 
 
 # ---------------------------------------------------------------------------
-# §3.18.1 — pdt_branch_weight / pd_branch_weight
-# ---------------------------------------------------------------------------
-
-
-def pd_branch_weight_from_source(
-    source: "InputSource",
-    dt: pl.DataFrame,
-) -> Param | None:
-    """Per-period branch weight — dense 1.0 baseline (superseded later).
-
-    Returns the trivial 1.0 default per realized period.  This is the
-    baseline assigned in ``apply_derived_a``; it is the final value only
-    for deterministic / non-stochastic fixtures (where it matches the
-    .mod's ``param pd_branch_weight`` default).
-
-    For stochastic fixtures it is SUPERSEDED downstream: ``apply_derived_g``
-    calls ``_branch.apply_branch_cluster``, whose
-    ``pd_branch_weight_lf`` reads ``solve_branch_weight`` /
-    ``period__branch`` and writes the real sibling-normalised weights
-    (each branch's input weight divided by the sum across siblings that
-    share the same first-step).  That later pass overwrites the dense 1.0
-    set here whenever stochastic branches are active.
-    """
-    if dt is None:
-        return None
-    # Defensive re-cast: ensure d is canonical Enum on the Param.
-    out = (dt.lazy()
-             .select(alias_to_axis("d", "d")).unique()
-             .with_columns(value=pl.lit(1.0))
-             .sort("d")
-             .collect())
-    if out.height == 0:
-        return None
-    return Param(("d",), out)
-
-
-def pdt_branch_weight_from_source(
-    source: "InputSource",
-    dt: pl.DataFrame,
-    pd_bw: Param | None = None,
-) -> Param | None:
-    """Per-(d, t) branch weight — dense 1.0 baseline (superseded later).
-
-    Returns the trivial 1.0 default per (d, t).  Like
-    :func:`pd_branch_weight_from_source`, this is the ``apply_derived_a``
-    baseline; it is the final value only for deterministic / non-stochastic
-    fixtures.  For stochastic fixtures it is SUPERSEDED by the real
-    sibling-normalised weights computed in ``apply_derived_g``
-    (``_branch.apply_branch_cluster`` → ``pdt_branch_weight_lf``).
-    """
-    if dt is None:
-        return None
-    # Defensive re-cast: ensure d/t are canonical Enum on the Param.
-    out = (dt.lazy()
-             .with_columns(value=pl.lit(1.0))
-             .select(alias_to_axis("d", "d"),
-                     alias_to_axis("t", "t"),
-                     "value")
-             .sort("d", "t")
-             .collect())
-    if out.height == 0:
-        return None
-    return Param(("d", "t"), out)
-
-
-# ---------------------------------------------------------------------------
 # Integration entrypoint
 # ---------------------------------------------------------------------------
 
@@ -693,22 +624,18 @@ def apply_derived_a(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.A foundational Derived Params, mutating ``flex_data``
-    in place.
+    """Apply the foundational (time and weighting) Derived Params, mutating
+    ``flex_data`` in place.
 
-    Δ.12b — assignment is unconditional for the helpers that are
-    authoritative producers (``p_inflation_op``, ``p_timestep_weight``,
-    ``pd_branch_weight``, ``pdt_branch_weight``, ``p_penalty_up``,
-    ``p_penalty_down``).  ``p_inflow`` and ``p_process_existing_count``
-    retain a conditional assignment because the helpers have known
-    incomplete coverage (``inflow_method=scale_to_*`` is deferred to
-    Batch B; ``p_process_existing_count`` skips when no processes have
-    explicit existing capacity in the source) — see TODO at each call
-    site for the helper-extension scope.
+    Assignment is unconditional for the helpers that are
+    authoritative producers (``p_penalty_up``, ``p_penalty_down``).
+    ``p_timestep_weight`` and ``p_process_existing_count`` keep a
+    conditional assignment (see the comment at each call site);
+    ``p_inflow`` keeps the seed value (step 6).
 
     Dependency order:
-        dt / p_step_duration → p_period_share, p_inflation_op,
-        p_timestep_weight, pd_branch_weight, pdt_branch_weight, p_inflow
+        dt / p_step_duration → p_period_share,
+        p_timestep_weight, p_inflow
         → p_process_existing_count, p_profile_value (high-risk, last).
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
@@ -786,14 +713,8 @@ def apply_derived_a(
         source, active_solve, bookkeeping_periods(usable_dt, workdir, ctx=ctx, provider=provider),
         provider=provider)
 
-    # 3. p_inflation_op — Δ.12b: unconditional.  None == no inflation
-    #    declared; the multi-year cascade in apply_derived_c overlays
-    #    this with the full per-period inflation later.
-    flex_data.p_inflation_op = p_inflation_op_from_source(
-        source, usable_dt, active_solve)
-
-    # 4. p_timestep_weight — GUARDED (narrow inversion of Δ.12b for THIS
-    #    helper).  None now means "no override — keep the CSV-loaded
+    # 4. p_timestep_weight — GUARDED (the one helper whose result is
+    #    assigned conditionally).  None means "no override — keep the CSV-loaded
     #    value".  On RP solves the helper returns None so the folded
     #    ``solve_data/timestep_weight.csv`` weights survive (the loader
     #    always populates a non-None Param, at minimum the dense 1.0
@@ -806,13 +727,7 @@ def apply_derived_a(
     if tsw_new is not None and not solve_has_rp_timeset(source, active_solve):
         flex_data.p_timestep_weight = tsw_new
 
-    # 5. pd_branch_weight + pdt_branch_weight — Δ.12b: unconditional.
-    # Γ.3.A's simple-1.0 helpers; Γ.3.G's full multi-branch cascade
-    # overlays them later via apply_branch_cluster.
-    pd_bw = pd_branch_weight_from_source(source, usable_dt)
-    flex_data.pd_branch_weight = pd_bw
-    flex_data.pdt_branch_weight = pdt_branch_weight_from_source(
-        source, usable_dt, pd_bw)
+    # 5. pd_branch_weight / pdt_branch_weight: apply_derived_g (``_branch.apply_branch_weights``).
 
     # 6. p_inflow -------------------------------------------------------
     # Native derivation pathways are DISABLED.  ``apply_p_inflow_with_scaling``
@@ -833,7 +748,7 @@ def apply_derived_a(
     # established (see commit message for the disable for context).
 
     # 7. p_process_existing_count ---------------------------------------
-    # Δ.12c-fix gap #4: the helper handles two paths:
+    # The helper handles two paths:
     # (1) ``p_entity_all_existing.csv`` (workdir-derived, carries
     #     multi-solve handoff state and lifetime gate);
     # (2) ``p_entity_pre_existing`` (existing × virtual_unitsize) for the
@@ -847,17 +762,15 @@ def apply_derived_a(
     if ec is not None:
         flex_data.p_process_existing_count = ec
 
-    # 8. p_profile_value (Δ.7 cluster C — profile cascade) ------------
-    # Δ.7 lifts the helper into ``_profiles.apply_profile_cascade``
-    # — the new module ports flextool's full 5-branch cascade lazily and
-    # drops the Δ.5/Δ.6 canonical-keys gate.  We delegate here so the
-    # apply_derived_a entry stays the single integration point.
-    # Δ.12b: defensive try/except removed — apply_profile_cascade is
-    # parity-bound (cluster C tests gate it).
+    # 8. p_profile_value (cluster C — profile cascade) ----------------
+    # ``_profiles.apply_profile_cascade`` ports flextool's full 5-branch
+    # cascade lazily.  We delegate here so the apply_derived_a entry stays
+    # the single integration point.  No defensive try/except:
+    # apply_profile_cascade is parity-bound (cluster C tests gate it).
     from flextool.engine.preprocess.params._profiles import apply_profile_cascade
     apply_profile_cascade(flex_data, source, workdir, provider=provider)
 
-    # 9. p_penalty_up / p_penalty_down (Δ.10 cluster F) ----------------
+    # 9. p_penalty_up / p_penalty_down (cluster F) --------------------
     # Dense over (nodeBalance ∪ nodeBalancePeriod) × usable_dt: the authored value (scalar, period,
     # time or period × time map, mixed across nodes), else the schema default.  A None result
     # (unclassifiable map, or an empty node set / dt) keeps the seed (emit pdtNode); a stochastic-time
@@ -881,9 +794,9 @@ def _read_period_branch_pairs(workdir: Path | None,
     if workdir is None:
         return []
     p = Path(workdir) / "solve_data" / "period__branch.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return []
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return []
     cols = df.columns

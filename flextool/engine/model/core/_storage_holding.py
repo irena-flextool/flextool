@@ -23,15 +23,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
+
+from flextool.engine.input._axis_enums import keys_utf8
 from polar_high import Param, Sum, Where
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _balance_terms, _self_discharge, _windows
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._node_balance import _keep_prev_values, start_energy_terms
-from flextool.engine.model.core._storage_windows import _typed, _utf8, group_sum, storage_of
+from flextool.engine.model.core._storage_windows import _typed, group_sum, storage_of
 
 ADVANCE, DELAY = "storage_max_advance_time", "storage_max_delay_time"
 KINDS: tuple[str, ...] = (ADVANCE, DELAY)
@@ -65,15 +68,15 @@ def holding(d) -> "Holding | None":
     state = getattr(d, "nodeState", None)
     if not _has_rows(state) or getattr(d, "dt", None) is None:
         return None
-    periods = _utf8(d.dt.select("d").unique())
-    in_solve = _utf8(state.select("n"))
+    periods = keys_utf8(d.dt.select("d").unique())
+    in_solve = keys_utf8(state.select("n"))
 
     def lengths(key: str, which: int) -> pl.DataFrame:
         parts = []
         for kind in KINDS:
             param = getattr(d, FIELDS[kind][which], None)
             if param is not None and param.frame.height > 0:
-                parts.append(_utf8(param.frame.select(key, "d", "value"), (key, "d"))
+                parts.append(keys_utf8(param.frame.select(key, "d", "value"), (key, "d"))
                              .join(periods, on="d", how="semi")
                              .select(key, "d", kind=pl.lit(kind), value=pl.col("value").cast(pl.Float64)))
         return pl.concat(parts, how="vertical") if parts else _empty(key)
@@ -81,7 +84,7 @@ def holding(d) -> "Holding | None":
     nodes = lengths("n", 0).join(in_solve, on="n", how="semi")
     groups = lengths("g", 1)
     raw = getattr(d, "group_storage_member", None)
-    members = (_utf8(raw, ("g", "n")).select("g", "n").join(in_solve, on="n", how="semi")
+    members = (keys_utf8(raw, ("g", "n")).select("g", "n").join(in_solve, on="n", how="semi")
                .join(groups.select("g").unique(), on="g", how="semi") if _has_rows(raw) and groups.height > 0
                else pl.DataFrame(schema={"g": pl.Utf8, "n": pl.Utf8}))
     groups = groups.join(members.select("g").unique(), on="g", how="semi")
@@ -144,7 +147,7 @@ def decay(d, cells: pl.DataFrame) -> pl.DataFrame:
     base = cells.select("n", "d", "t")
     if coef is None:
         return base.with_columns(lnk=pl.lit(0.0), mu=pl.lit(1.0))
-    f = _utf8(coef.frame, ("n", "d", "t"))
+    f = keys_utf8(coef.frame, ("n", "d", "t"))
     return (base.join(f, on=["n", "d", "t"], how="left")
             .with_columns(pl.col("alpha").fill_null(0.0), pl.col("beta").fill_null(0.0))
             .select("n", "d", "t", lnk=((1.0 - pl.col("beta")) / (1.0 + pl.col("alpha"))).log(),
@@ -193,23 +196,22 @@ def reference(d, h: Holding) -> pl.DataFrame:
     and period of the solve.  Raises when a held storage has none in a period of the solve or one that changes within
     a period (a time-varying baseline would act as a hidden flow)."""
     rv = getattr(d, "p_storage_state_reference_value", None)
-    periods = _utf8(d.dt.select("d").unique())
+    periods = keys_utf8(d.dt.select("d").unique())
     need = pl.DataFrame({"n": h.held}).join(periods, how="cross")
     if rv is None:
         _fail(d, h.held, "storage_max_advance_time / storage_max_delay_time need storage_state_reference_value "
                          "(the baseline, a share of the energy capacity).")
-    values = promote_param_to_dt(rv, d.dt)
-    values = values.collect() if isinstance(values, pl.LazyFrame) else values
+    values = promote_param_to_dt(rv, d.dt).collect()
     values = values.filter(pl.col("n").cast(pl.Utf8).is_in(h.held))
     per = (values.group_by("n", "d").agg(pl.col("value").cast(pl.Float64).first(),
                                          pl.col("value").cast(pl.Float64).n_unique().alias("_k"))
            .sort("n", "d"))
-    missing = need.join(_utf8(per.select("n", "d")), on=["n", "d"], how="anti")
+    missing = in_solve_order(need.join(keys_utf8(per.select("n", "d")), on=["n", "d"], how="anti"), d.dt, by=("n",))
     if missing.height > 0:
         _fail(d, missing["n"].to_list(), "storage_max_advance_time / storage_max_delay_time need "
                                          "storage_state_reference_value (the baseline, a share of the energy "
                                          f"capacity) in period '{missing['d'][0]}'.")
-    varying = per.filter(pl.col("_k") > 1)
+    varying = in_solve_order(per.filter(pl.col("_k") > 1), d.dt, by=("n",))
     if varying.height > 0:
         _fail(d, varying["n"].to_list(), "the storage_state_reference_value of a storage with storage_max_advance_time "
                                          "/ storage_max_delay_time must be constant or per period (a baseline that "
@@ -225,7 +227,7 @@ def _check(d, h: Holding, cells: pl.DataFrame, clk: pl.DataFrame) -> None:
         frame = getattr(d, field, None)
         if not _has_rows(frame):
             return []
-        return sorted(set(_utf8(frame.select("n")).join(held, on="n", how="semi")["n"].to_list()))
+        return sorted(set(keys_utf8(frame.select("n")).join(held, on="n", how="semi")["n"].to_list()))
 
     for field, why in (
             ("nodeStateBlock", "with storage_binding_method bind_intraperiod_blocks (the state is constant within "
@@ -245,7 +247,7 @@ def _check(d, h: Holding, cells: pl.DataFrame, clk: pl.DataFrame) -> None:
         per = longest if key == "n" else h.members.join(longest, on="n", how="inner")
         short = frame.join(per, on=[key, "d"], how="inner").filter(pl.col("value") < pl.col("duration") - EPS)
         if short.height > 0:
-            row = short.sort(key, "d").row(0, named=True)
+            row = in_solve_order(short, d.dt, by=(key,)).row(0, named=True)
             who = f"storage {_names(d, [row['n']])}" if key == "n" else f"group '{row['g']}'"
             raise FlexToolConfigError(
                 f"{who}: {row['kind']} {row['value']:g} h is shorter than its time step of {row['duration']:g} h in "
@@ -289,7 +291,7 @@ def _check_rolls(d, h: Holding, clk: pl.DataFrame, base: pl.DataFrame, solve: "s
     bad = need.join(paid, on=["n", "d"], how="anti")
     if bad.height == 0:
         return
-    row = bad.sort("n", "d").row(0, named=True)
+    row = in_solve_order(bad, d.dt, by=("n",)).row(0, named=True)
     raise FlexToolConfigError(
         f"{row['who']}: roll '{solve or ''}' of a rolling solve realises its time steps up to {row['_er']:g} h (hours "
         f"after the timeline's first step, period '{row['d']}') but its horizon ends at {row['_eh']:g} h, less than "
@@ -325,10 +327,10 @@ def _warn_simultaneous(b: _Build, h: Holding) -> None:
                         ("flow_from_nodeBalance_noEff", "out")):
         frame = getattr(d, field, None)
         if _has_rows(frame):
-            sides[side].append(_utf8(frame.select("p", "n")))
+            sides[side].append(keys_utf8(frame.select("p", "n")))
     back = b.twoway1var_arcs if (b.v_flow_back is not None and _has_rows(b.twoway1var_arcs)) else None
     if back is not None:
-        arcs = _utf8(back.select("p", "source", "sink"))
+        arcs = keys_utf8(back.select("p", "source", "sink"))
         for col in ("source", "sink"):
             both = arcs.select("p", pl.col(col).alias("n"))
             sides["in"].append(both)
@@ -340,9 +342,9 @@ def _warn_simultaneous(b: _Build, h: Holding) -> None:
     paired: dict[str, set[str]] = {}
     frame = getattr(d, "storage_combined_limit", None)
     if _has_rows(frame):
-        for storage, p in _utf8(frame.select("storage", "p")).iter_rows():
+        for storage, p in keys_utf8(frame.select("storage", "p")).iter_rows():
             paired.setdefault(storage, set()).add(p)
-    exact = set(_utf8(d.process_exact.select("p"))["p"].to_list()) if _has_rows(getattr(d, "process_exact", None)) \
+    exact = set(keys_utf8(d.process_exact.select("p"))["p"].to_list()) if _has_rows(getattr(d, "process_exact", None)) \
         else set()
     procs = pl.concat([into, out], how="vertical").unique()
     warned = []
@@ -384,7 +386,7 @@ def carried_firsts(d, firsts: pl.DataFrame, keys: list[str], members: "pl.DataFr
     open_ = firsts.filter(~pl.col("reached")).rename({"d_end": "d", "t_end": "t"})
     if "n" not in keys:
         open_ = open_.join(members, on="g", how="inner")
-    return (open_.join(_utf8(roll.select("n", "d", "t")).rename({"d": "d_first", "t": "t_first"}),
+    return (open_.join(keys_utf8(roll.select("n", "d", "t")).rename({"d": "d_first", "t": "t_first"}),
                        on=["n", "d_first", "t_first"], how="semi")
             .join(clk.select(pl.col("d").alias("d_first"), pl.col("t").alias("t_first"),
                              pl.col("base").alias("period"), pl.col("hour").alias("first_hour")),
@@ -422,9 +424,9 @@ def deviation_rows(d, pseudo: pl.DataFrame, ref: pl.DataFrame) -> pl.DataFrame:
     (``n, period, first_hour``) continued without history: the carried deviation from the baseline (``ref`` × the
     existing capacity) as charged (above) or discharged (below) just before the solve, a row of no duration at
     ``first_hour``."""
-    carry = _utf8(d.p_roll_continue_state.frame.select("n", pl.col("value").alias("_s")))
-    cap = _utf8(d.p_state_existing_capacity.frame.select("n", pl.col("d").alias("period"), pl.col("value").alias("_c")))
-    base = _utf8(ref.select("n", pl.col("d").alias("period"), pl.col("value").alias("_r")))
+    carry = keys_utf8(d.p_roll_continue_state.frame.select("n", pl.col("value").alias("_s")))
+    cap = keys_utf8(d.p_state_existing_capacity.frame.select("n", pl.col("d").alias("period"), pl.col("value").alias("_c")))
+    base = keys_utf8(ref.select("n", pl.col("d").alias("period"), pl.col("value").alias("_r")))
     dev = (pseudo.join(carry, on="n", how="inner").join(base, on=["n", "period"], how="left")
            .join(cap, on=["n", "period"], how="left")
            .with_columns(_dev=pl.col("_s") - pl.col("_r").fill_null(0.0) * pl.col("_c").fill_null(0.0)))
@@ -491,9 +493,9 @@ def seam_steps(d, h: "Holding | None" = None) -> pl.DataFrame:
     parts = [link]
     roll, hist = _self_discharge.roll_first(d), getattr(d, "holding_history", None)
     if roll is not None and _has_rows(hist):
-        carried = (_utf8(hist.select(pl.col("node").alias("n"), "period", "baseline"), ("n", "period"))
+        carried = (keys_utf8(hist.select(pl.col("node").alias("n"), "period", "baseline"), ("n", "period"))
                    .group_by("n").agg(pl.col("period").unique(), pl.col("baseline").drop_nulls().first()))
-        first = (_utf8(roll.select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
+        first = (keys_utf8(roll.select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
                  .join(base, on=["d", "t"], how="inner").join(carried, on="n", how="inner")
                  .filter(~pl.col("base").is_in(pl.col("period")) & pl.col("baseline").is_not_null()))
         parts.append(first.select("n", "d", "t", kind=pl.lit("carry"), d_prev=pl.lit(None, pl.Utf8),
@@ -537,7 +539,7 @@ def seam_energy(d, chosen) -> "pl.DataFrame | None":
     seams = seam_steps(d, h) if h is not None else None
     if seams is None or seams.height == 0:
         return None
-    ref = _utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
+    ref = keys_utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
     now = _self_discharge.capacity_energy(d, seams.select("n", "d", "t"), ref, chosen, per_period=True)
     link = seams.filter(pl.col("kind") == "link")
     prev = _self_discharge.capacity_energy(d, link.select("n", "d", "t", "d_prev"), ref, chosen, per_period=True,
@@ -560,7 +562,7 @@ def _inflow(d, coef: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
     if inflow is None or inflow.frame.height == 0:
         return pl.DataFrame(schema={**{k: pl.Utf8 for k in keys}, "kind": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8,
                                     "side": pl.Utf8, "value": pl.Float64})
-    q = _utf8(inflow.frame.select("n", "d", "t", "value"), ("n", "d", "t")).rename({"d": STEP[0], "t": STEP[1]})
+    q = keys_utf8(inflow.frame.select("n", "d", "t", "value"), ("n", "d", "t")).rename({"d": STEP[0], "t": STEP[1]})
     m = coef.join(q.with_columns(pl.col("value").cast(pl.Float64)), on=["n", *STEP], how="inner")
     return pl.concat([m.select(*keys, "kind", "d", "t", side=pl.lit("in"),
                                value=pl.col("a") * pl.col("value").clip(lower_bound=0.0)),
@@ -718,7 +720,7 @@ def _eq_storage_holding(b: _Build) -> None:
     if h is None:
         return
     clk = _windows.clock(d)
-    cells = _utf8(b.nodeState_dt.select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
+    cells = keys_utf8(b.nodeState_dt.select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
     _check(d, h, cells, clk)
     ref_frame = reference(d, h)
     ref = Param(("n", "d"), ref_frame)

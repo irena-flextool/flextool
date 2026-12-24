@@ -4,7 +4,7 @@ Both limits take a constant, a period map, a time map or a period + time map.  T
 (``pdtGroup_inertia_limit`` / ``pdtGroup_non_synchronous_limit``, dims ⊆ ``(g, d, t)``) and the rows read
 
     Σ inertia[g,d,t] + vq_inertia[g,d,t] · L[g,d,t] ≥ L[g,d,t]
-    in_ns[g,d,t] − vq_non_synchronous[g,d,t] · Δt ≤ ns_limit[g,d,t] · icap[g,d] · out[g,d,t]
+    in_ns[g,d,t] − vq_non_synchronous[g,d,t] · Δt ≤ ns_limit[g,d,t] · out[g,d,t]
 
 The criterion (CLAUDE.md, a parameter that accepts several shapes): a constant and the same value as a period,
 time or period + time map (and as a period map with Spine's silent ``x`` index) give the same LP — every row,
@@ -291,8 +291,8 @@ def _ns_alternating() -> list:
 
 
 def _ns_expected_ub(t: str) -> float:
-    """Upper bound of non_sync_constraint[electricity, p2020, t]: wind's infeed − vq · Δt ≤ ns_limit[t] · icap ·
-    demand[t], icap = 1 (the group has no invested capacity to scale by), Δt = 1 h."""
+    """Upper bound of non_sync_constraint[electricity, p2020, t]: wind's infeed − vq · Δt ≤ ns_limit[t] ·
+    demand[t], Δt = 1 h."""
     return (0.2 if int(t[1:]) % 2 == 1 else 0.6) * WEST_DEMAND[t]
 
 
@@ -504,7 +504,7 @@ def _toy_solve(tmp_path_factory, alt: str, values: list, chain: list[str], entit
     write_outputs(scenario_name=scen, output_location=str(work), subdir=scen, write_methods=["csv"],
                   fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
                   solution=last.solution, solve_name=last.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                  flex_data=last.flex_data,
                   flex_data_provider=last.flex_data_provider)
     return steps, work / "output_csv" / scen
 
@@ -520,7 +520,7 @@ def _vq(step) -> dict[tuple[str, str], float]:
 
 
 def test_time_map_binds_in_one_hour_only(tmp_path_factory) -> None:
-    """Hand derivation (oracle in the design's critique): coal_plant gives 1 · 500 MW = 500 MWs in every hour.
+    """Hand derivation: coal_plant gives 1 · 500 MW = 500 MWs in every hour.
     Outside t0005: 500 + vq · 200 ≥ 200 → vq = 0.  At t0005: 500 + vq · 800 ≥ 800 → vq = 300/800 = 0.375, a
     shortfall of 300 MWs, priced 300 · 5000 · Δt (1 h) · timestep_weight (1) = 1.5e6 CUR in that hour.
     At t0010 the map gives 0: no requirement, the slack is reported as 0 MWs (not blank) and costs 0.

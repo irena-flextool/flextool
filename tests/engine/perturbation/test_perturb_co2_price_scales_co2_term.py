@@ -1,6 +1,6 @@
 """Tier-6 perturbation: ``p_co2_price`` is the per-(group, period, time)
-multiplier on the CO2 obj term — see ``audit/objective_audit.md`` §4.2
-(eff buy with slope).
+multiplier on the CO2 obj term — §4.2 of
+``decomposition/_components.py`` (eff buy with slope).
 
 work_coal_co2_price has a single source-side eff process (coal_plant)
 that pulls flow from a CO2-priced commodity node.  Doubling

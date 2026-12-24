@@ -49,6 +49,10 @@ class _FakeViewer:
         self._dispatch_results = results
         self._dispatch_scenario = ""
         self._dispatch_node_iids = {}
+        self._last_dispatch_iid = None
+
+    def _last_dispatch_target(self):
+        return ResultViewer._last_dispatch_target(self)
 
     def _get_selected_scenarios(self):
         return [self._scenario]
@@ -166,3 +170,40 @@ def test_node_in_multiple_groups(tk_root, tmp_path):
     assert c0 != c1
     assert fake._dispatch_node_iids[c0[0]] == "n1"
     assert fake._dispatch_node_iids[c1[0]] == "n1"
+
+
+def _scenario_tree(tmp_path, scenario, groups):
+    """Write *scenario*'s dispatch groups ``{group: [nodes]}`` and return its results."""
+    pdir = tmp_path / "output_parquet" / scenario
+    pdir.mkdir(parents=True)
+    _write_parquet(pdir / "nodeGroupDispatch.parquet", pd.DataFrame({"group": list(groups)}))
+    pairs = [(g, n) for g, nodes in groups.items() for n in nodes]
+    _write_parquet(pdir / "group_node.parquet",
+                   pd.DataFrame({"group": [g for g, _ in pairs], "node": [n for _, n in pairs]}))
+    results = TimeSeriesResults()
+    results.node_d_ep = _make_node_d_ep(sorted({n for _, n in pairs}))
+    return results
+
+
+@pytest.mark.parametrize(("last", "expected"), [
+    (("G1", "n2"), f"{_DISPATCH_NODE_PREFIX}1_0_n2"),     # node n2 under G1: at another position in B
+    (("G1", None), f"{_DISPATCH_GROUP_PREFIX}G1"),        # nodeGroup G1, not the first group of B
+    (("G1", "n1"), f"{_DISPATCH_GROUP_PREFIX}G0"),        # n1 is not in B: the first group
+])
+def test_a_scenario_switch_keeps_the_dispatch_item(tk_root, tmp_path, last, expected):
+    """Scenario A has G1 = [n1, n2]; B has G0 = [n0] and G1 = [n2].  The item drawn last in A is selected again in
+    B when B has it (the node's iid there is ``dispatchnode_1_0_n2``: group index 1, child index 0); otherwise B's
+    first group.  Before, B always opened at its first group."""
+    results_a = _scenario_tree(tmp_path, "A", {"G1": ["n1", "n2"]})
+    results_b = _scenario_tree(tmp_path, "B", {"G0": ["n0"], "G1": ["n2"]})
+    fake = _FakeViewer(tk_root, tmp_path, "A", results_a)
+    ResultViewer._populate_dispatch_tree(fake)
+    group, node = last
+    fake._last_dispatch_iid = (
+        f"{_DISPATCH_GROUP_PREFIX}{group}" if node is None
+        else next(i for i, n in fake._dispatch_node_iids.items() if n == node)
+    )
+    fake._scenario = "B"
+    fake._dispatch_results = results_b
+    ResultViewer._populate_dispatch_tree(fake)
+    assert fake._plot_tree.selection() == (expected,)

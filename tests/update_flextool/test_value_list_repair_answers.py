@@ -336,7 +336,7 @@ def test_part_b_record_waits_for_empty_invest_defaults(tmp_path, schema_db_url) 
 
 
 def test_set_to_the_member_it_reads_is_keep(tmp_path, schema_db_url) -> None:
-    """Review finding 3: U2 (after the overwrite) reads ``cumulative_limits``; ``set:cumulative_limits`` writes
+    """U2 (after the overwrite) reads ``cumulative_limits``; ``set:cumulative_limits`` writes
     nothing, so the plan holds it as ``keep`` (counted kept, not set) with a warning naming the item."""
     case, a, found = _hit(tmp_path, schema_db_url)
     u2 = _item(found, "unit", vs.VALUE, "U2")

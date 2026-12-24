@@ -53,23 +53,33 @@ def _classify_arcs(
     pss_tagged = pss.with_columns(
         _src_region=src_r, _snk_region=snk_r,
     )
-    cross = pss_tagged.filter(
-        pl.col("_src_region").is_not_null() &
-        pl.col("_snk_region").is_not_null() &
-        (pl.col("_src_region") != pl.col("_snk_region"))
-    )
     if not master_nodes:
+        cross = pss_tagged.filter(
+            pl.col("_src_region").is_not_null() &
+            pl.col("_snk_region").is_not_null() &
+            (pl.col("_src_region") != pl.col("_snk_region"))
+        )
         empty = pss_tagged.head(0)
         return pss_tagged, cross, empty, empty
     # Vocab-independent membership test (mirror the map_elements-on-raw-
     # strings robustness of the region tagging above: no Enum cast, so a
     # stale global axis-enum vocabulary cannot null the master tokens).
-    src_m = pss["source"].cast(pl.Utf8).is_in(list(master_nodes))
-    snk_m = pss["sink"].cast(pl.Utf8).is_in(list(master_nodes))
-    pss_tagged = pss_tagged.with_columns(_src_master=src_m, _snk_master=snk_m)
+    # An arc of a process the master holds (a unit converting through
+    # itself: its arcs end at the unit token; a process of a user constraint
+    # over more than one region: master_units) has the master at its end.
+    held = pss["p"].cast(pl.Utf8).is_in(list(master_nodes))
+    src_m = pss["source"].cast(pl.Utf8).is_in(list(master_nodes)) | held
+    snk_m = pss["sink"].cast(pl.Utf8).is_in(list(master_nodes)) | held
+    pss_tagged = pss_tagged.with_columns(_src_master=src_m, _snk_master=snk_m, _held=held)
+    # Both ends in regions: two half-flows, also within one region for a process the master holds.
+    cross = pss_tagged.filter(
+        pl.col("_src_region").is_not_null() &
+        pl.col("_snk_region").is_not_null() &
+        ((pl.col("_src_region") != pl.col("_snk_region")) | pl.col("_held"))
+    )
     region_master = pss_tagged.filter(
-        (pl.col("_src_region").is_not_null() & pl.col("_snk_master"))
-        | (pl.col("_src_master") & pl.col("_snk_region").is_not_null())
+        (pl.col("_src_region").is_not_null() & pl.col("_snk_region").is_null() & pl.col("_snk_master"))
+        | (pl.col("_src_master") & pl.col("_src_region").is_null() & pl.col("_snk_region").is_not_null())
     )
     master_local = pss_tagged.filter(
         (pl.col("_src_master") | pl.col("_snk_master"))
@@ -77,6 +87,18 @@ def _classify_arcs(
         & pl.col("_snk_region").is_null()
     )
     return pss_tagged, cross, region_master, master_local
+
+
+def held_arc_split(frame: pl.DataFrame, held: "frozenset[str] | set[str]",
+                   ) -> tuple[pl.DataFrame, set[tuple[str, str, str]]]:
+    """*frame* (classified arcs) without the arcs of the processes the master holds whole (*held*,
+    :func:`master_units`), and those arcs' ``(p, source, sink)``: the master keeps such an arc whole, CO2 rows
+    included, so it is no severed arc for :func:`~._checks._validate_co2_on_severed_arcs`."""
+    if not held or frame.height == 0:
+        return frame, set()
+    is_held = pl.col("p").cast(pl.Utf8).is_in(list(held))
+    keys = {(str(p), str(s), str(k)) for p, s, k in frame.filter(is_held).select("p", "source", "sink").iter_rows()}
+    return frame.filter(~is_held), keys
 
 
 def _make_half_flows(
@@ -174,8 +196,8 @@ def _make_half_flows(
 def _master_local_procs(
     pss: pl.DataFrame, master_local: pl.DataFrame,
 ) -> set[str]:
-    """Processes whose EVERY ``process_source_sink`` arc is master-local
-    (critique F3).  Those procs live wholly in the master: regions must
+    """Processes whose EVERY ``process_source_sink`` arc is master-local.
+    Those procs live wholly in the master: regions must
     carry neither their arcs NOR their entity rows (invest sets, annuity
     params, cost rows)."""
     if master_local.height == 0:
@@ -246,7 +268,37 @@ def master_units(
             side = _side_of_node(n, node_region, master_hosted_nodes)
             if p in units and side is not None:
                 sides.setdefault(p, set()).add(side)
-    return frozenset(p for p in through if len(sides.get(p, ())) > 1)
+    held = {p for p in through if len(sides.get(p, ())) > 1}
+    return frozenset(held | _constraint_processes(data, region_nodes, master_hosted_nodes, held))
+
+
+def _constraint_processes(data: FlexData, region_nodes: dict[str, set[str]],
+                          master_hosted_nodes: "frozenset[str] | set[str]", held: set[str]) -> set[str]:
+    """The processes the master holds because a user constraint over more than one side (two regions, or a region
+    and the master) has a flow or process term of theirs: the constraint then has all its terms in the master, which
+    keeps it whole (:func:`~._master_side._master_side_constraint_ids`).  Repeated until no constraint gains a side
+    (a process moved to the master may bring another constraint of its region over two sides).  A connection
+    between regions is the master's already; a node term of a region stays there, and such a constraint is refused
+    (:func:`~._checks._validate_user_constraints`)."""
+    from flextool.engine.solve._region_filter._master_side import MASTER_SIDE, constraint_terms, process_sides
+
+    terms = constraint_terms(data)
+    if not terms:
+        return set()
+    node_side = {n: r for r, ns in region_nodes.items() for n in ns}
+    node_side.update({n: MASTER_SIDE for n in master_hosted_nodes})
+    moved: set[str] = set()
+    while True:
+        proc_side = process_sides(data.process_source_sink, node_side, held | moved)
+        add: set[str] = set()
+        for nodes, procs in terms.values():
+            sides = ({node_side[n] for n in nodes if n in node_side}
+                     | {proc_side[p] for p in procs if p in proc_side})
+            if len(sides) > 1:
+                add |= {p for p in procs if p in proc_side and proc_side[p] != MASTER_SIDE}
+        if not add:
+            return moved
+        moved |= add
 
 
 def master_arc_counts(

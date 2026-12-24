@@ -1,5 +1,5 @@
-"""Data version 86 (FlexTool 4.8.0): the lifetime_method default and the existing schedule (EX-1), the storage plan
-renames (SL-1) and co2_max_nested_method (CO2-H).
+"""Data version 86 (FlexTool 4.8.0): the lifetime_method default and the existing schedule, the storage plan
+renames and co2_max_nested_method.
 
 One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T = [A]) touches all three:
 
@@ -8,7 +8,7 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
   → nothing: in S, A ranks above B, so a value in A would override the user's method (printed, undecided)
 * unit u3 lifetime_technical 20 [B], lifetime_method no_reinvestment [A]
   → reinvest_automatic written in B (A still wins over it in S)
-* unit u4 existing 100 [A], no lifetime                             → nothing (D12: no lifetime, no end of life)
+* unit u4 existing 100 [A], no lifetime                             → nothing (no lifetime, no end of life)
 * unit u5 existing map {p1: 100, p2: 50} + lifetime_technical 30 [A] → written in A; in existing_schedule
 * unit u6 existing map only                                         → nothing; not in existing_schedule
 * unit u7 existing map + net_salvage_value 0                        → not in existing_schedule (salvage 0)
@@ -234,8 +234,8 @@ def test_rerun_changes_nothing(migrated, tmp_path) -> None:
 def test_plan_without_scenarios_and_null_rows() -> None:
     """Without scenarios the alternatives in their order are one pseudo-scenario; a pair already holding a method
     gets nothing; an alternative ranked above a method's alternative is written."""
-    from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO
-    scenarios = {_V77_NO_SCENARIO: ["base", "high"]}
+    from flextool.update_flextool.db_migration.common import NO_SCENARIO
+    scenarios = {NO_SCENARIO: ["base", "high"]}
     plan = plan_lifetime_method({("u", "base"), ("v", "high"), ("w", "high")}, {("u", "high"), ("w", "base"),
                                                                                  ("w", "high")}, scenarios)
     # u: lifetime in base, method in high (above base): written in base.  v: no method anywhere: written.
@@ -243,7 +243,7 @@ def test_plan_without_scenarios_and_null_rows() -> None:
     assert plan.writes == (("u", "base"), ("v", "high"))
     assert plan.undecided == ()
     plan = plan_lifetime_method({("u", "high")}, {("u", "base")}, scenarios)
-    assert plan.writes == () and plan.undecided == (("u", "high", (_V77_NO_SCENARIO,), ("base",)),)
+    assert plan.writes == () and plan.undecided == (("u", "high", (NO_SCENARIO,), ("base",)),)
 
 
 def test_repair_tool_knows_the_renamed_list_default() -> None:

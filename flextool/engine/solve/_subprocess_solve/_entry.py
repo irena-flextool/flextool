@@ -100,7 +100,7 @@ def solve_via_subprocess(
         from flextool.engine.solve._objective_options import translate_for_solver
 
         options, _translated = translate_for_solver(
-            problem, solver_name, "mps", options, solve_name=solve_name,
+            problem, solver_name, "mps", options,
         )
     if solver_name == "highs":
         return _solve_highs_subprocess(

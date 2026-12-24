@@ -399,20 +399,19 @@ def test_a_relative_folder_named_like_the_default_stays_untrusted(tmp_path, monk
 
 def test_a_project_is_noted_only_when_nothing_received_waits_in_it(tmp_path) -> None:
     """The window notes a project it creates or opens when its ``solver_config/`` is missing or holds only
-    FlexTool's defaults and no received file waits for review; edited files, a held ``.review`` file or a 4.4
-    development build's ``imported_solver_config/`` keep it off the list."""
+    FlexTool's defaults and no received file waits for review; edited files or a held ``.review`` file keep it off
+    the list."""
     from flextool._solver_config_source import forget_trusted_folder, note_project_set_up_here
 
     projects = tmp_path / "ws" / "projects"
-    fresh, edited, held, old = (projects / name for name in ("Fresh", "Edited", "Held", "Old"))
-    for project in (fresh, edited, held, old):
+    fresh, edited, held = (projects / name for name in ("Fresh", "Edited", "Held"))
+    for project in (fresh, edited, held):
         project.mkdir(parents=True)
     (edited / "solver_config").mkdir()
     (edited / "solver_config" / "gurobi.opt").write_text(PROJECT_GUROBI, encoding="utf-8")
     (held / "solver_config").mkdir()
     (held / "solver_config" / "gurobi.opt.review").write_text(PROJECT_GUROBI, encoding="utf-8")
-    (old / "imported_solver_config").mkdir()
-    assert [note_project_set_up_here(p) for p in (fresh, edited, held, old)] == [True, False, False, False]
+    assert [note_project_set_up_here(p) for p in (fresh, edited, held)] == [True, False, False]
     assert note_project_set_up_here(fresh) is False  # already listed
     assert settings.trusted_workspaces() == (settings.workspace_key(fresh),)
     forget_trusted_folder(fresh)
@@ -730,3 +729,26 @@ def test_the_trust_command_removes_the_entry_of_a_folder_that_is_gone(tmp_path, 
     assert settings.trusted_workspaces() == (key,)
     assert cli.main(["--remove", str(ws)]) == cli.EXIT_OK
     assert settings.trusted_workspaces() == ()
+
+
+def test_a_folder_both_found_and_named_keeps_the_trust_of_its_naming(tmp_path) -> None:
+    """The window with ``FLEXTOOL_SOLVER_CONFIG_DIR=<project>/solver_config`` passes the project's folder both as
+    found and as named.  Named folders are trusted always (docs: "Which option folders are trusted"), so the
+    folder keeps its place (one entry) and is trusted: its full path in ``cplex.opt`` is the user's own."""
+    from flextool._solver_config_source import gui_solver_config_ladder
+
+    ws, project = _gui_workspace_with_project(tmp_path)
+    folder = project / "solver_config"
+    (folder / "cplex.opt").write_text("workdir /scratch/cplex\n", encoding="utf-8")
+    found, named = gui_solver_config_ladder(project, environ={"FLEXTOOL_SOLVER_CONFIG_DIR": str(folder)}, cwd=ws)
+    assert (found, named) == ([folder], [folder])
+    options = RunOptions(resolved={"workspace_solver_config_dir": Resolved(tuple(map(str, found)), "cli"),
+                                   "solver_config_dir": Resolved(tuple(map(str, named)), "cli")})
+    source = resolve_solver_config_source(run_options=options, cwd=ws)
+    assert (source.dir, source.trusted, source.lower) == (folder, True, ())
+    files = read_solver_option_files(source)
+    assert files.untrusted_note("cplex") is None and files.untrusted_note("gurobi") is None
+    # The plain CLI form of the same: the found and the named flag on one folder.
+    both = resolve_solver_config_source(run_options=_options(workspace_solver_config_dir=str(folder),
+                                                             solver_config_dir=str(folder)), cwd=ws)
+    assert (both.dir, both.trusted) == (folder, True)

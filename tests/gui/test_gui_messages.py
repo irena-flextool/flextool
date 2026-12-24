@@ -784,6 +784,31 @@ def test_solver_settings_message_is_the_shared_notice(tmp_path):
     assert MessageStore(tmp_path / "s.json").pending("solver_defaults_updated") == {}
 
 
+def test_settings_unreadable_message(tmp_path):
+    """The project's settings.yaml could not be read at open: an attention message names the reason and the kept
+    copy (or, with no copy, says the file is not saved over), until dismissed."""
+    project_dir = tmp_path / "projects" / "my_project"
+    project_dir.mkdir(parents=True)
+    center = _center(tmp_path / "s.json", ms.settings_unreadable_source(project_dir, "my_project"))
+    assert center.recompute("project_open") is None
+    center.post_event("settings_unreadable", project_key(project_dir), "Project my_project", run="r1",
+                      facts={"file": "settings.yaml", "reason": "it is not valid YAML (x)",
+                             "kept_copy": "settings.yaml.damaged-20261222-101500"})
+    assert center.recompute("project_open") is not None
+    (msg,) = center.messages
+    assert (msg.title, msg.subject_label) == ("This project's settings could not be read", "Project my_project")
+    assert msg.spec.attention
+    assert msg.paragraphs[0].startswith("The project's settings.yaml could not be read: it is not valid YAML (x). "
+                                        "The project opened with default settings")
+    assert "settings.yaml.damaged-20261222-101500" in msg.paragraphs[1]
+    _check_style(msg)
+    center.dismiss(msg)
+    assert MessageStore(tmp_path / "s.json").pending("settings_unreadable") == {}
+    _title, paragraphs = ms.settings_unreadable_text("settings.yaml", "it could not be opened (Permission denied)",
+                                                     None)
+    assert "does not save this project's settings until it can read the file" in paragraphs[1]
+
+
 def test_update_source(tmp_path, monkeypatch):
     path = tmp_path / "s.json"
     flags = {"enabled": True, "git": False, "installed": "4.6.3"}

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import polars as pl
-from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_read
+from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._branch import fan_period_labels
-from flextool.engine.preprocess.params._projection._common import _try_param, _try_entities
+from flextool.engine.preprocess.params._projection._common import _try_entities, _try_param  # noqa: F401  (_try_entities: re-exported for the derived families)
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -23,8 +23,8 @@ def _recourse_invest_active(
 ) -> bool:
     """True iff ``solve_data/stochastic_invest_method.csv`` == ``'recourse'``.
 
-    Slice D's single gate.  False when the CSV is absent (deterministic /
-    flag-off / pre-Slice-D dumps) — the byte-parity-safe default.
+    The single gate of recourse investment.  False when the CSV is absent
+    (deterministic / flag-off dumps) — the byte-parity-safe default.
 
     Provider-only read (canonical key), matching every other reader in
     this module (``_build_recourse_anchor_pairs`` et al.) and the post-
@@ -47,7 +47,7 @@ def _recourse_invest_active(
     )
     if not _provider_has_key(provider, path):
         return False
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df is None or df.height == 0 or "method" not in df.columns:
         return False
     val = df["method"].cast(pl.Utf8, strict=False).to_list()[0]
@@ -70,8 +70,8 @@ _enums: "dict | None" = None
 def _min_time_methods(source: "InputSource") -> dict[str, str]:
     """``{unit: minimum_time_method}``: the explicit value, else the definition default (``source.parameter``
     broadcasts a non-null default).  A unit absent from the result reads ``none``; a ``none`` default reads the same
-    as no default.  The one reading rule of the ``startup_method`` promotion (Step 5 of
-    :func:`_classify_process_method`) and the min up / down gate (:func:`_process_min_time`)."""
+    as no default.  The engine's reading rule of the min up / down gate (:func:`_process_min_time`); the input
+    derivation's ``startup_method`` promotion (``input_derivation._process_method``) reads it the same way."""
     df = _try_param(source, "unit", "minimum_time_method")
     if df is None:
         return {}
@@ -98,26 +98,14 @@ def _try_param_explicit(source: "InputSource", entity_class: str,
     return df
 
 
-def _scalar_default(source: "InputSource", entity_class: str,
-                     parameter_name: str, fallback: Any) -> Any:
-    """Look up the scalar Spine default; fall back to *fallback* when
-    the source returns ``None`` (None-default policy).
-    """
-    try:
-        d = source.parameter_default(entity_class, parameter_name)
-    except KeyError:
-        return fallback
-    return fallback if d is None else d
-
-
 def _read_active_solve(workdir: Path, *, provider) -> str | None:
     """Read ``solve_data/solve_current.csv`` and return the active solve
     name, or ``None`` when the Provider doesn't carry it / it's empty.
     """
     if provider is None:
         raise ValueError(
-            "_read_active_solve requires a FlexDataProvider; the disk-"
-            "fallback arm was removed in Step 2.5."
+            "_read_active_solve requires a FlexDataProvider; there is no "
+            "disk fallback."
         )
     p = Path(workdir) / "solve_data" / "solve_current.csv"
     if not provider.has(_provider_key(p)):
@@ -134,7 +122,7 @@ def _solve_in_spine(source: "InputSource",
     """Return True iff ``active_solve`` appears as a row in Spine's
     ``solve`` entity class.
 
-    Δ.18 — synthetic per-sub-solve names (e.g. ``invest_5weeks_p2020``
+    Synthetic per-sub-solve names (e.g. ``invest_5weeks_p2020``
     for nested-multi-invest fixtures) don't exist in Spine; the per-solve
     override chain (``apply_derived_a`` etc.) returns None for every
     helper that takes ``active_solve`` as a key.  Detecting this upfront
@@ -187,7 +175,7 @@ def _ctx_read(
     if not _provider_has_key(provider, path):
         return None
     try:
-        return _provider_read(provider, path)
+        return _provider_frame(provider, path)
     except pl.exceptions.NoDataError:
         return pl.DataFrame()
 
@@ -195,25 +183,3 @@ def _ctx_read(
 def _labels_of_pairs(periods: list, branches: list) -> set[str]:
     """The period labels (:func:`._branch.fan_period_labels`) of ``period__branch`` given as two columns."""
     return fan_period_labels({(str(a), str(b)) for a, b in zip(periods, branches)})
-
-
-def _entity_classes_lookup(source: "InputSource"
-                              ) -> tuple[set[str], set[str], set[str]]:
-    """Return ``(process_set, node_set, connection_set)`` of entity names.
-
-    Mirrors flextool's input/process.csv = unit ∪ connection (see
-    ``input_writer.py:42``); the distinct ``unit`` and ``connection``
-    classes both feed into the shared ``process_set`` consumed by
-    ``entity_period_calc_params._ed_value`` and the annuity sums.
-    The ``connection_set`` is kept separate so callers can resolve
-    connection-only attributes (e.g. ``is_DC``) when needed.
-    """
-    def _set(ec: str) -> set[str]:
-        df = _try_entities(source, ec)
-        if df is None:
-            return set()
-        return set(df["name"].to_list())
-    unit_s = _set("unit")
-    conn_s = _set("connection")
-    process_s = unit_s | conn_s
-    return process_s, _set("node"), conn_s

@@ -1,4 +1,4 @@
-"""Γ.4 — ``FlexData.dump_csvs`` round-trip parity test.
+"""``FlexData.dump_csvs`` round-trip parity test.
 
 Loads a fixture's last sub-solve as production loads it
 (``load_scenario``), dumps the FlexData to a tempdir, adds the run's
@@ -141,7 +141,7 @@ def test_dump_csvs_keeps_capacity_margin(tmp_path, scenario_run):
 
 # ---------------------------------------------------------------------------
 # DB-direct variant: load via DB → dump → reload via CSV → compare.
-# This is the spec's primary use case (``audit/db_direct_param_map.md §Γ.4``):
+# This is the primary use case:
 # the developer suspects a DB-direct FlexData diverges from flextool's
 # preprocessing.  ``dump_csvs`` writes the DB-direct view to disk so the
 # divergence shows up at file granularity under ``diff -r``.

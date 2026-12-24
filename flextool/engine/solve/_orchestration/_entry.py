@@ -78,14 +78,14 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
     Only the run's own output set is cleared:
 
     * ``output_raw/`` — ``shutil.rmtree`` + recreate.
-    * The six ``solve_data/`` basenames in
-      :data:`flextool.process_outputs.handoff_writers.MIRROR_FILES` — ``unlink(missing_ok=True)``.
-      Most of those six are written only under ``csv_dump=True`` (design_163.md §11 Q1) and key
+    * The ``solve_data/`` basenames in
+      :data:`flextool.process_outputs.handoff_writers.MIRROR_FILES` and ``RETIRED_MIRROR_FILES`` —
+      ``unlink(missing_ok=True)``.
+      Most of them are written only under ``csv_dump=True`` and key
       their own "first write this cascade" logic off the fresh-per-run
       :class:`~flextool.engine.output._writer.OutputWriterState`, not off disk, so they are
-      already self-resetting; ``period_capacity.csv`` (written every run, unconditionally) and
-      ``p_roll_continue_state.csv`` (whose "preserve prior content" skip has no in-memory guard of
-      its own) are the two that actually depend on this clearing for correctness. Clearing all six
+      already self-resetting; ``p_roll_continue_state.csv`` (whose "preserve prior content" skip has
+      no in-memory guard of its own) depends on this clearing for correctness. Clearing all of them
       is simplest and matches what the module already names for this purpose.
 
     Nothing else is touched: not ``input/``, not any other ``solve_data/*`` file (dump / debug
@@ -100,7 +100,7 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
 
     Mirrors lines 63-76 of the flextool reference, plus the item-163 clearing.
     """
-    from flextool.process_outputs.handoff_writers import MIRROR_FILES
+    from flextool.process_outputs.handoff_writers import MIRROR_FILES, RETIRED_MIRROR_FILES
 
     output_raw = work_folder / "output_raw"
     if output_raw.is_symlink():
@@ -126,7 +126,7 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
             logger.debug(f"{sub} folder existed")
 
     solve_data = work_folder / "solve_data"
-    for name in MIRROR_FILES:
+    for name in MIRROR_FILES + RETIRED_MIRROR_FILES:
         target = solve_data / name
         if target.exists():
             removed += 1
@@ -157,7 +157,7 @@ def run_orchestration(
 
     1. Bootstrap directories (idempotent).
     2. Validate ``state.solve.model_solve`` (exactly one model, ≥1 solve).
-    3. Reset ``state.solve.roll_counter`` for repeatable test runs (R-O5).
+    3. Reset ``state.solve.roll_counter`` for repeatable test runs.
     4. Drive flextool's ``orchestration.run_model`` with a polar_high
        cascade solver — each per-solve iteration loads the snapshot via
        ``load_flextool``, builds the LP via ``build_flextool``, solves
@@ -180,11 +180,11 @@ def run_orchestration(
         Directory the snapshot tree lives under.  Created if missing.
         Per-solve preprocessing CSVs are emitted under
         ``work_folder/solve_data/``.
-    runner_factory : callable | None
-        Optional override for constructing the underlying
-        :class:`FlexToolRunner` — used by tests that want to short-
-        circuit flextool's preprocessing.  Default uses the canonical
-        constructor.
+    runner_factory : callable
+        Returns the :class:`FlexToolRunner` that drives the solves (required; ``None`` raises).  Its
+        ``state.solve`` / ``state.timeline`` must be ``state``'s own objects (one configuration per run;
+        :func:`run_chain_from_db` builds the runner first and the state from it), else
+        :class:`FlexToolConfigError`.
     warm : bool, default True
         When True, solve in-process through :class:`polar_high.WarmProblem`
         and reuse the built LP for the next sub-solve only when that
@@ -228,7 +228,7 @@ def run_orchestration(
     solves = _validate_model_solve(state)
 
     # Reset roll-counter so repeated calls with the same SolveConfig
-    # don't desync.  R-O5 in the orchestration risk register.
+    # don't desync.
     state.solve.roll_counter = state.solve.make_roll_counter()
 
     # Always enable in-memory handoff for the native path.
@@ -339,7 +339,7 @@ def run_chain_from_db(
         FlexData, labels included, and same solver configuration).  See
         :func:`run_orchestration` for full semantics.
     keep_solutions : bool, default False
-        Phase C.5 — when False (default), only the LAST step in the
+        When False (default), only the LAST step in the
         returned dict retains ``solution`` / ``flex_data`` /
         ``flex_data_provider``; earlier steps clear those slots to
         release the HiGHS instance + variable arrays + writer-frame
@@ -370,6 +370,44 @@ def run_chain_from_db(
         When ``scenario_name`` is missing, or the input database cannot be
         opened for that scenario.
     """
+    # A library caller (no logging configured) sees the run's warnings on stderr; the CLI and the GUI
+    # configure their own handlers.
+    from flextool import run_warnings
+    library_handler = run_warnings.attach_library_handler()
+    try:
+        return _run_chain_from_db(
+            input_db_url, scenario_name, work_folder,
+            flextool_dir=flextool_dir,
+            solver_config_dir=solver_config_dir,
+            logger=logger,
+            warm=warm,
+            keep_solutions=keep_solutions,
+            csv_dump=csv_dump,
+            override_provider=override_provider,
+            run_options=run_options,
+            solver_config_source=solver_config_source,
+        )
+    finally:
+        run_warnings.detach_library_handler(library_handler)
+        run_warnings.stop_counting()
+
+
+def _run_chain_from_db(
+    input_db_url: str | Path,
+    scenario_name: str | None = None,
+    work_folder: Path | str | None = None,
+    *,
+    flextool_dir: Path | str | None = None,
+    solver_config_dir: Path | str | Sequence[Path | str] | None = None,
+    logger: logging.Logger | None = None,
+    warm: bool = True,
+    keep_solutions: bool = False,
+    csv_dump: bool = False,
+    override_provider: "Callable[[], dict[str, pl.DataFrame]] | None" = None,
+    run_options: "RunOptions | None" = None,
+    solver_config_source: "SolverConfigSource | None" = None,
+) -> dict[str, OrchestrationStep]:
+    """The body of :func:`run_chain_from_db` (its warning handler set up)."""
     if not scenario_name:
         raise FlexToolConfigError(
             f"run_chain_from_db needs scenario_name (got {scenario_name!r}) for the input database "
@@ -390,30 +428,26 @@ def run_chain_from_db(
     # tool, Python console, test) passes none and gets the environment's.
     run_options = _run_options_or_env(run_options)
 
-    # v52 multi-solver dispatch (Phase 2 startup hint).  Probe each
+    # v52 multi-solver dispatch (startup hint).  Probe each
     # solver in polar-high's catalog with a trivial 1-var LP so users
     # see at a glance which are licensed on this machine (vs wrapper-
     # installed-but-no-license vs not-installed-at-all) before the
-    # solve loop selects one.  See ``specs/flextool-multi-solver-handoff.md``
-    # Step 4b.  Cached at module level so repeat cascade runs don't
+    # solve loop selects one.  Cached at module level so repeat cascade runs don't
     # re-probe.
-    try:
-        from flextool.engine.solve._solver_dispatch import (
-            probe_solver_licenses,
-        )
-        statuses = probe_solver_licenses()
-        # HiGHS is an open-source dependency that's always present and
-        # always usable -- nothing to opt in to.  Drop it from the
-        # "Available solvers" line so it only reports the commercial
-        # adapters whose installation status actually varies.
-        statuses = {n: s for n, s in (statuses or {}).items() if n != "highs"}
-        if statuses:
-            formatted = ", ".join(f"{n}={s}" for n, s in statuses.items())
-            # Trailing blank line so the mem-checkpoint table that
-            # follows visually separates from the header block.
-            logger.info("Solvers: %s\n", formatted)
-    except ImportError:  # pragma: no cover — older polar_high without dispatch
-        pass
+    from flextool.engine.solve._solver_dispatch import (
+        probe_solver_licenses,
+    )
+    statuses = probe_solver_licenses()
+    # HiGHS is an open-source dependency that's always present and
+    # always usable -- nothing to opt in to.  Drop it from the
+    # "Available solvers" line so it only reports the commercial
+    # adapters whose installation status actually varies.
+    statuses = {n: s for n, s in (statuses or {}).items() if n != "highs"}
+    if statuses:
+        formatted = ", ".join(f"{n}={s}" for n, s in statuses.items())
+        # Trailing blank line so the mem-checkpoint table that
+        # follows visually separates from the header block.
+        logger.info("Solvers: %s\n", formatted)
 
     db_url = str(input_db_url)
     if "://" not in db_url:
@@ -522,14 +556,8 @@ def run_chain_from_db(
     from flextool.engine.input._axis_enums import reset_global_axis_enums, set_global_axis_enums
     _axis_enums_token = set_global_axis_enums(cascade_input_provider.axis_enums)
     try:
-        # ``read_input`` timing row: the DB read, the input preparation and
-        # the run set-up (solve and timeline configuration, runner) up to the
-        # runner's construction, before ``preprocessing_global``.  The runner
-        # built in ``_runner_factory`` below makes the recorder that starts
-        # timings.csv afresh, so the row is recorded there, once the runner
-        # exists, and only by the first call.
+        # Start of the ``read_input`` timing row (recorded once the runner exists, below).
         _t_read_input_start = time.perf_counter()
-        _read_input_recorded = False
         write_workdir_inputs(
             db_url,
             scenario_name,
@@ -546,62 +574,33 @@ def run_chain_from_db(
         _memrec.checkpoint("write_workdir_inputs_end", logger,
                            user_label="Input data prepared (after malloc_trim)")
 
-        # Construct the underlying FlexToolRunner — still needed to carry
-        # the cross-cutting ``RunnerState`` (timeline, solve config, handoff
-        # dict) into ``native_run_model``, which drives the per-solve
-        # preprocessing chain (``preprocessing_solve_time``,
-        # ``solve_writers``, ``handoff_writers``).  No write_input call.
-        def _runner_factory() -> "FlexToolRunner":
-            nonlocal _read_input_recorded
-            runner = FlexToolRunner(
-                input_db_url=db_url,
-                scenario_name=scenario_name,
-                flextool_dir=flextool_dir_resolved,
-                solver_config_dir=solver_config_dir_resolved,
-                work_folder=work_folder,
-                run_options=run_options,
-                timeset_warned=_timeset_warned,
-            )
-            runner.state.logger.setLevel(logging.ERROR)
-            _recorder = runner.state.timing_recorder
-            if _recorder is not None and not _read_input_recorded:
-                _read_input_recorded = True
-                _recorder.record(
-                    "read_input",
-                    seconds=time.perf_counter() - _t_read_input_start,
-                    t_start=_t_read_input_start,
-                )
-            return runner
-
-        # Build a minimal native RunnerState so callers can introspect
-        # state.handoffs after the run.  The real per-solve mutation happens
-        # on the underlying flextool runner's state (driven inside
-        # _drive_cascade); we mirror the handoffs dict back.
-        from flextool.engine.input._solve_config import SolveConfig
-        from flextool.engine.input._timeline import TimelineConfig
-
-        sc = SolveConfig.load_from_db_url(db_url, scenario_name, logger=logger)
-        # Item 236 A3: a solve's solver_precommand is never run; say so once per solve in this run.
-        from flextool.engine.solve._solver_dispatch import (
-            check_run_solver_options,
-            check_run_solver_wrappers,
-            warn_solver_precommands,
+        # The FlexToolRunner reads the run's SolveConfig and TimelineConfig (one DB open) and carries the
+        # ``RunnerState`` that ``native_run_model`` drives (timeline, solve config, handoff dict).  The cascade's
+        # outer state below holds the same two objects: one configuration for the run, so a solve FlexTool adds
+        # during the run (a realization solve, a renamed nested solve) is known to every reader of it.
+        runner = FlexToolRunner(
+            input_db_url=db_url,
+            scenario_name=scenario_name,
+            flextool_dir=flextool_dir_resolved,
+            solver_config_dir=solver_config_dir_resolved,
+            work_folder=work_folder,
+            run_options=run_options,
+            timeset_warned=_timeset_warned,
+            logger=logger,
         )
-        warn_solver_precommands(sc.solver_settings.precommand, logger)
-        # Item 240 B1: the solver_arguments of every solve the run runs, under its solver, before the first solve
-        # (a solve the model does not run is not checked: its options never reach a solver; review b1 F7).
-        _run_solves = sc.solves_in_run()
-        check_run_solver_options(sc.solver_settings, logger, solves=_run_solves, shown_as=sc.database_solve_names())
-        # Item 240 B2: this computer's wrapper of every commercial solver the run uses.
-        check_run_solver_wrappers(sc.solver_settings, solves=_run_solves)
+        # ``read_input`` timing row: the DB read, the input preparation and the run set-up up to the runner's
+        # construction.  The runner makes the recorder that starts timings.csv afresh, so the row is recorded here.
+        _recorder = runner.state.timing_recorder
+        if _recorder is not None:
+            _recorder.record(
+                "read_input",
+                seconds=time.perf_counter() - _t_read_input_start,
+                t_start=_t_read_input_start,
+            )
+        sc = runner.state.solve
+        tc = runner.state.timeline
         _memrec.checkpoint("solve_config_loaded", logger,
-                           user_label="SolveConfig loaded (from DB)")
-        tc = TimelineConfig.load_from_db_url(db_url, scenario_name, logger=logger)
-        tc.create_assumptive_parts(sc)
-        tc.validate_timeset_blocks(sc, _timeset_warned)
-        tc.create_timeline_from_timestep_duration(sc)
-        _memrec.checkpoint("timeline_constructed", logger,
-                           user_label="TimelineConfig constructed (from DB)")
+                           user_label="SolveConfig and TimelineConfig loaded (from DB)")
 
         state = RunnerState(
             # The solver option files MUST be carried here: this is the state the
@@ -622,21 +621,21 @@ def run_chain_from_db(
         # checkpoints (load / build / solve) without having to plumb it
         # through additional keyword arguments.
         state._memory_recorder = _memrec  # type: ignore[attr-defined]
-        # Step 2.5 — seed the cascade-input Provider onto the state so
+        # Seed the cascade-input Provider onto the state so
         # ``_drive_cascade`` can forward it onto ``runner.state`` (which the
         # per-sub-solve Provider hook in
         # :mod:`flextool.engine.solve._run_model` consults).
         state.cascade_input_provider = cascade_input_provider  # type: ignore[attr-defined]
-        # Phase 5c — attach the optional external override provider onto
+        # Attach the optional external override provider onto
         # the cascade ``RunnerState``.  ``_drive_cascade`` forwards it onto
         # the underlying ``runner.state``; the per-sub-solve hook in
-        # :mod:`flextool.engine.solve._run_model` (Phase 5b) invokes
+        # :mod:`flextool.engine.solve._run_model` invokes
         # it after the parent-handoff translator at every iteration.
         state.override_provider = override_provider
         state.run_options = run_options
 
         return run_orchestration(
-            state, work_folder, runner_factory=_runner_factory,
+            state, work_folder, runner_factory=lambda: runner,
             db_url=db_url, scenario_name=scenario_name, warm=warm,
             keep_solutions=keep_solutions, csv_dump=csv_dump,
         )

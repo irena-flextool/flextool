@@ -36,8 +36,8 @@ HEADING_SCALE = {"h1": 1.3, "h2": 1.15}
 def _named(widget: tk.Misc, name: str, **options: object) -> tkfont.Font:
     try:
         font = tkfont.Font(root=widget, name=name, exists=True)
-        # Only what differs: Tk re-lays out every widget using the font at any configure, even with the same values
-        # (review G19, C7-m8), and this runs at every answer.
+        # Only what differs: Tk re-lays out every widget using the font at any configure, even with the same
+        # values, and this runs at every answer.
         current = font.configure()
         changed = {key: value for key, value in options.items() if str(current.get(key)) != str(value)}
         if changed:

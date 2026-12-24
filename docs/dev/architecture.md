@@ -23,7 +23,7 @@ emitters, solve orchestration, handoff) are in [engine.md](engine.md).
 ## Project Purpose
 
 IRENA FlexTool is an energy and power systems optimization model. It reads
-input data from a Spine database, derives per-solve preprocessing tables in
+input data from a Spine database, derives preprocessing tables in
 polars, builds a linear/MIP program in memory via `polar_high`, solves it
 with HiGHS in-process via `highspy`, and writes results to parquet (with
 optional CSV, Excel, and plot renderings on top of the parquets).
@@ -39,12 +39,13 @@ flowchart LR
   excel["Excel / ODS / CSV<br/>+ old FlexTool .xlsm"] --> spdb
   manual["Spine DB editor"] --> spdb[("Spine input DB")]
   spdb --> backend["SpineDBBackend<br/>(EAV → polars frames)"]
-  backend --> derive["input_derivation<br/>(per-solve preprocessing)"]
+  backend --> derive["input_derivation<br/>(once per run)"]
   derive --> provider["FlexDataProvider<br/>(in-memory transport)"]
-  provider --> build["engine.build_flextool<br/>(polar_high.Problem)"]
+  provider --> solvetime["per-solve emit + FlexData<br/>(engine.preprocess)"]
+  solvetime --> build["engine.build_flextool<br/>(polar_high.Problem)"]
   build --> solve["HiGHS via highspy<br/>(Problem / WarmProblem)"]
   solve --> handoff["SolveHandoff<br/>(Provider keys)"]
-  handoff -->|next roll / sub-solve| derive
+  handoff -->|next roll / sub-solve| solvetime
   solve --> outputs["process_outputs<br/>(read solution → calc_* → out_*)"]
   outputs --> parquet[("output_parquet/<scenario>/")]
   parquet --> renderers["CSV mirrors / Excel /<br/>PNG plots / GUI ResultViewer /<br/>scenario_comparison"]
@@ -71,7 +72,6 @@ flowchart LR
   cli --> engine["flextool/engine<br/>cascade + LP build + HiGHS solve"]
   cli --> backend["flextool/spinedb_backend"]
   cli --> derive["flextool/input_derivation"]
-  cli --> decomp["flextool/decomposition"]
   cli --> inputs["flextool/process_inputs"]
   cli --> outputs["flextool/process_outputs"]
   cli --> plots["flextool/plot_outputs"]
@@ -82,12 +82,13 @@ flowchart LR
 ```
 
 Each `cmd_*.py` is a thin argparse wrapper; the work lives in the linked
-packages. Every CLI command also has an installed entry point in
-`pyproject.toml` (the `flextool-*` names).
+packages. The installed entry points are `[project.scripts]` (and `[project.gui-scripts]`) in
+`pyproject.toml`; two modules have none: `cmd_open_results_db` (the Spine Toolbox tool that opens
+`results.sqlite`, run as `open_results_db.py`) and `cmd_solve_mps` (the `--save-memory` HiGHS child).
 
 | CLI module | Entry point | Purpose |
 |---|---|---|
-| `cmd_run_flextool` | `flextool-run` | Run the cascade (`run_chain_from_db` / `run_orchestration`) plus output processing for a scenario. |
+| `cmd_run_flextool` | `flextool-run` (the supervisor runs it as a child) | Run the cascade (`run_chain_from_db` / `run_orchestration`) plus output processing for a scenario. |
 | `cmd_write_outputs` | `flextool-write-outputs` | Replay `process_outputs.write_outputs` over an existing parquet folder. |
 | `cmd_scenario_results` | `flextool-scenario-results` | Combine parquets from multiple scenario folders into comparison plots / Excel. |
 | `cmd_read_tabular_input` | `flextool-read-tabular-input` | Replace an input DB by a workbook of any format at the current version (`process_inputs/workbook_import.py`, shared with the window's conversion). |
@@ -100,7 +101,13 @@ packages. Every CLI command also has an installed entry point in
 | `cmd_migrate_database` | `flextool-migrate-database` | Upgrade an input DB to the current schema version. |
 | `cmd_flatten_storages` | `flextool-flatten-storages` | Convert old *node_is_the_storage* storages into built-in ones in a copy, with a report (`update_flextool/flatten_storages.py`). |
 | `cmd_update_flextool` | `flextool-update` | `git pull` + project-side migration in one step. |
-| `cmd_gui` (via `flextool.gui.__main__`) | `flextool-gui` | Launch the Tkinter desktop application. |
+| `cmd_extensions` | `flextool-extensions` | Create a database with a choice of extensions, list and add extensions (`update_flextool/extensions.py`). |
+| `cmd_freeze_database` | `flextool-freeze` | Freeze / unfreeze a released database. |
+| `cmd_repair_value_list` | `flextool-repair-value-list` | Repair a database that W-0490 names and restore method defaults an old upgrade left empty. |
+| `cmd_project_package` | `flextool-project` | Export / import a project package (`project_package/`). |
+| `cmd_time_runs` | `flextool-time-runs` | Time scenario runs phase by phase. |
+| `cmd_trust_workspace` | `flextool-trust-workspace` | Trust a workspace's or project's solver option files on this computer. |
+| `flextool.gui.__main__` | `flextool-gui`, `flextool` (gui-scripts) | Launch the Tkinter desktop application. |
 
 Two entry points are top-level modules outside `flextool/cli/` (`[tool.setuptools] py-modules`), because they
 must act before `import flextool`: `flextool_run_supervisor` (`flextool-run`, see "Run record") and
@@ -139,8 +146,8 @@ The contract:
    The calibrator, the representative-period iteration and the workflow runner start the supervisor with
    `env=None`. **A second exception:** `FLEXTOOL_RUN_STOP_FILE` is set only by the GUI, in the `env=` of an
    auxiliary job's process (a calibration, a representative-period iteration), passed on by inheritance and read
-   only by the `flextool-run` supervisor, which drops it from the engine's `env=`. It is the job's stop channel
-   (see "Run record"), never a run choice.
+   by the `flextool-run` supervisor, which drops it from the engine's `env=`, and by the calibrator's loop. It is
+   the job's stop channel (see "Run record"), never a run choice.
 5. Process-level variables (`MALLOC_ARENA_MAX`, `_RJEM_MALLOC_CONF`, `POLARS_*`) keep `setdefault` semantics: a
    value already in the environment wins.  The exception is `POLARS_MAX_THREADS` while `flextool/__init__.py`
    imports polars: see "Thread budget" below.
@@ -176,19 +183,17 @@ documented variable that is no longer read.
 
 ```
 flextool/                          The installed Python package
-├── __init__.py                    Public re-exports: write_outputs,
-│                                    migrate_database, initialize_database,
-│                                    update_flextool
+├── __init__.py                    Env check, thread budget, allocator, polars;
+│                                    write_outputs, migrate_database,
+│                                    initialize_database imported on first use
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Spine DB → polars frames (the input API).
-├── input_derivation/              Per-solve preprocessing computations.
+├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
 ├── engine_polars/                 Old name of flextool.engine: an alias of
 │                                    its public API and _provider_keys only.
-├── decomposition/                 Region decomposition + region filter
-│                                    (Benders sub-problems, CLI side).
 ├── calibrate/                     Energy-margin calibrator (iterates
 │                                    flextool-run solves).
 ├── run_record/                    _run_status.json / _run.log ("Run record").
@@ -222,8 +227,13 @@ flextool/                          The installed Python package
 │                                    canonical-database JSONs, the axis
 │                                    contract (flextool_axis_contract.json).
 ├── run_options.py                 Option resolver + env-variable registry.
-└── lean_parquet.py                Tiny parquet loader used by the GUI
-                                     ResultViewer.
+├── scenario_key.py                The identity of a result folder (<scenario>_<source
+│                                    number>, read with its run record), its settings
+│                                    key (<source>|<scenario>), an input source's
+│                                    identity (its project-relative path) and a run's
+│                                    Output-info record.
+└── lean_parquet.py                Writer and reader of every result table's
+                                     parquet (compact index metadata).
 
 Top-level modules that run before `import flextool` (py-modules):
   flextool_run_supervisor.py (flextool-run), flextool_assistant_entry.py
@@ -267,28 +277,43 @@ SpineDB → SpineDBBackend → input_derivation → FlexDataProvider → cascade
 Key surface:
 
 - `SpineDBBackend.find_entities(entity_class, ...)` — entity rows.
-- `SpineDBBackend.parameter_values(entity_class, parameter, ...)` —
-  parameter rows with parsed values (Map / time-series / array / scalar).
+- `SpineDBBackend.parameter_values_many(specs)` — the all-text frame of
+  each `_PARAMETER_SPECS` entry (`parameter_values(**spec)` for one).
 - `SpineDBBackend.default_values(...)` — default-value lookups for
   cascade fallbacks.
 
-A handful of small caching layers (parameter-value row cache, parsed-value
-eviction, chunked accumulators) keep peak RSS bounded on continental-scale
-inputs.
+Memory on large inputs: the scenario's parameter values are read once
+into a `(class, parameter)` index; each `(class, parameter)` is read once
+for all the specs that use it and each value decoded once, without
+spinedb-api's per-item parse cache (`decode_value`), so no parsed series
+outlives its read.  A spec's rows are held as text columns and moved to a
+polars frame when their `(class, parameter)` has been read (or every
+200 000 rows within one).  A value that does not decode, or a type no
+spec writes, is an input error raised in the spec's value order.
 
-### `flextool/input_derivation/` — per-solve preprocessing
+### `flextool/input_derivation/` — once-per-run input checks and derivations
 
-The per-solve derivation pipeline. Each module is a focused port of a
-self-contained preprocessing step (commodity ladder, DC power flow, process
-methods, period sets, ...). The package's `__init__.py` orchestrates the
-three-step pattern:
+Runs once per run, before the first solve (the per-solve work is
+`engine/preprocess/emit/_solve_time.py`). Each module is a focused
+preprocessing step (commodity ladder, DC power flow, process methods,
+period sets, ...). The package's `run` in `__init__.py`:
 
-1. Spec-driven entity / parameter spec loops over the backend.
-2. Derivation helpers project the raw rows into FlexData fields.
-3. Validators sanity-check shape / dtype invariants before handoff.
+1. The value-type check (every value against the shipped schema's `parameter_types`,
+   `update_flextool/shipped_schema.py`; first and alone, because the other checks read values by
+   their schema types; the storage view's own input errors follow, alone, as it is built), the spec-driven
+   entity / default-value loops over the backend,
+   then the checks of the user's data (time structure and keys, names, node pairs, constraint
+   keys, period keys, profile links, value ranges: before any derivation, reporting together in
+   one `FlexToolConfigError`, `_raise_together`), then the parameter spec loop.  The
+   period-key check reads its parameters from `_param_shapes.PERIOD_AXIS_PARAMS`.
+2. DB-driven derivations: DC power flow and process method (each stops the run alone, the
+   later steps read their frames), then every remaining check (those that need the process
+   method, and the group, membership and unit-of-measure checks), reporting together, then the
+   commodity ladders.
+3. The input-frame emitters (the run's sets).
 
-Output is an in-memory `FlexData` augmented with derived fields, exposed to
-the engine through `FlexDataProvider`.
+Its output is the frames it puts into a `FlexDataProvider`; the engine builds
+each solve's `FlexData` from that Provider.
 
 ### `flextool/engine/` — the optimization engine
 
@@ -310,8 +335,7 @@ The output cascade has the same contract as the loader: every writer —
 `flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py`
 and `engine/output/_writer.py` — sources its values from the sub-solve's
 `FlexData`, `FlexDataProvider` or `OutputWriterState` (cross-solve writer
-scratch: `divested`, `existing` / `invested`, `mirrors_written`,
-`periods_already_emitted`), never from `input/` or `solve_data/` on the
+scratch: `divested`, `existing` / `invested`, `mirrors_written`), never from `input/` or `solve_data/` on the
 work folder. A file read there is one a normal run does not write, so the
 output it feeds is silently empty: the entity-class split of
 `v_dual_invest_{unit,connection,node}` comes from the provider's
@@ -324,8 +348,7 @@ files may call `pd.read_csv` / `pl.read_csv` / `pl.scan_csv`, or build an
 `input/` / `solve_data/` path alongside a disk-read call. The four
 handoff-mirror CSVs under `solve_data/` (`p_entity_divested`,
 `fix_storage_quantity`, `fix_storage_usage`, `p_roll_continue_state`) are
-write-only `--csv-dump` debug output; `period_capacity.csv` is written on
-every run, always header-only.
+write-only `--csv-dump` debug output.
 
 Because nothing reads the work folder back, **FlexTool supports exactly one run per work folder at a time**: a
 second concurrent cascade into the same folder is not supported (its parquets would interleave with the first's,
@@ -493,17 +516,15 @@ fraction (caps continuous online below 1; forbids integer online entirely).
 - period-agnostic aggregate — `group_by("e").agg(pl.col("value").max())` (`_entity_unitsize_lf`,
   `_node_unitsize_lf`: the cascade only needs "non-zero", and the per-period MAX is non-zero iff any period is);
 - explicit dual check — `period_col = "period" if "period" in cols else "x"` / `for cand in ("period","x")`
-  (`_ed_explicit_period_param`, `_per_solve_sets`);
+  (`_per_solve_sets`);
 - per-row scalar detection — treat any single non-`name`/`value` column as the period dim and classify
   scalar-vs-map by that column's *per-row* null-ness, so a constant value sharing a class with period-Map siblings
-  (surfaces as `x = null`) broadcasts instead of zeroing (`_per_entity_param_lf` in both the `existing` and `npv`
-  mirrors).
+  (surfaces as `x = null`) broadcasts instead of zeroing (`params/_lifetime_inputs._per_entity_param_lf`).
 
 **Coverage** (`tests/engine/test_silent_default_index_pdt.py`):
 
 - *Safe* — `availability`, `inflow`, `other_operational_cost`, `reservation` (resolver-routed); the `existing` /
-  `lifetime` / `virtual_unitsize` per-period chains (`_per_entity_param_lf`); `_ed_explicit_period_param`,
-  `_per_solve_sets`; `profile` in real solves (reads the engine-written canonical `pt_profile` / `pbt_profile`).
+  `lifetime` / `virtual_unitsize` per-period chains (`_per_entity_param_lf`); `_per_solve_sets`; `profile` in real solves (reads the engine-written canonical `pt_profile` / `pbt_profile`).
 - *Profile tiers* — `_profiles._classify_profile_rows` reads a 1-D profile Map without an index name by its keys
   against the solve's `_param_shapes._period_time_vocab(dt)` (`_silent_map_tier`): periods only → period tier
   (`_profile_period_only_lf` reads `x` as the period), else time tier; the `InMemoryReader` column fallback uses
@@ -514,13 +535,9 @@ fraction (caps continuous online below 1; forbids integer online entirely).
   time step; under an outer level labelled `period` the unnamed inner level `x` is the time step); other unnamed
   2-D Maps stay `stochastic` (only 3-level Maps fill `pbt_profile`), and `validate_period_keys` stops the run on
   them. Gap: the CSV `pdtProfile` seed has no period tier.
-- *Guarded by schema only* — `invest_max_total` and `virtual_unitsize` are `float`-only in `parameter_types`, so
-  the `keep="last"` collapse in `_e_explicit_param` and in the `virtual_unitsize` sub-branch of
-  `_entity_unitsize_lf` bites only if a value is authored against its declared type (value types are not yet
-  enforced strictly).
-- *Gap* — `min_load` is declared map-capable (`map,1` / `map,3`) but `p_min_load_from_source` reads it as a scalar
-  `Param(("p",))` and `minFlow_minload` consumes only that scalar, so a period/time-varying `min_load` is
-  flattened whatever its index name. Route through the resolver if per-period `min_load` is ever wired.
+- *Guarded by schema* — `invest_max_total` and `virtual_unitsize` are `float`-only in `parameter_types`, and the
+  input derivation's value-type check refuses any other type, so the `keep="last"` collapse in `_e_explicit_param`
+  and in the `virtual_unitsize` sub-branch of `_entity_unitsize_lf` never sees a map.
 
 ### `flextool/process_inputs/` — tabular → Spine DB
 
@@ -612,11 +629,11 @@ renders comparison plots.
 
 ### `flextool/export_to_tabular/` — Spine DB → Excel
 
-Exports a Spine input DB to `.xlsx` in self-describing v2 or original v1.
+Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 
 | File | Purpose |
 |---|---|
-| `export_to_excel.py` | Orchestrator; v1 vs v2 format selection. |
+| `export_to_excel.py` | Orchestrator: reads the DB, builds the sheet specs, writes and saves the workbook. |
 | `db_reader.py` | `DatabaseContents` + `read_database()`. |
 | `sheet_config.py` | `SheetSpec`, `build_sheet_specs()`. |
 | `excel_writer/` | Sheet writers, one module per layout (`_constant`, `_periodic`, `_transposed`, `_ladder`, `_meta_sheets`), the v2 metadata (`_v2_metadata`) and shared value helpers (`_common`). |
@@ -625,16 +642,22 @@ Exports a Spine input DB to `.xlsx` in self-describing v2 or original v1.
 
 ### `flextool/gui/` — Tkinter desktop application
 
-Spawns CLI commands as subprocesses; never imports the engine directly.
+Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
+(`solve_reader.py` → `engine.input._db_reader`) and its behaviour-change notices (`engine._behaviour_changes`).
 
 ```
 __main__.py                      Entry point → MainWindow.
 main_window/                     MainWindow (tkinter.Tk root): __init__ builds the widgets; one mixin
                                  per topic (_startup, _project, _settings, _trees, _source_tree,
                                  _source_actions, _conversion, _scenario_lists, _execution, _outputs);
-                                 _helpers holds the shared constants.
-project_utils.py                 Create / list / rename projects.
-settings_io.py                   Load / save GlobalSettings + ProjectSettings.
+                                 _helpers holds the shared constants.  The window imports the Result
+                                 viewer, the Calibrate and Png settings dialogs when first opened (not the
+                                 engine, matplotlib or networkx before it shows); _startup runs
+                                 ensure_runtime_files on a worker once the window is shown.
+project_utils.py                 Create / list / rename projects (names: safe_names.typed_name_problem).
+settings_io.py                   Load / save GlobalSettings + ProjectSettings: atomic writes under one
+                                 SETTINGS_LOCK (every thread that saves takes it); an unreadable file is
+                                 kept as <name>.damaged-<time> and reported (on_unreadable).
 data_models.py                   Settings + ScenarioInfo dataclasses.
 input_sources.py                 InputSourceManager (file selection).
 scenario_lists.py                Available / executed scenario managers.
@@ -655,15 +678,17 @@ result_viewer/                   ResultViewer (parquet → plot canvas): __init_
                                  _comparison, _dispatch); _helpers holds the shared helpers.
 plot_canvas.py                   Matplotlib canvas with downsampling.
 plot_cache.py                    Plot cache.
-plot_config_reader.py            Plot-config YAML parser.
-network_graph.py                 Network-topology figure builder.
+plot_config_reader.py            Plot-config YAML parser (flextool/_yaml_file.load_yaml_file: libyaml, once
+                                 per file version, for every plot-config reader outside plot_outputs/).
+network_graph.py                 Network-topology figure builder (NetworkGraphUnavailable says why not).
 check_tree.py                    CheckTreeController.
-hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / scenario_key.py / config_parser.py
+hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
 dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).
-dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml); _discovery
-                                 (mixin) seeds entities on open; _color_picker the colour dialog.
+dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml; written only
+                                 after an edit); _discovery (mixin) seeds entities on open, on a worker
+                                 thread, from the mapping files; _color_picker the colour dialog.
 dialogs/message_list_window.py   Non-modal message list window + MessageListController (indicator, auto-show).
 messages.py                      Tk-free message list core: specs, per-user store, MessageCenter.
 message_sources.py               The list's sources (W-0490, upgraded, unreadable, solver settings, update).
@@ -674,11 +699,12 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | File | Purpose |
 |---|---|
 | `self_update.py` (`update_flextool`) | `git pull` + project-side migration. |
-| `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v84_branching`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version, its read-only checks and the 4.7.0 refresh. |
+| `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v89`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version and its read-only schema check. |
 | `migration_backup.py` | The pre-migration copy (`<db>.premigration.bak`) and its atomic restore on failure; shared by `migrate_database` and the window's upgrade. |
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
 | `test_fixtures.py` | Migrate `tests/fixtures/*.json` to current schema and sync their schema sections. |
+| `shipped_schema.py` | The shipped `spinedb_schema.json` read once: classes, parameters (descriptions with the extension variants resolved), `parameter_types`, value lists; `ranks_in_words`. Read by the value-type check, the assistant and the docs build. |
 | `fixture_schema.py` | Schema sections of fixture / canonical JSONs generated from `spinedb_schema.json`; sync rules and drift listing. |
 | `extensions.py` | Database extensions: the rules (`EXTENSIONS`) that tag each class, definition and value-list entry with one extension (untagged = core), expanded by `sync_master_json_template` into the `extensions` section of `spinedb_schema.json` (never imported into a database); the installed list (`flextool_extension:<name>` metadata, written by `initialize_database` and step 88); `add_extensions` (`flextool-extensions add`); the shipped defaults the engine readers fall back to. |
 | `canonical_databases.py` | Materialise / migrate canonical example DBs from JSON. |
@@ -703,20 +729,15 @@ CI-enforced verify chain (`tests.yml::template-check`):
 - `generate_canonical --verify` — generated canonical files in sync.
 - `canonical_databases verify` — authoritative canonical files at current schema.
 
-### `flextool/decomposition/` — Benders region helpers
-
-`region_decomposition.py` and `region_filter.py` slice `FlexData` by region
-group and prepare sub-problems for the Benders solve mode (the filter-only
-`--region` CLI entry point that materialises one region's standalone input
-directory). The in-engine slicer used by the live Benders driver lives at
-`engine/solve/_region_filter/` (map in its `__init__.py`); the master + cut loop is in
-`engine/solve/_benders/` (map in its `__init__.py`).
-
 ### `flextool/model_builder/` and `flextool/representative_periods/`
 
 - **`model_builder`** — synthetic scenario generator used for benchmarking
   and stress-testing the engine. `build_model.py` is the entry point;
-  `encoding.py`, `names.py`, `profiles.py` are helpers.
+  `encoding.py`, `names.py`, `profiles.py` are helpers.  A grid's demand profile
+  gives the demand's shape (written as a negative inflow, whatever its sign); fuel
+  nodes are `commodity` nodes; the spec's `periods` (`{name: years_represented}`,
+  default one year of `p2025`) are all invest and realized periods of the one
+  solve.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
 - **`representative_periods`** — greedy convex-hull clustering used at the
   input-preparation stage to pick representative weeks / days.
   `preprocess.preprocess_representative_periods` is the entry point.
@@ -761,10 +782,12 @@ realised investments (sharper than the demand-match default about which periods 
   timesets: its purge+rewrite replaces the single net-load timeset, so N iterations leave exactly one.
 - **Subset runs via `model.solves`.** `cmd_run_flextool` has no `--solves` flag; the driver writes a dedicated
   `model.solves` OVERRIDE alternative at the top of the stack (as `calibrate._db_alt` does) — the invest solve(s)
-  for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.
+  for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.  The override
+  alternative is removed in a `finally` (also on a failure): afterwards the scenario runs its own chain.
 - **Fail-closed guards.** `_guard_no_timed_energy_margin` refuses a node whose `energy_margin_method` is
   `inflow_adder` with a timed (2-D) `energy_margin_adder` (exclusive with the cap feedback). Every iteration solve is
-  `assess_solve`-gated on its required outputs; an untrusted solve raises `NetloadIterError`. Basis caches are cold
+  `assess_solve`-gated (exit 0, a run record that says succeeded with its parquet written, the required outputs
+  present); an untrusted solve raises `NetloadIterError`. Basis caches are cold
   per solve (the LP columns change with the set); `--warm-start` opts into one shared cache when the grid is stable.
 
 ## Public API surface
@@ -773,11 +796,10 @@ Package-level entry points (the engine's own API is
 [engine.md Public API](engine.md#public-api)):
 
 ```python
-from flextool import (            # also re-exported from their packages
+from flextool import (            # imported on first use; also re-exported from their packages
     write_outputs,
     migrate_database,
     initialize_database,
-    update_flextool,
 )
 from flextool.engine import (
     FlexData, SolveHandoff, build_flextool, load_flextool,
@@ -786,7 +808,8 @@ from flextool.engine import (
 from flextool.engine.input._db_loader import FlexToolRunner
 from flextool.spinedb_backend import SpineDBBackend
 from flextool.process_inputs import TabularReader, write_to_flextool_input_db
-from flextool.process_outputs import write_outputs, post_process_results
+from flextool.process_outputs.write_outputs import write_outputs
+from flextool.process_outputs.process_results import post_process_results
 from flextool.plot_outputs import plot_dict_of_dataframes
 from flextool.scenario_comparison import get_scenario_results
 from flextool.export_to_tabular import export_to_excel
@@ -847,8 +870,8 @@ limits FlexTool's processing and the solver (`flextool/_thread_budget.py`).
   polars and every solver: `solver_budget` gives HiGHS `threads=1`, the commercial thread count over the option file
   (operator layer "Spine Toolbox run's default") and at most one Benders region solve at once.
 - polars reads `POLARS_MAX_THREADS` only at import, and `import flextool` imports it, so `flextool/__init__.py`
-  runs, in order: the thread budget (`apply_before_polars`), the allocator config, `import polars`, the rest of the
-  package, and `restore_env`, which puts `POLARS_MAX_THREADS` back exactly as it was. `apply_before_polars` reads
+  runs, in order: the thread budget (`apply_before_polars`), the allocator config, `import polars` and
+  `restore_env`, which puts `POLARS_MAX_THREADS` back exactly as it was. `apply_before_polars` reads
   `--threads` (full name only) from the command line when the process is a FlexTool command that accepts it —
   `sys.orig_argv` holds `-m flextool.cli.cmd_run_flextool` (also the engine `flextool-run` supervises) /
   `cmd_solve_mps` / `cmd_execute_flextool_workflow` / `flextool.calibrate`, or `sys.argv[0]` is a
@@ -910,7 +933,12 @@ Every engine run (`cmd_run_flextool.main`, once its scenario and output folder a
   `flextool-run` supervisors, which own those records, so the GUI does not kill them with the rest: it gives the
   job's process `FLEXTOOL_RUN_STOP_FILE` (a file in a private temp folder, inherited by each supervisor), writes
   the reason into that file, kills the job's process and everything not under a supervisor, gives the
-  supervisors 10 s to kill their engines and record `killed`, then kills what is left (`stop_aux_tree`).
+  supervisors 10 s to kill their engines and record `killed`, then kills what is left (`stop_aux_tree`).  A
+  calibration's own process is not killed first (`ExecutionJob.graceful_stop`): it reads the same file, ends
+  through its restore (the database keeps the latest calibration that finished) and gets 20 s for that after its
+  supervisors stopped.  Calibrations and representative-period runs wait their turn one at a time; each is listed
+  PENDING when queued and started only through `ExecutionManager.start_auxiliary_job`, so "Kill all" and a
+  project switch stop the queued ones too.
   The stop thread is the file's only owner and removes its folder at the end. A job's worker finishes the record
   before the job's output folder is free for the next job, and closing FlexTool waits (at most 15 s) for those
   records.
@@ -971,9 +999,9 @@ unit-commitment continuity rule and the recipe for a new handoff carrier are in
 variable and dual to harvest from the live `highspy.Highs` instance:
 `v_flow`, `v_state`, `v_invest`, `v_divest`, `vq_*`, period / total /
 cumulative invest-cap duals, `co2_max_*` duals, the discount-factor-adjusted
-`v_dual_node_balance`, and so on. Each `VariableSpec` carries an
-`unscale_by` field so row / objective scaling is undone before the parquet
-is written.
+`v_dual_node_balance`, and so on. Each `VariableSpec` carries a
+`value_scale` multiplier (for duals the solve's `1 / scale_the_objective`, read at write time) so the
+objective scaling is undone before the parquet is written.
 
 To add a new variable or dual: append a `VariableSpec` to `VARIABLE_SPECS`.
 No other changes required.
@@ -991,11 +1019,8 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
 1. **Unitsize column normalisation.** Every variable is written in units of `p_entity_unitsize` per entity, so the
    raw values stay near `O(1)`.
 2. **Single-variable slack convention.** Every `vq_*` is a single non-negative variable, relative to its
-   row-scaler where one applies.
-3. **Row scaling** of node- and group-balance rows by `node_capacity_for_scaling` / `group_capacity_for_scaling`
-   (powers of 10, to keep HiGHS symmetry detection). Off by default (`p_use_row_scaling=0`); only the
-   `FLEXTOOL_FORCE_ROW_SCALING` test hook turns it on (scaling.md "Legacy LP row-scaling").
-4. **Autoscale package** (`engine/autoscale/`, on top of `polar_high.autoscale`), on by default; `--scaling` /
+   row's requirement where one applies (`slack_convention.md`).
+3. **Autoscale package** (`engine/autoscale/`, on top of `polar_high.autoscale`), on by default; `--scaling` /
    `FLEXTOOL_SCALING` = `off` | `solver_only` | `basic` | `full` (default):
    - **Layer 1 — detect** (`polar_high.autoscale.detect_ranges`). Matrix / cost / bound / RHS log10 ranges plus a
      cross-group max-ratio; always written to the YAML audit; its `trigger` tells the orchestrator whether Layers
@@ -1008,17 +1033,21 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
      within-type spread, and a guard prevents over-shrinking columns with mixed-magnitude coefficients on a single
      row.
 
-     **Registry contract — read this before adding any `add_var` / `add_cstr` / parameter.** Layer 2 looks up the
-     quantity type of every variable (`VARIABLE_FAMILIES`), constraint (`CONSTRAINT_FAMILIES` via `lookup_cstr`) and
-     parameter (`PARAMETER_TYPES`) in `_layer2_types.py` / `_quantity_types.py`. These registries refuse to default
+     **Registry contract — read this before adding any `add_var` / `add_cstr`.** Layer 2 looks up the
+     quantity type of every variable (`VARIABLE_FAMILIES`) and constraint (`CONSTRAINT_FAMILIES` via `lookup_cstr`)
+     in `_layer2_types.py`. These registries refuse to default
      — an unregistered name raises `KeyError` in `bucket_coefficients`. That `KeyError` is **caught** in
      `_orchestration._autoscale_hooks._autoscale_apply_layer2_pre_solve` and the solve silently reverts to an **un-scaled LP**
      ("autoscale Layer 2 apply failed … reverting"), so a missing registration does not crash — it quietly disables
-     autoscaling. So: every new `add_var(...)` / `add_cstr(...)` literal and every new schema parameter MUST get a
-     registry entry (flags / `yes_no` gates → `DIMENSIONLESS`). `lookup_cstr` resolves dynamic (f-string)
-     constraint names by exact-match → `_linear`/`_integer`/`_p`/`_n` suffix strip → longest prefix; dynamic names
+     autoscaling. So: every new `add_var(...)` / `add_cstr(...)` literal MUST get a registry entry. `lookup_cstr`
+     resolves dynamic (f-string) constraint names by exact-match → `_linear`/`_integer` suffix strip → `_p`/`_n`
+     strip (group-capacity families) → longest registered key `K` with `name.startswith(K + "_")`; dynamic names
      are invisible to the static-literal grep in `test_registry_coverage`, so pin them in
-     `test_dynamic_constraint_names_resolve`. Run autoscale-exercising tests with `FLEXTOOL_AUTOSCALE_STRICT=1` to
+     `test_dynamic_constraint_names_resolve`. The prefix step resolves any name that extends a registered key, so a
+     new row named that way (`maxFlow_new` → `maxFlow`) takes that family's type silently: register it under its own
+     name. `PARAMETER_TYPES` (`_quantity_types.py`, one quantity type per schema parameter, flags / `yes_no` gates →
+     `DIMENSIONLESS`) is not read by Layer 2: the docs build (unit words of the parameter reference) and the
+     assistant read it, and `test_parameter_registry_covers_schema` keeps it complete. Run autoscale-exercising tests with `FLEXTOOL_AUTOSCALE_STRICT=1` to
      turn the silent degrade into a loud failure (off in production so a gap never blocks a user solve). A new
      period-level constraint family and a new step-linking FlexData frame also need their registry entries
      (engine.md [Realization rolls](engine.md#realization-rolls)).
@@ -1029,17 +1058,16 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
      the small end aims at 100 × tol, else at 10 × tol, and the large end takes the excess — so the exponent
      depends on `primal_feasibility_tolerance`. When no exponent fits, the tag is `unscalable+smallest-side` and the
      scaling guard decides. When Layer 2 did not run, Layer 3 reuses the Layer 1 readout.
-5. **YAML audit** (`engine/autoscale/_report.py`): `solve_data/autoscale_<solve>.yaml`, written before the solve (so
+4. **YAML audit** (`engine/autoscale/_report.py`): `solve_data/autoscale_<solve>.yaml`, written before the solve (so
    it exists when the guard stops a solve and on the `--save-memory` path) and again after it. A one-line console
    summary (`format_console_summary`) ends with `guard=ok|warn|error` (`off` when not checked); the non-optimal hint
    (`format_nonoptimal_hint`) fires only when a *rejected* solve's **post-autoscale** LP is still wide-ranged, and
    is framed as a possibility, never as the certified cause. Accept / reject is decided by
    `engine/solve/_acceptance.py` from the solver's diagnostics ("Solve acceptance"), not by the range report.
-6. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) pins Layer 3's bound-scale
-   exponent and disables the auto-pick.
-7. **Output un-scaling** (`process_outputs/read_highs_solution/_extract.py`). Every `VariableSpec` carries an `unscale_by`
-   field; the Layer 2 + Layer 3 reverse maps are applied in the writer so downstream consumers see absolute units
-   regardless of which layers fired.
+5. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) is an operator HiGHS option
+   (clamped to `[-10, 0]`); Layer 3 keeps it (an external option) and picks no bound scale of its own.
+6. **Output un-scaling.** The Layer 2 factors are undone (`autoscale.unscale_solution`) before the writers read the
+   solution, and HiGHS undoes Layer 3, so downstream consumers see absolute units regardless of which layers fired.
 
 ### Scaling range guard
 
@@ -1116,8 +1144,20 @@ Each threshold has a `FLEXTOOL_ACCEPT_*` env override ([env_vars.md](env_vars.md
 `FLEXTOOL_ACCEPT_PRIMAL_REL` replaces the derived relative ceiling outright. `FLEXTOOL_ACCEPT_NEAR_OPTIMAL=0` gives
 a hard fail on anything but `kOptimal` (a MIP kept at a limit included). A solve accepted above a fixed `1e-6`
 ceiling prints the `acceptance_ceiling_follows_tolerance` behaviour-change notice. The subprocess / commercial path
-exposes no queryable handle, so `solve_diagnostics()` returns `None` and the `kUnknown` check never applies; the
-result file's parsed status (`Solution.shim_status`) decides instead.
+exposes no queryable handle, so `solve_diagnostics()` returns `None`; the result file's parsed status
+(`Solution.shim_status`) decides, except for a `--save-memory` HiGHS child that ends `kUnknown`: the child writes the
+`SolveDiagnostics` fields of its live handle (not the user-scaled dual counters: with user scaling the accept message then omits "the dual solution is also feasible"; the verdict is the same) and its `primal_feasibility_tolerance` (`cmd_solve_mps --diagnostics`,
+the user-scaled primal counters from `solved_space_primal_infeasibilities`), and the parent judges them as the
+in-process check does (`Solution.shim_diagnostics`), so the same LP gets the same verdict on both paths.
+
+The Benders master (`_benders/_master.py::_BendersMaster.accept`: the loop's solve, the in-out pinned solve and the
+autarky solve) is judged by the same rule; a near-optimal master is noted once per solve (W-0542, shared with the
+final solve's note), and its primal-dual error (`Acceptance.pd_error`, the largest over the loop) widens the final
+solve's check against the Benders bounds (W-0572), as a near-optimal final solve's own does.  Its objective is the
+loop's lower bound, so that bound can be high by up to that error.  The region subproblems stay strict (any status
+but `kOptimal` stops the loop): a cut is built from the region's duals, and the rule judges the primal and the P-D
+error, not dual feasibility, so a near-optimal region's cut may cut off the optimum; regions also run with crossover
+pinned on, so `kUnknown` there is a real failure.
 
 A solve stopped by a search limit (time, work, node, leaf, solution-count, iteration) or at an objective target or
 bound, on any solver, goes through `_limit_verdict`: no feasible primal → reject; an LP → reject; a MIP → keep with

@@ -1,4 +1,4 @@
-"""Phase-4 Step 4b — IN-PROCESS warm-start basis cache (cascade tests).
+"""IN-PROCESS warm-start basis cache (cascade tests).
 
 Unlike ``test_warm_start_cascade.py`` (which drives the ``save_memory``
 subprocess ``.bas`` arm), this file exercises the DEFAULT in-process warm

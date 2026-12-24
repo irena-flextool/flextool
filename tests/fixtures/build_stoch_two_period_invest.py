@@ -29,7 +29,7 @@ which is why the demand variation is supply-side here:
     invest_max_total 150 (the design §15.1 per-path demonstration value:
     each leaf's own total — realized 60+30 = 90, low 80+40 = 120 — is
     ≤ 150 so the cap is non-binding PER LEAF, while the legacy all-``d``
-    sum 210 would spuriously bind.  With D6 per-path caps
+    sum 210 would spuriously bind.  With per-path caps
     ``maxInvest_entity_total_path`` splits the cap by scenario leaf so
     the objective stays 187 500).
 

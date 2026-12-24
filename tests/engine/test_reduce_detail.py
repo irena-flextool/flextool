@@ -189,8 +189,8 @@ def test_resolver_roll_realization_and_unknown(tmp_path_factory) -> None:
 # per level: the row families and integer columns
 
 
-# The row / column families each part removes from the rd_full model (design §2.A, rows U1-U9): the exact direction
-# switch (integers), the ramp limits and ramp cost with the start-up / shut-down capacity reduction of the
+# The row / column families each part removes from the rd_full model: the exact direction switch
+# (integers), the ramp limits and ramp cost with the start-up / shut-down capacity reduction of the
 # ramp-limited online unit (ramps, _online._cap_reduction), min load and min up time (min_limits), every online row
 # and column and the user constraint that counts units online (online).
 _EXACT = ({"maxFlow_exact_forward", "maxFlow_exact_reverse"}, {"v_exact_forward"})

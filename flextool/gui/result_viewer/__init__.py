@@ -8,14 +8,12 @@ the logger and the module-level helpers they share.
 """
 from __future__ import annotations
 
-import threading
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
-import matplotlib.pyplot as plt
 import pandas as pd
 
 from flextool import project_paths
@@ -125,8 +123,8 @@ class ResultViewer(
 
         # Caches for parquet pipeline.
         #
-        # Phase E generalises ``_parquet_cache_key`` from a fixed
-        # ``(scenario, result_key)`` tuple to a free-form tuple so
+        # ``_parquet_cache_key`` is a free-form tuple (not a fixed
+        # ``(scenario, result_key)`` tuple) so
         # both single-scenario reads and the comparison-mode lazy
         # plan-parquet union can share the slot.  Concretely:
         #
@@ -138,7 +136,6 @@ class ResultViewer(
         # renders for the same plot don't re-read the per-scenario plan
         # parquets.  The key prefix disambiguates the two flavours so
         # cache lookups never alias.
-        self._yaml_cache: dict[Path, dict] = {}
         self._break_times_cache: "dict[str, pd.MultiIndex | None]" = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
         self._unit_ctx_cache: dict = {}
@@ -179,41 +176,18 @@ class ResultViewer(
         # quick switches flip straight between figures (better for spotting
         # plot-to-plot differences) instead of flashing text on every switch.
         self._placeholder_after_id: str | None = None
-        self._figure_cache: dict[tuple, plt.Figure] = {}  # prefetched figures
-        self._figure_cache_lock = threading.Lock()
 
         # Availability manifest for three-level variant display
         self._current_availability: set[tuple[str, str]] = set()
-
-        # Comparison tree state — the on-disk set the last regen was
-        # built for may differ from the viewer's current ticks until a
-        # regen is triggered.
-        self._comp_needs_regen: bool = False
-
-        # Monotonic generation counter for comparison combine requests.
-        # Each user-driven state change bumps this; background workers
-        # capture the value at submit time, and the GUI completion
-        # callback drops results whose captured gen is no longer the
-        # latest. Prevents stale data from leaking onto the plot when
-        # the user toggles checkboxes faster than combines complete.
-        # Tk callbacks run single-threaded on the main thread, so plain
-        # attribute access is safe here.
-        self._comp_request_gen: int = 0
-
-        # Viewer scenarios (NOT current scenarios) scheduled for the next
-        # comparison combine, set by :meth:`refresh_to_viewer_scenarios`
-        # so :meth:`_regenerate_comparison` knows which subdirs to fold
-        # into the combined parquets.  ``None`` means "no scheduled
-        # refresh — fall back to the legacy current-tree-based path".
-        self._scheduled_viewer_scenarios: list[str] | None = None
 
         # Dispatch mode state
         self._dispatch_mappings: DispatchMappings | None = None
         self._dispatch_results: TimeSeriesResults | None = None
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
-        self._dispatch_data_tag: str = ""  # in-data scenario tag (may differ from folder)
-        self._dispatch_ylims: dict[str, tuple[float, float]] = {}  # accumulated per-nodeGroup
-        self._dispatch_columns: dict[str, list[str]] = {}  # accumulated column order
+        # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
+        # (_stable_dispatch_axes).
+        self._dispatch_ylims: dict[tuple[str, str], tuple[float, float]] = {}
+        self._dispatch_columns: dict[str, list[str]] = {}
         # mtime (ns) of the plot-settings file the frozen dispatch order was
         # derived from; when the file changes (dialog save / live edit) the
         # accumulated order is stale and must be dropped so the next render
@@ -334,16 +308,11 @@ class ResultViewer(
         self._bg_color = style.lookup("TLabel", "background") or "white"
 
         # ── Resolve config paths ─────────────────────────────────────
-        self._single_config_path = self._resolve_config_path(
-            self._settings.single_plot_settings.config_file,
-            "templates/default_plots.yaml",
-        )
+        self._single_config_path = self._resolve_config_path(self._settings.single_plot_settings.config_file)
         # Comparison mode now reads the same merged config as single mode;
         # entries with ``scenario_rule`` set carry the comparison-mode info.
         self._comparison_config_path = self._resolve_config_path(
-            self._settings.comparison_plot_settings.config_file,
-            "templates/default_plots.yaml",
-        )
+            self._settings.comparison_plot_settings.config_file)
 
         # ── Initial population ───────────────────────────────────────
         self._populate_scenarios()
@@ -357,10 +326,17 @@ class ResultViewer(
         # Use bind_all so these work even when child widgets (Treeview,
         # Listbox) have focus — they consume Prior/Next for scrolling
         # before Toplevel bindings fire (especially on Windows).
-        self.bind_all("<Prior>", self._on_prev_file_event)
-        self.bind_all("<Next>", self._on_next_file_event)
-        self.bind_all("<Left>", self._on_prev_file_event)
-        self.bind_all("<Right>", self._on_next_file_event)
+        # Their commands outlive the window, so they are released when it is destroyed (_release_tk_hooks).
+        self._global_bindings: list[tuple[str, str]] = [
+            (seq, self.bind_all(seq, handler))
+            for seq, handler in (
+                ("<Prior>", self._on_prev_file_event),
+                ("<Next>", self._on_next_file_event),
+                ("<Left>", self._on_prev_file_event),
+                ("<Right>", self._on_next_file_event),
+            )
+        ]
+        self.bind("<Destroy>", self._release_tk_hooks, add="+")
 
         # Panel focus shortcuts: s = Scenarios, p = Plots
         # Bind on specific widgets so Treeview type-ahead doesn't consume them
@@ -372,14 +348,14 @@ class ResultViewer(
         self.bind("<Key-p>", self._on_focus_plots_event)
 
         # ── Window close ─────────────────────────────────────────────
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.protocol("WM_DELETE_WINDOW", self.close)
 
         # ── Restore saved sash positions after layout is ready ───────
         self.after(50, self._restore_sash_position)
 
         # ── Cold-open auto-refresh ───────────────────────────────────
         # When the main window passed an explicit "desired viewer
-        # scenarios" set (Phase B contract), reconcile against
+        # scenarios" set, reconcile against
         # ``_metadata.json`` and rebuild the combined parquets only when
         # the two differ.  ``None`` skips the reconciliation and leaves
         # whatever's on disk untouched.
@@ -391,61 +367,60 @@ class ResultViewer(
     # Config path resolution
     # ------------------------------------------------------------------
 
-    def _resolve_config_path(self, user_config: str, default_relative: str) -> Path:
-        """Resolve a plot config path.
+    def _resolve_config_path(self, user_config: str) -> Path:
+        """The plot configuration file *user_config* names, by the rule of the runs and the Png settings dialog
+        (``plot_config_path``: relative to the working folder).  A configured file that is missing is a warning
+        in the log and the bundled ``default_plots.yaml`` is shown (the runs refuse that file)."""
+        from flextool.gui.execution_manager._commands import plot_config_path
 
-        If *user_config* is set and exists, use it.  Otherwise fall back
-        to the bundled default that ships with the package (no longer a
-        repo-root path — works in wheel installs).
-        """
-        if user_config:
-            p = Path(user_config)
-            if p.is_absolute() and p.is_file():
-                return p
-            # Try relative to project
-            candidate = self._project_path / user_config
-            if candidate.is_file():
-                return candidate
-
-        # ``default_relative`` historically pointed at the repo-root
-        # ``templates/`` dir; the canonical YAML now lives inside the
-        # package as ``schemas/`` and is fetched via
-        # ``package_data_path`` so wheel installs find it too.
-        from flextool._resources import package_data_path
-        basename = Path(default_relative).name
-        return package_data_path(f"schemas/{basename}")
+        path = plot_config_path(user_config)
+        if path.is_file():
+            return path
+        bundled = plot_config_path(None)
+        logger.warning("The plot configuration file %s does not exist; the Result viewer shows %s instead.",
+                       path, bundled)
+        return bundled
 
     # ------------------------------------------------------------------
     # Scenario discovery
     # ------------------------------------------------------------------
 
-    def _scan_scenarios(self) -> list[str]:
-        """List scenario subdirectories in output_parquet/ that are checked.
+    def _folder_keys(self, folders: list[str]) -> list[str]:
+        """The settings keys (``N|scenario``) of the result folders *folders*, read with their run records
+        (``scenario_key.folder_key``): the viewer lists folders, the settings hold keys."""
+        from flextool.scenario_key import folder_key
 
-        Subdirectories are either the bare scenario name (when this
-        source owns it) or ``<scenario_name>_<source_number>`` (when
-        another source owns the bare name). The checked set in project
-        settings uses the compound key ``<source_number>|<scenario_name>``
-        — we translate between the two forms here using the
-        bare-ownership map so the viewer's internal identifier remains
-        the on-disk subdir.
+        parquet_dir = project_paths.parquet_dir(self._project_path)
+        return [folder_key(parquet_dir / f, self._settings.bare_output_owners) for f in folders]
+
+    def _key_folders(self, keys: list[str]) -> list[str]:
+        """The result folders of the settings keys *keys* (``scenario_key.key_folder``)."""
+        from flextool.scenario_key import key_folder
+
+        return [key_folder(k, self._settings.bare_output_owners) for k in keys]
+
+    def _scan_scenarios(self) -> list[str]:
+        """List the result folders in output_parquet/ that are checked.
+
+        The checked set and the order in project settings hold the keys ``<source_number>|<scenario_name>``
+        (``scenario_key``); the viewer's own identifier is the folder, so each folder is read with its run record
+        (:meth:`_folder_keys`) and each saved key resolved to its folder (:meth:`_key_folders`).
 
         Order is taken from ``settings.executed_scenario_order``: saved
-        names that still exist on disk come first (in saved order),
-        followed by any newly-seen names in alphabetical order. The
-        settings list is rewritten to match (drops missing names, appends
-        new ones) and persisted via the debounced save path.
+        folders that are listed come first (in saved order), followed by
+        newly-listed folders in alphabetical order.  The settings list is
+        rewritten to match (drops folders gone from disk, appends new ones;
+        a folder on disk that is not listed now, e.g. unticked in the main
+        window, keeps its place) and persisted via the debounced save path.
 
         A folder whose latest run did not succeed (its run record says
         running, failed, interrupted, killed or crashed, or that it wrote no
         parquet) is left out of the result, also when an earlier run's
         parquet is still there.  It is dropped after the ordering merge, so
         it keeps its place in ``executed_scenario_order`` for when a run
-        succeeds again.  This matters with nothing checked, when every
-        folder on disk is listed.  Results written by a later FlexTool are
+        succeeds again.  Results written by a later FlexTool are
         listed after a warning dialog, once per folder in a session.
         """
-        from flextool.gui.scenario_key import resolve_source_number, format_key
         from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
         parquet_dir = project_paths.parquet_dir(self._project_path)
         if not parquet_dir.is_dir():
@@ -454,23 +429,25 @@ class ResultViewer(
             d.name for d in parquet_dir.iterdir()
             if d.is_dir() and not d.name.startswith("_")
         )
+        keys = dict(zip(on_disk, self._folder_keys(on_disk)))
+        listed = on_disk
         checked_keys = set(self._settings.checked_executed_scenarios)
         if checked_keys:
-            bare_owners = self._settings.bare_output_owners
-            on_disk = [
-                s for s in on_disk
-                if format_key(*resolve_source_number(s, bare_owners)) in checked_keys
-            ]
+            listed = [s for s in on_disk if keys[s] in checked_keys]
 
-        saved_order = list(self._settings.executed_scenario_order)
+        # The saved order keeps every folder still on disk, listed or not (one unticked in the main window keeps
+        # its place); newly listed folders go at the end.
         on_disk_set = set(on_disk)
-        ordered: list[str] = [s for s in saved_order if s in on_disk_set]
-        ordered_set = set(ordered)
-        new_names = [s for s in on_disk if s not in ordered_set]
-        resolved = ordered + new_names
+        kept = [s for s in dict.fromkeys(self._key_folders(list(self._settings.executed_scenario_order)))
+                if s in on_disk_set]
+        kept_set = set(kept)
+        merged = kept + [s for s in listed if s not in kept_set]
+        listed_set = set(listed)
+        resolved = [s for s in merged if s in listed_set]
 
-        if saved_order != resolved:
-            self._settings.executed_scenario_order = list(resolved)
+        merged_keys = [keys[s] for s in merged]
+        if self._settings.executed_scenario_order != merged_keys:
+            self._settings.executed_scenario_order = merged_keys
             try:
                 self._schedule_settings_save()
             except Exception:  # noqa: BLE001
@@ -507,8 +484,8 @@ class ResultViewer(
         self._scenario_listbox.see(idx)
         self._scenario_listbox.event_generate("<<ListboxSelect>>")
 
-    def show_scenario_in_single_mode(self, scenario_name: str) -> None:
-        """Switch to single mode and select *scenario_name* in the list.
+    def show_scenario_in_single_mode(self, folder: str) -> None:
+        """Switch to single mode and select the result folder *folder* in the list (its entries are folders).
 
         Used by the main window's "view" button so a click on one
         executed scenario lands the user on its single-mode view. The
@@ -523,9 +500,9 @@ class ResultViewer(
             entries = list(self._scenario_listbox.get(0, "end"))
         except tk.TclError:
             return
-        if scenario_name not in entries:
+        if folder not in entries:
             return
-        idx = entries.index(scenario_name)
+        idx = entries.index(folder)
         self._scenario_listbox.selection_clear(0, "end")
         self._scenario_listbox.selection_set(idx)
         self._scenario_listbox.see(idx)
@@ -574,38 +551,15 @@ class ResultViewer(
         if selection and self._is_entry_disabled(selection[0]):
             self._restore_or_select_first_entry()
         else:
+            # The variants this scenario has of the entry: the active one moves to the nearest it has.
+            entry = self._tree_entry_map.get(selection[0]) if selection else None
+            if entry is not None:
+                self._populate_variant_panel(entry)
             self._trigger_replot()
 
     # ------------------------------------------------------------------
     # Update
     # ------------------------------------------------------------------
-
-    def _on_update(self) -> None:
-        """Backward-compatible alias for :meth:`refresh_to_viewer_scenarios`.
-
-        The Phase B contract is that the main window's
-        "Update view scenarios" button is the only path that rebuilds the
-        combined comparison parquets, and the main window now calls
-        :meth:`refresh_to_viewer_scenarios` directly with an explicit
-        desired set.  This shim remains so any older call sites or
-        diagnostic tools that still reference ``_on_update`` keep working
-        — it derives ``desired`` from the persisted main-window-checked
-        list.
-        """
-        from flextool.gui.scenario_key import (
-            parse_key, resolve_subdir_for_read,
-        )
-        bare_owners = self._settings.bare_output_owners
-        desired: list[str] = []
-        for entry in self._settings.checked_executed_scenarios:
-            try:
-                src_num, scen_name = parse_key(entry)
-            except ValueError:
-                continue
-            desired.append(
-                resolve_subdir_for_read(bare_owners, src_num, scen_name)
-            )
-        self.refresh_to_viewer_scenarios(desired)
 
     def _read_metadata_scenarios(self) -> list[str]:
         """Return the scenario list recorded in ``_metadata.json``.
@@ -635,7 +589,7 @@ class ResultViewer(
     def refresh_to_viewer_scenarios(self, desired: list[str]) -> None:
         """Reconcile the on-disk viewer-scenarios set with *desired*.
 
-        Phase B entry point invoked by the main window's
+        Entry point invoked by the main window's
         "Update view scenarios" button (and the cold-open path inside
         :meth:`__init__`).  Compares *desired* against the scenarios
         recorded in ``output_parquet_comparison/_metadata.json``:
@@ -655,19 +609,16 @@ class ResultViewer(
 
         # Clear caches that depend on scenario contents — both the
         # rebuild-and-no-rebuild paths benefit from a fresh slate.
-        self._yaml_cache.clear()
         self._break_times_cache.clear()
         self._unit_ctx_cache.clear()
         self._current_availability = set()
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._dispatch_scenario = ""
         self._dispatch_mappings = None
         self._dispatch_results = None
         self._dispatch_ylims.clear()
         self._dispatch_columns.clear()
         self._dispatch_node_iids.clear()
-        if hasattr(self, '_dispatch_metadata_cache'):
-            del self._dispatch_metadata_cache
         self._plot_canvas._cache.clear()
         self._parquet_cache_key = ("", "")
         self._parquet_cache_df = None
@@ -686,13 +637,9 @@ class ResultViewer(
             # Schedule the rebuild for *exactly* the desired set, then
             # kick off the combine.  ``_on_comparison_ready`` will
             # repopulate the plot tree once the parquets land.
-            self._scheduled_viewer_scenarios = list(desired)
-            self._settings.scenarios_changed = False
-            self._comp_needs_regen = True
             self._regenerate_comparison(list(desired))
         else:
             # Sets match — no rebuild, just refresh availability + plot.
-            self._comp_needs_regen = False
             self._on_mode_changed()
 
         try:
@@ -704,12 +651,14 @@ class ResultViewer(
     # Window close
     # ------------------------------------------------------------------
 
-    def _on_close(self) -> None:
-        """Handle window close — persist settings and clean up resources."""
+    def close(self) -> None:
+        """Close the window: persist the settings (while the project folder exists — a deleted or renamed project
+        is never written back) and free its resources.  The window button and the main window (project switch,
+        delete, layout reset) close it here."""
         self._hide_tooltip()
         self._render_gen += 1  # invalidate in-flight builds
         self._executor.shutdown(wait=False)
-        self._clear_figure_cache()
+        self._clear_live_plan()
 
         # Cancel any pending debounced save — the ``save_project_settings``
         # call below already covers the latest variant_durations state.
@@ -719,10 +668,6 @@ class ResultViewer(
             except (tk.TclError, ValueError):
                 pass
             self._duration_save_after_id = None
-
-        # Unbind global key bindings added with bind_all
-        for seq in ("<Prior>", "<Next>", "<Left>", "<Right>"):
-            self.unbind_all(seq)
 
         # Save window geometry (keyed by monitor configuration) and sashes
         from flextool.gui.ui_metrics import monitor_signature
@@ -741,17 +686,27 @@ class ResultViewer(
         except (tk.TclError, IndexError):
             pass
 
-        # Save comparison scenarios if in comparison mode
-        if self._mode.get() == "comparison":
-            self._settings.comp_plots_scenarios = self._get_comparison_scenarios()
-
         # Persist all settings
-        try:
-            save_project_settings(self._project_path, self._settings)
-        except Exception:  # noqa: BLE001
-            logger.warning("Failed to save viewer settings on close", exc_info=True)
+        if self._project_path.is_dir():
+            try:
+                save_project_settings(self._project_path, self._settings)
+            except Exception:  # noqa: BLE001
+                logger.warning("Failed to save viewer settings on close", exc_info=True)
 
         # Clean up matplotlib resources
         self._plot_canvas.cleanup()
 
         self.destroy()
+
+    def _release_tk_hooks(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """The window is being destroyed (closed, or destroyed by the main window): release what Tcl holds of it —
+        the ``bind_all`` commands and the traces of the Start / Duration variables — so the closed viewer, with
+        its loaded results, can be freed."""
+        if event.widget is not self:
+            return
+        from flextool.gui.dialogs._modal_base import release_all_bindings, retire_variable
+
+        bindings, self._global_bindings = self._global_bindings, []
+        release_all_bindings(self, bindings)
+        for var in (self._start_var, self._duration_var):
+            retire_variable(var)

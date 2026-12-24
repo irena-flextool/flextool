@@ -312,6 +312,14 @@ class MessageListController:
             self.center = None
         self.update_indicator()
 
+    def close_project(self) -> None:
+        """The open project was deleted: close the list and forget its center (no project, nothing listed)."""
+        self.close()
+        self.project = ""
+        self.center = None
+        self._ranks = {}
+        self.update_indicator()
+
     def _rank(self, subject_key: str) -> int:
         return self._ranks.get(subject_key, _UNRANKED)
 

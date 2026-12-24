@@ -1,4 +1,4 @@
-"""What can go wrong when FlexTool talks to an AI service, and what the user is told (P1 §4).
+"""What can go wrong when FlexTool talks to an AI service, and what the user is told.
 
 Every backend turns the provider library's exception into one :class:`LLMError` subclass with
 :func:`classify_openai` or :func:`classify_anthropic`.  The classifier reads the error type in the body first (walked
@@ -108,7 +108,7 @@ MESSAGES: dict[str, str] = {
                          "was sent to the model."),
 }
 
-#: The FlexTool window's wording of the messages that name terminal commands (P2 §9.5), by message key.
+#: The FlexTool window's wording of the messages that name terminal commands, by message key.
 GUI_MESSAGES: dict[str, str] = {
     "auth": ("{provider} did not accept the key (from {key_source}). Check or replace the key in the assistant "
              "settings."),
@@ -274,7 +274,7 @@ class LLMError(Exception):
         self.fields = dict(fields or {})
         self.message_key: str | None = None     # the MESSAGES key the user message was made from
         #: The request-limit headers of the answer (:data:`flextool.assistant.pacing.RATE_HEADERS`), for a rate
-        #: limit; the pacing reads the wait they name (review G9, C4-m1).
+        #: limit; the pacing reads the wait they name.
         self.rate_headers: dict[str, str] | None = None
         #: The pacing epoch the request started in, set by a backend that paces itself (the window's gate).
         self.pace_epoch: int | None = None
@@ -304,7 +304,7 @@ class InputTokensPerMinute(RateLimited):
 
 
 class AccessInactive(LLMError):
-    """The provider reports a request limit of 0: the account's API access is not active (review G9, OR-2).  Not
+    """The provider reports a request limit of 0: the account's API access is not active.  Not
     retried, and the pacing does not change."""
 
     code = "inactive"
@@ -394,7 +394,7 @@ class ProviderError(LLMError):
 
 
 class InternalFault(LLMError):
-    """A turn that ended on an error of FlexTool itself, not of the model request (review G11, C5-3)."""
+    """A turn that ended on an error of FlexTool itself, not of the model request."""
 
     code = "internal"
 
@@ -650,7 +650,7 @@ def retry_after_from(headers: Any, body: _Body | None = None, *, now: float | No
     return None
 
 
-#: Mistral's request-limit headers per minute (seen 2026-11-08, OR-2).
+#: Mistral's request-limit headers per minute (seen 2026-11-08).
 LIMIT_MINUTE = "x-ratelimit-limit-req-minute"
 REMAINING_MINUTE = "x-ratelimit-remaining-req-minute"
 #: Google's quota text for a quota of 0 ("…, limit: 0, model: …"); "limit: 0.5" is not one.
@@ -778,7 +778,7 @@ def _classify_status(status: int | None, body: object, headers: Any, ctx: ErrorC
     if effective == 402 or "billing_error" in types or (effective == 429 and "insufficient credits" in text):
         return make(NoCredit, "credit")
     rate_limited = effective == 429 or "rate_limit_error" in types or "RESOURCE_EXHAUSTED" in info.statuses
-    # In this order (review G9): too large for the minute, a limit of 0, no credit, a used-up quota, a rate limit.
+    # In this order: too large for the minute, a limit of 0, no credit, a used-up quota, a rate limit.
     if rate_limited and any(p in text for p in _TOO_LARGE_PHRASES):
         return make(ContextTooLong, "tpm_too_large",
                     message_fields={"text": _provider_text(ctx, info, fallback_text).rstrip(".")})
@@ -845,7 +845,7 @@ def _connection_error(ctx: ErrorContext, *, timeout: bool, connect: bool = False
 
 def _connect_timeout(exc: BaseException) -> bool:
     """Whether a library's timeout error came from the connect timeout (the libraries raise it ``from`` the
-    ``httpx2`` exception), not the read timeout (review G9, C4-m3)."""
+    ``httpx2`` exception), not the read timeout."""
     import httpx2
 
     return isinstance(exc.__cause__, httpx2.ConnectTimeout)

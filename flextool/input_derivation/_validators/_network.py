@@ -19,7 +19,7 @@ from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _arc_values,
     _arcs,
-    _bad_hit,
+    _has_hit,
     _entities_with_value,
     _entity_names,
     _explicit_values,
@@ -55,7 +55,7 @@ def validate_capacity_margin_groups(db, logger: logging.Logger) -> None:
     of storage nodes only has no demand to cover: an error.  A storage node of the group with demand (a negative
     inflow, e.g. a heat node with a tank) has that demand left out of the margin: a warning.  A
     ``balance_within_period`` node balances its energy over the period, not at each time step, so the per-step
-    margin cannot hold for it: an error.
+    margin cannot hold for it: an error.  The errors of every group come in one message.
     """
     capacity_margin_groups: dict[str, list[str]] = {}
     for pv in db.find_parameter_values(
@@ -75,10 +75,11 @@ def validate_capacity_margin_groups(db, logger: logging.Logger) -> None:
     ):
         node_type[pv["entity_byname"][0]] = pv["parsed_value"]
     inflow = _explicit_values(db, "node", "inflow")
+    errors: list[str] = []
     for g, nodes in sorted(capacity_margin_groups.items()):
         storage_in_group = [n for n in nodes if node_type.get(n) == "storage"]
         if storage_in_group and len(storage_in_group) == len(nodes):
-            raise FlexToolConfigError(
+            errors.append(
                 f"Capacity margin group '{g}' contains only storage nodes "
                 f"({', '.join(storage_in_group)}). The capacity margin covers the demand of the group's "
                 f"other nodes, so this group has none. Add the nodes whose demand the margin is for."
@@ -88,12 +89,14 @@ def validate_capacity_margin_groups(db, logger: logging.Logger) -> None:
             run_warnings.warn("W-0100", g, details={g: f"storage nodes with demand: {', '.join(with_demand)}"})
         period_nodes = sorted(n for n in nodes if node_type.get(n) == "balance_within_period")
         if period_nodes:
-            raise FlexToolConfigError(
+            errors.append(
                 f"Capacity margin group '{g}' contains balance_within_period nodes "
                 f"({', '.join(period_nodes)}). Their energy balances over the period, not at each time step, "
                 f"so the capacity margin, which holds at each time step, cannot apply to them. Leave them out "
                 f"of the group."
             )
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 def _explicit_value_alternatives(db, entity_class: str, parameter: str) -> dict[str, str]:
@@ -202,7 +205,7 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
 
 
 def validate_ladder_methods(db, logger: logging.Logger) -> None:
-    """Raise FlexToolConfigError if any commodity declares a ladder
+    """Raise FlexToolConfigError listing every commodity that declares a ladder
     ``price_method`` but does not have the corresponding ladder parameter
     set.  Runs before the ladder writers so errors name the offending
     commodity and expected parameter.
@@ -233,23 +236,26 @@ def validate_ladder_methods(db, logger: logging.Logger) -> None:
             continue
         have_annual.add(pv["entity_byname"][0])
 
-    for commodity, method in commodities_needing_ladder.items():
+    errors: list[str] = []
+    for commodity, method in sorted(commodities_needing_ladder.items()):
         expected_param = method  # parameter name matches method name
         if method == "price_ladder_cumulative" and commodity not in have_cumulative:
-            raise FlexToolConfigError(
+            errors.append(
                 f"commodity '{commodity}' has "
                 f"price_method='price_ladder_cumulative' but no "
                 f"'{expected_param}' value is set.  Add a "
                 f"Map(tier -> {{price, quantity}}) on that parameter."
             )
         if method == "price_ladder_annual" and commodity not in have_annual:
-            raise FlexToolConfigError(
+            errors.append(
                 f"commodity '{commodity}' has "
                 f"price_method='price_ladder_annual' but no "
                 f"'{expected_param}' value is set.  Add either a 2d "
                 f"Map(tier -> {{price, quantity}}) or a 3d "
                 f"Map(period -> Map(tier -> {{price, quantity}}))."
             )
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 def validate_group_output_memberships(db, logger: logging.Logger) -> None:
@@ -400,6 +406,37 @@ def validate_connection_node_memberships(db, logger: logging.Logger) -> None:
             run_warnings.warn("W-0219", name)
 
 
+def validate_connection_nodes(db) -> None:
+    """:class:`FlexToolConfigError` listing every connection with more than one ``connection__node__node`` row in the
+    scenario (``db``: the names as stored), and every ``connection__node`` whose node is not a node of its connection.
+    A connection transfers between two nodes (``connections.md``); a second pair made it a forked process the model
+    has no method for, left out of the methods without an error.  A ``connection__node`` holds the connection's flow
+    coefficients in user constraints (``constraint_flow_coeff``) at that node; at another node the connection has no
+    flow, so the coefficient was dropped without a word.  A connection without any pair in the scenario is W-0219's
+    (:func:`validate_connection_node_memberships`)."""
+    pairs: dict[str, list[tuple[str, str]]] = {}
+    for ent in db.find_entities(entity_class_name="connection__node__node"):
+        conn, n1, n2 = tuple(ent["entity_byname"])[:3]
+        pairs.setdefault(conn, []).append((n1, n2))
+    errors = []
+    forked = [f"connection '{conn}': " + ", ".join(f"({a}, {b})" for a, b in sorted(nodes))
+              for conn, nodes in sorted(pairs.items()) if len(nodes) > 1]
+    if forked:
+        errors.append(
+            "Connections with more than one pair of nodes (connection__node__node); a connection transfers between "
+            "two nodes: keep one pair and model each other path as a connection of its own:\n  " + "\n  ".join(forked))
+    stray = sorted(f"connection__node ({conn}, {node}): '{node}' is not a node of connection '{conn}' (its nodes: "
+                   + ", ".join(sorted({n for pair in pairs[conn] for n in pair})) + ")"
+                   for conn, node in (tuple(ent["entity_byname"])[:2]
+                                      for ent in db.find_entities(entity_class_name="connection__node"))
+                   if conn in pairs and not any(node in pair for pair in pairs[conn]))
+    if stray:
+        errors.append("Connection flow links at a node the connection does not connect (their constraint_flow_coeff "
+                      "would be left out of the model):\n  " + "\n  ".join(stray))
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
+
+
 def _node_flow_sides(db) -> tuple[set[str], set[str]]:
     """``(supplied, drained)``: the nodes a unit / connection of the scenario can bring energy into, and take
     energy out of (``db`` scenario-filtered).
@@ -418,7 +455,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
     supplied: set[str] = set()
     drained: set[str] = set()
     anti_energy = {pv["entity_byname"][0] for pv in _pv_rows(db, "unit", "existing")
-                   if pv["type"] is not None and _bad_hit(pv, lambda v: v < 0.0) is not None}
+                   if pv["type"] is not None and _has_hit(pv, lambda v: v < 0.0)}
     for cls, side in (("unit__outputNode", supplied), ("unit__inputNode", drained)):
         for ent in db.find_entities(entity_class_name=cls):
             byname = ent["entity_byname"]
@@ -487,10 +524,10 @@ def warn_node_connections(db) -> None:
         if methods.get(name, default_method) == "no_inflow":
             continue
         numbers = _raw_numbers(pv["value"], pv["type"])
-        if _bad_hit(pv, lambda v: v > 0.0, numbers) is not None:
+        if _has_hit(pv, lambda v: v > 0.0, numbers):
             inflow_in.add(name)
             inflow_alt.setdefault(name, pv["alternative_name"])
-        if _bad_hit(pv, lambda v: v < 0.0, numbers) is not None:
+        if _has_hit(pv, lambda v: v < 0.0, numbers):
             inflow_out.add(name)
             inflow_alt.setdefault(name, pv["alternative_name"])
     for (name, *_rest), method in _str_values(db, "node", "energy_margin_method").items():
@@ -586,7 +623,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
     """
     node_units = node_units_of_measure(db)
     # A built-in storage's internal state node carries a unit (the projection's): its storage's row is checked and
-    # named instead (D16).
+    # named instead.
     own_units = {(cls, tuple(pv["entity_byname"])[0]): str(pv["parsed_value"])
                  for cls in ("node", "storage") for pv in _pv_rows(db, cls, "unit_of_measure")
                  if pv["type"] is not None and not is_projected(pv)}
@@ -639,7 +676,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
                if pv["type"] is not None}
     # The storages in investment limits (group__storage; the storage view's group__storage_node holds the node of
-    # each), each counted in its own unit (D60): its unit_of_measure, else its state node's (its node's).
+    # each), each counted in its own unit: its unit_of_measure, else its state node's (its node's).
     state_of = {ent["entity_byname"][0]: ent["entity_byname"][1]
                 for ent in db.find_entities(entity_class_name="storage__state_node")}
     storage_units = {name: uom.normalise(value) for (cls, name), value in own_units.items() if cls == "storage"}

@@ -217,15 +217,15 @@ def test_requirement_without_driver_stays_inactive(tmp_path_factory, case: str) 
 
 def test_csv_and_flexdata_activation_agree(tmp_path_factory) -> None:
     """One n-1 reserve driven by coal's large_failure_ratio and one dynamic_only reserve without a driver, no
-    reservation anywhere: the solve_data ``prundt.csv`` (which filters the ratio sets the model reads) and
-    ``flex_data.prundt`` activate the same relationships."""
+    reservation anywhere: the solve_data ``process_reserve_upDown_node_active`` (which filters the ratio sets the
+    model reads) and ``flex_data.prundt`` activate the same relationships."""
     ents, vals = _no_driver("dynamic_without_ratio")
     url, scen = make_db(tmp_path_factory, alt="act_agree", base_chain=PLANT_CHAIN + ["wind", "reserve_n_1"],
                         entities=ents, values=vals)
     step = list(run(tmp_path_factory, url, scen).values())[-1]
     provider = step.flex_data_provider
     assert provider is not None
-    csv = provider.get("solve_data/prundt")
+    csv = provider.get("solve_data/process_reserve_upDown_node_active")
     assert csv is not None
     csv_keys = set(csv.select(pl.col(c).cast(pl.Utf8) for c in ("process", "reserve", "upDown", "node"))
                    .unique().iter_rows())

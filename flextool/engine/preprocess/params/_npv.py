@@ -1,9 +1,7 @@
-"""Cluster A — annual integration / NPV (Δ.5).
+"""Cluster A — annual integration / NPV.
 
 Lazy-polars port of flextool's NPV / lifetime-fixed-cost / inflation
-cascade.  Replaces the eager-Python implementation that previously lived
-in :mod:`._derived` (``ed_entity_annual_family_from_source`` plus
-its supporting per-(entity, period) lookup).
+cascade.
 
 The cluster is split by job.  This module holds the investment price (``ed_entity_annual_discounted``, the cohort
 prices, :func:`apply_invest_lumps`); ``_lifetime_inputs`` the per-entity inputs, ``_discount`` the discount factors
@@ -43,8 +41,7 @@ fixed costs of new and retired capacity come from the capacity of each cohort in
 Architecture
 ------------
 
-Per the user-locked decisions for derived clusters (audit handoff at
-Δ.5):
+Design rules of the derived clusters:
 
 1. **Lazy polars throughout.**  Helpers return ``pl.LazyFrame`` chains;
    the public entry points materialise via ``Param(...)`` at the
@@ -53,7 +50,7 @@ Per the user-locked decisions for derived clusters (audit handoff at
    shallow: ``period_walk_iterator`` → 4 NPV helpers; ``p_ed_fixed_cost``
    feeds the 2 lifetime-fixed-cost helpers.  Plain function calls.
 3. **4 NPV variants split into 4 helpers** sharing
-   :func:`._lifetime_inputs.period_walk_iterator` for the per-period accumulation walk.
+   :func:`._walks.period_walk_iterator` for the per-period accumulation walk.
 
 Algorithm:
 
@@ -87,10 +84,8 @@ Algorithm:
     :func:`._existing_salvage.existing_salvage`.
   * ``inflation_factor[d_all]``:
       - investment side → ``p_inflation_factor_investment_yearly[d_all]``.
-      - operations side (``ed_lifetime_fixed_cost`` only) →
+      - operations side (``ed_lifetime_fixed_cost`` and ``ed_lifetime_fixed_cost_divest``) →
         ``p_inflation_factor_operations_yearly[d_all]``.
-      - ``ed_lifetime_fixed_cost_divest`` is asymmetric and uses the
-        investment factor (mirrors flextool.mod L1651).
 
 The annuity formula and the discount-window walk are 1:1 ports of the
 flextool source; deviations are documented inline.
@@ -145,8 +140,8 @@ from flextool.engine.preprocess.params._lifetime_inputs import (
     _register_invest_lumps,
     _utf8_ed,
     _window_life_to_end_of_life,
-    period_walk_iterator,
 )
+from flextool.engine.preprocess.params._walks import WindowMethod, period_walk_iterator
 from flextool.engine.preprocess.params._fixed_costs import ed_lifetime_fixed_cost_from_source
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
@@ -458,7 +453,24 @@ def generation_prices(source: "InputSource",
 
     (:func:`_per_method_annuity_lf` with ``level``; the invest_cost of an entity with several invest methods
     counts once per method, as for its investment, or once with ``per_plant``: the replacement of existing
-    capacity, whose entity may not invest).  0 without an invest_cost; no salvage without a lifetime."""
+    capacity, whose entity may not invest).  0 without an invest_cost; no salvage without a lifetime.
+
+    Memoised on the run's reader under ``rows`` (columns, dtypes and rows), ``per_plant`` and the active
+    branch-anchor pairs: the prices read the entities' period values at the periods of ``rows`` (a branch period
+    inheriting its anchor's value) and the model's discount scalars, nothing of the solve besides those pairs, so
+    the replacements every sub-solve prices again (:func:`._existing_salvage.existing_replacement_prices`) are
+    priced once."""
+    from flextool.engine.input._axis_enums import get_global_axis_enums
+    from flextool.engine.input._param_shapes import _run_memo_on
+    from flextool.engine.preprocess.params._branch import active_branch_anchor_key
+    key = ("generation_prices", per_plant, tuple(rows.columns), tuple(str(t) for t in rows.dtypes),
+           tuple(rows.iter_rows()), active_branch_anchor_key())
+    return _run_memo_on(source, key, (get_global_axis_enums(),),
+                        lambda: _generation_prices(source, rows, per_plant))
+
+
+def _generation_prices(source: "InputSource", rows: pl.DataFrame, per_plant: bool) -> pl.DataFrame:
+    """:func:`generation_prices`, computed."""
     from flextool.engine.preprocess._annuity import salvage_credit
     keys = rows.select("e", "d").unique(maintain_order=True)
     prices = _utf8_ed(_per_method_annuity_lf(
@@ -662,12 +674,12 @@ def npv_invest_discounted_lf(
     bounded = period_walk_iterator(
         source, active_solve, ed_anchor_lf,
         period_in_use, period_universe,
-        bounded=True, life_lf=life_lf, factor_side="inv",
+        window_method=WindowMethod.BOUNDED, life_lf=life_lf, factor_side="inv",
         lineage=lineage, commission_lf=commission_lf, year_rows=year_rows)
     unbounded = period_walk_iterator(
         source, active_solve, ed_anchor_lf,
         period_in_use, period_universe,
-        bounded=False, life_lf=life_lf, factor_side="inv",
+        window_method=WindowMethod.UNBOUNDED_FORWARD, life_lf=life_lf, factor_side="inv",
         lineage=lineage, commission_lf=commission_lf, year_rows=year_rows)
 
     # Combine.
@@ -725,7 +737,7 @@ def npv_invest_discounted_lf(
         combined.join(has_choice_or_no.select("e"), on="e", how="semi")
                 .select("e", "d", value=pl.col("a_cap") * pl.col("factor_b")),
         lambda: (period_walk_iterator(source, active_solve, ed_anchor_lf, period_in_use, period_universe,
-                                      bounded=True, life_lf=technical_lf, factor_side="inv", lineage=lineage,
+                                      window_method=WindowMethod.BOUNDED, life_lf=technical_lf, factor_side="inv", lineage=lineage,
                                       commission_lf=commission_lf, year_rows=year_rows)
                  .join(ann_lf, on=["e", "d"], how="left")
                  .select("e", "d", value=pl.col("factor") * pl.col("ann").fill_null(0.0))))
@@ -759,7 +771,7 @@ def _automatic_chain_lumps(source: "InputSource",
     from flextool.engine.preprocess.params._cohorts import salvage_periods
     from flextool.engine.preprocess.params._derived._invest_apply import _fan_walk_provider
     walk = _utf8_ed(period_walk_iterator(source, active_solve, ed_anchor_lf, period_in_use, period_universe,
-                                         bounded=False, life_lf=life_lf, factor_side=None, lineage=lineage,
+                                         window_method=WindowMethod.UNBOUNDED_FORWARD, life_lf=life_lf, factor_side=None, lineage=lineage,
                                          commission_lf=commission_lf, year_rows=year_rows),
                     ("e", "d", "d_all"))
     factor = _utf8_ed(_inflation_factors_lf(source, active_solve, period_universe, provider=_fan_walk_provider(),

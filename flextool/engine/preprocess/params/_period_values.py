@@ -55,7 +55,7 @@ def _ed_period_param_lf(source: "InputSource",
             param = _e_period_param_union(source, name, classes=(cls,), period_filter=period_filter)
             if param is None:
                 continue
-            frame = param.frame if isinstance(param.frame, pl.LazyFrame) else param.frame.lazy()
+            frame = param.frame.lazy()
             frame = frame.select("e", "d", pl.col("value").cast(pl.Float64))
             if entities is not None:
                 frame, keep = align_join_dtypes(frame, pl.LazyFrame({"e": entities}), ["e"])

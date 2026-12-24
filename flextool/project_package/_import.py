@@ -12,9 +12,10 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
+from flextool.safe_names import typed_name_problem
 from flextool.project_package._common import (
     HELD_SUFFIX,
-    INPUT_DIR,
     ImportReport,
     NameClashError,
     PackageError,
@@ -22,10 +23,8 @@ from flextool.project_package._common import (
     SOLVER_CONFIG_DIR,
     _CHUNK,
     _DISK_MARGIN_BYTES,
-    _files_under,
     _hash_file,
     _rename_with_retry,
-    component_problem,
 )
 from flextool.project_package._solver_config import (
     effective_solver_config_files,
@@ -36,7 +35,6 @@ from flextool.project_package._solver_config import (
 from flextool.project_package._verify import (
     _check_hashes,
     _check_members,
-    _dest_rel,
     _manifest_of,
     _unfinished_message,
     version_messages,
@@ -67,17 +65,8 @@ def suggest_name(projects_dir: str | Path, name: str) -> str:
 
 
 def invalid_name_reason(name: str) -> str | None:
-    """Why *name* cannot be a project folder name (``None`` when it can)."""
-    if not name.strip():
-        return "Enter a project name."
-    if "/" in name or "\\" in name or name in (".", "..") or name.startswith("."):
-        return "A project name cannot hold '/' or '\\' or start with '.'."
-    if name != name.strip():
-        return "A project name cannot start or end with a space."
-    reason = component_problem(name)
-    if reason is not None:
-        return f"A project name cannot be used on Windows when it {reason}."
-    return None
+    """Why *name* cannot be a project folder name (``None`` when it can): ``safe_names.typed_name_problem``."""
+    return typed_name_problem(name, "project name")
 
 
 def import_project(
@@ -157,7 +146,7 @@ def _import(
         try:
             partial.mkdir()
             for arcname, facts in manifest.files.items():
-                dest = partial / _dest_rel(arcname[len(prefix):])
+                dest = partial / arcname[len(prefix):]
                 if not dest.resolve().is_relative_to(partial.resolve()):
                     raise PackageError(f"Member '{arcname}' would be written outside the project folder.")
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -174,7 +163,7 @@ def _import(
             for sub in project_paths.project_subdirs():
                 (partial / sub).mkdir(exist_ok=True)
             dropped_refs = _drop_outside_refs(partial)
-            held, dropped = settle_shipped_solver_config(partial / SOLVER_CONFIG_DIR, drop_templates=True)
+            held, dropped = settle_shipped_solver_config(partial / SOLVER_CONFIG_DIR)
             if name_taken(projects_dir, target_name):
                 raise NameClashError(target_name, suggest_name(projects_dir, target_name))
             # A project deleted earlier from this path may still be on this computer's trusted list: the received
@@ -236,20 +225,23 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
 
     A package made by :func:`export_project` has no ``external_refs`` (they name files on the sender's computer),
     but a package made by hand could point a source at any file on this computer, which a run would then migrate
-    and the assistant read.  Dropped: every ``external_refs`` entry whose path leaves the project, and the path
-    (not the name or number) of every ``source_registry`` record outside the project.
+    and the assistant read.  Dropped: every ``external_refs`` entry whose path leaves the project, the path
+    (not the name or number) of every ``source_registry`` record outside the project, and every
+    ``input_source_numbers`` and ``checked_input_sources`` entry keyed by such a path (both are keyed by the
+    source's path).
     """
     path = project_dir / SETTINGS_FILE
     if not path.is_file():
         return []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml_file(path)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PackageError(f"The project settings ({SETTINGS_FILE}) in the package cannot be read: {exc}") from exc
     if not isinstance(data, dict):
         return []
     dropped: list[str] = []
     refs = data.get("external_refs")
+    original_refs = dict(refs) if isinstance(refs, dict) else {}
     if isinstance(refs, dict):
         kept = {k: v for k, v in refs.items() if not _ref_outside(project_dir, v)}
         dropped.extend(str(k) for k in refs if k not in kept)
@@ -265,12 +257,20 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
                 name = str(record.get("name") or "")
                 if name and name not in dropped:
                     dropped.append(name)
-    if not dropped:
+    numbers = data.get("input_source_numbers")
+    outside_numbers = ([k for k in numbers if _ref_outside(project_dir, str(k))]
+                       if isinstance(numbers, dict) else [])
+    for key in outside_numbers:
+        del numbers[key]
+    if not dropped and not outside_numbers:
         return []
-    gone = set(dropped) - {p.name for p in _files_under(project_dir / INPUT_DIR)}
     if isinstance(data.get("checked_input_sources"), list):
-        # A dropped source is no longer offered; one of the same name in input_sources/ stays checked.
-        data["checked_input_sources"] = [c for c in data["checked_input_sources"] if c not in gone]
+        # Ticked sources are keyed by path (a file name of an earlier FlexTool becomes the path it named): a dropped
+        # source is no longer offered; one of the same name in input_sources/ keeps its tick.
+        from flextool.scenario_key import path_keyed_sources
+
+        data["checked_input_sources"] = [c for c in path_keyed_sources(data["checked_input_sources"], original_refs)
+                                         if not _ref_outside(project_dir, c)]
     mtime_ns = path.stat().st_mtime_ns
     path.write_text(yaml.dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True), encoding="utf-8")
     os.utime(path, ns=(mtime_ns, mtime_ns))

@@ -84,7 +84,7 @@ _SCHEMA_PATH = os.path.join(
 #                   is a unit / connection respectively.
 #   topology    : 'connection_triple' -> column is a single connection name;
 #                 reconstruct the (connection, node, node) byname from
-#                 ``s.process_source_sink``.
+#                 ``s.process_source`` / ``s.process_sink``.
 # ---------------------------------------------------------------------------
 
 SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
@@ -250,6 +250,12 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
     "cost_storage_discounted_d_ec": dict(ec="storage", param="cost_discounted",
                                          entity_dims=1, has_time=False,
                                          category="header", entity_index="storage"),
+    "cost_group_annualized_d_ec": dict(ec="group", param="cost_annualized",
+                                       entity_dims=1, has_time=False,
+                                       category="header", entity_index="group"),
+    "cost_group_discounted_d_ec": dict(ec="group", param="cost_discounted",
+                                       entity_dims=1, has_time=False,
+                                       category="header", entity_index="group"),
     # --- model (cost) -----------------------------------------------------
     # The hours a year each realized step stands for (the ramp histogram weight); one value column.
     "timestep_hours_dt": dict(ec="model", param="timestep_hours_t", entity_dims=0,
@@ -444,7 +450,7 @@ def _top_up_schema_if_stale(db_url: str) -> None:
     # Gate: lock-free, read-only.  In the steady state (nothing missing) we
     # never take the lock and never write.  The gate mapping MUST be closed
     # before we take the lock: its item cache would otherwise go stale under
-    # another process's concurrent commit (critique BLOCKER #1).
+    # another process's concurrent commit.
     with open_database_mapping(db_url) as db:
         have_classes = {c["name"] for c in db.get_entity_class_items()}
         have_params = {(p["entity_class_name"], p["name"])
@@ -707,7 +713,7 @@ def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tupl
     values = [("node", (node,), NODE_UNIT_PARAMETER, unit, alternative_name)
               for node, unit in sorted(unit_ctx.node_units.items())]
     if unit_ctx.storage_units:
-        # A built-in storage's own unit: its state, capacity and the quantities measured at the storage (D57).
+        # A built-in storage's own unit: its state, capacity and the quantities measured at the storage.
         definitions.append(("storage", NODE_UNIT_PARAMETER, None, None, STORAGE_UNIT_DESCRIPTION))
         values += [("storage", (storage,), NODE_UNIT_PARAMETER, unit, alternative_name)
                    for storage, unit in sorted(unit_ctx.storage_units.items())]
@@ -726,7 +732,7 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
         The engine ``s`` (sets) namespace.  Used for solve reconstruction
         (``solve_period_time`` / ``solve_period``), process partitioning
         (``process_unit`` / ``process_connection``) and connection topology
-        (``process_source_sink``).
+        (``process_source`` / ``process_sink``).
     db_url : str
         Target SpineDB URL (e.g. ``sqlite:///.../results.sqlite``).
     scenario_name, solve_name : str
@@ -748,15 +754,17 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
     int
         The ``import_data`` count for the parameter-value write.
     """
-    ensure_results_db(db_url)
     alternative_name = derive_alternative_name(scenario_name, solve_name)
-
-    if purge_alternative:
-        _purge_alternative(db_url, alternative_name)
-
+    # The whole payload first: a table that cannot be converted stops the write before the database is created,
+    # purged or written.
     entities, parameter_values, entity_alternatives = collect_spinedb_payload(
         results, s, alternative_name, solve_name, par=par,
     )
+
+    ensure_results_db(db_url)
+    if purge_alternative:
+        _purge_alternative(db_url, alternative_name)
+
     unit_definitions, unit_values = _node_unit_payload(unit_ctx, alternative_name)
     if unit_values:
         parameter_values = parameter_values + unit_values
@@ -820,14 +828,16 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
         if isinstance(df, pd.DataFrame) and df.empty:
             logger.debug("spinedb: table '%s' empty — skipped", table_name)
             continue
+        # A table that cannot be converted stops the write (write_spinedb builds the payload before it touches
+        # the database, so the database gets nothing of this run rather than a part of it).  The error names
+        # the table; the original error is its cause.
         try:
             pvs = df_to_spine_maps(df, spec, s, solve_name, par=par, table_name=table_name,
                                    alternative_name=alternative_name)
-        except Exception:
-            logger.exception(
-                "spinedb: failed to serialize table '%s' — skipped",
-                table_name)
-            continue
+        except Exception as exc:  # re-raised with the table's name, never swallowed
+            raise RuntimeError(
+                f"The results database was not written: result table '{table_name}' could not be converted: "
+                f"{type(exc).__name__}: {exc}") from exc
         for ec, byname, value in pvs:
             parameter_values.append(
                 (ec, byname, spec["param"], value, alternative_name))
@@ -1217,23 +1227,14 @@ def _ensure_solve_level(df, s, has_time, table_name=None):
 # ---------------------------------------------------------------------------
 
 def _connection_triple_lookup(s):
-    """Build ``connection -> (connection, node, node)`` from
-    ``s.process_source_sink`` filtered to connections.
-
-    The frames keyed by a bare connection name (``connection_dt_eee`` etc.)
-    need the (source, sink) nodes to form the ``connection__node__node``
-    byname.  The first matching ``(process, source, sink)`` row wins."""
-    lookup: dict[str, tuple] = {}
-    pss = getattr(s, "process_source_sink", None)
+    """``connection -> (connection, first node, second node)`` for the ``connection__node__node`` byname of the
+    frames keyed by a bare connection name (``connection_dt_eee`` etc.): the connection's canonical ends
+    (``s.process_source`` / ``s.process_sink``, the input's ``connection__node__node`` order), the orientation the
+    values follow (``flow_t`` positive first → second, ``flow_to_first_node_t``)."""
     connections = set(getattr(s, "process_connection", []))
-    if pss is None:
-        return lookup
-    for process, source, sink in pss:
-        if process not in connections:
-            continue
-        if process not in lookup:
-            lookup[process] = (process, source, sink)
-    return lookup
+    sources = {p: n for p, n in getattr(s, "process_source", []) if p in connections}
+    sinks = {p: n for p, n in getattr(s, "process_sink", []) if p in connections}
+    return {p: (p, sources[p], sinks[p]) for p in sources if p in sinks}
 
 
 # ---------------------------------------------------------------------------

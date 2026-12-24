@@ -1,10 +1,8 @@
 """Tests for v52 multi-solver dispatch in SolveConfig + _solver_dispatch.
 
-Phase 2 of the polar-high multi-solver handoff (see
-``specs/flextool-multi-solver-handoff.md``) wires the seven new
-``solver_*`` parameters introduced by the v52 schema migration into
-:class:`flextool.engine.input._solve_config.SolverConfig` and provides
-the solve's convenience knobs into the commercial option stack,
+The seven ``solver_*`` parameters introduced by the v52 schema migration are
+wired into :class:`flextool.engine.input._solve_config.SolverConfig`, which
+provides the solve's convenience knobs into the commercial option stack,
 :func:`flextool.engine.solve._solver_dispatch.resolve_commercial_options`.
 
 These tests cover:

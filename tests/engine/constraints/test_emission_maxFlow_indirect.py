@@ -19,7 +19,7 @@ investing converters a ``maxFlow`` row ``fuel − M·Σv_invest ≤ M·existing`
 invest term, so it is not pinned to 0).  Zero-flow-coef aux arcs keep the
 unconstrained ``p_flow_upper`` bound.
 
-Assertions (critique B2 — cover EVERY indirect converter in the fixture,
+Assertions (cover EVERY indirect converter in the fixture,
 including the ones with zero-flow-coef input arcs):
   (a) every indirect OUTPUT-arc ``maxFlow`` RHS = 0 (greenfield), and the
       row carries a ``−v_invest`` LHS term;

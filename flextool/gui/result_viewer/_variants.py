@@ -10,6 +10,7 @@ from tkinter import ttk
 
 import yaml
 
+from flextool._yaml_file import load_yaml_file
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.ui_metrics import PLOT_TREE_STYLE
 
@@ -33,15 +34,11 @@ class VariantsMixin:
         # Read order_of_variants from the YAML config
         config_path = self._get_config_path_for_mode()
         config_order: list[str] = []
-        if config_path in self._yaml_cache:
-            config_order = self._yaml_cache[config_path].get("order_of_variants", [])
-        elif config_path.is_file():
+        if config_path.is_file():
             try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
+                data = load_yaml_file(config_path)
                 if isinstance(data, dict):
                     config_order = data.get("order_of_variants", [])
-                    self._yaml_cache[config_path] = data
             except (yaml.YAMLError, OSError):
                 pass
 
@@ -253,37 +250,6 @@ class VariantsMixin:
 
         self._redraw_variant_grid()
 
-    def _on_variant_clicked(self, letter: str) -> None:
-        """Handle variant selection (from canvas click or keyboard)."""
-        selection = self._plot_tree.selection()
-        if not selection:
-            return
-        iid = selection[0]
-        if not iid.startswith("entry_"):
-            return
-        entry = self._tree_entry_map.get(iid)
-        if not entry:
-            return
-
-        # Only act if the variant is defined and available for the selected entry
-        variant = next((v for v in entry.variants if v.letter == letter), None)
-        if variant is None:
-            return  # not defined
-        is_available = (
-            (variant.result_key, variant.sub_config) in self._current_availability
-            or (variant.result_key, "*") in self._current_availability
-        )
-        if not is_available:
-            return  # defined but no data
-
-        self._active_variant = letter
-        self._active_entry_iid = iid
-        self._viewer_settings.last_variant = letter
-        self._redraw_variant_grid()
-        self._file_index = 0
-        self._clear_figure_cache()
-        self._trigger_replot()
-
     def _on_variant_left(self, event: tk.Event) -> str:
         """Navigate focus cursor left in the variant grid.
 
@@ -312,22 +278,6 @@ class VariantsMixin:
         self._try_activate_focused()
         self._redraw_variant_grid()
         return "break"
-
-    def _get_selected_entry_available_variants(self) -> set[str]:
-        """Return variant letters that are both defined and have data for the selected entry."""
-        selection = self._plot_tree.selection()
-        if selection and selection[0].startswith("entry_"):
-            entry = self._tree_entry_map.get(selection[0])
-            if entry:
-                result: set[str] = set()
-                for v in entry.variants:
-                    if (
-                        (v.result_key, v.sub_config) in self._current_availability
-                        or (v.result_key, "*") in self._current_availability
-                    ):
-                        result.add(v.letter)
-                return result
-        return set()
 
     def _on_variant_key_up(self, event: tk.Event) -> str:
         """Handle Up / Shift+Up in the variant panel.
@@ -368,32 +318,6 @@ class VariantsMixin:
                     visible.append(entry_iid)
         return visible
 
-    def _move_tree_selection(self, direction: int) -> None:
-        """Move tree selection by *direction* (-1 = up, +1 = down), skipping disabled entries."""
-        selection = self._plot_tree.selection()
-        if not selection:
-            self._restore_or_select_first_entry()
-            return
-
-        current = selection[0]
-        visible = self._get_visible_entries()
-
-        if current not in visible:
-            self._restore_or_select_first_entry()
-            return
-
-        idx = visible.index(current)
-        step = 1 if direction > 0 else -1
-        new_idx = idx + step
-
-        while 0 <= new_idx < len(visible):
-            if not self._is_entry_disabled(visible[new_idx]):
-                self._plot_tree.selection_set(visible[new_idx])
-                self._plot_tree.see(visible[new_idx])
-                self._plot_tree.event_generate("<<TreeviewSelect>>")
-                return
-            new_idx += step
-
     def _move_to_next_with_focus_col(self, direction: int) -> None:
         """Jump to next/prev row that has available data at the focus column.
 
@@ -428,50 +352,11 @@ class VariantsMixin:
                         self._viewer_settings.last_variant = focus_letter
                         self._viewer_settings.last_entry = entry.number
                         self._file_index = 0
-                        self._clear_figure_cache()
+                        self._clear_live_plan()
                         self._trigger_replot()
                         self._redraw_variant_grid()
                         return
             new_idx += direction
-
-    def _move_tree_to_next_with_active(self, direction: int) -> None:
-        """Move tree selection to next/prev entry that has the active variant.
-
-        Only stops at non-disabled entries whose variant set includes
-        ``_active_variant``.
-        """
-        visible = self._get_visible_entries()
-        selection = self._plot_tree.selection()
-        if not selection or selection[0] not in visible:
-            return
-
-        idx = visible.index(selection[0])
-        step = 1 if direction > 0 else -1
-        new_idx = idx + step
-
-        while 0 <= new_idx < len(visible):
-            iid = visible[new_idx]
-            if not self._is_entry_disabled(iid):
-                entry = self._tree_entry_map.get(iid)
-                if entry and any(
-                    v.letter == self._active_variant
-                    and (
-                        (v.result_key, v.sub_config) in self._current_availability
-                        or (v.result_key, "*") in self._current_availability
-                    )
-                    for v in entry.variants
-                ):
-                    self._plot_tree.selection_set(iid)
-                    self._plot_tree.see(iid)
-                    self._plot_tree.event_generate("<<TreeviewSelect>>")
-                    return
-            new_idx += step
-
-    def _get_current_variant_index(self) -> int:
-        """Return index of the active variant in _all_variant_letters, or 0."""
-        if self._active_variant in self._all_variant_letters:
-            return self._all_variant_letters.index(self._active_variant)
-        return 0
 
     def _show_variant_panel(self) -> None:
         """Show the variant canvas."""
@@ -557,32 +442,8 @@ class VariantsMixin:
         self._viewer_settings.last_variant = letter
         self._viewer_settings.last_entry = entry.number
         self._file_index = 0
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
-
-    def _move_tree_selection_from_canvas(
-        self, direction: int, skip_disabled: bool = True,
-    ) -> None:
-        """Move tree selection up/down while keeping focus in canvas.
-
-        When *skip_disabled* is True, disabled (greyed-out) entries are
-        skipped.  When False, every visible entry is a valid stop
-        (used by Shift+arrow to allow landing on blank/grey rows).
-        """
-        visible = self._get_visible_entries()
-        selection = self._plot_tree.selection()
-        if not selection or selection[0] not in visible:
-            if visible:
-                self._plot_tree.selection_set(visible[0])
-            return
-        idx = visible.index(selection[0])
-        new_idx = idx + direction
-        while 0 <= new_idx < len(visible):
-            if not skip_disabled or not self._is_entry_disabled(visible[new_idx]):
-                self._plot_tree.selection_set(visible[new_idx])
-                self._plot_tree.see(visible[new_idx])
-                return
-            new_idx += direction
 
     def _move_to_next_available_row(self, direction: int) -> None:
         """Move to the next row that has any available data, then activate.
@@ -624,7 +485,7 @@ class VariantsMixin:
                     self._viewer_settings.last_variant = self._active_variant
                     self._viewer_settings.last_entry = entry.number
                     self._file_index = 0
-                    self._clear_figure_cache()
+                    self._clear_live_plan()
                     self._trigger_replot()
                     self._redraw_variant_grid()
                     return

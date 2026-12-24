@@ -1,15 +1,15 @@
-"""Shared synthetic fan for the vectorized-fold parity gates (item 228).
+"""Shared synthetic fan for the fold tests of the pdt emit derives (item 228).
 
 One fan opens at ``d1`` into forecasts ``b`` / ``c`` (copies ``d1_b`` / ``d1_c``, own first step ``s1``) and
 continues into ``d2`` (copies ``d2_b`` / ``d2_c``, own first step ``s2``); ``solve_data/branch_time_start`` puts
 the fan start ``s1`` on every one of them, so the ``d2`` copies have two analysis-time tiers (own ``s2``, then
 fan ``s1``).  The anchors carry a realized branch ``r`` (the parent-period fold), and ``d2_b`` lists ``b`` twice
-(the S3 duplicate-row multiplicity: both twins add it once per occurrence).
+(the duplicate-row multiplicity: the fold adds it once per occurrence).
 
 Entities: ``X`` is stochastic (in an ``include_stochastics`` group), ``Y`` is not.
 
 Own-first variant (``own_first``: ``read_first`` = ``own``, the own step first).  No solve writes such a frame since
-item 255 (every solve reads the fan's forecast first), but the readers still honour it; the twins must agree on it.
+item 255 (every solve reads the fan's forecast first), but the readers still honour it.
 Values (hand-derived from the rule "own first step, else the fan start, per value cell"):
 
 * ``X`` (branch 1, own tier ``s2`` where authored, else fan ``s1``):
@@ -70,7 +70,7 @@ EXPECTED_FOLD_ROLLING: dict[tuple[str, str, str], float] = {
     ("Y", "d2_c", "t3"): 5.0, ("Y", "d2_c", "t4"): 6.0,
 }
 
-# The parity cases: an own-first frame, a fan-first frame whose forecast covers the horizon, and one whose
+# The cases: an own-first frame, a fan-first frame whose forecast covers the horizon, and one whose
 # forecast does not.
 FAN_CASES = ["own_first", "fan_first", "uncovered"]
 

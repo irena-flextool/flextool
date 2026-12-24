@@ -325,48 +325,15 @@ def read_migrated_from(path: str | Path) -> MigratedFrom | None:
 
 
 def read_db_version_ro(path: str | Path) -> int | None:
-    """The FlexTool data version (``model.version`` default) read with sqlite3 read-only.
+    """The FlexTool data version of *path* (:func:`~flextool.update_flextool.data_version.read_data_version_ro`,
+    read-only), or ``None`` where that refuses the file: missing, not a Spine database, no FlexTool stamp or an
+    unreadable one.  For the probes that decide later what to do with such a file."""
+    from flextool.update_flextool.data_version import DataVersionError, read_data_version_ro
 
-    Returns ``0`` for a Spine database without the parameter (as the migration assumes), and ``None`` when the file
-    is missing or is not a Spine database.  Reading never upgrades or writes the file.
-    """
-    path = Path(path)
-    if not path.is_file():
-        return None
-    queries = (
-        "SELECT pd.default_value, pd.default_type FROM parameter_definition pd "
-        "JOIN entity_class ec ON pd.entity_class_id = ec.id WHERE ec.name = 'model' AND pd.name = 'version'",
-        # SpineDB schemas from before the entity refactor.
-        "SELECT pd.default_value, pd.default_type FROM parameter_definition pd "
-        "JOIN object_class oc ON pd.object_class_id = oc.id WHERE oc.name = 'model' AND pd.name = 'version'",
-    )
     try:
-        con = _connect_ro(path)
-    except sqlite3.Error:
-        return None
-    try:
-        row = None
-        for query in queries:
-            try:
-                row = con.execute(query).fetchone()
-            except sqlite3.Error:
-                continue
-            break
-        else:
-            return None
-    finally:
-        con.close()
-    if row is None:
-        return 0
-    value, value_type = row
-    try:
-        from spinedb_api import from_database
-
-        if isinstance(value, str):
-            value = value.encode("utf-8")
-        return int(float(from_database(value, value_type)))
-    except Exception:
-        logger.debug("Could not decode the FlexTool version of %s", path, exc_info=True)
+        return read_data_version_ro(path)
+    except DataVersionError as exc:
+        logger.debug("No FlexTool data version for %s: %s", path, exc)
         return None
 
 

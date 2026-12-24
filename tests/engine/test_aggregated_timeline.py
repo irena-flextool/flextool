@@ -66,7 +66,8 @@ def _dt(fd) -> list[tuple[str, str]]:
 def _csv_step_previous(step) -> pl.DataFrame:
     from flextool.engine.preprocess.flex_data._readers import _read_step_previous
 
-    return utf8(_read_step_previous(Path("solve_data") / "step_previous.csv", provider=step.flex_data_provider))
+    return utf8(_read_step_previous(Path("solve_data") / "step_previous.csv", step.flex_data.dt,
+                                    provider=step.flex_data_provider))
 
 
 _LAG_COLS = ["d", "t", "t_previous", "t_previous_within_timeset", "d_previous", "t_previous_within_solve"]
@@ -272,7 +273,7 @@ def test_stochastic_trunk_kept(tmp_path_factory) -> None:
 
 def test_rolling_over_sampled_blocks_is_an_error(tmp_path_factory) -> None:
     """Rolling dispatch (horizon 8 h, jump 4 h) over 5weeks + Δ 2: a rolling solve needs a continuous timeline, so a
-    period with several timeblocks is a configuration error (owner decision, Phase 5).  The block count is that of
+    period with several timeblocks is a configuration error.  The block count is that of
     the hourly timeset (t0001-t0004, t0009-t0016, t0025-t0028, t0037-t0040: four blocks), not of the aggregated
     2-h steps, which are consecutive.  Before, the rolls starting after a gap took no ramp carry."""
     from flextool.engine.input._solve_state import FlexToolConfigError

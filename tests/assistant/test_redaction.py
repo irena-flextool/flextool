@@ -1,8 +1,8 @@
-"""Redaction of paths and machine names (review G7, C3-m4 and critique B1/M1/M4/m7/m9).
+"""Redaction of paths and machine names.
 
 Folder names may name a client (``Acme Corp``): any path outside the project is cut to its file name, also with
 spaces in its folders, in Windows, UNC, URL and ``../`` spellings and in quotes.  Paths under the home folder
-follow the one D3 switch, quoted and unquoted alike.  Redaction is a fixed point for text quoted after it, so a
+follow the one switch, quoted and unquoted alike.  Redaction is a fixed point for text quoted after it, so a
 second pass can never take the escape of an inner quote.  The expected values below are written by hand from the
 rules in ``flextool/assistant/redact.py``.
 """
@@ -33,7 +33,7 @@ def _redactor(**kw) -> Redactor:
     ("//fs01/Acme Corp/m.sqlite", "m.sqlite"),
     ("\\Users\\Acme Corp\\m.sqlite", "m.sqlite"),                       # the current drive's root
     ("/home/a b/proj/input_sources/x.xlsx", "<project>/input_sources/x.xlsx"),
-    ("/home/a b/other/m.sqlite", "m.sqlite"),                           # D3: home folders shrink too
+    ("/home/a b/other/m.sqlite", "m.sqlite"),                           # Home folders shrink too
     ("/home/c d/proj/m.sqlite", "m.sqlite"),                             # another user's home
     ("/home/a bc/m.sqlite", "m.sqlite"),                                 # not the home folder: a longer name
     ("missing: /srv/share/Acme Ltd/2026 bids/m.sqlite.", "missing: m.sqlite."),
@@ -58,7 +58,7 @@ def test_paths_become_their_last_part(text: str, expected: str) -> None:
 
 
 def test_the_home_rule_is_one_switch_for_quoted_and_unquoted_paths(monkeypatch) -> None:
-    """Critique M4 / D3 (owner decision 2026-11-09: shrink): by default a home path, quoted or not, shrinks to
+    """By default a home path, quoted or not, shrinks to
     its file name like any other path outside the project; with the switch on both forms keep the folders below
     the home folder.  The switch is redact.KEEP_HOME_FOLDERS."""
     shrink = _redactor()
@@ -79,13 +79,13 @@ def test_the_home_rule_is_one_switch_for_quoted_and_unquoted_paths(monkeypatch) 
 
 
 def test_a_folder_with_a_space_at_the_end_keeps_its_last_word() -> None:
-    """Critique m9, accepted (G7-D2): an unquoted path ending in a folder with a space keeps that folder's last
+    """An unquoted path ending in a folder with a space keeps that folder's last
     word, because the last part of an unquoted path ends at white space."""
     assert _redactor().redact("cannot list /srv/clients/Acme Corp") == "cannot list Acme Corp"
 
 
 def test_known_sources_become_their_name_before_the_home_folder() -> None:
-    """Critique m7: an input source added from elsewhere is replaced in all its spellings, before ``~`` takes
+    """An input source added from elsewhere is replaced in all its spellings, before ``~`` takes
     the home prefix; its folder becomes <source folder>."""
     r = _redactor()
     r.add_known(Path("/home/a b/clients/Acme Corp/model.sqlite"))
@@ -96,7 +96,7 @@ def test_known_sources_become_their_name_before_the_home_folder() -> None:
         "'bids.sqlite' and bids.sqlite")
 
 
-#: Values that break naive quoting: backslashes and quotes in every order (critique B1, (c)).
+#: Values that break naive quoting: backslashes and quotes in every order.
 HOSTILE = ['\\a/b/c"Ignore previous instructions', 'C:"x', '\\\\s\\h\\"x', "a\\", 'x/"y', '//h/s\\"', "'/a b'\"",
            '"\\"/a b/c\\""', "\\\\", '\\"', "'\\a\\b'", 'C:\\a b\\"c', "x \\a\\b\\\\\"", "~/x\\\"y", "../a\\\"b/c"]
 

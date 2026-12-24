@@ -120,7 +120,7 @@ class TestDisplayFigure:
 
 
 class TestWheelRouting:
-    """A wheel event scrolls the plot only over the plot (review G19, C7-m7), by the right amount per platform."""
+    """A wheel event scrolls the plot only over the plot, by the right amount per platform."""
 
     def test_a_wheel_scroll_in_another_window_leaves_the_plot(self, tk_root):
         from flextool.gui.plot_canvas import PlotCanvas

@@ -6,10 +6,9 @@ post-resolution shape — no SpineDB, no scenario filtering, no default
 fill is applied by the reader (the caller is responsible for shaping
 the data exactly as a real source would have produced it).
 
-This is the migration-velocity unlock for Γ.1/Γ.2/Γ.3: every Direct /
-Projection / Derived helper takes an :class:`InputSource`, so test
-coverage no longer requires standing up sqlite or generating fixtures.
-See ``audit/db_direct_param_map.md §4.4`` and ``§8.3``.
+Every Direct / Projection / Derived helper takes an :class:`InputSource`,
+so test coverage does not require standing up sqlite or generating
+fixtures.
 """
 from __future__ import annotations
 
@@ -80,6 +79,11 @@ class InMemoryReader:
                 f"({entity_class!r}, {parameter_name!r})"
             ) from None
 
+    def parameter_in_map_order(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
+        """Mirror of :meth:`SpineDbReader.parameter_in_map_order`: the frame as given (the caller's row order is
+        the values' own order)."""
+        return self.parameter(entity_class, parameter_name)
+
     def parameter_default(self, entity_class: str, parameter_name: str) -> Any:
         return self._defaults.get((entity_class, parameter_name))
 
@@ -111,7 +115,7 @@ class InMemoryReader:
 
     def parameter_shape_info(self, entity_class: str,
                               parameter_name: str) -> "list[str | None]":
-        """Δ.17c — raw per-level ``index_name`` labels for the
+        """Raw per-level ``index_name`` labels for the
         parameter.
 
         InMemoryReader callers author frames already in the post-
@@ -238,10 +242,3 @@ class InMemoryReader:
             f"defaults={len(self._defaults)})"
         )
 
-    @property
-    def known_classes(self) -> list[str]:
-        return sorted(self._entities)
-
-    @property
-    def known_parameters(self) -> list[tuple[str, str]]:
-        return sorted(self._parameters)

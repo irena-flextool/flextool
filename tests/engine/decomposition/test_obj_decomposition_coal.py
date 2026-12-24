@@ -5,8 +5,7 @@ Active features in ``work_coal/``: slack + commodity-buy-eff + maxFlow
 ``sol.obj`` to ~1e-9 rel.
 
 A failure prints the per-component dict, so any double-count or
-sign-flip on the §1, §2, or §6 sections of ``audit/objective_audit.md``
-is immediately localised.
+sign-flip in an objective term is immediately localised.
 """
 
 import pytest

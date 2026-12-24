@@ -6,7 +6,7 @@ invariant #3 — never a checked-in ``.sqlite``), writes a
 group under the existing ``reserve`` alternative, then reads it back
 through the REAL :class:`SpineDbReader` cascade.  This exercises the
 SpineDB ``parameter_explicit`` path that the in-memory loader unit tests
-(``test_direct_params_delta4.py``) cannot.
+(``test_direct_params_scalar_parity.py``) cannot.
 
 Note: the ``network_coal_wind_reserve`` scenario's reserve providers are
 generators (coal / wind), NOT storage-backed, so the new coupling

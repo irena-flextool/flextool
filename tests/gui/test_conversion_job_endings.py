@@ -1,0 +1,187 @@
+"""The window's Excel conversion jobs end, whatever happens: a failed step of "Update" ends its job as failed, and
+an xlsx pre-conversion that a project switch dropped neither crashes nor touches the window that follows.
+
+"Update" of ``old.xlsx`` (data version 80) keeps the workbook as it was, as ``old.v80.bak.xlsx``, and replaces
+``old.xlsx`` with the export only when the export succeeded: after a failed export ``old.xlsx`` still holds its
+bytes and no copy is made; the export's work file never stays behind in ``intermediate/``.
+
+Tk-free: the methods run unbound on stand-in hosts, the child processes are stand-ins and the worker threads run
+when the test says.  "Update" runs three children: the import, the migration (``flextool-migrate-database
+--new-database``, so the notes of its steps are in the job log) and the export.  Expected values by hand: a step that
+exits 1 → the job finished once, as failed, and the input list refreshed once; before, the job stayed RUNNING (no
+finish) and nothing was posted.
+"""
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import flextool.process_inputs as process_inputs
+import flextool.process_inputs.workbook_import as workbook_import
+from flextool.gui.main_window import _conversion
+from flextool.gui.main_window._conversion import ConversionMixin
+
+
+class _Manager:
+    """The parts of ExecutionManager the conversion jobs use."""
+
+    def __init__(self, returncodes: list[int] = ()) -> None:
+        self._lock = threading.Lock()
+        self._converted_xlsx: set[Path] = set()
+        self.finished: list[tuple[int, bool]] = []
+        self.lines: list[str] = []
+        self.cmds: list[list[str]] = []
+        self._codes = iter(returncodes)
+
+    def stream_child(self, job, cmd, **_kwargs) -> int:
+        """Each started child prints one line and exits with the next code of *returncodes*."""
+        self.cmds.append(list(cmd))
+        self.append_stdout(job.job_id, "a line")
+        return next(self._codes)
+
+    def add_auxiliary_job(self, _type, _label, _key, **_kwargs):
+        return SimpleNamespace(job_id=7, process=None)
+
+    def append_stdout(self, _job_id: int, line: str) -> None:
+        self.lines.append(line)
+
+    def finish_job(self, job_id: int, ok: bool) -> None:
+        self.finished.append((job_id, ok))
+
+
+class _Thread:
+    """Keeps the worker; ``run_now`` runs it (``start`` does, unless *deferred*)."""
+
+    started: list["_Thread"] = []
+    deferred = False
+
+    def __init__(self, target, daemon: bool = False) -> None:
+        self._target = target
+
+    def start(self) -> None:
+        _Thread.started.append(self)
+        if not _Thread.deferred:
+            self._target()
+
+    def run_now(self) -> None:
+        self._target()
+
+
+@pytest.fixture(autouse=True)
+def _threads(monkeypatch: pytest.MonkeyPatch):
+    _Thread.started = []
+    _Thread.deferred = False
+    monkeypatch.setattr(_conversion.threading, "Thread", _Thread)
+
+
+@pytest.mark.parametrize("returncodes", [[1], [0, 1], [0, 0, 1]],
+                         ids=["import fails", "migration fails", "export fails"])
+def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncodes) -> None:
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    (project / "input_sources" / "old.xlsx").write_bytes(b"xlsx")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    monkeypatch.setattr(process_inputs, "detect_excel_format",
+                        lambda _p: SimpleNamespace(format=process_inputs.ExcelFormat.SELF_DESCRIBING, version=None))
+    plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
+    monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
+    monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
+
+    manager = _Manager(returncodes)
+    posted: list = []
+    host = SimpleNamespace(
+        current_project="P", execution_mgr=manager, execution_window=None,
+        _ensure_execution_mgr=lambda: None, _open_or_raise_execution_window=lambda: None,
+        _refresh_input_sources=lambda: None, post_to_main=lambda fn, *args: posted.append(fn),
+    )
+    ConversionMixin._update_xlsx_version(host, "old.xlsx")
+
+    assert manager.finished == [(7, False)]
+    assert posted == [host._refresh_input_sources]
+
+
+class _ExportingManager(_Manager):
+    """The export child (the command with ``--units-row``) writes its target, the path before that flag."""
+
+    def stream_child(self, job, cmd, **kwargs) -> int:
+        code = super().stream_child(job, cmd, **kwargs)
+        if "--units-row" in cmd and code == 0:
+            Path(cmd[cmd.index("--units-row") - 1]).write_bytes(b"updated")
+        return code
+
+
+@pytest.mark.parametrize("returncodes", [[0, 0, 0], [0, 0, 1]], ids=["export succeeds", "export fails"])
+def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncodes) -> None:
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    workbook = project / "input_sources" / "old.xlsx"
+    workbook.write_bytes(b"version 80")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    monkeypatch.setattr(process_inputs, "detect_excel_format",
+                        lambda _p: SimpleNamespace(format=process_inputs.ExcelFormat.SELF_DESCRIBING, version=80))
+    plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
+    monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
+    monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
+
+    manager = _ExportingManager(returncodes)
+    host = SimpleNamespace(
+        current_project="P", execution_mgr=manager, execution_window=None,
+        _ensure_execution_mgr=lambda: None, _open_or_raise_execution_window=lambda: None,
+        _refresh_input_sources=lambda: None, post_to_main=lambda fn, *args: None,
+    )
+    ConversionMixin._update_xlsx_version(host, "old.xlsx")
+
+    kept = project / "input_sources" / "old.v80.bak.xlsx"
+    migrate = manager.cmds[1]
+    assert migrate[-3] == "flextool.cli.cmd_migrate_database" and migrate[-1] == "--new-database"
+    assert Path(migrate[-2]).name == "temp_import.sqlite"
+    if returncodes == [0, 0, 0]:
+        assert manager.finished == [(7, True)]
+        assert workbook.read_bytes() == b"updated"
+        assert kept.read_bytes() == b"version 80"
+    else:
+        assert manager.finished == [(7, False)]
+        assert workbook.read_bytes() == b"version 80"
+        assert not kept.exists()
+    assert list((project / "intermediate").iterdir()) == []
+
+
+def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A conversion of ``model.xlsx`` runs; "Stop and switch" drops the window's manager (``execution_mgr = None``)
+    before the killed importer's output ends.  The worker finishes the job on the manager it started with (before:
+    ``AttributeError`` on ``None``, the completion never posted), and the posted completion is ignored by the
+    window that now has no (or another) manager: the next conversion does not start and nothing fails."""
+    project = tmp_path / "projects" / "P"
+    xlsx = project / "input_sources" / "model.xlsx"
+    xlsx.parent.mkdir(parents=True)
+    xlsx.write_bytes(b"xlsx")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=False)
+    monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
+    monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
+    _Thread.deferred = True
+
+    manager = _Manager([-9])
+    posted: list = []
+    started_next: list = []
+    host = SimpleNamespace(
+        current_project="P", execution_mgr=manager, execution_window=None,
+        _xlsx_conversion_queue=[("model.xlsx", xlsx)], _open_or_raise_execution_window=lambda: None,
+        post_to_main=lambda fn, *args: posted.append((fn, args)),
+        _xlsx_convert_next=lambda: started_next.append(1),
+        _xlsx_preconversion_done=lambda success: started_next.append(success),
+        _xlsx_converting_sources={xlsx},
+    )
+    host._xlsx_one_source_finished = lambda *args: ConversionMixin._xlsx_one_source_finished(host, *args)
+    ConversionMixin._xlsx_convert_next(host)
+
+    host.execution_mgr = None                   # "Stop and switch"
+    _Thread.started[0].run_now()
+
+    assert manager.finished == [(7, False)]
+    [(fn, args)] = posted
+    fn(*args)
+    assert started_next == []

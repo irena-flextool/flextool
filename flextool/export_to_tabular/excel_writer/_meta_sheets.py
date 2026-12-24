@@ -1,4 +1,4 @@
-"""The scenario, alternative, version and navigate sheets.
+"""The scenario, alternative and navigate sheets.
 
 Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstring)."""
 
@@ -22,6 +22,12 @@ from flextool.export_to_tabular.formatting import (
     FONT_NAVIGATE_LINK,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import (
+    INDEX_LABEL,
+    NAVIGATE_VERSION_CELL,
+    NAVIGATE_VERSION_LABEL,
+    SCENARIO_DESCRIPTION,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -32,7 +38,6 @@ from flextool.export_to_tabular.sheet_config import SheetSpec
 def write_scenario_sheet(
     ws: Worksheet,
     db_contents: DatabaseContents,
-    include_stochastics: bool = False,
 ) -> None:
     """Write the scenario sheet with formatting.
 
@@ -41,6 +46,7 @@ def write_scenario_sheet(
         Row 2: index:   | scenario_1 | scenario_2 | ...
         Row 3: base_alternative | alt | alt | ...
         Row 4-33: alternative_1..30 | ...
+        Row 34: description | description of scenario_1 | ...  (below the last alternative row)
     """
     scenarios = db_contents.scenarios
     font_dark = Font(color=Color(theme=1, tint=0.0))
@@ -50,7 +56,7 @@ def write_scenario_sheet(
     cell_b1.font = font_dark
 
     # Row 2: 'index:' | scenario names
-    ws.cell(row=2, column=1, value="index:")
+    ws.cell(row=2, column=1, value=INDEX_LABEL)
     for col_idx, sc in enumerate(scenarios, start=2):
         cell = ws.cell(row=2, column=col_idx, value=sc["name"])
         cell.fill = FILL_ENTITY_HEADER
@@ -80,6 +86,15 @@ def write_scenario_sheet(
             if alt_idx < len(alts):
                 cell = ws.cell(row=row, column=col_idx, value=alts[alt_idx][0])
                 cell.font = font_dark
+
+    # The description row, below the alternative rows (the import ranks the alternatives by their rows)
+    row = 4 + total_alt_rows
+    cell_label = ws.cell(row=row, column=1, value=SCENARIO_DESCRIPTION)
+    cell_label.fill = FILL_PARAM_HEADER
+    cell_label.font = font_dark
+    for col_idx, sc in enumerate(scenarios, start=2):
+        if sc.get("description"):
+            ws.cell(row=row, column=col_idx, value=sc["description"]).font = font_dark
 
     add_navigate_link(ws)
     columns: dict[int, tuple[str, int]] = {1: ("key", 1)}
@@ -121,29 +136,6 @@ def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> Non
 
 
 # ---------------------------------------------------------------------------
-# Version sheet
-# ---------------------------------------------------------------------------
-
-
-def write_version_sheet(
-    ws: Worksheet,
-    version: float | None,
-    metadata_rows: list[tuple[str, str]] | None = None,
-) -> None:
-    """Write the version sheet: the version in A1, then one row per
-    behaviour-change marker and installed extension (name in column A, value
-    in column B)."""
-    if version is not None:
-        version_int = int(version) if version == int(version) else version
-        ws.cell(row=1, column=1, value=f"Generated from FlexTool sqlite version: {version_int}")
-    else:
-        ws.cell(row=1, column=1, value="Generated from FlexTool sqlite")
-    for i, (name, value) in enumerate(metadata_rows or ()):
-        ws.cell(row=2 + i, column=1, value=name)
-        ws.cell(row=2 + i, column=2, value=value)
-
-
-# ---------------------------------------------------------------------------
 # Navigate sheet
 # ---------------------------------------------------------------------------
 
@@ -151,7 +143,7 @@ def write_version_sheet(
 def write_navigate_sheet(
     ws: Worksheet,
     all_specs: list[SheetSpec],
-    navigate_groups: list[dict[str, Any]] | None = None,
+    navigate_groups: list[dict[str, Any]],
     version: float | None = None,
     metadata_rows: list[tuple[str, str]] | None = None,
 ) -> None:
@@ -159,7 +151,7 @@ def write_navigate_sheet(
 
     Args:
         ws: Target worksheet.
-        all_specs: All sheet specifications (used for fallback if no groups).
+        all_specs: All sheet specifications.
         navigate_groups: Navigate group configuration from export_settings.yaml.
         version: FlexTool DB version to display.
         metadata_rows: Behaviour-change markers and installed extensions of the
@@ -168,11 +160,6 @@ def write_navigate_sheet(
     """
     # Build set of sheet names that actually exist in the workbook specs
     existing_sheets: set[str] = {spec.sheet_name for spec in all_specs if spec.layout != "navigate"}
-
-    if not navigate_groups:
-        # Fallback: flat 3-column list (original behaviour)
-        _write_navigate_flat(ws, all_specs, existing_sheets)
-        return
 
     # --- Row 1: column headers ---
     ws.cell(row=1, column=1, value="Constants")
@@ -197,14 +184,15 @@ def write_navigate_sheet(
         if text:
             ws.cell(row=1 + i, column=6, value=text)
 
-    # --- Version info at E15 ---
+    # --- Version info (F15) and the metadata rows below it ---
+    row, col = NAVIGATE_VERSION_CELL
     if version is not None:
         version_int = int(version) if version == int(version) else version
-        ws.cell(row=15, column=6, value="FlexTool DB version:")
-        ws.cell(row=15, column=7, value=version_int)
+        ws.cell(row=row, column=col, value=NAVIGATE_VERSION_LABEL)
+        ws.cell(row=row, column=col + 1, value=version_int)
     for i, (name, value) in enumerate(metadata_rows or ()):
-        ws.cell(row=16 + i, column=6, value=name)
-        ws.cell(row=16 + i, column=7, value=value)
+        ws.cell(row=row + 1 + i, column=col, value=name)
+        ws.cell(row=row + 1 + i, column=col + 1, value=value)
 
     # --- Write grouped rows ---
     current_row = 2  # start after header row
@@ -269,47 +257,5 @@ def write_navigate_sheet(
                 ws.cell(row=current_row, column=5, value=dims)
                 ws.cell(row=current_row, column=6, value=orientation)
                 current_row += 1
-
-    auto_column_width(ws)
-
-
-def _write_navigate_flat(
-    ws: Worksheet,
-    all_specs: list[SheetSpec],
-    existing_sheets: set[str],
-) -> None:
-    """Fallback: write a flat 3-column navigate sheet (original behaviour)."""
-    constants: list[str] = []
-    periodic: list[str] = []
-    timeseries: list[str] = []
-
-    for spec in all_specs:
-        if spec.layout == "navigate":
-            continue
-        elif spec.layout in ("periodic", "nested_periodic"):
-            periodic.append(spec.sheet_name)
-        elif spec.layout == "timeseries":
-            timeseries.append(spec.sheet_name)
-        else:
-            constants.append(spec.sheet_name)
-
-    ws.cell(row=1, column=1, value="Constants")
-    ws.cell(row=1, column=2, value="Periodic")
-    ws.cell(row=1, column=3, value="Timeseries")
-
-    for row_idx, name in enumerate(constants, start=2):
-        cell = ws.cell(row=row_idx, column=1, value=name)
-        cell.hyperlink = f"#{name}!A1"
-        cell.font = FONT_NAVIGATE_LINK
-
-    for row_idx, name in enumerate(periodic, start=2):
-        cell = ws.cell(row=row_idx, column=2, value=name)
-        cell.hyperlink = f"#{name}!A1"
-        cell.font = FONT_NAVIGATE_LINK
-
-    for row_idx, name in enumerate(timeseries, start=2):
-        cell = ws.cell(row=row_idx, column=3, value=name)
-        cell.hyperlink = f"#{name}!A1"
-        cell.font = FONT_NAVIGATE_LINK
 
     auto_column_width(ws)

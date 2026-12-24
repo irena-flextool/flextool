@@ -23,6 +23,18 @@ Entities with two or more dimensions:
 
 See the other pages of this section for more detailed explanations.
 
+Names: a one-dimensional entity's name must not hold a comma or start or end with a single quote (`'`): the model's
+results are read back from the solver by these names, and such an entity would lose its results.  A `solve` name is
+also part of the names of the files of its runs, so it must not hold `/`, `\`, `< > : " | ? *` or a control
+character, end with a dot or a space, or be a device name of Windows (`CON`, `NUL`, `COM1`, ...), and it must not end
+with `_roll_<number>`, the names FlexTool gives the rolls of a rolling solve.  Period and time step names are
+indices too, so the same comma and quote rules hold for them; a period name is also the end of the name of a nested
+solve that runs one period of its parent (`<solve>_<period>`), so it must not hold `/`, `\`, `< > : " | ? *` or a
+control character, nor end with `_roll_<number>`.  A time step name may hold a colon (`2030-01-01T00:00`).  A
+`unit` and a `connection` cannot share a name (both are processes of the model; a node or storage may share a name
+with anything).  A run
+with such a name stops when it reads its input, naming every one.
+
 ![Simple example grid](../img/tutorial/simple_grid.png)
 
 
@@ -30,7 +42,7 @@ See the other pages of this section for more detailed explanations.
 
 ### Timesteps and periods
 
-FlexTool has two different kinds of time varying parameters. The first one represents a regular timeline based on timesteps. The duration of each timestep can be defined by the user. There can be multiple timelines in the database - the user needs to define which timeline to use (and what parts of the timeline should be used, as will be explained later). The timestep names in the timeline are defined by the user - they can be abstract like 't0001' or follow a datetime format of choice. However, the timestep names between different timelines must remain unique (usually there should be only one timeline in a database and therefore no issues).
+FlexTool has two different kinds of time varying parameters. The first one represents a regular timeline based on timesteps. The duration of each timestep can be defined by the user. There can be multiple timelines in the database - the user needs to define which timeline to use (and what parts of the timeline should be used, as will be explained later). The timestep names in the timeline are defined by the user - they can be abstract like 't0001' or follow a datetime format of choice. The order of the timestep_duration map is the order of time, so the names need not sort in that order as text ('t1', 't2', ..., 't10' works as well as 't0001', 't0002', ...); the same holds for period names, whose order is the order a solve lists them in. However, the timestep names between different timelines must remain unique (usually there should be only one timeline in a database and therefore no issues).
 
 The second time varying dimension is `period`, which is typically used to depict assumptions about the future. One model can include multiple `solves` that the model will solve in sequence (to allow multi-stage modelling). Each solve can include multiple `periods` (so that the user can change parameter values for different parts of the future).
 
@@ -39,6 +51,10 @@ A parameter of particular type can be either constant/time-varying or constant/p
 The time steps of a time series must be time steps of a timeline (the names are case sensitive). A time series may be longer than what the model uses (a full year with a timeset that picks two weeks is fine), but a value whose time step is not a step of any timeline of the scenario is not used: FlexTool prints a warning that names the parameter, the entities and the first such steps (for example hourly data on a 3-hour timeline, or the stamps of another year). A time series with none of its steps on a timeline is an error. The branch names of a stochastic time series and the periods of a period+time map are not time steps and are not checked; neither is a map keyed by the periods of another scenario (that entity gets no value in this scenario). Date-time stamps are compared as dates, so `2050-01-01 00:00` matches the step `2050-01-01T00:00:00`. A time series whose steps are all on a timeline of another scenario (its `timestep_duration` is in an alternative this scenario does not include) gets a warning, not an error.
 
 The keys of a period map must be periods named somewhere in the database: in the `period_timeset`, the period lists or `years_represented` of some solve (of any scenario), the first level of `stochastic_branches`, a stochastic branch period (the period, an underscore and the branch name, such as `p2035_high`), or `model.periods_available`. A key that is none of these (a typing mistake such as `y2020` for `p2020`, or `2020`) stops the run with an error that names the entity, the parameter, the key and the closest period. When the data covers more years than the solves use (a 2020-2050 trajectory for a model that solves 2030), list the extra periods in `model.periods_available`.
+
+Each parameter takes the value types its description lists (a constant, a map with a given number of index levels, an array). Spine Toolbox does not enforce that list, so FlexTool checks every value before the run: a value of another type (an array where a time map is expected, a map for a parameter that takes only a constant, a map whose branches have different numbers of index levels) stops the run with an error that names the entity, the parameter, the alternative and the types the parameter takes.
+
+A time-varying value can also be stored as a Spine Toolbox *time series* (fixed or variable resolution, also inside a map such as a stochastic branch). FlexTool reads it as the time map of its time stamps, each written as `2050-01-01T00:00:00`, so its stamps must be the time steps of a timeline named by date and time in that form; on a timeline with steps such as `t0001` none of its keys is a time step and the run stops, saying the value is a time series. A time series that repeats or ignores the year has no single time stamp per value and is refused.
 
 **Recommendation — name the Map index for parameters that accept both `period` and `time`.** A few parameters accept *either* a period map or a time series (for example the flowGroup `min_instant_flow` / `max_instant_flow` limits, which accept "Constant, period, time or period+time"). Period and time Maps look structurally identical in Spine Toolbox — both are 1-dimensional Maps — so FlexTool tells them apart from the Map's `index_name`. Set it explicitly to **`period`** or **`time`** when authoring such a Map. If you leave the default (Spine stores it as `x`), FlexTool falls back to inspecting the Map's index *values* and matching them against the model's period and timestep names to guess the intended axis; this works when the keys clearly belong to one set, but is ambiguous if they don't. The guess is made per entity: a map whose keys are periods of another solve only (not of this one) gives that entity no value in that solve (the same as if nothing had been authored for it, so the parameter's own default applies) — it never affects any other entity's value. A map whose keys are periods of no solve in the database and no timesteps stops the run: keys that look like timesteps (`t0099`, `T0001`, a date-time stamp) with the time-series error, other keys (`p2050`) with the period-key error. Keys that match *both* a period and a timestep name are an error. Setting `index_name` removes the guesswork. (Parameters that accept only one of the two — e.g. `inflow` is time-only — are never ambiguous and need no `index_name`.)
 
@@ -359,8 +375,8 @@ result labels of that node follow it. Time steps are hours, so the node's *rate*
 | `invest_cost`, `fixed_cost`, `net_salvage_value` of a unit whose capacity is on the node | CUR/kW | CUR per 0.001 m3/h | CUR/kW_th |
 | `invest_cost_energy`, `fixed_cost_energy` of a storage on the node | CUR/kWh | CUR per 0.001 m3 | CUR/kWh_th |
 
-The rule: a unit ending in `Wh` drops the `h` for the rate (MWh → MW, MWh_th → MW_th, kWh → kW), any other unit
-gets `/h` (m3 → m3/h, t → t/h). The value is case-sensitive (`mwh` gives `mwh/h`). It is a label only: FlexTool
+The rule: a watt-hour unit (`Wh`, `kWh`, `MWh`, `GWh`, `TWh`, optionally with a `_<suffix>`) drops the `h` for the
+rate (MWh → MW, MWh_th → MW_th, kWh → kW), any other unit gets `/h` (m3 → m3/h, t → t/h, Wheat_t → Wheat_t/h). The value is case-sensitive (`mwh` gives `mwh/h`). It is a label only: FlexTool
 changes no number. Set the amount unit, not the rate: `m3`, not `m3/h` (FlexTool warns about a value that looks
 like a rate).
 

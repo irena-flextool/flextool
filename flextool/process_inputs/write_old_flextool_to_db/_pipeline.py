@@ -5,10 +5,11 @@ Part of :mod:`flextool.process_inputs.write_old_flextool_to_db` (see the package
 
 from __future__ import annotations
 
-from spinedb_api import DatabaseMapping, SpineDBAPIError
+from spinedb_api import SpineDBAPIError
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
+from flextool.process_inputs.write_self_describing_to_db import purge_database
 from flextool.process_inputs.read_old_flextool import (
     OldFlexToolData,
     SensitivityOverride,
@@ -18,6 +19,8 @@ from flextool.process_inputs.write_old_flextool_to_db._report import (
     _Counters,
 )
 from flextool.process_inputs.write_old_flextool_to_db._helpers import (
+    _add_item,
+    _add_scenario,
     _get_master_param,
     logger,
 )
@@ -61,26 +64,6 @@ from flextool.process_inputs.write_old_flextool_to_db._sensitivities import (
 # ---------------------------------------------------------------------------
 
 
-def _purge_database(db: DatabaseMapping) -> None:
-    """Remove data from the database before import.
-
-    Purges entities, alternatives, scenarios, and parameter values, but keeps
-    entity classes and parameter definitions (from the template).
-    """
-    from spinedb_api import Asterisk
-
-    try:
-        db.remove_parameter_value(id=Asterisk)
-        db.remove_entity(id=Asterisk)
-        db.remove_alternative(id=Asterisk)
-        db.remove_scenario(id=Asterisk)
-        db.commit_session("Purged database before old FlexTool import")
-    except NothingToCommit:
-        pass
-    except SpineDBAPIError as exc:
-        raise RuntimeError(f"Failed to purge database: {exc}") from exc
-
-
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -116,7 +99,7 @@ def write_old_flextool_to_db(
     with open_database_mapping(db_url, create=False, upgrade=True) as db:
         if purge:
             logger.info("Purging existing data...")
-            _purge_database(db)
+            purge_database(db, message="Purged database before old FlexTool import")
 
         # Tracking sets to avoid duplicate add calls
         entities_added: set[tuple[str, tuple[str, ...]]] = set()
@@ -126,11 +109,8 @@ def write_old_flextool_to_db(
         if _get_master_param(data, "mode invest") == 1:
             counters.assumptions.extend(_online_in_invest_note(data, None))
 
-        # Add the alternative
-        try:
-            db.add_alternative(name=alternative_name)
-        except SpineDBAPIError:
-            pass  # May already exist
+        # Add the alternative (one already there, with --no-purge, is used)
+        _add_item(db, "alternative", counters, name=alternative_name)
 
         # Write in dependency order:
         # 1. Commodities and fuel market nodes
@@ -178,12 +158,7 @@ def write_old_flextool_to_db(
                                   entities_added, entity_alts_added)
 
         # 11. Create a scenario that uses our alternative
-        db.add_scenario_item(name=alternative_name)
-        db.add_scenario_alternative_item(
-            scenario_name=alternative_name,
-            alternative_name=alternative_name,
-            rank=1,
-        )
+        _add_scenario(db, alternative_name, [alternative_name], counters)
         logger.info("Created scenario '%s'.", alternative_name)
 
         # Commit everything

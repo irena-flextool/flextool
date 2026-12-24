@@ -47,7 +47,9 @@ def _calib_spec(scenario: str) -> CalibJobSpec:
     return CalibJobSpec(
         db_url="sqlite:///m.sqlite",
         scenario=scenario,
+        source_number=1,
         iterations=1,
+        sizing="timed",
     )
 
 
@@ -78,7 +80,7 @@ def test_streams_stdout_and_finishes_success(tmp_path: Path, monkeypatch) -> Non
     )
     runner.wait(timeout=30)
 
-    job = _find_job(mgr, "calibrate:base")
+    job = _find_job(mgr, "calibrate:base_1")
     assert job.status == JobStatus.SUCCESS
     assert job.job_type == JobType.OUTPUT_ACTION
     assert job.display_name == "Calibrate: base"
@@ -89,34 +91,30 @@ def test_streams_stdout_and_finishes_success(tmp_path: Path, monkeypatch) -> Non
     assert any("-c" in line for line in job.stdout_lines[:2])
 
 
-def test_a_bare_result_folder_of_another_source_is_not_cleared(tmp_path: Path, monkeypatch) -> None:
-    """Item 240 review b1 F3: ``output_parquet/base/`` holds source 1's results (``bare_output_owners``).
-    Calibrating ``base`` from source 2 would clear it, so that job fails at once, naming the folder and both
-    sources, and the folder is untouched; from source 1 it starts."""
-    monkeypatch.setattr(cj, "build_calibrate_command",
-                        lambda *a, **k: _fake_argv("import sys; print('calibrating'); sys.exit(0)"))
-    results = tmp_path / "output_parquet" / "base"
-    results.mkdir(parents=True)
-    (results / "unit__dt.parquet").write_text("source 1", encoding="utf-8")
+def test_the_window_calibrates_into_the_folder_of_the_scenarios_source(tmp_path: Path, monkeypatch) -> None:
+    """R05 B5: ``base`` of source 2 is calibrated into ``output_parquet/base_2/`` (``--output-subdir base_2``), its
+    work folder is ``work/calibrate_base_2``; the legacy bare ``base/`` of source 1 is never named.  Before, the
+    command named no subdir, so the calibration wrote and cleared ``output_parquet/base/``."""
+    seen: list[dict] = []
+
+    def _record(*args, **kwargs):
+        seen.append(kwargs)
+        return _fake_argv("import sys; sys.exit(0)")
+
+    monkeypatch.setattr(cj, "build_calibrate_command", _record)
     mgr = _make_manager(tmp_path)
     runner = _SerialRunner("test")
     launch_calibration_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, bare_output_owners={"base": 1},
-        jobs=[CalibJobSpec(db_url="sqlite:///m2.sqlite", scenario="base", iterations=1, source_number=2)],
+        mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner,
+        jobs=[CalibJobSpec(db_url="sqlite:///m2.sqlite", scenario="base", source_number=2, iterations=1,
+                           sizing="timed")],
     )
     runner.wait(timeout=30)
-    job = _find_job(mgr, "calibrate:refused")
-    assert job.status == JobStatus.FAILED
-    assert any("from input source 1, not from source 2" in line and str(results) in line for line in job.stdout_lines)
-    assert not [j for j in mgr.get_jobs() if j.action_key == "calibrate:base"]
-    assert (results / "unit__dt.parquet").read_text(encoding="utf-8") == "source 1"
-
-    launch_calibration_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, bare_output_owners={"base": 1},
-        jobs=[CalibJobSpec(db_url="sqlite:///m1.sqlite", scenario="base", iterations=1, source_number=1)],
-    )
-    runner.wait(timeout=30)
-    assert _find_job(mgr, "calibrate:base").status == JobStatus.SUCCESS
+    (kwargs,) = seen
+    assert kwargs["output_subdir"] == "base_2"
+    assert kwargs["output_location"] == str(tmp_path)
+    assert Path(kwargs["work_dir"]) == tmp_path / "work" / "calibrate_base_2"
+    assert _find_job(mgr, "calibrate:base_2").status == JobStatus.SUCCESS
 
 
 def test_nonzero_exit_144_marks_failed(tmp_path: Path, monkeypatch) -> None:
@@ -132,7 +130,7 @@ def test_nonzero_exit_144_marks_failed(tmp_path: Path, monkeypatch) -> None:
     )
     runner.wait(timeout=30)
 
-    job = _find_job(mgr, "calibrate:s1")
+    job = _find_job(mgr, "calibrate:s1_1")
     assert job.status == JobStatus.FAILED
     assert "boom before exit" in job.stdout_lines
     assert "Process exited with code 144" in job.stdout_lines
@@ -262,7 +260,7 @@ def test_calibration_jobs_are_serialized(tmp_path: Path, monkeypatch) -> None:
     assert events == ["ENTER", "EXIT"] * 3, events
     # Sanity: all three jobs exist and succeeded.
     for name in ("a", "b", "c"):
-        assert _find_job(mgr, f"calibrate:{name}").status == JobStatus.SUCCESS
+        assert _find_job(mgr, f"calibrate:{name}_1").status == JobStatus.SUCCESS
 
 
 # --------------------------------------------------------------------------- #
@@ -384,7 +382,7 @@ def test_stopping_a_calibration_job_records_the_engine_run_as_killed(tmp_path: P
     while not (log.exists() and "sleeping" in log.read_text(encoding="utf-8")):
         assert time.monotonic() < deadline, "the stub engine did not start"
         time.sleep(0.05)
-    job = _find_job(mgr, "calibrate:base")
+    job = _find_job(mgr, "calibrate:base_1")
     tree = psutil.Process(job.process.pid).children(recursive=True)
     assert len(tree) == 2  # the supervisor and its engine
     stop_file = getattr(job, "stop_file", None)
@@ -398,6 +396,86 @@ def test_stopping_a_calibration_job_records_the_engine_run_as_killed(tmp_path: P
     assert record["state"] == "killed"
     assert record["error"]["message"] == "stopped from the FlexTool window"
     assert job.status == JobStatus.KILLED
-    assert "calibrator went on" not in job.stdout_lines  # the calibrator itself was stopped first
+    # The calibrator is not killed with its supervisors: it goes on after its solve stopped (the real one then
+    # puts the earlier calibration back) and ends by itself.
+    assert "calibrator went on" in job.stdout_lines
     assert not any(p.is_running() and p.status() != psutil.STATUS_ZOMBIE for p in tree)
     assert stop_file is not None and not stop_file.parent.exists()
+
+
+def test_a_stopped_calibration_that_does_not_end_is_killed_after_its_grace(tmp_path: Path, monkeypatch) -> None:
+    """A calibrator that ignores its stop file is killed once its grace (here 0.5 s) is over."""
+    import threading
+    import time
+
+    monkeypatch.setattr(em, "AUX_RESTORE_GRACE_S", 0.5)
+    script = "import time; print('started', flush=True); time.sleep(60)"
+    monkeypatch.setattr(cj, "build_calibrate_command", lambda *a, **k: _fake_argv(script))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+    launch_calibration_jobs(mgr, python_exe=sys.executable, project_path=tmp_path,
+                            jobs=[_calib_spec("base")], runner=runner)
+    job = _find_job(mgr, "calibrate:base_1")
+    deadline = time.monotonic() + 30
+    while "started" not in job.stdout_lines:
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    proc = job.process
+    started = time.monotonic()
+    mgr.kill_job(job.job_id)
+    for stopper in [w for w in mgr._live_waits if isinstance(w, threading.Thread)]:
+        stopper.join(30)
+    runner.wait(timeout=30)
+    assert proc.poll() is not None
+    assert time.monotonic() - started < 20  # the grace, not the script's 60 s
+    assert job.status == JobStatus.KILLED
+
+
+# --------------------------------------------------------------------------- #
+# Queued jobs are listed at once and stopped by "Kill all"
+# --------------------------------------------------------------------------- #
+
+def test_kill_all_stops_the_queued_calibrations(tmp_path: Path, monkeypatch) -> None:
+    """Calibrations a, b, c (2 s each): all three are listed at once (a RUNNING, b and c PENDING); "Kill all" while
+    a runs stops all three and b and c never start (before, only a was listed and stopped, then b and c ran).  A
+    project switch stops the old project's jobs with the same ``kill_all``."""
+    import time
+
+    marker = tmp_path / "started.txt"
+    script = "import sys, time; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n'); time.sleep(2)"
+    names = iter(["a", "b", "c"])
+    monkeypatch.setattr(cj, "build_calibrate_command",
+                        lambda *a, **k: _fake_argv(script, str(marker), next(names)))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+    launch_calibration_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner,
+                            jobs=[_calib_spec("a"), _calib_spec("b"), _calib_spec("c")])
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert [(j.display_name, j.status) for j in mgr.get_jobs()] == [
+        ("Calibrate: a", JobStatus.RUNNING), ("Calibrate: b", JobStatus.PENDING), ("Calibrate: c", JobStatus.PENDING)]
+    assert mgr.has_pending_or_running()
+
+    mgr.kill_all()
+    runner.wait(timeout=60)
+    assert [j.status for j in mgr.get_jobs()] == [JobStatus.KILLED] * 3
+    assert marker.read_text(encoding="utf-8").split() == ["a"]
+    assert not mgr.has_pending_or_running()
+
+
+def test_a_removed_queued_rp_run_does_not_start(tmp_path: Path, monkeypatch) -> None:
+    """An RP run removed from the list while it waits is not run."""
+    marker = tmp_path / "ran.txt"
+    script = "import sys, time; time.sleep(0.5); open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')"
+    names = iter(["first", "second"])
+    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv(script, str(marker), next(names)))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+    launch_rp_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner,
+                   jobs=[RpJobSpec(db_url="sqlite:///m.sqlite", scenario=s, n_rp=2, period_length=24)
+                         for s in ("first", "second")])
+    mgr.remove_job(_find_job(mgr, "rp:second").job_id)
+    runner.wait(timeout=30)
+    assert marker.read_text(encoding="utf-8").split() == ["first"]

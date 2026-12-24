@@ -29,6 +29,7 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import first_steps, in_solve_order, step_position
 
 # Below this h the closed forms lose digits to cancellation; the series is used instead (truncation < 1e-19
 # relative at h = 1e-2).
@@ -201,16 +202,20 @@ def state_links(d, *, has_rp: bool, has_nsb: bool) -> list[StateLink]:
     if _has_rows(d.storage_bind_within_period) and _has_rows(d.dtttdt_within_period):
         # bind_within_period: t⁻ is the previous step of the period; the first step of each period wraps to the
         # period's own last step.  A node whose first period continues from the carry (scope_carry_nodes) has no
-        # wrap at the solve's first step.  In a split realization roll the lag crosses the seam (_seam_split).
-        looping = without_nodes(d.storage_bind_within_period, carry)
-        if looping is not None:
-            links += _seam_split(StateLink("state_change_wp", looping, d.dtttdt_within_period,
-                                           "t_previous_within_period", False, True))
-        carried = _scope_carried(d.storage_bind_within_period, carry)
-        lag = _without_first_steps(d, d.dtttdt_within_period) if carried is not None else None
-        if lag is not None:
-            links += _seam_split(StateLink("state_change_wp_carry", carried, lag, "t_previous_within_period", False,
-                                           False))
+        # wrap at the solve's first step, and a node with a later period that starts from a given level
+        # (period_start_first) has none at that period's first step.  In a split realization roll the lag crosses
+        # the seam (_seam_split).
+        for nodes, starts in _period_start_groups(d.storage_bind_within_period, period_start_first(d)):
+            looping = without_nodes(nodes, carry)
+            lag = _without_steps(d.dtttdt_within_period, starts)
+            if looping is not None and lag is not None:
+                links += _seam_split(StateLink("state_change_wp", looping, lag, "t_previous_within_period", False,
+                                               starts is None))
+            carried = _scope_carried(nodes, carry)
+            lag = _without_first_steps(d, lag) if carried is not None else None
+            if lag is not None:
+                links += _seam_split(StateLink("state_change_wp_carry", carried, lag, "t_previous_within_period",
+                                               False, False))
     if has_nsb:
         # bind_intraperiod_blocks: t⁻ from dtttdt_block_lag (the blocks of a period form a loop; in a rolling solve
         # the blocks of a period the roll holds only in part chain forward, with no row at the solve's first step).
@@ -278,13 +283,60 @@ def _scope_carried(method_nodes: "pl.DataFrame | None", carry: "pl.DataFrame | N
 def _without_first_steps(d, lag: "pl.DataFrame | None") -> "pl.DataFrame | None":
     """``lag`` without the rows of the solve's first step(s) (``nodeState_first_dt``): the step starts from the
     carry, not from a wrap.  None when nothing is left."""
-    if not _has_rows(lag) or not _has_rows(getattr(d, "nodeState_first_dt", None)):
+    if not _has_rows(getattr(d, "nodeState_first_dt", None)):
         return lag
-    first = d.nodeState_first_dt.select(pl.col("d").cast(pl.Utf8).alias("_d"),
-                                        pl.col("t").cast(pl.Utf8).alias("_t")).unique()
+    return _without_steps(lag, d.nodeState_first_dt)
+
+
+def _without_steps(lag: "pl.DataFrame | None", steps: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``lag`` without the rows of the steps ``(d, t)`` of ``steps`` (``lag`` itself when ``steps`` is None).  None
+    when nothing is left."""
+    if not _has_rows(lag) or steps is None:
+        return lag
+    drop = steps.select(pl.col("d").cast(pl.Utf8).alias("_d"), pl.col("t").cast(pl.Utf8).alias("_t")).unique()
     out = (lag.with_columns(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8))
-           .join(first, on=["_d", "_t"], how="anti").drop("_d", "_t"))
+           .join(drop, on=["_d", "_t"], how="anti").drop("_d", "_t"))
     return out if out.height > 0 else None
+
+
+def period_start_first(d) -> "pl.DataFrame | None":
+    """``(n, d, t, value)`` (Utf8 keys, MWh): the first step of each period that a rolling roll begins after its
+    first period, where a bind_within_period node starts from the level its upper solve's plan restarts from
+    (``storage_roll_end`` kind ``period_start``, ``solve._run_model._nested_storage._later_period_starts``) instead
+    of wrapping to the period's own last step in the roll.  None when there are none."""
+    sre = getattr(d, "storage_roll_end", None)
+    wp = getattr(d, "storage_bind_within_period", None)
+    if not (_has_rows(sre) and _has_rows(wp) and _has_rows(getattr(d, "dt", None))):
+        return None
+    rows = (sre.filter((pl.col("kind") == "period_start") & pl.col("period").is_not_null())
+            .select(pl.col("n").cast(pl.Utf8), pl.col("period").cast(pl.Utf8).alias("d"),
+                    pl.col("value").cast(pl.Float64))
+            .join(wp.select(pl.col("n").cast(pl.Utf8)), on="n", how="semi"))
+    if rows.height == 0:
+        return None
+    firsts = first_steps(step_position(d.dt).select("d", "t"), d.dt)
+    out = rows.join(firsts, on="d", how="inner").select("n", "d", "t", "value").sort("n", "d", "t")
+    return out if out.height > 0 else None
+
+
+def _period_start_groups(nodes: pl.DataFrame, starts: "pl.DataFrame | None") -> list:
+    """``[(nodes, steps)]``: ``nodes`` (n) split by the steps ``(d, t)`` (Utf8) where they start from a given level
+    (:func:`period_start_first`); ``steps`` None for the nodes without such a step (first, as one group)."""
+    if starts is None:
+        return [(nodes, None)]
+    named = nodes.with_columns(_n=pl.col("n").cast(pl.Utf8))
+    out = []
+    plain = named.join(starts.select(pl.col("n").alias("_n")).unique(), on="_n", how="anti").drop("_n")
+    if plain.height > 0:
+        out.append((plain, None))
+    cells: dict[tuple, list[str]] = {}
+    for node, group in starts.group_by("n", maintain_order=True):
+        cells.setdefault(tuple(group.select("d", "t").sort("d", "t").iter_rows()), []).append(str(node[0]))
+    for steps, names in cells.items():
+        part = named.filter(pl.col("_n").is_in(names)).drop("_n")
+        if part.height > 0:
+            out.append((part, pl.DataFrame(list(steps), schema={"d": pl.Utf8, "t": pl.Utf8}, orient="row")))
+    return out
 
 
 def previous_steps(links: list[StateLink]) -> pl.DataFrame:
@@ -436,7 +488,7 @@ def block_forward_lag(d) -> "pl.DataFrame | None":
     pbt = getattr(d, "period_block_time", None)
     if not (_has_rows(getattr(d, "dtttdt", None)) and _has_rows(pbt)):
         return None
-    return dtttdt_block_lag_from_dtttdt(d.dtttdt, pbt, pbt.select("d").unique(maintain_order=True))
+    return dtttdt_block_lag_from_dtttdt(d.dtttdt, d.dt, pbt, pbt.select("d").unique(maintain_order=True))
 
 
 def block_open_nodes(d) -> "pl.DataFrame | None":
@@ -630,7 +682,7 @@ def start_levels(d, state: pl.DataFrame, chosen) -> "pl.DataFrame | None":
     ``(n, d, t, value)`` in state units.  Representative-period nodes are left out (their first step starts from
     the free v_state_rp_start of a block), plus the change of a max holding time's baseline where the first step is
     a seam (:func:`~flextool.engine.model.core._storage_holding.seam_energy`).  With several first steps (a
-    stochastic fan in the first period) the first in sorted order is taken: they start from the same level.  None
+    stochastic fan in the first period) the first in solve order is taken: they start from the same level.  None
     without storage.
     """
     if not _has_rows(getattr(d, "nodeState_first_dt", None)) or d.p_state_unitsize is None:
@@ -681,9 +733,7 @@ def start_levels(d, state: pl.DataFrame, chosen) -> "pl.DataFrame | None":
         levels = (levels.join(seam.select("n", "d", "t", pl.col("value").alias("_seam")), on=["n", "d", "t"],
                               how="left")
                   .with_columns(value=pl.col("value") + pl.col("_seam").fill_null(0.0)).drop("_seam"))
-    out = (levels
-           .join(first, on=["n", "d", "t"], how="semi")
-           .sort("n", "d", "t")
+    out = (in_solve_order(levels.join(first, on=["n", "d", "t"], how="semi"), d.dt, by=("n",), step="t")
            .unique(subset=["n"], keep="first", maintain_order=True)
            .select(pl.col("n").alias("node"), "value"))
     return out if out.height > 0 else None
@@ -693,7 +743,8 @@ def scope_start_levels(d, state: pl.DataFrame, start: "pl.DataFrame | None") -> 
     """``[node, period, step, value]``: the level (MWh) each cyclic scope that starts in a solved solve starts from,
     keyed by the scope's first step in the solve.
 
-    The scopes: every period of a bind_within_period node whose first step wraps (the state of its wrap target, :func:`state_links`), and every period of a
+    The scopes: every period of a bind_within_period node whose first step wraps (the state of its wrap target, :func:`state_links`) or starts
+    from a given level (:func:`period_start_first`), and every period of a
     bind_intraperiod_blocks node, from the step its first block continues from (the period's last block where the
     blocks loop, the step before the period where they chain forward) or, at the solve's first step, from ``start``
     (``[node, value]``, :func:`start_levels`).  ``state``: the solve's v_state ``(n, d, t, value)`` (state units).
@@ -713,13 +764,25 @@ def scope_start_levels(d, state: pl.DataFrame, start: "pl.DataFrame | None") -> 
              if link.key in ("state_change_wp", "state_change_wp_seam")]
     parts = []
     if links:
-        wrap = previous_steps(links).filter(pl.col("t_prev") >= pl.col("t"))
+        # A wrap: the link's previous step is not before its step in solve order (a period's first step from its
+        # own last step; under a split realization roll the label's first step from its last branch period's end).
+        pos = step_position(d.dt)
+        wrap = (previous_steps(links)
+                .join(pos, on=["d", "t"], how="inner")
+                .join(pos.select(d_prev="d", t_prev="t", pos_prev="pos"), on=["d_prev", "t_prev"], how="inner")
+                .filter(pl.col("pos_prev") >= pl.col("pos"))
+                .select("n", "d", "t", "d_prev", "t_prev"))
         parts.append(wrap.join(state.select("n", pl.col("d").alias("d_prev"), pl.col("t").alias("t_prev"), "value"),
                                on=["n", "d_prev", "t_prev"], how="inner")
                      .select("n", "d", "t", "value"))
+    period_start = period_start_first(d)
+    if period_start is not None:
+        # A later period of a roll that starts from its upper solve's plan: that level (MWh, in state units here).
+        parts.append(period_start.join(su, on="n", how="inner")
+                     .select("n", "d", "t", value=pl.col("value") / pl.col("su")))
     if has_nsb:
         nsb = utf8(d.nodeStateBlock.select("n"))
-        firsts = state.join(nsb, on="n", how="semi").group_by("n", "d").agg(pl.col("t").min())
+        firsts = first_steps(state.join(nsb, on="n", how="semi").select("n", "d", "t"), d.dt, by=("n", "d"))
         block_links = [link for link in state_links(d, has_rp=False, has_nsb=True)
                        if link.key in ("state_change_block", "state_change_block_forward")]
         prev = previous_steps(block_links) if block_links else None
@@ -762,6 +825,6 @@ def rp_chain_start_levels(d, values) -> "pl.DataFrame | None":
     if per_period is None:
         return None
     d0 = sorted(set(str(x) for x in first["d"].to_list()))
-    out = (per_period.filter(pl.col("period").is_in(d0)).sort("node", "period")
+    out = (in_solve_order(per_period.filter(pl.col("period").is_in(d0)), d.dt, by=("node",), period="period")
            .group_by("node", maintain_order=True).first().select("node", "value"))
     return out if out.height > 0 else None

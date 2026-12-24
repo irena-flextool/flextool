@@ -33,7 +33,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.preprocess.emit._blocks import _read_input_rows
 from flextool.engine.preprocess.flex_data import load_flextool
-from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_pick, _provider_read
+from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._load_ramp_online import _read_process_exact
 from tests._support.load import sqlite_path_from_url
 from tests.engine._unit_db import b64, make_db
@@ -116,25 +116,18 @@ def test_provider_read_ignores_csv_on_disk(stale_csv) -> None:
         _provider_read(FlexDataProvider(), KEY, stale_csv)
 
 
-def test_provider_pick_ignores_csv_on_disk(stale_csv) -> None:
-    assert _provider_pick(FlexDataProvider(), (KEY, stale_csv)) is None
-
-
 def test_provider_helpers_serve_the_provider_frame(stale_csv) -> None:
     frame = pl.DataFrame({"process": ["p2"], "value": [2.0]})
     provider = FlexDataProvider()
     provider.put(KEY, frame)
     assert _provider_has(provider, KEY, stale_csv) is True
     assert _provider_read(provider, KEY, stale_csv).equals(frame)
-    assert _provider_pick(provider, ("solve_data/absent", stale_csv.parent / "absent.csv"),
-                          (KEY, stale_csv)) == stale_csv
 
 
 @pytest.mark.parametrize("call", [
     lambda path: _provider_has(None, KEY, path),
     lambda path: _provider_read(None, KEY, path),
-    lambda path: _provider_pick(None, (KEY, path)),
-], ids=["has", "read", "pick"])
+], ids=["has", "read"])
 def test_provider_helpers_require_a_provider(stale_csv, call) -> None:
     with pytest.raises(ValueError, match="requires a FlexDataProvider"):
         call(stale_csv)

@@ -87,7 +87,7 @@ def _scenario_time_vocab(src) -> tuple[set[str], dict[str, list[str]]]:
     periods = _scenario_periods(src)
     timelines: dict[str, list[str]] = {}
     for pv in _pv_rows(src, "timeline", "timestep_duration"):
-        if pv["type"] in ("map", "time_series"):
+        if pv["type"] == "map":
             timelines[pv["entity_byname"][0]] = [str(k) for k in _parsed_then_evict(pv).indexes]
     return periods, timelines
 
@@ -200,7 +200,7 @@ def database_time_facts(db) -> DatabaseTimeFacts:
     timesteps: set[str] = set()
     timelines: list[tuple[str, str, frozenset[str]]] = []
     for pv in _pv_rows(db, "timeline", "timestep_duration"):
-        if pv["type"] not in ("map", "time_series"):
+        if pv["type"] != "map":     # (a Spine time series is read as a map: spinedb_backend._time_series_maps)
             continue
         steps = frozenset(str(k) for k in _parsed_then_evict(pv).indexes)
         timesteps |= steps
@@ -212,29 +212,19 @@ def database_time_facts(db) -> DatabaseTimeFacts:
 
 @functools.lru_cache(maxsize=1)
 def _period_axis_params() -> dict[tuple[str, str], bool]:
-    """``{(class, parameter): takes a time map}`` of the parameters with a period axis: ``PERIOD_TIME_PARAMS`` and
-    every parameter of a ``_PARAMETER_SPECS`` entry with a ``period`` column (``existing``,
-    ``lifetime_technical``, ...), except the ``solve`` / ``model`` time structure and the time-only
-    ``timeset_weights``.  A parameter takes a time map when its allowed shapes have
-    one, or (spec-only parameters) when a spec without a ``period`` column reads it by ``time``.  Maps keyed by
-    something else (``constraint_flow_coeff`` by constraint, ``delay`` by hours) are not in the list."""
-    from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, PERIOD_TIME_PARAMS, Shape
-    from flextool.input_derivation._specs import _PARAMETER_SPECS
+    """``{(class, parameter): takes a time map}`` of the parameters with a period axis: the table
+    ``_param_shapes.PERIOD_AXIS_PARAMS``, plus the node / node__profile names the storage view gives those
+    storage / storage__profile parameters (``NODE_PARAMETERS``, ``PROFILE_FEES``; their projected rows are checked as
+    the storage's own).  Maps keyed by something else (``constraint_flow_coeff`` by constraint, ``delay`` by hours)
+    are not in the table."""
+    from flextool.engine.input._param_shapes import PERIOD_AXIS_PARAMS
+    from flextool.engine.input._storage_view import NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES
 
-    out: dict[tuple[str, str], bool] = {
-        key: bool({Shape.MAP_TIME, Shape.MAP_PERIOD_TIME} & set(PARAM_ALLOWED_SHAPES[key]))
-        for key in PERIOD_TIME_PARAMS
-        if {Shape.MAP_PERIOD, Shape.MAP_PERIOD_TIME} & set(PARAM_ALLOWED_SHAPES[key])}
-    by_time: set[tuple[str, str]] = set()
-    by_period: set[tuple[str, str]] = set()
-    for spec in _PARAMETER_SPECS:
-        header = spec["header"].split(",") if isinstance(spec["header"], str) else list(spec["header"])
-        for cls, par in spec["cl_pars"]:
-            if "period" in header:
-                by_period.add((cls, par))
-            elif "time" in header:
-                by_time.add((cls, par))
-    for key in by_period:
-        if key[0] not in ("solve", "model") and key not in out:
-            out[key] = key in by_time
+    out = dict(PERIOD_AXIS_PARAMS)
+    storage_class, node_class = PROFILE_CLASS
+    for (cls, par), takes_time in list(out.items()):
+        if cls == "storage" and par in NODE_PARAMETERS:
+            out.setdefault(("node", NODE_PARAMETERS[par]), takes_time)
+        elif cls == storage_class and par in PROFILE_FEES:
+            out.setdefault((node_class, par), takes_time)
     return out

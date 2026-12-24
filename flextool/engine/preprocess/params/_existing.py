@@ -1,22 +1,16 @@
-"""Cluster B — existing chain & invest sets (Δ.6).
+"""Cluster B — existing chain & invest sets.
 
 Lazy-polars port of flextool's existing-capacity cascade and the
-invest/divest set family.  Replaces the eager-Python helpers spread
-across :mod:`._derived` (``p_entity_all_existing_from_source``,
-``ed_invest_set_from_source`` / ``ed_divest_set_from_source``,
-``p_entity_max_units_from_source``, etc.) and the workdir-CSV reads
-they currently depend on.
+invest/divest set family.
 
-Cluster B fields (per
-``audit/native_data_path_design_derived_clusters.md``):
+Cluster B fields:
 
 * ``entityInvest`` / ``entityDivest`` — the (e,)-shaped entity
   projection of ``entity__invest_method`` filtered by the
   not-allowed-method constants
-  (``preprocessing/invest_method_sets.py``).  These were the trap that
-  Δ.5 caught: the eager helper derived them from
-  ``ed_invest_set`` / ``ed_divest_set`` instead of from
-  ``entity__invest_method``.  This module derives them correctly.
+  (``preprocessing/invest_method_sets.py``).  They are derived from
+  ``entity__invest_method``, not from ``ed_invest_set`` /
+  ``ed_divest_set``.
 * ``e_invest_total`` / ``e_divest_total`` — projections of the above
   filtered by INVEST_TOTAL / RETIRE_TOTAL methods
   (``preprocessing/invest_total_sets.py``).
@@ -59,9 +53,15 @@ from flextool.engine.input._axis_enums import (
     rename_to_axis,
     schema_dtype,
 )
-from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.params._walks import period_walk_iterator, WindowMethod
-from flextool.engine.preprocess.params._lifetime_inputs import _entity_class_lf, _entity_method_lf, _all_entities_lf
+from flextool.engine.preprocess.params._lifetime_inputs import (
+    _all_entities_lf,
+    _entity_class_lf,
+    _entity_invest_set_lf,
+    _entity_method_lf,
+    _per_entity_param_lf,
+    _resolve_per_period_lf,
+)
 
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
@@ -146,81 +146,6 @@ REQUIRED_MAXIMA: tuple[str, ...] = ("invest_max_period", "invest_max_total", "re
 # ---------------------------------------------------------------------------
 
 
-def _per_entity_param_lf(source: "InputSource",
-                            parameter_name: str,
-                            ) -> pl.LazyFrame:
-    """Lazy ``[e, d, value, is_scalar]``.
-
-    Mirror of :func:`._lifetime_inputs._per_entity_param_lf`.
-
-    Period-dim detection: a per-period parameter exposes exactly one
-    index column alongside ``name`` / ``value``.  The canonical name is
-    ``period``, but the source may surface the column under the user's
-    ``Map.index_name`` (e.g. ``x``) when the spinedb default is
-    overridden.  Treat any single non-``name``/``value`` column as the
-    period dim — checking only ``"period" in cols`` mis-classifies
-    user-renamed indices as scalars, which then explode through
-    :func:`_resolve_per_period_lf`'s ``scalar.join(on="e")``.
-
-    A stochastic branch period inherits its anchor's explicit row here
-    (unconditionally, not only under recourse — #63): a branch period is
-    never itself authored, so without this every per-period ``existing``
-    / ``construction_lead_time`` / ``virtual_unitsize`` row is invisible in every
-    branch and falls back to ``fill=0.0`` in :func:`_resolve_per_period_lf`.
-    """
-    parts: list[pl.LazyFrame] = []
-    for ec in ("unit", "node", "connection"):
-        try:
-            df = source.parameter(ec, parameter_name)
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        cols = df.columns
-        # Any extra column beyond name / value is the per-period index.
-        # ``existing`` / ``lifetime`` / ``virtual_unitsize`` have at
-        # most one such extra column; fall back to ``period`` when
-        # present (typical), otherwise pick the first non-name/value
-        # column (covers ``x`` / other user-renamed Map indices).
-        extra = [c for c in cols if c not in ("name", "value")]
-        period_col = "period" if "period" in extra else (extra[0] if extra else None)
-        if period_col is not None:
-            # Branch periods never carry their own row; inherit the
-            # anchor's (no-op outside a stochastic load, and a no-op on
-            # the null-index / scalar rows — ``inherit_anchor_period``
-            # never joins a null period).
-            df = inherit_active_branch_periods(
-                df, group_keys=("name",), period_col=period_col)
-            # Per-ROW scalar detection — see the matching helper in
-            # ``_lifetime_inputs._per_entity_param_lf`` for the full rationale.
-            # A constant ``existing`` (etc.) stored in an entity class
-            # that ALSO carries period-Map values for sibling entities
-            # surfaces with a NULL index (``x = null``).  That row must
-            # broadcast across the period universe (``is_scalar=True``),
-            # not be emitted as an explicit ``(e, d=null)`` row that
-            # never joins the period grid and silently zeroes out.
-            parts.append(df.lazy().select(
-                alias_to_axis("name", "e"),
-                alias_to_axis(period_col, "d"),
-                pl.col("value").cast(pl.Float64, strict=False),
-                pl.col(period_col).is_null().alias("is_scalar"),
-            ))
-        else:
-            parts.append(df.lazy().select(
-                alias_to_axis("name", "e"),
-                pl.lit(None, dtype=schema_dtype(_enums, "d")).alias("d"),
-                pl.col("value").cast(pl.Float64, strict=False),
-                pl.lit(True).alias("is_scalar"),
-            ))
-    if not parts:
-        return pl.LazyFrame(schema={
-            "e": schema_dtype(_enums, "e"),
-            "d": schema_dtype(_enums, "d"),
-            "value": pl.Float64, "is_scalar": pl.Boolean,
-        })
-    return pl.concat(parts, how="vertical")
-
-
 def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | None") -> None:
     """Raise :class:`FlexToolConfigError` when a per-period ``existing`` (unit, connection) or
     ``number_of_existing_storages`` (storage: the map the storage view copies to its node or internal parts) leaves
@@ -271,46 +196,8 @@ def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | No
                                entity_class=entity_class, parameter_name=parameter_name, need=need)
 
 
-def _resolve_per_period_lf(per_param: pl.LazyFrame,
-                              ed_lf: pl.LazyFrame,
-                              fill: float = 0.0,
-                              ) -> pl.LazyFrame:
-    """Resolve ``pdX[e, param, d]`` cascade in lazy form.
-
-    Mirror of :func:`._lifetime_inputs._resolve_per_period_lf`.
-    """
-    # Align ``per_param``'s ``e`` / ``d`` dtypes to ``ed_lf``'s before
-    # joining — ``per_param`` was built from a String-typed CSV read
-    # while ``ed_lf`` may now carry Enum-cast columns.
-    ed_schema = ed_lf.collect_schema()
-    e_dt = ed_schema.get("e", pl.Utf8)
-    d_dt = ed_schema.get("d", pl.Utf8)
-    if e_dt != pl.Utf8 or d_dt != pl.Utf8:
-        per_param = per_param.with_columns(
-            pl.col("e").cast(e_dt, strict=False),
-            pl.col("d").cast(d_dt, strict=False),
-        )
-    explicit = (per_param
-                  .filter(~pl.col("is_scalar"))
-                  .select("e", "d", pl.col("value").alias("v_explicit")))
-    scalar = (per_param
-                .filter(pl.col("is_scalar"))
-                .select("e", pl.col("value").alias("v_scalar")))
-    return (ed_lf
-              .join(explicit, on=["e", "d"], how="left")
-              .join(scalar, on="e", how="left")
-              .with_columns(
-                  value=pl.coalesce(
-                      pl.col("v_explicit"),
-                      pl.col("v_scalar"),
-                      pl.lit(fill, dtype=pl.Float64),
-                  ),
-              )
-              .drop("v_explicit", "v_scalar"))
-
-
 # ---------------------------------------------------------------------------
-# Slice H — construction lead time: commissioning-year helper
+# Construction lead time: commissioning-year helper
 # ---------------------------------------------------------------------------
 
 # Two-level default: an entity with a lead time but no explicit method
@@ -323,7 +210,7 @@ def _construction_method_with_default_lf(source: "InputSource",
                                              lead_lf: pl.LazyFrame,
                                              ) -> pl.LazyFrame:
     """Lazy ``[e, d, L, method]`` — resolve ``construction_lead_time_method``
-    with the two-level default (Slice H design §2.4 step 2 / §6.2).
+    with the two-level default.
 
     ``lead_lf`` is the per-(e, d) resolved lead time ``[e, d, L]``.  An
     explicit method (per entity) always wins.  Where unset, the method
@@ -529,19 +416,13 @@ def commissioning_year_lf(source: "InputSource",
 def _construction_lag_configured(source: "InputSource") -> bool:
     """True when some entity carries a ``construction_lead_time > 0``: the model configures a lag.
 
-    Decides whether a :func:`commissioning_year_lf` failure must be loud (a lag-configured model) or is
+    Decides whether a calendar problem in :func:`commissioning_year_lf` is an error (a lag-configured model) or
     harmless (no lag anywhere: the helper returns ``None`` and the walk keeps ``yr_d``).  Any
     ``construction_lead_time > 0`` counts, even with an explicit ``immediate`` method, so a misconfiguration is
-    never masked.
+    never masked.  A failure to read the parameter propagates.
     """
-    try:
-        lead = _per_entity_param_lf(source, "construction_lead_time")
-        return bool(
-            lead.select((pl.col("value") > 0.0).any().alias("has"))
-                .collect()
-                .item())
-    except Exception:  # pragma: no cover — defensive: absence == no lag
-        return False
+    lead = _per_entity_param_lf(source, "construction_lead_time")
+    return bool(lead.select((pl.col("value") > 0.0).any().alias("has")).collect().item())
 
 
 def offered_invest_set(ed_invest: pl.DataFrame,
@@ -737,42 +618,8 @@ def carried_lead_time_capacity(source: "InputSource",
 
 
 # ---------------------------------------------------------------------------
-# §3.7.0 — entityInvest / entityDivest / e_invest_total / e_divest_total
+# §3.7.0 — e_invest_total / e_divest_total (entityInvest / entityDivest: _lifetime_inputs._entity_invest_set_lf)
 # ---------------------------------------------------------------------------
-
-
-def entity_invest_set_lf(source: "InputSource") -> pl.LazyFrame:
-    """Lazy ``[e]`` for ``entityInvest``.
-
-    Mirrors flextool's
-    ``preprocessing/invest_method_sets.py::write_invest_method_sets``::
-
-        entityInvest = {e : ∃m s.t. (e, m) ∈ entity__invest_method
-                                AND m ∉ invest_method_not_allowed}
-
-    The Δ.5 ``ed_*``-derivation trap: an entity may have an
-    ``invest_method`` row but no ``ed_invest_set`` row (e.g. its
-    no_reinvestment window has ended, or the solve has no investment
-    period).  Such an entity is in ``entityInvest`` but not in any
-    ``ed_invest`` (e, d) pair.  Cluster A's
-    ``ed_lifetime_fixed_cost_divest`` produces rows for these entities;
-    deriving from ``ed_*`` would miss them.
-    """
-    methods_lf = _entity_method_lf(source, "invest_method")
-    return (methods_lf
-              .filter(~pl.col("method").is_in(list(_INVEST_NOT_ALLOWED)))
-              .select("e")
-              .unique())
-
-
-def entity_divest_set_lf(source: "InputSource") -> pl.LazyFrame:
-    """Lazy ``[e]`` for ``entityDivest``.  Symmetric of
-    :func:`entity_invest_set_lf` with the divest-not-allowed filter."""
-    methods_lf = _entity_method_lf(source, "invest_method")
-    return (methods_lf
-              .filter(~pl.col("method").is_in(list(_DIVEST_NOT_ALLOWED)))
-              .select("e")
-              .unique())
 
 
 def e_invest_total_lf(source: "InputSource") -> pl.LazyFrame:
@@ -786,7 +633,7 @@ def e_invest_total_lf(source: "InputSource") -> pl.LazyFrame:
                                invest_retire_period_total}
     """
     methods_lf = _entity_method_lf(source, "invest_method")
-    invest_universe = entity_invest_set_lf(source)
+    invest_universe = _entity_invest_set_lf(source, _INVEST_NOT_ALLOWED)
     has_total = (methods_lf
                     .filter(pl.col("method").is_in(list(_INVEST_TOTAL_METHODS)))
                     .select("e").unique())
@@ -797,7 +644,7 @@ def e_divest_total_lf(source: "InputSource") -> pl.LazyFrame:
     """Lazy ``[e]`` for ``e_divest_total``.  Symmetric of
     :func:`e_invest_total_lf` with the retire-total method filter."""
     methods_lf = _entity_method_lf(source, "invest_method")
-    divest_universe = entity_divest_set_lf(source)
+    divest_universe = _entity_invest_set_lf(source, _DIVEST_NOT_ALLOWED)
     has_total = (methods_lf
                     .filter(pl.col("method").is_in(list(_DIVEST_TOTAL_METHODS)))
                     .select("e").unique())
@@ -1117,7 +964,6 @@ __all__ = [
     "_INVEST_TOTAL_METHODS", "_DIVEST_TOTAL_METHODS",
     "_INVEST_PERIOD_METHODS", "_DIVEST_PERIOD_METHODS",
     # Public lazy helpers — entity sets.
-    "entity_invest_set_lf", "entity_divest_set_lf",
     "e_invest_total_lf", "e_divest_total_lf",
     # Public lazy helpers — partitions.
     "pd_invest_set_lf", "nd_invest_set_lf",

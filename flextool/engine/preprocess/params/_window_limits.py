@@ -87,7 +87,7 @@ def _window_constant(source: "InputSource", window_cns: list[str], dt: pl.DataFr
                                          dt, entity_class="constraint", parameter_name="constant", need_periods=need)
     if param is None:
         return None
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     frame = frame.filter(pl.col("cn").cast(pl.Utf8).is_in(window_cns))
     senses = dict(constraint_sense_from_source(source).select(pl.col("cn").cast(pl.Utf8),
                                                               pl.col("sense").cast(pl.Utf8)).iter_rows())

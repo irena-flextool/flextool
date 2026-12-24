@@ -1,9 +1,8 @@
-"""Γ.2 Projection Param helpers.
+"""Projection Param helpers.
 
 Each function in this module takes an :class:`InputSource` and returns
 the corresponding polar_high frame (or ``None`` if the projection is empty
-on the supplied scenario).  A Projection is defined (per the
-``audit/db_direct_param_map.md`` spec §1) as a set-algebra layer over
+on the supplied scenario).  A Projection is a set-algebra layer over
 ``source.entities(...)`` and ``source.parameter(...)`` results — a
 filter, a distinct projection, or a structural join.  No per-row
 algorithms, no per-period state cascades.

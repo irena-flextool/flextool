@@ -51,15 +51,17 @@ class FakeMain(tk.Toplevel):
         self.input_sources_tree = ttk.Treeview(self, columns=("check", "name", "number", "status"))
         self.available_tree = ttk.Treeview(self, columns=("check", "number", "name"))
         self.executed_tree = ttk.Treeview(self, columns=("check", "number", "name", "view", "time"))
-        self.project_settings = SimpleNamespace(input_source_numbers={"north.sqlite": 1, "south.xlsx": 2},
+        self.project_settings = SimpleNamespace(input_source_numbers={"input_sources/north.sqlite": 1,
+                                                                      "../south.xlsx": 2},
                                                 bare_output_owners={"legacy": 1})
-        self.avail_scenario_mgr = SimpleNamespace(scenarios=[ScenarioInfo("base", 1, "north.sqlite"),
-                                                             ScenarioInfo("wet", 2, "south.xlsx")])
+        self.avail_scenario_mgr = SimpleNamespace(scenarios=[
+            ScenarioInfo("base", 1, "north.sqlite", Path("/p/input_sources/north.sqlite")),
+            ScenarioInfo("wet", 2, "south.xlsx", Path("/south.xlsx"))])
         self._executed_row_info: dict[str, ExecutedScenarioInfo] = {}
         self._result_viewer: FakeViewer | None = None
         sources = self.input_sources_tree
-        sources.insert("", "end", iid="north.sqlite", values=(ON, "north.sqlite", 1, "✓"))
-        sources.insert("", "end", iid="ext:south.xlsx", values=(OFF, "south.xlsx  →  ../south.xlsx", 2, "✓"))
+        sources.insert("", "end", iid="input_sources/north.sqlite", values=(ON, "north.sqlite", 1, "✓"))
+        sources.insert("", "end", iid="../south.xlsx", values=(OFF, "south.xlsx  →  ../south.xlsx", 2, "✓"))
         sources.insert("", "end", iid="ghost:3", values=("", "gone.sqlite", 3, "⊘"))
         available = self.available_tree
         available.insert("", "end", iid="a1", values=(ON, 1, "base"))
@@ -83,14 +85,14 @@ def main(tk_root: tk.Tk):
 
 
 def test_snapshot_reads_checks_selections_run_records_and_viewer(main: FakeMain) -> None:
-    main.input_sources_tree.selection_set("ext:south.xlsx")
+    main.input_sources_tree.selection_set("../south.xlsx")
     main.available_tree.selection_set("a2")
     main.executed_tree.selection_set("r2")
     main._result_viewer = FakeViewer()
     gui = snapshot_from_main(main)
     assert gui is not None
     assert gui.sources_checked == (("north.sqlite", 1),)          # the ghost row is never a source
-    assert gui.source_selected == "south.xlsx"                     # the ext: prefix is not part of the name
+    assert gui.source_selected == "south.xlsx"                     # the row is the source's path; the name is its file name
     assert gui.scenarios_checked == (("north.sqlite", "base"), ("south.xlsx", "wet"))
     assert gui.scenario_selected == ("south.xlsx", "wet")
     assert [r.folder for r in gui.results_checked] == ["base_1", "legacy"]   # a bare legacy folder keeps its name

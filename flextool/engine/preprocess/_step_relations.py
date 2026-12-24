@@ -108,6 +108,61 @@ def unregistered_step_frames(d) -> list[str]:
             and sum(is_step_column(c) for c in _columns(getattr(d, f.name))) >= 2]
 
 
+def step_position(dt: pl.DataFrame) -> pl.DataFrame:
+    """``(d, t, pos)``: every step of ``dt`` (``FlexData.dt``, rows in solve order: periods in order, each period's
+    steps in timeline order) with ``pos`` (Int64, from 0) its position in the solve.  ``d`` / ``t`` Utf8.
+
+    The one definition of step order.  Step and period names are free labels that need not sort as text in time
+    order (``t9`` before ``t10``, ``p2`` before ``p10``): the first, last, previous or next step is taken by
+    ``pos``, never by comparing names."""
+    return (dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
+            .with_row_index("pos").select("d", "t", pl.col("pos").cast(pl.Int64)))
+
+
+def _steps_at(frame: pl.DataFrame, dt: pl.DataFrame, by: tuple[str, ...], step: str, last: bool) -> pl.DataFrame:
+    pos = step_position(dt).rename({"d": "__d", "t": "__t", "pos": "__pos"})
+    keyed = frame.with_columns(__d=pl.col("d").cast(pl.Utf8), __t=pl.col(step).cast(pl.Utf8))
+    hit = keyed.join(pos, on=["__d", "__t"], how="inner", maintain_order="left")
+    edge = pl.col("__pos").max() if last else pl.col("__pos").min()
+    return hit.filter(pl.col("__pos") == edge.over(list(by))).sort("__pos").select(frame.columns)
+
+
+def first_steps(frame: pl.DataFrame, dt: pl.DataFrame, by: tuple[str, ...] = ("d",), step: str = "t") -> pl.DataFrame:
+    """The rows of ``frame`` (columns ``d`` and ``step``) at the earliest step in solve order (:func:`step_position`
+    of ``dt``) of each ``by`` group, in solve order; rows whose step is not in ``dt`` are left out."""
+    return _steps_at(frame, dt, by, step, last=False)
+
+
+def last_steps(frame: pl.DataFrame, dt: pl.DataFrame, by: tuple[str, ...] = ("d",), step: str = "t") -> pl.DataFrame:
+    """:func:`first_steps` at the latest step of each ``by`` group."""
+    return _steps_at(frame, dt, by, step, last=True)
+
+
+def period_position(dt: pl.DataFrame) -> pl.DataFrame:
+    """``(d, pos)``: every period of ``dt`` with ``pos`` (Int64) the :func:`step_position` of its first step, so
+    periods compare in solve order."""
+    return step_position(dt).group_by("d").agg(pl.col("pos").min()).sort("pos")
+
+
+def in_solve_order(frame: pl.DataFrame, dt: pl.DataFrame, by: tuple[str, ...] = (), period: str = "d",
+                   step: "str | None" = None) -> pl.DataFrame:
+    """``frame`` sorted by ``by`` and then by solve order: the position of its ``period`` column
+    (:func:`period_position`) or, with ``step``, of its (``period``, ``step``) pair (:func:`step_position`).  Rows
+    whose period or step is not in ``dt`` follow, by name.  For picking the first or last of several periods or
+    steps (which one a message names, which period of a pair gives a value) without comparing names."""
+    if step is None:
+        pos = period_position(dt).rename({"d": "__d", "pos": "__pos"})
+        keyed = frame.with_columns(__d=pl.col(period).cast(pl.Utf8))
+        on = ["__d"]
+    else:
+        pos = step_position(dt).rename({"d": "__d", "t": "__t", "pos": "__pos"})
+        keyed = frame.with_columns(__d=pl.col(period).cast(pl.Utf8), __t=pl.col(step).cast(pl.Utf8))
+        on = ["__d", "__t"]
+    return (keyed.join(pos, on=on, how="left", maintain_order="left")
+            .sort([*by, "__pos", *on], nulls_last=True)
+            .select(frame.columns))
+
+
 def labels_with_steps(d) -> dict[str, list[str]]:
     """``{p: [p_f, ...]}``: the period labels of the build that have dt rows (L*) and their branch periods (B(L*)),
     in ``period__branch`` order.  Empty without a split realization roll.  A branch period is listed whether or not
@@ -126,17 +181,16 @@ def _split_labels(period_branch: pl.DataFrame, steps: pl.DataFrame) -> dict[str,
     return {p: [b for a, b in pairs if a == p and b != p] for p in sorted(labels)}
 
 
-def split_first_steps(period_branch: pl.DataFrame | None, steps: pl.DataFrame | None) -> pl.DataFrame:
-    """``(d, t)`` Utf8: the first step (in the row order of ``steps``, solve order) of each label with steps and
-    of each of its branch periods (L* and B(L*)).  Empty without a split realization roll."""
+def split_first_steps(period_branch: pl.DataFrame | None, dt: pl.DataFrame | None) -> pl.DataFrame:
+    """``(d, t)`` Utf8: the first step (:func:`step_position` of ``dt``) of each label with steps and of each of its
+    branch periods (L* and B(L*)).  Empty without a split realization roll."""
     empty = pl.DataFrame(schema={"d": pl.Utf8, "t": pl.Utf8})
-    if period_branch is None or period_branch.height == 0 or steps is None or steps.height == 0:
+    if period_branch is None or period_branch.height == 0 or dt is None or dt.height == 0:
         return empty
-    lab = _split_labels(period_branch, steps)
+    lab = _split_labels(period_branch, dt)
     periods = [*lab, *(f for fs in lab.values() for f in fs)]
-    return (steps.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).with_row_index("__i")
-            .filter(pl.col("d").is_in(periods))
-            .group_by("d", maintain_order=True).agg(pl.col("t").sort_by("__i").first()))
+    steps = step_position(dt).filter(pl.col("d").is_in(periods)).select("d", "t")
+    return first_steps(steps, dt)
 
 
 def null_split_placeholders(frame: pl.DataFrame | None, firsts: pl.DataFrame,
@@ -157,13 +211,13 @@ def null_split_placeholders(frame: pl.DataFrame | None, firsts: pl.DataFrame,
 
 
 def null_split_block_wraps(succ: pl.DataFrame | None, period_branch: pl.DataFrame | None,
-                           steps: pl.DataFrame | None) -> pl.DataFrame | None:
+                           dt: pl.DataFrame | None) -> pl.DataFrame | None:
     """``period_block_succ`` (d, b_first, b_next) with ``b_next`` null on the row of each split label's and branch
     period's last block, whose successor is the period's own first block (the loop of a period).  Under a split
     realization roll the label's last block continues in each branch period and a branch period's last block (where
     the path loops) in the label's first block: those successors lie in another period, in ``dtttdt_block_lag``
     (the state lag the model reads; nothing reads ``period_block_succ``).  Unchanged without a label with steps."""
-    return null_split_placeholders(succ, split_first_steps(period_branch, steps), ("b_next",), step="b_next")
+    return null_split_placeholders(succ, split_first_steps(period_branch, dt), ("b_next",), step="b_next")
 
 
 def not_path_aware(what: str, period: str, solve: str | None) -> RuntimeError:
@@ -262,9 +316,10 @@ def check_step_relations(d, solve: str | None) -> None:
                 raise not_path_aware(name, bad["_d"][0], solve)
 
 
-def null_split_dtttdt(dtttdt: pl.DataFrame | None, period_branch: pl.DataFrame | None) -> pl.DataFrame | None:
-    """``dtttdt`` with ``t_previous`` / ``t_previous_within_timeset`` null at the first steps of a split
-    realization roll's label and branch periods (``null_split_placeholders``); unchanged otherwise.  ``dtttdt``
-    holds one row per step of the solve in solve order, so its own rows give the first steps."""
+def null_split_dtttdt(dtttdt: pl.DataFrame | None, period_branch: pl.DataFrame | None,
+                      dt: pl.DataFrame | None) -> pl.DataFrame | None:
+    """``dtttdt`` with ``t_previous`` / ``t_previous_within_timeset`` null at the first steps (in ``dt``, solve
+    order) of a split realization roll's label and branch periods (``null_split_placeholders``); unchanged
+    otherwise."""
     cols = tuple(c for c in ("t_previous", "t_previous_within_timeset") if dtttdt is not None and c in dtttdt.columns)
-    return null_split_placeholders(dtttdt, split_first_steps(period_branch, dtttdt), cols)
+    return null_split_placeholders(dtttdt, split_first_steps(period_branch, dt), cols)

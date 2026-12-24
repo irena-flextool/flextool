@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 from datetime import datetime
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 import psutil
 
@@ -35,7 +35,7 @@ def _slice_exists(name: str) -> bool:
     try:
         result = subprocess.run(
             ["systemctl", "--user", "show", name, "--property=LoadState"],
-            capture_output=True, text=True, timeout=2.0, check=False,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.0, check=False,
         )
         loaded = "LoadState=loaded" in result.stdout
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
@@ -49,76 +49,23 @@ def _slice_exists(name: str) -> bool:
     return loaded
 
 
-def _wrap_linux(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """Wrap via systemd-run user scope for slice isolation; no memory cap.
+def scope_command(cmd: list[str]) -> list[str]:
+    """*cmd* run in a transient ``systemd-run --user --scope`` on Linux when ``systemd-run`` is there (in the
+    ``FLEXTOOL_SLICE`` cgroup slice when it is loaded), for scheduling isolation; elsewhere *cmd* itself.
 
-    MemoryHigh throttles allocations (stalls the process) and MemoryMax kills
-    it — both interfere with large polars collect_all calls.  The watchdog is
-    the sole memory enforcer.  systemd-run is still used so the process can be
-    placed in a cgroup slice (FLEXTOOL_SLICE) for scheduling isolation.
+    No memory property is set: ``MemoryHigh`` throttles allocations and ``MemoryMax`` kills the process, both of
+    which stall or abort large polars ``collect_all`` calls.  :class:`MemoryWatchdog` is the sole memory enforcer
+    on every platform.
     """
-    if not shutil.which("systemd-run"):
-        return cmd, {}, None
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run"):
+        return list(cmd)
     wrapped = ["systemd-run", "--user", "--scope", "--quiet"]
     slice_name = os.environ.get("FLEXTOOL_SLICE")
     if slice_name and _slice_exists(slice_name):
         wrapped.append(f"--slice={slice_name}")
     wrapped.append("--")
     wrapped.extend(cmd)
-    return wrapped, {}, None
-
-
-def _wrap_windows(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """No OS-level memory cap on Windows — MemoryWatchdog is the sole enforcer."""
-    return cmd, {}, None
-
-
-def _wrap_macos(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """No OS-level memory cap on macOS — MemoryWatchdog is the sole enforcer."""
-    return cmd, {}, None
-
-
-def _wrap_for_memory_cap(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """Optionally wrap a command with a soft memory hint and return Popen extras.
-
-    Returns a triple ``(wrapped_cmd, popen_extras, post_spawn)``:
-
-    * ``wrapped_cmd`` — argv to hand to ``subprocess.Popen``.
-    * ``popen_extras`` — kwargs to merge into the ``Popen`` call.
-    * ``post_spawn`` — optional callable invoked with the spawned ``Popen``;
-      its return value MUST be retained by the caller until the child exits.
-
-    Per-platform mechanism:
-
-    * Linux: transient ``systemd-run --user --scope`` for cgroup slice
-      isolation only (``FLEXTOOL_SLICE``). No memory property is set —
-      ``MemoryHigh`` throttles allocations and ``MemoryMax`` kills the
-      process, both of which stall or abort large solver runs.
-    * Windows / macOS: no OS-level wrapping.
-
-    ``MemoryWatchdog`` is the sole memory enforcer on all platforms.
-    """
-    if estimate_gb < 0:
-        estimate_gb = 0
-    if sys.platform.startswith("linux"):
-        return _wrap_linux(cmd, estimate_gb)
-    if sys.platform == "win32":
-        return _wrap_windows(cmd, estimate_gb)
-    if sys.platform == "darwin":
-        return _wrap_macos(cmd, estimate_gb)
-    return cmd, {}, None
+    return wrapped
 
 
 # --- Solver "warmed" detection ---------------------------------------------
@@ -184,7 +131,7 @@ class MemoryWatchdog:
             return
         try:
             self._baseline_swap_used = psutil.swap_memory().used
-        except Exception:
+        except (psutil.Error, OSError):  # no swap figure: all swap counts as growth
             self._baseline_swap_used = 0
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -221,96 +168,103 @@ class MemoryWatchdog:
 
     def _loop(self) -> None:
         while not self._stop.wait(self.POLL_INTERVAL_S):
-            with self._manager._lock:
-                snapshot = [
-                    (j, j.process, j.memory_cap_gb, j.watchdog_exempt)
-                    for j in self._manager._jobs
-                    if j.status == JobStatus.RUNNING and j.process is not None
-                ]
-
-            measured: list[tuple[ExecutionJob, int, int]] = []
-            for job, proc, est_gb, exempt in snapshot:
-                if proc.poll() is not None:
-                    continue
-                try:
-                    parent = psutil.Process(proc.pid)
-                    rss = parent.memory_info().rss
-                    for child in parent.children(recursive=True):
-                        try:
-                            rss += child.memory_info().rss
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            pass
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-                rss_mb = rss / (1024 ** 2)
-                with self._manager._lock:
-                    if rss_mb > job.peak_rss_mb:
-                        job.peak_rss_mb = rss_mb
-                    self._maybe_mark_warmed(job, rss_mb)
-                # Exempt jobs (calibrator / RP aux jobs) still have their peak
-                # RSS tracked above, but are never eligible to be killed: keep
-                # them out of the victim-selection candidate list.
-                if exempt:
-                    continue
-                est_bytes = int(est_gb * (1024 ** 3))
-                measured.append((job, rss, est_bytes))
-
-            if not measured:
-                continue
-
-            # Peaks above are always tracked (they feed the learned budget),
-            # but with the memory guard switched off we never kill: the user
-            # has accepted the OOM risk for this session. Admission still
-            # honours the reserve, so this only disables killing.
-            if not self._manager._memory_guard_enabled:
-                continue
-
-            limits = self._manager.execution_limits
-            reserve_bytes = int(limits.system_reserve_gb * (1024 ** 3))
-            swap_allow_bytes = int(limits.swap_allowance_gb * (1024 ** 3))
-
             try:
-                vm = psutil.virtual_memory()
-                sm = psutil.swap_memory()
-            except Exception:
+                self._tick()
+            except Exception:  # noqa: BLE001 - one failed tick must not end memory enforcement for the session
+                logger.exception("The memory watchdog's check failed; it checks again in %s s", self.POLL_INTERVAL_S)
+
+    def _tick(self) -> None:
+        """One check: measure the running jobs, track their peaks, kill the worst one when memory runs out."""
+        with self._manager._lock:
+            snapshot = [
+                (j, j.process, j.memory_cap_gb, j.watchdog_exempt)
+                for j in self._manager._jobs
+                if j.status == JobStatus.RUNNING and j.process is not None
+            ]
+
+        measured: list[tuple[ExecutionJob, int, int]] = []
+        for job, proc, est_gb, exempt in snapshot:
+            if proc.poll() is not None:
                 continue
-
-            # Both thresholds are safety nets, not independent triggers.
-            # We only kill when BOTH are exhausted: the system is short
-            # on free RAM AND swap growth has reached the allowance.
-            # Plenty of free RAM ⇒ never kill, regardless of swap growth
-            # (Linux's kswapd may proactively swap inactive pages even
-            # when RAM is plentiful, which is harmless).
-            reason = ""
-            if vm.available < reserve_bytes:
-                swap_growth = max(0, sm.used - self._baseline_swap_used)
-                if swap_growth > swap_allow_bytes:
-                    reason = (
-                        f"system out of memory: {vm.available / 1024**3:.1f} GB free "
-                        f"(reserve {limits.system_reserve_gb:.1f} GB) and swap grew "
-                        f"{swap_growth / 1024**3:.1f} GB since FlexTool started "
-                        f"> allowance {limits.swap_allowance_gb:.1f} GB"
-                    )
-
-            if not reason:
+            try:
+                parent = psutil.Process(proc.pid)
+                rss = parent.memory_info().rss
+                for child in parent.children(recursive=True):
+                    try:
+                        rss += child.memory_info().rss
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        pass
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-
-            victim, victim_rss, victim_est = max(
-                measured, key=lambda t: t[1] - t[2]
-            )
-            overage_gb = (victim_rss - victim_est) / 1024**3
-            logger.warning(
-                "Killing job %d (%s): %s. RSS %.1f GB, estimate %.1f GB (overage %+.1f GB).",
-                victim.job_id,
-                victim.scenario_name or victim.display_name,
-                reason,
-                victim_rss / 1024**3,
-                victim_est / 1024**3,
-                overage_gb,
-            )
+            rss_mb = rss / (1024 ** 2)
             with self._manager._lock:
-                victim.killed_for_memory = True
-                victim.kill_reason = reason
-            vproc = victim.process
-            if vproc is not None:
-                kill_process_tree(vproc)
+                if rss_mb > job.peak_rss_mb:
+                    job.peak_rss_mb = rss_mb
+                self._maybe_mark_warmed(job, rss_mb)
+            # Exempt jobs (calibrator / RP aux jobs) still have their peak
+            # RSS tracked above, but are never eligible to be killed: keep
+            # them out of the victim-selection candidate list.
+            if exempt:
+                continue
+            est_bytes = int(est_gb * (1024 ** 3))
+            measured.append((job, rss, est_bytes))
+
+        if not measured:
+            return
+
+        # Peaks above are always tracked (they feed the learned budget),
+        # but with the memory guard switched off we never kill: the user
+        # has accepted the OOM risk for this session. Admission still
+        # honours the reserve, so this only disables killing.
+        if not self._manager._memory_guard_enabled:
+            return
+
+        limits = self._manager.execution_limits
+        reserve_bytes = int(limits.system_reserve_gb * (1024 ** 3))
+        swap_allow_bytes = int(limits.swap_allowance_gb * (1024 ** 3))
+
+        try:
+            vm = psutil.virtual_memory()
+            sm = psutil.swap_memory()
+        except (psutil.Error, OSError):  # no memory figures this tick: check again at the next
+            return
+
+        # Both thresholds are safety nets, not independent triggers.
+        # We only kill when BOTH are exhausted: the system is short
+        # on free RAM AND swap growth has reached the allowance.
+        # Plenty of free RAM ⇒ never kill, regardless of swap growth
+        # (Linux's kswapd may proactively swap inactive pages even
+        # when RAM is plentiful, which is harmless).
+        reason = ""
+        if vm.available < reserve_bytes:
+            swap_growth = max(0, sm.used - self._baseline_swap_used)
+            if swap_growth > swap_allow_bytes:
+                reason = (
+                    f"system out of memory: {vm.available / 1024**3:.1f} GB free "
+                    f"(reserve {limits.system_reserve_gb:.1f} GB) and swap grew "
+                    f"{swap_growth / 1024**3:.1f} GB since FlexTool started "
+                    f"> allowance {limits.swap_allowance_gb:.1f} GB"
+                )
+
+        if not reason:
+            return
+
+        victim, victim_rss, victim_est = max(
+            measured, key=lambda t: t[1] - t[2]
+        )
+        overage_gb = (victim_rss - victim_est) / 1024**3
+        logger.warning(
+            "Killing job %d (%s): %s. RSS %.1f GB, estimate %.1f GB (overage %+.1f GB).",
+            victim.job_id,
+            victim.scenario_name or victim.display_name,
+            reason,
+            victim_rss / 1024**3,
+            victim_est / 1024**3,
+            overage_gb,
+        )
+        with self._manager._lock:
+            victim.killed_for_memory = True
+            victim.kill_reason = reason
+        vproc = victim.process
+        if vproc is not None:
+            kill_process_tree(vproc)

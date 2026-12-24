@@ -2,8 +2,9 @@ name: Watchdog dumps
 description: >-
   Print the test workers' watchdog files (tests/_support/watchdog.py; the tests step sets
   FLEXTOOL_TEST_WATCHDOG_DIR to $RUNNER_TEMP/watchdog) and upload them as an artifact.  A file is left only by a
-  worker that was killed: the node id of its test, and the Python stacks when the watchdog killed it.  Call it
-  with `if: always()` so it also runs after a failed or cancelled tests step.
+  worker that was killed: the node id of its test and its Python stacks (`<worker>-<pid>.log`), and the native
+  stacks with a memory and process snapshot that the session's process took (`<worker>-<pid>.native.txt`).  Call
+  it with `if: always()` so it also runs after a failed or cancelled tests step.
 inputs:
   name:
     description: Artifact name, unique within the run.
@@ -18,7 +19,7 @@ runs:
         from pathlib import Path
 
         folder = Path(os.environ["RUNNER_TEMP"], "watchdog")
-        files = sorted(folder.glob("*.log")) if folder.is_dir() else []
+        files = sorted(p for p in folder.iterdir() if p.is_file()) if folder.is_dir() else []
         for path in files:
             print(f"===== {path.name} =====")
             print(path.read_text(encoding="utf-8", errors="replace"))

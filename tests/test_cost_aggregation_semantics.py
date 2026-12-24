@@ -89,9 +89,7 @@ def _run_scenario(
     """Run the FlexTool pipeline end-to-end for a scenario. Returns the
     ``output_csv/<scenario>`` directory produced by ``write_outputs``.
 
-    Δ.22 migration: ``SolverRunner.run`` was deleted, so the legacy
-    ``runner.run_model()`` path raises :class:`NotImplementedError`.
-    The native cascade replacement is
+    Runs the native cascade
     :func:`flextool.engine.run_chain_from_db`.  ``csv_dump=True``
     triggers the per-solve snapshot to ``solve_data/`` so the
     cost-aggregation hand-derivations below can read
@@ -127,7 +125,7 @@ def _run_scenario(
     for step in steps.values():
         if step is not last_step and step.flex_data_provider is not None \
                 and step.flex_data_provider is not provider:
-            step.flex_data_provider.snapshot_processed_inputs(workdir / f"provider_{step.solve_name}", stamp=False)
+            step.flex_data_provider.snapshot_processed_inputs(workdir / f"provider_{step.solve_name}")
 
     write_outputs(
         scenario_name=scenario,
@@ -139,10 +137,7 @@ def _run_scenario(
         raw_output_dir=str(workdir / "output_raw"),
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         # In-memory path requires a Provider; this harness asserts on cost
         # aggregation, not group flows, so an empty Provider keeps its
         # output (empty group sets) identical while satisfying the contract.
@@ -530,9 +525,8 @@ class TestCapacityMarginPenalty:
         )
 
     def test_capacity_margin_hand_calc(self, csv_dir: Path) -> None:
-        """cap-margin penalty = vq * group_cap * penalty * 1000 * inflation.
+        """cap-margin penalty = vq * penalty * 1000 * inflation.
 
-        ``group_capacity_for_scaling`` = 1.0 (default when no cap present).
         ``inflation_factor_operations_yearly`` = 1.0 (single 2020 period,
         inflation = 0).
 

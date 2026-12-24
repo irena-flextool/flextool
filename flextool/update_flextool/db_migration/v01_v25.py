@@ -159,10 +159,7 @@ def change_optional_output_type(db, filepath):
     
     if enable_parameter_definition is not None:
         db.remove_items('parameter_definition', *[enable_parameter_definition.id,disable_parameter_definition.id])
-    try:
-        _commit_step(db,"Changed optional outputs")
-    except SpineDBAPIError:
-        print("This change has been done before, continuing") 
+    _commit_step(db,"Changed optional outputs")
     return 0
 
 def _v25_already_applied(db) -> bool:

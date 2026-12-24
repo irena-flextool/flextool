@@ -9,14 +9,14 @@ database version check run outside the state the cascade builds, and the console
 are process-wide anyway.
 
 Writes are throttled to at most one per second (a heartbeat thread flushes a pending change on its 1 s tick and
-stamps ``heartbeat_at`` every 30 s); a solve start and the final write go out at once.  An ``OSError`` while
+stamps ``heartbeat_at`` every 30 s); the first and the final write go out at once.  An ``OSError`` while
 writing (a Windows reader holding the file, a full disk) is transient: the change stays pending and is retried
 after 1, 2, 4, ... (at most 30) seconds, with one warning per streak of failures; the final write always tries,
 and :meth:`RunRecorder.close` tries a failed final write once more.  A status that cannot be serialised (a bug)
 logs one warning and stops the recorder.  When another run takes the folder over (another ``run_id`` on disk)
 this recorder stops writing.  The run record never changes a run's exit code.
 
-``psutil`` is imported lazily (process start time, :func:`effective_state`).
+``psutil`` (a core dependency) is imported lazily (process start time, :func:`effective_state`).
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ import glob
 import logging
 import math
 import os
-import re
 import platform as _platform
 import socket
 import sys
@@ -52,6 +51,8 @@ from flextool.run_record._owner import (
     now_iso,
     parse_iso,
     read_status_file,
+    status_run_id,
+    unusable_reason,
     worst_verdict,
     write_log_header,
     write_status_atomic,
@@ -83,9 +84,6 @@ _MESSAGE_LIMIT = 2000
 _WARNING_MESSAGE_LIMIT = 500
 #: The longest wait before a failed write is tried again (the waits double from 1 s).
 _RETRY_MAX_SECONDS = 30.0
-#: ``run_id`` is the third key of a status (``indent=1``): it is within the first bytes of the file.
-_HEAD_BYTES = 512
-_HEAD_RUN_ID = re.compile(rb'"run_id": "([0-9a-f]{32})"')
 
 
 def _monotonic() -> float:
@@ -129,13 +127,6 @@ def _mtime_iso(path: Path | None) -> str | None:
     return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
 
 
-def db_path_from_url(db_url: str | None) -> Path | None:
-    """The file of a ``sqlite:///`` URL or bare path, without a ``?query``; ``None`` for other databases."""
-    from flextool.sqlite_url import sqlite_file_path
-
-    return sqlite_file_path(db_url)
-
-
 def _versions() -> dict[str, str | None]:
     """``versions`` of a run record: the plain FlexTool version (compared), the test-build tag (``None`` outside a
     test build; shown with the version, :func:`writer_version_label`) and the solver stack's versions."""
@@ -176,14 +167,16 @@ def _cmdline_tag(cmdline: Sequence[str]) -> str:
 def _process_info() -> dict[str, Any]:
     create_time: float | None = None
     cmdline: list[str] = list(sys.orig_argv) if hasattr(sys, "orig_argv") else list(sys.argv)
-    try:
-        import psutil
+    import psutil
 
+    try:
         proc = psutil.Process(os.getpid())
         create_time = proc.create_time()
         cmdline = proc.cmdline()
-    except Exception:  # noqa: BLE001 - psutil missing or the process table unreadable
-        pass
+    except (psutil.Error, OSError) as exc:
+        # A sandbox can refuse even the own process: the record then has no start time, and
+        # :func:`effective_state` judges the run by its process, its command line and a fresh heartbeat.
+        logging.getLogger(__name__).debug("this process' start time is not readable: %s", exc)
     host, plat = _host_key()
     return {
         "pid": os.getpid(),
@@ -367,7 +360,9 @@ class RunRecorder:
         write_log_header(folder / RUN_LOG_FILE, rec.run_id, started_at)
 
         db_url = input.get("db_url")
-        db_path = db_path_from_url(db_url)
+        from flextool.sqlite_url import sqlite_file_path
+
+        db_path = sqlite_file_path(db_url)
         source_file = input.get("source_file")
         source_path = Path(source_file) if source_file else None
         rec._status = {
@@ -529,24 +524,14 @@ class RunRecorder:
         """The ``run_id`` of another run that took the folder over, else ``None`` (caller holds the lock).
 
         Reads the first bytes of the file (``run_id`` is near its start); only when they do not show a run id is
-        the whole file read.  An absent or unreadable file is not a takeover: this run writes it again.
+        the whole file read (:func:`status_run_id`).  An absent or unreadable file, or one that names no run, is
+        not a takeover: this run writes it again.
         """
         assert self.folder is not None
-        try:
-            with open(self.folder / RUN_STATUS_FILE, "rb") as fh:
-                head = fh.read(_HEAD_BYTES)
-        except FileNotFoundError:
+        _exists, run_id = status_run_id(self.folder)
+        if run_id is None or run_id == self.run_id:
             return None
-        except OSError:
-            head = b""
-        match = _HEAD_RUN_ID.search(head)
-        if match is not None:
-            run_id = match.group(1).decode("ascii")
-            return None if run_id == self.run_id else run_id
-        on_disk = read_status_file(self.folder)
-        if on_disk is not None and on_disk.get("run_id") != self.run_id:
-            return str(on_disk.get("run_id"))
-        return None
+        return str(run_id)
 
     def _write(self, *, force: bool = False, final: bool = False, retry_now: bool = False) -> None:
         """Write the status (caller holds the lock); throttled unless *force*.
@@ -682,7 +667,7 @@ class RunRecorder:
             self._current = entry
             self._current_t0 = time.monotonic()
             self._status["progress"] = None
-            self._write(force=True)
+            self._write()  # throttled: the heartbeat writes it within a second
 
     @_flushing
     def solve_reduced(self, unit: str, system: str, summary: str | None) -> None:
@@ -986,8 +971,10 @@ def effective_state(status: Mapping[str, Any] | None, *, now: datetime | None = 
 
     ``running`` stays when the recording process is alive on this host (host name and platform match, which
     also tells WSL from Windows), is not a zombie, started within 5 s of the recorded start time and has the
-    recorded ``cmdline_tag`` (``cmd_run_flextool`` for an engine module run) in its command line.  Otherwise a record whose heartbeat is more than 10 minutes old is
-    ``abandoned``, a newer one ``unknown`` (the process may be on another host, or just ended).
+    recorded ``cmdline_tag`` (``cmd_run_flextool`` for an engine module run) in its command line; a record without
+    a start time (its writer could not read it) needs a heartbeat of the last 10 minutes instead.  Otherwise a
+    record whose heartbeat is more than 10 minutes old is ``abandoned``, a newer one ``unknown`` (the process may
+    be on another host, or just ended).
     """
     if status is None:
         return None
@@ -995,20 +982,38 @@ def effective_state(status: Mapping[str, Any] | None, *, now: datetime | None = 
     if state != "running":
         return state
     process = status.get("process") or {}
-    if (process.get("host"), process.get("platform")) == _host_key() and _process_alive(process):
-        return "running"
     beat = parse_iso(status.get("heartbeat_at")) or parse_iso(status.get("started_at"))
     current = now or datetime.now().astimezone()
-    if beat is not None and (current - beat).total_seconds() > ABANDONED_AFTER_SECONDS:
+    stale = beat is None or (current - beat).total_seconds() > ABANDONED_AFTER_SECONDS
+    if (process.get("host"), process.get("platform")) == _host_key() and _process_alive(process, fresh=not stale):
+        return "running"
+    if beat is not None and stale:
         return ABANDONED_STATE
     return UNKNOWN_STATE
 
 
-def _process_alive(process: Mapping[str, Any]) -> bool:
-    try:
-        import psutil
-    except ImportError:
-        return False
+def describe_unusable(status: Mapping[str, Any] | None, state: str | None = None) -> str | None:
+    """:func:`~flextool.run_record._owner.unusable_reason` for display: a stale ``running`` reads as abandoned.
+
+    *state* is :func:`effective_state` of *status* when the caller has it already.
+    """
+    reason = unusable_reason(status)
+    if reason is None or status is None or status.get("state") != "running":
+        return reason
+    if state is None:
+        state = effective_state(status)
+    if state == "abandoned":
+        return "latest run was abandoned: it stopped without finishing its record"
+    if state == "unknown":
+        return "latest run did not finish its record and may still be running elsewhere"
+    return reason
+
+def _process_alive(process: Mapping[str, Any], *, fresh: bool = False) -> bool:
+    """Whether the recording *process* runs: its pid alive (not a zombie), started at the recorded time and with
+    the recorded command-line tag.  A record without a start time (the writer could not read its own, a sandbox)
+    counts as running by the pid and the tag only while its heartbeat is *fresh*."""
+    import psutil
+
     pid = process.get("pid")
     if not isinstance(pid, int):
         return False
@@ -1017,7 +1022,10 @@ def _process_alive(process: Mapping[str, Any]) -> bool:
         if proc.status() == psutil.STATUS_ZOMBIE:
             return False
         recorded = _finite(process.get("pid_create_time"))
-        if recorded is None or abs(proc.create_time() - recorded) > _CREATE_TIME_SLACK:
+        if recorded is None:
+            if not fresh:
+                return False
+        elif abs(proc.create_time() - recorded) > _CREATE_TIME_SLACK:
             return False
         tag = process.get("cmdline_tag") or CMDLINE_TAG
         return tag in " ".join(proc.cmdline())
@@ -1029,7 +1037,6 @@ __all__ = [
     "NULL_RECORDER",
     "RunRecorder",
     "active",
-    "db_path_from_url",
     "effective_state",
     "options_resolved_record",
     "set_active",

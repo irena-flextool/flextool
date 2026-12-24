@@ -33,8 +33,7 @@ Both readouts (the Layer 1 ranges and the Layer 2 magnitude buckets)
 are **memory-bounded**. Rather than materialise the whole coefficient
 product just to read a statistic, they walk the constraint / column
 spine in fixed row-batches — only one batch's coefficients are ever
-held in memory at once. This requires `polar-high >= 2.4.0`, which
-FlexTool now depends on; on the large RETO-Africa DES scenario it cuts
+held in memory at once. On a large continental-scale scenario this cuts
 the autoscale peak working set roughly in half. There is no longer a
 size cap that skips very large families: every family's coefficients are
 read and folded into the scaling decision, so no family is silently
@@ -86,12 +85,13 @@ When the auto-pick for Layer 3 misses a value you know works better
 `user_bound_scale` option to N*"), pin it explicitly:
 
 ```bash
-python run_flextool.py ... --user-bound-scale 6
+python run_flextool.py ... --user-bound-scale -6
 ```
 
-Or per-solve in the DB via `solve.user_bound_scale`. A non-zero
-integer disables the auto-pick and the value is clamped to the
-HiGHS-safe range.
+The value is an operator HiGHS option (`_highs_options._operator_highs_overrides`, above `highs.opt` and the solve's
+`solver_arguments`), clamped to `[-10, 0]` with a warning (`autoscale.clamp_user_bound_scale`).  Layer 3 keeps an
+option already set (`bound_source: external`) and picks no bound scale of its own.  The database has no
+`user_bound_scale` parameter.
 
 ## The scaling guard
 
@@ -206,9 +206,9 @@ The autoscaler is a numerical tool, not a model fixer. Some things it
   run.  The guard reads the LP as built: a later roll of a rolling solve
   is rechecked, but a solve that reuses an already built LP (warm reuse)
   is not.
-- **Help when the Rivendell guard fires.** Layer 2 has a guard that
+- **Help when the mixed-magnitude guard fires.** Layer 2 has a guard that
   refuses to over-shrink columns carrying mixed-magnitude coefficients
-  on a single row (the *Rivendell case*). When the guard activates,
+  on a single row. When the guard activates,
   Layer 2 leaves those columns alone — the YAML records that the
   scaler was clamped.
 
@@ -311,20 +311,6 @@ report's consistency check (`REPORT_TOLERANCE`), the assistant's at-limit hint (
 cut, and `calc_piecewise.EXCESS_RTOL`: they compare two computations or decide what to show, not whether a value
 is 0.
 
-## Legacy LP row-scaling
-
-Separate from the autoscale package, FlexTool still ships an LP
-row-scaling family that multiplies node-balance / group-balance rows by
-`node_capacity_for_scaling` / `group_capacity_for_scaling` derived from
-connected-entity unitsizes (rounded to powers of 10 to preserve HiGHS
-symmetry detection). The former per-solve `solve.use_row_scaling` DB
-parameter was **removed**; row scaling is now controlled by the
-`--scaling` CLI flag (env var `FLEXTOOL_SCALING`) alongside the rest of
-the autoscaler. Every solve emits `p_use_row_scaling=0` by default, so
-the legacy family is off unless forced via the
-`FLEXTOOL_FORCE_ROW_SCALING` test hook. Output un-scaling is wired into
-`process_outputs/read_highs_solution/_extract.py` either way.
-
 ## Input values are not rounded
 
 FlexTool passes every input value to the model at full double
@@ -353,8 +339,3 @@ significant figures, but it never reached a normal run; it was removed.)
   the composite case. The autoscaler will record the wide
   cross-group ratio but cannot fix it numerically — aggregate the
   small-side units or stage the subsystems sequentially.
-- **"I want the legacy row-scaling on top of autoscale."** The
-  `solve.use_row_scaling` DB knob no longer exists; the legacy family is
-  off by default and only reachable via the `FLEXTOOL_FORCE_ROW_SCALING`
-  test hook. For production scaling use the `--scaling` CLI flag; the
-  output writer un-scales whatever was applied.

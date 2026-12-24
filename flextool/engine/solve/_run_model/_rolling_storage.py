@@ -419,7 +419,7 @@ def _record_roll_starts(store: _RollingStorage, solve: str, handoff) -> None:
 def _timeblock_binds_within_period_in_roll(*, state, complete_solve_name: str, active_timeset_names: list,
                                            provider) -> None:
     """A rolling_window solve (without representative periods) uses bind_within_timeblock as bind_within_period
-    (owner decision, Phase 5).
+    (owner decision).
 
     A rolling solve runs over a continuous timeline (:func:`_reject_rolling_with_gaps`), so each period of it is one
     timeblock and the two methods mean the same cycle; a roll, however, cuts the timeblock, and the per-period rule of
@@ -452,7 +452,7 @@ def _timeblock_binds_within_period_in_roll(*, state, complete_solve_name: str, a
 
 def _reject_rolling_with_gaps(*, state, complete_solve_name: str, complete_active_time_list: dict) -> None:
     """Raise for a rolling_window solve over a timeline with gaps: a period with several timeblocks (a sampled
-    timeline, e.g. sampled weeks) (owner decision, Phase 5).
+    timeline, e.g. sampled weeks) (owner decision).
 
     A roll cuts and joins the timeblocks, so the storage level would carry across the gaps, without the losses of the
     hours between them, and the cyclic storage methods would lose their meaning.  Timeblocks are maximal runs of

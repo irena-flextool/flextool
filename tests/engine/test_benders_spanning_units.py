@@ -174,7 +174,7 @@ def test_integer_online_on_a_master_unit_is_refused(tmp_path_factory):
 
 
 # ---------------------------------------------------------------------------
-# lh2_master_build on the plain path (D20): liquefier_B, listed in region_B, takes h2_B and feeds lh2_B and lh2_A
+# lh2_master_build on the plain path: liquefier_B, listed in region_B, takes h2_B and feeds lh2_B and lh2_A
 # (region_A).  From the fixture: the master holds pipe_AB, pipe_BC and liquefier_B (input h2_B; outputs lh2_B,
 # lh2_A); region_A sees liquefier_B as one import into lh2_A, region_B as an export from h2_B and an import into
 # lh2_B.  Oracle: with the monolith's flows pinned the decomposition reproduces the monolith's objective M (before,
@@ -289,7 +289,7 @@ def test_group_limit_over_the_master_and_a_region_is_refused(tmp_path_factory, c
         ents += [["group__unit", ["region_B", "dual"], None]]
     data, regions = _benders_input_raw(tmp_path_factory, f"lim_{case}", ents, vals, listed=False)
     word = "limit" if case.startswith("min") else "maximum"
-    with pytest.raises(RuntimeError, match=rf"investment {word} group 'lim' has entities in regions region_B and the "
+    with pytest.raises(FlexToolConfigError, match=rf"investment {word} group 'lim' has entities in regions region_B and the "
                                            r"Benders master \(region_B: genB; the Benders master: dual\)"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)
 
@@ -358,7 +358,7 @@ def test_group_limit_of_master_members_only_is_applied_once(allowed):
 
 
 # ---------------------------------------------------------------------------
-# The other refusals of a master unit (Q4): each error names the unit.
+# The other refusals of a master unit: each error names the unit.
 # ---------------------------------------------------------------------------
 
 def test_start_up_draw_from_a_region_node_is_refused(tmp_path_factory):

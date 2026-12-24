@@ -44,14 +44,15 @@ def write_final_outputs(
     scenario: str,
     write_methods: "list[str] | tuple[str, ...]",
     *,
+    subdir: str | None = None,
     results_db_url: str | None = None,
 ) -> list[str]:
     """Replay the final parquet tree into *write_methods*; return what was written.
 
-    Reads ``<out_root>/output_parquet/<scenario>/`` (the surviving output of the
+    Reads ``<out_root>/output_parquet/<subdir>/`` (the surviving output of the
     last calibration solve) and emits each requested format alongside it —
-    ``output_csv/<scenario>/``, ``output_excel/output_<scenario>.xlsx``,
-    ``output_plots/<scenario>/`` and/or a results SpineDB — with **no** solve.
+    ``output_csv/<subdir>/``, ``output_excel/output_<subdir>.xlsx``,
+    ``output_plots/<subdir>/`` and/or a results SpineDB — with **no** solve.
 
     Parameters
     ----------
@@ -59,10 +60,13 @@ def write_final_outputs(
         The calibration ``--output-location`` root: the parent that holds
         ``output_parquet/`` (and gains the sibling ``output_csv/`` … trees).
     scenario:
-        Scenario name; also the ``output_parquet`` sub-folder to read back.
+        Scenario name.
     write_methods:
         Which formats to regenerate (a subset of
         :data:`FINAL_WRITE_METHOD_CHOICES`).  Empty ⇒ nothing to do.
+    subdir:
+        The ``output_parquet`` folder to read back (the calibration's
+        ``--output-subdir``); ``None`` means the scenario name.
     results_db_url:
         Target SpineDB URL for the ``spinedb`` method; defaults inside the
         engine to ``<out_root>/results.sqlite`` when omitted.
@@ -74,7 +78,7 @@ def write_final_outputs(
     Raises
     ------
     FileNotFoundError
-        If the expected ``output_parquet/<scenario>/`` directory is absent —
+        If the expected ``output_parquet/<subdir>/`` directory is absent —
         i.e. there is no final solve to replay.
     """
     methods = [m for m in write_methods if m]
@@ -82,7 +86,8 @@ def write_final_outputs(
         return []
 
     out_root = Path(out_root)
-    parquet_dir = project_paths.parquet_dir(out_root) / scenario
+    subdir = subdir or scenario
+    parquet_dir = project_paths.parquet_dir(out_root) / subdir
     if not parquet_dir.is_dir():
         raise FileNotFoundError(
             f"no parquet output to replay for scenario '{scenario}': "
@@ -96,9 +101,9 @@ def write_final_outputs(
     write_outputs(
         scenario_name=scenario,
         output_location=str(out_root),
-        # subdir is the folder name under output_parquet/ — the scenario — so
-        # the replay reads exactly the tree the calibration loop left behind.
-        subdir=scenario,
+        # The folder the calibration loop wrote, so the replay reads exactly the
+        # tree it left behind.
+        subdir=subdir,
         read_parquet_dir=True,
         write_methods=methods,
         # Belt-and-suspenders: keep output_location non-empty even if the engine

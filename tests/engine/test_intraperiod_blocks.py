@@ -316,7 +316,7 @@ def test_rolling_single_roll_equals_single_solve(tmp_path_factory) -> None:
 def test_rolling_blocks_stochastic_follow_forward_only(tmp_path_factory) -> None:
     """Rolling stochastic dispatch (stochastics.json ``1_week_rolling_wind``) with a bind_intraperiod_blocks
     hydro_reservoir: the rolls hold the week in part, so every block lag row is the bind_forward_only lag of that step
-    (``dtttdt_forward_only``, whatever it links a forecast branch to — critique c15e 13: one place to change)."""
+    (``dtttdt_forward_only``, whatever it links a forecast branch to — one place to change)."""
     from flextool.engine.preprocess.params._derived import dtttdt_forward_only_from_dtttdt
     from tests.engine.test_self_discharge import STOCH_JSON, _run_json
 
@@ -327,7 +327,7 @@ def test_rolling_blocks_stochastic_follow_forward_only(tmp_path_factory) -> None
         fd = step.flex_data
         assert fd.solve_is_rolling and fd.period_block_chain is not None
         lag = _lag(fd)
-        fwd = {(d, t): (dp, tp) for d, t, dp, tp in utf8(dtttdt_forward_only_from_dtttdt(fd.dtttdt))
+        fwd = {(d, t): (dp, tp) for d, t, dp, tp in utf8(dtttdt_forward_only_from_dtttdt(fd.dtttdt, fd.dt))
                .select("d", "t", "d_previous", "t_previous_within_solve").iter_rows()}
         block_steps = set(utf8(fd.period_block_time).select("d", "t").iter_rows())
         assert lag == {k: v for k, v in fwd.items() if k in block_steps}

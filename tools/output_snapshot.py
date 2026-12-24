@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -42,14 +43,17 @@ TESTS_DIR = REPO / "tests"
 TOOLS_DIR = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(TOOLS_DIR))
-from lp_snapshot import (  # noqa: E402
+from lp_snapshot import (  # noqa: E402  (puts this checkout first on sys.path)
     Fixture,
     _build_fixture_db,
+    ENGINE_LINE,
     _fixture_by_name as _lp_fixture_by_name,
+    own_engine_path,
+    own_tree_env,
 )
 from flextool.process_outputs.handoff_writers import MIRROR_FILES as _HANDOFF_MIRROR_FILES  # noqa: E402
 
-OUTPUT_CONFIG = REPO / "templates" / "default_plots.yaml"
+OUTPUT_CONFIG = REPO / "flextool" / "schemas" / "default_plots.yaml"
 
 # GATE15 (design_163.md §6): the output gate's fixture set for the 163 commits.
 GATE15: tuple[str, ...] = (
@@ -137,6 +141,7 @@ def _worker_main(json_name: str, scenario: str, patch: str, out_dir: Path, *,
                  csv_dump: bool = False, dirty_with: str = "") -> int:
     os.environ.setdefault("FLEXTOOL_SKIP_SOLVER_PROBE", "1")
     sys.path.insert(0, str(TESTS_DIR))
+    print(f"{ENGINE_LINE}{own_engine_path()}", flush=True)
 
     target = Fixture("target", json_name, scenario, patch)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -157,11 +162,12 @@ def _worker_main(json_name: str, scenario: str, patch: str, out_dir: Path, *,
             except Exception as exc:
                 # The dirtier itself may legitimately crash the target below (F6) — record it as
                 # the dirt, don't abort: the whole point of --dirty-with is to leave the mess behind.
-                (out_dir / "_dirtier_error.txt").write_text(f"{type(exc).__name__}: {exc}\n")
+                (out_dir / "_dirtier_error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
         try:
             _run_cli_like(url, scenario, work, solver_cfg, csv_dump=csv_dump)
         except Exception as exc:
-            (out_dir / "_error.txt").write_text(f"{type(exc).__name__}: {exc}\n")
+            traceback.print_exc()
+            (out_dir / "_error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
             return 2
         _copy_output_set(work, out_dir, scenario)
     return 0
@@ -184,7 +190,7 @@ def _run_fixture(name: str, out_root: Path, *, csv_dump: bool, dirty_with: str) 
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
-    env = dict(os.environ)
+    env = own_tree_env(dict(os.environ))
     env["PYTHONHASHSEED"] = str(secrets.randbelow(2**32 - 1) + 1)
     env["FLEXTOOL_SKIP_SOLVER_PROBE"] = "1"
     cmd = [sys.executable, str(Path(__file__).resolve()), "_worker",
@@ -195,13 +201,15 @@ def _run_fixture(name: str, out_root: Path, *, csv_dump: bool, dirty_with: str) 
     if dirty_with:
         cmd += ["--dirty-with", dirty_with]
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, env=env, cwd=str(REPO), capture_output=True, text=True)
+    proc = subprocess.run(cmd, env={**env, "PYTHONIOENCODING": "utf-8"}, cwd=str(REPO), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
     dt = time.monotonic() - t0
     (out_dir / "_run.log").write_text(
         f"PYTHONHASHSEED={env['PYTHONHASHSEED']}\n"
         f"csv_dump={csv_dump} dirty_with={dirty_with!r}\n"
         f"exit={proc.returncode}\nseconds={dt:.1f}\n"
-        f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}\n"
+        f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}\n",
+        encoding="utf-8",
     )
     tail = "" if proc.returncode == 0 else proc.stderr.strip()[-2000:]
     return name, proc.returncode, dt, tail
@@ -248,16 +256,28 @@ def cmd_compare(args: argparse.Namespace) -> int:
     for name in names:
         fx = _fixture_by_name(name)
         a_dir, b_dir = a_root / name, b_root / name
+        # a fixture compares only when both snapshots ran it (a typo in --fixtures, or a snapshot of other fixtures,
+        # leaves no _run.log) and both runs succeeded: a failure on both sides is no evidence of equal output
+        not_run = [label for label, d in (("A", a_dir), ("B", b_dir)) if not (d / "_run.log").is_file()]
+        if not_run:
+            any_diff = True
+            print(f"{name}: MISSING in {' and '.join(not_run)} (no snapshot of this fixture)")
+            continue
+        dirt = [(d / "_dirtier_error.txt").read_text(encoding="utf-8").strip()
+                if (d / "_dirtier_error.txt").is_file() else "ok" for d in (a_dir, b_dir)]
+        if dirt[0] != dirt[1]:
+            any_diff = True
+            print(f"{name}: the --dirty-with run's outcome differs — A: {dirt[0]!r}  B: {dirt[1]!r}")
         a_err = (a_dir / "_error.txt")
         b_err = (b_dir / "_error.txt")
         if a_err.is_file() or b_err.is_file():
-            a_txt = a_err.read_text().strip() if a_err.is_file() else "ok"
-            b_txt = b_err.read_text().strip() if b_err.is_file() else "ok"
+            a_txt = a_err.read_text(encoding="utf-8").strip() if a_err.is_file() else "ok"
+            b_txt = b_err.read_text(encoding="utf-8").strip() if b_err.is_file() else "ok"
+            any_diff = True
             if a_txt != b_txt:
-                any_diff = True
                 print(f"{name}: run outcome differs — A: {a_txt!r}  B: {b_txt!r}")
             else:
-                print(f"{name}: both runs failed identically ({a_txt!r}) — no output to diff")
+                print(f"{name}: FAILED in both snapshots ({a_txt!r}) — no output to compare")
             continue
         diffs = diff_output_trees(a_dir, b_dir, fx.scenario)
         # The handoff mirrors are byte-compared directly (not under output_raw/out/).

@@ -1,4 +1,4 @@
-"""How the tools word units (O2, O14): the one place a tool result gets a unit text.
+"""How the tools word units: the one place a tool result gets a unit text.
 
 A node's ``unit_of_measure`` (default MWh) sets the units of its amounts, flows (that unit per hour: MW for MWh)
 and prices; CUR is the model currency and emissions are in tonnes of CO2.  FlexTool labels units and does not
@@ -8,7 +8,7 @@ recording that still ends in " (default convention)" is shown without that endin
 
 The longer notes (:data:`UNITS_NOTE`, :data:`STORED_VALUES_NOTE`) are sent in full in a result until a request
 that carried the full note was answered, and after that by their key only (:func:`add_session_notes`).  A note
-counts as sent only when it reached the model (review G7, C3-n5): ``fit_json``'s last resort may drop it, a chat
+counts as sent only when it reached the model: ``fit_json``'s last resort may drop it, a chat
 result may be compacted, a question may be stopped before any request carried it.  The front ends settle it with
 :func:`delivered_notes`: the chat from each answered request, the connection server from each result it returns.
 """

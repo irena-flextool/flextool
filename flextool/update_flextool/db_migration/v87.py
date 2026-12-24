@@ -22,6 +22,9 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _remove_items_bounded,
     _replace_text_pairs,
+    entity_activity,
+    scenario_alternatives,
+    winning_value,
 )
 from flextool.update_flextool.db_migration._repair_early_examples import repair_early_examples
 from flextool.update_flextool.db_migration.v77 import _v77_union_types
@@ -393,22 +396,6 @@ V87_IS_ENABLED_CLASSES: tuple[str, ...] = ("constraint", "reserve__upDown__unit_
                                            "reserve__upDown__connection__node", "reserve__upDown__storage")
 
 
-def _v87_scenario_ranks(db) -> dict[str, list[str]]:
-    """``{scenario: [alternative, ...]}`` lowest rank first (the last one wins)."""
-    ranks: dict[str, list[tuple[int, str]]] = {}
-    for sa in db.get_items("scenario_alternative"):
-        ranks.setdefault(sa["scenario_name"], []).append((sa["rank"], sa["alternative_name"]))
-    return {scen: [alt for _r, alt in sorted(rows)] for scen, rows in ranks.items()}
-
-
-def _v87_winner(alternatives: list[str], by_alt: dict[str, bool], default: bool) -> bool:
-    """The setting of the highest-ranked alternative of *alternatives* that has one, else *default*."""
-    for alt in reversed(alternatives):
-        if alt in by_alt:
-            return by_alt[alt]
-    return default
-
-
 def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_default: bool,
                          scenarios: dict[str, list[str]]) -> list[tuple[str, str, list[str]]]:
     """``[(is_enabled alternative, entity-alternative alternative, [scenario, ...])]`` of one entity whose on/off
@@ -422,8 +409,8 @@ def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_def
         merged[alt] = on and merged.get(alt, True)
     out: dict[tuple[str, str], list[str]] = {}
     for scen, alts in sorted(scenarios.items()):
-        before = _v87_winner(alts, rows, by_default) and _v87_winner(alts, enabled, True)
-        if before == _v87_winner(alts, merged, True):
+        before = winning_value(alts, rows, by_default) and winning_value(alts, enabled, True)
+        if before == winning_value(alts, merged, True):
             continue
         ie = next((a for a in reversed(alts) if a in enabled), "-")
         ea = next((a for a in reversed(alts) if a in rows), "-")
@@ -442,7 +429,7 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
     step prints one warning naming each such entity, both alternatives and the scenarios
     (:func:`v87_switch_conflicts`); the migration goes on.  Rerun-safe: a rerun finds the rows it wrote, and a value
     other than yes / no is dropped with the definition.  No commit."""
-    scenarios = _v87_scenario_ranks(db)
+    scenarios = scenario_alternatives(db)
     conflicts: list[str] = []
     for cls in V87_IS_ENABLED_CLASSES:
         ec = db.get_item("entity_class", name=cls)
@@ -456,12 +443,13 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
             continue
         rows = {(tuple(ea["entity_byname"]), ea["alternative_name"]): ea
                 for ea in db.find_entity_alternatives(entity_class_name=cls)}
+        activity = entity_activity(db, cls)[1]
         enabled: dict[tuple, dict[str, bool]] = {}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="is_enabled"):
             if pv["parsed_value"] in ("yes", "no"):
                 enabled.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"] == "yes"
         for byname, by_alt in sorted(enabled.items()):
-            own_rows = {alt: bool(row["active"]) for (b, alt), row in rows.items() if b == byname}
+            own_rows = activity.get(byname, {})
             for ie, ea, scens in v87_switch_conflicts(by_alt, own_rows, by_default, scenarios):
                 said = (f"is_enabled {'yes' if by_alt[ie] else 'no'} in alternative {ie}" if ie != "-"
                         else "no is_enabled value")

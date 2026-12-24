@@ -143,7 +143,7 @@ def in_mainloop(root: tk.Misc, fn: Callable[[], object]) -> object:
 def collect_on_a_worker(root: tk.Misc, wait: float = 3.0) -> float:
     """A worker thread runs the cyclic garbage collector while the Tk thread blocks in a plain wait of *wait*
     seconds for it (inside the main loop, as a project change waits for a worker).  Returns how long the collection
-    took: about *wait* when a finalizer of the garbage needed the Tk thread (review G18, C7-m5)."""
+    took: about *wait* when a finalizer of the garbage needed the Tk thread."""
     import gc
     import threading
 

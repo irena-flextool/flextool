@@ -55,14 +55,10 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "lead_time",
     "fixing_duration",
     "fixes",
-    "use_row_scaling",
     "scale_the_objective",
     "solver_configs",
     "solver_settings.solvers",
     "solver_settings.arguments",
-    "highs.presolve",
-    "highs.method",
-    "highs.parallel",
 )
 
 #: Attributes keyed by solve name that a solve made from another one does not get, with the reason.
@@ -146,7 +142,7 @@ def _check_field_registry(cfg: object) -> None:
     for attr, value in vars(cfg).items():
         if isinstance(value, dict):
             found.append(attr)
-        elif attr in ("highs", "solver_settings") and value is not None:
+        elif attr == "solver_settings" and value is not None:
             found += [f"{attr}.{sub}" for sub, inner in vars(value).items() if isinstance(inner, dict)]
     unknown = sorted(set(found) - known)
     if unknown:

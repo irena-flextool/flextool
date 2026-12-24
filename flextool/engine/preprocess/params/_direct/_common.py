@@ -10,7 +10,13 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import cast_frame_axes, get_global_axis_enums, rename_to_axis
+from flextool.engine.input._axis_enums import (
+    alias_to_axis,
+    cast_frame_axes,
+    get_global_axis_enums,
+    rename_to_axis,
+    schema_dtype,
+)
 from flextool.engine.input._limit_coverage import check_limit_values, drop_no_limit_rows, PeriodNeed
 
 if TYPE_CHECKING:
@@ -53,7 +59,7 @@ def _group_names(frame: pl.DataFrame) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
-# Δ.4 — second-wave Direct Param helpers.
+# Entity scalar Direct Param helpers.
 #
 # Each helper below covers a single FlexData field whose CSV-loader path
 # in the flex_data loaders is a one-CSV ``rename + select`` of an entity scalar /
@@ -86,8 +92,22 @@ def _entity_scalar_explicit(source: "InputSource", entity_class: str,
                  df.lazy().rename({"name": dim}).select(dim, "value"))
 
 
+def _e_explicit_param(source: "InputSource", parameter_name: str) -> pl.LazyFrame:
+    """``[e, value]`` (Float64): the explicit rows of an entity scalar over unit, node and connection
+    (:func:`_entity_scalar_explicit` per class); an entity named in more than one class keeps its last row.  Empty
+    when no entity gives the parameter."""
+    parts: list[pl.LazyFrame] = []
+    for ec in ("unit", "node", "connection"):
+        param = _entity_scalar_explicit(source, ec, parameter_name, "e")
+        if param is not None:
+            parts.append(param.lazy.select(alias_to_axis("e", "e"), pl.col("value").cast(pl.Float64)))
+    if not parts:
+        return pl.LazyFrame(schema={"e": schema_dtype(None, "e"), "value": pl.Float64})
+    return pl.concat(parts).unique(subset=["e"], keep="last")
+
+
 # ---------------------------------------------------------------------------
-# Δ.4b — third wave Direct Param helpers.
+# Indexed and relationship Direct Param helpers.
 #
 # Patterns covered below:
 #
@@ -116,7 +136,7 @@ def _filter_param_by_periods(p: Param | None,
     on (``p`` is None, filter is empty, or the Param has no ``d``/
     ``t`` axes to restrict).
 
-    Shape-aware (Phase E.1): the join is on whichever of ``d`` / ``t``
+    Shape-aware: the join is on whichever of ``d`` / ``t``
     are present in ``p.dims``.  Under the lazified broadcast contract
     a MAP_TIME-authored field is ``(entity, t)`` and a SCALAR-authored
     field is ``(entity,)``; both are handled — the former joins on
@@ -136,7 +156,7 @@ def _filter_param_by_periods(p: Param | None,
     if not has_d and not has_t:
         # SCALAR-shape Param (e.g. ``(entity,)``) — nothing to filter on.
         return p
-    # Phase 4.8g: the Param's underlying LazyFrame may carry Utf8
+    # The Param's underlying LazyFrame may carry Utf8
     # ``d`` / ``t`` columns from the Direct-Param CSV/scalar path while
     # ``period_filter`` (the ``dt`` frame) is fully Enum-cast under
     # activation.  Defensively cast both sides to the live axis enums
@@ -155,7 +175,7 @@ def _filter_param_by_periods(p: Param | None,
         keep = period_filter.lazy().select("d").unique()
         out_lf = lf.join(keep, on="d", how="inner")
     elif has_t and "t" in pf_cols:
-        # Phase E.1: MAP_TIME-authored field is ``(entity, t)`` — no
+        # A MAP_TIME-authored field is ``(entity, t)`` — no
         # ``d`` to filter on.  Restrict by ``t`` instead.
         keep = period_filter.lazy().select("t").unique()
         out_lf = lf.join(keep, on="t", how="inner")

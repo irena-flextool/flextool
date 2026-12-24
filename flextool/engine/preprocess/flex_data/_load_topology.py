@@ -17,9 +17,8 @@ from flextool.engine.preprocess.flex_data._readers import (
     _provider_has,
     _provider_read,
     _read_long,
-    _read_p_flow_max,
     _read_unitsize,
-    _read_wide_per_entity,
+    _read_long_per_entity,
 )
 
 
@@ -37,20 +36,20 @@ def _load_time(sd: Path,
     siu = _provider_read(provider, "solve_data/steps_in_use",
                           sd / "steps_in_use.csv").pipe(
         rename_to_axis, {"period": "d", "step": "t", "step_duration": "value"})
-    # Phase E-d — the in-memory accumulator returns Utf8-typed frames
+    # The in-memory accumulator returns Utf8-typed frames
     # (writers funnel through ``_to_utf8_frame``); cast ``value`` to
     # Float64 so downstream Param arithmetic doesn't hit a
     # ``arithmetic on string and numeric not allowed`` error.
     if "value" in siu.columns and siu.schema["value"] != pl.Float64:
         siu = siu.with_columns(value=pl.col("value").cast(pl.Float64, strict=False))
-    # Sort dt canonically by (d, t) so it is pinned chronologically (d, t
-    # are pl.Enum with chronological category order).  dt is tiny, so this
-    # sort is negligible — and because the big (entity, d, t) grids are
-    # built as ``entity_frame.join(dt, how="cross")`` (left-major /
-    # right-minor), a pre-sorted dt makes those grids ALREADY globally
-    # lex-sorted by the declared dim order, letting the add_var/add_cstr
-    # determinism wrapper skip its O(n log n) boundary sort.
-    dt = siu.select("d", "t").sort(["d", "t"])
+    # dt keeps the emitted order of ``steps_in_use``: the solve order (periods in order, each period's steps in
+    # timeline order).  Its row order is the step position every positional reader takes
+    # (``_step_relations.step_position``); step and period names need not sort as text in that order (``t9``
+    # before ``t10``, ``p2`` before ``p10``), so dt is never sorted by name.  Where the names do sort in solve
+    # order, the (entity, d, t) grids cross-joined from dt are already sorted by their dims and the add_var /
+    # add_cstr determinism wrapper (``flextool.engine.__init__``) skips its sort; otherwise it sorts, and the LP
+    # is the same.
+    dt = siu.select("d", "t")
     step_dur = Param(("d","t"), siu.select("d", "t", "value"))
     # timestep_weight: canonical ``timestep_weight.csv``
     # (.mod's ``p_rp_cost_weight.csv`` is a printf debug-export).
@@ -105,15 +104,14 @@ def _load_node(sd: Path, dt: pl.DataFrame,
                                  rename_to_axis, {"node": "n"})
     else:
         nbp = nb.clear()
-    # pdtNodeInflow.csv is canonical (.mod reads it via `table data IN`).
-    # TODO(Δ.18+): retire pdtNodeInflow.csv read when ``apply_derived_a``
-    # extends ``p_inflow_from_source`` to cover ``inflow_method ∈ {scale_to_*}``
-    # and stochastic 3d_map shapes.
-    inflow_long = _read_wide_per_entity(sd / "pdtNodeInflow.csv",
+    # ``solve_data/pdtNodeInflow`` (the emit's per-solve inflow, scaling and
+    # stochastic branches applied) is the only producer of ``p_inflow``: the
+    # derived path is disabled (``params/_derived/_time.py``, step 6).
+    inflow_long = _read_long_per_entity(sd / "pdtNodeInflow.csv",
                                           rename={"entity":"n"},
                                           provider=provider)
 
-    # Δ.18 — CSV-fallback seed for ``p_penalty_up`` / ``p_penalty_down``
+    # CSV-fallback seed for ``p_penalty_up`` / ``p_penalty_down``
     # from the wide-by-param ``pdtNode.csv`` slice.  Override chain
     # (``apply_derived_a`` via ``p_penalty_up_from_source`` /
     # ``p_penalty_down_from_source``) overlays these when active; for
@@ -166,7 +164,7 @@ def _load_node(sd: Path, dt: pl.DataFrame,
         # view writes these two values; users' value list has regular and off only).
         sides["up_off"], sides["down_off"] = _nodes("down_only"), _nodes("up_only")
 
-    # Phase E.3: ``nodeBalance_dt`` no longer materialised; consumers
+    # ``nodeBalance_dt`` is not materialised; consumers
     # call ``_pdt_join.compute_nodeBalance_dt`` on demand.
     return (nb, nbp, None,
             Param(("n","d","t"), inflow_long.select("n","d","t","value")),
@@ -184,7 +182,7 @@ def _load_inflow_unmargined(sd: Path, *, provider=None) -> "Param | None":
     path = sd / "pdtNodeInflow_unmargined.csv"
     if not _provider_has(provider, _provider_key(path), path):
         return None
-    long = _read_wide_per_entity(path, rename={"entity": "n"}, provider=provider)
+    long = _read_long_per_entity(path, rename={"entity": "n"}, provider=provider)
     return Param(("n", "d", "t"), long.select("n", "d", "t", "value"))
 
 
@@ -195,7 +193,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                             *, source: "InputSource | None" = None,
                             provider: "object | None" = None,
                             dump_topology: "Callable[[Path, object], dict | None] | None" = None):
-    # Δ.17b Gap B: ``process_source_sink_canonical`` produces flextool's
+    # ``process_source_sink_canonical`` produces flextool's
     # preprocessing-side collapsed shape directly from Spine (DIRECT methods
     # cross-joined; INDIRECT methods kept as 2-arc form; 2way reverse arcs
     # added; noConversion fallbacks handled).
@@ -203,7 +201,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                                        "flow_to_n","flow_from_n",
                                        "flow_from_commodity_eff",
                                        "flow_from_commodity_noEff",
-                                       "unitsize","flow_upper","slope","commodity_price",
+                                       "unitsize","slope","commodity_price",
                                        "pss_source_canonical","pss_sink_canonical")}
 
     # Without a DB reader the topology comes only from ``dump_topology``, which only
@@ -313,37 +311,21 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
     # but the returned ``unitsize`` Param is also consumed inline by
     # ``_load_profiles`` (None → blank profile dict) and ``_load_storage``
     # (used in cap_pd / state_unitsize cascades).  Keep the seed.
-    # TODO(Δ.12c+): when ``_load_profiles`` / ``_load_storage`` consume the
-    # source-driven p_unitsize via flex_data, drop this seed read.
     unitsize_long = _read_unitsize(sd / "p_entity_unitsize.csv", provider=provider)
     unitsize_p = (unitsize_long.pipe(rename_to_axis, {"e": "p"})
                        .filter(pl.col("p").is_in(pss["p"].unique())))
 
     # ``p_slope`` is produced by ``apply_derived_b.p_slope_from_source``; this provider seed is kept for
     # synthetic per-sub-solve names. The DB overlay normally wins.
-    slope_long = _read_wide_per_entity(sd / "pdtProcess_slope.csv",
+    slope_long = _read_long_per_entity(sd / "pdtProcess_slope.csv",
                                          rename={"entity":"p"},
                                          provider=provider)
-    # Δ.17c Gap C: ``p_commodity_price`` produced authoritatively by
-    # ``params._direct`` via ``p_commodity_price_from_source``
-    # (uses the ``_param_shapes`` resolver — scalar / 1d_map[period] /
-    # 1d_map[time] cascade with explicit allow-list).  Local
-    # pdtCommodity.csv slice dropped.
-    cp_long = None
-
-    # flow_upper is the canonical ``p_flow_max.csv`` long-format file
-    # the .mod reads via ``table data IN`` (`[process, source, sink,
-    # period, time], p_flow_max~value`).
-    # TODO(Δ.12c+): no override-chain helper covers ``p_flow_upper`` yet —
-    # the preprocessed p_flow_max.csv bakes in invest_max_cum etc. that
-    # the source-driven path would have to recompute.
-    flow_upper_psskdt = _read_p_flow_max(sd / "p_flow_max.csv", provider=provider)
 
     return dict(
         pss = pss,
         pss_eff = pss_eff,
         pss_noEff = pss_noEff,
-        # Phase E.3: ``pss_dt`` is no longer materialised here; consumers
+        # ``pss_dt`` is not materialised here; consumers
         # call ``_pdt_join.compute_pss_dt`` on demand.
         pss_dt = None,
         flow_to_n = flow_to_n,
@@ -354,21 +336,9 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
         pss_source_canonical = pss_source_canonical,
         pss_sink_canonical   = pss_sink_canonical,
         unitsize = Param(("p",), unitsize_p.select("p","value")),
-        flow_upper = Param(("p","source","sink","d","t"), flow_upper_psskdt),
         slope = Param(("p","d","t"), slope_long.select("p","d","t","value")),
-        # Δ.17c Gap C: ``p_commodity_price`` populated authoritatively by
-        # ``params._direct``.  The seed used to materialise a fully-
-        # zero-filled (c, d, t) Param for fixtures with no explicit price
-        # (preprocessed pdtCommodity.csv emits 0.0 rows for every cell);
-        # the model/core/ ``PROCESSES`` invariant requires the field non-None.
-        # We satisfy it with an empty Param as a placeholder; ``Sum(Where(
-        # ..., ...) * d.p_commodity_price * ...)`` joins yield no rows
-        # which is the same behaviour as zero-filled rows in the LP.
-        commodity_price = (Param(("c","d","t"), cp_long)
-                            if cp_long is not None
-                            else Param(("c","d","t"),
-                                        pl.DataFrame(schema={
-                                            "c": pl.Utf8, "d": pl.Utf8,
-                                            "t": pl.Utf8,
-                                            "value": pl.Float64}))),
+        # ``p_commodity_price`` comes from ``params._direct``; the model/core ``PROCESSES`` invariant needs the
+        # field non-None, so the seed is an empty Param (its joins give no rows, as zero prices would).
+        commodity_price = Param(("c","d","t"), pl.DataFrame(schema={
+            "c": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64})),
     )

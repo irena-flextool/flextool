@@ -7,7 +7,8 @@ from pathlib import Path
 import polars as pl
 from polar_high import Param
 from flextool.engine.input._axis_enums import cast_dim, rename_to_axis
-from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read, _read_wide_per_entity
+from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read, _read_long_per_entity
 
 
 def _load_indirect(sd: Path, pss: pl.DataFrame | None, dt: pl.DataFrame,
@@ -101,7 +102,7 @@ def _load_indirect(sd: Path, pss: pl.DataFrame | None, dt: pl.DataFrame,
                                            .rename({"coef": "value"}))
                         p_sink_flow_coef = Param(("p", "sink"), merged)
 
-    # Phase E.3: ``process_indirect_dt`` no longer materialised;
+    # ``process_indirect_dt`` is not materialised;
     # consumers call ``_pdt_join.compute_process_indirect_dt`` on demand.
     return (indirect, inputs, outputs, None,
             p_source_flow_coef, p_sink_flow_coef)
@@ -110,36 +111,24 @@ def _load_indirect(sd: Path, pss: pl.DataFrame | None, dt: pl.DataFrame,
 def _load_user_constraints(inp: Path, pss: pl.DataFrame | None, dt: pl.DataFrame,
                             *,
                             provider: "object | None" = None):
-    """Returns 12 items:
-    flow_cstr_idx, flow_cstr_coef, constraint_constant, cdt_eq, cdt_le, cdt_ge,
-    n_inv_cstr_coef, p_inv_cstr_coef, n_state_cstr_coef,
-    n_prebuilt_cstr_coef, p_prebuilt_cstr_coef, has_user_cstr.
-
-    The ``*_inv_cstr_coef`` Params carry
-    ``p_<entity>_constraint_invested_capacity_coeff`` data;
-    ``n_state_cstr_coef`` carries ``p_node_constraint_state_coeff``
-    (user-cstr v_state contribution); the ``*_prebuilt_cstr_coef`` Params
-    carry ``p_<entity>_constraint_prebuilt_capacity_coeff``
-    (existing + prior-period invest)."""
+    """Returns ``(flow_cstr_idx, cdt_eq, cdt_le, cdt_ge)``: the ``(p, source, sink, cn)`` arcs with a flow
+    coefficient and the constraint-time index of each sense.  The coefficients and constants
+    (``p_flow_constraint_coef``, ``p_constraint_constant``, the invested / state / prebuilt capacity
+    coefficients) come from ``params._direct`` and ``apply_derived_b``."""
     if pss is None:
-        return [None]*12
+        return (None, None, None, None)
     cs_path = inp / "constraint__sense.csv"
     if not _provider_has(provider, "input/constraint__sense", cs_path):
-        return [None]*12
+        return (None, None, None, None)
     # The stored senses only: a constraint without one takes the schema default, which the DB projection
     # (params._projection.cdt_filter) applies to cdt_*, so no stored sense at all still loads the coefficients.
     cs = _provider_read(provider, "input/constraint__sense", cs_path).pipe(rename_to_axis, {"constraint":"cn"})
     coef_path = inp / "p_process_node_constraint_flow_coeff.csv"
     flow_cstr_idx = None
-    # Δ.12-drop: ``p_flow_constraint_coef`` produced authoritatively by
-    # ``apply_derived_b.p_flow_constraint_coef_from_source`` when pss is
-    # non-empty.  We retain the CSV read because ``flow_constraint_idx``
-    # (the index frame, not a Param) is still needed by downstream
-    # constraint emission and isn't produced by an override-chain helper.
-    # The constraint axis column is ``cn`` (not ``c``) to disambiguate
+    # The CSV read gives ``flow_constraint_idx`` (the index frame; the coefficients come from
+    # ``apply_derived_b.p_flow_constraint_coef_from_source``).  The constraint axis column is ``cn`` (not ``c``) to disambiguate
     # from the commodity axis — see the c_collision review note in
     # ``schemas/flextool_axis_contract.json``.
-    flow_cstr_coef = None
     if _provider_has(provider,
                       "input/p_process_node_constraint_flow_coeff",
                       coef_path):
@@ -174,19 +163,6 @@ def _load_user_constraints(inp: Path, pss: pl.DataFrame | None, dt: pl.DataFrame
                         .agg(pl.col("coef").sum())
                         .sort("p", "source", "sink", "cn"))  # group_by order varies run to run
             flow_cstr_idx  = joined.select("p","source","sink","cn")
-    # Δ.12-drop: ``p_node_constraint_invested_capacity_coeff`` /
-    # ``p_process_constraint_invested_capacity_coeff`` /
-    # ``p_node_constraint_state_coeff`` /
-    # ``p_node_constraint_prebuilt_capacity_coeff`` /
-    # ``p_process_constraint_prebuilt_capacity_coeff`` and
-    # ``p_constraint_constant`` produced authoritatively by
-    # ``params._direct``.  Seeds dropped.
-    n_inv_cstr_coef = None
-    p_inv_cstr_coef = None
-    n_state_cstr_coef = None
-    n_prebuilt_cstr_coef = None
-    p_prebuilt_cstr_coef = None
-    constraint_constant = None
     cdt_eq = cdt_le = cdt_ge = None
     for s, slot in [("equal","eq"), ("less_than","le"), ("greater_than","ge")]:
         cs_s = cs.filter(pl.col("sense")==s).select("cn")
@@ -198,41 +174,28 @@ def _load_user_constraints(inp: Path, pss: pl.DataFrame | None, dt: pl.DataFrame
                 cdt_le = axes
             else:
                 cdt_ge = axes
-    return (flow_cstr_idx, flow_cstr_coef, constraint_constant,
-            cdt_eq, cdt_le, cdt_ge, n_inv_cstr_coef, p_inv_cstr_coef,
-            n_state_cstr_coef, n_prebuilt_cstr_coef, p_prebuilt_cstr_coef,
-            True)
+    return flow_cstr_idx, cdt_eq, cdt_le, cdt_ge
 
 
-def _read_wide_e_d(path: Path,
+def _read_long_e_d(path: Path,
                     *,
                     provider: "object | None" = None) -> pl.DataFrame:
-    """Read a CSV in either long-format (``entity, period, value``) or
-    wide-format (``solve, period, e1, e2, …``) and return long form
-    ``(e, d, value)``."""
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
+    """Read a long ``(entity, period, value)`` frame as ``(e, d, value)``; an absent or empty frame gives an empty
+    one."""
+    name = _provider_key(path)
+    empty = pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
     if not _provider_has(provider, name, path):
-        return pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
+        return empty
     df = _provider_read(provider, name, path)
-    if "solve" in df.columns:
-        df = df.drop("solve")
-    if df.height == 0 or "period" not in df.columns:
-        return pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
-    # Long-format detection: explicit (entity, period, value) columns.
-    if {"entity", "period", "value"}.issubset(df.columns):
-        return (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
-                  .with_columns(value=pl.col("value")
-                                        .cast(pl.Float64, strict=False)
-                                        .fill_null(0.0))
-                  .select("e", "d", "value"))
-    val_cols = [c for c in df.columns if c != "period"]
-    return (df.unpivot(on=val_cols, index=["period"], variable_name="e",
-                       value_name="value")
-              .pipe(rename_to_axis, {"period": "d"})
+    if df.height == 0:
+        return empty
+    if not {"entity", "period", "value"}.issubset(df.columns):
+        raise ValueError(f"{name}: expected the long (entity, period, value) frame, got columns {df.columns}")
+    return (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
               .with_columns(value=pl.col("value")
-                                  .cast(pl.Float64, strict=False)
-                                  .fill_null(0.0)))
+                                    .cast(pl.Float64, strict=False)
+                                    .fill_null(0.0))
+              .select("e", "d", "value"))
 
 
 def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
@@ -243,7 +206,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     """Load invest/divest sets and per-(e, d) cost params.  Empty when
     neither ed_invest nor ed_divest has any row.
 
-    Δ.19 — when ``db_reader`` is supplied AND the active solve is a
+    When ``db_reader`` is supplied AND the active solve is a
     recognised synthetic ``<base>_<anchor>`` (see
     :func:`_derived._periods._resolve_synthetic_solve`), the 8 invest-set
     seed reads (``ed_invest``, ``ed_divest``, ``ed_invest_forbidden``,
@@ -266,12 +229,9 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
         ed_lifetime_fixed_cost=None,
         ed_lifetime_fixed_cost_divest=None,
         ed_entity_annual_discounted=None,
-        e_invest_total=None, e_divest_total=None,
-        e_invest_max_total=None, e_divest_max_total=None,
         ed_invest_period_set=None, ed_divest_period_set=None,
-        ed_invest_max_period=None, ed_divest_max_period=None,
     )
-    # Δ.19 — detect synthetic ``<base>_<anchor>`` solve.  When matched,
+    # Detect synthetic ``<base>_<anchor>`` solve.  When matched,
     # the apply_synthetic_invest_sets path covers the 8 set frames, so
     # we skip those reads entirely (set frames default to None and the
     # override populates them after this loader returns).
@@ -331,7 +291,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
         if forbid.height > 0:
             ed_inv = ed_inv.join(forbid, on=["e", "d"], how="anti")
 
-        # Δ.18 — CSV-fallback seeds for pd/nd_invest_set, pd/nd_divest_set,
+        # CSV-fallback seeds for pd/nd_invest_set, pd/nd_divest_set,
         # the investment cohorts (edd_invest).  The override chain (``apply_derived_c`` via the
         # lazy LFs in ``_existing.py``) overlays these when active.
         # For synthetic per-sub-solve fixtures the snapshot CSV is the only
@@ -353,7 +313,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     # ``p_entity_max_units`` is produced by apply_derived_c; this provider seed is kept for synthetic
     # per-sub-solve names. The DB overlay normally wins.
     p_max_units = Param(("e", "d"),
-        _read_wide_e_d(sd / "p_entity_max_units.csv", provider=provider)
+        _read_long_e_d(sd / "p_entity_max_units.csv", provider=provider)
             .filter(pl.col("value") > 0)
             .select("e", "d", "value")) if _provider_has(
                 provider, "solve_data/p_entity_max_units",
@@ -374,7 +334,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
         f = sd / f"{name}.csv"
         if not _provider_has(provider, f"solve_data/{name}", f):
             return None
-        df = _read_wide_e_d(f, provider=provider)
+        df = _read_long_e_d(f, provider=provider)
         if df.height == 0:
             return None
         return Param(("e", "d"), df.select("e", "d", "value"))
@@ -392,32 +352,9 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     # solve case.
     from flextool.engine.preprocess._invest_seeds import read_period_set as _seed_period_set
 
-    # Multi-solve handoff state.  These files are written between
-    # sub-solves; the .mod uses them as constants on the
-    # max/min Invest/Divest_entity_total + cumulative-group
-    # constraints.  Empty / missing → no prior-solve activity.
-    # Δ.12c — ``_read_handoff_e_d`` and ``_read_handoff_e`` retired:
-    # the handoff carriers (``p_entity_previously_invested_capacity`` /
-    # ``p_entity_invested`` / ``p_entity_divested``) are now produced by
-    # ``apply_derived_f`` BEFORE ``apply_existing_chain`` consumes them,
-    # so the CSV seed is no longer load-bearing.
-
-    # Δ.12-drop: CSV seeds for fields whose override-chain helpers are
-    # authoritative are set to None below.  The override chain repopulates
-    # each field unconditionally:
-    #   * ``e_invest_max_total`` / ``e_divest_max_total`` / ``e_invest_min_total``
-    #     / ``e_divest_min_total``  ← ``params._direct._invest._e_total_param``.
-    #   * ``ed_lifetime_fixed_cost`` / ``ed_lifetime_fixed_cost_divest`` /
-    #     ``ed_entity_annual_discounted`` ← ``apply_derived_f`` (npv).
-    #   * ``ed_invest_max_period`` / ``ed_divest_max_period``
-    #     ← ``params._direct`` via ``ed_*_max_period_from_source``.
-    #
-    # Δ.12c — handoff carriers (``p_entity_previously_invested_capacity`` /
-    # ``p_entity_invested`` / ``p_entity_divested``) dropped: now produced
-    # authoritatively by ``apply_derived_f``.  Since Δ.12c moved
-    # ``apply_existing_chain`` to run AFTER ``apply_derived_f`` (was inside
-    # ``apply_derived_d``), the chain summation sees the carriers populated
-    # by the override helper without the seed.
+    # Not seeded here: the entity totals and per-period caps (``e_*_total``, ``ed_*_max_period``) come from
+    # ``params._direct``, the handoff carriers (``p_entity_previously_invested_capacity`` / ``p_entity_invested`` /
+    # ``p_entity_divested``) from ``apply_derived_f``.
     def _hnz(x):  # height-non-zero predicate that tolerates None
         return x if (x is not None and x.height > 0) else None
 
@@ -436,19 +373,10 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
         ed_lifetime_fixed_cost=ed_lifetime_fc_seed,
         ed_lifetime_fixed_cost_divest=ed_lifetime_fc_div_seed,
         ed_entity_annual_discounted=ed_annual_disc_seed,
-        e_invest_total=None,
-        e_divest_total=None,
-        e_invest_max_total=None,
-        e_divest_max_total=None,
         ed_invest_period_set=_seed_period_set(sd, "ed_invest_period",
                                                 provider=provider),
         ed_divest_period_set=_seed_period_set(sd, "ed_divest_period",
                                                 provider=provider),
-        ed_invest_max_period=None,
-        ed_divest_max_period=None,
-        p_entity_previously_invested_capacity=None,
-        p_entity_invested=None,
-        p_entity_divested=None,
     )
 
 
@@ -461,17 +389,17 @@ def _load_profiles(inp: Path, sd: Path, pss: pl.DataFrame | None,
     (p, d, base_cap) frame; combined with unitsize we get the
     ``existing_count`` term used on the RHS."""
     if pss is None or unitsize is None or cap_pd is None:
-        return [None]*6
+        return [None]*5
     pp_path = sd / "process__source__sink__profile__profile_method.csv"
     if not _provider_has(provider,
                           "solve_data/process__source__sink__profile__profile_method",
                           pp_path):
-        return [None]*6
+        return [None]*5
     pp = _provider_read(provider,
                           "solve_data/process__source__sink__profile__profile_method",
                           pp_path).pipe(rename_to_axis, {"process":"p"})
     if pp.height == 0:
-        return [None]*6
+        return [None]*5
     method_col = "method" if "method" in pp.columns else "profile_method"
     upper = pp.filter(pl.col(method_col)=="upper_limit").select("p","source","sink","profile")
     lower = pp.filter(pl.col(method_col)=="lower_limit").select("p","source","sink","profile")
@@ -488,7 +416,7 @@ def _load_profiles(inp: Path, sd: Path, pss: pl.DataFrame | None,
     pdt_profile = sd / "pdtProfile.csv"
     profile_value = None
     if _provider_has(provider, "solve_data/pdtProfile", pdt_profile):
-        prof_long = _read_wide_per_entity(pdt_profile, rename={"entity":"f"},
+        prof_long = _read_long_per_entity(pdt_profile, rename={"entity":"f"},
                                             provider=provider)
         if "profile" in upper.columns:
             upper = upper.pipe(rename_to_axis, {"profile": "f"})
@@ -500,14 +428,7 @@ def _load_profiles(inp: Path, sd: Path, pss: pl.DataFrame | None,
     # (no investment yet) this equals base_cap_pd.
     existing_count = Param(("p","d"), cap_pd.rename({"base":"value"}))
 
-    # Δ.17c Gap C: ``p_process_availability`` produced authoritatively
-    # by ``params._direct`` via ``p_process_availability_from_source``
-    # (uses the ``_param_shapes`` resolver — unions ``unit.availability``
-    # + ``connection.availability`` with full broadcast cascade).  Local
-    # pdtProcess.csv slice dropped.
-    availability = None
-
-    return upper, lower, fixed, profile_value, existing_count, availability
+    return upper, lower, fixed, profile_value, existing_count
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +511,7 @@ def _load_fixed_cost(sd: Path,
                       provider: "object | None" = None) -> dict:
     """Load (e, d) ed_fixed_cost and (e, d) p_entity_all_existing.
 
-    Δ.18 — CSV-fallback seeds.  Override chain (``apply_derived_f`` /
+    CSV-fallback seeds.  Override chain (``apply_derived_f`` /
     ``apply_existing_chain``) overlays these when active; for synthetic
     per-sub-solve fixtures the snapshot CSV is the only source.  Empty
     or missing CSV → None (override-only path).  All-zero rows are
@@ -603,7 +524,7 @@ def _load_fixed_cost(sd: Path,
         f = sd / f"{name}.csv"
         if not _provider_has(provider, f"solve_data/{name}", f):
             return None
-        df = _read_wide_e_d(f, provider=provider)
+        df = _read_long_e_d(f, provider=provider)
         if df.height == 0:
             return None
         if drop_zero:
@@ -618,38 +539,6 @@ def _load_fixed_cost(sd: Path,
         # uses them as the "no existing" sentinel, distinct from absent.
         p_entity_all_existing=_read_e_d_seed("p_entity_all_existing"),
     )
-
-
-def _load_node_capacity_for_scaling(sd: Path,
-                                     nb: pl.DataFrame,
-                                     nbp: pl.DataFrame | None = None,
-                                     *,
-                                     provider: "object | None" = None) -> dict:
-    """Load node_capacity_for_scaling[n, d] for slack-penalty scaling."""
-    blank = dict(p_node_capacity_for_scaling=None)
-    f = sd / "node_capacity_for_scaling.csv"
-    if not _provider_has(provider, "solve_data/node_capacity_for_scaling", f):
-        return blank
-    df = _provider_read(provider, "solve_data/node_capacity_for_scaling", f)
-    if df.height == 0:
-        return blank
-    df = df.pipe(rename_to_axis, {"node": "n", "period": "d"}) \
-           .with_columns(value=pl.col("value").cast(pl.Float64, strict=False).fill_null(0.0))
-    # Restrict to nodes carrying slack vars to avoid spurious rows.  The
-    # slack vars span ``nodeBalance ∪ nodeBalancePeriod`` (period nodes
-    # also carry ``vq_state_up/down``), so the restriction set is their
-    # dtype-safe union.  When ``nbp`` is None/empty the union collapses to
-    # exactly ``nb`` (no reorder/dup) → byte-identical legacy behavior.
-    if nb is not None and nb.height > 0:
-        nodes_restrict = nb
-        if nbp is not None and nbp.height > 0:
-            nodes_restrict = (pl.concat([nb.select("n"), nbp.select("n")])
-                                .unique()
-                                .select("n"))
-        df = df.join(nodes_restrict, on="n", how="inner")
-    if df.height == 0:
-        return blank
-    return dict(p_node_capacity_for_scaling=Param(("n", "d"), df.select("n", "d", "value")))
 
 
 def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
@@ -674,30 +563,6 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
         rename = {s: d for s, d in src_to_dst.items() if s in df.columns}
         out_df = df.pipe(rename_to_axis, rename).select(*src_to_dst.values()).unique(maintain_order=True)
         return out_df if out_df.height > 0 else None
-
-    # Δ.17 — ``_read_set_drop_zeros`` / ``_read_e_d_param`` / ``_read_e_param``
-    # / ``_slice_pdgroup`` / ``_slice_pgroup`` were dead-code helpers
-    # retained from Δ.12-drop (their consumer Params were retired but
-    # the inner-function definitions weren't cleaned up).  Removed; the
-    # override chain produces the corresponding fields:
-    #   * ``ed_invest_min_period`` etc. ← ``params._direct``.
-    #   * ``p_group_invest_*_period`` etc. ← ``params._direct``.
-    # 5 dead-code ``_read_csv_file`` calls retired.
-
-    def _slice_pdtgroup(param_name: str) -> pl.DataFrame | None:
-        """solve_data/pdtGroup.csv slice → (g, d, t, value), zero dropped."""
-        f = sd / "pdtGroup.csv"
-        if not _provider_has(provider, "solve_data/pdtGroup", f):
-            return None
-        df = _provider_read(provider, "solve_data/pdtGroup", f)
-        if df.height == 0:
-            return None
-        sliced = (df.filter(pl.col("param") == param_name)
-                    .pipe(rename_to_axis, {"group": "g", "period": "d", "time": "t"})
-                    .with_columns(pl.col("value").cast(pl.Float64, strict=False))
-                    .filter(pl.col("value").is_not_null() & (pl.col("value") != 0.0))
-                    .select("g", "d", "t", "value"))
-        return sliced if sliced.height > 0 else None
 
     # ── Sets (key-only frames) ────────────────────────────────────────────
     out["ed_invest_cumulative"] = _read_set(
@@ -731,56 +596,12 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     out["g_invest_total"]      = _read_set("g_invest_total", {"group": "g"})
     out["g_divest_total"]      = _read_set("g_divest_total", {"group": "g"})
     out["g_invest_cumulative"] = _read_set("g_invest_cumulative", {"group": "g"})
-    out["gd_invest_period"]    = _read_set("gd_invest_period",
-                                            {"group": "g", "period": "d"})
-    out["gd_divest_period"]    = _read_set("gd_divest_period",
-                                            {"group": "g", "period": "d"})
+    out["g_invest_period"]     = _read_set("g_invest_period", {"group": "g"})
+    out["g_divest_period"]     = _read_set("g_divest_period", {"group": "g"})
 
-    # Δ.12-drop: ``ed_invest_min_period`` / ``ed_divest_min_period`` /
-    # ``ed_cumulative_max_capacity`` / ``ed_cumulative_min_capacity`` /
-    # ``e_invest_min_total`` / ``e_divest_min_total`` /
-    # ``p_group_invest_max_period`` / ``p_group_invest_min_period`` /
-    # ``p_group_retire_max_period`` / ``p_group_retire_min_period`` /
-    # ``p_group_invest_max_total`` / ``p_group_invest_min_total`` /
-    # ``p_group_retire_max_total`` / ``p_group_retire_min_total`` /
-    # ``pd_group_cumulative_max_capacity`` / ``pd_group_cumulative_min_capacity`` /
-    # ``p_group_max_cumulative_flow`` / ``p_group_min_cumulative_flow`` /
-    # ``pd_max_cumulative_flow`` / ``pd_min_cumulative_flow``
-    # all produced authoritatively by ``params._direct`` (Δ.4b).
-    # Seeds dropped.
-    out["ed_invest_min_period"]       = None
-    out["ed_divest_min_period"]       = None
-    out["ed_cumulative_max_capacity"] = None
-    out["ed_cumulative_min_capacity"] = None
-    out["e_invest_min_total"]         = None
-    out["e_divest_min_total"]         = None
-
-    # Δ.17c Gap C: ``pdt_max_instant_flow`` / ``pdt_min_instant_flow``
-    # produced authoritatively by ``params._direct`` via
-    # ``pdt_max_instant_flow_from_source`` / ``pdt_min_instant_flow_from_source``
-    # (use the ``_param_shapes`` resolver — full scalar / 1d_map[period] /
-    # 1d_map[time] / 2d_map[period,time] cascade).  Local pdtGroup.csv
-    # slices dropped.
-    pdt_max = None
-    pdt_min = None
-    out["p_group_invest_max_period"]      = None
-    out["p_group_invest_min_period"]      = None
-    out["p_group_retire_max_period"]      = None
-    out["p_group_retire_min_period"]      = None
-    out["p_group_invest_max_total"]       = None
-    out["p_group_invest_min_total"]       = None
-    out["p_group_retire_max_total"]       = None
-    out["p_group_retire_min_total"]       = None
-    out["pd_group_cumulative_max_capacity"] = None
-    out["pd_group_cumulative_min_capacity"] = None
-    out["p_group_max_cumulative_flow"]    = None
-    out["p_group_min_cumulative_flow"]    = None
-    out["pd_max_cumulative_flow"]         = None
-    out["pd_min_cumulative_flow"]         = None
-    out["pdt_max_instant_flow"]           = (Param(("g", "d", "t"), pdt_max)
-                                              if pdt_max is not None else None)
-    out["pdt_min_instant_flow"]           = (Param(("g", "d", "t"), pdt_min)
-                                              if pdt_min is not None else None)
+    # The per-entity and per-group limits (``ed_*_min_period``, ``ed_cumulative_*_capacity``, ``e_*_min_total``,
+    # ``p_group_*``, ``pd_group_cumulative_*``, ``pd_*_cumulative_flow``, ``pdt_*_instant_flow``) come from
+    # ``params._direct``.
     # NB: the instant-flow constraint support is no longer materialised
     # as a separate ``gdt_*InstantFlow`` field — ``_cumulative_invest._eq_instant_flow``
     # derives the (g, d, t) domain from the resolved cap directly.
@@ -788,82 +609,27 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     return out
 
 
-def _load_stochastics(inp: Path, sd: Path, dt: pl.DataFrame,
+def _load_stochastics(inp: Path, sd: Path,
                        *,
                        provider: "object | None" = None) -> dict:
     """Load multi-branch stochastic operational data.
 
     Mirrors flextool.mod's stochastic feature (mod:38-41, :562-588,
-    :873-895, :988, :1978-2142, :4173-4233).  Reads four CSVs:
+    :873-895, :988, :1978-2142, :4173-4233).  Reads
+    ``input/groupIncludeStochastics.csv`` (group,) → ``pl.DataFrame``:
+    groups whose ``group_node`` membership unlocks the storage
+    non-anticipativity coupling (``non_anticipativity_storage_use``).
 
-    * ``solve_data/pdt_branch_weight.csv`` (period, time, value) →
-      :class:`Param` keyed (d, t).  Per-branch operational probability
-      that multiplies every dispatch-class objective term.  Defaults to
-      1.0 per (d, t) when CSV is empty / missing.
-    * ``solve_data/pd_branch_weight.csv`` (period, value) →
-      :class:`Param` keyed (d,).  Per-branch period-level probability
-      for investment-fixed-cost terms.  Defaults to 1.0.
-    * ``solve_data/dt_non_anticipativity_set.csv`` (period, time) →
-      ``pl.DataFrame``.  Realised-dispatch + fix-storage timesteps where
-      the four ``non_anticipativity_*`` constraints fire.  Empty when
-      stochastics inactive.
-    * ``input/groupIncludeStochastics.csv`` (group,) → ``pl.DataFrame``.
-      Groups whose ``group_node`` membership unlocks the storage
-      non-anticipativity coupling (``non_anticipativity_storage_use``).
-
-    Also loads the unfiltered ``period__branch.csv`` (anchor → sibling)
-    distinct from the existing ``period_branch`` rolling-handoff field
-    (which renames columns to ``d_upper``/``d``).  And the active
-    ``period_in_use_set`` from ``solve_data/period_in_use_set.csv`` —
+    Also loads the active ``period_in_use_set`` from ``solve_data/period_in_use_set.csv`` —
     used by the model layer to filter branch periods that exist in the
     metadata-only ``period_branch`` map but aren't part of the actual
     LP (e.g. ``period1_realized`` in the 2_day_stochastic_dispatch
-    fixture).
+    fixture), and ``label_steps``.
     """
-    # Δ.18 — CSV-fallback seeds for ``pdt_branch_weight`` /
-    # ``pd_branch_weight`` / ``period_in_use_set``.  Override chain
-    # (``apply_branch_cluster`` in ``apply_derived_g``) overlays these
-    # when active; for synthetic per-sub-solve fixtures the snapshot
-    # CSV is the only source.  pdt_branch_weight defaults to dense-dt
-    # × 1.0 when CSV missing / empty (mirrors mod's
-    # ``param pdt_branch_weight {(d,t) in dt}`` declaration).
-    pdt_branch_weight = None
-    pdt_bw_path = sd / "pdt_branch_weight.csv"
-    if _provider_has(provider, "solve_data/pdt_branch_weight", pdt_bw_path):
-        df = _provider_read(provider, "solve_data/pdt_branch_weight", pdt_bw_path)
-        if df.height > 0:
-            df = (df.pipe(rename_to_axis, {"period": "d", "time": "t"})
-                    .with_columns(value=pl.col("value")
-                                            .cast(pl.Float64, strict=False)
-                                            .fill_null(1.0))
-                    .select("d", "t", "value"))
-            base = dt.with_columns(value=pl.lit(1.0)).select("d", "t", "value")
-            base = (base
-                    .join(df, on=["d", "t"], how="left", suffix="__r")
-                    .with_columns(value=pl.coalesce(
-                        pl.col("value__r"), pl.col("value")))
-                    .select("d", "t", "value"))
-            pdt_branch_weight = Param(("d", "t"), base)
+    # ``pd_branch_weight`` / ``pdt_branch_weight`` come from ``_branch.apply_branch_weights``.
+    # ``dt_non_anticipativity`` / ``period_branch_full`` come from ``apply_branch_cluster`` (``apply_derived_g``).
 
-    pd_branch_weight = None
-    pd_bw_path = sd / "pd_branch_weight.csv"
-    if _provider_has(provider, "solve_data/pd_branch_weight", pd_bw_path):
-        df = _provider_read(provider, "solve_data/pd_branch_weight", pd_bw_path)
-        if df.height > 0:
-            df = (df.pipe(rename_to_axis, {"period": "d"})
-                    .with_columns(value=pl.col("value")
-                                            .cast(pl.Float64, strict=False)
-                                            .fill_null(1.0))
-                    .select("d", "value"))
-            pd_branch_weight = Param(("d",), df)
-
-    # Δ.12-drop: ``dt_non_anticipativity`` / ``period_branch_full``
-    # produced authoritatively by ``apply_branch_cluster`` in
-    # ``apply_derived_g``.  Seeds dropped.
-    dt_non_anticipativity = None
-    period_branch_full = None
-
-    # Δ.18 — CSV-fallback seed for ``period_in_use_set``.
+    # CSV-fallback seed for ``period_in_use_set``.
     period_in_use_set = None
     piu_path = sd / "period_in_use_set.csv"
     if _provider_has(provider, "solve_data/period_in_use_set", piu_path):
@@ -890,11 +656,7 @@ def _load_stochastics(inp: Path, sd: Path, dt: pl.DataFrame,
             groupStochastic = df.select("g").unique()
 
     return dict(
-        pdt_branch_weight=pdt_branch_weight,
-        pd_branch_weight=pd_branch_weight,
-        dt_non_anticipativity=dt_non_anticipativity,
         groupStochastic=groupStochastic,
-        period_branch_full=period_branch_full,
         period_in_use_set=period_in_use_set,
         label_steps=label_steps,
     )

@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from flextool._child_python import child_env
 from flextool.gui.platform_utils import spine_db_editor_argv, spine_toolbox_available
 
 logger = logging.getLogger(__name__)
@@ -34,8 +35,9 @@ class DbEditorManager:
     """
 
     def __init__(self) -> None:
-        # source_name -> list of Popen objects (a source can be opened multiple times)
-        self._processes: dict[str, list[subprocess.Popen]] = {}
+        # The database file (as the caller resolved it) -> its editor processes (a file can be opened several times).
+        # Keyed by path: an internal and an external source, or two projects' results.sqlite, may share a name.
+        self._processes: dict[Path, list[subprocess.Popen]] = {}
         # Captured stdout/stderr per launched process, so an immediate crash
         # (e.g. an incomplete Spine Toolbox install) can be shown in the GUI
         # instead of only printing a traceback to the launching terminal.
@@ -44,7 +46,7 @@ class DbEditorManager:
     # ── Opening databases ─────────────────────────────────────────
 
     def open_database(
-        self, db_url: str | Sequence[str], source_name: str
+        self, db_url: str | Sequence[str], db_path: Path
     ) -> subprocess.Popen | None:
         """Launch the Spine DB editor for *db_url* and track the process.
 
@@ -55,8 +57,8 @@ class DbEditorManager:
         Args:
             db_url: SQLAlchemy-style database URL (e.g. ``sqlite:///path``),
                 or several URLs to open as tabs of one editor.
-            source_name: Logical name used to track which input source is
-                being edited.
+            db_path: The database file, which tracks the editor
+                (:meth:`is_editor_running`).
 
         Returns:
             The :class:`subprocess.Popen` object, or ``None`` if Spine
@@ -83,8 +85,10 @@ class DbEditorManager:
 
         try:
             if log_handle is not None:
+                # The editor writes its launch output as UTF-8, as read_launch_output reads it (a name outside
+                # the Windows code page reads the same).
                 proc = subprocess.Popen(
-                    argv, stdout=log_handle, stderr=subprocess.STDOUT
+                    argv, stdout=log_handle, stderr=subprocess.STDOUT, env=child_env(PYTHONIOENCODING="utf-8"),
                 )
             else:
                 proc = subprocess.Popen(argv)
@@ -103,8 +107,8 @@ class DbEditorManager:
 
         if log_path is not None:
             self._launch_logs[proc] = log_path
-        self._processes.setdefault(source_name, []).append(proc)
-        self._reap_dead(source_name)
+        self._processes.setdefault(db_path, []).append(proc)
+        self._reap_dead(db_path)
         return proc
 
     def read_launch_output(self, proc: subprocess.Popen) -> str:
@@ -119,7 +123,7 @@ class DbEditorManager:
         text = ""
         try:
             if log_path.exists():
-                text = log_path.read_text(errors="replace")
+                text = log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             logger.debug("Could not read db-editor launch log", exc_info=True)
         finally:
@@ -131,10 +135,10 @@ class DbEditorManager:
 
     # ── Status queries ────────────────────────────────────────────
 
-    def is_editor_running(self, source_name: str) -> bool:
-        """Return ``True`` if at least one editor process is alive for *source_name*."""
-        self._reap_dead(source_name)
-        procs = self._processes.get(source_name, [])
+    def is_editor_running(self, db_path: Path) -> bool:
+        """Return ``True`` if at least one editor process is alive for the database *db_path*."""
+        self._reap_dead(db_path)
+        procs = self._processes.get(db_path, [])
         return any(p.poll() is None for p in procs)
 
     def has_uncommitted_changes(self, db_path: Path) -> bool:
@@ -155,10 +159,8 @@ class DbEditorManager:
         Both checks are combined: if either signals a potential issue,
         ``True`` is returned.
         """
-        source_name = db_path.name
-
         # Check 1: Is an editor process we launched still running?
-        if self.is_editor_running(source_name):
+        if self.is_editor_running(db_path):
             return True
 
         # Check 2: SQLite journal / WAL artefacts
@@ -173,28 +175,16 @@ class DbEditorManager:
 
         return False
 
-    # ── Cleanup ───────────────────────────────────────────────────
-
-    def cleanup(self) -> None:
-        """Stop tracking all processes (without killing them)."""
-        self._processes.clear()
-        for log_path in self._launch_logs.values():
-            try:
-                log_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        self._launch_logs.clear()
-
     # ── Internals ─────────────────────────────────────────────────
 
-    def _reap_dead(self, source_name: str) -> None:
+    def _reap_dead(self, db_path: Path) -> None:
         """Remove finished processes from the tracking list.
 
         A process that exited cleanly has its launch log discarded here; a
         non-zero exit keeps its log so :meth:`read_launch_output` can still
         surface the failure to the user.
         """
-        procs = self._processes.get(source_name)
+        procs = self._processes.get(db_path)
         if procs is None:
             return
         alive: list[subprocess.Popen] = []
@@ -203,7 +193,7 @@ class DbEditorManager:
                 alive.append(p)
             elif p.returncode == 0:
                 self._drop_log(p)
-        self._processes[source_name] = alive
+        self._processes[db_path] = alive
 
     def _drop_log(self, proc: subprocess.Popen) -> None:
         """Discard the captured launch log for *proc*, if any."""

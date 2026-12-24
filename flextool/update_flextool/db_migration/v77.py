@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from spinedb_api import from_database, Map, SpineDBAPIError, to_database
 
 from flextool.update_flextool.db_migration.common import (
+    inactive_in_scenarios,
+    keyed_winner,
+    scenario_alternatives,
     _attach_list_defaults,
     _commit_step,
     _describe_pv,
@@ -87,60 +90,6 @@ def _unit_count_vu_text(cls: str) -> str:
         f"[{unit}] Size of one unit. With it, existing is the number of units. {startups}Investments and "
         f"retirements are continuous; their limits are in {unit}. No value: the existing capacity, or 1000 {unit} "
         "without it.")
-
-
-# Descriptions FlexTool has shipped for ``existing`` / ``virtual_unitsize`` before the
-# unit-count texts (FlexTool 4.0 - 4.1 schema and the earlier v77 texts).  A database
-# already at v77 has one of these unless the user edited it.
-_SUPERSEDED_UNIT_COUNT_TEXTS: dict[tuple[str, str], tuple[str, ...]] = {
-    ("unit", "existing"): (
-        "[MW] Existing capacity. Constant or Period",
-        "[MW] Existing capacity. Constant or period.",
-        "[MW] Capacity that already exists. With virtual_unitsize, the number of units is existing / "
-        "virtual_unitsize. Constant or period.",
-    ),
-    ("connection", "existing"): (
-        "[MW] Existing capacity. Constant or Period",
-        "[MW] Existing capacity. Constant or period.",
-        "[MW] Capacity that already exists. With virtual_unitsize, the number of units is existing / "
-        "virtual_unitsize. Constant or period.",
-    ),
-    ("node", "existing"): (
-        "[MWh] Existing storage capacity. Constant or Period",
-        "[MWh] Existing storage capacity. Constant or period.",
-        "[MWh] Storage capacity that already exists. With virtual_unitsize, the number of units is existing / "
-        "virtual_unitsize. Constant or period.",
-    ),
-    ("unit", "virtual_unitsize"): (
-        "[MW] Size of a single unit - used for integer investments (lumped investments), minimum loads and "
-        "start-up costs. If not given, assumed from the existing unit capacity.",
-        "[MW] Size of one unit. Investments, retirements and binary startups move whole units of this size. "
-        "No value: the existing capacity, or 1000 MW without it.",
-    ),
-    ("connection", "virtual_unitsize"): (
-        "[MW] Size of single connection - used for integer (lumped) investments.",
-        "[MW] Size of one unit. Investments, retirements and binary startups move whole units of this size. "
-        "No value: the existing capacity, or 1000 MW without it.",
-    ),
-    ("node", "virtual_unitsize"): (
-        "[MWh] Size of a single storage unit - used for integer investments (lumped investments). If not "
-        "given, assumed from the existing storage capacity.",
-        "[MWh] Size of one unit. Investments, retirements and binary startups move whole units of this size. "
-        "No value: the existing capacity, or 1000 MWh without it.",
-    ),
-}
-
-
-def _refresh_unit_count_texts(db) -> None:
-    """Rewrite superseded ``existing`` / ``virtual_unitsize`` descriptions of a database
-    already at the current version.  Only a description equal to one FlexTool shipped
-    (:data:`_SUPERSEDED_UNIT_COUNT_TEXTS`) is replaced; an edited one is kept.  Idempotent."""
-    for (cls, name), old_texts in _SUPERSEDED_UNIT_COUNT_TEXTS.items():
-        pdef = _pdef_or_none(db, cls, name)
-        if pdef is None or pdef["description"] not in old_texts:
-            continue
-        text = _unit_count_existing_text(cls) if name == "existing" else _unit_count_vu_text(cls)
-        db.update_parameter_definition(id=pdef["id"], description=text)
 
 
 def _v77_texts() -> dict[tuple[str, str], str]:
@@ -723,7 +672,6 @@ _V77_STORAGE_START_END_DESCRIPTION = (
     "fixed. fix_start, fix_end and fix_start_end use storage_state_start and storage_state_end, which must then "
     "have a value.")
 _V77_FIXES = {"start": frozenset(("fix_start", "fix_start_end")), "end": frozenset(("fix_end", "fix_start_end"))}
-_V77_NO_SCENARIO = "(all alternatives)"
 
 
 @dataclass(frozen=True)
@@ -739,27 +687,20 @@ class StorageFixPlan:
     records: tuple = ()
 
 
-def _v77_winner(alternatives, table, node):
-    for alternative in reversed(alternatives):
-        if (node, alternative) in table:
-            return alternative
-    return None
-
-
 def _v77_storage_behaviour(scenario_alts, node, part, methods, values, *, new: bool, off=frozenset()):
     """How *node* starts (``part="start"``) or ends in one scenario: ``"free"``, ``("own", value)`` or, under the
     version 77 rule (*new*), ``"error"`` for a fix without its value.  Before version 77 such a fix did nothing
     when no node of the scenario had a value for that part, else it fixed the node at 0.  *off*: the nodes
     switched off in the scenario (their values are not read)."""
-    winner = _v77_winner(scenario_alts, methods, node)
+    winner = keyed_winner(scenario_alts, methods, node)
     if winner is None or methods[(node, winner)] not in _V77_FIXES[part]:
         return "free"
-    own = _v77_winner(scenario_alts, values, node)
+    own = keyed_winner(scenario_alts, values, node)
     if own is not None:
         return ("own", values[(node, own)])
     if new:
         return "error"
-    anyone = any(_v77_winner(scenario_alts, values, other) is not None
+    anyone = any(keyed_winner(scenario_alts, values, other) is not None
                  for other in {k[0] for k in values} - set(off))
     return ("own", 0.0) if anyone else "free"
 
@@ -788,7 +729,7 @@ def classify_storage_fix(methods, starts, ends, scenarios, inactive=frozenset())
 
     def scen_of(node, alternative):
         return [s for s, alts in scenarios.items()
-                if (s, node) not in inactive and alternative in alts and _v77_winner(alts, methods, node) == alternative]
+                if (s, node) not in inactive and alternative in alts and keyed_winner(alts, methods, node) == alternative]
 
     candidates: dict[tuple, tuple] = {}
     undecided: dict[tuple, tuple] = {}
@@ -803,7 +744,7 @@ def classify_storage_fix(methods, starts, ends, scenarios, inactive=frozenset())
             if method not in _V77_FIXES[part]:
                 continue
             table = tables[part]
-            own = [_v77_winner(scenarios[s], table, node) is not None for s in where]
+            own = [keyed_winner(scenarios[s], table, node) is not None for s in where]
             if all(own):
                 continue
             old = [_v77_storage_behaviour(scenarios[s], node, part, methods, table, new=False, off=off[s])
@@ -868,16 +809,16 @@ def _v77_default_behaviour(scenario_alts, node, part, methods, values, default, 
     *default*: ``"free"``, ``("own", value)`` or ``"error"`` (a fix without its value under the version 77 rule,
     i.e. *default* ``fix_nothing``).  Before version 77 (any other *default*) such a fix pinned the node at 0
     when some node of the scenario had a value for that part, else it did nothing."""
-    winner = _v77_winner(scenario_alts, methods, node)
+    winner = keyed_winner(scenario_alts, methods, node)
     method = methods[(node, winner)] if winner is not None else default
     if method not in _V77_FIXES[part]:
         return "free"
-    own = _v77_winner(scenario_alts, values, node)
+    own = keyed_winner(scenario_alts, values, node)
     if own is not None:
         return ("own", values[(node, own)])
     if default == "fix_nothing":
         return "error"
-    anyone = any(_v77_winner(scenario_alts, values, other) is not None
+    anyone = any(keyed_winner(scenario_alts, values, other) is not None
                  for other in {k[0] for k in values} - set(off))
     return ("own", 0.0) if anyone else "free"
 
@@ -902,9 +843,9 @@ def classify_storage_default(methods, starts, ends, scenarios, old_default, inac
     candidates: dict[str, set] = {}
     for s, alts in scenarios.items():
         for node in sorted({k[0] for p in parts for k in tables[p]}):
-            if (s, node) in inactive or _v77_winner(alts, methods, node) is not None:
+            if (s, node) in inactive or keyed_winner(alts, methods, node) is not None:
                 continue
-            own = _v77_winner(alts, tables[parts[0]], node)
+            own = keyed_winner(alts, tables[parts[0]], node)
             if own is not None:
                 candidates.setdefault(node, set()).add(own)
     writes = []
@@ -913,7 +854,7 @@ def classify_storage_default(methods, starts, ends, scenarios, old_default, inac
         new_methods.update({(node, a): old_default for a in alternatives})
         keep = True
         for s, alts in scenarios.items():
-            if (s, node) in inactive or _v77_winner(alts, new_methods, node) not in alternatives:
+            if (s, node) in inactive or keyed_winner(alts, new_methods, node) not in alternatives:
                 continue
             for part in ("start", "end"):
                 before = _v77_default_behaviour(alts, node, part, methods, tables[part], old_default, off[s])
@@ -938,37 +879,9 @@ def _v77_storage_inputs(db, entity_class: str = "node"):
     methods = stored("storage_start_end_method") if has("storage_start_end_method") else {}
     starts = stored("storage_state_start") if has("storage_state_start") else {}
     ends = stored("storage_state_end") if has("storage_state_end") else {}
-    scenarios = _scenario_alternatives(db)
-    inactive = _inactive_in_scenarios(db, entity_class, {k[0] for k in (*methods, *starts, *ends)}, scenarios)
+    scenarios = scenario_alternatives(db)
+    inactive = inactive_in_scenarios(db, entity_class, {k[0] for k in (*methods, *starts, *ends)}, scenarios)
     return methods, starts, ends, scenarios, inactive
-
-
-def _scenario_alternatives(db) -> dict[str, list[str]]:
-    """``{scenario: [alternative, ...]}``, lowest rank first (the last one wins).  A database without scenarios is
-    read as one pseudo-scenario of all alternatives (:data:`_V77_NO_SCENARIO`)."""
-    scenarios: dict[str, list[str]] = {}
-    for scen in db.get_items("scenario"):
-        rows = sorted(db.get_items("scenario_alternative", scenario_name=scen["name"]), key=lambda r: r["rank"])
-        scenarios[scen["name"]] = [r["alternative_name"] for r in rows]
-    if not scenarios:
-        scenarios[_V77_NO_SCENARIO] = [a["name"] for a in db.get_items("alternative")]
-    return scenarios
-
-
-def _inactive_in_scenarios(db, entity_class: str, entities, scenarios) -> frozenset:
-    """``{(scenario, entity)}``: the *entities* of *entity_class* switched off in a scenario (``entity_alternative``
-    of the highest alternative that has one, else the class's ``active_by_default``)."""
-    klass = db.get_item("entity_class", name=entity_class)
-    by_default = bool(klass["active_by_default"]) if klass else True
-    activity = {(ea["entity_byname"][0], ea["alternative_name"]): bool(ea["active"])
-                for ea in db.get_items("entity_alternative", entity_class_name=entity_class)}
-    inactive = set()
-    for s, alts in scenarios.items():
-        for entity in entities:
-            winner = _v77_winner(alts, activity, entity)
-            if not (activity[(entity, winner)] if winner is not None else by_default):
-                inactive.add((s, entity))
-    return frozenset(inactive)
 
 
 def _v77_set_marker(db, change_id: str, value: str) -> None:

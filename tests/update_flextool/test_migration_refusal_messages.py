@@ -118,16 +118,34 @@ def test_migrate_database_cli_reports_a_failed_restore(tmp_path, old_template, m
 
 
 def test_run_migrate_refuses_a_kept_copy_with_exit_1(tmp_path, old_template, capsys) -> None:
-    from flextool.cli.cmd_run_flextool import _migrate_input_or_exit
+    from flextool.update_flextool.migrate_before_run import migrate_or_report
 
     path = _copy(old_template, tmp_path)
     before = path.read_bytes()
     _keep_a_copy(path)
-    with pytest.raises(SystemExit) as stopped:
-        _migrate_input_or_exit(str(path))
-    assert stopped.value.code == 1
+    assert migrate_or_report(str(path)) == 1
     assert KEPT in capsys.readouterr().err
     assert path.read_bytes() == before
+
+
+def test_the_workflow_refuses_a_kept_copy_with_exit_1_and_no_traceback(tmp_path, old_template, monkeypatch,
+                                                                       capsys) -> None:
+    """``execute_flextool_workflow.py`` migrates as ``flextool-run --migrate`` does: the kept-copy message and exit
+    1 (before, the error ended in a traceback); the model is not started."""
+    from flextool.cli import cmd_execute_flextool_workflow as wf
+
+    path = _copy(old_template, tmp_path)
+    before = path.read_bytes()
+    _keep_a_copy(path)
+    started: list = []
+    monkeypatch.setattr(wf.subprocess, "run", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(sys, "argv", ["execute_flextool_workflow.py", str(path), str(tmp_path / "info.sqlite"), "base"])
+    with pytest.raises(SystemExit) as stopped:
+        wf.main()
+    assert stopped.value.code == 1
+    err = capsys.readouterr().err
+    assert KEPT in err and "Traceback" not in err
+    assert started == [] and path.read_bytes() == before
 
 
 def test_self_update_goes_on_after_a_database_it_cannot_migrate(tmp_path, old_template, capsys) -> None:

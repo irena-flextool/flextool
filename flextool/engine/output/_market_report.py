@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from flextool.engine.solve._fix_ledger import _utf8
+from flextool.engine.input._axis_enums import keys_utf8
 
 if TYPE_CHECKING:
     from flextool.engine.solve._run_model._market_clock import StageRoll
@@ -76,7 +76,7 @@ def stage_prices(sol, flex_data, *, scale_the_objective: "float | None") -> "pl.
     frame = getattr(bw, "frame", None)
     if frame is None or frame.height == 0:
         return prices.with_columns(weight=pl.lit(1.0))
-    weight = _utf8(frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("weight")), ("d", "t"))
+    weight = keys_utf8(frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("weight")), ("d", "t"))
     return (prices.join(weight.rename({"d": "period", "t": "step"}), on=["period", "step"], how="left")
             .with_columns(pl.col("weight").fill_null(1.0)))
 
@@ -185,7 +185,7 @@ class MarketReport:
             if frame is None or schedule is None or schedule.height == 0:
                 continue
             on = [*KEYS[kind], "period", "step"]
-            rows = (_utf8(frame, on).join(schedule.rename({"value": "scheduled"}), on=on, how="inner")
+            rows = (keys_utf8(frame, on).join(schedule.rename({"value": "scheduled"}), on=on, how="inner")
                     .select(*KEYS[kind], "period", pl.col("step").alias("time"), pl.col("value").alias("realized"),
                             "scheduled", (pl.col("value") - pl.col("scheduled")).alias("value")))
             if rows.height > 0:
@@ -242,24 +242,24 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
     if not specs:
         # A roll without fixed market decisions has no slack (and its FlexData may have no p_unitsize).
         return None
-    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
-    weight = (_utf8(flex_data.p_step_duration.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__dt")),
+    unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
+    weight = (keys_utf8(flex_data.p_step_duration.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__dt")),
                     ("d", "t")))
     tw = getattr(flex_data, "p_timestep_weight", None)
     if tw is not None and tw.frame.height > 0:
-        weight = (weight.join(_utf8(tw.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__tw")),
+        weight = (weight.join(keys_utf8(tw.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__tw")),
                                     ("d", "t")), on=["d", "t"], how="left")
                   .with_columns((pl.col("__dt") * pl.col("__tw").fill_null(1.0)).alias("__dt")).drop("__tw"))
     parts = []
     for kind, var, fix_name, entity, penalty in specs:
         fix = getattr(flex_data, fix_name)
         keys = [*entity, "d", "t"]
-        slack = _utf8(sol.value(var).select(*keys, pl.col("value").cast(pl.Float64)), keys)
-        cells = (_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64)), keys)
+        slack = keys_utf8(sol.value(var).select(*keys, pl.col("value").cast(pl.Float64)), keys)
+        cells = (keys_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64)), keys)
                  .join(slack.select(keys), on=keys, how="semi")
                  .join(unitsize, on="p", how="left")
                  .select(*keys, (pl.col("value") / pl.col("__us").fill_null(1.0)).alias("value")))
-        priced = _utf8(penalty(flex_data, cells).select(*keys, "__price"), keys)
+        priced = keys_utf8(penalty(flex_data, cells).select(*keys, "__price"), keys)
         lp = slack.join(priced, on=keys, how="inner").select(*keys, "__price", "value")
         fine = expand_coarse(lp, flex_data, name=var)
         rows = (fine.filter(pl.col("value") > 0.0)

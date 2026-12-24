@@ -1,12 +1,11 @@
-"""Cluster C — profile cascade (Δ.7).
+"""Cluster C — profile cascade.
 
 Lazy-polars port of flextool's
 ``preprocessing/entity_period_calc_params.py::write_pdtProfile``
 algorithm — the 5-branch fallback that resolves
 ``profile.profile`` parameter values to per-(profile, d, t) rows.
 
-Cluster C field (per
-``audit/native_data_path_design_derived_clusters.md``):
+Cluster C field:
 
 * ``p_profile_value`` — per-(f, d, t) profile value, resolved across a
   multi-tier cascade.
@@ -47,14 +46,11 @@ read).  The deterministic path (branches 3-5) is fully native.
 Architectural notes
 -------------------
 
-* **Drop the ``_check_canonical_keys`` predicate.**  The Δ.6 close
-  stanza identified the former derived-params ``p_profile_value_from_source``
-  as guarding against non-canonical Map keys (``x``/``i`` from
-  zero-``index_name`` Spine values) by returning ``None`` and falling
-  back to the CSV path.  Cluster C drops the predicate: the stochastic
-  3d_map case is now handled explicitly via the per-solve provider frames, the
-  deterministic cases are handled via per-row dispatch on the raw
-  parameter value's runtime type rather than column-name sniffing.
+* **No canonical-keys predicate.**  Non-canonical Map keys (``x``/``i``
+  from zero-``index_name`` Spine values) need no guard: the stochastic
+  3d_map case is handled explicitly via the per-solve provider frames, the
+  deterministic cases via per-row dispatch on the raw parameter value's
+  runtime type rather than column-name sniffing.
 * **Lazy polars throughout.**  Every helper returns a
   :class:`pl.LazyFrame`; the public ``apply_profile_cascade`` boundary
   collects once.
@@ -71,7 +67,7 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.preprocess._provider_io import _cell_str, _provider_has_key, _provider_read
+from flextool.engine.preprocess._provider_io import _cell_str, _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -271,23 +267,22 @@ def _tier_for_value(v: object, periods: "set[str] | None" = None,
     return "time"
 
 
-def _profile_rows(source: "InputSource", names: list[str], *,
-                  cache: bool) -> pl.DataFrame:
+def _profile_rows(source: "InputSource", names: list[str]) -> pl.DataFrame:
     """``profile.profile`` rows of the profiles in *names*.
 
     A :class:`SpineDbReader` unrolls only those profiles'
     values (``parameter_for_entities``), so a scalar / period /
     period x time tier never unrolls the time-series profiles that the
-    time tier takes from the per-solve ``pt_profile.csv``.  ``cache=True``
-    memoises the frame on the reader: the synthetic path runs this cascade
-    in every roll / nested sub-solve of a run with the same reader, and
-    the non-time tiers do not depend on the roll (the per-roll ``dt``
-    join happens afterwards).  Other sources (``InMemoryReader``) return
+    time tier takes from the per-solve ``pt_profile.csv``.  The reader
+    memoises the frame: the synthetic path runs this cascade in every roll
+    / nested sub-solve of a run with the same reader, and the frame does
+    not depend on the roll (the per-roll ``dt`` join happens afterwards).
+    Other sources (``InMemoryReader``) return
     the full frame filtered to *names*.
     """
     by_entities = getattr(source, "parameter_for_entities", None)
     if by_entities is not None:
-        return by_entities("profile", "profile", names, cache=cache)
+        return by_entities("profile", "profile", names)
     raw = source.parameter("profile", "profile")
     if raw.height == 0:
         return raw
@@ -334,7 +329,7 @@ def _profile_time_lf(source: "InputSource",
         csv_path = Path(workdir) / "solve_data" / "pt_profile.csv"
         if _provider_has_key(provider, csv_path):
             try:
-                csv_df = _provider_read(provider, csv_path)
+                csv_df = _provider_frame(provider, csv_path)
                 csv_lf = (csv_df.lazy()
                           .filter(pl.col("profile").is_in(time_profiles))
                           .select(
@@ -353,9 +348,8 @@ def _profile_time_lf(source: "InputSource",
                 pass
 
     try:
-        # Only reached without a per-solve pt_profile.csv: not memoised (a
-        # time-series frame is large and this is not the per-roll path).
-        raw = _profile_rows(source, time_profiles, cache=False)
+        # Only reached without a per-solve pt_profile.csv.
+        raw = _profile_rows(source, time_profiles)
     except KeyError:
         return pl.LazyFrame(schema=empty_schema)
     if raw.height == 0:
@@ -392,7 +386,7 @@ def _profile_period_time_lf(source: "InputSource",
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
     try:
-        raw = _profile_rows(source, pt_profiles, cache=True)
+        raw = _profile_rows(source, pt_profiles)
     except KeyError:
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
@@ -452,7 +446,7 @@ def _profile_period_only_lf(source: "InputSource",
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
     try:
-        raw = _profile_rows(source, period_profiles, cache=True)
+        raw = _profile_rows(source, period_profiles)
     except KeyError:
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
@@ -496,7 +490,7 @@ def _profile_scalar_lf(source: "InputSource",
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
     try:
-        raw = _profile_rows(source, scalar_profiles, cache=True)
+        raw = _profile_rows(source, scalar_profiles)
     except KeyError:
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
@@ -559,12 +553,7 @@ def _profile_stochastic_lf(workdir: Path | None,
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
-    try:
-        pbt = _provider_read(provider, pbt_path)
-    except Exception:
-        return pl.LazyFrame(schema={
-            "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
-        })
+    pbt = _provider_frame(provider, pbt_path)
     if pbt.height == 0:
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
@@ -713,19 +702,16 @@ def _read_pairs(path: Path, key_col: str, val_col: str,
     if not _provider_has_key(provider, path):
         return {}
     out: dict[str, list[str]] = {}
-    try:
-        df = _provider_read(provider, path)
-        # The frame carries the header names as ``df.columns``; map by
-        # name exactly as the legacy ``header.index(...)`` lookup did.
-        if key_col not in df.columns or val_col not in df.columns:
-            return out
-        for k_cell, v_cell in df.select(key_col, val_col).iter_rows():
-            k = _cell_str(k_cell)
-            v = _cell_str(v_cell)
-            if k and v:
-                out.setdefault(k, []).append(v)
-    except Exception:
-        return {}
+    df = _provider_frame(provider, path)
+    # The frame carries the header names as ``df.columns``; map by
+    # name exactly as the legacy ``header.index(...)`` lookup did.
+    if key_col not in df.columns or val_col not in df.columns:
+        return out
+    for k_cell, v_cell in df.select(key_col, val_col).iter_rows():
+        k = _cell_str(k_cell)
+        v = _cell_str(v_cell)
+        if k and v:
+            out.setdefault(k, []).append(v)
     return out
 
 
@@ -739,63 +725,48 @@ def _read_stoch_profiles(inp: Path,
     groups_stoch: set[str] = set()
     p = inp / "groupIncludeStochastics.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            col = df.columns[0] if df.columns else None
-            if col is not None and df.height > 0:
-                groups_stoch = set(df[col].cast(pl.Utf8).to_list())
-        except Exception:
-            pass
+        df = _provider_frame(provider, p)
+        col = df.columns[0] if df.columns else None
+        if col is not None and df.height > 0:
+            groups_stoch = set(df[col].cast(pl.Utf8).to_list())
     if not groups_stoch:
         return set()
 
     stoch_processes: set[str] = set()
     p = inp / "group__process.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
-                    stoch_processes.add(row[df.columns[1]])
-        except Exception:
-            pass
+        df = _provider_frame(provider, p)
+        for row in df.iter_rows(named=True):
+            if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
+                stoch_processes.add(row[df.columns[1]])
     # A built-in storage's state node is stochastic with its node (stochastic_members).
     stoch_nodes = stochastic_members(inp / "group__node.csv", inp / "groupIncludeStochastics.csv", provider=provider)
 
     stoch_profile: set[str] = set()
     p = inp / "process__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                process = row.get("process")
-                profile = row.get("profile")
-                if process in stoch_processes and profile:
-                    stoch_profile.add(profile)
-        except Exception:
-            pass
+        df = _provider_frame(provider, p)
+        for row in df.iter_rows(named=True):
+            process = row.get("process")
+            profile = row.get("profile")
+            if process in stoch_processes and profile:
+                stoch_profile.add(profile)
     p = inp / "node__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                node = row.get("node")
-                profile = row.get("profile")
-                if node in stoch_nodes and profile:
-                    stoch_profile.add(profile)
-        except Exception:
-            pass
+        df = _provider_frame(provider, p)
+        for row in df.iter_rows(named=True):
+            node = row.get("node")
+            profile = row.get("profile")
+            if node in stoch_nodes and profile:
+                stoch_profile.add(profile)
     p = inp / "process__node__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                process = row.get("process")
-                profile = row.get("profile")
-                if process in stoch_processes and profile:
-                    stoch_profile.add(profile)
-        except Exception:
-            pass
+        df = _provider_frame(provider, p)
+        for row in df.iter_rows(named=True):
+            process = row.get("process")
+            profile = row.get("profile")
+            if process in stoch_processes and profile:
+                stoch_profile.add(profile)
     return stoch_profile
 
 
@@ -941,8 +912,7 @@ def p_profile_value_from_source_v2(source: "InputSource",
                                           *,
                                           provider: "object | None" = None,
                                           ) -> Param | None:
-    """Δ.7 lazy port replacement for
-    ``_derived.p_profile_value_from_source``.
+    """Build ``p_profile_value`` from the lazy profile cascade.
 
     Returns ``Param(("f", "d", "t"), frame)`` or ``None`` when the
     cascade produces no rows (no profiles in the source, or all
@@ -970,7 +940,7 @@ def apply_profile_cascade(flex_data: object,
     when no profile is declared (tier-5 / zero is implicit at the
     LP-build site).
 
-    Δ.12b — assignment is unconditional; ``None`` is the explicit
+    Assignment is unconditional; ``None`` is the explicit
     "no profile data" signal (no silent fall-through to a CSV-loaded
     seed value).
     """
@@ -989,12 +959,11 @@ def _record_lp_values(provider: "object | None", values: "Param | None") -> None
     """Put the cascade's values ``values`` (f, d, t) into the Provider's emitted ``solve_data/pdtProfile`` frame
     (profile, period, time, value; Utf8), so the frame — what ``--csv-dump`` writes — shows the values the LP uses.
 
-    The emitted frame (``emit._period_params.derive_pdtProfile_vectorized``) folds only the stochastic, time and
+    The emitted frame (``emit._period_params.derive_pdtProfile``) folds only the stochastic, time and
     scalar tiers: a period map, a map without an index name keyed by periods and a period x time map are 0 there.
     Its rows (every profile × the solve's steps) and order are kept; a row the cascade does not resolve keeps its
     value (the zero tier)."""
     if (provider is None or values is None or not hasattr(provider, "put")
-            or getattr(provider, "is_evicted", lambda _k: False)(_PDT_PROFILE_KEY)
             or not provider.has(_PDT_PROFILE_KEY)):
         return
     emitted = provider.get(_PDT_PROFILE_KEY)

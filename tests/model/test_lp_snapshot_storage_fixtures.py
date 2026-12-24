@@ -4,7 +4,7 @@ derived by hand here.
 
 Every fixture is ``tests.json`` alternative ``init`` with the timeset cut to a few 1-h steps, balance node ``elec``
 (penalties 10 000 CUR/MWh), unit ``cheap`` (1000 MW, 10 CUR/MWh) and, unless noted, unit ``peak`` (200 MW, 100 CUR/MWh).
-The storage starts empty.  Flow sizes are measured at the output of each conversion (D46): a charge into the storage, a
+The storage starts empty.  Flow sizes are measured at the output of each conversion: a charge into the storage, a
 discharge into ``elec``.
 """
 from __future__ import annotations
@@ -71,7 +71,7 @@ def test_the_storage_fixtures_are_in_the_corpus() -> None:
 #
 # 8 steps; cheap available in t1-t4 only; elec -10 in t5-t8; no peak unit, so only the storage can serve t5-t8.  No
 # existing storage, invest_no_limit, E 100, F 100, efficiency 0.81 (0.9 each way), invest cost 1 on the energy and on the
-# flow: each part is invested on its own (D48).  Discharging 10 into elec takes 10 / 0.9 from the storage in each of
+# flow: each part is invested on its own.  Discharging 10 into elec takes 10 / 0.9 from the storage in each of
 # t5-t8: 400 / 9 = 44.44 MWh.  Charged evenly over t1-t4: 100 / 9 = 11.11 MW into the storage (the flow size binds
 # on the charge, above the 10 MW discharge), drawing 11.11 / 0.9 = 12.35 MW from elec.
 
@@ -90,7 +90,7 @@ def test_st_round_trip_invest(tmp_path_factory) -> None:
 # ── st_round_trip_exclusive_tv ───────────────────────────────────────────────────────────────────────────────────
 #
 # The same load.  round_trip_exclusive_mip, E / F unit sizes 100, invest cost 1 on the energy and on the flow (each
-# part on its own, D48).  efficiency 0.64 in t1-t4 and t7-t8 (0.8 each way), 0.25 in t5-t6 (0.5 each way).
+# part on its own).  efficiency 0.64 in t1-t4 and t7-t8 (0.8 each way), 0.25 in t5-t6 (0.5 each way).
 # Discharging 10 into elec takes 20, 20, 12.5, 12.5 from the storage: 65 MWh.  Charged evenly over t1-t4: 65 / 4 =
 # 16.25 MW into the storage (the flow size binds on the charge, above the 10 MW discharge), drawing 16.25 / 0.8 =
 # 20.3125 MW from elec.  The storage never charges and discharges in one step (exclusive_mip), which this load never

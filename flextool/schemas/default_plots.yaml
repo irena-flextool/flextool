@@ -16,7 +16,9 @@
 #     - 'i' average the dimension in chunks of 'time_average_duration' and make the dimension x-axis for line plots
 #     - 'l' turns that dimension into a separate line in a line plot
 #     - 'b' for bars in the bar plot  (cannot combine b with t or l)
-#     - 'g' groups the bars (and gives each member of the group an entry in the legend with separate color for each entry)
+#     - 'g' groups the bars (and gives each member of the group an entry in the legend with separate color for each entry;
+#       when 'scenario' is grouped with other dimensions, each scenario keeps its colour and the members of the
+#       others are shades of it, dark for the first to light for the last)
 #     - 'e' expands the name of the bar on the y-axis with this additional dimension
 #     - 's' stacks the dimension in bar plots or area plots
 #     - 'u' sub-plots the dimension
@@ -32,8 +34,13 @@
 #   in the result viewer a vertical length (time plots, vertical bars) is the maximum: it shrinks to fit the plot area
 #   (to at least 2 inches)
 # - max_subplots_per_file: Maximum subplots per file before splitting (default 6). When exceeded, creates multiple files with _1, _2, etc. suffixes
-# - max_items_per_plot: Maximum items (bars, lines, or stacks) per plot/subplot (default 10).
+# - max_items_per_plot: Maximum items (bars, lines, or stacks) per plot/subplot (default 10). Every bar counts: a
+#     grouped-bar row ('g') of 4 groups is 4 bars, so with 40 a subplot holds 10 such rows.
 #     With subplots: splits each subplot and appends _1, _2, etc. to subplot names. Without subplots: creates multiple files
+# - max_items_per_subplot_column: Maximum bars in one subplot column of a horizontal-bar file before the next subplot
+#     row starts a new file (default 40); grouped bars count one by one
+# - subplot_order: The subplot ('u') values shown first, in this order, e.g. [existing, invested, total]; the
+#     others follow alphabetically (the default order). With several subplot dimensions it orders each of them.
 # - time_average_duration: Duration of time blocks that are averaged (in time steps)
 # - xlabel: Label for x axis (string or list of strings for per-subplot labels)
 # - ylabel: Label for y axis (string or list of strings for per-subplot labels)
@@ -68,7 +75,8 @@
 # separate comparison YAML.
 #
 # - scenario_rule: How the 'scenario' dim is handled in comparison mode.
-#     Common choices: 'g' (grouped/coloured bars), 'l' (line series),
+#     Common choices: 'g' (grouped/coloured bars, in the scenarios' colours of plot_settings.yaml; grouped with
+#     another dimension, e.g. 'scenario | period', in shades of the scenario's colour), 'l' (line series),
 #     'u' (subplot panel per scenario), 'f' (file per scenario).
 #     For pure-derivation configs, this is the ONLY thing you need.
 #     Example: single map_dimensions_for_plots [d_e, t_l] + scenario_rule 'l'
@@ -85,7 +93,7 @@
 #         author wanted a different visual treatment of an existing dim
 #         in comparison mode):
 #           comparison_overrides:
-#             map_dimensions_for_plots: [ed_sp, eb_gu]
+#             map_dimensions_for_plots: [ed_sp, bg_gu]
 #     If `map_dimensions_for_plots` is absent from `comparison_overrides`, the
 #     runtime auto-derives it as: prepend 's' to col_idx and `scenario_rule`
 #     to col_rules.
@@ -436,6 +444,7 @@ plots:
       default:
         variant: p
         map_dimensions_for_plots: [d_ee, g_bb]
+        max_items_per_plot: 40
         value_label: dynamic
         skip_data_with_only_zeroes: true
         axis_tick_format: '1,.0f'
@@ -1331,6 +1340,52 @@ plots:
           legend: shared
           max_subplots_per_file: 2
           base_length: 6
+  'Cost by group':
+    group: 3
+    order: 7
+    cost_group_annualized_d_ec:
+      default:
+        variant: p
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        ylabel: M CUR/a
+        skip_data_with_only_zeroes: true
+        color_category: costs
+        comparison_overrides:
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 6
+    cost_group_discounted_d_ec:
+      default:
+        plot_name: 'Cost by group discounted'
+        variant: p
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        ylabel: M CUR
+        skip_data_with_only_zeroes: true
+        color_category: costs
+        comparison_overrides:
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 6
 
   # Capacities for units and connections
   'Capacity units':
@@ -1339,9 +1394,12 @@ plots:
     unit_capacity_ed_p:
       default:
         variant: p
-        # Bars per entity, a panel per period, the capacity components (existing, invested,
-        # in_construction, divested, total) side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
+        # A subplot per capacity kind (existing, invested, in_construction, divested, total: those with
+        # data), the periods side by side in each entity's row (one colour per period); entities beyond
+        # max_items_per_plot bars flow on to the next subplot.  Comparison: 'scenario | period' bars,
+        # each scenario its colour, its periods dark (first) to light (last).
+        map_dimensions_for_plots: [ed_p, bg_u]
+        subplot_order: [existing, invested, in_construction, divested, total]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
@@ -1350,9 +1408,6 @@ plots:
         axis_bounds: shared
         value_label: dynamic
         color_category: capacity
-        # In the comparison view, the unioned plan parquet has 'scenario'
-        # prepended as the outermost column level. 'g' renders each scenario
-        # as a separate colour group on the bars (side-by-side per unit).
         scenario_rule: g
         comparison_overrides:
           map_dimensions_for_plots: [ed_sp, bg_gu]
@@ -1365,9 +1420,12 @@ plots:
     connection_capacity_ed_p:
       default:
         variant: p
-        # Bars per entity, a panel per period, the capacity components (existing, invested,
-        # in_construction, divested, total) side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
+        # A subplot per capacity kind (existing, invested, in_construction, divested, total: those with
+        # data), the periods side by side in each entity's row (one colour per period); entities beyond
+        # max_items_per_plot bars flow on to the next subplot.  Comparison: 'scenario | period' bars,
+        # each scenario its colour, its periods dark (first) to light (last).
+        map_dimensions_for_plots: [ed_p, bg_u]
+        subplot_order: [existing, invested, in_construction, divested, total]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
@@ -1377,7 +1435,7 @@ plots:
         value_label: dynamic
         color_category: capacity
         comparison_overrides:
-          map_dimensions_for_plots: [ed_sp, eb_gu]
+          map_dimensions_for_plots: [ed_sp, bg_gu]
           legend: shared
           max_subplots_per_file: 2
           base_length: 4
@@ -1387,9 +1445,12 @@ plots:
     storage_capacity_ed_p:
       default:
         variant: p
-        # Bars per entity, a panel per period, the capacity components (existing, invested,
-        # in_construction, divested, total) side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
+        # A subplot per capacity kind (existing, invested, in_construction, divested, total: those with
+        # data), the periods side by side in each entity's row (one colour per period); entities beyond
+        # max_items_per_plot bars flow on to the next subplot.  Comparison: 'scenario | period' bars,
+        # each scenario its colour, its periods dark (first) to light (last).
+        map_dimensions_for_plots: [ed_p, bg_u]
+        subplot_order: [existing, invested, in_construction, divested, total]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
@@ -1399,7 +1460,7 @@ plots:
         value_label: dynamic
         color_category: capacity
         comparison_overrides:
-          map_dimensions_for_plots: [ed_sp, eb_gu]
+          map_dimensions_for_plots: [ed_sp, bg_gu]
           max_subplots_per_file: 2
           base_length: 4
           legend: shared
@@ -1409,9 +1470,12 @@ plots:
     storage_flow_capacity_ed_p:
       default:
         variant: p
-        # A bar per storage, a panel per period, the capacity components side by side, coloured by
-        # categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
+        # A subplot per capacity kind (existing, invested, in_construction, divested, total: those with
+        # data), the periods side by side in each entity's row (one colour per period); entities beyond
+        # max_items_per_plot bars flow on to the next subplot.  Comparison: 'scenario | period' bars,
+        # each scenario its colour, its periods dark (first) to light (last).
+        map_dimensions_for_plots: [ed_p, bg_u]
+        subplot_order: [existing, invested, in_construction, divested, total]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
@@ -1421,7 +1485,7 @@ plots:
         value_label: dynamic
         color_category: capacity
         comparison_overrides:
-          map_dimensions_for_plots: [ed_sp, eb_gu]
+          map_dimensions_for_plots: [ed_sp, bg_gu]
           legend: shared
           max_subplots_per_file: 2
           base_length: 4
@@ -2058,7 +2122,7 @@ plots:
     storage_plan_dt_ep:
       default:
         variant: h
-        map_dimensions_for_plots: [dt_ep, tt_ul]
+        map_dimensions_for_plots: [sdt_ep, xtt_ul]
         color_entity_class: storage
         subplots_per_row: 2
         max_items_per_plot: 10
@@ -2582,10 +2646,12 @@ rename:
   cost_connection_annualized_d_ec: [cost_connection_annualized__d, true]
   cost_node_annualized_d_ec: [cost_node_annualized__d, true]
   cost_storage_annualized_d_ec: [cost_storage_annualized__d, true]
+  cost_group_annualized_d_ec: [cost_group_annualized__d, true]
   cost_unit_discounted_d_ec: [cost_unit_discounted__d, true]
   cost_connection_discounted_d_ec: [cost_connection_discounted__d, true]
   cost_node_discounted_d_ec: [cost_node_discounted__d, true]
   cost_storage_discounted_d_ec: [cost_storage_discounted__d, true]
+  cost_group_discounted_d_ec: [cost_group_discounted__d, true]
   discountFactors_d_p: [discount_factors__d, true]
   dual_invest_effective_connection_d_e: [connection_invest_marginal__d, true]
   dual_invest_effective_storage_d_e: [storage_invest_marginal__d, true]

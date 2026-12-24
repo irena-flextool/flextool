@@ -1,22 +1,23 @@
-"""What the FlexTool window shows, for the AI assistant (P2 §6.2): the snapshot and the runtime-context publisher.
+"""What the FlexTool window shows, for the AI assistant: the snapshot and the runtime-context publisher.
 
 :func:`snapshot_from_main` reads the main window's selections on the Tk thread — the input sources checked and
 highlighted, the available scenarios checked and highlighted, the result rows checked and highlighted (with what
-their run record says, D5) and the open result viewer's :meth:`~flextool.gui.result_viewer.ResultViewer.view_state`.
+their run record says) and the open result viewer's :meth:`~flextool.gui.result_viewer.ResultViewer.view_state`.
 Every part is read on its own: one that cannot be read now (a tree being rebuilt, a window going away) is empty and
-logged once, the others still come.  Reading three trees of 500 rows costs about 2 ms (N3).
+logged once, the others still come.  Reading three trees of 500 rows costs about 2 ms.
 
 :class:`ContextPublisher` polls the snapshot once a second while a project is open and hands it to the runtime
-context writer only when something changed (P2-D4: no hooks in the main window, no callbacks in the viewer).  Each
+context writer only when something changed (no hooks in the main window, no callbacks in the viewer).  Each
 poll also ticks the writer, saying whether FlexTool has the keyboard focus: the writer's heartbeat goes on only
 while the poll runs, and the focus marks the window in use.  Each
-Send takes its own snapshot through the same function (P2-D3).
+Send takes its own snapshot through the same function.
 """
 from __future__ import annotations
 
 import logging
 import tkinter as tk
 from collections.abc import Callable
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -48,8 +49,9 @@ def _check_on() -> str:
 
 
 def _input_sources(main: Any) -> tuple[tuple[tuple[str, int], ...], str | None]:
-    """(name, number) of the checked live input sources, and the highlighted one's name."""
-    from flextool.gui.main_window._helpers import _is_ghost_iid, _source_name_from_iid
+    """(name, number) of the checked live input sources, and the highlighted one's name.  A live row's iid is the
+    source's key, its project-relative path (``scenario_key.source_key``); the name is the file name."""
+    from flextool.gui.main_window._helpers import _is_ghost_iid
 
     tree = main.input_sources_tree
     on = _check_on()
@@ -59,8 +61,8 @@ def _input_sources(main: Any) -> tuple[tuple[tuple[str, int], ...], str | None]:
             continue
         values = tree.item(iid, "values")
         if values and values[0] == on:
-            checked.append((_source_name_from_iid(iid), int(values[2])))
-    selected = next((_source_name_from_iid(iid) for iid in tree.selection() if not _is_ghost_iid(iid)), None)
+            checked.append((PurePosixPath(iid).name, int(values[2])))
+    selected = next((PurePosixPath(iid).name for iid in tree.selection() if not _is_ghost_iid(iid)), None)
     return tuple(checked), selected
 
 
@@ -68,8 +70,8 @@ def _source_names(main: Any) -> dict[int, str]:
     """Input source number → name, from the available scenarios and the project's source numbers."""
     names: dict[int, str] = {}
     settings = getattr(main, "project_settings", None)
-    for name, number in (getattr(settings, "input_source_numbers", None) or {}).items():
-        names[int(number)] = name
+    for path, number in (getattr(settings, "input_source_numbers", None) or {}).items():
+        names[int(number)] = PurePosixPath(path).name
     manager = getattr(main, "avail_scenario_mgr", None)
     if manager is not None:
         for info in manager.scenarios:
@@ -102,7 +104,7 @@ def _result_ref(main: Any, iid: str) -> ResultRef | None:
     """The result row *iid* with what its run record says (``None`` for a row without its scan record)."""
     from flextool import run_record
     from flextool.assistant.context import ResultRef
-    from flextool.gui.scenario_key import resolve_subdir_for_read
+    from flextool.scenario_key import resolve_subdir_for_read
 
     info = (getattr(main, "_executed_row_info", None) or {}).get(iid)
     if info is None:
@@ -168,7 +170,7 @@ def snapshot_from_main(main: Any) -> GuiState | None:
 
 
 def context_snapshot(main: Any, project_name: str | None = None) -> ContextSnapshot:
-    """The snapshot of a question sent now (P2-D3): the window's selections and the defaults they give."""
+    """The snapshot of a question sent now: the window's selections and the defaults they give."""
     from flextool.assistant.context import gui_snapshot
 
     name = project_name or getattr(main, "current_project", None) or ""
@@ -236,7 +238,7 @@ class ContextPublisher:
         self._after_id = None
         if not self.running:
             return
-        # The window's poll runs: the writer's heartbeat may go on (a hung Tk thread stops it, review G18 C3-m5).
+        # The window's poll runs: the writer's heartbeat may go on (a hung Tk thread stops it).
         try:
             self.writer.tick(self._has_focus())
         except Exception:  # noqa: BLE001 — the file then goes stale, as for a hung window

@@ -13,6 +13,8 @@ from pathlib import Path
 import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
+from flextool.safe_names import windows_component_problem as component_problem  # the one copy of the Windows rules
 
 
 logger = logging.getLogger(__name__)
@@ -28,9 +30,6 @@ PLOT_SETTINGS_FILE = "plot_settings.yaml"
 INPUT_DIR = "input_sources"
 RESULTS_DIR = project_paths.PARQUET
 SOLVER_CONFIG_DIR = "solver_config"
-#: Where an earlier 4.4 development build's import put the shipped solver option files inside the project (not read
-#: by a run); the FlexTool window renames it to ``solver_config/`` (:func:`adopt_imported_solver_config`).
-IMPORTED_SOLVER_CONFIG_DIR = "imported_solver_config"
 #: The suffix of a shipped option file kept back for the user to check (:func:`settle_shipped_solver_config`).
 HELD_SUFFIX = ".review"
 
@@ -62,17 +61,14 @@ EXECUTABLE_SUFFIXES = frozenset({
     ".cpl", ".lnk", ".url", ".desktop", ".sh", ".command", ".app", ".jar", ".reg", ".hta",
 })
 #: Folder names a solver option folder goes by (compared without case: Windows and macOS file systems ignore it).  A
-#: package holds solver options only in its top-level ``solver_config/``, which import unpacks to
-#: ``imported_solver_config/``, never read by itself.  A folder of such a name deeper in a project (next to an
-#: input database in ``input_sources/``) is one FlexTool looks in for option files, so a package must not plant one.
-_SOLVER_CONFIG_FOLDER_KEYS = frozenset({SOLVER_CONFIG_DIR.casefold(), IMPORTED_SOLVER_CONFIG_DIR.casefold()})
+#: package holds solver options only in its top-level ``solver_config/``.  A folder of such a name deeper in a
+#: project (next to an input database in ``input_sources/``) is one FlexTool looks in for option files, so a
+#: package must not plant one.
+_SOLVER_CONFIG_FOLDER_KEYS = frozenset({SOLVER_CONFIG_DIR.casefold()})
 #: The largest modification time a package may record: the end of year 9999, in ns.
 _MAX_MTIME_NS = 253_402_300_799 * 10**9
 #: Free space kept on the disk on top of the unpacked size of a package.
 _DISK_MARGIN_BYTES = 64 * 10**6
-_WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
-                               *(f"LPT{i}" for i in range(1, 10))})
-_WINDOWS_BAD_CHARS = frozenset('<>:"|?*')
 
 
 class PackageError(RuntimeError):
@@ -289,17 +285,6 @@ def _is_lock_or_journal(name: str) -> bool:
             or name.endswith(("-journal", "-wal", "-shm", ".lock")))
 
 
-def component_problem(part: str) -> str | None:
-    """Why *part* cannot be a file or folder name on Windows (``None`` when it can)."""
-    if any(c in _WINDOWS_BAD_CHARS or ord(c) < 32 for c in part):
-        return 'holds a character Windows does not allow in file names (< > : " | ? * or a control character)'
-    if part.endswith((".", " ")):
-        return "ends with a dot or a space, which Windows drops"
-    if part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED:
-        return "is a name Windows reserves for devices (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
-    return None
-
-
 def _portability_problem(rel: str) -> str | None:
     """Why the relative POSIX path *rel* cannot be written on Windows (``None`` when it can)."""
     for part in rel.split("/"):
@@ -356,11 +341,24 @@ def _load_settings(project_dir: Path) -> dict:
     if not path.is_file():
         return {}
     try:
-        with open(path, encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
-    except (OSError, yaml.YAMLError) as exc:
+        data = load_yaml_file(path)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PackageError(f"Unable to read {path}: {exc}") from exc
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    if isinstance(data.get("input_source_numbers"), dict):
+        # Keyed by the source's path, as the FlexTool window reads them (a file name key of an earlier FlexTool
+        # becomes the path); so are the ticked sources.
+        from flextool.scenario_key import path_keyed_numbers
+
+        data["input_source_numbers"] = path_keyed_numbers(data["input_source_numbers"],
+                                                          data.get("external_refs") or {})
+    if isinstance(data.get("checked_input_sources"), list):
+        from flextool.scenario_key import path_keyed_sources
+
+        data["checked_input_sources"] = path_keyed_sources(data["checked_input_sources"],
+                                                           data.get("external_refs") or {})
+    return data
 
 
 def pip_line(manifest: Manifest) -> str | None:

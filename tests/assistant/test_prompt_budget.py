@@ -1,15 +1,15 @@
-"""The level texts and tool sets (P3 §8 test 1; §2).
+"""The level texts and tool sets.
 
 * the instructions and tool schemas of each level and front end fit the level's prefix budget (digit-aware
-  estimate, P3 §4.1), the room the chat keeps for them;
-* basic sends exactly the eight tools of P3-O15 (with list_sources, 2026-11-08), standard and advanced all
+  estimate), the room the chat keeps for them;
+* basic sends exactly the eight tools of its tool sentence (with list_sources, 2026-11-08), standard and advanced all
   nineteen;
 * no layer sent at a level — the chat's five layers for each front end, and the connection's instructions —
-  names a tool outside that level's set (critique M1);
-* the level texts are the owner-approved ones (P3-O9, O15's tool sentence), byte-stable across builds;
+  names a tool outside that level's set;
+* the level texts are the owner-approved ones (and the basic tool sentence), byte-stable across builds;
 * the connection's level prompts carry the same texts.
 
-The plain-English rules (no abbreviations, no promises, no links) are P1 test 6
+The plain-English rules (no abbreviations, no promises, no links) are tested in
 (``tests/assistant/llm/test_prompt_and_wording.py``), which covers every layer at every level.
 """
 from __future__ import annotations
@@ -28,11 +28,11 @@ BASIC_TOOLS = ("find_result_tables", "get_entity", "get_parameter", "list_runs",
 FRONT_ENDS = ("terminal", "gui", "agent")
 LEVELS = ("small", "medium", "large")
 
-#: The basic level's tool sentence (P3-O15, with list_sources since 2026-11-08), word for word.
+#: The basic level's tool sentence (with list_sources since 2026-11-08), word for word.
 BASIC_TOOL_SENTENCE = ("- Use only these tools: search_docs, read_doc, get_entity, get_parameter, list_sources, "
                        "list_runs, find_result_tables and query_result.")
-#: sha256 of each level text as approved (P3 §2.1, word for word; any change goes back to the owner, P3-O9).  The
-#: basic text has said "at most three steps" since owner decision D1 (2026-11-09); every level's text ends with
+#: sha256 of each level text as approved (word for word; any change goes back to the owner).  The
+#: basic text has said "at most three steps" since 2026-11-09 (the owner's choice); every level's text ends with
 #: "How to answer" since 2026-11-11 (basic: its lookup bullets).  The owner approved the 2026-11-12 texts (plain words
 #: with the FlexTool term, "More detail:", the alternative, rounding, no guessing, inactive entity first; basic: the
 #: inactive-entity sentence, no guessing, shorter "Do not:" bullets).
@@ -119,7 +119,7 @@ def test_the_connection_prompts_embed_the_level_texts(level):
 
 
 def test_the_basic_planning_sentence_counts_steps():
-    """Owner decision D1 (2026-11-09, review G11, C5-10): the basic text plans "at most three steps", the basic
+    """The owner's choice: the basic text plans "at most three steps", the basic
     budget's number of steps, not three tool calls.  Each option is one constant away and keeps the prefix within
     the basic budget."""
     assert prompt.BASIC_PLAN_OPTION == "b"

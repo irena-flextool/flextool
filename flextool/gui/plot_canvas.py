@@ -11,6 +11,7 @@ from tkinter import ttk
 import numpy as np
 
 from flextool.gui.downsampling import downsample_for_display
+from flextool.gui.dialogs._modal_base import release_all_bindings
 from flextool.gui.plot_cache import PlotCache
 
 try:
@@ -141,9 +142,13 @@ class PlotCanvas(ttk.Frame):
 
         self._canvas_widget.configure = _no_resize_configure  # type: ignore[assignment]
 
-        # Mouse-wheel scrolling
+        # Mouse-wheel scrolling: bound to ``all`` while the pointer is over the plot.  The commands ``bind_all``
+        # registers are not deleted with the widget, so their names are kept and deleted at <Leave> and at
+        # destroy (each holds this canvas, and through it the window).
+        self._wheel_bindings: list[tuple[str, str]] = []
         self._scroll_canvas.bind("<Enter>", self._bind_mousewheel)
         self._scroll_canvas.bind("<Leave>", self._unbind_mousewheel)
+        self.bind("<Destroy>", self._on_destroy_release_wheel, add="+")
 
         # NavigationToolbar2Tk calls pack() in its __init__, so it needs
         # a dedicated container frame managed by grid in the outer layout.
@@ -176,15 +181,20 @@ class PlotCanvas(ttk.Frame):
             "figure_leave_event", lambda _e: self._hide_label_tooltip()
         )
 
-    def _bind_mousewheel(self, event: tk.Event) -> None:
-        self._scroll_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
-        self._scroll_canvas.bind_all("<Button-4>", self._on_mousewheel)
-        self._scroll_canvas.bind_all("<Button-5>", self._on_mousewheel)
+    def _bind_mousewheel(self, event: tk.Event | None = None) -> None:
+        self._unbind_mousewheel()
+        self._wheel_bindings = [
+            (seq, self._scroll_canvas.bind_all(seq, self._on_mousewheel))
+            for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>")
+        ]
 
-    def _unbind_mousewheel(self, event: tk.Event) -> None:
-        self._scroll_canvas.unbind_all("<MouseWheel>")
-        self._scroll_canvas.unbind_all("<Button-4>")
-        self._scroll_canvas.unbind_all("<Button-5>")
+    def _unbind_mousewheel(self, event: tk.Event | None = None) -> None:
+        bindings, self._wheel_bindings = self._wheel_bindings, []
+        release_all_bindings(self, bindings)
+
+    def _on_destroy_release_wheel(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._unbind_mousewheel()
 
     # Plot text is drawn this size relative to the plot tree's text: the same size.  (1.1 made the plots a tenth
     # larger when the GUI text on Linux stayed at its 96-DPI size; now it follows the desktop's text scaling.)

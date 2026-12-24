@@ -1,6 +1,5 @@
 """The calibration runner checkpoints every cell before each request and ``run --resume`` continues it from the
-request that failed (calibration fixes 2026-11-10, item 216; design specs/review/cycles/eval_checkpoint_design.md
-with its critique).
+request that failed (item 216).
 
 Against scripted backends (no provider is reached): a cell interrupted at any request and resumed sends the
 uninterrupted run's requests byte for byte and saves the same record apart from its resume metadata (T2, S01 per
@@ -472,7 +471,7 @@ def source_tool(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_redaction_learned_before_a_stop_holds_after_the_resume(evaluator, grounding, tmp_path, source_tool):
-    """M4: a path the redaction learned from a tool call before the stop (an external source) is still redacted
+    """A path the redaction learned from a tool call before the stop (an external source) is still redacted
     after the resume, in the record of the turn being asked: the folder is "<source folder>", never its name."""
     from flextool.assistant.llm_adapter import Message, Reply, ToolCall, Usage
 
@@ -598,7 +597,7 @@ def test_the_same_request_stopped_three_times_is_named(evaluator, grounding, tmp
 
 # --- the minor items ----------------------------------------------------------------------------------------------
 def test_a_stop_is_written_into_the_checkpoint_before_spent(evaluator, grounding, tmp_path, monkeypatch):
-    """m3: a stop goes into the checkpoint first, then spent.json: a crash between them counts its requests twice,
+    """A stop goes into the checkpoint first, then spent.json: a crash between them counts its requests twice,
     never not at all."""
     out = tmp_path / "out"
     write = evaluator.write_json
@@ -617,7 +616,7 @@ def test_a_stop_is_written_into_the_checkpoint_before_spent(evaluator, grounding
 
 
 def test_the_earlier_runs_attempts_are_said_and_kept(evaluator, grounding, tmp_path):
-    """m4: after a resume, the stopped turn's earlier attempts (kept as JSON in the checkpoint) lead its failed
+    """After a resume, the stopped turn's earlier attempts (kept as JSON in the checkpoint) lead its failed
     attempts and the console's "earlier attempt" lines."""
     out = tmp_path / "out"
     first = google(503, "UNAVAILABLE", "First overload.")

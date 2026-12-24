@@ -1,5 +1,5 @@
 """Input sources and scenario runs as the tools list them, and the rule that a run's results are offered only
-when its latest run succeeded (O1).
+when its latest run succeeded.
 
 A run is a folder ``output_parquet/<scenario>_<source number>/`` with its run record ``_run_status.json`` (P-1).
 Whether its results may be read is the run record's own rule: ``run_record.results_usable`` and
@@ -12,7 +12,7 @@ file's ``(mtime_ns, size)``.
 the message of its ``unusable_code`` when its results are not usable, with notes on a changed input, another
 FlexTool version or a missing run record.  A record that exists but cannot be read now (``unreadable``) or is
 damaged (``malformed``) is never usable and is not cached as a missing one.  :func:`comparison_state` says whether the comparison files are built
-from the current successful runs (P0 §5.6).
+from the current successful runs.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ SCENARIOS_MAX = 100
 ERROR_MAX = 300
 #: :data:`NO_RECORD_STATE` (from ``context``) is the shown state of a folder without a run record (it holds
 #: result files written by an older FlexTool).
-#: What every result read from a folder without a run record says (agent feedback 2026-11-09, item 8).
+#: What every result read from a folder without a run record says.
 NO_RECORD_NOTE = ("No run record: the run's success is not known; results may be from a failed or older run. Say "
                   "so when you use them.")
 #: The states list_runs shows, in this order: the run record's own (``run_record.RUN_STATES``), then
@@ -221,12 +221,12 @@ def _has_record(folder: Path) -> bool:
         return True
 
 
-def _source_of(ctx: AssistantContext, folder: str, settings, sources: list[project.Source]
+def _source_of(ctx: AssistantContext, folder: Path, settings, sources: list[project.Source]
                ) -> tuple[int | None, str | None, str]:
-    """``(source number, source name, scenario name from the folder name)``."""
-    from flextool.gui.scenario_key import LEGACY_SOURCE_NUMBER, resolve_source_number
+    """``(source number, source name, scenario name)`` of the result folder *folder*."""
+    from flextool.scenario_key import LEGACY_SOURCE_NUMBER, folder_source
 
-    number, scenario = resolve_source_number(folder, dict(settings.bare_output_owners))
+    number, scenario = folder_source(folder, dict(settings.bare_output_owners))
     if number == LEGACY_SOURCE_NUMBER:
         return None, None, scenario
     name = next((s.name for s in sources if s.number == number), None)
@@ -261,7 +261,7 @@ _TIMELESS_STATES = frozenset({run_record.UNREADABLE_STATE, run_record.MALFORMED_
 
 @dataclass
 class Run:
-    """One run folder as one scan of the project found it.  Its times are computed once (Cycle 2 review n4): a
+    """One run folder as one scan of the project found it.  Its times are computed once: a
     listing sorts, pages and notes by them, and a new scan (:func:`runs`) makes new objects."""
 
     folder: Path
@@ -291,7 +291,7 @@ class Run:
     @cached_property
     def files_time(self) -> float:
         """The newest modification time of the folder's result files and run record file (0 when none can be
-        read).  A copied project gets the copy's times, so this orders runs only among themselves (critique M2)."""
+        read).  A copied project gets the copy's times, so this orders runs only among themselves."""
         newest = 0.0
         for path in (*self.folder.glob("*.parquet"), self.folder / run_record.RUN_STATUS_FILE):
             try:
@@ -313,7 +313,7 @@ class Run:
 
 
 def newest_first(found: list[Run]) -> list[Run]:
-    """*found* newest first (Cycle 2, C1-OD4, critique M2): the runs with a readable run record by its time (at
+    """*found* newest first: the runs with a readable run record by its time (at
     full resolution), then the others by when their files were last written (their order is uncertain: a copy of
     the project changes file times); equal times by folder name."""
     def key(run: Run) -> tuple[int, float, str]:
@@ -327,7 +327,7 @@ def newest_first(found: list[Run]) -> list[Run]:
 def _run(ctx: AssistantContext, folder: Path, settings, sources: list[project.Source],
          installed: str | None) -> Run:
     status = read_status(folder)
-    number, source_name, folder_scenario = _source_of(ctx, folder.name, settings, sources)
+    number, source_name, folder_scenario = _source_of(ctx, folder, settings, sources)
     source = next((s for s in sources if number is not None and s.number == number), None)
     effective = run_record.effective_state(status)
     usable = run_record.results_usable(status)
@@ -448,7 +448,7 @@ def find_run(ctx: AssistantContext, run: str, all_runs: list[Run] | None = None)
 
 def resolve_run(ctx: AssistantContext, run: str, all_runs: list[Run] | None = None) -> ResolvedRun:
     """The run folder *run* (a name from :func:`list_runs`) when its results may be read; else the message of its
-    ``unusable_code`` (O1: never an earlier run's files).  *all_runs*: as :func:`find_run`."""
+    ``unusable_code`` (never an earlier run's files).  *all_runs*: as :func:`find_run`."""
     found = find_run(ctx, run, all_runs)
     status = found.status
     if not found.entry["results_usable"]:
@@ -534,7 +534,7 @@ def comparison_state(ctx: AssistantContext) -> dict | None:
     this project's ``output_parquet/<folder>``, and its results are usable with the run it was built from (the
     same ``run_id`` and ``outputs.written_at``; the writer records a run only when it was usable before and after
     the files were read).  A comparison table is further checked when it is read: its scenario level, and the
-    ``write_id`` in its footer equal to the metadata's (P0 §5.6).  Metadata with only ``scenarios`` (the window's
+    ``write_id`` in its footer equal to the metadata's.  Metadata with only ``scenarios`` (the window's
     metadata-only update, released FlexTool) or of an older format is never usable: the tools then read each
     scenario's own folder.
     """

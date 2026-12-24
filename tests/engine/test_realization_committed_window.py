@@ -125,7 +125,7 @@ def test_chain_lookahead_reads_the_fan_forecast_and_realizes_the_committed_perio
     0.15, rlz 0.3 / 0.1 / 0.45 / 0.3); the t0005 forecast, made for s40, covers p2040 (high 0.9, low 0.3).
 
     (a) s30 decides at t0001, so its p2040 reads the t0001 forecast (before: the t0005 one, made for s40):
-    hand-calculated (critique of item 255) s30 invests W = 222.22 MW (before: 295.83).  (b) The realization of s30
+    hand-calculated (item 255) s30 invests W = 222.22 MW (before: 295.83).  (b) The realization of s30
     dispatches p2030 only (t0001..t0004, realized CF 0.5, 0.5, 0.5, 0.1): t0001..t0003 wind 111.11 MW, surplus
     11.11 MW -> +10 MWh each -> 80 MWh; t0004 wind 22.22 MW, deficit 77.78 MW, discharge capped at 50 MW
     delivered = 55.56 MWh drawn (45 CUR/MWh saved > end value 30) -> 24.44 MWh, gas 27.78 MW.  s40 starts there."""

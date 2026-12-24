@@ -55,8 +55,8 @@ def apply_run_fields_of_synthetic_solve(flex_data: object,
         _period_in_use_set,
         _solve_periods,
     )
-    from flextool.engine.preprocess.params._derived._inflation import _periodAll_from_source
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read, _read_active_solve
+    from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame, _read_active_solve
     from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
     active_solve = _read_active_solve(workdir, provider=provider)
     period_in_use = list(_period_in_use_set(source, active_solve, workdir, provider=provider))
@@ -65,7 +65,7 @@ def apply_run_fields_of_synthetic_solve(flex_data: object,
     seed_inv = None
     path = Path(workdir) / "solve_data" / "p_inflation_factor_investment_yearly.csv"
     if years is None and _provider_has_key(provider, path):
-        df = _provider_read(provider, path)
+        df = _provider_frame(provider, path)
         if df.height > 0 and "period" in df.columns:
             col = "value" if "value" in df.columns else df.columns[-1]
             seed = (df.lazy()
@@ -138,7 +138,7 @@ def apply_npv(flex_data: object,
     Next to 1 the run-level factors of the reported costs (:func:`._run_costs.apply_run_factors`), after 6 the run-level
     investment lump and cost lines (:func:`._run_costs.apply_run_cost_fields`); no model term reads them.
 
-    Δ.12b — assignment is unconditional (no silent fall-through to a
+    Assignment is unconditional (no silent fall-through to a
     seed value).  Each helper raises on hard errors and returns
     ``None`` only when the upstream feature is genuinely inactive
     (no_invest short-circuit, no period_with_history, etc.) — that
@@ -150,14 +150,14 @@ def apply_npv(flex_data: object,
         _period_in_use_set,
         _expand_invest_branch_periods,
     )
-    from flextool.engine.preprocess.params._derived._inflation import _periodAll_from_source
+    from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
     from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
     from flextool.engine.preprocess.params._derived._invest_apply import (
         _enter_recourse_anchor_scope,
         _recourse_branch_axis_present,
     )
 
-    # Slice D §4 — arm the per-period anchor-map + walker-Provider scope for
+    # Arm the per-period anchor-map + walker-Provider scope for
     # the annuity / lifetime / fixed-cost resolution below (no-op flag-off).
     _enter_recourse_anchor_scope(workdir, provider=provider)
     active_solve = _read_active_solve(workdir, provider=provider)

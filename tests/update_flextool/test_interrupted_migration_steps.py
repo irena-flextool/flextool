@@ -152,9 +152,12 @@ def _build_v56_is_enabled(url: str) -> None:
 
 
 def _expected_is_enabled() -> dict:
-    """Active in Base -> yes; a reserve provision without a Base row (inactive before v56) -> no."""
-    out = {("reserve__upDown__unit__node", ("r", "up", f"u{i}", "n"), "is_enabled", "Base"):
-           "yes" if i % 2 == 0 else "no" for i in range(N)}
+    """Active in Base -> yes in Base; every reserve provision (its class was off by default before v56) -> no in the
+    v56 floor alternative, below every scenario."""
+    out = {("reserve__upDown__unit__node", ("r", "up", f"u{i}", "n"), "is_enabled", "Base"): "yes"
+           for i in range(N) if i % 2 == 0}
+    out.update({("reserve__upDown__unit__node", ("r", "up", f"u{i}", "n"), "is_enabled", v56_methods.V56_FLOOR): "no"
+                for i in range(N)})
     out.update({("constraint", (f"k{i}",), "is_enabled", "Base"): "yes" for i in range(N)})
     return out
 

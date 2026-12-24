@@ -15,27 +15,29 @@ The validators live as their own package because:
 2. They are called from :func:`flextool.input_derivation.run` early
    enough that a hard failure surfaces before the cascade builds any
    frames against malformed input.
-3. They share the :func:`_get_commodity_price_methods` helper but are
-   otherwise unrelated to the EAV → tabular materialiser specs in
+3. They are unrelated to the EAV → tabular materialiser specs in
    :mod:`flextool.input_derivation._specs`.
-
-Pre-Step-2.5 these functions lived in the 2356-LOC ``input_writer.py``
-monolith; Step 2.5 item 6 extracted them here.
 
 Modules, by topic:
 
 - ``_common``: parameter-value rows and the value readers and numeric screens the checks share.
+- ``_value_types``: values of a type the parameter does not take (the schema's type list).
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
   (:class:`DatabaseTimeFacts`, :func:`database_time_facts`), the solves that run, the period-axis parameters.
 - ``_time``: timelines without durations, ``inflow`` keyed by period, time-series keys off every timeline.
-- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps.
+- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period annual
+  ladders without a period of the solves that run.
 - ``_network``: groups, nodes and connections (capacity margin, group limits and memberships, node connections,
-  units of measure, connection delay and start-up, reserves, ladder methods).
+  connection node pairs, units of measure, connection delay and start-up, reserves, ladder methods).
 - ``_processes``: unit inputs (min-load and piecewise efficiency, whole units, start-up inputs, input shares,
   output minimum coefficients, zero conversion coefficients).
+- ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves; a unit and a
+  connection of one name).
+- ``_constraint_keys``: keys of the user-constraint coefficients that name no constraint.
 - ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
 
-The validators keep no module state.  ``input_derivation.run`` calls them one by one, in its own order.
+The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors
+come in one message (``_raise_together``).
 """
 
 from __future__ import annotations
@@ -50,6 +52,9 @@ from flextool.input_derivation._validators._time import (
     validate_time_series_keys,
     validate_timeline_timestep_duration,
 )
+from flextool.input_derivation._validators._names import validate_names
+from flextool.input_derivation._validators._constraint_keys import validate_constraint_keys
+from flextool.input_derivation._validators._value_types import validate_value_types
 from flextool.input_derivation._validators._period_keys import (
     validate_period_keys,
 )
@@ -58,6 +63,7 @@ from flextool.input_derivation._validators._network import (
     validate_capacity_margin_groups,
     validate_connection_delay,
     validate_connection_node_memberships,
+    validate_connection_nodes,
     validate_connection_startup as validate_connection_startup,
     validate_group_increase_reserve_ratio as validate_group_increase_reserve_ratio,
     validate_group_limit_flags,
@@ -96,6 +102,8 @@ __all__ = [
     "validate_ladder_methods",
     "validate_group_output_memberships",
     "validate_connection_node_memberships",
+    "validate_connection_nodes",
+    "validate_constraint_keys",
     "warn_node_connections",
     "validate_units_of_measure",
     "validate_connection_delay",
@@ -104,6 +112,8 @@ __all__ = [
     "validate_node_inflow_not_period",
     "validate_time_series_keys",
     "validate_period_keys",
+    "validate_names",
+    "validate_value_types",
     "database_time_facts",
     "DatabaseTimeFacts",
     "validate_profile_links",

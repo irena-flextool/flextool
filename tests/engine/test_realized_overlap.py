@@ -327,6 +327,55 @@ def test_effective_realized_invest_periods_fallback_keeps_only_invest_periods():
 
 
 # ---------------------------------------------------------------------------
+# Steps of different lengths compare by time (item 1072)
+
+
+def _hourly_span(period: str, step: str, duration):
+    """Steps t0001, t0002, ... on an hourly base timeline: t000k starts at base index k − 1."""
+    start = int(step[1:]) - 1
+    return ("tl", start, start + int(float(duration)))
+
+
+def _coarse(first: int, last: int, hours: int) -> list[ActiveTimeEntry]:
+    """Steps of *hours* h from ``first`` to ``last`` (inclusive), named by their first hour."""
+    return [ActiveTimeEntry(_ts(i), i - 1, str(hours)) for i in range(first, last + 1, hours)]
+
+
+def test_hourly_steps_inside_a_later_coarse_step_are_dropped():
+    """s1 hourly t1-t12, s2 6 h steps t7 and (none else): s2 covers t7-t12, so s1 keeps t1-t6.  By name only t7
+    was s2's."""
+    rtl = {"s1": {"p": _window(1, 12)}, "s2": {"p": _coarse(7, 12, 6)}}
+    overlaps = resolve_realized_dispatch_overlap(rtl, span=_hourly_span)
+    assert _steps(rtl["s1"], "p") == [_ts(i) for i in range(1, 7)]
+    assert overlaps == [DispatchOverlap("s1", "s2", "p", 6)]
+
+
+def test_coarse_steps_covered_by_later_hourly_steps_are_dropped():
+    """s1 6 h steps t1, t7; s2 hourly t7-t12 (one roll) and t1-t6 (a later roll): every s1 step is covered."""
+    rtl = {"s1": {"p": _coarse(1, 12, 6)}, "s2_roll_0": {"p": _window(7, 12)}, "s2_roll_1": {"p": _window(1, 6)}}
+    overlaps = resolve_realized_dispatch_overlap(rtl, span=_hourly_span)
+    assert "p" not in rtl["s1"]
+    assert overlaps == [DispatchOverlap("s1", "s2_roll_0", "p", 1), DispatchOverlap("s1", "s2_roll_1", "p", 1)]
+
+
+def test_a_coarse_step_covered_in_part_is_refused():
+    """s1 6 h steps t1, t7; s2 hourly t5-t12: s1's t1 is half covered (t5, t6), t7 whole."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    rtl = {"s1": {"p": _coarse(1, 12, 6)}, "s2": {"p": _window(5, 12)}}
+    with pytest.raises(FlexToolConfigError, match=r"step 't0001' \(6 h\) of period 'p' in solve 's1' is realized "
+                                                  r"in part by 's2'"):
+        resolve_realized_dispatch_overlap(rtl, span=_hourly_span)
+
+
+def test_a_step_without_a_place_compares_by_name():
+    """A span that cannot place s2's steps: s2's t0003 takes s1's t0003 by name, t0004 (covered by no name) stays."""
+    rtl = {"s1": {"p": _window(1, 4)}, "s2": {"p": _coarse(3, 4, 2)}}
+    resolve_realized_dispatch_overlap(rtl, span=lambda p, t, d: None if d == "2" else _hourly_span(p, t, d))
+    assert _steps(rtl["s1"], "p") == [_ts(1), _ts(2), _ts(4)]
+
+
+# ---------------------------------------------------------------------------
 # Periods that the solves of a run split (item 1071)
 
 

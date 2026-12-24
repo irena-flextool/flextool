@@ -9,8 +9,8 @@ from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 
-from flextool.engine.solve._region_filter._regions import _logger, process_region_by_nodes
-from flextool.engine.solve._region_filter._master_side import _limit_groups, _user_constraint_sides
+from flextool.engine.solve._region_filter._regions import _logger, process_regions
+from flextool.engine.solve._region_filter._master_side import MASTER_SIDE, _limit_groups, _user_constraint_sides
 
 
 # ---------------------------------------------------------------------------
@@ -23,14 +23,7 @@ def _validate_listed_units(pss: pl.DataFrame | None, region_nodes: dict[str, set
                            units: set[str]) -> None:
     """Raise when a region group lists a unit none of whose nodes is in that region (all in other regions): the
     split would keep the unit in the listing region, where its nodes have no balance (its flows would be lost)."""
-    if pss is None or pss.height == 0:
-        return
-    node_region = {n: r for r, ns in region_nodes.items() for n in ns}
-    regions_of: dict[str, set[str]] = {}
-    for p, source, sink in pss.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows():
-        for n in (source, sink):
-            if n in node_region:
-                regions_of.setdefault(p, set()).add(node_region[n])
+    regions_of = process_regions(pss, region_nodes)
     bad = [f"{p} (listed in {r}, its nodes in {', '.join(sorted(regions_of[p]))})"
            for r, ps in sorted(region_procs.items()) for p in sorted(ps)
            if p in units and p not in in_master and p in regions_of and r not in regions_of[p]]
@@ -39,6 +32,22 @@ def _validate_listed_units(pss: pl.DataFrame | None, region_nodes: dict[str, set
             "Benders decomposition: unit(s) listed in a region group that has none of their nodes: "
             + "; ".join(bad) + ".  A unit belongs to the region of its nodes: list it in that region's group "
             "(group__unit), or remove it from the group (listing units is optional).")
+
+
+def _validate_processes_have_a_side(data: FlexData, shared_procs: set[str]) -> None:
+    """Raise on units and connections with no node in a region or in the master (*shared_procs*: their nodes are
+    all commodity nodes or other nodes without a balance in no region): the split would copy them into every region
+    subproblem, so their costs and forced flows would be counted once per region."""
+    if not shared_procs:
+        return
+    from flextool.engine.solve._region_filter._arcs import _unit_names
+
+    units = _unit_names(data)
+    names = [f"{'unit' if p in units else 'connection'} {p}" for p in sorted(shared_procs)]
+    raise FlexToolConfigError(
+        "Benders decomposition: " + ", ".join(names) + " has no node in a region (its nodes are commodity nodes or "
+        "other nodes of no region), so no region subproblem owns it and each would count its costs.  Connect it to "
+        "a node of a region group, or leave it out of the solve.")
 
 
 def _validate_master_units(data: FlexData, units: "frozenset[str] | set[str]", region_nodes: dict[str, set[str]],
@@ -99,10 +108,11 @@ def _validate_master_units(data: FlexData, units: "frozenset[str] | set[str]", r
         problems.setdefault(p, []).append(ref.replace("connection", "unit") + ": leave the unit out of it")
     if problems:
         raise FlexToolConfigError(
-            "Benders decomposition: unit(s) with nodes in more than one region (or in a region and the master) are "
-            "solved in the Benders master, and the region subproblems see only their flows, so these cannot be "
-            "split: " + "; ".join(f"{p} ({', '.join(why)})" for p, why in sorted(problems.items()))
-            + ".  Or put all nodes of the unit in one region.")
+            "Benders decomposition: units with nodes in more than one region (or in a region and the master), and "
+            "the units and connections of a user constraint over more than one region, are solved in the Benders "
+            "master, and the region subproblems see only their flows, so these cannot be split: "
+            + "; ".join(f"{p} ({', '.join(why)})" for p, why in sorted(problems.items()))
+            + ".  Or put all nodes of the unit in one region, or write one user constraint per region.")
 
 
 def _validate_startup_nodes(data: FlexData, region_nodes: dict[str, set[str]],
@@ -138,35 +148,24 @@ def _validate_startup_nodes(data: FlexData, region_nodes: dict[str, set[str]],
 
 def _validate_user_constraints(
     data: FlexData,
-    all_region_nodes: set[str],
+    region_nodes: dict[str, set[str]],
     master_nodes: "frozenset[str] | set[str]",
-    master_local_procs: set[str],
+    master_local_procs: "frozenset[str] | set[str]",
 ) -> None:
-    """Hard-error on any user constraint referencing both master-side
-    and region-side entities.
+    """Raise on a user constraint with terms on more than one side: two regions, or a region and the Benders master.
 
-    Sides are aggregated per constraint id (``cn``) across every
-    user-constraint frame (:func:`_user_constraint_sides`): a constraint
-    mixing a master-hosted node (or a master-local process) with a
-    region node (or a region process) cannot live whole on either side
-    of the decomposition — splitting it would silently lose terms.
-    """
-    sides_by_cn, refs_by_cn = _user_constraint_sides(
-        data, all_region_nodes, master_nodes, master_local_procs)
-    for cn in sorted(sides_by_cn):
-        if {"region", "master"} <= sides_by_cn[cn]:
-            raise RuntimeError(
-                f"split: user constraint {cn!r} references both "
-                f"master-side and region-side entities: "
-                f"{sorted(refs_by_cn[cn])}.  A constraint cannot be "
-                f"split between a region subproblem and the Benders "
-                f"master — rewrite it to reference entities on one "
-                f"side only (e.g. via the handover-connection pattern)."
-            )
-
-
-#: The side of an entity the Benders master holds (:func:`_validate_feature_groups_in_one_region`).
-_MASTER_SIDE = "the Benders master"
+    The master holds the units and connections of such a constraint (:func:`~._arcs.master_units`), so what is left
+    on two sides is a node term (a storage state or a node capacity) in a region: the region subproblems would each
+    hold their own part of the sum against the whole constant (:func:`~._master_side._user_constraint_sides`)."""
+    sides_by_cn, refs_by_cn = _user_constraint_sides(data, region_nodes, master_nodes, master_local_procs)
+    bad = [f"{cn!r} ({', '.join(sorted(refs_by_cn[cn]))})" for cn in sorted(sides_by_cn) if len(sides_by_cn[cn]) > 1]
+    if bad:
+        raise FlexToolConfigError(
+            "Benders decomposition: user constraint(s) with terms in more than one region (or in a region and the "
+            "Benders master): " + "; ".join(bad) + ".  The master holds the units and connections of such a "
+            "constraint, but a node term (storage state or node capacity) stays in its region subproblem, which "
+            "would hold its part of the sum against the whole constant.  Write one constraint per region, or solve "
+            "the model without Benders decomposition.")
 
 
 def _validate_feature_groups_in_one_region(
@@ -175,49 +174,71 @@ def _validate_feature_groups_in_one_region(
     region_procs: "dict[str, set[str]] | None" = None,
     master_hosted_nodes: "frozenset[str] | set[str]" = frozenset(),
     master_procs: "frozenset[str] | set[str]" = frozenset(),
+    cut_procs: "frozenset[str] | set[str]" = frozenset(),
 ) -> None:
-    """A capacity-margin, inertia or non-synchronous group whose nodes lie in more than one region is an error,
-    and so is an investment, retirement or cumulative-capacity limit group whose entities do.
+    """Raise on a group feature whose members are on more than one side (two regions, or a region and the Benders
+    master): each region subproblem would hold the whole requirement or limit over its own members only.
 
-    Each region subproblem would get its own copy of the group's row over the group's nodes in that region, so
-    the requirement (the whole margin, inertia limit or share) would apply once per region instead of once for the
-    group.  Only the families active in the solve are checked (``_group_slack.has_*``: a capacity margin needs
-    investment periods; ``reduce_system_detail_method`` may leave inertia and non-synchronous out).  Nodes in no
-    region (shared, replicated into every region) do not count.  A limit group (:func:`_limit_groups`: a limit
-    value set, not only the method)
-    sums over its member entities (``group_entity``): each side would bound its own members' share by the whole
-    limit.  An entity's side is where its investment variable is: the master for a master-hosted node and for a
-    process with an arc in the master (*master_procs*: connections between regions or at master-hosted nodes, the
-    units the master holds whole, the master-local processes), else the region that lists it, else the region of its
-    nodes (:func:`process_region_by_nodes`, as the investment owner of an unlisted process).
+    * A capacity-margin, inertia, non-synchronous or reserve-requirement group with nodes in two regions (the
+      requirement would apply once per region); only the families active in the solve (``_group_slack.has_*``: a
+      capacity margin needs investment periods; ``reduce_system_detail_method`` may leave inertia, non-synchronous
+      and reserves out).  A storage window / holding time group with storages in two regions.
+    * A CO2 cap (``co2_method`` period / total) whose capped flows and start-up draws are of processes on two
+      sides (each region would emit up to the whole cap).
+    * A flowGroup flow limit (cumulative, instant, window) whose member flows are on two sides.
+    * A commodity price ladder at a node that processes on two sides buy from (each region would buy every tier).
+    * An investment, retirement or cumulative-capacity limit group (:func:`_limit_groups`: a limit value set, not
+      only the method) whose entities (``group_entity``) are on two sides.
+
+    Nodes and processes on no side (shared) do not count.  A node's side is its region or the master
+    (*master_hosted_nodes*); a process's side is the master for *master_procs* (connections between regions or at
+    master-hosted nodes, the units and connections the master holds whole, the master-local processes: their flows
+    and investments are the master's), else its region (*region_procs*: the units and connections a region lists
+    and those of its nodes only, :func:`~._regions.load_region_membership`).  The cut processes (*cut_procs*: half-flows
+    on both sides) do not count for a CO2 cap or a flow limit: their CO2 rows and flow-limit memberships are checked
+    by :func:`_validate_co2_on_severed_arcs` and :func:`_cross_connection_flow_references` (a connection with both
+    nodes in the group cancels there).
     """
     from flextool.engine.model import _group_slack
 
-    families = (("capacity margin", "groupCapacityMargin", _group_slack.has_capacity_margin),
-                ("inertia", "groupInertia", _group_slack.has_inertia),
-                ("non-synchronous", "groupNonSync", _group_slack.has_non_sync))
-    region_of: dict[str, str] = {}
-    for r, ns in region_nodes.items():
-        for n in ns:
-            region_of[n] = r
-    gn = data.group_node
+    side: dict[str, str] = {n: r for r, ns in region_nodes.items() for n in ns}
+    for r, ps in (region_procs or {}).items():
+        for p in ps:
+            side[p] = r
+    for e in set(master_hosted_nodes) | set(master_procs):
+        side[e] = MASTER_SIDE
     members: dict[str, set[str]] = {}
+    gn = data.group_node
     if gn is not None and gn.height > 0:
         for g, n in gn.select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)).iter_rows():
             members.setdefault(g, set()).add(n)
+
+    def _sides(entities) -> dict[str, list[str]]:
+        by_side: dict[str, list[str]] = {}
+        for e in sorted(set(entities)):
+            if e in side:
+                by_side.setdefault(side[e], []).append(e)
+        return by_side
+
+    def _where(by_side: dict[str, list[str]]) -> str:
+        order = sorted(by_side, key=lambda x: (x == MASTER_SIDE, x))
+        return (f"in regions {', '.join(x for x in order if x != MASTER_SIDE)}"
+                + (f" and {MASTER_SIDE}" if MASTER_SIDE in by_side else "")
+                + " (" + "; ".join(f"{x}: {', '.join(by_side[x])}" for x in order) + ")")
+
     errors: list[str] = []
-    for what, set_name, active in families:
-        if not members:
-            break
+    for what, set_name, active in (("capacity margin", "groupCapacityMargin", _group_slack.has_capacity_margin),
+                                   ("inertia", "groupInertia", _group_slack.has_inertia),
+                                   ("non-synchronous", "groupNonSync", _group_slack.has_non_sync),
+                                   ("reserve requirement", "reserve_upDown_group", lambda _d: True)):
         groups = getattr(data, set_name, None)
-        if groups is None or groups.height == 0 or not active(data):
+        if not members or groups is None or groups.height == 0 or not active(data):
             continue
-        for g in sorted({str(x) for x in groups.get_column("g").to_list()}):
-            regions = sorted({region_of[n] for n in members.get(g, ()) if n in region_of})
-            if len(regions) > 1:
-                errors.append(f"{what} group {g!r} has nodes in regions {', '.join(regions)}")
-    # A storage_balance_window or max holding time group sums the states of its storages: split between regions, each
-    # region would hold its own part of the sum.
+        for g in sorted({str(x) for x in groups.get_column("g").cast(pl.Utf8).to_list()}):
+            by_side = _sides(members.get(g, ()))
+            if len(by_side) > 1:
+                errors.append(f"{what} group {g!r} has nodes {_where(by_side)}")
+    # A storage_balance_window or max holding time group sums the states of its storages.
     window_members = getattr(data, "group_storage_member", None)
     if window_members is not None and any(
             getattr(data, f, None) is not None for f in ("pg_storage_balance_window", "pg_storage_max_advance_time",
@@ -226,33 +247,49 @@ def _validate_feature_groups_in_one_region(
         for g, n in window_members.select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)).iter_rows():
             stores.setdefault(g, set()).add(n)
         for g in sorted(stores):
-            regions = sorted({region_of[n] for n in stores[g] if n in region_of})
-            if len(regions) > 1:
-                errors.append(f"storage window group {g!r} has storages in regions {', '.join(regions)}")
+            by_side = _sides(stores[g])
+            if len(by_side) > 1:
+                errors.append(f"storage window group {g!r} has storages {_where(by_side)}")
+    # CO2 caps: the processes of the capped flows and start-up draws.
+    capped: dict[str, set[str]] = {}
+    for fld in _CO2_CAP_TERM_FIELDS:
+        frame = getattr(data, fld, None)
+        if frame is not None and frame.height > 0:
+            for g, p in frame.select(pl.col("g").cast(pl.Utf8), pl.col("p").cast(pl.Utf8)).iter_rows():
+                capped.setdefault(g, set()).add(p)
+    for g in sorted(capped):
+        by_side = _sides(capped[g] - set(cut_procs))
+        if len(by_side) > 1:
+            errors.append(f"CO2 cap group {g!r} caps flows of processes {_where(by_side)}")
+    # flowGroup flow limits: the processes of the member flows.
+    for g, procs in sorted(_flow_limit_members(data).items()):
+        by_side = _sides(procs - set(cut_procs))
+        if len(by_side) > 1:
+            errors.append(f"flow limit group {g!r} has flows of processes {_where(by_side)}")
+    # Commodity price ladders: the processes buying from (or selling into) the ladder's node.
+    ladder = getattr(data, "cnd_ladder", None)
+    pss = data.process_source_sink
+    if ladder is not None and ladder.height > 0 and pss is not None:
+        ladder_nodes = {(str(c), str(n)) for c, n in ladder.select("c", "n").unique().iter_rows()}
+        traders: dict[str, set[str]] = {}
+        for p, source, sink in pss.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows():
+            for n in (source, sink):
+                traders.setdefault(n, set()).add(p)
+        for c, n in sorted(ladder_nodes):
+            by_side = _sides(traders.get(n, set()) - {n})
+            if len(by_side) > 1:
+                errors.append(f"price ladder of commodity {c!r} at node {n!r} is bought by processes {_where(by_side)}")
     limit_groups = _limit_groups(data)
     max_errors: list[str] = []
     ge = data.group_entity
     if limit_groups and ge is not None and ge.height > 0:
-        entity_side = process_region_by_nodes(data.process_source_sink, region_nodes)
-        entity_side.update(region_of)
-        for r, ps in (region_procs or {}).items():
-            for p in ps:
-                entity_side[p] = r
-        for e in set(master_hosted_nodes) | set(master_procs):
-            entity_side[e] = _MASTER_SIDE
         entity_members: dict[str, set[str]] = {}
         for g, e in ge.select(pl.col("g").cast(pl.Utf8), pl.col("e").cast(pl.Utf8)).iter_rows():
             entity_members.setdefault(g, set()).add(e)
         for g in sorted(limit_groups):
-            by_side: dict[str, list[str]] = {}
-            for e in sorted(entity_members.get(g, ())):
-                if e in entity_side:
-                    by_side.setdefault(entity_side[e], []).append(e)
+            by_side = _sides(entity_members.get(g, ()))
             if len(by_side) > 1:
-                sides = sorted(by_side, key=lambda x: (x == _MASTER_SIDE, x))
-                text = (f"has entities in regions {', '.join(x for x in sides if x != _MASTER_SIDE)}"
-                        + (f" and {_MASTER_SIDE}" if _MASTER_SIDE in by_side else "")
-                        + " (" + "; ".join(f"{x}: {', '.join(by_side[x])}" for x in sides) + ")")
+                text = f"has entities {_where(by_side)}"
                 if limit_groups[g] == "min":
                     errors.append(f"investment limit group {g!r} {text}")
                 else:
@@ -260,13 +297,36 @@ def _validate_feature_groups_in_one_region(
     if errors or max_errors:
         why = []
         if errors:
-            why.append("each region would require all of a group's requirement")
+            why.append("each region would hold all of a group's requirement, cap or tiers")
         if max_errors:
             why.append("each region could use all of a group's maximum")
-        raise RuntimeError(
-            "split: " + "; ".join(errors + max_errors) + ". A group's limit cannot be split between Benders "
-            f"region subproblems and the master ({'; '.join(why)}). Use one group per region, and one for the "
-            "connections between regions and the units with nodes in more than one region (the master's).")
+        raise FlexToolConfigError(
+            "Benders decomposition: " + "; ".join(errors + max_errors) + ".  A group's requirement or limit cannot "
+            f"be split between region subproblems and the Benders master ({'; '.join(why)}).  Use one group per "
+            "region (and one for the master's connections between regions and the units it holds), or solve the "
+            "model without Benders decomposition.")
+
+
+#: The CO2-cap frames with a process ``p`` and a CO2 group ``g``: the capped emissions and removal credits of flows,
+#: and the start-up draws (:func:`_validate_feature_groups_in_one_region`).
+_CO2_CAP_TERM_FIELDS: tuple[str, ...] = (
+    "flow_from_co2_capped", "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_total",
+    "flow_from_co2_capped_total_noEff", "flow_to_co2_capped_total", "startup_from_co2_capped",
+    "startup_from_co2_capped_total",
+)
+
+
+def _flow_limit_members(data: FlexData) -> dict[str, set[str]]:
+    """``{flowGroup: processes}``: the groups with a flow limit (:data:`_FLOW_LIMIT_PARAM_FIELDS`) and the processes
+    of their member flows (``group_process_node``)."""
+    limited = _flow_limited_groups(data)
+    gpn = getattr(data, "group_process_node", None)
+    out: dict[str, set[str]] = {}
+    if limited and gpn is not None and gpn.height > 0:
+        for g, p in gpn.select(pl.col("g").cast(pl.Utf8), pl.col("p").cast(pl.Utf8)).iter_rows():
+            if g in limited:
+                out.setdefault(g, set()).add(p)
+    return out
 
 
 def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
@@ -278,11 +338,17 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     its online status and direction switch would be free columns without flow rows, and its reserve (limited by
     its flows, connection_reserve_*) would have no channel left.  None of them can be split between two region
     subproblems.  Nor can a DC power-flow line: its dc_flow_eq joins the voltage angles of both end nodes.
-    The units the master holds whole (*in_master*, :func:`master_units`) keep their online variables there and
-    are checked by :func:`_validate_master_units`.
+    The units with an arc through the unit itself that the master holds whole (*in_master*, :func:`master_units`)
+    keep their online variables there (their min-load section is in their conversion row) and are checked by
+    :func:`_validate_master_units`.  A unit with one direct flow or a connection that the master holds for a user
+    constraint is checked here like a cut one (its min-load section, direction switch and voltage angles enter the
+    region's balance or rows through its own arc, which the region no longer has); its flow may be in the user
+    constraint the master keeps.
     """
-    procs = {str(p) for frame in (cross, region_master) if frame is not None and frame.height > 0
-             for p in frame.get_column("p").to_list()} - set(in_master)
+    arcs = [frame for frame in (cross, region_master) if frame is not None and frame.height > 0]
+    through = {str(p) for frame in arcs
+               for p, s, k in frame.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows() if p in (s, k)}
+    procs = {str(p) for frame in arcs for p in frame.get_column("p").to_list()} - (set(in_master) & through)
     if not procs:
         return
     # DC power-flow lines: dc_flow_eq joins the voltage angles of both end nodes, which half-flows cannot carry.
@@ -290,7 +356,8 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     dc_hit = sorted(procs & ({str(p) for p in dc_arcs.get_column("p").to_list()} if dc_arcs is not None else set()))
     if dc_hit:
         raise FlexToolConfigError(
-            "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master): "
+            "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master, or held "
+            "by the master for a user constraint over regions): "
             + ", ".join(dc_hit) + ".  The split cannot carry the voltage angles across the cut.  Put both nodes "
             "of the line in one region, or take the nodes out of the dc_power_flow_with_angles group.")
     checks = (("a startup_method (online variables)",
@@ -306,12 +373,13 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     if problems:
         raise FlexToolConfigError(
             "Benders decomposition: connection(s), or unit(s) with one input and one output, between regions (or "
-            "between a region and the master) cannot have online variables, the exclusive_mip transfer method or reserve, "
+            "between a region and the master, or held by the master for a user constraint over regions) cannot have "
+            "online variables, the exclusive_mip transfer method or reserve, "
             "because the split replaces them with half-flows in each region: " + "; ".join(problems) + ".  Remove "
             "these from the connections or units, put both of their nodes in one region, or leave them out of the "
             "solve (reduce_system_detail_method "
             "reserves, reduce_unit_detail_method integers for exact, online for online variables).")
-    flow_refs = _cross_connection_flow_references(data, procs)
+    flow_refs = _cross_connection_flow_references(data, procs - set(in_master))
     if flow_refs:
         raise FlexToolConfigError(
             "Benders decomposition: the flow of a connection between regions (or between a region and the "
@@ -379,6 +447,16 @@ _FLOW_LIMIT_PARAM_FIELDS: tuple[str, ...] = (
 )
 
 
+def _flow_limited_groups(data: FlexData) -> set[str]:
+    """The flowGroups with a flow limit value (:data:`_FLOW_LIMIT_PARAM_FIELDS`)."""
+    limited: set[str] = set()
+    for fld in _FLOW_LIMIT_PARAM_FIELDS:
+        frame = getattr(getattr(data, fld, None), "frame", None)
+        if frame is not None and frame.height > 0 and "g" in frame.columns:
+            limited |= {str(g) for g in frame.get_column("g").cast(pl.Utf8).to_list()}
+    return limited
+
+
 def _cross_connection_flow_references(data: FlexData, procs: set[str]) -> list[str]:
     """What sees the flow of the severed connections *procs*: ``"flowGroup g (connection p)"`` for a flow-limited
     group with the connection at only one of its member nodes (``group_process_node``; with both ends in the
@@ -386,11 +464,7 @@ def _cross_connection_flow_references(data: FlexData, procs: set[str]) -> list[s
     p)"`` for a ``constraint_flow_coeff`` on it (``flow_constraint_idx``)."""
     out: list[str] = []
     gpn = getattr(data, "group_process_node", None)
-    limited: set[str] = set()
-    for fld in _FLOW_LIMIT_PARAM_FIELDS:
-        frame = getattr(getattr(data, fld, None), "frame", None)
-        if frame is not None and frame.height > 0 and "g" in frame.columns:
-            limited |= {str(g) for g in frame.get_column("g").cast(pl.Utf8).to_list()}
+    limited = _flow_limited_groups(data)
     if limited and gpn is not None and gpn.height > 0:
         ends: dict[str, set[str]] = {}
         pss = data.process_source_sink

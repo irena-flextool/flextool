@@ -80,7 +80,7 @@ EXTENSIONS: tuple[Extension, ...] = (
         title="Transfer physics",
         definitions=(("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
                      ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m")),
-        value_lists=("transfer_methods_group", "has_DC"),
+        value_lists=("transfer_methods_group",),
     ),
     Extension(
         name="complex_investments",

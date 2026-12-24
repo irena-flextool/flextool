@@ -5,7 +5,8 @@ from pathlib import Path
 
 import yaml
 
-from flextool.plot_outputs.config import flatten_new_format
+from flextool.plot_outputs.config import _is_single_config, flatten_new_format
+from flextool._yaml_file import load_yaml_file
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +26,7 @@ def parse_plot_configs(yaml_path: Path) -> list[str]:
         return []
 
     try:
-        with open(yaml_path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+        data = load_yaml_file(yaml_path)
     except (yaml.YAMLError, OSError) as exc:
         logger.error("Failed to read plot config %s: %s", yaml_path, exc)
         return []
@@ -48,20 +48,15 @@ def parse_plot_configs(yaml_path: Path) -> list[str]:
         if not isinstance(result_value, dict):
             continue
 
-        # Look at the first sub-key to decide whether this entry is a
-        # bare plot definition (belongs to ``default``) or a mapping of
-        # config-name -> plot definition.
-        first_subkey = next(iter(result_value), None)
-        if first_subkey == "plot_name":
-            # Direct plot definition -> part of the implicit "default" config
+        # A bare plot definition (any plot field among its keys, the engine's rule ``_is_single_config``)
+        # belongs to ``default``; otherwise each sub-key is a config name ("default", "chunks", "reserve", ...).
+        if _is_single_config(result_value):
             has_default = True
         else:
-            # Each sub-key is a config name (e.g. "default", "chunks",
-            # "debug", "reserve", ...).
             for config_name in result_value:
                 config_names.add(config_name)
 
-    # If any entries had a bare plot_name, they belong to "default".
+    # Bare plot definitions belong to "default".
     if has_default:
         config_names.add("default")
 

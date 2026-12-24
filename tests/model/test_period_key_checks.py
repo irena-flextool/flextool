@@ -144,15 +144,6 @@ def test_existing_time_map_stops_the_run(tmp_path_factory) -> None:
         "existing cannot vary over time. Use a constant or a map keyed by period (p2020: ..., p2030: ...).")
 
 
-def test_existing_as_a_time_series_is_an_error(tmp_path_factory) -> None:
-    series = b64({"index": {"start": "2020-01-01T00:00:00", "resolution": "1h"}, "data": [500.0, 500.0]},
-                 "time_series")
-    msg = _error(tmp_path_factory, "b46_ex_ts", [["unit", "coal_plant", "existing", series]])
-    assert msg == SHAPE + (
-        "unit 'coal_plant', parameter 'existing' (alternative 'b46_ex_ts') is a time series, but existing cannot "
-        "vary over time. Use a constant or a map keyed by period (p2020: ..., p2030: ...).")
-
-
 @pytest.mark.parametrize("index_name", ["period", None])
 def test_period_named_like_a_time_step_is_a_period(tmp_path_factory, index_name) -> None:
     """#76: a period whose name is also a time step name ('t0001', in model.periods_available) keys a period map."""
@@ -209,7 +200,7 @@ def test_zero_hour_step_is_an_error(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Review fix pass (b2 WP-2): stochastic branch periods, periods of other scenarios in the period-only reader,
+# Stochastic branch periods, periods of other scenarios in the period-only reader,
 # Rule 5b timelines, NaN steps, solve period lists and rep-period databases.
 
 STOCH_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "stoch_two_period.json"
@@ -387,7 +378,7 @@ def test_profile_time_map_is_silent(tmp_path_factory) -> None:
 # ---------------------------------------------------------------------------
 # Item 223: a 2-D profile map whose outer level has no index name is a period x time map when its outer keys are
 # periods (item 73's rule).  Outer keys that are time steps, both periods and time steps, or neither stop the run;
-# a period x time map that misses a period of the solves that run gets the item-73 warning.
+# a period x time map that misses a period of the solves that run gets the item 73 warning.
 
 
 def _map2(outer: dict[str, dict[str, float]], index_name: str | None = None, inner_name: str | None = None) -> list:
@@ -606,3 +597,24 @@ def test_unnamed_2d_profile_stochastic(wind_2d_stoch, shape) -> None:
     for d in STOCH_BRANCH_PERIODS:
         assert {(d, t) for t in CURVE_2D} <= seen, d
     _assert_same_lp(wind_2d_stoch[shape], wind_2d_stoch["labelled"])
+
+
+@pytest.mark.parametrize("cls, entity, par", [
+    ("unit", "coal_plant", "construction_lead_time"),
+    ("connection", "west_east", "construction_lead_time"),
+    ("storage", "battery", "construction_lead_time"),
+    ("storage", "battery", "fixed_cost_energy"),
+    ("storage", "battery", "storage_state_reference_price"),
+])
+def test_period_maps_named_by_the_schema_are_checked(tmp_path_factory, cls, entity, par) -> None:
+    """The schema describes these parameters as "Constant or period" (or more), so a period map's key that is no
+    period stops the run (``entities_and_time.md``); before, the check took its list from the input spec table,
+    which missed them, and the period took the default."""
+    alt = f"keys_{cls}_{par}"
+    url, scen = make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN + ["battery", "network"],
+                        values=[[cls, entity, par, _map([["p2020", 5.0], ["y2025", 5.0]], "period")]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _check(url, scen)
+    assert str(err.value) == PREFIX + (
+        f"{cls} '{entity}', parameter '{par}' (alternative '{alt}'): map key 'y2025' is not a period. "
+        "Did you mean 'p2025'?") + ESCAPE

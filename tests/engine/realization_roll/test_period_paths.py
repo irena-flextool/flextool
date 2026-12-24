@@ -255,7 +255,7 @@ def _nested_fix_usage(*, designated: bool) -> dict:
 
 @pytest.mark.parametrize("designated", [True, False])
 def test_nested_fix_usage_gets_no_plan(tmp_path, monkeypatch, designated):
-    """D11: a solve nested in a storage-usage fix gets no realization-roll plan, even with the plan live, and keeps
+    """A solve nested in a storage-usage fix gets no realization-roll plan, even with the plan live, and keeps
     today's behaviour.  Today a nested solve can realize nothing in its fan: a realized: yes designation there is
     refused before any solve; without one, the first roll of ``st`` commits t01-t02 inside the forecasts-only fan
     (forecasts at t01 cover the jump) and a later roll continues from its storage state, which is refused too."""

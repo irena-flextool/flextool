@@ -21,6 +21,7 @@ from flextool.process_inputs.read_self_describing_excel import (
     _parse_filter_def,
     _parse_strict_bool,
     ENTITY_EXISTENCE,
+    read_sheet_grid,
 )
 
 
@@ -30,10 +31,12 @@ def workbook(tmp_path_factory: pytest.TempPathFactory):
     db = work / "canonical_examples.sqlite"
     initialize_database(str(package_data_path("schemas/canonical_databases/templates_examples.json")), str(db))
     xlsx = work / "examples.xlsx"
-    export_to_excel(f"sqlite:///{db}", str(xlsx), use_new_format=True)
-    wb = openpyxl.load_workbook(xlsx, data_only=True)
-    yield wb
-    wb.close()
+    export_to_excel(f"sqlite:///{db}", str(xlsx))
+    wb = openpyxl.load_workbook(xlsx, read_only=True, data_only=True)
+    try:
+        yield {name: read_sheet_grid(wb[name]) for name in wb.sheetnames}
+    finally:
+        wb.close()
 
 
 # ---------------------------------------------------------------------------
@@ -280,15 +283,21 @@ class TestDataExtraction:
 
 
 def _make_ws(wb_data: list[list[str | int | float | None]]):
-    """Build a one-shot in-memory worksheet from a 2D Python list."""
-    import openpyxl
+    """A one-sheet workbook from a 2D Python list, saved in memory and read back as the importer reads it."""
+    import io
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "probe"
     for r_idx, row in enumerate(wb_data, start=1):
         for c_idx, val in enumerate(row, start=1):
             ws.cell(row=r_idx, column=c_idx, value=val)
-    return wb, ws
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    loaded = openpyxl.load_workbook(buffer, read_only=True, data_only=True)
+    try:
+        return loaded, read_sheet_grid(loaded["probe"])
+    finally:
+        loaded.close()
 
 
 class TestStrictBooleanParse:
@@ -497,3 +506,85 @@ class TestTransposedTripletDtypeRespected:
         # Strings preserved verbatim — would have been 1.0 / 2.0 before.
         assert "01" in vals and "02" in vals
         assert 1.0 not in vals and 2.0 not in vals
+
+
+# ---------------------------------------------------------------------------
+# Reading the workbook: one read-only load, each sheet read once in full
+# ---------------------------------------------------------------------------
+
+
+def _save(path, rows: list[list], formatted: tuple[int, int] | None = None):
+    """A workbook of one sheet ``probe`` holding *rows*; *formatted*: a (row, column) cell with a fill, no value."""
+    from openpyxl.styles import PatternFill
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "probe"
+    for row in rows:
+        ws.append(row)
+    if formatted is not None:
+        ws.cell(*formatted).fill = PatternFill("solid", fgColor="FFFF00")
+    wb.save(path)
+    return path
+
+
+def _read_grid(path):
+    from flextool.process_inputs.read_self_describing_excel import read_sheet_grid
+
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        return read_sheet_grid(wb["probe"])
+    finally:
+        wb.close()
+
+
+class TestWorkbookRead:
+    def test_extent_counts_a_formatted_cell(self, tmp_path):
+        # A1 holds "x"; C5 holds only a fill.  The sheet's extent is the full load's: 5 rows, 3 columns.
+        grid = _read_grid(_save(tmp_path / "w.xlsx", [["x"]], formatted=(5, 3)))
+        assert (grid.max_row, grid.max_column) == (5, 3)
+        full = openpyxl.load_workbook(tmp_path / "w.xlsx")["probe"]
+        assert (full.max_row, full.max_column) == (5, 3)
+
+    def test_a_sheet_declaring_a_wrong_size_is_read_to_its_last_cell(self, tmp_path):
+        # The file says the sheet is A1 only (as some writers leave it); rows 2-3 are still read.
+        import re
+        import zipfile
+
+        src = _save(tmp_path / "w.xlsx", [["a", 1], ["b", 2], ["c", 3]])
+        dst = tmp_path / "wrong_size.xlsx"
+        with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    # openpyxl versions differ in the space before "/>".
+                    data, count = re.subn(rb'<dimension ref="A1:B3"\s*/>', b'<dimension ref="A1"/>', data)
+                    assert count == 1
+                zout.writestr(item, data)
+        grid = _read_grid(dst)
+        assert (grid.max_row, grid.max_column) == (3, 2)
+        assert grid.rows == [("a", 1), ("b", 2), ("c", 3)]
+
+    def test_a_one_column_link_sheet_is_read(self, tmp_path):
+        # Row 1 navigate, row 2 the entity definition, then one entity per row; n2 is listed twice (one row per
+        # alternative): the links are n2, n1 in the sheet's order, each once.
+        from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
+
+        path = _save(tmp_path / "w.xlsx", [["navigate"], ["entity: node"], ["n2"], ["n1"], ["n2"]])
+        (sheet,) = read_self_describing_excel(str(path))
+        assert sheet.link_entities == [("n2",), ("n1",)]
+
+    def test_the_workbook_is_loaded_once_read_only(self, tmp_path, monkeypatch):
+        from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
+
+        path = _save(tmp_path / "w.xlsx", [["navigate"], ["entity: node"], ["n1"]])
+        loads = []
+        real_load = openpyxl.load_workbook
+
+        def spy(*args, **kwargs):
+            loads.append(kwargs.get("read_only", False))
+            return real_load(*args, **kwargs)
+
+        monkeypatch.setattr(openpyxl, "load_workbook", spy)
+        read_self_describing_excel(str(path))
+        assert loads == [True]

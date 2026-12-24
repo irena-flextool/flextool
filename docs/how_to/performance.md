@@ -52,9 +52,9 @@ Benders decomposition (`decomposition`, `benders_*` and the group's `decompositi
 
 Set up the regions in the database:
 
-- create one `group` per region, list its `node` members via `group__node`; units and connections belong to the region of their nodes (listing them with `group__unit` / `group__connection` is optional). A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a `piecewise_linear_efficiency` curve of two or more segments) with nodes in more than one region is solved in the master (see [Groups](../reference/groups.md#decomposition-spatial-benders) for what it then cannot have); the run log line `Benders master: …` counts the connections and the `unit__inputNode` / `unit__outputNode` arcs in the master. A unit with one input and one output and a single efficiency (one direct flow) is cut between two regions like a connection, unless it has online variables (a `startup_method`) or reserves: then it is refused, as such a connection is. A one-variable connection (`no_losses_no_variable_cost`) between regions works in both directions; a DC power-flow line (`dc_power_flow_with_angles`) between regions is refused: put both its nodes in one region
+- create one `group` per region, list its `node` members via `group__node`; units and connections belong to the region of their nodes (listing them with `group__unit` / `group__connection` is optional). A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a `piecewise_linear_efficiency` curve of two or more segments) with nodes in more than one region is solved in the master, and so are the units and connections of a user constraint over more than one region (see [Groups](../reference/groups.md#decomposition-spatial-benders) for what they then cannot have, and for the CO2 caps, reserve requirements, flow limits and price ladders that must stay within one region); the run log line `Benders master: …` counts the connections and the `unit__inputNode` / `unit__outputNode` arcs in the master. A unit with one input and one output and a single efficiency (one direct flow) is cut between two regions like a connection, unless it has online variables (a `startup_method`) or reserves: then it is refused, as such a connection is. A one-variable connection (`no_losses_no_variable_cost`) between regions works in both directions; a DC power-flow line (`dc_power_flow_with_angles`) between regions is refused: put both its nodes in one region
 - set the group parameter `decomposition_method` to *benders_regional* on each region group
-- declare at least two such region groups in the active scenario
+- declare at least two such region groups in the active scenario: the value counts as in the scenario's alternatives, like any parameter, so a value in an alternative the scenario does not use is ignored, and a scenario can switch a region off by setting `none` in a higher-ranked alternative (its nodes are then hosted in the master, unless another region group lists them)
 
 See the `group.decomposition_method` parameter in [Groups](../reference/groups.md#decomposition-spatial-benders) and the algorithm write-up in [dev/decomposition.md](../dev/decomposition.md).
 
@@ -91,13 +91,16 @@ the same results as an undecomposed solve would. Its costs equal those of
 the undecomposed model up to the Benders gap. See
 [Results of a Benders solve](../results.md#results-of-a-benders-solve).
 
-**Memory.** The final solve builds the whole model in FlexTool's process
-and, with HiGHS, solves it in a separate solver process (as
-`--save-memory` does), without a warm start. The peak memory of the run is
-the larger of the Benders loop and the whole model. A final solve that
-runs out of memory (in FlexTool's process or in the solver's), stops or
-finds no solution is reported (warning W-0572) and the run goes on with
-the Benders result; a solver configuration or licence error stops the run
+**Memory.** The final solve builds the whole model in FlexTool's process,
+without a warm start, and solves it as every other solve of the run: in
+FlexTool's process, or with `--save-memory` (HiGHS) in a separate solver
+process. The peak memory of the run is the larger of the Benders loop and
+the whole model. A final solve that runs out of memory while FlexTool
+builds it or in a separate solver process, stops or finds no solution is
+reported (warning W-0572) and the run goes on with the Benders result; a
+solver in FlexTool's process that the operating system stops for lack of
+memory stops the run, so use `--save-memory` when the whole model is close
+to the memory available; a solver configuration or licence error stops the run
 as without Benders. If the whole model does not fit in memory —
 often the reason to use Benders — run with `--benders-final-solve off`
 (`FLEXTOOL_BENDERS_FINAL_SOLVE=off`): a Benders investment solve then writes

@@ -1,9 +1,9 @@
-"""Diagnostic for the CO2 rolling-handoff carrier through ``run_chain``.
+"""Diagnostic for the CO2 rolling-handoff carrier through ``run_chain_from_db``.
 
 Mirrors flextool's ``test_co2_rolling_handoff.py`` (which unit-tests
 flextool's own ``write_co2_rolling_accumulators`` writer): exercises
 the same CARRIER — the rolling cumulative-CO2 accumulator passed
-between solves — but through polar_high's ``run_chain`` +
+between solves — but through ``run_chain_from_db`` +
 ``build_handoff_from_solution`` instead of flextool's CSV writer.
 
 The run's realized timeline holds this total (``handoff/cumulative_co2``
@@ -17,10 +17,9 @@ This file pins down those facts as a regression guard:
 * Multi-solve scenarios have an empty CO2 total after every sub-solve.
 * The on-disk ``co2_cum_realized_tonnes.csv`` snapshot is header-
   only (no rolling CO2 group active) and is not clobbered by
-  ``run_chain``.
+  ``run_chain_from_db``.
 
-When polar_high gains support for cumulative CO2 (Phase-2 work
-documented in ``audit/handoff_full_parity_gaps.md``), this test
+When polar_high gains support for cumulative CO2, this test
 file is the right place to extend with the value-level checks
 flextool's unit tests cover (uniform-split realized-MWh
 attribution, prior-accumulator carryover, lookahead exclusion,
@@ -61,7 +60,7 @@ def test_chain_cumulative_co2_handoff_diagnostic(scenario_workdir, monkeypatch) 
     2. The on-disk ``co2_cum_realized_tonnes.csv`` snapshot is header-
        only — mirrors flextool's
        ``test_writer_no_co2_groups_emits_header_only`` invariant.
-    3. ``run_chain`` does not write that file (no byte drift between
+    3. ``run_chain_from_db`` does not write that file (no byte drift between
        two consecutive runs).
 
     Becomes meaningful when a fixture with ``co2_method=total`` lands;

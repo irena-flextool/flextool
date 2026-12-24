@@ -1,6 +1,6 @@
-"""The environment variables of the AI assistant (P1 §8.2), registered apart from FlexTool's own.
+"""The environment variables of the AI assistant, registered apart from FlexTool's own.
 
-The assistant has no ``FLEXTOOL_*`` variable (P1-D8): every choice is a flag or a setting.  It reads only the key
+The assistant has no ``FLEXTOOL_*`` variable: every choice is a flag or a setting.  It reads only the key
 variables of the presets, by a name taken from the preset (:func:`flextool.assistant.keys.read_key_env`), so the
 name is never a literal next to the read; this registry lists them for the documentation and for
 ``tests/test_env_knob_registry.py``, which checks that it matches the presets.  Two more variables are named in

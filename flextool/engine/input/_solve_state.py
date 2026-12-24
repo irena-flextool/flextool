@@ -50,9 +50,9 @@ class ScalingRangeError(FlexToolConfigError):
 
 class LineageFilterError(ValueError):
     """Raised when the recourse scenario-lineage filter cannot be applied
-    soundly (Slice D §6).
+    soundly.
 
-    Subclasses ``ValueError`` so the Slice B lineage guards
+    Subclasses ``ValueError`` so the lineage guards
     (``_walks._assert_lineage_castable``,
     ``_branch.assert_recourse_npv_preconditions``) can raise it
     without churning their ``pytest.raises(ValueError)`` pins.  Its
@@ -65,7 +65,7 @@ class LineageFilterError(ValueError):
 
 
 class CommissioningLagError(ValueError):
-    """Raised when the Slice H construction-lead-time pipeline cannot apply
+    """Raised when the construction-lead-time pipeline cannot apply
     the commissioning lag soundly on a genuinely lag-configured model.
 
     Two failure modes carry this type:
@@ -83,7 +83,7 @@ class CommissioningLagError(ValueError):
     ``except Exception`` swallows in ``apply_derived_c`` /
     ``apply_synthetic_invest_sets`` re-raise lag failures loudly instead of
     silently reverting to an unlagged (byte-parity-looking but wrong)
-    model — the exact silent failure the Slice H guards exist to prevent.
+    model — the exact silent failure these guards exist to prevent.
     A no-lag model never reaches these raises (the helper returns ``None``
     and the walk keeps ``yr_d``), so existing models stay byte-identical.
     """
@@ -110,8 +110,8 @@ class ActiveTimeEntry(NamedTuple):
 class SolveResult:
     """Result container for the recursive solve structure builder.
 
-    Populated by the recursive solve builder (Γ.8.C) and consumed by the
-    orchestration loop (Γ.8.D).
+    Populated by the recursive solve builder and consumed by the
+    orchestration loop.
     """
 
     solves: list = field(default_factory=list)
@@ -145,31 +145,20 @@ class PathConfig:
 
 @dataclass
 class RunnerState:
-    """Cross-cutting state for a native polar_high solve run.
-
-    Only the fields needed by Γ.8.A are populated.  Timeline + handoff
-    fields will be filled in Γ.8.B / Γ.8.D as those modules land.
-    """
+    """Cross-cutting state for a native polar_high solve run."""
 
     paths: PathConfig
     solve: "SolveConfig"
     logger: logging.Logger
-    # Filled by Γ.8.B (timeline module).  Typed as ``object`` so that
-    # importing :class:`RunnerState` doesn't pull a non-existent module
-    # into the import graph.
+    # The run's timeline (``_timeline`` module), set by the DB loader.
+    # Typed as ``object`` so that importing :class:`RunnerState` doesn't
+    # pull that module into the import graph.
     timeline: object | None = None
-    # Agent 8 (LP-scaling): opt-in flag — when True the Python
-    # ScaleAnalyzer's recommendations are auto-applied.  Batch C.10
-    # removed the DB-stored ``use_row_scaling`` knob; the per-solve
-    # row-scaling toggle is now driven entirely by --scaling CLI +
-    # this auto_scale flag (or FLEXTOOL_FORCE_ROW_SCALING test hook).
-    # Always-False in the default path preserves pre-Agent-8 behaviour.
-    auto_scale: bool = False
     # Roll-loop scratch — set by the orchestration loop just before
     # ``solver.run`` so per-roll diagnostics / handoff capture can find
     # the correct row.  ``None`` outside an active solve iteration.
     current_roll_index: int | None = None
-    # Agent 18c (LP-scaling): the orchestration loop sets this to the
+    # LP scaling: the orchestration loop sets this to the
     # ``ScaleTable`` for the currently-active solve just before calling
     # ``solver.run``.  ``_run_highs`` uses it to update bound-scaling
     # diagnostics in the right cache entry even when the roll name
@@ -185,13 +174,12 @@ class RunnerState:
     # any loop.
     last_captured_solve: str | None = None
     # In-memory solve-to-solve handoff.  ``None`` keeps file-based
-    # behaviour; opt-in by setting ``state.handoffs = {}``.  See
-    # ``audit/handoff_csv_retirement.md`` for the migration plan.
+    # behaviour; opt-in by setting ``state.handoffs = {}``.
     handoffs: "dict[str, SolveHandoff] | None" = None
     # The run's realized history (``solve._realized_timeline.RealizedTimeline``): ``_run_model`` builds it before the
     # first sub-solve, the cascade writes each sub-solve's realized totals into it.  ``None`` outside a run.
     realized_timeline: object | None = None
-    # Phase 5b — external override provider.  When set, the runner
+    # External override provider.  When set, the runner
     # invokes this callable at iteration start (after the sequential
     # + parent handoff translators) and fans the returned dict into
     # the ``override/*`` Provider namespace via
@@ -251,7 +239,7 @@ class RunnerState:
 
 
 # ---------------------------------------------------------------------------
-# Per-level Provider — level-key helper (Design A, step A1).
+# Per-level Provider — level-key helper.
 # ---------------------------------------------------------------------------
 
 

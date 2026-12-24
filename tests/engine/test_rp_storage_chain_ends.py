@@ -46,11 +46,12 @@ def _m(data: dict, name: str) -> api.Map:
 
 
 def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mixed: bool = False,
-         sequence: bool = False):
+         sequence: bool = False, weights: "dict | None" = None):
     """Build, solve and return the step of the tiny model; ``s`` = extra parameters of node ``s``.  ``mixed``: the
     solve also holds period p2 on timeset ``plain`` (the four steps, no representative periods).  ``sequence``:
     ``sol`` runs over p1 on timeset ``plain`` (no representative periods) and a second solve ``sol2`` over p2 on
-    ``ts`` follows it; returns every step (a dict)."""
+    ``ts`` follows it; returns every step (a dict).  ``weights``: {base period: {block: weight}} in place of each
+    block representing its own base period."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -79,8 +80,9 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
         ("solve", "sol", "years_represented", _m({"p1": 1.0}, "period")),
     ]
     if rp:
+        weights = weights or {b: {b: 1.0} for b in ("t0001", "t0003")}
         values.append(("timeset", "ts", "representative_period_weights",
-                       _m({b: _m({b: 1.0}, "representative_period") for b in ("t0001", "t0003")}, "base_period")))
+                       _m({b: _m(w, "representative_period") for b, w in weights.items()}, "base_period")))
     if invest:
         values += [("solve", "sol", "invest_periods", api.Array(["p1"])),
                    ("solve", "sol", "realized_invest_periods", api.Array(["p1"])),
@@ -246,7 +248,7 @@ def test_fix_start_end_pins_both_ends_of_the_chain(tmp_path_factory):
 @pytest.mark.parametrize("rp", [True, False], ids=["rp", "hourly"])
 @pytest.mark.parametrize("existing", [0.0, 2.0])
 def test_fix_start_end_drawdown_caps_the_investment(tmp_path_factory, capsys, rp, existing):
-    """fix_start_end 0.5 / 0.25 on storage the solve can invest in (owner decision, Phase 5; before a configuration
+    """fix_start_end 0.5 / 0.25 on storage the solve can invest in (before, a configuration
     error): the run solves without a warning about the drawdown (owner decision 2026-11-19: a drawdown the user
     stated).  The matching end stays, so storage built must return its start energy: with the end pin
     0.25·(E + I) ≥ 0.5·I the investment is capped at I ≤ 0.25·E / (0.5 − 0.25) = E.  Each MWh built under the cap
@@ -272,7 +274,7 @@ def test_fix_start_end_drawdown_caps_the_investment(tmp_path_factory, capsys, rp
 @pytest.mark.parametrize("rp", [True, False], ids=["rp", "hourly"])
 def test_reference_series_starts_from_its_first_value(tmp_path_factory, rp):
     """use_reference_value from a time series that falls from 0.8 to 0.3 (a historical drawdown), no fix_start,
-    forward chain on 2 MWh the solve cannot change (owner decision, Phase 5): the start is the reference at the
+    forward chain on 2 MWh the solve cannot change: the start is the reference at the
     model's first step (0.8 → 1.6 MWh, not free) and the end the reference at the last (0.3 → 0.6 MWh), so the store
     delivers the explicit 1 MWh drawdown of existing capacity and production is 3 (before: a free start bounded by
     the matching end, production 4)."""
@@ -328,7 +330,7 @@ def test_reference_start_and_fix_start(tmp_path_factory, coded_log, fix_start, m
 @pytest.mark.parametrize("fix_start", [0.5, None], ids=["fix_start", "reference_start"])
 def test_reference_below_the_start_on_investable_storage_warns(tmp_path_factory, coded_log, rp, fix_start):
     """use_reference_value end below the start (fix_start 0.5, or a reference series 0.5 → 0.3) on storage the solve
-    can invest in (owner decision, Phase 5; before a configuration error): the run solves with the matching end,
+    can invest in (before, a configuration error): the run solves with the matching end,
     which caps the investment (here at 0: nothing exists), and prints one warning line."""
     s = {"number_of_existing_storages": 0.0, "storage_binding_method": FO_B if rp else "bind_forward_only",
          "storage_solve_horizon_method": "use_reference_value"}
@@ -354,7 +356,7 @@ def test_investment_solve_short_of_the_model_end_warns(tmp_path_factory, coded_l
 
     * A free start (fix_nothing, the default): the last solve continues from the carry and ends the battery at
       least at the level the first solve started it from (storage_state_roll_match), so there is no warning
-      (review M5: before, every such run warned that built storage could deliver its start energy for free).
+      (before, every such run warned that built storage could deliver its start energy for free).
     * fix_start: the start on built capacity is not matched over the sequence; a warning names the battery once.
     """
     from tests.engine._unit_db import b64, make_db, run
@@ -443,7 +445,7 @@ def test_plain_cyclic_warning_on_representative_periods_names_the_count_and_the_
 
 
 def test_later_representative_period_solve_returns_the_free_start(tmp_path_factory):
-    """rp_inter_period_start_match (review L7: it had no test): a solve without representative periods (sol over
+    """rp_inter_period_start_match: a solve without representative periods (sol over
     p1, where the bind_forward_only_blended_weights node runs as bind_forward_only) followed by one on them (sol2 over
     p2), a free start.  sol does not reach the end of the model and starts the store full (its start energy is free
     there); sol2 continues the chain from the carry and reaches the end, so its chain ends at least at the level the
@@ -459,3 +461,91 @@ def test_later_representative_period_solve_returns_the_free_start(tmp_path_facto
     assert lo == pytest.approx(min(start, 2.0)) and hi == float("inf")
     _no_slack(last)
     assert _values(last, "v_state_inter")[("s", "p2", "t0003")] >= min(start, 2.0) - TOL
+
+
+# ---------------------------------------------------------------------------
+# use_reference_price on the chain end.  Price 100 CUR/MWh on 2 MWh that starts empty (fix_start 0): the end
+# credit per MWh (100 · w_ev) exceeds the production cost (10 · Δt · w_ev, Δt = 1), so the solve ends the store
+# full and src produces that energy: 4 + 2 MWh.
+
+PRICE = {"storage_solve_horizon_method": "use_reference_price", "storage_state_reference_price": 100.0,
+         "number_of_existing_storages": 2.0, "storage_start_end_method": "fix_start", "storage_state_start": 0.0}
+STATE_COLUMNS = ("v_state[", "v_state_inter[", "v_state_rp_start[")
+
+
+def _objective(step) -> dict[str, float]:
+    m = build(step.flex_data).canonicalise()
+    return {nm: float(m.col_obj[i]) for i, nm in enumerate(m.col_names) if float(m.col_obj[i]) != 0.0}
+
+
+def _priced_state(obj: dict[str, float]) -> dict[str, float]:
+    return {nm: c for nm, c in obj.items() if nm.startswith(STATE_COLUMNS)}
+
+
+def _flow_cost(obj: dict[str, float], period: str, step: str = "t0001") -> float:
+    return obj[f"v_flow[src,src,s,{period},{step}]"]
+
+
+def test_reference_price_values_the_forward_chain_end(tmp_path_factory):
+    """bind_forward_only_blended_weights: the price is on the chain end v_state_inter[s,p1,t0003] (the level at the
+    end of the last base period), −100/10 times a production step's cost; the store ends full (2 MWh) and src
+    produces it.  Before, the price sat on the block-internal v_state[s,p1,t0004], whose free offset filled the
+    block end for nothing: production 4."""
+    step = _run(tmp_path_factory, s={**PRICE, "storage_binding_method": FO_B})
+    obj = _objective(step)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state_inter[s,p1,t0003]"], priced
+    assert priced["v_state_inter[s,p1,t0003]"] == pytest.approx(-10.0 * _flow_cost(obj, "p1"), rel=1e-9)
+    assert _chain(step)[1] == pytest.approx(2.0, abs=TOL)
+    assert _production(step) == pytest.approx(6.0, abs=TOL)
+    _no_slack(step)
+
+
+def test_reference_price_is_per_mwh_of_the_chain_end(tmp_path_factory):
+    """Base period t0003 is half block t0001 and half block t0003 (t0001 stays its own), so block t0003 stands for
+    0.5 of a base period (timestep weight 0.5) and block t0001 for 1.5.  The chain end is one chronological level,
+    so its price carries no timestep weight: −15 per MWh against 10 · 0.5 for an MWh produced in block t0003
+    (ratio −3).  Every chain MWh costs 10 (an MWh in block t0003 adds 0.5 to the chain at 10 · 0.5, one in block t0001
+    1.5 at 10 · 1.5), below the price 15, so the store ends full.  With the block's weight on the price (7.5 per
+    chain MWh) it would end empty."""
+    step = _run(tmp_path_factory, s={**PRICE, "storage_state_reference_price": 15.0, "storage_binding_method": FO_B},
+                weights={"t0001": {"t0001": 1.0}, "t0003": {"t0001": 0.5, "t0003": 0.5}})
+    obj = _objective(step)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state_inter[s,p1,t0003]"], priced
+    assert priced["v_state_inter[s,p1,t0003]"] == pytest.approx(-3.0 * _flow_cost(obj, "p1", "t0003"), rel=1e-9)
+    assert _chain(step)[1] == pytest.approx(2.0, abs=TOL)
+    _no_slack(step)
+
+
+def test_reference_price_takes_no_cyclic_chain(tmp_path_factory):
+    """bind_within_solve_blended_weights: the chain closes on itself (at the fix_start level 0), so its end is no
+    stored energy the horizon leaves: no price term on any state column, production is the demand.  Before: a
+    credit on v_state[s,p1,t0004]."""
+    step = _run(tmp_path_factory, s={**PRICE, "storage_binding_method": WS_B})
+    assert not _priced_state(_objective(step))
+    assert _production(step) == pytest.approx(4.0, abs=TOL)
+
+
+def test_reference_price_without_representative_periods_values_the_last_step(tmp_path_factory):
+    """The same storage on the hourly timeset (bind_forward_only there): the price stays on the last step's state;
+    the store ends full and src produces it, as on the chain."""
+    step = _run(tmp_path_factory, rp=False, s={**PRICE, "storage_binding_method": FO_B})
+    obj = _objective(step)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state[s,p1,t0004]"], priced
+    assert priced["v_state[s,p1,t0004]"] == pytest.approx(-10.0 * _flow_cost(obj, "p1"), rel=1e-9)
+    assert _production(step) == pytest.approx(6.0, abs=TOL)
+
+
+def test_reference_price_on_a_later_representative_period_solve(tmp_path_factory):
+    """sol (p1, no representative periods) then sol2 (p2 on them), forward blended: sol2 prices its chain end
+    v_state_inter[s,p2,t0003] and ends the store full."""
+    steps = _run(tmp_path_factory, sequence=True, s={**PRICE, "storage_binding_method": FO_B})
+    last = steps["sol2"]
+    obj = _objective(last)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state_inter[s,p2,t0003]"], priced
+    assert priced["v_state_inter[s,p2,t0003]"] == pytest.approx(-10.0 * _flow_cost(obj, "p2"), rel=1e-9)
+    assert _values(last, "v_state_inter")[("s", "p2", "t0003")] == pytest.approx(2.0, abs=TOL)
+    _no_slack(last)

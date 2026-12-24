@@ -91,7 +91,7 @@ def fee_keys(fee: "Param | None", keys: "tuple[str, ...]") -> "pl.DataFrame | No
     fee."""
     if fee is None:
         return None
-    frame = fee.frame.collect() if isinstance(fee.frame, pl.LazyFrame) else fee.frame
+    frame = fee.frame
     return frame.select(*(pl.col(k).cast(pl.Utf8) for k in keys)).unique(maintain_order=True)
 
 
@@ -116,7 +116,7 @@ def add_deviation(b: "_Build", name: str, rows: pl.DataFrame, quantity: Param, *
 
     if steps is None:
         steps = pl.DataFrame()  # no coarse row: the deviation rows are keyed by their row keys, never by a process
-    qty = quantity.frame.collect() if isinstance(quantity.frame, pl.LazyFrame) else quantity.frame
+    qty = quantity.frame
     keys = [c for c in quantity.dims if c != TIER]
     step_cols = [c for c in ("d", "t") if c in rows.columns]
     lead = [c for c in rows.columns if c not in step_cols]
@@ -165,7 +165,7 @@ def window_share(b: "_Build", periods: pl.DataFrame) -> Param:
     wf = getattr(b.d, "p_window_fraction", None)
     if wf is None:
         return Param(("d",), per.with_columns(value=pl.lit(1.0)))
-    frame = wf.frame.collect() if isinstance(wf.frame, pl.LazyFrame) else wf.frame
+    frame = wf.frame
     left, right = align_join_dtypes(per, frame.select("d", pl.col("value").cast(pl.Float64)), ("d",))
     return Param(("d",), left.join(right, on="d", how="left").with_columns(pl.col("value").fill_null(1.0)))
 
@@ -179,7 +179,6 @@ def period_weight(b: "_Build", periods: pl.DataFrame) -> Param:
     if d.p_inflation_op is None:
         raise ValueError("priced limits: a per-period fee needs p_inflation_op")
     infl = d.p_inflation_op.frame
-    infl = infl.collect() if isinstance(infl, pl.LazyFrame) else infl
     left, right = align_join_dtypes(per, infl.select("d", pl.col("value").alias("__i")), ("d",))
     frame = left.join(right, on="d", how="left")
     if frame.get_column("__i").is_null().any():
@@ -187,7 +186,7 @@ def period_weight(b: "_Build", periods: pl.DataFrame) -> Param:
         raise ValueError(f"priced limits: no inflation_op for period(s) {missing} of a per-period fee")
     bw = getattr(d, "pd_branch_weight", None)
     if bw is not None:
-        bw_frame = bw.frame.collect() if isinstance(bw.frame, pl.LazyFrame) else bw.frame
+        bw_frame = bw.frame
         frame, right = align_join_dtypes(frame, bw_frame.select("d", pl.col("value").alias("__w")), ("d",))
         frame = frame.join(right, on="d", how="left").with_columns(pl.col("__w").fill_null(1.0))
     else:

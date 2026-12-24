@@ -14,6 +14,15 @@ from pathlib import Path
 from typing import Mapping, NamedTuple
 
 from flextool.engine.solve._acceptance import LIMIT_SHIM_STATUSES
+from flextool.engine.solve._subprocess_solve._common import SubprocessSolutionMismatch, _generic_col_id
+
+
+def _unreadable(path: Path, what: str) -> SubprocessSolutionMismatch:
+    """The error for a value the result file *path* gives that does not parse (*what* quotes it): reading on would
+    leave that column at 0."""
+    return SubprocessSolutionMismatch(
+        f"The solver's result file {path} has a value that is not a number ({what}); the solution is not used."
+    )
 
 
 class _ParsedSolution(NamedTuple):
@@ -183,7 +192,8 @@ def _parse_sol_text(
     """Parse a Gurobi / COPT ``.sol`` text file (``<name> <value>`` lines).
 
     Returns ``(status_str, objective, primal_dict)`` where ``status_str`` is
-    ``"OPTIMAL"`` when there are values, else ``"OTHER"``.
+    ``"OPTIMAL"`` when there are values, else ``"OTHER"``.  A value line whose
+    value does not parse raises :class:`SubprocessSolutionMismatch`.
     """
     if not path.is_file():
         return "OTHER", None, None
@@ -209,7 +219,7 @@ def _parse_sol_text(
                 try:
                     primal[parts[0]] = float(parts[1])
                 except ValueError:
-                    continue
+                    raise _unreadable(path, repr(line)) from None
     status = "OPTIMAL" if primal else "OTHER"
     return status, objective, (primal or None)
 
@@ -222,7 +232,7 @@ def _copt_status(stdout: str) -> str | None:
     ``INTERRUPTED`` when it names an interrupt, else ``STOPPED``; ``infeasible`` / ``unbounded`` as named.  Else
     an LP's last ``Status:`` word (:data:`_COPT_LP_STATUS_NAMES`; another word, e.g. ``Numerical``, becomes
     ``NUMERICAL``).  Only ``OPTIMAL`` is optimal: a MIP stopped by its time or node limit keeps its solution (the
-    D2 rule of :mod:`flextool.engine.solve._acceptance`, every search limit); an LP at a limit, an interrupt and
+    limit rule of :mod:`flextool.engine.solve._acceptance`, every search limit); an LP at a limit, an interrupt and
     an unnamed stop are rejected by name.
     """
     mip = _COPT_MIP_STATUS.findall(stdout)
@@ -269,7 +279,7 @@ def _parse_copt_sol(path: Path, stdout: str = "", *, is_mip: bool = False) -> _P
 
 #: CPLEX ``solutionStatusValue`` codes (``CPX_STAT_*`` for LP, ``CPXMIP_*`` for MIP; the CPLEX reference manual,
 #: "Solution status codes"), read first.  A limit or an abort is never optimal: a MIP with a solution at a time,
-#: node, solution or iteration limit keeps it (the D2 rule of :mod:`flextool.engine.solve._acceptance`, every
+#: node, solution or iteration limit keeps it (the limit rule of :mod:`flextool.engine.solve._acceptance`, every
 #: search limit); an LP at a limit, an objective-limit abort (12 / 21 / 22, LP only) and an interrupt are rejected
 #: by name.  (128 / 130 are the populate codes, unused by FlexTool and not verified here.)
 #: "Optimal with unscaled infeasibilities" (5, 115) breaks the feasibility tolerances once unscaled, and an
@@ -375,23 +385,23 @@ def _parse_cplex_sol(path: Path, stdout: str = "", *, is_mip: bool = False) -> _
             name = v.get("name")
             val_str = v.get("value")
             if name is None or val_str is None:
-                continue
+                raise _unreadable(path, f"variable {name!r} without a name or value")
             try:
                 primal[name] = float(val_str)
             except ValueError:
-                continue
+                raise _unreadable(path, f"variable {name!r} value {val_str!r}") from None
     dual: dict[str, float] = {}
     cons_el = root.find("linearConstraints")
     if cons_el is not None:
         for c in cons_el.findall("constraint"):
             name = c.get("name")
             dual_str = c.get("dual")
-            if name is None or dual_str is None:
+            if name is None or dual_str is None:   # a MIP solution has no duals
                 continue
             try:
                 dual[name] = float(dual_str)
             except ValueError:
-                continue
+                raise _unreadable(path, f"constraint {name!r} dual {dual_str!r}") from None
     if status == "OTHER" and primal and not status_str:
         # A file without a status string: the values are all there is to go on.
         status = "OPTIMAL"
@@ -434,19 +444,16 @@ def _parse_xpress_sol(path: Path, stdout: str = "", *, is_mip: bool = False) -> 
         [Path(str(path) + ".slx"), path, path.with_suffix(".slx")]
     )
     if slx is not None:
-        for raw in slx.read_text().splitlines():
+        for raw in slx.read_text(encoding="utf-8").splitlines():
             parts = raw.split()
-            # Data rows carry a trailing numeric value and a name just
-            # before it; header lines (NAME/ENDATA/OBJSENSE) fail the
-            # float() and are skipped.  ``_generic_col_id`` downstream
-            # keeps only the ``C…`` column names.
-            if len(parts) < 2:
+            # Data rows end in a generic column name and its value; the other lines (``NAME <problem>``,
+            # ``ENDATA``) are headers, whatever their last token.
+            if len(parts) < 2 or _generic_col_id(parts[-2]) is None:
                 continue
             try:
-                val = float(parts[-1])
+                primal[parts[-2]] = float(parts[-1])
             except ValueError:
-                continue
-            primal[parts[-2]] = val
+                raise _unreadable(slx, repr(raw)) from None
 
     objective: float | None = None
     unfinished = False
@@ -454,7 +461,7 @@ def _parse_xpress_sol(path: Path, stdout: str = "", *, is_mip: bool = False) -> 
         [Path(str(path) + ".prt"), path.with_suffix(".prt")]
     )
     if prt is not None:
-        prt_text = prt.read_text()
+        prt_text = prt.read_text(encoding="utf-8")
         # ``Problem is unfinished`` (the print solution's statistics) where a
         # finished solve says ``Optimal solution found``.
         unfinished = "Problem is unfinished" in prt_text
@@ -611,7 +618,11 @@ _NO_SOLUTION_REASONS = {
 
 
 def _is_sparse_result(solver_name: str, sol_path: Path) -> bool:
-    """Whether *sol_path* is a Gurobi JSON result file (only non-zero values listed)."""
+    """Whether the result file lists only the non-zero values: Xpress' SLX solution (its reader sets an absent
+    column to zero) and a Gurobi JSON result file.  The other formats (Gurobi and COPT ``.sol`` text, CPLEX XML) list
+    every column."""
+    if solver_name == "xpress":
+        return True
     if solver_name != "gurobi" or not sol_path.is_file():
         return False
     with sol_path.open("rb") as fh:

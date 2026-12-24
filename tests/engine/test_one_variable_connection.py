@@ -97,9 +97,10 @@ def test_warnings_once_per_rolling_solve(tmp_path_factory) -> None:
 def test_dc_power_flow_line_cost_and_efficiency_are_ignored(tmp_path_factory) -> None:
     """A line of a dc_power_flow_with_angles group is a one-variable connection too: its other_operational_cost
     is dropped with W-0590, and its efficiency is ignored (slope 1, W-0591) even between nodes in different
-    units."""
+    units.  The line has the reactance a DC power-flow line needs (0.1 p.u.)."""
     ents = [["group", "gdc", None], ["group__node", ["gdc", "west"], None], ["group__node", ["gdc", "north"], None]]
     vals = [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")],
+            ["connection", "west_north", "reactance", b64(0.1, "float")],
             ["connection", "west_north", "other_operational_cost", b64(3.0, "float")],
             ["connection", "west_north", "efficiency", b64(0.9, "float")],
             ["node", "west", "unit_of_measure", b64("MWh", "str")],

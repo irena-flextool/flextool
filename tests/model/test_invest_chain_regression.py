@@ -1,43 +1,30 @@
-"""Invest-chain regression fixture — Pre-work 0b (R1 + R2).
+"""Invest-chain regression: objective, existing-capacity frame and LP bound range.
 
 Context
 -------
-The Phase E-h post-mortem (``specs/phase_e_h_post_mortem.md``) traced the
-Rivendell ``B0_base_hourly_rp`` regression to a fixture-coverage gap:
-**no fixture combined invest-chain + non-trivial
-``p_entity_all_existing`` + end-to-end LP solve + value assertion** under
-the (then-new) ``csv_emission_disabled`` gate.  19 commits stayed green
-before a user surfaced the failure from the CLI.
+A regression once shifted a single ``(entity, period)`` row of
+``p_entity_all_existing`` 500-fold on a large investment model: the LP
+stayed feasible for most scenarios and every objective-parity gate at
+``rel_tol=1e-6`` stayed green.  No fixture then combined an invest chain,
+non-trivial ``p_entity_all_existing``, an end-to-end solve and a value
+assertion.  This module closes that gap:
 
-The Step-2.5 / 2.6 FlexDataProvider migration consumed the
-``csv_emission_disabled`` distinction (every cascade run now goes
-through the in-memory Provider; there is no "gated" vs "default" mode
-to switch).  But the underlying coverage requirement — assert
-**invest-chain frame state** end-to-end at high precision against a
-golden, not just objective parity at ``rel_tol=1e-6`` — still applies.
+* An end-to-end run of ``5weeks_invest_fullYear_dispatch_coal_wind`` (two
+  sub-solves, ``invest_1year_5weeks`` then ``y2020_fullYear_dispatch``,
+  exercising the lifetime / cumulative-invest path that ``work_base`` and
+  ``work_fullYear_roll`` lack) asserted against a golden objective at
+  ``rel_tol=1e-9``.
 
-This module provides:
+* Frame-level equality of
+  ``provider.get("solve_data/p_entity_all_existing")`` against a
+  hand-derived expected frame: a single-row shift can give a different
+  LP that objective parity hides.
 
-* **R1** — A native-cascade end-to-end run of
-  ``5weeks_invest_fullYear_dispatch_coal_wind`` (the invest-chain
-  fixture that the post-mortem flagged as canonical) asserted against
-  ``golden_obj.json`` at ``rel_tol=1e-9``.  The fixture's two
-  sub-solves (``invest_1year_5weeks`` then ``y2020_fullYear_dispatch``)
-  exercise the lifetime / invest cumulative path that's
-  structurally absent from ``work_base`` and ``work_fullYear_roll``.
+* An LP bound-range smoke (below).
 
-* **R2** — Frame-level equality assertion on
-  ``provider.get("solve_data/p_entity_all_existing")`` against a checked-in
-  expected snapshot.  This catches the kind of single-row shift that
-  feasibly produces a different LP but masks behind objective parity
-  at ``rel_tol=1e-6``.  Per the post-mortem, the original Rivendell
-  bug shifted a single ``(entity, period)`` row 500× and still gave a
-  feasible LP for most other scenarios.
-
-The companion ``tests/test_scenarios_*.py::test_scenario`` already runs
-golden-CSV parity at ``rel_tol=1e-4``; this test tightens the gate at
-the in-memory frame layer, which is where the original regression
-lived.
+The ``tests/test_scenarios_*.py::test_scenario`` goldens run at
+``rel_tol=1e-4``; this module tightens the gate at the in-memory frame
+layer, where the original regression lived.
 """
 from __future__ import annotations
 
@@ -64,7 +51,7 @@ SCENARIO = "5weeks_invest_fullYear_dispatch_coal_wind"
 # Sub-solves the fixture's solve chain produces, in cascade order.
 SUB_SOLVES = ("invest_1year_5weeks", "y2020_fullYear_dispatch")
 
-# The post-mortem's R1 target: ``rel_tol=1e-9`` against v3.32.0 golden.
+# Objective target: ``rel_tol=1e-9`` against the v3.32.0 golden.
 # The captured value (originally lived in
 # ``tests/engine/data/work_5weeks_invest_fullYear_dispatch_coal_wind/
 # golden_obj.json`` and was deleted alongside the rest of the static
@@ -85,7 +72,7 @@ OBJ_REL_TOL = 1e-9
 # this scenario before and after that change).
 GOLDEN_OBJ = 139603.75 * 8760 / 72
 
-# R2 expected frame.  Hand-derived from the fixture spec:
+# Expected ``p_entity_all_existing`` frame.  Hand-derived from the fixture spec:
 #   - ``coal_market`` / ``west`` are markets / nodes — ``existing=0``.
 #   - ``coal_plant`` ships with ``existing=500`` MW at ``p2020``.
 #   - ``wind_plant`` ships with ``existing=1000`` MW at ``p2020``.
@@ -116,10 +103,10 @@ pytestmark = pytest.mark.solver
 def invest_chain_steps(test_db_url, tmp_path_factory):  # noqa: ANN001
     """Run the invest-chain cascade ONCE per module and yield the steps.
 
-    Both R1 and R2 hit the same cascade; sharing the run keeps this
+    The objective and frame tests read the same cascade; sharing the run keeps this
     test file's per-CI cost at one ``run_chain_from_db`` invocation.
     Uses ``keep_solutions=True`` so each step retains its Provider for
-    frame-equality checks (R2).
+    the frame-equality checks.
     """
     from flextool.engine import run_chain_from_db
     work = tmp_path_factory.mktemp("invest_chain_regression_work")
@@ -134,7 +121,7 @@ def invest_chain_steps(test_db_url, tmp_path_factory):  # noqa: ANN001
 
 
 def test_invest_chain_objective_matches_golden(invest_chain_steps):
-    """R1 — last-sub-solve objective matches v3.32.0 golden at 1e-9.
+    """The last sub-solve's objective matches v3.32.0 golden at 1e-9.
 
     The cascade's terminal sub-solve produces the full-horizon dispatch
     objective; the invest sub-solve's objective is a different number
@@ -166,11 +153,10 @@ def test_invest_chain_objective_matches_golden(invest_chain_steps):
 
 @pytest.mark.parametrize("sub_solve", SUB_SOLVES)
 def test_invest_chain_pae_frame_equality(invest_chain_steps, sub_solve):
-    """R2 — Provider's ``p_entity_all_existing`` matches expected exactly.
+    """The Provider's ``p_entity_all_existing`` matches the expected frame exactly.
 
     Frame-level equality (not just objective parity) catches single-row
-    shifts in the invest chain that the Phase E-h post-mortem
-    identified as the most insidious regression class — they still
+    shifts in the invest chain, the most insidious regression class — they still
     produce a feasible LP and pass loose objective gates.
     """
     step = invest_chain_steps[sub_solve]
@@ -206,30 +192,28 @@ def test_invest_chain_pae_frame_equality(invest_chain_steps, sub_solve):
 
 
 # ---------------------------------------------------------------------------
-# R7 — LP-bound-range smoke
+# LP-bound-range smoke
 # ---------------------------------------------------------------------------
 #
-# Phase E-h's bug surfaced as a -10 → -19 shift in ``user_bound_scale``;
+# The regression above surfaced as a -10 → -19 shift in ``user_bound_scale``;
 # the underlying cause was that the recommendation heuristic anchored to
 # ``abs_max`` and collapsed the bottom end of the bound range below
 # HiGHS' practical precision (~1e-8).
 #
 # This smoke asserts the post-build LP bound spread (decades of
 # |bound|) stays under a generous ceiling.  A real regression that
-# pushed Rivendell into presolve-infeasible territory would manifest
+# pushed a large model into presolve-infeasible territory would manifest
 # here as a sudden jump from ~3 decades to ~10+ decades.
 #
-# The post-mortem text suggests requiring ``[-12, -8]`` for invest
-# fixtures, but that range presumes a Rivendell-sized LP whose
+# A ``[-12, -8]`` range for invest fixtures would presume a large LP whose
 # bound-spread exceeds the 6-decade threshold the recommender treats
 # as "no scaling needed".  This test's fixture has a 3.4-decade
 # spread, so the recommender legitimately returns 0.  The relevant
-# invariant is the clamp range, not a particular non-zero value;
-# Rivendell-shape coverage is deferred to R6 (see post-mortem).
+# invariant is the clamp range, not a particular non-zero value.
 
 # Generous ceiling: keep some headroom over the fixture's observed
 # 3.4-decade spread.  10 decades would still be well below the
-# pathological Rivendell case (the bug shifted the spread to 13+
+# pathological case (the bug shifted the spread to 13+
 # decades).  Re-run this test locally before tightening.
 _LP_BOUND_SPREAD_DECADES_MAX = 10.0
 
@@ -257,7 +241,7 @@ def _finite_positive(rng) -> list[float]:
 
 @pytest.mark.parametrize("sub_solve", SUB_SOLVES)
 def test_invest_chain_lp_bound_range_smoke(invest_chain_steps, sub_solve):
-    """R7 — LP bound range fits in <= 10 decades and recommended
+    """The LP bound range fits in <= 10 decades and recommended
     ``user_bound_scale`` is within the post-clamp range.
 
     Reads the streamed coefficient ranges populated by the cascade's
@@ -290,7 +274,7 @@ def test_invest_chain_lp_bound_range_smoke(invest_chain_steps, sub_solve):
     assert spread <= _LP_BOUND_SPREAD_DECADES_MAX, (
         f"sub-solve {sub_solve!r}: LP bound spread blew up to "
         f"{spread:.2f} decades (ceiling {_LP_BOUND_SPREAD_DECADES_MAX}). "
-        f"Phase E-h's pre-fix Rivendell case had spread ~13 decades and "
+        f"The original regression had a spread of ~13 decades and "
         f"shifted user_bound_scale to -19 → presolve-infeasible. "
         f"row_bound={lp_ranges.get('row_bound')!r} "
         f"col_bound={lp_ranges.get('col_bound')!r}"
@@ -298,7 +282,7 @@ def test_invest_chain_lp_bound_range_smoke(invest_chain_steps, sub_solve):
 
 
 # ---------------------------------------------------------------------------
-# R7 — also smoke ``work_base`` (the trivial-shape anchor)
+# The same smoke on ``work_base`` (the trivial-shape anchor)
 # ---------------------------------------------------------------------------
 
 
@@ -318,11 +302,10 @@ def base_steps(test_db_url, tmp_path_factory):  # noqa: ANN001
 
 
 def test_work_base_lp_bound_range_smoke(base_steps):
-    """R7 (work_base anchor) — LP bound range stays sane on the
+    """The LP bound range stays sane on the
     trivial-shape canary fixture.
 
-    The post-mortem flags ``work_base`` as the universal default-mode
-    canary; the LP-bound smoke applies here too so any future
+    ``work_base`` is the universal default-mode canary; the LP-bound smoke applies here too so any future
     seed-funnel-style regression that distorts even the simplest LP
     surfaces at the formulation layer instead of HiGHS-presolve.
     Reads ``solution.streamed_lp_ranges`` populated by the cascade's

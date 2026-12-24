@@ -6,9 +6,8 @@ Phase R2's contract:
   ``flextool/cli/cmd_run_flextool.py``) is the operator-facing surface.
 * ``resolve_scaling_config(args)`` honours CLI > env > default-full
   precedence for the mode.
-* ``--user-bound-scale N`` continues to flow through into
-  ``ScalingConfig.user_bound_scale`` so Layer 3's manual-override
-  branch fires (see ``recommend_scaling``).
+* ``--user-bound-scale N`` is not a ``ScalingConfig`` setting: it is an operator HiGHS option, which Layer 3 keeps
+  (``test_solver_options_wiring.test_user_bound_scale_is_one_clamped_operator_option``).
 
 These tests exercise the resolver directly with a simple ``Namespace``
 stand-in for the parsed ``argparse`` args — that's the same shape
@@ -100,16 +99,12 @@ def test_scaling_env_solver_only(monkeypatch):
     assert cfg.mode is ScalingMode.SOLVER_ONLY
 
 
-def test_user_bound_scale_manual_override_propagates():
-    """``--user-bound-scale -8`` populates ``cfg.user_bound_scale = -8``.
-
-    This is the contract Layer 3's manual-override branch consumes —
-    see ``recommend_scaling`` — to emit
-    ``reasoning="manual override user_bound_scale=-8"``.
-    """
+def test_user_bound_scale_is_not_a_scaling_config_setting(monkeypatch):
+    """``--user-bound-scale -8`` leaves ``cfg.user_bound_scale`` unset: the value reaches HiGHS as an operator option,
+    which Layer 3 keeps (an external ``user_bound_scale``, see the precedence test below)."""
+    monkeypatch.setenv("FLEXTOOL_USER_BOUND_SCALE", "-8")
     args = Namespace(scaling=None, user_bound_scale=-8)
-    cfg = resolve_scaling_config(args)
-    assert cfg.user_bound_scale == -8
+    assert resolve_scaling_config(args).user_bound_scale is None
 
 
 def test_scaling_cli_off_resolves_to_off_even_with_env_full(monkeypatch):

@@ -82,12 +82,12 @@ def _stream_concat_parts(parts: list[Path], *, zero_fill: bool = True) -> pd.Dat
     all at once.
 
     The previous implementation built ``frames = [read_lean_parquet(p)
-    for p in parts]`` then ``pd.concat(frames).fillna(0.0)``.  On 72-roll
-    SouthAfrica that peaked at ~50 GB for ``v_flow`` alone — the Python
+    for p in parts]`` then ``pd.concat(frames).fillna(0.0)``.  On a 72-roll
+    national model that peaked at ~50 GB for ``v_flow`` alone — the Python
     list held every per-solve frame simultaneously, then ``pd.concat``
     produced a second dense copy of the union.
 
-    Phase E2 strategy:
+    Strategy:
 
     1. Footer-only pass over each part to gather the union of physical
        column names, the per-column canonical type (preferring concrete
@@ -120,7 +120,7 @@ def _stream_concat_parts(parts: list[Path], *, zero_fill: bool = True) -> pd.Dat
                                              + pandas frame during
                                              column-by-column convert)
 
-    Concretely: the spec-cited 50 GB SouthAfrica peak (dominated by
+    Concretely: the 50 GB peak of that model (dominated by
     the N-frame list term) drops to roughly ``2 × F`` — the read-back
     floor.  When ``F ≈ N × per_part`` (parts share most columns) the
     win is ~halving peak; when parts share *no* columns (each part
@@ -362,7 +362,7 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
         # sort needed.  Solves missing from ``solve_order`` sort first
         # (shouldn't happen normally; defensive).
         parts.sort(key=lambda p: solve_order.get(_solve_from_filename(name, p), -1))
-        # Phase E2 — stream per-solve parts through pyarrow as one
+        # Stream per-solve parts through pyarrow as one
         # row-group each, so we never hold all frames in a Python list
         # nor pay for ``pd.concat``'s second-copy.  Reader contract is
         # unchanged: the public return is still a ``pd.DataFrame`` with

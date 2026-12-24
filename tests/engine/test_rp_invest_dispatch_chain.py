@@ -136,7 +136,6 @@ def test_the_results_database_and_its_parquet_replay_label_the_capacity_alike(ch
                   raw_output_dir=str(work / "w" / "output_raw"))
     write_outputs(**common, write_methods=["parquet", "spinedb"], results_db_url=native_db,
                   flex_data=last.flex_data, solution=last.solution, solve_name=last.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
                   flex_data_provider=getattr(last, "flex_data_provider", None))
     write_outputs(**common, read_parquet_dir=True, write_methods=["spinedb"], results_db_url=replay_db)
 

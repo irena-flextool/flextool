@@ -67,12 +67,9 @@ def output_horizon_enabled(work_folder: "Path | str | None", *, provider: "objec
     name = "solve_data/enable_optional_outputs"
     if not provider.has(name):
         return False
-    try:
-        frame = provider.get(name)
-        # One column of flag names (its header is not part of the contract).
-        return "output_horizon" in {str(v) for v in frame.to_series(0).to_list() if v is not None}
-    except Exception:  # noqa: BLE001
-        return False
+    frame = provider.get(name)
+    # One column of flag names (its header is not part of the contract).
+    return "output_horizon" in {str(v) for v in frame.to_series(0).to_list() if v is not None}
 
 
 def snapshot_cstr_keys(pb: "Problem") -> CstrKeys:

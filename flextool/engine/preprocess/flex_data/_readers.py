@@ -1,5 +1,5 @@
 """Provider access and the CSV-shape readers the loaders share (long, wide per entity, unit size,
-capacity, p_flow_max, sliced params, step predecessors), and the load profiler."""
+capacity, sliced params, step predecessors), and the load profiler."""
 
 from __future__ import annotations
 
@@ -66,18 +66,6 @@ def _provider_read(provider: "object | None", name: str,
     raise FileNotFoundError(f"provider has no {name!r} (the loader does not read {path})")
 
 
-def _provider_pick(provider: "object | None",
-                    *candidates: "tuple[str, Path]") -> "Path | None":
-    """Return the ``Path`` of the first ``(name, path)`` candidate whose *name* the provider has; ``None`` if
-    none.  Files on disk are ignored.
-    """
-    _require_provider(provider, "_provider_pick")
-    for name, path in candidates:
-        if provider.has(name):
-            return Path(path)
-    return None
-
-
 # ---------------------------------------------------------------------------
 # CSV-shape helpers (same three shapes as before)
 
@@ -94,44 +82,32 @@ def _read_long(path: Path, *, drop=("solve",), rename=None,
     return df
 
 
-def _read_wide_per_entity(path: Path, value_col: str = "value",
+def _read_long_per_entity(path: Path, value_col: str = "value",
                           rename=None,
                           *,
                           provider: "object | None" = None) -> pl.DataFrame:
-    """Reads a wide-per-entity CSV (header: solve, period, time, e1, e2,…)
-    OR a long CSV (header: <entity_col>, period, time, value) — the new
-    Python-preprocessed format.  In the long case the entity column is
-    whatever flextool's preprocessor wrote (node / process / commodity
-    /…); the caller's ``rename={'entity': X}`` is applied either way."""
+    """Reads a long per-entity frame (header: <entity_col>, period, time, value).  The entity column is whatever
+    the emit wrote (node / process / profile /…); the caller's ``rename={'entity': X}`` is applied."""
     df = _provider_read(provider, _provider_key(path), path)
-    if "value" in df.columns and "solve" not in df.columns:
-        # Long format from new Python preprocessing.  Entity column is
-        # the first; rename to "entity" to keep the downstream contract.
-        # Use a plain ``.rename`` (not ``rename_to_axis``) for the
-        # entity column: the entity_col may carry values that belong to
-        # a non-``e`` axis (e.g. ``profile`` → ``f``-axis names like
-        # ``wind_profile``), and casting via ``rename_to_axis`` to the
-        # synonym ``entity`` would coerce the column to the e-axis Enum
-        # — nulling every value that isn't in the entity-union vocab.
-        # The caller's ``rename={"entity": <target>}`` below performs the
-        # correct axis cast in one step.
-        entity_col = df.columns[0]
-        out = (df.rename({entity_col: "entity"})
-                 .pipe(rename_to_axis, {"period": "d", "time": "t"})
-                 .with_columns(value=pl.col(value_col).cast(pl.Float64,
-                                                            strict=False))
-                 .select("entity", "d", "t", "value"))
-        out = out.with_columns(value=pl.col("value").fill_null(0.0))
-        if rename:
-            out = out.pipe(rename_to_axis, rename)
-        return out
-    # Legacy wide-per-entity format.
-    df = df.drop("solve")
-    id_cols = ["period", "time"]
-    value_cols = [c for c in df.columns if c not in id_cols]
-    out = (df.unpivot(on=value_cols, index=id_cols, variable_name="entity",
-                      value_name=value_col)
-             .pipe(rename_to_axis, {"period": "d", "time": "t"}))
+    if "value" not in df.columns:
+        raise ValueError(f"{_provider_key(path)}: expected the long (<entity>, period, time, value) frame, "
+                         f"got columns {df.columns}")
+    # The entity column is the first; rename to "entity" to keep the downstream contract.
+    # Use a plain ``.rename`` (not ``rename_to_axis``) for the
+    # entity column: the entity_col may carry values that belong to
+    # a non-``e`` axis (e.g. ``profile`` → ``f``-axis names like
+    # ``wind_profile``), and casting via ``rename_to_axis`` to the
+    # synonym ``entity`` would coerce the column to the e-axis Enum
+    # — nulling every value that isn't in the entity-union vocab.
+    # The caller's ``rename={"entity": <target>}`` below performs the
+    # correct axis cast in one step.
+    entity_col = df.columns[0]
+    out = (df.rename({entity_col: "entity"})
+             .pipe(rename_to_axis, {"period": "d", "time": "t"})
+             .with_columns(value=pl.col(value_col).cast(pl.Float64,
+                                                        strict=False))
+             .select("entity", "d", "t", "value"))
+    out = out.with_columns(value=pl.col("value").fill_null(0.0))
     if rename:
         out = out.pipe(rename_to_axis, rename)
     return out
@@ -140,23 +116,14 @@ def _read_wide_per_entity(path: Path, value_col: str = "value",
 def _read_unitsize(path: Path,
                     *,
                     provider: "object | None" = None) -> pl.DataFrame:
-    """Read ``p_entity_unitsize.csv``.  The canonical Python-preprocessing
-    output is long-format ``(entity, value)`` in ``solve_data/``.  The
-    ``.mod`` also printf's a wide-format twin to ``input/`` (one row,
-    columns are entity names) — supported as a fallback for legacy
-    fixtures."""
+    """Read ``solve_data/p_entity_unitsize``: the long ``(entity, value)`` frame."""
     df = _provider_read(provider, _provider_key(path), path)
-    if {"entity", "value"}.issubset(df.columns):
-        return (df.pipe(rename_to_axis, {"entity": "e"})
-                  .with_columns(value=pl.col("value")
-                                          .cast(pl.Float64, strict=False))
-                  .select("e", "value"))
-    # legacy wide format: drop the first column (label "entity"/"value"),
-    # then transpose so column names become rows.
-    df = df.drop(df.columns[0])
-    return (df.transpose(include_header=True, header_name="e",
-                         column_names=["value"])
-              .with_columns(value=pl.col("value").cast(pl.Float64)))
+    if not {"entity", "value"}.issubset(df.columns):
+        raise ValueError(f"{_provider_key(path)}: expected the long (entity, value) frame, got columns {df.columns}")
+    return (df.pipe(rename_to_axis, {"entity": "e"})
+              .with_columns(value=pl.col("value")
+                                      .cast(pl.Float64, strict=False))
+              .select("e", "value"))
 
 
 def _read_capacity(all_existing_path: Path,
@@ -164,79 +131,19 @@ def _read_capacity(all_existing_path: Path,
                     provider: "object | None" = None) -> pl.DataFrame:
     # ``p_entity_all_existing`` is the capacity in service at the start of the solve per period (the existing
     # cohort and the investments earlier solves realized, minus the carried retirements), which is what the
-    # ``p_entity_dispatch_capacity_max`` formula uses.  ``_chain_params.emit_existing_capacity`` (called for
+    # ``p_flow_upper`` formula uses.  ``_chain_params.emit_existing_capacity`` (called for
     # every sub-solve by ``_solve_time.run`` batch 26) populates ``solve_data/p_entity_all_existing`` in the
     # Provider, so the cascade always has this key available.
     df = _provider_read(
         provider, "solve_data/p_entity_all_existing", all_existing_path)
-    if "solve" in df.columns:
-        df = df.drop("solve")
-    # Long-format variant: columns are (entity, period, value).
-    if {"entity", "period", "value"}.issubset(df.columns):
-        return (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
-                  .with_columns(value=pl.col("value")
-                                        .cast(pl.Float64, strict=False)
-                                        .fill_null(0.0))
-                  .select("e", "d", "value"))
-    # Wide-format variant: columns are (period, entity1, entity2, …).
-    val_cols = [c for c in df.columns if c != "period"]
-    if df.height == 0 or not val_cols:
-        return pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
-    return (df.unpivot(on=val_cols, index=["period"], variable_name="e",
-                       value_name="value")
-              .pipe(rename_to_axis, {"period": "d"})
+    if not {"entity", "period", "value"}.issubset(df.columns):
+        raise ValueError("solve_data/p_entity_all_existing: expected the long (entity, period, value) frame, "
+                         f"got columns {df.columns}")
+    return (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
               .with_columns(value=pl.col("value")
                                     .cast(pl.Float64, strict=False)
                                     .fill_null(0.0))
               .select("e", "d", "value"))
-
-
-def _read_p_flow_max(
-    path: Path,
-    provider: "object | None" = None,
-) -> pl.DataFrame | None:
-    """Read flextool's canonical ``solve_data/p_flow_max.csv`` long-format
-    file ``[process, source, sink, period, time, value]`` (the same file
-    flextool.mod consumes via ``table data IN``).
-
-    Step 1-b — pilot reader migrated to :class:`FlexDataProvider`.  When
-    *provider* is supplied, the existence guard + frame fetch go through
-    ``provider.has`` / ``provider.get``; the *path* argument is then
-    redundant (kept for the dual-write window — it is removed in a
-    cleanup commit once every reader is migrated).  The lookup key
-    ``"solve_data/p_flow_max"`` is the parent-qualified, suffix-stripped
-    form of *path* — it matches the emitter's dual-key registration
-    (basename + parent/basename); using the qualified form keeps the
-    read disambiguated even if a same-basename frame appears under
-    another parent dir later.
-
-    When *provider* is ``None`` the legacy seed funnel path runs
-    unchanged.
-    """
-    name = "solve_data/p_flow_max"
-    if not _provider_has(provider, name, path):
-        return None
-    df = _provider_read(provider, name, path)
-    if df is None or df.height == 0:
-        return None
-    out = (df.pipe(rename_to_axis, {"process": "p", "period": "d", "time": "t"})
-             .select("p", "source", "sink", "d", "t", "value"))
-    # ``p_flow_max.csv`` is emitted with ``value`` as ``repr(float)`` — a
-    # Utf8 column — so heterogeneous CSV leaves round-trip byte-identically
-    # (see :func:`flextool.engine.preprocess.emit._arc_unions.derive_p_flow_max`,
-    # whose ``_rows_to_frame`` types every column ``pl.Utf8``).  This frame is
-    # the authoritative seed for ``p_flow_upper`` in the native cascade.  Cast
-    # ``value`` back to Float64 here: ``p_flow_upper`` feeds numeric
-    # ``pl.concat`` (``model/core/`` flow_upper_rhs, indirect_pss ⧺ direct_pss_dt)
-    # and ``Param × Param`` paths that raise ``SchemaError`` /
-    # ``InvalidOperationError`` on a String ``value`` (the concat fires once
-    # the per-(p,source,sink,d,t) frame carries indirect-process rows — e.g.
-    # the mt_3h solve).  ``strict=False`` mirrors the cast in
-    # :func:`_slice_param` above.
-    if out.schema["value"] == pl.Utf8:
-        out = out.with_columns(
-            value=pl.col("value").cast(pl.Float64, strict=False))
-    return out
 
 
 def _slice_param(path: Path, entity_col: str, param_value: str,
@@ -253,8 +160,7 @@ def _slice_param(path: Path, entity_col: str, param_value: str,
     ``has_time=False``) or ``None`` if the file is missing or the slice
     is empty.  ``rename_entity_to`` renames the entity column for
     downstream consumers (e.g. ``"node" -> "n"``)."""
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
+    name = _provider_key(path)
     if not _provider_has(provider, name, path):
         return None
     df = _provider_read(provider, name, path)
@@ -307,7 +213,8 @@ def _roll_end_tied_nodes(roll_end: "pl.DataFrame | None") -> "pl.DataFrame | Non
 
 
 def _within_period_lag(dtttdt: pl.DataFrame,
-                       period_branch: "pl.DataFrame | None" = None) -> "pl.DataFrame | None":
+                       period_branch: "pl.DataFrame | None" = None,
+                       dt: "pl.DataFrame | None" = None) -> "pl.DataFrame | None":
     """``(d, t, d_previous, t_previous_within_period)``: the bind_within_period predecessor of every step of ``dtttdt``.
 
     Inside a period it is the step's ``t_previous`` (across block boundaries too: blocks chain inside the
@@ -319,8 +226,9 @@ def _within_period_lag(dtttdt: pl.DataFrame,
     A split realization roll (``period_branch`` (d, b) with a label that has steps, ``_step_relations``) splits a
     period into paths: the label's jump steps and one branch period's tail each.  The period's part in the roll is
     one path, so the lag crosses the seam: each branch period's first step continues from the label's last jump
-    step, and the label's first step wraps to the last step of its last branch period in name order, d* (the
-    model ties every other branch period's end to d*'s, ``core._storage_state._eq_storage_split_path_end``).
+    step, and the label's first step wraps to the last step of its last branch period in solve order (``dt``,
+    needed with ``period_branch``), d* (the model ties every other branch period's end to d*'s,
+    ``core._storage_state._eq_storage_split_path_end``).
     """
     t_dtype = dtttdt.schema["t"]
     frame = (dtttdt.select("d", "t", "t_previous", "d_previous")
@@ -342,8 +250,13 @@ def _within_period_lag(dtttdt: pl.DataFrame,
     from flextool.engine.preprocess._step_relations import _split_labels
     lab = {} if period_branch is None or period_branch.height == 0 else _split_labels(period_branch, frame)
     if lab:
+        from flextool.engine.preprocess._step_relations import period_position
+        if dt is None:
+            raise ValueError("_within_period_lag: a split realization roll needs the solve's steps (dt)")
+        order = {p: i for i, p in enumerate(period_position(dt)["d"].to_list())}
         ends = dict(last.select(pl.col("d").cast(pl.Utf8), pl.col("t_previous_within_period").cast(pl.Utf8)).rows())
-        seam = {**{f: p for p, fs in lab.items() for f in fs}, **{p: max(fs) for p, fs in lab.items() if fs}}
+        seam = {**{f: p for p, fs in lab.items() for f in fs}, **{p: max(fs, key=lambda f: (order.get(f, len(order)), f))
+                                                                 for p, fs in lab.items() if fs}}
         src = pl.col("d").cast(pl.Utf8).replace_strict(seam, default=None)
         first = first.with_columns(
             d_previous=pl.coalesce(src, pl.col("d").cast(pl.Utf8)).cast(frame.schema["d"]),
@@ -357,13 +270,14 @@ def _within_period_lag(dtttdt: pl.DataFrame,
 
 
 def _read_step_previous(path: Path,
+                         dt: pl.DataFrame | None,
                          *,
                          provider: "object | None" = None) -> pl.DataFrame | None:
     """Read flextool's canonical ``solve_data/step_previous.csv`` (the
     same file .mod reads as the ``dtttdt`` set, see flextool.mod:786).
     Renames columns to the names the downstream ``Lag`` call sites
     expect (``t_previous``, ``t_previous_within_timeset``, ``d_previous``,
-    ``t_previous_within_solve``)."""
+    ``t_previous_within_solve``).  ``dt``: the solve's steps in solve order (``null_split_dtttdt``)."""
     name = "solve_data/step_previous"
     if not _provider_has(provider, name, path):
         return None
@@ -378,7 +292,7 @@ def _read_step_previous(path: Path,
     out = df.pipe(rename_to_axis, {k: v for k, v in rename.items() if k in df.columns})
     keep = [v for v in rename.values() if v in out.columns]
     from flextool.engine.preprocess._step_relations import null_split_dtttdt
-    return null_split_dtttdt(out.select(keep), _split_period_branch(path.parent, provider))
+    return null_split_dtttdt(out.select(keep), _split_period_branch(path.parent, provider), dt)
 
 
 def _active_solve_name(sd: Path, provider: "object | None") -> str | None:

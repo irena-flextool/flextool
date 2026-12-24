@@ -1,10 +1,11 @@
 """The per-parameter allow-list :data:`PARAM_ALLOWED_SHAPES` and the parameter sets derived from it or kept
-beside it (:data:`PERIOD_TIME_PARAMS`, :data:`STOCHASTIC_TIME_PARAMS`, :data:`LADDER_PARAMS`).
+beside it (:data:`PERIOD_TIME_PARAMS`, :data:`STOCHASTIC_TIME_PARAMS`, :data:`LADDER_PARAMS`,
+:data:`PERIOD_AXIS_PARAMS`).
 
 Part of :mod:`flextool.engine.input._param_shapes` (see the package docstring)."""
 from __future__ import annotations
 
-from flextool.engine.input._param_shapes._types import Shape
+from flextool.engine.input._param_shapes._types import AxisName, Shape, shape_to_axes
 
 
 # Per-(entity_class, parameter_name) allow-list.  Each entry lists the
@@ -284,7 +285,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("reserve__upDown__group", "reservation"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
-    # ─── Phase A: commodity price-ladder Maps (tier-keyed, facet leaf) ───
+    # ─── commodity price-ladder Maps (tier-keyed, facet leaf) ────────────
     # ``commodity.price_ladder_cumulative`` — depth-2 Map keyed by ``tier``
     # with a facet-dict leaf ``{price, quantity}``.  Per the schema
     # description (spinedb_schema.json L874) and the input-derivation
@@ -304,25 +305,23 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # auto-detect branch in :func:`derive_commodity_ladder_annual`
     # (input_derivation/_commodity_ladder.py:237-243).
     #
-    # Phase A is contract-only.  Phase B will wire these through the
-    # readers/writers; today the entries just unblock
-    # :func:`resolve_param_shape` from raising on the registry probe.
+    # These entries let :func:`resolve_param_shape` and
+    # :func:`resolve_facet_groups` accept the ladder shapes.
     ("commodity", "price_ladder_cumulative"): {Shape.MAP_TIER_FACET},
     ("commodity", "price_ladder_annual"): {
         Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     },
-    # ─── Phase A: scalar string constrained by parameter_value_list ──────
+    # ─── scalar string constrained by parameter_value_list ───────────────
     # ``{node, unit, connection}.invest_method`` — terminal scalar string
     # whose value is constrained by the ``invest_methods`` value list
     # (spinedb_schema.json L358-414 enumerate the allowed tokens).
     # Spine's ``parameter_value_types`` locks each at ``("...",
     # "invest_method", "str", 0)``.
     #
-    # Phase A registers these as :class:`Shape.SCALAR_STR` so the
-    # registry can express that the leaf is a constrained string, not a
-    # numeric.  Phase B will wire the readers to honour the leaf-kind
-    # tag — today these parameters are read by feature-gate logic that
-    # bypasses :func:`resolve_param_shape`.
+    # Registered as :class:`Shape.SCALAR_STR` so the registry can
+    # express that the leaf is a constrained string, not a numeric.
+    # These parameters are read by feature-gate logic that bypasses
+    # :func:`resolve_param_shape`.
     ("node",       "invest_method"): {Shape.SCALAR_STR},
     ("unit",       "invest_method"): {Shape.SCALAR_STR},
     ("connection", "invest_method"): {Shape.SCALAR_STR},
@@ -489,3 +488,46 @@ LADDER_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
     for key, shapes in PARAM_ALLOWED_SHAPES.items()
     if _FACET_SHAPES & set(shapes) and set(shapes) - _FACET_SHAPES
 )
+
+
+# ---------------------------------------------------------------------------
+# PERIOD_AXIS_PARAMS — every parameter with a period axis (the input checks' list)
+# ---------------------------------------------------------------------------
+#
+# The period-axis parameters the input checks read (``input_derivation._validators``: map keys that are not periods,
+# time-step keys on a parameter that cannot vary over time, the ladder's period coverage).  One statement: the keys of
+# PARAM_ALLOWED_SHAPES with a shape that has a period level (derived, so the two cannot drift; this includes the node
+# names the storage view gives storage parameters that the table lists, e.g. node.invest_cost), plus the period-axis
+# schema parameters that other readers read and PARAM_ALLOWED_SHAPES therefore does not list
+# (_PERIOD_AXIS_OTHER_READERS).
+# Value: whether the parameter also takes a time map (a shape with a time level).  tests/engine/test_period_axis_table.py
+# pins it against the shape sentences of the schema descriptions ("Constant or period.").
+_PERIOD_AXIS_OTHER_READERS: "dict[tuple[str, str], bool]" = {
+    # Read through the per-entity cohort / existing-capacity readers (params/_cohorts.py, params/_existing.py) and
+    # the storage view, not resolve_param_shape: constant or period.
+    **{(cls, par): False for cls in ("unit", "connection") for par in ("existing", "fixed_cost")},
+    **{(cls, "construction_lead_time"): False for cls in ("unit", "connection", "storage")},
+    ("storage", "fixed_cost_energy"): False,
+    ("storage", "storage_state_reference_price"): False,
+    # Read from the input frames (input_derivation._specs): constant or period.
+    ("node", "annual_flow"): False,
+    ("node", "peak_inflow"): False,
+    # params/_profiles.py: constant, period, time, period + time or stochastic time.
+    ("profile", "profile"): True,
+}
+
+
+def _build_period_axis_params() -> "dict[tuple[str, str], bool]":
+    out: dict[tuple[str, str], bool] = {}
+    for key, shapes in PARAM_ALLOWED_SHAPES.items():
+        levels = [shape_to_axes(shape).map_levels for shape in shapes]
+        if key[0] not in ("solve", "model") and any(AxisName.D in lv for lv in levels):
+            out[key] = any(AxisName.T in lv for lv in levels)
+    for key, takes_time in _PERIOD_AXIS_OTHER_READERS.items():
+        if key in out:
+            raise ValueError(f"{key} is in PARAM_ALLOWED_SHAPES: leave it out of _PERIOD_AXIS_OTHER_READERS")
+        out[key] = takes_time
+    return out
+
+
+PERIOD_AXIS_PARAMS: "dict[tuple[str, str], bool]" = _build_period_axis_params()

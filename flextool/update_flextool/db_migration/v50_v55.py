@@ -12,8 +12,52 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _unless_renamed,
     add_value_list_manual,
-    FlexToolMigrationError,
+    plan_scenario_writes,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
 )
+
+
+def _v50_stepduration_plan(period_timesets: dict[str, set[str]], steps: dict[str, dict[str, object]],
+                           scenarios: dict[str, list[str]], current: dict | None = None):
+    """Where ``solve.new_stepduration`` goes for one solve whose ``period_timeset`` names the timesets
+    *period_timesets* ``{alternative: {timeset, ...}}``, with the ``timeset.new_stepduration`` values *steps*
+    ``{timeset: {alternative: value}}`` (null: no step), and *current* the solve's own rows.  Pure; returns the plan and ``{scenario: [values]}`` of the scenarios whose
+    timesets have different step durations (FlexTool refused to run them; they are left to the plan).
+
+    In each scenario the solve's ``period_timeset`` and each named timeset's ``new_stepduration`` resolve along the
+    ranking; the one step duration is written in the highest-ranked of the winning alternatives (the
+    ``period_timeset`` one and those of the timesets with a value).  A scenario whose timesets have no step
+    duration keeps the solve without one (a winning null step: a null row where a lower step would apply).  An
+    alternative that decides no scenario gets the step of its own timeset
+    value where its own ``period_timeset`` (else any) names that timeset, as long as that gives one value."""
+    wanted = {}
+    conflicts = {}
+    for scenario, alts in scenarios.items():
+        pt_win = winning_alternative(alts, period_timesets)
+        if pt_win is None:
+            continue
+        found = []
+        for timeset in period_timesets[pt_win]:
+            step_win = winning_alternative(alts, steps.get(timeset, {}))
+            if step_win is not None:
+                found.append((step_win, steps[timeset][step_win]))
+        values = sorted({value for _alt, value in found if value is not None}, key=str)
+        if len(values) > 1:
+            conflicts[scenario] = values
+        elif found:
+            # Only null steps: no step, also where a lower alternative's step would be written (a null row).
+            wanted[scenario] = (max([pt_win, *(alt for alt, _value in found)], key=alts.index),
+                                values[0] if values else None)
+    any_alt = set().union(*period_timesets.values()) if period_timesets else set()
+    own: dict[str, set] = {}
+    for timeset, by_alt in steps.items():
+        for alternative, value in by_alt.items():
+            if value is not None and timeset in period_timesets.get(alternative, any_alt):
+                own.setdefault(alternative, set()).add(value)
+    fallback = {alternative: values.pop() for alternative, values in own.items() if len(values) == 1}
+    return plan_scenario_writes(scenarios, wanted, current=current, fallback=fallback, ignored=conflicts), conflicts
 
 
 def _migrate_v50_new_stepduration_to_solve(db) -> None:
@@ -36,13 +80,14 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
        carries identical metadata.
     2. Add ``solve.new_stepduration`` with the captured metadata, under
        the ``timeline`` parameter_group if it exists.
-    3. For every existing ``timeset.new_stepduration`` parameter_value,
-       find the solves that use that timeset via their
-       ``solve.period_timeset`` map and copy the value onto each such
-       solve under the same alternative.  If two timesets used by the
-       same solve carry different values under the same alternative,
-       raise :class:`FlexToolMigrationError` — the pre-v50 runtime
-       would have errored on that config too.
+    3. In each scenario, the solve's ``period_timeset`` names the
+       timesets it runs and their ``new_stepduration`` the step: the
+       solve gets it in the highest-ranked of those alternatives
+       (:func:`_v50_stepduration_plan`), so a solve that switches its
+       timesets per scenario keeps each scenario's step.  A scenario
+       whose timesets have different steps (the pre-v50 runtime
+       refused it) and a scenario one alternative cannot serve are
+       printed.
     4. Remove ``timeset.new_stepduration`` (cascades to its values).
     """
 
@@ -95,7 +140,7 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
         description=description,
     )
     # Attach the timeline parameter_group when it exists (v44+).
-    if db.item(db.mapped_table("parameter_group"), name="timeline") is not None:
+    if db.get_item("parameter_group", name="timeline"):
         db.add_update_item(
             "parameter_definition",
             entity_class_name="solve",
@@ -104,102 +149,67 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
         )
 
     # --- Step 3: propagate values from timesets to their solves -----
-
-    # Build timeset -> list[(solve, alternative)] from every
-    # solve.period_timeset map.  A period_timeset map has index =
-    # period and value = timeset_name; we only care about the set of
-    # timesets each solve refers to per alternative.
-    solves_by_timeset_alt: dict[tuple[str, str], set[str]] = {}
+    # Per scenario: the solve's winning period_timeset names the
+    # timesets it runs, each timeset's winning new_stepduration
+    # gives the step (_v50_stepduration_plan).
+    period_timesets: dict[str, dict[str, set[str]]] = {}
     for pv in db.find_parameter_values(
         entity_class_name="solve", parameter_definition_name="period_timeset",
     ):
-        solve_name = pv["entity_byname"][0]
-        alt = pv["alternative_name"]
         parsed = from_database(pv["value"], pv["type"])
         # parsed is a spinedb_api.Map: indexes=periods, values=timesets.
         try:
-            timesets_in_map = list(parsed.values)
+            timesets_in_map = {str(ts) for ts in parsed.values}
         except AttributeError:
             # Unexpected scalar — skip (no timeset reference).
             continue
-        for ts in timesets_in_map:
-            ts_name = str(ts)
-            solves_by_timeset_alt.setdefault((ts_name, alt), set()).add(solve_name)
-
-    # Also index period_timeset values by solve so we can propagate
-    # across alternatives when a timeset value's alternative doesn't
-    # match any period_timeset alternative on the same solve.
-    timesets_of_solve_any_alt: dict[str, set[str]] = {}
-    for (ts_name, alt), solves in solves_by_timeset_alt.items():
-        for solve_name in solves:
-            timesets_of_solve_any_alt.setdefault(solve_name, set()).add(ts_name)
-
-    # Walk every existing timeset.new_stepduration value and derive
-    # the corresponding solve.new_stepduration values.
-    # Track assignments so we can detect conflicts.
-    written: dict[tuple[str, str], tuple[bytes, str]] = {}
-
-    for pv in list(db.find_parameter_values(
-        entity_class_name="timeset",
-        parameter_definition_name="new_stepduration",
-    )):
-        timeset_name = pv["entity_byname"][0]
-        ts_alt = pv["alternative_name"]
-        value = pv["value"]
-        vtype = pv["type"]
-
-        # Which solves reference this timeset?  Match by alternative
-        # first; fall back to "any alternative" when the timeset value
-        # is defined in an alt where the solve didn't also define its
-        # period_timeset.  (Common when both live under the scenario's
-        # timeline alternative only.)
-        candidate_solves = solves_by_timeset_alt.get((timeset_name, ts_alt), set())
-        if not candidate_solves:
-            candidate_solves = {
-                s for s, ts_set in timesets_of_solve_any_alt.items()
-                if timeset_name in ts_set
-            }
-
-        for solve_name in candidate_solves:
-            key = (solve_name, ts_alt)
-            if key in written:
-                prev_value, prev_type = written[key]
-                if (prev_value, prev_type) != (value, vtype):
-                    raise FlexToolMigrationError(
-                        f"solve '{solve_name}' (alternative '{ts_alt}') "
-                        f"has timesets with conflicting "
-                        f"new_stepduration values.  The pre-v50 runtime "
-                        f"rejected this configuration at solve time; "
-                        f"the v50 migration cannot reconcile it "
-                        f"automatically.  Set a single consistent value "
-                        f"on all timesets used by this solve before "
-                        f"re-running the migration."
-                    )
-                continue
+        period_timesets.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = timesets_in_map
+    steps: dict[str, dict[str, object]] = {}
+    for pv in db.find_parameter_values(
+        entity_class_name="timeset", parameter_definition_name="new_stepduration",
+    ):
+        # A null row is no step (it hides the rows below it).
+        steps.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = from_database(pv["value"], pv["type"])
+    # Rows a run of this step killed before its end wrote: they stay unless a scenario asks otherwise.
+    written: dict[str, dict[str, object]] = {}
+    for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name="new_stepduration"):
+        written.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = pv["parsed_value"]
+    scenarios = scenario_alternatives(db)
+    unreproduced = []
+    for solve_name, by_alt in sorted(period_timesets.items()):
+        plan, conflicts = _v50_stepduration_plan(by_alt, steps, scenarios, written.get(solve_name))
+        for scenario, values in sorted(conflicts.items()):
+            unreproduced.append(f"  solve {solve_name} in {scenarios_text([scenario])}: its timesets have the step "
+                                f"durations {', '.join(str(v) for v in values)}, which FlexTool refused")
+        if plan.unmet:
+            unreproduced.append(f"  solve {solve_name} in {scenarios_text(sorted(plan.unmet))}")
+        for alternative, step in plan.writes.items():
+            value, vtype = to_database(step)
             db.add_update_item(
                 "parameter_value",
                 entity_class_name="solve",
                 entity_byname=(solve_name,),
                 parameter_definition_name="new_stepduration",
-                alternative_name=ts_alt,
+                alternative_name=alternative,
                 value=value,
                 type=vtype,
             )
-            written[key] = (value, vtype)
+    if unreproduced:
+        print("v50: new_stepduration moves from the timeset to the solve; set it on these solves in a higher "
+              "alternative of these scenarios:")
+        for line in unreproduced:
+            print(line)
 
     # --- Step 4: drop timeset.new_stepduration ---------------------
     if timeset_def is not None:
         db.remove_parameter_definition(id=timeset_def["id"])
 
-    try:
-        _commit_step(db,
-            "v50: move new_stepduration from timeset to solve; "
-            "propagate values via solve.period_timeset; drop "
-            "timeset.new_stepduration (parameter was already "
-            "effectively solve-scoped, see timeline_config.py)."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v50: move new_stepduration from timeset to solve; "
+        "propagate values via solve.period_timeset; drop "
+        "timeset.new_stepduration (parameter was already "
+        "effectively solve-scoped, see timeline_config.py)."
+    )
 
 
 def _migrate_v51_group_block_resolution(db) -> None:
@@ -249,7 +259,7 @@ def _migrate_v51_group_block_resolution(db) -> None:
         ),
     )
     # Attach the solve_advanced parameter_group when it exists (v44+).
-    if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
+    if db.get_item("parameter_group", name="solve_advanced"):
         db.add_update_item(
             "parameter_definition",
             entity_class_name="group",
@@ -277,7 +287,7 @@ def _migrate_v51_group_block_resolution(db) -> None:
     # Attach decomposition_method to the solve_advanced parameter_group
     # — the flag is experimental and nests under the same heading as
     # ``solve.use_row_scaling`` and similar opt-in features.
-    if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
+    if db.get_item("parameter_group", name="solve_advanced"):
         db.add_update_item(
             "parameter_definition",
             entity_class_name="group",
@@ -285,25 +295,21 @@ def _migrate_v51_group_block_resolution(db) -> None:
             parameter_group_name="solve_advanced",
         )
 
-    try:
-        _commit_step(db,
-            "v51: added group.new_stepduration and "
-            "group.decomposition_method (Agent 1.1 flex-temporal + "
-            "decomposition foundation); no LP behaviour yet."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v51: added group.new_stepduration and "
+        "group.decomposition_method (Agent 1.1 flex-temporal + "
+        "decomposition foundation); no LP behaviour yet."
+    )
 
 
 def _migrate_v52_solver_selection(db) -> None:
-    """Add per-solve solver-selection parameters (Phase 1 multi-solver).
+    """Add per-solve solver-selection parameters (multi-solver dispatch).
 
     Rationale
     ---------
     FlexTool historically had a single ``solve.solver`` parameter bound
     to a small value list (``glpsol`` / ``highs`` / ``cplex``) and ran
-    HiGHS via highspy in-process.  Phase 1 of the polar-high multi-
-    solver handoff (see ``specs/flextool-multi-solver-handoff.md``)
+    HiGHS via highspy in-process.  The polar-high multi-solver handoff
     moves solver dispatch behind polar-high and exposes per-solve user
     controls.  This migration lands the schema:
 
@@ -317,12 +323,12 @@ def _migrate_v52_solver_selection(db) -> None:
 
     All seven parameters attach to the ``solve_advanced`` parameter
     group (consistent with ``solver_precommand`` / ``solver_arguments``
-    in v44).  No LP / writer behaviour changes here — engine wiring
-    arrives in later phases.
+    in v44).  No LP / writer behaviour changes here; the engine reads
+    the parameters.
     """
 
     # --- Migrate legacy 'glpsol' values to 'highs' --------------------
-    # GLPK/glpsol was retired in Δ.22 (binary deleted, model file
+    # GLPK/glpsol was retired (binary deleted, model file
     # deleted).  Any pre-existing ``solve.solver == "glpsol"`` value
     # would point at a non-functional solver and would also fail the
     # new ``solvers`` value-list check below (glpsol is no longer a
@@ -406,10 +412,7 @@ def _migrate_v52_solver_selection(db) -> None:
         ["solver_log_levels", "verbose"],
     ])
 
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
 
     # --- solve.solver (rebind to new ``solvers`` value list) -----------
     # Existing parameter from v1; only the value list and description
@@ -595,17 +598,14 @@ def _migrate_v52_solver_selection(db) -> None:
         )
 
 
-    try:
-        _commit_step(db,
-            "v52: added solver-selection parameters on solve "
-            "(solver rebound to 'solvers' value list; new "
-            "solver_io_api, solver_options, solver_time_limit, "
-            "solver_mip_gap, solver_threads, solver_log_level); "
-            "migrated legacy 'glpsol' values to 'highs'; "
-            "removed legacy 'solver' value list."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v52: added solver-selection parameters on solve "
+        "(solver rebound to 'solvers' value list; new "
+        "solver_io_api, solver_options, solver_time_limit, "
+        "solver_mip_gap, solver_threads, solver_log_level); "
+        "migrated legacy 'glpsol' values to 'highs'; "
+        "removed legacy 'solver' value list."
+    )
 
 
 def _migrate_v53_storage_binding_value_list(db) -> None:
@@ -628,16 +628,15 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
     backend silently flattened the array, fueling the 2026-04
     additive-flag bug now being reverted.
 
-    Phase 1 of the single-valued migration closes the schema gap.
-    Phase 2 ports existing array-valued data onto the new contract.
+    v53 closes the schema gap; v54 ports existing array-valued data
+    onto the new contract.
     The ingestion guard in ``flextool/spinedb_backend/_backend.py``
     (see ``parameter_values``) is the runtime safety net that fires
     if a v52-or-older DB containing array values is opened directly,
     without running this migration first.
     """
-    pvl_table = db.mapped_table("parameter_value_list")
-    sbm_list = db.item(pvl_table, name="storage_binding_methods")
-    if sbm_list is None:
+    sbm_list = db.get_item("parameter_value_list", name="storage_binding_methods")
+    if not sbm_list:
         # Pre-v30 DB that somehow skipped the value-list creation —
         # surface the issue rather than silently no-op.  v30 / v31 are
         # idempotent ``add_value_list_manual`` calls so any reasonable
@@ -691,8 +690,8 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
     _commit_step(
         db,
         "v53: wired storage_binding_methods value_list to "
-        "node.storage_binding_method parameter_definition (Phase 1 of "
-        "the single-valued storage_binding_method migration).",
+        "node.storage_binding_method parameter_definition (the "
+        "single-valued storage_binding_method migration).",
     )
 
 
@@ -725,7 +724,7 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
     flattened array-typed ``storage_binding_method`` values into one
     row per array element, which downstream additive logic in
     ``calc_storage_vre.py`` turned into double-counted state-change
-    residuals.  v52 ingestion guard (Phase 1) now rejects arrays at
+    residuals.  The v52 ingestion guard now rejects arrays at
     load time; this v54 step is the data-side counterpart that ports
     pre-existing databases (e.g. H2_trade.sqlite, with 15 array-valued
     entries — see ``_audit_reports/storage_binding_method_callsites.md``
@@ -825,7 +824,7 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
     _commit_step(
         db,
         "v54: ported array-valued node.storage_binding_method "
-        "parameter_value rows to scalar strings (Phase 2 of the "
+        "parameter_value rows to scalar strings (the "
         "single-valued storage_binding_method migration).  "
         f"{len(updated)} row(s) rewritten.",
     )
@@ -833,7 +832,7 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
 
 #: Map of legacy ``node.storage_binding_method`` scalar values to the
 #: clean-seven-method names introduced by the storage-binding
-#: restructure (Phase A).  Used by v55 to rewrite parameter_value rows
+#: restructure.  Used by v55 to rewrite parameter_value rows
 #: in-place and to determine which value_list members to drop.
 #:
 #: - ``bind_within_timeset`` becomes ``bind_within_timeblock``: a timeset
@@ -867,9 +866,9 @@ _STORAGE_BINDING_DROPPED_V55: tuple[str, ...] = (
 #: Members to add (idempotently) to the ``storage_binding_methods``
 #: value_list in v55.  Two of these (``bind_within_period_blended_weights``
 #: and ``bind_forward_only_blended_weights``) gain their constraint
-#: implementations only in later phases of the restructure — Phase A
-#: only declares them in the value_list so the wired Spine UI can offer
-#: them and so subsequent phases have a stable enum to key off.
+#: implementations later than the value_list entry — v55 declares them
+#: in the value_list so the wired Spine UI can offer them and the
+#: constraint code has a stable enum to key off.
 _STORAGE_BINDING_ADDED_V55: tuple[str, ...] = (
     "bind_within_timeblock",
     "bind_within_solve_blended_weights",
@@ -895,7 +894,7 @@ _STORAGE_BINDING_EXPECTED_V55: frozenset[str] = frozenset({
 # Mirrors ``flextool/schemas/spinedb_schema.json``'s parameter_definition
 # entry verbatim so that DBs migrated through v55 carry the same text in
 # their own ``parameter_definition`` row as freshly-seeded DBs.  When the
-# schema description text changes (Phase F-style scrub or later), update
+# schema description text changes, update
 # this constant in lockstep so existing-DB migration stays aligned with
 # new-DB seeding.
 _STORAGE_BINDING_METHOD_DESCRIPTION_V55: str = (
@@ -934,7 +933,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
 
     Background
     ----------
-    Phase A of the storage-binding-methods restructure.  v53/v54 left
+    The storage-binding-methods restructure.  v53/v54 left
     the value_list carrying three names that the new design replaces:
 
     - ``bind_within_timeset``         → ``bind_within_timeblock``
@@ -944,12 +943,10 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
       ``update_timestructure``-era history; this step catches any
       stray parameter_value rows still carrying the string)
 
-    Phase A also seeds the value_list with the two upcoming
-    blended-weights variants (``bind_within_period_blended_weights``
-    and ``bind_forward_only_blended_weights``) whose constraint
-    implementations land in Phases D and E.  Adding them now (with an
-    empty implementation) lets the wired Spine UI surface the
-    enumeration without further schema churn later.
+    v55 also seeds the value_list with the two blended-weights
+    variants (``bind_within_period_blended_weights`` and
+    ``bind_forward_only_blended_weights``), so the wired Spine UI
+    surfaces the enumeration without further schema churn.
 
     Behaviour
     ---------
@@ -975,7 +972,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
 
     Step (d) — refresh the parameter_definition description.  The
     schema-template text in ``flextool/schemas/spinedb_schema.json``
-    was rewritten in Phase F to enumerate the seven cycle-scope
+    was rewritten to enumerate the seven cycle-scope
     methods + ``bind_intraperiod_blocks`` (aggregation) + the
     silent-degrade behaviour.  Fresh DBs seeded from the schema get
     the new text automatically; existing DBs being migrated up to
@@ -992,9 +989,8 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
     # ---- Step (a): extend the storage_binding_methods value_list ----
     # Add the four new members BEFORE the data rewrite so the v53
     # wiring on node.storage_binding_method accepts the renamed names.
-    pvl_table = db.mapped_table("parameter_value_list")
-    sbm_list = db.item(pvl_table, name="storage_binding_methods")
-    if sbm_list is None:
+    sbm_list = db.get_item("parameter_value_list", name="storage_binding_methods")
+    if not sbm_list:
         raise SpineDBAPIError(
             "v55 migration: parameter_value_list "
             "'storage_binding_methods' not found.  v30/v31/v53 are "
@@ -1076,7 +1072,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
     _attach_list_defaults(db, pending)
 
     # ---- Step (d): refresh parameter_definition description ---------
-    # Mirror the Phase F rewrite of the schema-template description so
+    # Mirror the rewritten schema-template description so
     # existing-DB migration emits the same in-DB help text as fresh-DB
     # seeding from spinedb_schema.json.
     # A definition a later step moved on (v85: storage.storage_binding_method) keeps its later description.
@@ -1148,7 +1144,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
         "bind_within_period_blended_weights, "
         "bind_forward_only_blended_weights).  Also refreshed the "
         "node.storage_binding_method parameter_definition description "
-        "to match the post-Phase-F schema-template text.  Phase A of "
-        "the storage-binding restructure.  "
+        "to match the schema-template text (the storage-binding "
+        "restructure).  "
         f"{len(renamed)} row(s) renamed.",
     )

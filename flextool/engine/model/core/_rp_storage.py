@@ -132,7 +132,7 @@ def _eq_rp_storage_chain(b: _Build) -> None:
     # v_state_inter[n,d,b_first(d)] − drift[n,d,b_first(d)]
     #   − v_state_inter[n,d″,b_first(d″)] + drift[n,d″,b_first(d″)] = 0
     #   ∀ n ∈ bind_forward_only_blended_weights, n ∉ the nodes of rp_inter_period_start_fix,
-    #     d = the first root (sorted), d″ ∈ the other roots
+    #     d = the first root in solve order, d″ ∈ the other roots
     #   roots = the rp periods of period_first_of_solve (the forecast branch periods of a fan in the solve's
     #     first period; one root without a fan: no rows), read as the periods of nodeState_first_dt, which is
     #     built from period_first_of_solve
@@ -147,8 +147,10 @@ def _eq_rp_storage_chain(b: _Build) -> None:
     # the tied block starts and this shared chain start).
     if (drift is not None and first is not None and _has_rows(d.storage_bind_forward_only_blended_weights)
             and _has_rows(d.nodeState_first_dt)):
-        root_names = sorted(set(str(x) for x in d.nodeState_first_dt["d"].to_list())
-                            & set(str(x) for x in first["d"].to_list()))
+        from flextool.engine.preprocess._step_relations import period_position
+        root_set = (set(str(x) for x in d.nodeState_first_dt["d"].to_list())
+                    & set(str(x) for x in first["d"].to_list()))
+        root_names = [p for p in period_position(d.dt)["d"].to_list() if p in root_set]
         if len(root_names) >= 2:
             roots = first.filter(pl.col("d").cast(pl.Utf8).is_in(root_names))
             ref = roots.filter(pl.col("d").cast(pl.Utf8) == root_names[0])
@@ -337,9 +339,11 @@ def rp_block_steps(d, window: "float | None" = None,
     """
     if not (_has_rows(d.rp_block_first) and _has_rows(d.p_rp_last_step) and _has_rows(d.dt)):
         return None, None
+    from flextool.engine.preprocess._step_relations import step_position
+    # _i: the step's position in the solve (blocks are runs of consecutive steps of a period in solve order).
     dt = d.dt.select("d", "t").with_columns(
         _d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
-        _i=pl.int_range(pl.len()).over("d"))
+        _i=step_position(d.dt)["pos"])
     first = (d.rp_block_first.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8))
              .join(dt.select("_d", "_t", "_i", pl.col("t").alias("r")), on=["_d", "_t"], how="inner")
              .select("_d", "_t", "r", _i0="_i"))
@@ -769,6 +773,48 @@ def _eq_rp_chain_ends(b: _Build) -> None:
                 rhs_terms = {"target": Param(("n", "d"), _rp_typed(b, part.select("n", "d", "value").with_columns(
                     pl.col("n").cast(v_inter.frame.schema["n"], strict=False))))},
             )
+
+
+def rp_chain_end_value(b: _Build, price: Param):
+    """``Σ v_state_inter[n,d,b]·su[n]·price[n,d]·w_end[d,t_last]`` over the representative-period nodes that chain
+    forward (bind_forward_only_blended_weights ∩ nodeState_rp) with a ``price`` row, (d,b) the chain leaves, t_last
+    the node's last step in d (nodeState_last_dt), w_end = inflation_op[d] / period_share[d] · branch_weight[d,t_last]:
+    the stored energy at the end of the horizon, valued as the storage_reference_price term values it (the term is in
+    _objective).  No timestep_weight: the chain end is one chronological level, not a representative step that
+    stands for several base periods.  A cyclic blended node is left out: its chain closes on itself, so its end is no
+    energy the horizon leaves.  None when no row."""
+    d = b.d
+    if not (b.has_storage and b.has_rp and b.v_state_inter is not None and _has_rows(d.nodeState_last_dt)
+            and d.p_state_unitsize is not None):
+        return None
+    forward = _rp_node_set(b, d.storage_bind_forward_only_blended_weights)
+    shape = _rp_chain_paths(b)
+    if forward is None or shape is None:
+        return None
+    _roots, leaves, _paths = shape
+    utf8 = [pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")]
+    weight = (d.p_inflation_op.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").alias("_i"))
+              .join(d.p_period_share.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").alias("_s")),
+                    on="d", how="inner")
+              .select("d", _w=pl.col("_i") / pl.col("_s")))
+    coef = (price.frame.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("value").alias("_p"))
+            .filter(pl.col("n").is_in(forward["n"].cast(pl.Utf8).implode()))
+            .join(leaves.select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8)), on="d", how="inner")
+            .join(d.nodeState_last_dt.select(*utf8), on=["n", "d"], how="inner")
+            .join(weight, on="d", how="inner")
+            .join(d.p_state_unitsize.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").alias("_su")),
+                  on="n", how="inner")
+            .select("n", "d", "t", "b", value=pl.col("_su") * pl.col("_p") * pl.col("_w")))
+    if d.pdt_branch_weight is not None:
+        coef = (coef.join(d.pdt_branch_weight.frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
+                                                           pl.col("value").alias("_bw")), on=["d", "t"], how="inner")
+                .with_columns(value=pl.col("value") * pl.col("_bw")))
+    coef = coef.select("n", "d", "b", "value")
+    if coef.height == 0:
+        return None
+    v_inter = b.v_state_inter
+    coef = _rp_typed(b, coef.with_columns(pl.col("n").cast(v_inter.frame.schema["n"], strict=False)))
+    return Sum(Where(v_inter, coef.select("n", "d", "b")) * Param(("n", "d", "b"), coef))
 
 
 def _rp_cohort(b: _Build) -> "pl.DataFrame | None":

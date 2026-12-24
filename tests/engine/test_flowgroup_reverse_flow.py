@@ -258,7 +258,7 @@ def _flowgroup_net_flow(step, work: Path, tpf) -> dict[str, float]:
     write_outputs(scenario_name="fgr", output_location=str(out), subdir="fgr", write_methods=["csv"],
                   fallback_output_location=str(out), raw_output_dir=str(work / "output_raw"),
                   solution=step.solution, solve_name=step.solve_name,
-                  solve_steps=[(step.solve_name, step.flex_data, step.effective_solution)],
+                  flex_data=step.flex_data,
                   flex_data_provider=step.flex_data_provider)
     files = list(out.rglob("group_flow__dt.csv"))
     assert files, sorted(str(p.relative_to(out)) for p in out.rglob("*"))

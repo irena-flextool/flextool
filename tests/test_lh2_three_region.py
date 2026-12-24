@@ -91,9 +91,7 @@ def lh2_solve(
     import os
 
     workdir = tmp_path_factory.mktemp("lh2_run")
-    # Δ.22 migration: SolverRunner.run was deleted, so the legacy
-    # runner.run_model() path raises NotImplementedError.  Native
-    # cascade replacement is run_chain_from_db.  csv_dump=True snapshots
+    # Runs the native cascade (run_chain_from_db).  csv_dump=True snapshots
     # solve_data/; keep_solutions=True retains the flex_data_provider
     # so the derived input/ frames materialise to disk.
     prev_cwd = os.getcwd()

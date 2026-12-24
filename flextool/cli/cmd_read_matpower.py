@@ -1,6 +1,7 @@
 """CLI entry point for importing a MATPOWER .m file to a FlexTool Spine DB."""
 
 import argparse
+import sys
 
 from flextool.process_inputs.read_matpower import (
     create_flextool_db_from_matpower,
@@ -43,22 +44,26 @@ def main() -> None:
     args = parser.parse_args()
 
     print(f"Reading MATPOWER file: {args.matpower_file}")
-    case = read_matpower(args.matpower_file)
-    print(
-        f"  Parsed: {case.name} — {len(case.buses)} buses, "
-        f"{len(case.generators)} generators, {len(case.branches)} branches, "
-        f"baseMVA={case.base_mva}"
-    )
+    try:
+        case = read_matpower(args.matpower_file)
+        print(
+            f"  Parsed: {case.name} — {len(case.buses)} buses, "
+            f"{len(case.generators)} generators, {len(case.branches)} branches, "
+            f"baseMVA={case.base_mva}"
+        )
 
-    print(f"Writing FlexTool database: {args.target_db}")
-    url = create_flextool_db_from_matpower(
-        case,
-        args.target_db,
-        scenario_name=args.scenario_name,
-        alternative_name=args.alternative_name,
-        template_json=args.template_json,
-        extensions=selection_from_args(args),
-    )
+        print(f"Writing FlexTool database: {args.target_db}")
+        url = create_flextool_db_from_matpower(
+            case,
+            args.target_db,
+            scenario_name=args.scenario_name,
+            alternative_name=args.alternative_name,
+            template_json=args.template_json,
+            extensions=selection_from_args(args),
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"Error: {exc} {args.target_db} was not changed.", file=sys.stderr)
+        sys.exit(1)
     print(f"Import complete! Database URL: {url}")
     print(
         f"Run with: python run_flextool.py {url} sqlite:///output.sqlite "

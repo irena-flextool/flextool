@@ -1,4 +1,4 @@
-"""Phase 0 verification tests for the FlexTool axis contract.
+"""Verification tests for the FlexTool axis contract.
 
 The contract (`schemas/flextool_axis_contract.json`) declares which
 entity classes / parameter maps each cascade axis sources its vocabulary
@@ -146,8 +146,8 @@ def test_axes_referencing_parameters_exist(
     * `{entity_class, parameter_prefix: "..."}` — every parameter whose
       name starts with the prefix; at least one must match.
     * `{carrier, column}` — points at a per-solve scratch frame, not a
-      schema parameter — skipped here (carrier-derived; verified at
-      Phase 2 against the writer).
+      schema parameter — skipped here (carrier-derived; verified
+      against the writer).
     """
     missing: list[str] = []
     for axis in contract["axes"]:

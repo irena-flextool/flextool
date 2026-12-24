@@ -363,7 +363,7 @@ def test_all_grouped_never_solves_master_autarky(
     ``extra_reference_cost=None`` — no autarky pin, no extra master
     solve.  (The all-grouped trajectory itself is pinned bit-for-bit by
     ``test_benders_trajectory_pin.py``.)  Runs on the plain trade-invest
-    fixture — the phase-2-proven all-grouped configuration."""
+    fixture — the all-grouped configuration the hand-master loop proved."""
     ti_data = load_scenario(_runs[1])
 
     def _boom(master):
@@ -433,7 +433,9 @@ def test_autarky_pin_restores_master_bounds() -> None:
         _wp=wp,
         arcs=[SimpleNamespace(f_col_ids=x_cols)],
         _eta_col={},
+        _solve_name="s", _solver_options={}, near_optimal=None,
     )
+    master.accept = lambda sol: fx_benders._BendersMaster.accept(master, sol)
     autarky = _master_autarky_cost(master)
     assert autarky == pytest.approx(700.0, rel=1e-9)
 
@@ -607,14 +609,14 @@ def test_mixed_resolution_coupling_brackets_monolith(_runs, tmp_path, monkeypatc
     both sides and the decomposition is EXACT: its lower bound stays below
     the monolith optimum M and its feasible-point upper bound above it
     (a relaxation would let the upper bound fall below M) while the gap
-    closes.  Before c15b the monolith's emit was asymmetric (the daily
+    closes.  Before a fix the monolith's emit was asymmetric (the daily
     side read the flow only at the day's first hour), the split was a
     relaxation, and the driver rejected the configuration.
 
     Exactness check: with every coupling flow pinned at the monolith's
     optimum (the pin diagnostic, ``FLEXTOOL_BENDERS_PIN_DIAGNOSTIC``) the
     region costs plus the master's native cost equal M to ~1e-12 relative —
-    a relaxation would come out below M (review F4).  The loop part is a
+    a relaxation would come out below M.  The loop part is a
     convergence smoke test: the 2 × 48 hourly electrolyser coupling columns
     make plain Benders slow here (gap 1.2e-2 after 300 iterations); in-out
     stabilization (λ = 0.7) closes it to ~1e-2 in 80 iterations."""

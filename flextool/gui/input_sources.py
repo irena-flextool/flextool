@@ -12,8 +12,14 @@ from flextool import project_paths
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
 from flextool.sqlite_url import sqlite_url_string
+from flextool.scenario_key import (
+    LEGACY_SOURCE_NUMBER,
+    folder_source,
+    format_subdir,
+)
 
 if TYPE_CHECKING:
+    from flextool.process_inputs import ExcelFormatInfo
     from flextool.update_flextool.list_default_restore import LostDefaults
     from flextool.update_flextool.value_list_history import Finding
 
@@ -98,10 +104,8 @@ class InputSourceManager:
         # survive). Kept separate from ``_sources`` (live only) so scenario
         # enumeration ignores them while the UI can still render them.
         self._last_ghosts: list[InputSourceInfo] = []
-        # Track mtimes for files opened via Edit button (Linux xlsx fallback)
-        self._last_known_mtimes: dict[str, float] = {}
-        # Track which sources were explicitly opened for editing
-        self._editing_sources: set[str] = set()
+        # The files opened with the Edit button and their mtime then (Linux workbook fallback of _check_lock)
+        self._last_known_mtimes: dict[Path, float] = {}
         # Frozen sources the user chose not to migrate this session: not asked
         # again, shown as "frozen, older version" and not runnable.
         self._frozen_declined: set[Path] = set()
@@ -116,6 +120,8 @@ class InputSourceManager:
         self._newer_warned: set[tuple[Path, int]] = set()
         # SHA-256 of frozen files by (path, size, mtime), for the migrated-copy check.
         self._sha_cache: dict[tuple[Path, int, int], str] = {}
+        # The format of workbook sources by (path, size, mtime_ns), so a refresh opens only changed workbooks.
+        self._workbook_cache: dict[tuple[Path, int, int], ExcelFormatInfo] = {}
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -158,11 +164,39 @@ class InputSourceManager:
             )
         return sources
 
+    def workbook_info(self, filepath: Path) -> ExcelFormatInfo:
+        """The format and data version of the workbook *filepath* (``detect_excel_format``), read again only when
+        its size or modification time changed."""
+        st = filepath.stat()
+        key = (filepath, st.st_size, st.st_mtime_ns)
+        info = self._workbook_cache.get(key)
+        if info is None:
+            from flextool.process_inputs import detect_excel_format
+
+            info = detect_excel_format(filepath)
+            self._workbook_cache = {k: v for k, v in self._workbook_cache.items() if k[0] != filepath}
+            self._workbook_cache[key] = info
+        return info
+
+    def source_by_key(self, key: str) -> InputSourceInfo | None:
+        """The live source whose :attr:`InputSourceInfo.key` is *key* (``None`` when none is)."""
+        return next((s for s in self._sources if s.key == key), None)
+
     def resolve_path(self, source: InputSourceInfo) -> Path:
         """Return the absolute path to a source's underlying file."""
         if source.external_rel_path:
             return (self.project_path / source.external_rel_path).resolve()
         return self.input_dir / source.name
+
+    def database_paths(self) -> list[Path]:
+        """The database each input source of the project is read from: a sqlite file itself, a workbook its
+        intermediate database (``project_paths.intermediate_db``, which may not exist yet)."""
+        paths = []
+        for source in self.scan_input_sources():
+            path = self.resolve_path(source)
+            is_workbook = source.name.lower().endswith((".xlsx", ".xls", ".ods"))
+            paths.append(project_paths.intermediate_db(self.project_path, path) if is_workbook else path)
+        return paths
 
     def add_external_ref(self, filepath: Path) -> tuple[str, str]:
         """Register an external file as an input source.
@@ -286,41 +320,36 @@ class InputSourceManager:
             logger.warning("Error reading scenarios from %s", filepath, exc_info=True)
             return None
 
-    def read_scenarios_sqlite(self, filepath: Path) -> list[str] | None:
-        """Read scenario names from a Spine database sqlite file.
+    def read_scenarios_ods(self, filepath: Path) -> list[str] | None:
+        """The scenario names of an ``.ods`` workbook: row 2 of its 'scenario' sheet from column B on, as
+        :meth:`read_scenarios_xlsx` reads an ``.xlsx`` (``None`` without the sheet or when the file cannot be read,
+        logged).  calamine reads the file and releases it."""
+        from flextool.process_inputs.cell_workbook import OdsWorkbook
 
-        Uses ``spinedb_api.DatabaseMapping`` to extract scenario names (or
-        alternative names as a fallback).  Returns ``None`` if the file is
-        not a valid Spine database or spinedb_api is not installed.
-        """
         try:
-            from flextool.update_flextool.db_handle import open_database_mapping
-        except ImportError:
-            logger.warning("spinedb_api is not installed -- cannot read sqlite scenarios")
+            wb = OdsWorkbook(filepath)
+            try:
+                if "scenario" not in wb.sheetnames:
+                    return None
+                row = next(wb["scenario"].iter_rows(min_row=2, max_row=2, min_col=2), ())
+            finally:
+                wb.close()
+        except Exception:
+            logger.warning("Error reading scenarios from %s", filepath, exc_info=True)
             return None
+        return [text for text in (str(v).strip() for v in row if v is not None) if text]
+
+    def read_scenarios_sqlite(self, filepath: Path) -> list[str] | None:
+        """The scenario names of a Spine database sqlite file (``[]`` without scenarios: its alternatives are not
+        runnable on their own); ``None`` when the file cannot be read as a Spine database (logged)."""
+        from flextool.update_flextool.db_handle import open_database_mapping
 
         db_url = sqlite_url_string(filepath)
         try:
             with open_database_mapping(db_url) as db_map:
-                # Try scenarios first
-                try:
-                    items = db_map.get_scenario_items()
-                    scenarios = [x["name"] for x in items]
-                    if scenarios:
-                        return scenarios
-                except (AttributeError, Exception):
-                    pass
-
-                # Fallback to alternatives
-                try:
-                    items = db_map.get_alternative_items()
-                    alternatives = [x["name"] for x in items]
-                    if alternatives:
-                        return alternatives
-                except (AttributeError, Exception):
-                    pass
-
-                return []
+                # Only scenarios: the engine runs a scenario, never an alternative on its own, so a database
+                # without scenarios lists none (status ``empty``).
+                return [x["name"] for x in db_map.get_scenario_items()]
         except Exception:
             logger.warning("Failed to read spine db: %s", filepath, exc_info=True)
             return None
@@ -329,13 +358,11 @@ class InputSourceManager:
         """Map ``source_number -> number of executed-scenario folders`` on disk.
 
         Scans ``output_parquet/`` and attributes each result folder to its
-        source number (via the ``_N`` suffix, honouring legacy bare-owner
-        records). A number present here is "in use" by results even if its
+        source number (``scenario_key.folder_source``: its run record and
+        ``_N`` suffix, honouring legacy bare-owner records). A number present here is "in use" by results even if its
         input file is gone — which is what keeps a ghost row alive and what
         a new source must avoid colliding with.
         """
-        from flextool.gui.scenario_key import resolve_source_number, LEGACY_SOURCE_NUMBER
-
         parquet_dir = project_paths.parquet_dir(self.project_path)
         counts: dict[int, int] = {}
         if not parquet_dir.is_dir():
@@ -344,22 +371,10 @@ class InputSourceManager:
         for entry in parquet_dir.iterdir():
             if not entry.is_dir() or entry.name.startswith("_"):
                 continue
-            n, _ = resolve_source_number(entry.name, owners)
+            n, _ = folder_source(entry, owners)
             if n != LEGACY_SOURCE_NUMBER:
                 counts[n] = counts.get(n, 0) + 1
         return counts
-
-    def _rel_path_for(self, source: InputSourceInfo) -> str:
-        """Project-root-relative POSIX path recorded for a source's identity.
-
-        Internal files live under ``input_sources/``; external references
-        already store a project-root-relative path. Used as the primary
-        key for reclaiming a source's original number after its settings
-        entry was lost (see :meth:`refresh`).
-        """
-        if source.external_rel_path:
-            return source.external_rel_path
-        return f"input_sources/{source.name}"
 
     def refresh(self) -> list[InputSourceInfo]:
         """Re-scan directory, re-read scenarios, and assign persistent numbers.
@@ -367,13 +382,13 @@ class InputSourceManager:
         Numbering is reconciled against two persistent records and the
         result folders on disk:
 
-        * ``input_source_numbers`` (live name→number) gives a stable number
+        * ``input_source_numbers`` (live path→number) gives a stable number
           to a source that already has one.
         * ``source_registry`` (number→identity) lets a source whose
           settings entry was lost **reclaim its original number** by
-          matching on path (then name) — this is what stops a re-added or
-          settings-reset source from drifting onto a fresh number and
-          orphaning its own results.
+          matching on path (then, for a record of no live source's path, on
+          name) — this is what stops a re-added or settings-reset source from
+          drifting onto a fresh number and orphaning its own results.
         * otherwise the source gets the lowest positive integer not used by
           any live source or any executed-scenario result folder.
 
@@ -390,45 +405,45 @@ class InputSourceManager:
         disk_counts = self._disk_source_counts()
         prior_numbers = dict(self.settings.input_source_numbers)
 
-        rel_paths = {id(s): self._rel_path_for(s) for s in sources}
+        rel_paths = {id(s): s.key for s in sources}  # the identity: the project-relative path
         assigned: dict[int, InputSourceInfo] = {}  # number -> source
 
         # Pass A — keep the number a live source already holds (stability).
         pending: list[InputSourceInfo] = []
         for source in sources:
-            num = prior_numbers.get(source.name)
+            num = prior_numbers.get(rel_paths[id(source)])
             if num is not None and num not in assigned:
                 source.number = num
                 assigned[num] = source
             else:
                 pending.append(source)
 
-        # Pass B — reclaim an original number from the registry by matching
-        # on path first, then name. Skips numbers already taken this pass.
-        def _reclaim(source: InputSourceInfo) -> int | None:
-            path = rel_paths[id(source)]
-            by_path = sorted(
-                int(k) for k, rec in registry.items()
-                if rec.path and rec.path == path and int(k) not in assigned
-            )
-            if by_path:
-                return by_path[0]
-            by_name = sorted(
-                int(k) for k, rec in registry.items()
-                if rec.name == source.name and int(k) not in assigned
-            )
-            if by_name:
-                return by_name[0]
-            return None
+        # Pass B — reclaim an original number from the registry: every source
+        # by path first, then by name.  A name match never takes the record of
+        # another live source's path (an internal and an external file of the
+        # same name), and skips numbers already taken.
+        live_paths = set(rel_paths.values())
 
-        still_pending: list[InputSourceInfo] = []
-        for source in pending:
-            num = _reclaim(source)
-            if num is not None:
-                source.number = num
-                assigned[num] = source
+        def _reclaim(source: InputSourceInfo, by_path: bool) -> int | None:
+            if by_path:
+                path = rel_paths[id(source)]
+                found = (int(k) for k, rec in registry.items() if rec.path and rec.path == path)
             else:
-                still_pending.append(source)
+                found = (int(k) for k, rec in registry.items()
+                         if rec.name == source.name and rec.path not in live_paths)
+            free = sorted(n for n in found if n not in assigned)
+            return free[0] if free else None
+
+        for by_path in (True, False):
+            still_pending: list[InputSourceInfo] = []
+            for source in pending:
+                num = _reclaim(source, by_path)
+                if num is not None:
+                    source.number = num
+                    assigned[num] = source
+                else:
+                    still_pending.append(source)
+            pending = still_pending
 
         # Pass C — allocate the lowest free number, avoiding live sources
         # and any result folders on disk (orphaned results of other files).
@@ -440,7 +455,7 @@ class InputSourceManager:
                 n += 1
             return n
 
-        for source in still_pending:
+        for source in pending:
             source.number = _next_free()
             assigned[source.number] = source
             reserved.add(source.number)
@@ -451,6 +466,8 @@ class InputSourceManager:
             if not filepath.exists():
                 source.status = "error"
                 continue
+            if source.file_type in ("xlsx", "ods"):
+                source.data_version = self.workbook_info(filepath).version
 
             # Check for lock file (editing indicator)
             if self._check_lock(filepath):
@@ -468,10 +485,10 @@ class InputSourceManager:
             if source.file_type == "sqlite":
                 self._apply_frozen_status(source, filepath)
 
-        # Rebuild the live name→number index from scratch so deleted files
+        # Rebuild the live path→number index from scratch so deleted files
         # drop out automatically, and refresh each live source's registry
         # record with its current name + path.
-        numbers = {s.name: s.number for s in sources}
+        numbers = {rel_paths[id(s)]: s.number for s in sources}
         for source in sources:
             registry[str(source.number)] = SourceRecord(
                 name=source.name, path=rel_paths[id(source)]
@@ -521,8 +538,6 @@ class InputSourceManager:
         Honours legacy bare-owner records, so a bare folder owned by
         *number* is included alongside suffixed folders.
         """
-        from flextool.gui.scenario_key import resolve_source_number
-
         parquet = project_paths.parquet_dir(self.project_path)
         out: list[tuple[Path, str]] = []
         if not parquet.is_dir():
@@ -531,7 +546,7 @@ class InputSourceManager:
         for entry in sorted(parquet.iterdir()):
             if not entry.is_dir() or entry.name.startswith("_"):
                 continue
-            n, scen = resolve_source_number(entry.name, owners)
+            n, scen = folder_source(entry, owners)
             if n == number:
                 out.append((entry, scen))
         return out
@@ -567,8 +582,6 @@ class InputSourceManager:
         number (or could not be moved). Releases legacy bare-owner records
         for the old number and persists settings.
         """
-        from flextool.gui.scenario_key import format_subdir
-
         parquet = project_paths.parquet_dir(self.project_path)
         moved = 0
         conflicts: list[str] = []
@@ -589,14 +602,15 @@ class InputSourceManager:
     def get_all_scenarios(
         self, selected_sources: list[str] | None = None
     ) -> list[ScenarioInfo]:
-        """Get all scenarios, optionally filtered by source names.
+        """Get all scenarios, optionally of the sources whose keys (:attr:`InputSourceInfo.key`) are
+        *selected_sources*.
 
         If *selected_sources* is ``None`` or empty, returns scenarios from
         all sources.
         """
         result: list[ScenarioInfo] = []
         for source in self._sources:
-            if selected_sources and source.name not in selected_sources:
+            if selected_sources and source.key not in selected_sources:
                 continue
             if source.status != "ok":
                 continue
@@ -606,6 +620,7 @@ class InputSourceManager:
                         name=scenario_name,
                         source_number=source.number,
                         source_name=source.name,
+                        source_path=self.resolve_path(source),
                     )
                 )
         return result
@@ -962,27 +977,23 @@ class InputSourceManager:
     ) -> list[str] | None:
         """Dispatch scenario reading based on file type."""
         ext = filepath.suffix.lower()
-        if ext in (".xlsx", ".ods"):
+        if ext == ".xlsx":
             return self.read_scenarios_xlsx(filepath)
+        elif ext == ".ods":
+            return self.read_scenarios_ods(filepath)
         elif ext == ".sqlite":
             return self.read_scenarios_sqlite(filepath)
         return None
 
-    def mark_as_editing(self, source_name: str) -> None:
-        """Mark a source as being edited (store mtime for comparison).
+    def mark_as_editing(self, filepath: Path) -> None:
+        """Mark the source file *filepath* (:meth:`resolve_path`) as being edited (store its mtime).
 
         Called when the Edit button opens a file, so that subsequent
         refreshes can detect ongoing editing via mtime comparison
         (Linux xlsx fallback).
         """
-        rel = self.settings.external_refs.get(source_name)
-        if rel is not None:
-            filepath = (self.project_path / rel).resolve()
-        else:
-            filepath = self.input_dir / source_name
-        self._editing_sources.add(source_name)
         try:
-            self._last_known_mtimes[source_name] = filepath.stat().st_mtime
+            self._last_known_mtimes[filepath] = filepath.stat().st_mtime
         except OSError:
             pass
 
@@ -993,8 +1004,10 @@ class InputSourceManager:
         - Windows/macOS: check for ``~$filename`` lock file in same directory.
         - Linux: check for ``.~lock.filename#`` (LibreOffice lock file).
         - Linux fallback: if the file was opened via the Edit button,
-          compare ``st_mtime`` against the stored value. If mtime
-          changed, the file is still being edited.
+          compare ``st_mtime`` against the value seen at the previous check.
+          A file saved since then is taken as still being edited, once: the
+          new mtime is stored, so the next check (no save in between) finds
+          it settled and its scenarios are read again.
 
         For .sqlite files:
         - Check for ``<filepath>-journal`` or ``<filepath>-wal`` files.
@@ -1018,17 +1031,15 @@ class InputSourceManager:
                 return True
 
             # Linux mtime-based fallback for files opened via Edit button
-            if (
-                sys.platform not in ("win32", "darwin")
-                and name in self._editing_sources
-            ):
+            last_mtime = self._last_known_mtimes.get(filepath)
+            if sys.platform not in ("win32", "darwin") and last_mtime is not None:
                 try:
                     current_mtime = filepath.stat().st_mtime
                 except OSError:
                     return False
-                last_mtime = self._last_known_mtimes.get(name)
-                if last_mtime is not None and current_mtime != last_mtime:
-                    # mtime changed -- file was modified externally
+                if current_mtime != last_mtime:
+                    # Saved since the last check: editing now, settled when the next check sees the same mtime.
+                    self._last_known_mtimes[filepath] = current_mtime
                     return True
 
             return False

@@ -135,7 +135,7 @@ def emit_node_time_param_in_use(input_dir: Path, solve_data_dir: Path,
 
 
 # ===========================================================================
-# Phase 1 follow-up 4 — param_in_use family + dispatch-fully-inside set.
+# param_in_use family + dispatch-fully-inside set.
 # ===========================================================================
 
 
@@ -158,7 +158,7 @@ _PROCESS_PERIOD_PARAM: frozenset[str] = frozenset((
     "discount_rate", "invest_cost", "net_salvage_value",
     "invest_max_period", "invest_min_period",
     "cumulative_max_capacity", "cumulative_min_capacity",
-    "retire_forced", "retire_max_period", "retire_min_period", "startup_cost",
+    "retire_max_period", "retire_min_period", "startup_cost",
 ))
 _PROCESS_PERIOD_PARAM_REQUIRED: frozenset[str] = frozenset((
     "fixed_cost", "other_operational_cost", "lifetime_technical", "existing",
@@ -167,7 +167,7 @@ _PROCESS_PERIOD_PARAM_INVEST: frozenset[str] = frozenset((
     "discount_rate", "invest_cost", "net_salvage_value",
     "invest_max_period", "invest_min_period",
     "cumulative_max_capacity", "cumulative_min_capacity",
-    "retire_forced", "retire_max_period", "retire_min_period",
+    "retire_max_period", "retire_min_period",
 ))
 
 # flextool_base.dat:153-154 — processTimeParam family.
@@ -190,7 +190,7 @@ _NODE_PERIOD_PARAM: frozenset[str] = frozenset((
     "invest_cost", "net_salvage_value",
     "invest_max_period", "invest_min_period", "lifetime_technical",
     "cumulative_max_capacity", "cumulative_min_capacity",
-    "retire_forced", "retire_max_period", "retire_min_period",
+    "retire_max_period", "retire_min_period",
     "virtual_unitsize",
     "storage_state_reference_price", "existing", "penalty_up", "penalty_down",
 ))
@@ -203,7 +203,7 @@ _NODE_PERIOD_PARAM_INVEST: frozenset[str] = frozenset((
     "discount_rate", "invest_cost", "net_salvage_value",
     "invest_max_period", "invest_min_period",
     "cumulative_max_capacity", "cumulative_min_capacity",
-    "retire_forced", "retire_max_period", "retire_min_period",
+    "retire_max_period", "retire_min_period",
     "virtual_unitsize",
 ))
 

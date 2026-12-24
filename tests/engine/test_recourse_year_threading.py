@@ -1,19 +1,18 @@
-"""Slice D — Phase D3: α-1 year/factor provider threading.
+"""Recourse investment: year/factor provider threading.
 
-Design: ``specs/sliceD_recourse_invest_design.md`` §5 / §18 D3.
 In a solve with branch periods (any ``invest_solve_branching_method``) the walker
 forwards ``provider`` so the canonical ``p_years_d.csv`` /
 ``p_years_represented.csv`` arms — which byte-copy the fan-member year rows —
 go live, giving branch periods their anchor's year-from-start.
 ``provider=None`` (no branch periods) → the source arms.  These are the two canonical-arm reads,
-unit-tested; the full edd cross-leaf / objective effect lands at D4/D5.
+unit-tested; the full edd cross-leaf / objective effect is pinned in ``test_recourse_invest_gate``.
 """
 from __future__ import annotations
 
 import polars as pl
 
 from flextool.engine.preprocess.params._derived._periods import _p_years_d_lf
-from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
 
 
 def _emit(prov, key, df):

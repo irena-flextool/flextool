@@ -12,7 +12,7 @@ investment solve's operations are free per branch from the reveal.  That is
 the main mode.
 
 Fixture ``stoch_two_period_hedge.json`` (built via
-``build_stoch_two_period_hedge.py``) re-uses the Slice E hedge topology
+``build_stoch_two_period_hedge.py``) re-uses the ``test_recourse_invest_hedge`` topology
 with the branches FANNING AT t0 (the ``ws`` alternative), plus:
 
   * ``hedge_na_window`` — fan-at-t0 + ``investments_after_reveal_period``
@@ -334,7 +334,7 @@ def _write_csv(tmp_path, monkeypatch, scenario: str):
         output_config_path=str(repo / "flextool" / "schemas" / "default_plots.yaml"),
         write_methods=["csv"], fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
         solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider(),
     )
     return wf

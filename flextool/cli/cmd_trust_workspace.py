@@ -1,12 +1,12 @@
 """``flextool-trust-workspace <folder>``: trust a workspace's or a GUI project's solver option files on this computer.
 
-The terminal twin of the FlexTool window's "Trust this workspace's / this project's solver option files" (item 240
-B3, review b2b3 L6), for users who never open the window.  It shows the option files of ``<folder>/solver_config``
+The terminal twin of the FlexTool window's "Trust this workspace's / this project's solver option files" (item 240),
+for users who never open the window.  It shows the option files of ``<folder>/solver_config``
 that differ from FlexTool's defaults, with their lines, and asks before it lists the folder in this computer's
 ``solver_settings.json`` (:mod:`flextool._local_solver_settings`), bound to the folder as it is now (its identity
 and its files).  ``--remove`` takes the folder off the list; ``--list`` shows the list.
 
-Why a command and not a run flag (design D4): a run flag could be carried by a Spine Toolbox project's tool
+Why a command and not a run flag: a run flag could be carried by a Spine Toolbox project's tool
 command line, so a received project could trust itself as it runs.  This is a separate command that a person types
 and answers; it writes only this computer's settings file.  Something that can run it unasked (a Toolbox project,
 a launcher script) can already run any program as the user, so the command opens no new way in.
@@ -20,8 +20,8 @@ What the person reads is what gets trusted (item 240 final review M2, L5, L6):
   trust binds come from the same bytes, and the trust is written only when the folder still holds them at the
   answer (else nothing is trusted and the command says which files changed);
 - it asks only when its input is a terminal: piped input (``echo y | ...``) and a program that starts it without
-  one are refused.  There is no ``--yes``: a switch that answers for the person would be exactly the run flag D4
-  keeps out of command lines that a received Spine Toolbox project carries, and a script that wants to trust a
+  one are refused.  There is no ``--yes``: a switch that answers for the person would be exactly the run flag this
+  design keeps out of command lines that a received Spine Toolbox project carries, and a script that wants to trust a
   folder unasked can already run code as the user without it.
 """
 from __future__ import annotations

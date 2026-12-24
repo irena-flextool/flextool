@@ -1,4 +1,4 @@
-"""Phase 1g — reporting self-test.
+"""Reporting self-test.
 
 Pins the operator-facing console formatters (``format_console_summary``
 and ``format_nonoptimal_hint``) plus the YAML audit's multi-layer shape.
@@ -45,8 +45,8 @@ def _range_report(
 ) -> RangeReport:
     """Build a hand-rolled :class:`RangeReport`.
 
-    The defaults reproduce the four-decade pattern called out in the
-    Phase 1g spec example (Matrix=7.1d, Cost=11.6d, Bound=empty,
+    The defaults reproduce a four-decade pattern
+    (Matrix=7.1d, Cost=11.6d, Bound=empty,
     RHS=10.6d-ish), so the tests can assert on the rendered substrings
     without re-deriving them.
     """

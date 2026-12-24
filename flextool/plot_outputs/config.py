@@ -19,7 +19,7 @@ DIMENSION_RULES: dict[str, str] = {
 }
 
 #: Result tables removed in 4.8.0 → the table that holds their results now (storage results moved to tables keyed by
-#: the storage, D4).  A plot setting that names one gets W-0407 (no longer written, the replacing table named); the
+#: the storage).  A plot setting that names one gets W-0407 (no longer written, the replacing table named); the
 #: setting is not rewritten.  Results written by an earlier FlexTool are not plotted (``run_record.RESULTS_FORMAT``).
 REMOVED_RESULT_TABLES: dict[str, str] = {
     'node_state_dt_e': 'storage_state_dt_e',
@@ -34,7 +34,7 @@ REMOVED_RESULT_TABLES: dict[str, str] = {
 PLOT_FIELD_NAMES = {
     'plot_name', 'map_dimensions_for_plots', 'subplots_per_row', 'legend',
     'bar_orientation', 'base_length', 'max_subplots_per_file', 'max_items_per_plot',
-    'max_items_per_subplot_column',
+    'max_items_per_subplot_column', 'subplot_order',
     'time_average_duration', 'xlabel', 'ylabel', 'value_label', 'axis_bounds',
     'axis_scale_min_max',  # backward compat alias for axis_bounds
     'axis_tick_format', 'always_include_zero_in_axis', 'skip_data_with_only_zeroes',
@@ -61,6 +61,8 @@ class PlotConfig:
     max_subplots_per_file: int = 6
     max_items_per_plot: int = 10
     max_items_per_subplot_column: int = 40
+    # The subplot values shown first, in this order (the others after them alphabetically); None: alphabetical.
+    subplot_order: list | None = None
     time_average_duration: str | None = None
     xlabel: str | None = None
     ylabel: str | None = None

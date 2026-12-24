@@ -198,13 +198,11 @@ for s in _region_filter.split(data, regions=regions, benders_uncap_cross_region=
         "\n".join(list(sol.col_names) + list(sol.row_names)).encode()).hexdigest()
 out = {"lps": lps}
 # The objective scale of a FlexTool solve.
-for master in ("hand", "flextool"):
-    res = solve_benders(data, regions, max_iters=20, tol=1e-4, master=master,
-                        scale_the_objective=_LEGACY_DEFAULT_OBJECTIVE_SCALE)
-    out[master] = {
-        "iterations": res.iterations, "lb": repr(res.lower_bound), "ub": repr(res.upper_bound),
-        "invest": {k: repr(v) for k, v in sorted(res.invest.items())},
-    }
+res = solve_benders(data, regions, max_iters=20, tol=1e-4, scale_the_objective=_LEGACY_DEFAULT_OBJECTIVE_SCALE)
+out["benders"] = {
+    "iterations": res.iterations, "lb": repr(res.lower_bound), "ub": repr(res.upper_bound),
+    "invest": {k: repr(v) for k, v in sorted(res.invest.items())},
+}
 print("PROBE" + json.dumps(out))
 """
 
@@ -231,7 +229,7 @@ def test_region_lps_and_trajectory_independent_of_hash_seed(ti_retuned_run, tmp_
     repo_root = Path(__file__).resolve().parents[2]
     outs = {}
     # Seeds 0 and 2 ordered the half-flow tokens differently before the fix
-    # (seed 2 then also failed the hand master with kUnknown).
+    # (seed 2 then also failed a Benders master with kUnknown).
     for seed in ("0", "1", "2", "3"):
         env = dict(os.environ, PYTHONHASHSEED=seed)
         load_folder = tmp_path / f"load_seed{seed}"

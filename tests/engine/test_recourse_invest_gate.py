@@ -1,6 +1,4 @@
-"""Slice D — Phase D5 gate: hand-calculated per-scenario invest objective.
-
-Design: ``specs/sliceD_recourse_invest_design.md`` §15.1 (variant A) / §18 D5.
+"""Recourse investment: hand-calculated per-scenario invest objective.
 
 Fixture ``stoch_two_period_invest.json`` (built via
 ``build_stoch_two_period_invest.py``): two 3-step periods, a genuine
@@ -21,7 +19,7 @@ probability-weighted expectation:
 
     0.25·(60·2000 + 30·1000) + 0.75·(80·2000 + 40·1000) = 187 500.
 
-Verified on a driven solve (R3 re-ground): per-forecast invest
+Verified on a driven solve: per-forecast invest
 {p2035_high:60, p2040_high:30, p2035_low:80, p2040_low:40}; the phantom
 trunk p2035/p2040 invest 0; objective 187 500.
 """
@@ -37,7 +35,7 @@ from tests._support.load import clone_provider, load_scenario
 OBJECTIVE = 187_500.0
 SOLVE = "stoch_2p_inv"
 
-# ed_entity_annual_discounted[peaker, d] (§15.1 step 2) — the annuity is a
+# ed_entity_annual_discounted[peaker, d] — the annuity is a
 # per-period window property, identical on the phantom trunk and both
 # forecast copies (2000 at the branching period p2035, 1000 at the
 # continuation period p2040).
@@ -53,11 +51,11 @@ EXPECTED_WEIGHT = {
     "p2035_high": 0.25, "p2040_high": 0.25,
     "p2035_low": 0.75, "p2040_low": 0.75,
 }
-# Objective coefficient of v_invest[peaker, d] = unitsize·annu[d]·weight[d]
-# (§15.2 D4): high 525 / 262.5; low 1575 / 787.5.
+# Objective coefficient of v_invest[peaker, d] = unitsize·annu[d]·weight[d]:
+# high 525 / 262.5; low 1575 / 787.5.
 EXPECTED_COEFF = {d: EXPECTED_ANNU[d] * EXPECTED_WEIGHT[d]
                   for d in EXPECTED_ANNU}
-# Per-leaf optimal invest (§15.1 step 3): each forecast leaf invests its own
+# Per-leaf optimal invest: each forecast leaf invests its own
 # capacity (the period labels have no investment column).
 EXPECTED_INVEST = {
     "p2035_high": 60.0, "p2040_high": 30.0,
@@ -91,8 +89,7 @@ def recourse_wf(recourse_run):
 def _resolved(recourse_run):
     """In-process re-solve of the last sub-solve, loaded through the
     production provider path: flex_data + solution (gives the BRANCH
-    v_invest columns, which the committed parquet correctly omits per
-    design §11.1)."""
+    v_invest columns, which the committed parquet correctly omits)."""
     from polar_high import Problem
     from flextool.engine import build_flextool
 
@@ -105,7 +102,7 @@ def _resolved(recourse_run):
 
 
 # ---------------------------------------------------------------------------
-# The D5 gate — hand-calc objective (§15.1)
+# Hand-calculated objective
 # ---------------------------------------------------------------------------
 
 
@@ -120,8 +117,8 @@ def test_recourse_objective_hand_calc(recourse_wf):
 
 @pytest.mark.solver
 def test_recourse_per_leaf_invest(_resolved):
-    """§15.2 D2: v_invest carries a (peaker, d) column per period — each
-    forecast leaf invests its own §15.1 quantities (high 60/30, low 80/40).
+    """v_invest carries a (peaker, d) column per period — each
+    forecast leaf invests its own quantities (high 60/30, low 80/40).
 
     The period labels p2035/p2040 have no investment column under recourse
     (before, a weight-0 copy whose value was a degenerate alternate optimum)."""
@@ -137,10 +134,10 @@ def test_recourse_per_leaf_invest(_resolved):
 
 @pytest.mark.solver
 def test_recourse_objective_coefficients(_resolved):
-    """§15.2 D4: the objective coefficient of each v_invest[peaker, d] is
+    """The objective coefficient of each v_invest[peaker, d] is
     unitsize·annu[d]·pd_branch_weight[d] = 525 / 262.5 / 1575 / 787.5.
     Asserted on the model inputs (annu, weight, unitsize=1) — with the
-    §15.1 objective equality pinning the LP-level product end-to-end."""
+    objective equality pinning the LP-level product end-to-end."""
     data, _sol = _resolved
     annu = {str(r["e"]): None for r in []}  # noqa: F841 — clarity below
     annu = {str(r["d"]): float(r["value"])
@@ -174,9 +171,9 @@ def test_recourse_edd_lineage_filtered(_resolved):
 
 @pytest.mark.solver
 def test_recourse_committed_output_realized_only(recourse_wf):
-    """§11.1, R3 re-grounded (forecasts-only, fan-at-first): the committed
+    """Forecasts-only, fan-at-first: the committed
     v_invest output carries ONLY the real-named (trunk) periods — branch
-    rows are horizon-output-only (D8).  This fixture is FAN-AT-FIRST: the
+    rows are horizon-output-only.  This fixture is FAN-AT-FIRST: the
     reveal is at the first period p2035, so there is NO pre-reveal
     here-and-now committed stage — every investment is a per-forecast
     wait-and-see decision on the branch rows (p2035_high/low, p2040_high/
@@ -196,13 +193,13 @@ def test_recourse_committed_output_realized_only(recourse_wf):
 
 @pytest.mark.solver
 def test_recourse_per_path_cap_two_leaf_rows(_resolved):
-    """§15.1 / §7.2 (D6), R3 re-grounded: under recourse the entity total
+    """Under recourse the entity total
     cap fans into ONE row per scenario path (peaker × {high, low} of the
     genuine {high, low} fan; no ``__anchor`` path: the period labels have
     no dispatch and no investment) under the ``…_path`` name — the
     legacy single-row ``maxInvest_entity_total`` (which summed all periods,
     210 > 150, and would spuriously bind) is gone.  Each leaf row sums only
-    its own periods; the D2 per-leaf-invest test pins the forecast sums to
+    its own periods; the per-leaf-invest test pins the forecast sums to
     90 (high 60+30) and 120 (low 80+40), both ≤ 150 → non-binding, hence
     objective stays 187 500.  The naive all-``d`` sum 210 asymmetry is the
     proof the caps are per-path."""
@@ -226,7 +223,7 @@ def test_recourse_per_path_cap_two_leaf_rows(_resolved):
 
 @pytest.mark.solver
 def test_recourse_handoff_drops_non_realized(_resolved, recourse_run, caplog):
-    """§10.1 (D7), R3 re-grounded (forecasts-only fan): the handoff
+    """Forecasts-only fan: the handoff
     pre-filter drops ALL branch-named v_invest rows (both forecasts) BEFORE
     the commit loop, debug-logging the dropped mass (high 60+30 + low 80+40
     = 210 across 4 branch periods), and commits only the real-named periods.
@@ -266,7 +263,7 @@ def test_recourse_handoff_drops_non_realized(_resolved, recourse_run, caplog):
 
 @pytest.mark.solver
 def test_recourse_no_invest_na_constraints(_resolved):
-    """§13 (K): the fan starts at the solve's first step, so
+    """The fan starts at the solve's first step, so
     pd_non_anticipativity is empty — no invest-NA constraint exists."""
     data, _sol = _resolved
     pdna = data.pd_non_anticipativity

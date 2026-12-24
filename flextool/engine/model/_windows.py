@@ -42,14 +42,12 @@ import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import in_solve_order
+from flextool.engine.input._axis_enums import keys_utf8
 
 EPS = 1e-6
 #: Hours of the calendar alignment: a week (Monday 00:00 of the clock's calendar origin) and a day (midnight).
 WEEK, DAY = 168.0, 24.0
-
-
-def _utf8(frame: pl.DataFrame, cols) -> pl.DataFrame:
-    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in cols if c in frame.columns])
 
 
 def clock(d) -> pl.DataFrame:
@@ -60,11 +58,11 @@ def clock(d) -> pl.DataFrame:
     if not _has_rows(raw):
         raise FlexToolConfigError("time windows: the solve has no step clock (solve_data/step_clock); windows need "
                                   "a solve run by the cascade.")
-    out = _utf8(raw, ("d", "t"))
+    out = keys_utf8(raw, ("d", "t"))
     branch = getattr(d, "period_branch", None)
     base = pl.col("d")
     if _has_rows(branch):
-        pairs = (_utf8(branch.select("d_upper", "d"), ("d_upper", "d"))
+        pairs = (keys_utf8(branch.select("d_upper", "d"), ("d_upper", "d"))
                  .filter(pl.col("d_upper") != pl.col("d"))
                  .select(pl.col("d_upper").alias("d"), pl.col("d").alias("_base")).unique(subset=["d"]))
         out = out.join(pairs, on="d", how="left")
@@ -73,7 +71,7 @@ def clock(d) -> pl.DataFrame:
     rp_first = getattr(d, "rp_block_first", None)
     if _has_rows(rp_first):
         # Each representative block is a piece of its own (adjacent blocks stand for different base periods).
-        starts = _utf8(rp_first.select("d", "t"), ("d", "t")).with_columns(_rp=pl.lit(1))
+        starts = keys_utf8(rp_first.select("d", "t"), ("d", "t")).with_columns(_rp=pl.lit(1))
         rp = out.join(starts.select("d").unique(), on="d", how="semi")
         rp = (rp.join(starts, on=["d", "t"], how="left").sort("d", "hour")
               .with_columns(_blk=pl.col("_rp").fill_null(0).cum_sum().over("d"))
@@ -82,7 +80,7 @@ def clock(d) -> pl.DataFrame:
               .drop("_rp", "_blk"))
         out = pl.concat([out.join(starts.select("d").unique(), on="d", how="anti"), rp.select(out.columns)],
                         how="vertical")
-    missing = _utf8(d.dt.select("d", "t"), ("d", "t")).join(out, on=["d", "t"], how="anti")
+    missing = keys_utf8(d.dt.select("d", "t"), ("d", "t")).join(out, on=["d", "t"], how="anti")
     if missing.height > 0:
         raise FlexToolConfigError(f"time windows: step {missing.row(0)} of the solve has no step clock row.")
     return out.select("d", "t", "base", "hour", "duration", "end", "calendar", "piece_start", "piece_end")
@@ -95,7 +93,7 @@ def time_path(d, clk: pl.DataFrame) -> pl.DataFrame:
     lag = getattr(d, "dtttdt", None)
     if not _has_rows(lag):
         return pl.DataFrame(schema={c: pl.Utf8 for c in ("d", "t", "d_prev", "t_prev")})
-    lag = (_utf8(lag.select("d", "t", "d_previous", "t_previous_within_solve"),
+    lag = (keys_utf8(lag.select("d", "t", "d_previous", "t_previous_within_solve"),
                  ("d", "t", "d_previous", "t_previous_within_solve"))
            .rename({"d_previous": "d_prev", "t_previous_within_solve": "t_prev"})
            .drop_nulls())
@@ -107,12 +105,12 @@ def time_path(d, clk: pl.DataFrame) -> pl.DataFrame:
                    & (pl.col("piece_start").is_null() | (pl.col("hour") > pl.col("piece_start") + EPS))))
     rp_first = getattr(d, "rp_block_first", None)
     if _has_rows(rp_first):
-        out = out.join(_utf8(rp_first.select("d", "t"), ("d", "t")), on=["d", "t"], how="anti")
+        out = out.join(keys_utf8(rp_first.select("d", "t"), ("d", "t")), on=["d", "t"], how="anti")
     return out.select("d", "t", "d_prev", "t_prev")
 
 
 def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, what: str, entity: str,
-                 names: "dict[str, str] | None" = None) -> pl.DataFrame:
+                 dt: pl.DataFrame, names: "dict[str, str] | None" = None) -> pl.DataFrame:
     """``(*keys, d, t, w_start, w_end, w_key, closes)``: for each entity (``keys``) and step of its periods, the
     window of length ``lengths.value`` (``(*keys, d, value)``, hours) that holds the step; ``w_start`` / ``w_end`` in
     hours from the start of the timeline, cut by the step's gap-free piece; ``w_key`` the window's key: the start of
@@ -120,7 +118,7 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
     (a solve that starts inside a window cuts ``w_start`` at its first step, the solve that continues it does not
     know that cut); ``closes``: the step ends at ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
     e.g. ``storage``; ``names`` maps a key value to the name to show), the parameter ``what``, the length and the
-    step."""
+    step (the first in solve order, ``dt``)."""
     w = lengths.select(*keys, pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("W"))
     steps = w.join(clk, on="d", how="inner")
     cal = pl.col("calendar")
@@ -137,7 +135,7 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
     steps = steps.with_columns(_ne=pl.col("_ns") + pl.col("W"))
     crossing = steps.filter(pl.col("end") > pl.col("_ne") + EPS)
     if crossing.height > 0:
-        row = crossing.sort(*keys, "d", "hour").row(0, named=True)
+        row = in_solve_order(crossing, dt, by=tuple(keys), step="t").row(0, named=True)
         name = "', '".join((names or {}).get(str(row[k]), str(row[k])) for k in keys)
         raise FlexToolConfigError(
             f"{entity} '{name}': {what} {row['W']:g} h puts a window boundary inside the time step '{row['t']}' of "
@@ -302,7 +300,7 @@ def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entit
     """The fixed windows of ``lengths`` (``(*keys, d, value)``, hours) that close in the solve; None without one
     (``what``, ``entity``, ``names``: :func:`step_windows`)."""
     clk = clock(d)
-    steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+    steps = step_windows(clk, lengths, keys, what=what, entity=entity, dt=d.dt, names=names)
     closing = steps.filter(pl.col("closes"))
     if closing.height == 0:
         return None
@@ -339,7 +337,7 @@ def unseen_windows(d, lengths: pl.DataFrame, keys: list[str], fw: "FixedWindows 
         clk, steps = fw.clk, fw.steps
     else:
         clk = clock(d)
-        steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+        steps = step_windows(clk, lengths, keys, what=what, entity=entity, dt=d.dt, names=names)
     held = (steps.join(done, on=["d", "t"], how="semi")
             .join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
             .select(*keys, pl.col("base").alias("period"), "w_key", "w_start", "w_end").unique())
@@ -376,8 +374,8 @@ def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, 
     the path (``(*keys, d_end, t_end, d_first, t_first, reached)``, :func:`window_firsts`); None when no entity has
     a window there."""
     clk = clock(d)
-    steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
-    held = steps.join(_utf8(at.select("d", "t"), ("d", "t")), on=["d", "t"], how="semi")
+    steps = step_windows(clk, lengths, keys, what=what, entity=entity, dt=d.dt, names=names)
+    held = steps.join(keys_utf8(at.select("d", "t"), ("d", "t")), on=["d", "t"], how="semi")
     if held.height == 0:
         return None
     held = held.join(clk.select("d", "t", pl.col("base").alias("period")), on=["d", "t"], how="inner")

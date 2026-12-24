@@ -178,14 +178,6 @@ jobs:
           if (Test-Path flextool/tests) { throw "flextool/tests is still checked out" }
           if (-not (Test-Path flextool/flextool/__init__.py)) { throw "flextool is not checked out" }
           git -C flextool log -1 --format="FlexTool %H %s"
-      - name: Build odfpy wheel
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          # odfpy (a FlexTool dependency) is published only as an sdist, and
-          # the embedded Python cannot build it (see above). It is pure
-          # Python, so a wheel built with the runner's Python works there.
-          python -m pip wheel --no-deps odfpy -w wheelhouse
-          Get-ChildItem wheelhouse
       - name: Install FlexTool into embedded Python
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -194,7 +186,7 @@ jobs:
           # the bundle has one copy of it and the self-update's `git pull`
           # takes effect (it reinstalls with `pip install -e`, which brings in
           # new dependencies).
-          ./python.exe -m pip install --no-build-isolation --find-links ../wheelhouse -e ../flextool
+          ./python.exe -m pip install --no-build-isolation -e ../flextool
           ./python.exe -m pip list
           # Leave the clone as cloned (no build/ or *.egg-info in the bundle).
           git -C ../flextool clean -fdxq

@@ -1,6 +1,6 @@
 """Row access and value readers the validators share: parameter-value rows (:func:`_pv_rows`), explicit
 values of a class or an arc, string values, the numeric screens (:func:`_first_bad`, :func:`_raw_numbers`,
-:func:`_bad_hit`) and the message helper :func:`_where`.
+:func:`_bad_hit`, :func:`_has_hit`) and the message helper :func:`_where`.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -38,8 +38,9 @@ def _pv_rows(src, entity_class: str, parameter: str) -> Iterable:
 
 
 def _parsed_then_evict(pv):
-    """Parse ``pv``'s value and drop spinedb-api's cached parse right away (Track A eviction contract, see
-    ``SpineDBBackend.parameter_values``), so a validator never keeps every series of a class parsed at once."""
+    """Parse ``pv``'s value and drop spinedb-api's cached parse on the item right away, so a validator never
+    keeps every series of a class parsed at once (the backend's own reads never cache a parse, see
+    ``spinedb_backend._backend.decode_value``)."""
     value = pv["parsed_value"]
     item = getattr(pv, "mapped_item", None)
     if item is not None:
@@ -155,7 +156,7 @@ _RAW_RANK = re.compile(rb'"rank"\s*:\s*\d+')
 
 
 def _raw_numbers(raw, kind: str):
-    """The numeric elements of a ``float`` / ``map`` / ``time_series`` value read from its database JSON (one
+    """The numeric elements of a ``float`` / ``map`` value read from its database JSON (one
     ``json.loads``, the values as numpy arrays; no spinedb-api parse), or None when the fast read cannot tell
     (another type, booleans or strings among the values, an unknown nested value): the caller then parses."""
     if isinstance(raw, str):
@@ -165,7 +166,7 @@ def _raw_numbers(raw, kind: str):
             return [np.array([float(raw)])]
         except ValueError:
             return None
-    if kind not in ("map", "time_series"):
+    if kind != "map":
         return None
     if b"\\" not in raw and b'"float"' not in raw:
         # Byte-level read (no JSON parse): outside the quoted strings (the keys, labels and stamps; no escape, so
@@ -205,7 +206,7 @@ def _raw_numbers(raw, kind: str):
             out.append(arr.astype(float, copy=False))
             continue
         for e in elements:
-            if isinstance(e, dict) and e.get("type") in ("map", "time_series"):
+            if isinstance(e, dict) and e.get("type") == "map":
                 stack.append(e)
             elif isinstance(e, (int, float)) and not isinstance(e, bool):
                 out.append(np.array([float(e)]))
@@ -226,6 +227,16 @@ def _bad_hit(pv, bad, numbers=_UNREAD) -> tuple[str | None, float] | None:
     if numbers is not None and not any(arr.size and np.any(bad(arr)) for arr in numbers):
         return None
     return _first_bad(_parsed_then_evict(pv), bad)
+
+
+def _has_hit(pv, bad, numbers=_UNREAD) -> bool:
+    """Whether ``bad`` holds for an element of ``pv``'s value (:func:`_bad_hit` without naming the key): the
+    numeric screen decides when it can read the value, and the value is parsed only when it cannot."""
+    if numbers is _UNREAD:
+        numbers = _raw_numbers(pv["value"], pv["type"])
+    if numbers is not None:
+        return any(arr.size and np.any(bad(arr)) for arr in numbers)
+    return _first_bad(_parsed_then_evict(pv), bad) is not None
 
 
 def _where(alt: str, key: str | None) -> str:

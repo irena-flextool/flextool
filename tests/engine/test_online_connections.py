@@ -310,13 +310,10 @@ def test_online_projection_equals_emit(mixed) -> None:
     assert _p(fd.pdt_online_integer) == {"coal_chp", "west_north"}
 
 
-def test_methods_mapping_copies_equal() -> None:
-    """The engine's copy of METHODS_MAPPING equals the input derivation's, and two-way connections with a startup
-    method map to their flow-shape method."""
-    from flextool.engine.preprocess.params._derived._process_method import _METHODS_MAPPING
+def test_two_way_connections_with_startup_keep_their_flow_shape() -> None:
+    """Two-way connections with a startup method map to the flow-shape method of their transfer method."""
     from flextool.input_derivation._specs import METHODS_MAPPING
 
-    assert _METHODS_MAPPING == METHODS_MAPPING
     for st in ("linear", "binary"):
         assert METHODS_MAPPING[("regular", st, "fork_no")] == "method_2way_2var_exclude"
         assert METHODS_MAPPING[("no_losses_no_variable_cost", st, "fork_no")] == "method_2way_1var_off"
@@ -497,7 +494,7 @@ def test_connection_online_outputs(tmp_path_factory) -> None:
                       output_config_path=str(package_data_path("schemas/default_plots.yaml")),
                       write_methods=["csv"], fallback_output_location=str(work),
                       raw_output_dir=str(work / "output_raw"), solution=last.solution, solve_name=last.solve_name,
-                      solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                      flex_data=last.flex_data,
                       flex_data_provider=FlexDataProvider())
     finally:
         os.chdir(cwd)

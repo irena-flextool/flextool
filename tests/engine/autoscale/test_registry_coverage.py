@@ -1,21 +1,17 @@
-"""Registry coverage: every parameter / variable / constraint named in
-FlexTool must have a Layer-2 quantity-type / family registration.
+"""Registry coverage: every parameter has a quantity type, every variable /
+constraint named in FlexTool has a Layer-2 family registration.
 
-This test is the future-proofing layer for the autoscaler.  Phase 0c
-populated :data:`flextool.engine.autoscale._quantity_types.
-PARAMETER_TYPES` from the parameter_definition descriptions in
-``templates/input_data_template.sqlite``; phase 1c populated
-:data:`VARIABLE_FAMILIES` and :data:`CONSTRAINT_FAMILIES` from every
-``add_var`` / ``add_cstr`` call site in ``flextool/engine/``.
+:data:`flextool.engine.autoscale._quantity_types.PARAMETER_TYPES` holds the
+quantity types of the schema parameters (read by the docs build, not by
+Layer 2); :data:`VARIABLE_FAMILIES` and
+:data:`CONSTRAINT_FAMILIES` the Layer-2 families of every ``add_var`` /
+``add_cstr`` call site in ``flextool/engine/``.
 
 What this test pins:
 
 * **Parameter coverage** — for every ``(parameter_name, entity_class)``
-  pair the template DB declares, ``PARAMETER_TYPES`` must have an
-  entry.  A new parameter added by a model author MUST also be
-  registered here, otherwise Layer 2 would silently skip its scaling
-  contribution.  Phase 0c was exhaustive; this test guards against
-  drift.
+  pair the schema declares, ``PARAMETER_TYPES`` must have an entry, so
+  the parameter reference shows its unit.
 * **Variable coverage** — every string literal passed to ``add_var``
   in non-test, non-autoscale engine sources must appear in
   ``VARIABLE_FAMILIES``.  A new variable that the autoscaler does not
@@ -26,7 +22,10 @@ What this test pins:
   ``_p`` / ``_n`` / ``_linear`` / ``_integer`` suffix-strip rules).
   Dynamic constraint names (``f"maxOnline_{suffix}"``) are out of
   scope for the static grep — the prefix entry in
-  ``CONSTRAINT_FAMILIES`` covers them transparently.
+  ``CONSTRAINT_FAMILIES`` covers them transparently.  The prefix step
+  also resolves a literal that merely extends a registered key
+  (``maxFlow_new`` → ``maxFlow``), so this test cannot flag such a
+  name: register it under its own name.
 
 We deliberately use a regex scan rather than AST parsing: the
 ``add_var`` / ``add_cstr`` call shape is unambiguous (the name is
@@ -125,6 +124,22 @@ def test_parameter_registry_covers_schema(schema_db_url: str) -> None:
     )
 
 
+def test_parameter_registry_names_only_current_parameters() -> None:
+    """Every ``PARAMETER_TYPES`` key is a parameter of the shipped schema or a node parameter the storage view
+    makes of a ``storage`` parameter (``NODE_PARAMETERS``, ``BUILT_IN_ENGINE_PARAMETERS``, the ``node__profile``
+    method and fees).  A name of an older data version has no reader: every run migrates the database first."""
+    from flextool.engine.autoscale._quantity_types import PARAMETER_TYPES
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS, PROFILE_FEES
+    from flextool.update_flextool.shipped_schema import shipped_schema
+
+    allowed = {(name, cls) for (cls, name) in shipped_schema().parameters}
+    allowed |= {(name, "node") for name in NODE_PARAMETERS.values()}
+    allowed |= {(name, cls) for (cls, name) in BUILT_IN_ENGINE_PARAMETERS.values()}
+    allowed |= {(name, "node__profile") for name in ("profile_method", *PROFILE_FEES)}
+    stale = sorted(set(PARAMETER_TYPES) - allowed)
+    assert not stale, f"PARAMETER_TYPES keys that name no current parameter: {stale}"
+
+
 def test_variable_registry_covers_engine_sources() -> None:
     """Every static ``add_var("name", ...)`` literal has a
     :class:`VarFamily` registration in :data:`VARIABLE_FAMILIES`.
@@ -218,7 +233,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "maxInputFlow_online_linear", "maxInputFlow_online_integer",
     "maxFlow_online_shutdown_linear", "maxFlow_online_shutdown_integer",
     "maxInputFlow_online_shutdown_linear", "maxInputFlow_online_shutdown_integer",
-    # c14c critique item 1 — the pre-shutdown twin's per-successor rows at a branch point.
+    # The pre-shutdown twin's per-successor rows at a branch point.
     "maxFlow_online_shutdown_branch_linear", "maxFlow_online_shutdown_branch_integer",
     "maxInputFlow_online_shutdown_branch_linear", "maxInputFlow_online_shutdown_branch_integer",
     "maxFlow_back_online_linear", "maxFlow_back_online_integer",
@@ -306,7 +321,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "process_constraint_greater_than_window_total",
     "storage_holding_advance", "storage_holding_advance_group", "storage_holding_delay",
     "storage_holding_delay_group", "storage_holding_baseline", "storage_holding_baseline_group",
-    # Q16 (#52, #58) per-path stochastic caps — model/core/_co2.py ``_eq_co2_max_total`` and
+    # Per-path stochastic caps (#52, #58) — model/core/_co2.py ``_eq_co2_max_total`` and
     # _commodity_ladder.py ``_eq_tier_cap_cumulative`` pass the constraint name as a variable
     # (legacy vs "_path"), so the literal grep above cannot see the "_path" shape.
     "co2_max_total", "co2_max_total_path",

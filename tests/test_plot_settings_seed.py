@@ -17,6 +17,7 @@ Key invariants asserted:
   ``categories.*`` and ``scenarios`` are never pruned;
 * key order is preserved on dump (= stacking order);
 * bare ``"#RRGGBB"`` and ``{color, neg_color}`` values round-trip;
+* a new name takes the first palette color unused in its section (two comparisons never share one);
 * a pass that adds + prunes nothing is a no-op (returns ``False``, file
   untouched);
 * the dispatch seed is add-only (does not prune);
@@ -34,7 +35,7 @@ import pytest
 import yaml
 
 from flextool.scenario_comparison.config_builder import (
-    assign_palette_colors,
+    add_names_with_unused_colors,
     discover_dispatch_entities,
 )
 from flextool.scenario_comparison.data_models import DispatchMappings
@@ -143,14 +144,31 @@ def test_discover_empty_scenarios_filtered():
     assert discovered["scenarios"] == ["S1"]
 
 
-def test_assign_palette_colors_stable_and_special():
-    colors = assign_palette_colors(["a", "b", "internal_losses"])
-    assert colors["internal_losses"] == "darkgray"  # special fixed
-    assert colors["a"].startswith("#") and len(colors["a"]) == 7
-    # Stable: same start index gives same colors.
-    assert assign_palette_colors(["a", "b"]) == {
-        "a": colors["a"], "b": colors["b"],
-    }
+def _palette(name: str) -> list[str]:
+    from matplotlib import colormaps
+    from matplotlib.colors import to_hex
+
+    return [to_hex(c) for c in colormaps[name].colors]
+
+
+TAB10, TAB20 = _palette("tab10"), _palette("tab20")
+
+
+def test_new_names_take_the_first_unused_palette_color():
+    """By hand: a section holding tab20[0] (named) and tab20[2] (as a {color} mapping) gives the next two names
+    tab20[1] and tab20[3]; a special token keeps its fixed color; an existing name (other case) is left alone."""
+    section = {"a": TAB20[0], "b": {"color": TAB20[2].upper(), "neg_color": "#000000"}}
+    assert add_names_with_unused_colors(section, ["c", "internal_losses", "A", "d"], entity_class="unit") is True
+    assert section == {"a": TAB20[0], "b": {"color": TAB20[2].upper(), "neg_color": "#000000"},
+                       "c": TAB20[1], "internal_losses": "darkgray", "d": TAB20[3]}
+    assert add_names_with_unused_colors(section, ["C"], entity_class="unit") is False
+
+
+def test_a_full_palette_continues_with_the_least_used_color():
+    """By hand: ten scenarios use tab10 once each, the eleventh name takes tab10[0], the twelfth tab10[1]."""
+    section = {f"s{i}": TAB10[i] for i in range(10)}
+    add_names_with_unused_colors(section, ["x", "y"], use_tab10=True)
+    assert (section["x"], section["y"]) == (TAB10[0], TAB10[1])
 
 
 # --------------------------------------------------------------------------
@@ -158,22 +176,21 @@ def test_assign_palette_colors_stable_and_special():
 # --------------------------------------------------------------------------
 
 def test_writer_inserts_under_correct_subsections(settings_file: Path):
+    """By hand: flowGroup holds solar (#F4B400) and wind (#4FC3F7), none from tab20, so thermal gets tab20[0];
+    the empty unit / connection sections give their first names tab20[0]; scenarios hold S0 (#aaaaaa), so S1
+    gets tab10[0]."""
     changed = seed_colors_into_plot_settings(
         settings_file,
-        {
-            "flowGroup": {"thermal": "#111111"},
-            "unit": {"gas_turbine": "#222222"},
-            "connection": {"DC_tie": "#333333"},
-        },
-        {"S1": "#444444"},
+        {"flowGroup": ["thermal"], "unit": ["gas_turbine"], "connection": ["DC_tie"]},
+        ["S1"],
     )
     assert changed is True
     data = _load(settings_file)
 
-    assert data["entities"]["flowGroup"]["thermal"] == "#111111"
-    assert data["entities"]["unit"]["gas_turbine"] == "#222222"
-    assert data["entities"]["connection"]["DC_tie"] == "#333333"
-    assert data["scenarios"]["S1"] == "#444444"
+    assert data["entities"]["flowGroup"]["thermal"] == TAB20[0]
+    assert data["entities"]["unit"]["gas_turbine"] == TAB20[0]
+    assert data["entities"]["connection"]["DC_tie"] == TAB20[0]
+    assert data["scenarios"]["S1"] == TAB10[0]
 
 
 def test_writer_add_preserves_existing_entries_order_and_values(
@@ -181,30 +198,31 @@ def test_writer_add_preserves_existing_entries_order_and_values(
 ):
     """New names are appended AFTER existing ones; existing order + values
     are untouched."""
-    seed_colors_into_plot_settings(
-        settings_file,
-        {"flowGroup": {"thermal": "#111111", "battery": "#999999"}},
-        {},
-    )
+    seed_colors_into_plot_settings(settings_file, {"flowGroup": ["thermal", "battery"]}, [])
     data = _load(settings_file)
     grp = data["entities"]["flowGroup"]
     # Existing entries first, in original order, with original values.
     assert list(grp.keys()) == ["solar", "wind", "thermal", "battery"]
     assert grp["solar"] == "#F4B400"
     assert grp["wind"] == "#4FC3F7"
-    # New entries appended with the supplied colors.
-    assert grp["thermal"] == "#111111"
-    assert grp["battery"] == "#999999"
+    # New entries appended with the first two unused palette colors.
+    assert grp["thermal"] == TAB20[0]
+    assert grp["battery"] == TAB20[1]
+
+
+def test_two_comparisons_never_share_a_scenario_color(tmp_path: Path):
+    """Comparison A seeds [coal_1, wind_1], comparison B [coal_chp_1, wind_1]: coal_chp_1 takes the next unused
+    color, not coal_1's (before: both tab10[0], by position in each subset)."""
+    p = tmp_path / "plot_settings.yaml"
+    p.write_text("", encoding="utf-8")
+    seed_colors_into_plot_settings(p, {}, ["coal_1", "wind_1"])
+    seed_colors_into_plot_settings(p, {}, ["coal_chp_1", "wind_1"])
+    assert _load(p)["scenarios"] == {"coal_1": TAB10[0], "wind_1": TAB10[1], "coal_chp_1": TAB10[2]}
 
 
 def test_writer_never_overwrites_existing_color(settings_file: Path):
-    """A wanted name that already exists keeps the USER's color, not the
-    seed's."""
-    changed = seed_colors_into_plot_settings(
-        settings_file,
-        {"flowGroup": {"solar": "#000000"}},  # different color, already present
-        {},
-    )
+    """A wanted name that already exists keeps the USER's color."""
+    changed = seed_colors_into_plot_settings(settings_file, {"flowGroup": ["solar"]}, [])
     assert changed is False  # nothing added
     data = _load(settings_file)
     assert data["entities"]["flowGroup"]["solar"] == "#F4B400"  # unchanged
@@ -215,33 +233,23 @@ def test_writer_case_insensitive_dedup(tmp_path: Path):
     p.write_text(
         'entities:\n  unit:\n    Coal: "#212121"\n', encoding="utf-8"
     )
-    changed = seed_colors_into_plot_settings(
-        p, {"unit": {"coal": "#222222"}}, {}
-    )
+    changed = seed_colors_into_plot_settings(p, {"unit": ["coal"]}, [])
     assert changed is False
     data = _load(p)
     assert list(data["entities"]["unit"].keys()) == ["Coal"]
 
 
 def test_writer_idempotent(settings_file: Path):
-    seed_colors_into_plot_settings(
-        settings_file,
-        {"unit": {"coal_plant": "#222222"}},
-        {"S1": "#444444"},
-    )
+    seed_colors_into_plot_settings(settings_file, {"unit": ["coal_plant"]}, ["S1"])
     after_first = settings_file.read_text(encoding="utf-8")
-    changed = seed_colors_into_plot_settings(
-        settings_file,
-        {"unit": {"coal_plant": "#999999"}},  # same name, different color
-        {"S1": "#999999"},
-    )
+    changed = seed_colors_into_plot_settings(settings_file, {"unit": ["coal_plant"]}, ["S1"])
     assert changed is False
     assert settings_file.read_text(encoding="utf-8") == after_first
 
 
 def test_writer_no_change_returns_false(settings_file: Path):
     before = settings_file.read_text(encoding="utf-8")
-    changed = seed_colors_into_plot_settings(settings_file, {}, {})
+    changed = seed_colors_into_plot_settings(settings_file, {}, [])
     assert changed is False
     assert settings_file.read_text(encoding="utf-8") == before
 
@@ -251,12 +259,10 @@ def test_writer_creates_missing_subsection(tmp_path: Path):
     p.write_text(
         'entities:\n  group:\n    solar: "#F4B400"\n', encoding="utf-8"
     )
-    changed = seed_colors_into_plot_settings(
-        p, {"connection": {"AC_link": "#333333"}}, {}
-    )
+    changed = seed_colors_into_plot_settings(p, {"connection": ["AC_link"]}, [])
     assert changed is True
     data = _load(p)
-    assert data["entities"]["connection"]["AC_link"] == "#333333"
+    assert data["entities"]["connection"]["AC_link"] == TAB20[0]
     assert data["entities"]["group"]["solar"] == "#F4B400"
 
 
@@ -264,13 +270,11 @@ def test_writer_creates_missing_sections(tmp_path: Path):
     """File with no entities / scenarios sections at all."""
     p = tmp_path / "plot_settings.yaml"
     p.write_text("categories:\n  costs:\n    co2: '#4d4d4d'\n", encoding="utf-8")
-    changed = seed_colors_into_plot_settings(
-        p, {"unit": {"u1": "#111111"}}, {"S1": "#222222"}
-    )
+    changed = seed_colors_into_plot_settings(p, {"unit": ["u1"]}, ["S1"])
     assert changed is True
     data = _load(p)
-    assert data["entities"]["unit"]["u1"] == "#111111"
-    assert data["scenarios"]["S1"] == "#222222"
+    assert data["entities"]["unit"]["u1"] == TAB20[0]
+    assert data["scenarios"]["S1"] == TAB10[0]
     # Original category content preserved.
     assert data["categories"]["costs"]["co2"] == "#4d4d4d"
 
@@ -279,12 +283,10 @@ def test_writer_empty_file(tmp_path: Path):
     """An empty (None) file loads as {} and seeds cleanly."""
     p = tmp_path / "plot_settings.yaml"
     p.write_text("", encoding="utf-8")
-    changed = seed_colors_into_plot_settings(
-        p, {"unit": {"u1": "#111111"}}, {}
-    )
+    changed = seed_colors_into_plot_settings(p, {"unit": ["u1"]}, [])
     assert changed is True
     data = _load(p)
-    assert data["entities"]["unit"]["u1"] == "#111111"
+    assert data["entities"]["unit"]["u1"] == TAB20[0]
 
 
 # --------------------------------------------------------------------------
@@ -304,9 +306,7 @@ def test_writer_preserves_key_order_on_dump(tmp_path: Path):
     )
     # Add nothing to unit but trigger a write via a new connection entry, so
     # the dump round-trips the unit subsection.
-    seed_colors_into_plot_settings(
-        p, {"connection": {"c1": "#040404"}}, {}
-    )
+    seed_colors_into_plot_settings(p, {"connection": ["c1"]}, [])
     data = _load(p)
     # Original (non-alphabetical) order is preserved exactly.
     assert list(data["entities"]["unit"].keys()) == ["zzz", "aaa", "mmm"]
@@ -323,27 +323,11 @@ def test_writer_hex_and_neg_color_round_trip(tmp_path: Path):
         '      neg_color: "#9c3010"\n',
         encoding="utf-8",
     )
-    seed_colors_into_plot_settings(p, {"unit": {"new_u": "#abcdef"}}, {})
+    seed_colors_into_plot_settings(p, {"unit": ["new_u"]}, [])
     data = _load(p)
     # Bare hex round-trips identically.
     assert data["entities"]["unit"]["coal_plant"] == "#1f4ea8"
     # {color, neg_color} dict round-trips identically.
-    assert data["entities"]["unit"]["chp"] == {
-        "color": "#E64A19",
-        "neg_color": "#9c3010",
-    }
-
-
-def test_writer_accepts_dict_color_values(tmp_path: Path):
-    """A seeded value may itself be a {color, neg_color} dict."""
-    p = tmp_path / "plot_settings.yaml"
-    p.write_text("entities:\n  unit: {}\n", encoding="utf-8")
-    seed_colors_into_plot_settings(
-        p,
-        {"unit": {"chp": {"color": "#E64A19", "neg_color": "#9c3010"}}},
-        {},
-    )
-    data = _load(p)
     assert data["entities"]["unit"]["chp"] == {
         "color": "#E64A19",
         "neg_color": "#9c3010",
@@ -359,8 +343,8 @@ def test_writer_prune_removes_stale_entities(settings_file: Path):
     # Keep only 'solar' (drop 'wind'), add 'newgrp'.
     changed = seed_colors_into_plot_settings(
         settings_file,
-        {"flowGroup": {"newgrp": "#111111"}},
-        {},
+        {"flowGroup": ["newgrp"]},
+        [],
         prune_entities={"flowGroup": {"solar", "newgrp"}},
     )
     assert changed is True
@@ -368,7 +352,7 @@ def test_writer_prune_removes_stale_entities(settings_file: Path):
     grp = data["entities"]["flowGroup"]
     assert "wind" not in grp  # pruned
     assert grp["solar"] == "#F4B400"  # kept
-    assert grp["newgrp"] == "#111111"  # added
+    assert grp["newgrp"] == TAB20[0]  # added
 
 
 def test_writer_prune_is_case_insensitive(tmp_path: Path):
@@ -379,7 +363,7 @@ def test_writer_prune_is_case_insensitive(tmp_path: Path):
     )
     # keep set is lowercased; 'Coal' should survive, 'Gas' should be pruned.
     changed = seed_colors_into_plot_settings(
-        p, {}, {}, prune_entities={"unit": {"coal"}}
+        p, {}, [], prune_entities={"unit": {"coal"}}
     )
     assert changed is True
     data = _load(p)
@@ -393,7 +377,7 @@ def test_writer_prune_never_touches_categories_or_scenarios(
     seed_colors_into_plot_settings(
         settings_file,
         {},
-        {},
+        [],
         # Empty keep sets for every class -> would prune everything in
         # entities, but categories / scenarios must be untouched.
         prune_entities={"flowGroup": set(), "unit": set(),
@@ -411,14 +395,14 @@ def test_writer_prune_none_is_add_only(settings_file: Path):
     """prune_entities=None must not remove anything."""
     seed_colors_into_plot_settings(
         settings_file,
-        {"flowGroup": {"newgrp": "#111111"}},
-        {},
+        {"flowGroup": ["newgrp"]},
+        [],
         prune_entities=None,
     )
     data = _load(settings_file)
     grp = data["entities"]["flowGroup"]
     assert "solar" in grp and "wind" in grp  # nothing pruned
-    assert grp["newgrp"] == "#111111"
+    assert grp["newgrp"] == TAB20[0]
 
 
 def test_writer_prune_only_no_add_returns_true_when_stale(settings_file: Path):
@@ -426,7 +410,7 @@ def test_writer_prune_only_no_add_returns_true_when_stale(settings_file: Path):
     changed = seed_colors_into_plot_settings(
         settings_file,
         {},
-        {},
+        [],
         prune_entities={"flowGroup": {"solar"}},  # drop wind
     )
     assert changed is True
@@ -440,7 +424,7 @@ def test_writer_prune_only_no_stale_returns_false(settings_file: Path):
     changed = seed_colors_into_plot_settings(
         settings_file,
         {},
-        {},
+        [],
         prune_entities={"flowGroup": {"solar", "wind"}},
     )
     assert changed is False
@@ -461,9 +445,7 @@ def test_writer_never_touches_bundled_package_file():
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td) / "plot_settings.yaml"
         proj.write_text(before, encoding="utf-8")
-        seed_colors_into_plot_settings(
-            proj, {"unit": {"brand_new_unit": "#abcabc"}}, {}
-        )
+        seed_colors_into_plot_settings(proj, {"unit": ["brand_new_unit"]}, [])
     assert bundled.read_text(encoding="utf-8") == before
 
 

@@ -1,4 +1,4 @@
-"""Regression guard for the execution log (specs/execution_log_redesign.md, Phase 2).
+"""Regression guard for the execution log (specs/execution_log_redesign.md).
 
 Runs a set of cheap test scenarios through ``cmd_run_flextool`` (a subprocess: the console log exactly as the GUI
 and the run log get it, HiGHS' output included) and lints each log with ``tests/_support/log_lint.py``:

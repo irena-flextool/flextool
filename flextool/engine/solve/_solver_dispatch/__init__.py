@@ -87,9 +87,11 @@ from flextool.engine.solve._solver_dispatch._commercial_options import (
 )
 from flextool.engine.solve._solver_dispatch._run_checks import (
     check_run_solver_options,
+    check_run_solver_settings as check_run_solver_settings,
     check_run_solver_wrappers as check_run_solver_wrappers,
     local_solver_wrapper as local_solver_wrapper,
     reset_run_warnings as reset_run_warnings,
+    screen_solver_option_file,
     untrusted_option_file_problems,
     warn_solver_precommands as warn_solver_precommands,
 )
@@ -111,6 +113,7 @@ __all__ = [
     "_parse_highs_opt_file",
     "_resolve_effective_highs_options",
     "check_database_solver_option",
+    "screen_solver_option_file",
     "untrusted_option_file_problems",
     "check_run_solver_options",
     "drop_flextool3_highs_option",

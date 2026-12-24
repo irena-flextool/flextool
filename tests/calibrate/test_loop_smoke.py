@@ -51,11 +51,11 @@ def test_run_calibration_smoke(tmp_path: Path):
         slack_threshold_mwh=1.0,
         damping_first=0.5,
         damping_remaining=0.5,
-        over_build_tightness=0.0,
         warm_start_cache_dir=tmp_path / "cache",
         work_dir=tmp_path / "work",
         out_root=tmp_path / "out",
         debug=False,
+        sizing="uniform",
     )
 
     result = run_calibration(url, SCENARIO, config)

@@ -8,14 +8,13 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import subprocess
 import sys
 import threading
 from pathlib import Path
 
-from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
+from flextool._child_python import SAFE_PATH_FLAG, pip_env
+from flextool import project_paths
 from flextool.gui.project_utils import get_projects_dir
-from flextool.gui.settings_io import save_project_settings
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
@@ -48,6 +47,13 @@ def _unlink_sqlite(db_path: Path) -> None:
                 time.sleep(0.5)
 
 
+def migrate_new_database_cmd(db_path: Path | str) -> list[str]:
+    """The child command that migrates the database *db_path* an import has just built to the current version
+    (``flextool-migrate-database --new-database``): run as a step of the job, so the notes the migration steps print
+    (values they moved or removed) are in the job's log."""
+    return [sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_migrate_database", str(db_path), "--new-database"]
+
+
 class ConversionMixin:
     """The main window's file conversions and auxiliary jobs."""
 
@@ -55,7 +61,7 @@ class ConversionMixin:
 
     @safe_callback
     def _on_convert_source(self) -> None:
-        """Convert the selected input source between xlsx and sqlite formats."""
+        """Convert the selected input source: a workbook (xlsx, ods) to sqlite, a sqlite to xlsx."""
         if not self.input_source_mgr or not self.current_project:
             return
 
@@ -63,10 +69,13 @@ class ConversionMixin:
         if len(selected) != 1:
             return
 
-        source_name, _status = selected[0]
+        source, _status = selected[0]
+        if source.external_rel_path:
+            return  # an external file is converted in its own folder by hand, never moved into the project
+        source_name = source.name
         ext = Path(source_name).suffix.lower()
 
-        if ext == ".xlsx":
+        if ext in (".xlsx", ".ods"):
             self._convert_xlsx_to_sqlite(source_name)
         elif ext == ".sqlite":
             self._convert_sqlite_to_xlsx(source_name)
@@ -252,7 +261,9 @@ class ConversionMixin:
         """Migrate an older xlsx to the current version in-place.
 
         Round-trips through a temporary SQLite database:
-        old xlsx → temp sqlite (import + migrate) → updated xlsx.
+        old xlsx → temp sqlite (import + migrate) → updated xlsx.  The workbook as it was is kept beside it as
+        ``<stem>.v<version>.bak.xlsx`` (``migration_backup.kept_workbook_path``; not listed as an input source), and
+        the export writes a work file in ``intermediate/`` that replaces the workbook only when it is complete.
         """
         from flextool.gui.execution_manager import JobType
         from flextool.process_inputs import (
@@ -288,11 +299,15 @@ class ConversionMixin:
         tmp_db_url = sqlite_url_string(tmp_sqlite)
         import_cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, tmp_db_url)]
 
+        # The export's work file: on the project's file system, so it replaces the workbook in one rename.
+        work_dir = project_path / "intermediate"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        work_xlsx = work_dir / f"{xlsx_path.stem}.update.xlsx"
         export_cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
             "flextool.cli.cmd_export_to_tabular",
             tmp_db_url,
-            str(xlsx_path),
+            str(work_xlsx),
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
         ]
 
@@ -308,6 +323,7 @@ class ConversionMixin:
             JobType.CONVERSION,
             f"Update: {source_name} \u2192 version {CURRENT_FLEXTOOL_DB_VERSION}",
             f"format_convert:{source_name}",
+            source_path=xlsx_path,
         )
         mgr = self.execution_mgr
         mgr.append_stdout(job.job_id, f"Updating {source_name} to version {CURRENT_FLEXTOOL_DB_VERSION}\n")
@@ -323,61 +339,47 @@ class ConversionMixin:
             import shutil as _shutil
             success = False
             try:
-                env = child_env(PYTHONUNBUFFERED="1")
-
                 # Step 1: import old Excel into temp sqlite
-                proc = subprocess.Popen(
-                    import_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-                proc.wait()
-
-                if proc.returncode != 0:
-                    mgr.append_stdout(job.job_id, f"\nImport failed (exit code {proc.returncode}).")
+                returncode = mgr.stream_child(job, import_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nImport failed (exit code {returncode}).")
                     return
 
                 # Step 2: migrate temp sqlite to current version
                 mgr.append_stdout(job.job_id, "\nStep 2: Migrating database to current version...")
-                try:
-                    from flextool.update_flextool.db_migration import migrate_database as _migrate
-                    _migrate(str(tmp_sqlite), keep_copy=False)
-                    mgr.append_stdout(job.job_id, "Database migration completed.")
-                except Exception as mig_exc:
-                    mgr.append_stdout(job.job_id, f"Database migration failed: {mig_exc}")
+                migrate_cmd = migrate_new_database_cmd(tmp_sqlite)
+                mgr.append_stdout(job.job_id, " ".join(migrate_cmd))
+                returncode = mgr.stream_child(job, migrate_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"Database migration failed (exit code {returncode}); "
+                                                  f"{source_name} was not changed.")
+                    return
+                mgr.append_stdout(job.job_id, "Database migration completed.")
+
+                # Step 3: export back to Excel, into the work file
+                mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
+                mgr.append_stdout(job.job_id, " ".join(export_cmd))
+                work_xlsx.unlink(missing_ok=True)  # a leftover of an earlier failed update
+                returncode = mgr.stream_child(job, export_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {returncode}); "
+                                                  f"{source_name} was not changed.")
                     return
 
-                # The workbook is rewritten in place: a migration that crosses the version keeping a copy keeps
-                # the workbook as it was (FlexTool 4.7 can still read it).
-                from flextool.update_flextool.migration_backup import (
-                    KEPT_COPY_VERSION,
-                    keeps_copy,
-                    kept_workbook_path,
-                )
-                if (info.version is not None and keeps_copy(xlsx_path)
-                        and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION):
+                # The workbook is rewritten in place: the one as it was is kept first (not of a test copy of a
+                # FlexTool test build, whose original is that copy).
+                from flextool.update_flextool.migration_backup import keeps_copy, kept_workbook_path
+                if keeps_copy(xlsx_path):
+                    assert info.version is not None  # plan_workbook_import refuses a workbook without one
                     kept = kept_workbook_path(xlsx_path, info.version)
                     _shutil.copy2(xlsx_path, kept)
                     mgr.append_stdout(job.job_id, f"\nThe workbook before the update is kept as {kept.name}.")
-
-                # Step 3: export back to Excel
-                mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
-                mgr.append_stdout(job.job_id, " ".join(export_cmd))
-                proc2 = subprocess.Popen(
-                    export_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc2
-                for line in proc2.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-                proc2.wait()
-
-                if proc2.returncode != 0:
-                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {proc2.returncode}).")
+                try:
+                    os.replace(work_xlsx, xlsx_path)
+                except OSError as exc:  # Windows: the workbook is open in another program
+                    mgr.append_stdout(job.job_id, f"\n{source_name} could not be replaced ({exc.strerror or exc}): "
+                                                  "close the programs that use it and update it again; it was "
+                                                  "not changed.")
                     return
 
                 success = True
@@ -394,9 +396,10 @@ class ConversionMixin:
                     _shutil.rmtree(tmp_dir, ignore_errors=True)
                 except Exception:
                     pass
-
-            mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._refresh_input_sources)
+                work_xlsx.unlink(missing_ok=True)
+                # Every way out of a step ends the job (a failed step returns above).
+                mgr.finish_job(job.job_id, success)
+                self.post_to_main(self._refresh_input_sources)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
@@ -471,6 +474,7 @@ class ConversionMixin:
             JobType.CONVERSION,
             description,
             f"format_convert:{source_name}",
+            source_path=source_path,
         )
 
         flextool_root = get_projects_dir().parent
@@ -494,19 +498,8 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                env = child_env(PYTHONUNBUFFERED="1")
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc
-
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-
-                proc.wait()
-                success = proc.returncode == 0
+                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                success = returncode == 0
                 failed_stage = None if success else "import"
 
                 if success and migrate_db_path:
@@ -517,25 +510,18 @@ class ConversionMixin:
                         "=== Step 2: migrating the database schema to the "
                         "current version. ===",
                     )
-
-                    def _mig_progress(curr: int, target: int, nxt: int) -> None:
-                        mgr.append_stdout(
-                            job.job_id,
-                            f"  schema migration: v{curr} → v{nxt} (target v{target})",
-                        )
-
-                    try:
-                        from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path, progress_callback=_mig_progress, keep_copy=False)
+                    migrate_cmd = migrate_new_database_cmd(migrate_db_path)
+                    mgr.append_stdout(job.job_id, " ".join(migrate_cmd))
+                    if mgr.stream_child(job, migrate_cmd, cwd=flextool_root) == 0:
                         mgr.append_stdout(
                             job.job_id,
                             f"Schema migration complete "
                             f"(database is now at v{CURRENT_FLEXTOOL_DB_VERSION}).",
                         )
-                    except Exception as exc:
+                    else:
                         success = False
                         failed_stage = "migration"
-                        mgr.append_stdout(job.job_id, f"Schema migration failed: {exc}")
+                        mgr.append_stdout(job.job_id, "Schema migration failed.")
 
                 # Publish atomically: the fully-imported, fully-migrated
                 # working file takes its real name only now.  Readers (the
@@ -575,7 +561,7 @@ class ConversionMixin:
                 else:
                     mgr.append_stdout(
                         job.job_id,
-                        f"\nConversion failed during import (exit code {proc.returncode}).",
+                        f"\nConversion failed during import (exit code {returncode}).",
                     )
             except Exception as exc:
                 logger.error("Conversion subprocess failed: %s", exc, exc_info=True)
@@ -583,8 +569,7 @@ class ConversionMixin:
                 final_path = target_path
 
             mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._conversion_finished,
-                              success, source_name, source_path, final_path)
+            self.post_to_main(self._conversion_finished, success, source_path, final_path)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
@@ -631,25 +616,15 @@ class ConversionMixin:
                 # pip / git steps: the pip steps carry -P themselves; no PYTHONSAFEPATH here (removed if this
                 # process has it), because pip runs the setup scripts of packages it builds, and those may need
                 # their own folder on sys.path.
-                env = pip_env(PYTHONUNBUFFERED="1")
+                env = pip_env()
                 for step in steps:
                     mgr.append_stdout(job.job_id, "$ " + " ".join(step))
-                    proc = subprocess.Popen(
-                        step, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        text=True, bufsize=1, cwd=cwd_str, env=env,
-                    )
-                    with mgr._lock:
-                        job.process = proc
-                    for line in proc.stdout:  # type: ignore[union-attr]
-                        text = line.rstrip("\n")
-                        collected.append(text)
-                        mgr.append_stdout(job.job_id, text)
-                    proc.wait()
-                    if proc.returncode != 0:
+                    returncode = mgr.stream_child(job, step, cwd=cwd_str, env=env, on_line=collected.append)
+                    if returncode != 0:
                         success = False
                         mgr.append_stdout(
                             job.job_id,
-                            f"\nStep failed (exit code {proc.returncode}); stopping.",
+                            f"\nStep failed (exit code {returncode}); stopping.",
                         )
                         break
             except Exception as exc:
@@ -666,7 +641,6 @@ class ConversionMixin:
     def _conversion_finished(
         self,
         success: bool,
-        source_name: str,
         source_path: Path,
         target_path: Path,
     ) -> None:
@@ -681,12 +655,8 @@ class ConversionMixin:
 
         project_path = get_projects_dir() / self.current_project
         converted_dir = project_path / "converted"
-        moved = self._move_to_converted(source_path, converted_dir)
-
-        if moved and source_name in self.project_settings.input_source_numbers:
-            del self.project_settings.input_source_numbers[source_name]
-            save_project_settings(project_path, self.project_settings)
-
+        self._move_to_converted(source_path, converted_dir)
+        # The refresh drops the moved file's number (it is no longer a live source).
         self._refresh_input_sources()
 
     # ── xlsx pre-conversion pipeline (before execution) ──────────
@@ -700,15 +670,12 @@ class ConversionMixin:
         intermediate_dir = project_path / "intermediate"
         intermediate_dir.mkdir(parents=True, exist_ok=True)
 
-        # Always reconvert — the user may have edited the xlsx since last run.
-        seen: set[str] = set()
+        # Always reconvert — the user may have edited the xlsx since last run.  By the source's file: an internal
+        # and an external workbook may share a name.
         queue: list[tuple[str, Path]] = []
-        for s in scenarios:
-            if s.source_name not in seen:
-                seen.add(s.source_name)
-                self.execution_mgr._converted_xlsx.discard(s.source_name)
-                xlsx_path = self.execution_mgr._resolve_source_path(s.source_name)
-                queue.append((s.source_name, xlsx_path))
+        for path, name in dict.fromkeys((s.source_path, s.source_name) for s in scenarios):
+            self.execution_mgr._converted_xlsx.discard(path)
+            queue.append((name, path))
 
         self._xlsx_pending_scenarios = list(scenarios)
 
@@ -717,7 +684,7 @@ class ConversionMixin:
             return
 
         self._xlsx_conversion_queue = queue
-        self._xlsx_converting_sources = {name for name, _ in queue}
+        self._xlsx_converting_sources = {path for _, path in queue}
         self._update_available_scenario_tags()
 
         # Show progress in the execution window
@@ -734,8 +701,7 @@ class ConversionMixin:
 
         source_name, xlsx_path = self._xlsx_conversion_queue.pop(0)
         project_path = get_projects_dir() / self.current_project
-        stem = Path(source_name).stem
-        db_path = project_path / "intermediate" / f"{stem}.sqlite"
+        db_path = project_paths.intermediate_db(project_path, xlsx_path)
         target_db_url = sqlite_url_string(db_path)
 
         if db_path.exists():
@@ -751,8 +717,9 @@ class ConversionMixin:
         job = self.execution_mgr.add_auxiliary_job(
             JobType.CONVERSION,
             f"Convert: {source_name}",
-            f"conversion:{source_name}",
-            insert_before_source=source_name,
+            f"conversion:{xlsx_path}",
+            source_path=xlsx_path,
+            insert_before_source=True,
         )
         try:
             plan = plan_workbook_import(xlsx_path)
@@ -773,49 +740,42 @@ class ConversionMixin:
         if self.execution_window is not None:
             self.execution_window.select_job(job.job_id)
 
+        # The worker keeps the manager it started with: "Stop and switch" drops the window's, and its late
+        # completion is then ignored (_xlsx_one_source_finished).
+        mgr = self.execution_mgr
+
         def _worker() -> None:
             success = False
             try:
-                env = child_env(PYTHONUNBUFFERED="1")
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with self.execution_mgr._lock:
-                    job.process = proc
-
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    self.execution_mgr.append_stdout(job.job_id, line.rstrip("\n"))
-
-                proc.wait()
-                success = proc.returncode == 0
+                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                success = returncode == 0
 
                 if success and migrate_db_path:
-                    self.execution_mgr.append_stdout(job.job_id, "\nMigrating database...")
-                    try:
-                        from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path, keep_copy=False)
-                        self.execution_mgr.append_stdout(job.job_id, "Migration completed.")
-                    except Exception as exc:
-                        self.execution_mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
-                        success = False
+                    mgr.append_stdout(job.job_id, "\nMigrating database...")
+                    returncode = mgr.stream_child(job, migrate_new_database_cmd(migrate_db_path), cwd=flextool_root)
+                    success = returncode == 0
+                    mgr.append_stdout(job.job_id, "Migration completed." if success else "Migration failed.")
 
-                status = "succeeded" if success else f"failed (exit code {proc.returncode})"
-                self.execution_mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")
+                status = "succeeded" if success else f"failed (exit code {returncode})"
+                mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")
             except Exception as exc:
-                self.execution_mgr.append_stdout(job.job_id, f"\nError: {exc}")
+                mgr.append_stdout(job.job_id, f"\nError: {exc}")
 
-            self.execution_mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._xlsx_one_source_finished, source_name, success)
+            mgr.finish_job(job.job_id, success)
+            self.post_to_main(self._xlsx_one_source_finished, mgr, xlsx_path, success)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
 
-    def _xlsx_one_source_finished(self, source_name: str, success: bool) -> None:
-        """Called on main thread when one xlsx source conversion finishes."""
+    def _xlsx_one_source_finished(self, mgr, xlsx_path: Path, success: bool) -> None:
+        """Called on main thread when the conversion of the xlsx source *xlsx_path*, a job of *mgr*, finishes.
+        Ignored when *mgr* is no longer the window's (the project was switched or deleted meanwhile, which cleared
+        the pre-conversion)."""
+        if mgr is not self.execution_mgr:
+            return
         if success:
-            self.execution_mgr._converted_xlsx.add(source_name)
-            self._xlsx_converting_sources.discard(source_name)
+            self.execution_mgr._converted_xlsx.add(xlsx_path)
+            self._xlsx_converting_sources.discard(xlsx_path)
             self._xlsx_convert_next()
         else:
             self._xlsx_preconversion_done(success=False)

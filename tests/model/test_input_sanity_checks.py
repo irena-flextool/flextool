@@ -241,12 +241,14 @@ def _west_storage(count: float) -> list:
     return [*_WEST_STORAGE[1], ["storage", "west", "number_of_existing_storages", _f(count)]]
 
 
-def test_negative_existing_of_a_node_warns(tmp_path_factory) -> None:
+def test_negative_existing_of_a_storage_warns(tmp_path_factory) -> None:
+    """Named as the storage with its own parameter (the storage view reads the count as its node's ``existing``)."""
     with capture_coded() as got:
         _validate(*make_db(tmp_path_factory, alt="b170_node_neg", base_chain=PLANT_CHAIN, entities=_WEST_STORAGE[0],
                            values=_west_storage(-10.0)))
-    assert got.names("W-0223", cls="node") == ["west"]
-    assert got.detail("W-0223", "west") == "existing = -10 (alternative 'b170_node_neg')"
+    assert got.names("W-0223", cls="storage") == ["west"]
+    assert got.names("W-0223", cls="node") == []
+    assert got.detail("W-0223", "west") == "number_of_existing_storages = -10 (alternative 'b170_node_neg')"
 
 
 def test_negative_existing_of_a_connection_warns(tmp_path_factory) -> None:
@@ -283,13 +285,25 @@ def test_negative_virtual_unitsize_is_ignored(tmp_path_factory) -> None:
 
 
 def test_profile_entered_as_percent_warns(tmp_path_factory) -> None:
-    """``warn_profiles_as_percent`` runs after the parameter read (on the reader's profile frames)."""
+    """``warn_profiles_as_percent`` names the profile, its alternative and the first time step above 1.5."""
     with capture_coded() as got:
         run(tmp_path_factory, *make_db(tmp_path_factory, alt="b170_wind_pct", base_chain=["init", "west", "wind"],
                                        values=[["profile", "wind_profile", "profile",
                                                 _map([["t0001", 0.3], ["t0002", 35.0]])]]))
     assert got.names("W-0307") == ["wind_profile"]
     assert got.detail("W-0307", "wind_profile") == "35 (alternative 'b170_wind_pct', at t0002)"
+
+
+def test_period_profile_entered_as_percent_warns(tmp_path_factory) -> None:
+    """A profile map named ``period`` (the warning screens every stored value of a limiting profile): 35 in p2020
+    is a percent, so W-0307 names the profile, its alternative and the period."""
+    with capture_coded() as got:
+        run(tmp_path_factory, *make_db(tmp_path_factory, alt="b170_wind_pct_period", base_chain=["init", "west", "wind"],
+                                       values=[["profile", "wind_profile", "profile", b64(
+                                           {"index_type": "str", "index_name": "period", "data": [["p2020", 35.0]]},
+                                           "map")]]))
+    assert got.names("W-0307") == ["wind_profile"]
+    assert got.detail("W-0307", "wind_profile") == "35 (alternative 'b170_wind_pct_period', at p2020)"
 
 
 def test_shares_slightly_above_one_are_silent(tmp_path_factory) -> None:
@@ -430,7 +444,8 @@ def test_cumulative_limits_needs_one_of_its_limits(tmp_path_factory) -> None:
 
 
 def test_a_storage_and_a_connection_without_their_maximum(tmp_path_factory) -> None:
-    """The storage west (read as its node) and the connection west_east, invest_period without invest_max_period."""
+    """The storage west (named as the storage, not as the node the storage view reads it as) and the connection
+    west_east, invest_period without invest_max_period."""
     with pytest.raises(FlexToolConfigError) as err:
         _validate(*make_db(tmp_path_factory, alt="mx_storage", base_chain=NETWORK_CHAIN, entities=_WEST_STORAGE[0],
                            values=[*_west_storage(1.0),
@@ -438,7 +453,8 @@ def test_a_storage_and_a_connection_without_their_maximum(tmp_path_factory) -> N
                                    ["connection", "west_east", "invest_method", b64("invest_period", "str")]]))
     msg = str(err.value)
     assert _missing_message("connection", "west_east", "invest_period", "invest_max_period") in msg, msg
-    assert _missing_message("node", "west", "invest_period", "invest_max_period") in msg, msg
+    assert _missing_message("storage", "west", "invest_period", "invest_max_period") in msg, msg
+    assert "node 'west'" not in msg, msg
 
 
 def test_a_missing_maximum_stops_the_run_before_the_solve(tmp_path_factory) -> None:

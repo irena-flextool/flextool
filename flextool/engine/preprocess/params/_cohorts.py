@@ -66,7 +66,7 @@ solve, carried in the handoff ``realized_cohort``: ``_cohort_handoff``) is in se
 Where two solves give a period different years (the run calendar's ``conflicts``), the run calendar's year (the
 first solve's) decides.
 
-Views (the only lifetime-gate code): :func:`existing_eol`, :func:`existing_expired`,
+Views (the only lifetime-gate code): :func:`existing_ends`, :func:`existing_expired`,
 :func:`no_reinvestment_closed`, :func:`invest_alive`, :func:`invest_prebuilt`, :func:`retire_active`; the test
 whether a year lies in a life ``[y_on, y_eol)``, with its tolerance, is :func:`within_life`.
 
@@ -484,8 +484,10 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
                 when that is at or before y_on (every generation serves at least one period)
 
     until a generation reaches the end of the horizon (``y_eol`` at or past it, ``+inf`` past the last seam).  A
-    generation without a lifetime (missing or not > 0) is the last one, to ``+inf``.  Prices are null (set by
-    ``_npv``); ``d_build`` is the root's, ``age`` 0 after g1."""
+    first generation without a lifetime (missing or not > 0) is the last one, to ``+inf``; a replacement (g2 on)
+    without one is an input error (a ``lifetime_technical`` period map without the period it comes online in: it
+    would be free and never end), :class:`FlexToolConfigError` naming the entities and periods.  Prices are null
+    (set by ``_npv``); ``d_build`` is the root's, ``age`` 0 after g1."""
     rows: list[tuple] = []
     pending = [(st, 1, st.y_on, st.d_on, st.age, st.life, st.end) for st in starts]
     horizon = cal.horizon if cal.horizon is not None else (cal.seams[-1] if cal.seams else None)
@@ -508,6 +510,17 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
         periods = sorted({d for _st, _k, _y, d in nxt if d is not None})
         lives = _ed_period_value_map(source, LIFETIME_TECHNICAL, periods) if periods else {}
         pending = [(st, k, y_on, d_on, 0.0, lives.get((st.e, d_on)), None) for st, k, y_on, d_on in nxt]
+        missing = sorted({(st.e, d_on) for st, _k, _y, d_on, _a, life, _end in pending
+                          if d_on is not None and (life is None or not life > 0.0)})
+        if missing:
+            from flextool.engine.input._solve_state import FlexToolConfigError
+            names = _message_names(source)
+            named = sorted({(*names.get(e, ("", e)), d) for e, d in missing})
+            shown = ", ".join(f"{cls} '{e}' in period {d}".lstrip() for cls, e, d in named)
+            raise FlexToolConfigError(
+                f"{LIFETIME_TECHNICAL} is missing or not above 0 for the reinvest_automatic replacement that comes "
+                f"online in a period: {shown}.  A replacement takes the {LIFETIME_TECHNICAL} of the period it comes "
+                f"online in; give the period map a value for these periods (or use a constant).")
     return rows
 
 
@@ -515,10 +528,39 @@ def scheduled_existing(source: "InputSource") -> frozenset[str]:
     """The units, nodes and connections whose scenario-resolved ``existing`` is a period map (a row with a period;
     the storage view copies a storage's ``number_of_existing_storages`` map to its node or its internal parts): their
     existing capacity is the schedule itself, which lifetime and age never cut (:func:`_existing_rows`)."""
-    from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
     rows = (_per_entity_param_lf(source, "existing").filter(~pl.col("is_scalar"))
             .select(pl.col("e").cast(pl.Utf8)).unique().collect())
     return frozenset(str(e) for e in rows["e"].to_list())
+
+
+def _require_start_lifetime(source: "InputSource", lifetime: Mapping[tuple[str, str], float], start: str) -> None:
+    """:class:`FlexToolConfigError` naming the entities with existing capacity (``existing`` above 0 in a period)
+    whose ``lifetime_technical`` is given but has no value above 0 for the run's first period ``start`` (a period map
+    without it; *lifetime* is ``{(e, start): value}``): the existing plant takes the lifetime of the first period, and
+    without one it would be out of service at once, or (``reinvest_automatic``) never end and be priced 0.  An entity
+    whose existing is a schedule (:func:`scheduled_existing`) never ends; it reads that lifetime only for the
+    investment window of ``no_reinvestment`` (the first lifetime from the run start)."""
+    from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
+    with_life = set(_per_entity_param_lf(source, LIFETIME_TECHNICAL).filter(pl.col("value").is_not_null())
+                    .select(pl.col("e").cast(pl.Utf8)).unique().collect()["e"].to_list())
+    if not with_life:
+        return
+    existing = set(_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0)
+                   .select(pl.col("e").cast(pl.Utf8)).unique().collect()["e"].to_list())
+    missing = sorted(e for e in with_life & existing if not lifetime.get((e, start), 0.0) > 0.0)
+    if missing:
+        methods, scheduled = _entity_methods(source), scheduled_existing(source)
+        missing = [e for e in missing if e not in scheduled or methods.get(e) == NO_REINVESTMENT]
+    if not missing:
+        return
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    names = _message_names(source)
+    shown = ", ".join(f"{cls} '{e}'".lstrip() for cls, e in sorted({names.get(e, ("", e)) for e in missing}))
+    raise FlexToolConfigError(
+        f"{LIFETIME_TECHNICAL} has no value above 0 for the first period of the run ({start}) for the existing "
+        f"capacity of: {shown}.  The existing capacity takes the {LIFETIME_TECHNICAL} of the first period; give the "
+        f"period map a value for {start} (or use a constant).")
 
 
 def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Calendar) -> list[tuple]:
@@ -530,7 +572,7 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
     ``y_life = y_end = y_eol = +inf`` (in service in every period, retirable to the horizon), no replacement chain;
     ``y_first_life_end = y[d0] + lifetime_technical[e, d0]`` keeps the ``no_reinvestment`` investment window."""
     from flextool.engine.preprocess.params._derived import run_start_period
-    from flextool.engine.preprocess.params._derived._scope import _entity_classes_lookup
+    from flextool.engine.preprocess.params._lifetime_inputs import _entity_classes_lookup
     start = run_start_period(dict(years))
     eol_methods = end_of_life_methods(source)
     ages = existing_ages(source)
@@ -539,6 +581,7 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
                  None, None, ages.get(e, 0.0), None, None, None, _INF, None, *_NO_PRICES, KIND_EXISTING, None)
                 for e, method in _entity_methods(source).items() if method in LIFETIME_METHODS]
     lifetime = _ed_period_value_map(source, LIFETIME_TECHNICAL, [start])
+    _require_start_lifetime(source, lifetime, start)
     process_set, node_set, _ = _entity_classes_lookup(source)
     scheduled = scheduled_existing(source)
     y0 = years[start]
@@ -742,7 +785,7 @@ def _existing_replacement_info(source: "InputSource", frame: pl.DataFrame) -> No
     reinvest_automatic chain has a replacement inside the horizon (a generation after the first): their existing
     capacity reaches its end of life and is replaced at the values of the period the replacement comes online
     (note W-0520)."""
-    from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
     replaced = frame.filter((pl.col("kind") == KIND_GENERATION) & pl.col("root").str.starts_with(f"{KIND_EXISTING}:")
                             & ~pl.col("cohort").str.ends_with(":1"))
     if replaced.height == 0:
@@ -774,7 +817,7 @@ def _past_end_of_life_warning(source: "InputSource", frame: pl.DataFrame, years:
     start (``y_eol <= y[d0] + YEAR_TOL``): its existing capacity is 0 in every period (W-0521, one line)."""
     from flextool import run_warnings
     from flextool.engine.preprocess.params._derived import run_start_period
-    from flextool.engine.preprocess.params._derived._scope import _entity_classes_lookup
+    from flextool.engine.preprocess.params._lifetime_inputs import _entity_classes_lookup
     start = run_start_period(dict(years))
     if start is None:
         return
@@ -784,7 +827,7 @@ def _past_end_of_life_warning(source: "InputSource", frame: pl.DataFrame, years:
     if gone.height == 0:
         return
     process_set, node_set, _ = _entity_classes_lookup(source)
-    from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
     with_existing = {str(e) for e, v in _per_entity_param_lf(source, "existing").select("e", "value").collect()
                      .iter_rows() if v is not None and v > 0.0}
     classes = _entity_class_names(source)
@@ -1103,7 +1146,7 @@ def _closest_seam_notice(source: "InputSource", rows: list[tuple], cal: _Calenda
     for cls in ENTITY_CLASSES:
         explicit |= source_entities_with(source, cls)(END_OF_LIFE_METHOD)
     if any(kind == KIND_EXISTING for cohorts in moved.values() for kind, *_ in cohorts):
-        from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+        from flextool.engine.preprocess.params._lifetime_inputs import _per_entity_param_lf
         with_existing = {str(e) for e, v in _per_entity_param_lf(source, "existing").select("e", "value").collect()
                          .iter_rows() if v is not None and v > 0.0}
         moved = {e: [c for c in cohorts if c[0] != KIND_EXISTING or e in with_existing]
@@ -1227,16 +1270,6 @@ def existing_ends(cohort: pl.DataFrame) -> dict[str, ExistingEnd]:
     return {str(e): ExistingEnd(y_end=float(y), y_eol=_INF if y_eol is None else float(y_eol),
                                 d_eol=None if d_eol is None else str(d_eol), age=float(age or 0.0))
             for e, y, y_eol, d_eol, age in rows.iter_rows()}
-
-
-def existing_eol(cohort: pl.DataFrame) -> dict[str, float]:
-    """``{entity: y_end}``: the end of life (unrounded) of the existing capacity of the ``reinvest_choice`` /
-    ``no_reinvestment`` entities (``reinvest_automatic`` capacity is renewed and a schedule never ends: neither has
-    one)."""
-    rows = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(BOUNDED_METHODS))
-                          & pl.col("y_end").is_not_null() & pl.col("y_end").is_finite())
-                  .select("e", "y_end"))
-    return {str(e): float(y) for e, y in rows.iter_rows()}
 
 
 def _expired_where(cohort: pl.DataFrame, years: Mapping[str, float], periods: Iterable[str],
@@ -1380,7 +1413,6 @@ __all__ = [
     "eol_methods_of",
     "existing_ages",
     "existing_ends",
-    "existing_eol",
     "existing_generations",
     "existing_expired",
     "InService",

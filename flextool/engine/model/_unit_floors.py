@@ -193,7 +193,7 @@ def add_constraints(b: "_Build") -> None:
 def arc_floor_share(d, arcs: "pl.DataFrame") -> "pl.DataFrame | None":
     """``(p, source, sink, d, t, value)`` over ``arcs`` (``p, source, sink``) restricted to rows whose floor is
     > 0: the per-unit-online floor of a unit's own arc — the coefficient of ``v_online`` in that arc's OWN
-    floor row (c14c design §3, table in §1.2).  ``min_load`` on the only arc of the unit's output measure
+    floor row.  ``min_load`` on the only arc of the unit's output measure
     ``A_p`` (:func:`unit_measured_arcs`: a direct unit's single arc, or a single-output indirect unit's
     output); ``min_load · capacity_min_coeff`` on an output of a multi-output unit with
     ``capacity_min_coeff[p, sink] > 0`` (its own ``minFlow_output_floor`` row); absent (no row) on every other

@@ -56,12 +56,6 @@ def _pairs(frame: pl.DataFrame | None) -> set[tuple[str, str]]:
     return set(f.select(f.columns[0], f.columns[1]).iter_rows()) if f.height else set()
 
 
-def _emitted(step, key: str) -> set[tuple[str, str]]:
-    """The emit-side derive of ``key`` on the step's Provider (the legacy rule)."""
-    frame = step.flex_data_provider.get(key)
-    return _pairs(frame)
-
-
 def _gwe(tmp_path_factory, alt: str, extra: list, chain: list[str] = NET) -> dict:
     ents, vals = _ns_group("gwe", ["west", "east"], 0.3)
     return _steps(tmp_path_factory, alt, ents, vals + WIND + extra, chain)
@@ -72,13 +66,12 @@ def _gwe(tmp_path_factory, alt: str, extra: list, chain: list[str] = NET) -> dic
 
 
 def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
-    """{west, east} with west_east inside: the inside set is {(west_east, gwe)} (= the emit derive), no
+    """{west, east} with west_east inside: the inside set is {(west_east, gwe)}, no
     west_east term in any of the 48 rows, and the optimum no longer circulates energy over the line."""
     step = list(_gwe(tmp_path_factory, "ns_net", []).values())[-1]
     fd = step.flex_data
     inside = _pairs(fd.process_group_inside_nonSync)
     assert inside == {("west_east", "gwe")}
-    assert inside == _emitted(step, "solve_data/process__group_inside_group_nonSync")
     rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
     assert len(rows) == 48
     for row, terms in rows.items():
@@ -87,13 +80,13 @@ def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
 
 
 def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
-    """west_north is_DC with wind flagged: process_sink_nonSync holds both of its nodes (= the emit derive) and
-    its flow north → west is non-synchronous infeed (+unitsize · Δt · icap = 100) in every row."""
+    """west_north is_DC with wind flagged: process_sink_nonSync holds both of its nodes and
+    its flow north → west is non-synchronous infeed (+unitsize · Δt = 100) in every row."""
     step = list(_gwe(tmp_path_factory, "ns_dc", DC_WN).values())[-1]
     fd = step.flex_data
     sink_ns = _pairs(fd.process_sink_nonSync)
-    assert {("west_north", "west"), ("west_north", "north"), ("wind_plant", "west")} <= sink_ns
-    assert sink_ns == _emitted(step, "solve_data/process__sink_nonSync")
+    # The flagged wind arc and both nodes of the DC connection (tests.json flags no other arc).
+    assert sink_ns == {("west_north", "west"), ("west_north", "north"), ("wind_plant", "west")}
     rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
     assert len(rows) == 48
     for row, terms in rows.items():
@@ -146,7 +139,7 @@ def test_reverse_flow_out_of_group_is_supply(tmp_path_factory) -> None:
 
 def test_reverse_flow_into_group_is_infeed(tmp_path_factory) -> None:
     """Group {lw}, ll is_DC: the reverse flow le → lw arrives at lw through a DC line, so it is non-synchronous
-    infeed (+200 = unitsize · Δt · icap), and the forward flow lw → le is supply (−100).  Before: no reverse
+    infeed (+200 = unitsize · Δt), and the forward flow lw → le is supply (−100).  Before: no reverse
     term, and the free circulation of the one-variable line hid the infeed (objective 0)."""
     ents, vals = _ns_group("glw", ["lw"], 0.5)
     step = list(_steps(tmp_path_factory, "ns_back_src", ents, vals + [
@@ -232,7 +225,7 @@ def test_two_groups_joined_by_a_line(tmp_path_factory, dc: bool) -> None:
     """{west} and {east}, each with a limit 0.3, wind flagged at west, west_east between them.  In each group
     the line's flow out is supply (negative, × limit), its flow in is infeed only when the line is is_DC: wind
     exported over an AC line arrives in east as synchronous (the documented semantics, #128); over a DC line it
-    is non-synchronous infeed of east (+unitsize · Δt · icap = 400)."""
+    is non-synchronous infeed of east (+unitsize · Δt = 400)."""
     e1, v1 = _ns_group("gw", ["west"], 0.3)
     e2, v2 = _ns_group("ge", ["east"], 0.3)
     extra = [["connection", "west_east", "is_DC", b64("yes", "str")]] if dc else []
@@ -258,10 +251,12 @@ def test_two_groups_joined_by_a_line(tmp_path_factory, dc: bool) -> None:
 def test_dc_power_flow_line_crossing_warning(tmp_path_factory) -> None:
     """west_north is a line of a dc_power_flow_with_angles group {west, north} (classified one-variable through
     the group override) and crosses {west, east}: one warning names the line and the group and the loophole,
-    without recommending exclusive_mip (a DC power-flow line has no exclusive_mip option)."""
+    without recommending exclusive_mip (a DC power-flow line has no exclusive_mip option).  The line has the
+    reactance a DC power-flow line needs (0.1 p.u.; groups.md, connections.md)."""
     ents, vals = _ns_group("gwe", ["west", "east"], 0.3)
     ents += [["group", "gdc", None], ["group__node", ["gdc", "west"], None], ["group__node", ["gdc", "north"], None]]
-    vals = vals + WIND + [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")]]
+    vals = vals + WIND + [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")],
+                          ["connection", "west_north", "reactance", b64(0.1, "float")]]
     with capture_coded() as got:
         _steps(tmp_path_factory, "ns_w_dcpf", ents, vals, NET)
     hits = [n for call in got.calls if call.code == "W-0104" for n in call.names]

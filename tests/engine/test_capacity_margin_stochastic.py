@@ -77,11 +77,10 @@ def _by_d(param, keys: tuple[str, ...] = ("d",)) -> dict:
 
 
 def _unweighted(fd) -> dict[str, float]:
-    """gcs · penalty · inflation_op · 1000 per period, from FlexData."""
-    gcs = _by_d(fd.p_group_capacity_for_scaling, ("g", "d"))
+    """penalty · inflation_op · 1000 per period, from FlexData."""
     pen = _by_d(fd.pdGroup_penalty_capacity_margin, ("g", "d"))
     infl = _by_d(fd.p_inflation_op)
-    return {d: gcs[d] * pen[d] * infl[d] * 1000.0 for d in gcs if d in pen and d in infl}
+    return {d: pen[d] * infl[d] * 1000.0 for d in pen if d in infl}
 
 
 def test_fan_capacity_margin_penalty_weighted_by_branch_probability(tmp_path_factory) -> None:

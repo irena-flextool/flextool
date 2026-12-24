@@ -5,9 +5,10 @@ starts.  Runs are often launched in parallel on one database, so every in-place 
 (:func:`~flextool.update_flextool.db_migration.migrate_database`, and through it ``flextool-migrate-database``, the
 Toolbox **Migrate database** tool and the FlexTool window's refresh) holds :func:`migration_lock`, an exclusive lock
 on the sidecar file ``<db>.migrate.lock``, and reads the version again once it holds the lock: the first migrator
-migrates, the others wait for it and then find the database current.  A database that reads as current is never
-opened for writing and never waits for the lock; one that cannot be read (another migration is committing) is
-decided under the lock.
+migrates, the others wait for it and then find the database current.  A pre-migration copy beside the file is
+looked at only with the lock held (the migration that holds it has its copy there while it runs).  A database that
+reads as current is never opened for writing and never waits for the lock; one that cannot be read (another
+migration is committing) is decided under the lock.
 
 The frozen guard of :func:`~flextool.update_flextool.db_migration.migrate_database` applies: a frozen database older
 than this FlexTool raises :class:`~flextool.update_flextool.frozen.FrozenDatabaseError`, and the run stops.
@@ -24,6 +25,10 @@ from pathlib import Path
 
 from flextool._file_lock import FileLockError, exclusive_file_lock
 from flextool.sqlite_url import sqlite_url_string
+
+#: The exit code of a command that refused a frozen database (``flextool-migrate-database``, ``flextool-run
+#: --migrate``, the workflow runner).
+EXIT_FROZEN = 2
 
 #: The suffix of the lock file next to the database.
 LOCK_SUFFIX = ".migrate.lock"
@@ -98,7 +103,6 @@ def migrate_before_run(database: str) -> int | None:
     an earlier migration is still there.
     """
     from flextool.update_flextool.frozen import FrozenCheckError, frozen_guard, sqlite_path_from
-    from flextool.update_flextool.migration_backup import refuse_kept_copy
 
     path = sqlite_path_from(database)
     if path is None or not path.is_file():
@@ -107,17 +111,38 @@ def migrate_before_run(database: str) -> int | None:
     needed, _version = _needed(path)
     if needed is None:
         return None
-    # A kept pre-migration copy may be the only intact original: name it before anything else reads the file.
-    refuse_kept_copy(path)
-    # Refuse a frozen database before waiting for the lock (migrate_database checks again).  A marker that cannot be
-    # read now (another migration is committing) is checked again under the lock.
+    # Refuse a frozen database before waiting for the lock (checked again under it).  A marker that cannot be read
+    # now (another migration is committing, or the file is half migrated) is checked again under the lock.
     try:
         frozen_guard(path)
     except FrozenCheckError:
         pass
     with migration_lock(path):
-        frozen_guard(path)
         return _migrate_locked(path)
+
+
+def migrate_or_report(database: str) -> int:
+    """:func:`migrate_before_run` for a command line (``flextool-run --migrate``, the workflow runner): ``0`` when
+    the database is current now; otherwise the one-line message on the standard error and the exit code,
+    :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, or a
+    pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
+    import sys
+
+    from flextool.update_flextool.frozen import FrozenDatabaseError
+    from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
+
+    try:
+        migrate_before_run(database)
+    except FrozenDatabaseError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return EXIT_FROZEN
+    except FileLockError as exc:
+        print(f"The input database was not migrated: {exc}", file=sys.stderr, flush=True)
+        return 1
+    except (MigrationBackupError, MigrationRestoreError) as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+    return 0
 
 
 def _needed(path: Path) -> tuple[str | None, int | None]:
@@ -144,12 +169,18 @@ def _migrate_locked(path: Path) -> int | None:
     """The migration itself, run while holding the lock: the version is read again, as another run may have done it."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.frozen import frozen_guard
+    from flextool.update_flextool.migration_backup import refuse_kept_copy
 
     needed, version = _needed(path)
     if needed is None:
         if version == FLEXTOOL_DB_VERSION:
             print(f"  The input database was migrated by another run: {path}", flush=True)
         return None
+    # A pre-migration copy left by an earlier migration may be the only intact original: name it before anything
+    # else reads the file.  Checked only with the lock held: a migration in progress has its own copy beside it.
+    refuse_kept_copy(path)
+    frozen_guard(path)
     if needed == "unknown":
         # Not a FlexTool database (or unreadable with the lock held): the engine reports it.
         print(f"  Could not read the FlexTool version of the input database; not migrated: {path}", flush=True)

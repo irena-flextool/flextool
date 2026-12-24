@@ -5,9 +5,8 @@ construction and the closed-form derivation.
 
 This test is the canonical regression for the ``capacityMargin``
 constraint emission and the ``vq_capacity_margin`` slack-penalty obj
-term.  Any wrong factor on the slack term, any wrong sign on the
-inflow contribution, or a missing ``inv_group_cap`` cancellation will
-fail this test with a single-line obj mismatch — pointing directly at
+term.  Any wrong factor on the slack term or any wrong sign on the
+inflow contribution will fail this test with a single-line obj mismatch — pointing directly at
 the broken term.
 """
 from __future__ import annotations
@@ -38,7 +37,7 @@ def test_flex_toy_capacity_margin_obj():
 def test_flex_toy_capacity_margin_vq_solves_to_gap():
     """vq_capacity_margin must equal floor − inflow_per_step at every t.
 
-    With no producers and inv_group_cap = 1.0, the constraint reduces
+    With no producers, the constraint reduces
     to vq_cap[g, p2020] >= 100 − 10 = 90 at each timestep.  The single
     vq variable picks up the binding value 90.0.
     """

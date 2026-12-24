@@ -1,4 +1,4 @@
-"""Saved conversations, kept per project and deleted after the expiry (P1 §10.2, D3, D14).
+"""Saved conversations, kept per project and deleted after the expiry.
 
 Layout under ``<config>/assistant/``::
 
@@ -21,7 +21,7 @@ conversation, temp files of writers that are gone, stale lock files and set-asid
 ``projects.json`` (copies of the usage ledger are kept 30 days); then it removes empty project folders and the rows
 of projects without conversations that were not used within the expiry.  Conversations open in a running
 session are never touched.  Expiry 0: nothing is written and everything not open is deleted; the usage ledger is
-kept (D3).
+kept.
 
 Imports only the standard library, :mod:`._files`, :mod:`.settings` and the neutral message model.
 """
@@ -228,8 +228,8 @@ def message_from_json(d: dict[str, Any]) -> Message:
 
 
 def _legacy_limit(text: str) -> tuple[str, str]:
-    """(text, kind) of a user message saved before the "tool limit reached" instruction had its kind (review G11,
-    C5-1): the instruction alone is a ``limit`` message; the instruction with a question merged into it (an
+    """(text, kind) of a user message saved before the "tool limit reached" instruction had its kind: the
+    instruction alone is a ``limit`` message; the instruction with a question merged into it (an
     unanswered instruction, then the next question) is that question again."""
     from flextool.assistant.session import SESSION_MESSAGES
 
@@ -977,7 +977,7 @@ class Store:
         return deleted
 
     def purge_expired(self, now: datetime | None = None) -> int:
-        """Delete what is older than the expiry in the settings (P1 §10.2); returns how many conversations were
+        """Delete what is older than the expiry in the settings; returns how many conversations were
         deleted.  Never raises for a file another process holds; a busy ``projects.json`` leaves the rows for the
         next purge."""
         days = self.expiry_days()

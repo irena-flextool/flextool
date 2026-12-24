@@ -140,16 +140,13 @@ class _FakeProvider:
 
 def test_chain_params_cumulative_min_only_ceiling_is_unconstrained() -> None:
     """Mirrors the ``_derived/_invest_sets.py`` case above, but for the chain-cluster emitter
-    (``_chain_params._compute_p_entity_capacity_max_chain``) used across a continuation/rolling
-    solve boundary, which carried the exact same pre-fix bug independently:
-    a ``cumulative_limits`` entity that never authors ``cumulative_max_capacity`` (floor only)
-    used to be pinned to ceiling 0 in ``p_entity_max_units.csv`` AND to 0 investable headroom in
-    ``p_entity_dispatch_capacity_max.csv`` (via ``invest_cum_max``).
+    (``_chain_params._compute_p_entity_capacity_max_chain``, the ``p_entity_max_units`` of a synthetic sub-solve that
+    invests), which carried the exact same pre-fix bug independently: a ``cumulative_limits`` entity that never
+    authors ``cumulative_max_capacity`` (floor only) used to be pinned to ceiling 0 in ``p_entity_max_units.csv``.
 
     Exercises ``_compute_p_entity_capacity_max_chain`` directly with an in-memory fake Provider
     (no disk I/O — every read in that function goes through ``provider.get``), so this is
-    independent of the DB-fixture path above.  FAILS against the old code (``mu == 0``,
-    ``icm == 0`` so ``dcm`` carries no headroom beyond ``all_existing``) and PASSES after the fix.
+    independent of the DB-fixture path above.  FAILS against the old code (``mu == 0``) and PASSES after the fix.
     """
     input_dir = Path("input")
     solve_data_dir = Path("solve_data")
@@ -172,17 +169,14 @@ def test_chain_params_cumulative_min_only_ceiling_is_unconstrained() -> None:
         k(solve_data_dir / "ed_invest_cumulative.csv"): pl.DataFrame(
             {"e": ["wind_plant"], "d": [INVEST_PERIOD]}
         ),
-        k(solve_data_dir / "entityInvest.csv"): pl.DataFrame({"e": ["wind_plant"]}),
     }
     provider = _FakeProvider(frames)
 
-    mc_rows, mu_rows, icm_rows, dcm_rows = cp._compute_p_entity_capacity_max_chain(
+    mu_rows = cp._compute_p_entity_capacity_max_chain(
         input_dir, solve_data_dir, provider=provider,
     )
 
     mu_by_ed = {(e, d): v for e, d, v in mu_rows}
-    icm_by_ed = {(e, d): v for e, d, v in icm_rows}
-    dcm_by_ed = {(e, d): v for e, d, v in dcm_rows}
 
     key = ("wind_plant", INVEST_PERIOD)
     p_unc = 1_000_000.0  # the default max_flow_for_unconstrained_variables (no override supplied)
@@ -191,12 +185,3 @@ def test_chain_params_cumulative_min_only_ceiling_is_unconstrained() -> None:
     expected_mu = (WIND_EXISTING + p_unc) / UNITSIZE
     assert mu_by_ed[key] == pytest.approx(expected_mu)
     assert mu_by_ed[key] > 0.0
-
-    # invest_cum_max (feeds p_entity_dispatch_capacity_max.csv): before the fix this is 0.0
-    # (max(0, 0 - existing)), leaving no investable headroom beyond existing capacity.
-    assert icm_by_ed[key] == pytest.approx(p_unc)
-
-    # p_entity_dispatch_capacity_max.csv row: before the fix this equals WIND_EXISTING exactly
-    # (no headroom); after the fix it carries the unconstrained headroom on top.
-    assert dcm_by_ed[key] == pytest.approx(WIND_EXISTING + p_unc)
-    assert dcm_by_ed[key] > WIND_EXISTING

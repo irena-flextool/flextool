@@ -172,7 +172,7 @@ python update_flextool.py --skip-git
 
 ### From the GUI
 
-Click **Update FlexTool…** in the top-right of the main window (next to **UI settings…**). FlexTool detects how it is installed and runs the right upgrade automatically — `git pull` plus an editable reinstall for a git checkout, or `pip install --upgrade` for a PyPI install — and streams the output to the Execution window. **Restart FlexTool when it finishes** for the new version to take effect.
+Click **Update FlexTool…** in the top-right of the main window (next to **UI settings…**). FlexTool detects how it is installed and runs the right upgrade automatically — for a git checkout the pull of `flextool-update` (the Spine Toolbox files under `.spinetoolbox/` put back first, your project's settings merged back, `git pull --ff-only`) plus an editable reinstall, or `pip install --upgrade` for a PyPI install — and streams the output to the Execution window. **Restart FlexTool when it finishes** for the new version to take effect.
 
 The dialog has an **Install Spine Toolbox** checkbox. Spine Toolbox is a large, optional dependency that is required to open `.sqlite` input sources in the Spine DB Editor; leave it unticked if you do not need it. (It is ticked by default when Spine Toolbox is already installed, so updating keeps it.)
 

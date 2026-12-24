@@ -1,6 +1,5 @@
-"""Slice D — Phase D0 recourse-active plumbing (inert).
+"""Recourse-active plumbing (inert).
 
-Design: ``specs/sliceD_recourse_invest_design.md`` §2 / §18 D0.
 Covers the flag-emit → read round-trip of the recourse-active flag
 (flag CSV == 'recourse').  Solver-free: the read is pure.
 """

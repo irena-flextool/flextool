@@ -216,6 +216,13 @@ def active_branch_anchor_pairs() -> pl.DataFrame | None:
     return _ACTIVE_BRANCH_ANCHOR_PAIRS.get()
 
 
+def active_branch_anchor_key() -> "tuple | None":
+    """The active branch-anchor pairs as a hashable value (their columns and rows; None when none are active): the
+    part of a memo key that a value read with :func:`inherit_active_branch_periods` depends on."""
+    pairs = _ACTIVE_BRANCH_ANCHOR_PAIRS.get()
+    return None if pairs is None else (tuple(pairs.columns), tuple(pairs.iter_rows()))
+
+
 def inherit_active_branch_periods(frame: pl.DataFrame, *,
                                   group_keys: "tuple[str, ...] | list[str]",
                                   period_col: str = "d") -> pl.DataFrame:

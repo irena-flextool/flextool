@@ -26,7 +26,9 @@ import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.preprocess.params._branch import fan_period_labels
+from flextool.engine.input._axis_enums import non_value_utf8
 
 
 
@@ -254,10 +256,6 @@ def warn_investments_branch_at_first_period(solve_cfg: Any) -> None:
             run_warnings.warn("W-0639", solve=name)
 
 
-def _utf8(frame):
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
-
-
 def _rows(frame) -> bool:
     return frame is not None and frame.height > 0
 
@@ -266,7 +264,7 @@ def _frame(param):
     if param is None:
         return None
     frame = param.frame if hasattr(param, "frame") else param
-    return _utf8(frame) if frame.height > 0 else None
+    return non_value_utf8(frame) if frame.height > 0 else None
 
 
 def _join_value(base: pl.DataFrame, param, name: str, default: float) -> pl.DataFrame:
@@ -335,7 +333,7 @@ def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> N
     arcs = arcs.filter(pl.col("n").is_in(list(nodes)))
     if arcs.height == 0:
         return
-    dt = _utf8(d.dt.select("d", "t")).unique()
+    dt = non_value_utf8(d.dt.select("d", "t")).unique()
     cells = arcs.join(dt, how="cross")
     cells = _join_value(cells, d.p_unitsize, "unitsize", 1.0)
     cells = _join_value(cells, getattr(d, "p_process_availability", None), "avail", 1.0)
@@ -370,9 +368,10 @@ def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> N
               .with_columns(mwh=pl.col("unitsize") * pl.col("dur") * cap * pl.col("profile").fill_null(1.0))
               .group_by("n", "d", "t").agg(pl.col("mwh").sum().alias("supply")))
     need = inflow.select("n", "d", "t", (-pl.col("value").cast(pl.Float64)).alias("need"))
-    short = (supply.join(need, on=["n", "d", "t"], how="inner")
-             .filter(pl.col("need") > pl.col("supply") + rtol * pl.max_horizontal(pl.lit(1.0), pl.col("need").abs()))
-             .sort("n", "d", "t"))
+    short = in_solve_order(
+        supply.join(need, on=["n", "d", "t"], how="inner")
+        .filter(pl.col("need") > pl.col("supply") + rtol * pl.max_horizontal(pl.lit(1.0), pl.col("need").abs())),
+        d.dt, by=("n",), step="t")
     if short.height == 0:
         return
     n, period, step, sup, req = short.row(0)

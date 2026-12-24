@@ -98,10 +98,10 @@ def test_period_set_independent_from_max_period_param(tmp_path: Path):
 
     out = _load_invest(sd, dt, inp, None, db_reader=None, provider=provider_from_csv_dirs(inp, sd))
     # Hand-calc: period_set populated by _seed_period_set -> height=1;
-    # max_period CSV absent -> _read_e_d returns None.
+    # The per-period cap is not seeded by the loader (params._direct writes it).
     assert out["ed_invest_period_set"] is not None
     assert out["ed_invest_period_set"].height == 1
-    assert out["ed_invest_max_period"] is None
+    assert "ed_invest_max_period" not in out
 
 
 def test_skip_set_seeds_when_synthetic_solve(tmp_path: Path):
@@ -161,8 +161,8 @@ def test_group_entity_solve_data_only_no_input_fallback(tmp_path: Path):
     """Covers A16-group_entity_solve_data_precedence.
 
     ``group_entity`` reads only ``solve_data/group_entity.csv`` (written by every solve via
-    ``emit._mid_sets.emit_group_entity``; c24 S4-6 dropped the ``input/group__entity.csv``
-    fallback arm — nothing in production ever wrote that key, so it was dead).
+    ``emit._mid_sets.emit_group_entity``; there is no ``input/group__entity.csv``
+    fallback — nothing in production writes that key).
 
     Two passes share the same minimal cumulative-set CSV:
       (1) BOTH ``solve_data/group_entity.csv`` (g1,e1) AND
@@ -198,8 +198,8 @@ def test_g_invest_cumulative_alone_does_not_emit_and_max_capacity_is_none(
     must:
       * set ``g_invest_cumulative`` non-empty (so ``has_feature(d)``
         returns True for the gate),
-      * leave ``ed_cumulative_max_capacity = None`` per the Δ.12-drop
-        contract (override-only field; never seeded by the loader).
+      * leave ``ed_cumulative_max_capacity = None`` (an
+        override-only field; never seeded by the loader).
     Then call ``_eq_group_invest_cumulative`` with a stub data object
     where ``group_entity`` is None and no investment is in service — the
     all-three-required guard must early-return without emitting any
@@ -212,12 +212,11 @@ def test_g_invest_cumulative_alone_does_not_emit_and_max_capacity_is_none(
     _write(sd / "g_invest_cumulative.csv", "group\ng1\n")
 
     out = _load_cumulative_invest(inp, sd, _empty_dt(), provider=provider_from_csv_dirs(inp, sd))
-    # Hand-calc: g_invest_cumulative read as {(g1,)}; ed_cumulative_max_capacity
-    # explicitly assigned None per the Δ.12-drop contract.
+    # Hand-calc: g_invest_cumulative read as {(g1,)}; ed_cumulative_max_capacity is not seeded by the
+    # loader (params._direct writes it).
     assert out["g_invest_cumulative"] is not None
     assert out["g_invest_cumulative"].height == 1
-    assert "ed_cumulative_max_capacity" in out
-    assert out["ed_cumulative_max_capacity"] is None
+    assert "ed_cumulative_max_capacity" not in out
 
     # Build a stub FlexData with the gate field populated.  has_feature
     # consumes only attribute access via getattr.
@@ -226,7 +225,7 @@ def test_g_invest_cumulative_alone_does_not_emit_and_max_capacity_is_none(
         ed_invest_min_period=None, ed_divest_min_period=None,
         ed_invest_cumulative=None,
         ed_cumulative_max_capacity=None, ed_cumulative_min_capacity=None,
-        gd_invest_period=None, gd_divest_period=None,
+        g_invest_period=None, g_divest_period=None,
         g_invest_total=None, g_divest_total=None,
         g_invest_cumulative=out["g_invest_cumulative"],
         group_entity=None,  # the missing piece for the emit-guard

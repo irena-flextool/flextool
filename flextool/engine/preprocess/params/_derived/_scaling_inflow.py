@@ -1,22 +1,17 @@
-"""§3.12 — groups, row scaling and inflow: ``process_group_inside_nonSync``, the group and node
-capacity for scaling, and the positive / negative / per-step inflow."""
+"""§3.12 — groups and inflow: ``process_group_inside_nonSync`` and the positive / negative / per-step inflow."""
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import alias_to_axis, align_join_dtypes, axis_lazyframe
+from flextool.engine.input._axis_enums import align_join_dtypes
 
 if TYPE_CHECKING:
-    from flextool.engine.input._input_source import InputSource
-    from flextool.engine.preprocess._solve_context import SolveContext
+    pass
 
-from flextool.engine.preprocess.params._derived._scope import _try_entities, _try_param
-from flextool.engine.preprocess.params._derived._periods import _expand_branch_periods, _period_in_use_set
 
 
 # ---------------------------------------------------------------------------
@@ -60,155 +55,6 @@ def process_group_inside_nonSync_from_flex(fd: object) -> pl.DataFrame | None:
                    & (pl.col("source_node") == pl.col("sink_node")))
     out = both.filter(~single_node).select("p", "g").sort("p", "g")
     return out if out.height > 0 else None
-
-
-# ---------------------------------------------------------------------------
-# §3.12.2 — p_inv_group_cap / p_group_capacity_for_scaling
-# ---------------------------------------------------------------------------
-
-
-def p_group_capacity_for_scaling_from_source(source: "InputSource",
-                                                  active_solve: str | None,
-                                                  workdir: Path | None = None,
-                                                  *,
-                                                  ctx: "SolveContext | None" = None,
-                                                  provider: "object | None" = None,
-                                                  ) -> "Param | None":
-    """Per-(g, d) row scaling factor.  Algorithm (audit §3.12.2,
-    ``lp_scaling_params.py:91-244``): pow10-clamped per-group capacity
-    proxy when scaling is active, else 1.0 across all (g, d).
-
-    For Γ.3.C we cover the **scaling-inactive default**: emit 1.0 across
-    all (group, period) pairs (including stochastic-branch siblings when
-    workdir-provided ``period_in_use_set.csv`` is read).  Active scaling
-    (rare; activated via ``solve.use_row_scaling``) returns None and the
-    CSV value survives.
-    """
-    period_in_use = _period_in_use_set(source, active_solve, workdir,
-                                        ctx=ctx, provider=provider)
-    if not period_in_use:
-        return None
-    # A4-followup: broadcast to stochastic-branch siblings — same
-    # rationale as p_node_capacity_for_scaling.
-    period_in_use = _expand_branch_periods(period_in_use, workdir,
-                                            ctx=ctx, provider=provider)
-    groups_df = _try_entities(source, "group")
-    if groups_df is None or groups_df.height == 0:
-        return None
-    # Detect scaling active: solve.use_row_scaling truthy.
-    urs = _try_param(source, "solve", "use_row_scaling")
-    scaling_active = False
-    if urs is not None and active_solve is not None:
-        sub = urs.filter(pl.col("name") == active_solve)
-        if sub.height > 0:
-            try:
-                scaling_active = float(sub["value"][0]) >= 0.5
-            except (TypeError, ValueError):
-                pass
-    if scaling_active:
-        return None  # defer; CSV path handles pow10 cascade
-    out = (groups_df.lazy().select(alias_to_axis("name", "g"))
-              .join(axis_lazyframe({"d": period_in_use}), how="cross")
-              .with_columns(value=pl.lit(1.0))
-              .sort("g", "d")
-              .collect())
-    if out.height == 0:
-        return None
-    return Param(("g", "d"), out)
-
-
-def p_inv_group_cap_from_source(source: "InputSource",
-                                    active_solve: str | None,
-                                    workdir: Path | None = None,
-                                    *,
-                                    ctx: "SolveContext | None" = None,
-                                    provider: "object | None" = None,
-                                    ) -> "Param | None":
-    """Reciprocal of ``p_group_capacity_for_scaling``.  When scaling is
-    inactive (default), this is 1.0 per (g, d).
-    """
-    gcs = p_group_capacity_for_scaling_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if gcs is None:
-        return None
-    out = (gcs.frame.lazy()
-              .with_columns(value=1.0 / pl.col("value"))
-              .sort("g", "d")
-              .collect())
-    return Param(("g", "d"), out)
-
-
-def p_node_capacity_for_scaling_from_source(source: "InputSource",
-                                                  active_solve: str | None,
-                                                  workdir: Path | None = None,
-                                                  *,
-                                                  ctx: "SolveContext | None" = None,
-                                                  provider: "object | None" = None,
-                                                  ) -> "Param | None":
-    """Per-(n, d) row scaling factor for slack-penalty terms in the
-    objective (``vq_up``/``vq_down`` × ``p_penalty`` × this factor).
-
-    Δ.29 — tactical default-1.0 path matching
-    :func:`p_group_capacity_for_scaling_from_source`.  Algorithm
-    (audit §3.12.2, ``lp_scaling_params.py:91-244``): pow10-clamped
-    per-node capacity proxy when ``solve.use_row_scaling`` is active,
-    else 1.0 across all (nodeBalance, period_in_use) pairs.
-
-    For Δ.29 we cover the **scaling-inactive default**: emit 1.0 across
-    nodeBalance × period_in_use.  Active scaling (rare; gated on
-    ``solve.use_row_scaling``) returns None and the CSV value survives.
-
-    The slow path's :func:`_load_node_capacity_for_scaling` reads
-    ``solve_data/node_capacity_for_scaling.csv`` and filters to
-    nodeBalance via ``df.join(nb, on='n', how='inner')``; we replicate
-    that filter inline here.
-
-    TODO(future): port the full pow10 cascade in
-    ``preprocessing/lp_scaling_params.py`` for fixtures with
-    ``solve.use_row_scaling=1``.  For now the helper bails (returns
-    None) when scaling is active so the seed CSV survives.
-    """
-    period_in_use = _period_in_use_set(source, active_solve, workdir,
-                                        ctx=ctx, provider=provider)
-    if not period_in_use:
-        return None
-    # Detect scaling active: solve.use_row_scaling truthy.
-    urs = _try_param(source, "solve", "use_row_scaling")
-    scaling_active = False
-    if urs is not None and active_solve is not None:
-        sub = urs.filter(pl.col("name") == active_solve)
-        if sub.height > 0:
-            try:
-                scaling_active = float(sub["value"][0]) >= 0.5
-            except (TypeError, ValueError):
-                pass
-    if scaling_active:
-        return None  # defer; CSV path handles pow10 cascade
-    # nodeBalance projection — same set as the slow path's filter.  Slack
-    # vars span ``nodeBalance ∪ nodeBalancePeriod`` (period nodes also
-    # carry ``vq_state_up/down``), so union the period nodes in before the
-    # cross-join.  Dtype-safe; when the period set is empty the union
-    # collapses to exactly ``nb`` → byte-identical legacy behavior.
-    from flextool.engine.preprocess.params._projection import (
-        nodeBalance as _nodeBalance_proj,
-        nodeBalancePeriod as _nodeBalancePeriod_proj,
-    )
-    nb = _nodeBalance_proj(source)
-    if nb is None or nb.height == 0:
-        return None
-    nbp = _nodeBalancePeriod_proj(source)
-    if nbp is not None and nbp.height > 0:
-        nb = (pl.concat([nb.select("n"), nbp.select("n")])
-                .unique()
-                .select("n"))
-    out = (nb.lazy()
-              .join(axis_lazyframe({"d": period_in_use}), how="cross")
-              .with_columns(value=pl.lit(1.0))
-              .sort("n", "d")
-              .collect())
-    if out.height == 0:
-        return None
-    return Param(("n", "d"), out)
 
 
 # ---------------------------------------------------------------------------

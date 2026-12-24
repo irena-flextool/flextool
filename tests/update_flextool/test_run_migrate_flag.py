@@ -191,7 +191,7 @@ def test_a_file_system_without_locks_stops_with_a_message(tmp_path: Path, monkey
     fcntl = pytest.importorskip("fcntl")  # the POSIX flock path; Windows takes msvcrt.locking
 
     from flextool._file_lock import FileLockError
-    from flextool.cli.cmd_run_flextool import _migrate_input_or_exit
+    from flextool.update_flextool.migrate_before_run import migrate_or_report
 
     def _no_locks(_fd: int, _op: int) -> None:
         raise OSError(errno.ENOLCK, "No locks available")
@@ -203,9 +203,7 @@ def test_a_file_system_without_locks_stops_with_a_message(tmp_path: Path, monkey
             pass
     db = tmp_path / "x.sqlite"
     db.write_bytes(b"")
-    with pytest.raises(SystemExit) as excinfo:
-        _migrate_input_or_exit(f"sqlite:///{db}")
-    assert excinfo.value.code == 1
+    assert migrate_or_report(f"sqlite:///{db}") == 1
     assert "The input database was not migrated: Cannot lock" in capsys.readouterr().err
 
 

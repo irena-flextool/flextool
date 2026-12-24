@@ -1,4 +1,4 @@
-"""The transposed sheets: time series (v1 and v2), the transposed array sheet and the stochastic sheet, with the
+"""The transposed sheets: time series, the transposed array sheet and the stochastic sheet, with the
 entity header rows they share and the info rows and stochastic index names the export sets (``_info_rows``,
 ``_stochastic_index_names``).
 
@@ -13,12 +13,11 @@ from openpyxl.worksheet.worksheet import Worksheet
 from spinedb_api import Map
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_LABEL, INDEX_NAME_ROW
 
 from flextool.export_to_tabular.formatting import (
     plain_description,
     add_navigate_link,
-    auto_column_width,
-    format_timeseries_sheet,
     format_timeseries_sheet_v2,
     finish_transposed_sheet,
     FILL_DEF_COL,
@@ -34,138 +33,29 @@ from flextool.export_to_tabular.index_names import (
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth
 from flextool.export_to_tabular.excel_writer._common import (
+    _leaf,
+    check_sheet_size,
+    home_marker,
+    merge_orders,
     _get_direction,
+    _index_texts,
     _is_array,
     _is_map,
     _is_scalar,
     _is_time_indexed_map,
     _to_native,
+    _write_row,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
+    list_validation,
     _build_entity_def_label,
     _build_filter_label,
     _get_param_data_type,
     _get_param_default_string,
     _get_param_description,
-    _lock_metadata_cells,
     _param_notes,
     _write_param_reference,
 )
-
-
-# ---------------------------------------------------------------------------
-# Timeseries sheet
-# ---------------------------------------------------------------------------
-
-
-def write_timeseries_sheet(
-    ws: Worksheet,
-    spec: SheetSpec,
-    db_contents: DatabaseContents,
-) -> None:
-    """Write a transposed timeseries-layout sheet."""
-    # Collect all data columns: each is (entity_class, entity_byname, param, alt, Map)
-    columns: list[tuple[str, tuple, str, str, Map]] = []
-    all_time_indexes: set[str] = set()
-
-    for entity_class in spec.entity_classes:
-        entities = db_contents.entities.get(entity_class, [])
-
-        for entity in entities:
-            entity_byname = entity["entity_byname"]
-
-            for pname in spec.parameter_names:
-                for alt in db_contents.alternatives:
-                    key = (entity_class, entity_byname, pname, alt)
-                    value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_map(value):
-                        # Only include time-indexed Maps on timeseries sheets
-                        if not _is_time_indexed_map(value):
-                            continue
-                        columns.append(
-                            (entity_class, entity_byname, pname, alt, value)
-                        )
-                        for idx in value.indexes:
-                            all_time_indexes.add(str(_to_native(idx)))
-
-    if not columns:
-        # Write minimal headers even if no data
-        ws.cell(row=1, column=1, value="navigate")
-        ws.cell(row=1, column=2, value="alternative")
-        ws.cell(row=2, column=2, value="parameter")
-        add_navigate_link(ws)
-        auto_column_width(ws)
-        return
-
-    # Sort columns by (alt, entity_byname, param)
-    columns.sort(key=lambda c: (c[3], c[1], c[2]))
-
-    # Sort time indexes
-    sorted_times = sorted(all_time_indexes)
-
-    # Determine header structure
-    n_entity_dims = len(spec.entity_columns)
-    has_direction = spec.direction_column is not None
-
-    # n_header_rows = 2 (alt, param) + n_entity_dims + (1 if direction)
-    n_header_rows = 2 + n_entity_dims
-    if has_direction:
-        n_header_rows += 1
-
-    # --- Write header rows ---
-    # Row 1: 'navigate' | 'alternative' | alt values...
-    ws.cell(row=1, column=1, value="navigate")
-    ws.cell(row=1, column=2, value="alternative")
-    for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-        ws.cell(row=1, column=col_idx, value=alt)
-
-    # Row 2: '' | 'parameter' | param names...
-    ws.cell(row=2, column=2, value="parameter")
-    for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-        ws.cell(row=2, column=col_idx, value=pname)
-
-    # Entity dimension rows
-    for dim_idx in range(n_entity_dims):
-        row = 3 + dim_idx
-        dim_label = spec.entity_columns[dim_idx]
-        ws.cell(row=row, column=2, value=dim_label)
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            if dim_idx < len(byname):
-                ws.cell(row=row, column=col_idx, value=str(_to_native(byname[dim_idx])))
-
-    # Direction row (if applicable)
-    if has_direction:
-        dir_row = 2 + n_entity_dims + 1
-        ws.cell(row=dir_row, column=2, value=spec.direction_column)
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            direction = _get_direction(ec, spec)
-            if direction:
-                ws.cell(row=dir_row, column=col_idx, value=direction)
-
-    # 'time' label on the last header row, column A
-    ws.cell(row=n_header_rows, column=1, value="time")
-
-    # --- Write time data rows ---
-    # Build index lookup for each column's Map for fast access
-    col_index_maps: list[dict[str, Any]] = []
-    for ec, byname, pname, alt, m in columns:
-        idx_map: dict[str, Any] = {}
-        for mi, mv in zip(m.indexes, m.values):
-            idx_map[str(_to_native(mi))] = _to_native(mv)
-        col_index_maps.append(idx_map)
-
-    for time_row_idx, time_val in enumerate(sorted_times):
-        row = n_header_rows + 1 + time_row_idx
-        ws.cell(row=row, column=1, value=time_val)
-        for col_idx, idx_map in enumerate(col_index_maps):
-            value = idx_map.get(time_val)
-            if value is not None:
-                ws.cell(row=row, column=col_idx + 3, value=value)
-
-    # --- Formatting ---
-    format_timeseries_sheet(ws, n_header_rows)
-    add_navigate_link(ws)
-    auto_column_width(ws)
 
 
 # ---------------------------------------------------------------------------
@@ -203,6 +93,7 @@ def write_array_transposed_sheet_v2(
     # Collect data: (entity_byname, alt) → array values
     columns: list[tuple[str, tuple, list[Any]]] = []  # (alt, entity_byname, values)
     column_index_names: dict[tuple[str, tuple], str] = {}
+    column_markers: dict[tuple[str, tuple], str] = {}
     max_array_len = 0
 
     for entity_class in spec.entity_classes:
@@ -210,6 +101,12 @@ def write_array_transposed_sheet_v2(
             entity_byname = entity["entity_byname"]
             for alt in db_contents.alternatives:
                 key = (entity_class, entity_byname, pname, alt)
+                marker = home_marker(spec, db_contents, key)
+                if marker is not None:  # a null or empty value: its marker on a row of its own below
+                    columns.append((alt, entity_byname, []))
+                    column_markers[(alt, entity_byname)] = marker
+                    column_index_names[(alt, entity_byname)] = array_index_name()
+                    continue
                 value = db_contents.parameter_values.get(key)
                 if value is not None and _is_array(value):
                     arr = [_to_native(v) for v in value.values]
@@ -251,10 +148,10 @@ def write_array_transposed_sheet_v2(
 
     if mixed_index_names:
         # Columns whose arrays carry different index names: each column's own.
-        ws.cell(row=cur_row, column=2, value="index name")
+        ws.cell(row=cur_row, column=2, value=INDEX_NAME_ROW)
         for col_idx, (alt, byname, _arr) in enumerate(columns, start=3):
             ws.cell(row=cur_row, column=col_idx, value=mixed_index_names[(alt, byname)])
-        row_types[cur_row] = "index name"
+        row_types[cur_row] = INDEX_NAME_ROW
         cur_row += 1
 
     # Entity row
@@ -265,7 +162,7 @@ def write_array_transposed_sheet_v2(
     cur_row += 1
 
     # Alternative row — this is the last header row; put index: label in A
-    ws.cell(row=cur_row, column=1, value=f"index: {index_label}" if index_label else "index:")
+    ws.cell(row=cur_row, column=1, value=f"{INDEX_LABEL} {index_label}" if index_label else INDEX_LABEL)
     ws.cell(row=cur_row, column=2, value="alternative")
     row_types[cur_row] = "alternative"
     for col_idx, (alt, byname, _arr) in enumerate(columns, start=3):
@@ -282,6 +179,13 @@ def write_array_transposed_sheet_v2(
         for col_idx, (alt, byname, arr) in enumerate(columns, start=3):
             if idx < len(arr):
                 ws.cell(row=row, column=col_idx, value=arr[idx])
+    for marker in dict.fromkeys(column_markers.values()):
+        row = index_start_row + n_index_rows
+        ws.cell(row=row, column=1, value=marker)
+        for col_idx, (alt, byname, _arr) in enumerate(columns, start=3):
+            if column_markers.get((alt, byname)) == marker:
+                ws.cell(row=row, column=col_idx, value=marker)
+        n_index_rows += 1
 
     n_header_rows = index_start_row - 1
 
@@ -330,10 +234,10 @@ def _flatten_nested_map(
     if depth <= 1 or not _is_map(value):
         if _is_map(value):
             # Deepest level — expand to individual entries
-            return [(prefix + (str(_to_native(idx)),), _to_native(val))
+            return [(prefix + (str(_to_native(idx)),), _leaf(val))
                     for idx, val in zip(value.indexes, value.values)]
         else:
-            return [(prefix, _to_native(value))]
+            return [(prefix, _leaf(value))]
 
     result: list[tuple[tuple[str, ...], Any]] = []
     for idx, inner in zip(value.indexes, value.values):
@@ -396,12 +300,19 @@ def write_stochastic_sheet_v2(
     # (alt, entity_byname, entity_class, flat_data)
     max_depth = 0
     index_names: list[str] = []
+    markers: dict[int, str] = {}  # id of a column of a null or empty value (on its home sheet) -> its marker
 
     for entity_class in spec.entity_classes:
         for entity in db_contents.entities.get(entity_class, []):
             entity_byname = entity["entity_byname"]
             for alt in db_contents.alternatives:
                 key = (entity_class, entity_byname, pname, alt)
+                marker = home_marker(spec, db_contents, key)
+                if marker is not None:
+                    column = (alt, entity_byname, entity_class, [])
+                    markers[id(column)] = marker
+                    columns.append(column)
+                    continue
                 value = db_contents.parameter_values.get(key)
                 if value is None or not _is_map(value) or is_ladder_value(entity_class, pname, value):
                     continue  # a tier ladder of a fee: on its ladder sheet
@@ -446,20 +357,17 @@ def write_stochastic_sheet_v2(
         else:
             index_names.append(f"index_{level + 1}")
 
-    # Collect unique index tuples preserving original Map order
-    seen_tuples: set[tuple[str, ...]] = set()
-    ordered_tuples: list[tuple[str, ...]] = []
-    for _alt, _bn, _ec, flat in columns:
-        for idx_tuple, _val in flat:
-            if idx_tuple not in seen_tuples:
-                seen_tuples.add(idx_tuple)
-                ordered_tuples.append(idx_tuple)
-
-    # Build column data lookups (index_tuple → value)
-    col_lookups: list[dict[tuple[str, ...], Any]] = []
-    for _alt, _bn, _ec, flat in columns:
-        lookup = {idx_tuple: val for idx_tuple, val in flat}
-        col_lookups.append(lookup)
+    # The rows follow every column's own index order (merge_orders); a column that cannot share them gets rows of
+    # its own below, then one row per marker.
+    column_markers = [markers.get(id(c)) for c in columns]
+    column_tuples = [[idx_tuple for idx_tuple, _val in flat] for _alt, _bn, _ec, flat in columns]
+    ordered_tuples, apart = merge_orders(column_tuples)
+    check_sheet_size(ws.title, len(ordered_tuples) + sum(len(column_tuples[n]) for n in apart),
+                     def_col + len(columns))
+    apart_set = set(apart)
+    col_lookups: list[dict[tuple[str, ...], Any]] = [
+        {} if n in apart_set else dict(flat) for n, (_alt, _bn, _ec, flat) in enumerate(columns)
+    ]
 
     # ── Write header rows ────────────────────────────────────────
     cur_row = 1
@@ -492,12 +400,17 @@ def write_stochastic_sheet_v2(
 
     # ── Write data rows ──────────────────────────────────────────
     for idx_tuple in ordered_tuples:
-        for i, idx_val in enumerate(idx_tuple):
-            ws.cell(row=cur_row, column=i + 1, value=idx_val)
-        for col_idx, lookup in enumerate(col_lookups, start=def_col + 1):
-            val = lookup.get(idx_tuple)
-            if val is not None:
-                ws.cell(row=cur_row, column=col_idx, value=val)
+        _write_row(ws, cur_row, 1, idx_tuple)
+        _write_row(ws, cur_row, def_col + 1, [lookup.get(idx_tuple) for lookup in col_lookups])
+        cur_row += 1
+    for n in apart:
+        for idx_tuple, val in columns[n][3]:
+            _write_row(ws, cur_row, 1, idx_tuple)
+            ws.cell(row=cur_row, column=def_col + 1 + n, value=val)
+            cur_row += 1
+    for marker in dict.fromkeys(m for m in column_markers if m is not None):
+        _write_row(ws, cur_row, 1, [marker] * n_index_cols)
+        _write_row(ws, cur_row, def_col + 1, [marker if m == marker else None for m in column_markers])
         cur_row += 1
 
     # ── Convenience section (two-column gap) ────────────────────
@@ -505,7 +418,7 @@ def write_stochastic_sheet_v2(
     color_end_col = last_data_col + 2  # extend coloring 2 cols beyond data
     _write_param_reference(
         ws, color_end_col, spec, db_contents, header_row=n_header_rows,
-        n_data_rows=len(ordered_tuples), layout="stochastic",
+        layout="stochastic",
         shown_params=list(spec.parameter_names),
     )
 
@@ -596,8 +509,9 @@ def write_timeseries_sheet_v2(
     a single 'triplet row' in B1 using ``|`` separator.
     """
     # ── Collect data columns ──────────────────────────────────────
-    columns: list[tuple[str, tuple, str, str, Map]] = []
-    all_time_indexes: set[str] = set()
+    # A column holds a time series, or the marker of a null or empty value on its home sheet (value None).
+    columns: list[tuple[str, tuple, str, str, Map | None]] = []
+    markers: dict[int, str] = {}  # id of the column tuple -> its marker
 
     for entity_class in spec.entity_classes:
         entities = db_contents.entities.get(entity_class, [])
@@ -606,6 +520,12 @@ def write_timeseries_sheet_v2(
             for pname in spec.parameter_names:
                 for alt in db_contents.alternatives:
                     key = (entity_class, entity_byname, pname, alt)
+                    marker = home_marker(spec, db_contents, key)
+                    if marker is not None:
+                        column = (entity_class, entity_byname, pname, alt, None)
+                        markers[id(column)] = marker
+                        columns.append(column)
+                        continue
                     value = db_contents.parameter_values.get(key)
                     if value is not None and _is_map(value):
                         if not _is_time_indexed_map(value) or is_ladder_value(entity_class, pname, value):
@@ -613,11 +533,14 @@ def write_timeseries_sheet_v2(
                         columns.append(
                             (entity_class, entity_byname, pname, alt, value)
                         )
-                        for idx in value.indexes:
-                            all_time_indexes.add(str(_to_native(idx)))
 
     columns.sort(key=lambda c: (c[3], c[1], c[2]))
-    sorted_times = sorted(all_time_indexes)
+    column_markers = [markers.get(id(c)) for c in columns]
+    # The rows follow every series' own time order (the engine takes it from the timeline's map; merge_orders);
+    # a series that cannot share them gets rows of its own below, then one row per marker.
+    column_texts = [_index_texts(m.indexes) if m is not None else [] for _ec, _bn, _p, _a, m in columns]
+    sorted_times, apart = merge_orders(column_texts)
+    check_sheet_size(ws.title, len(sorted_times) + sum(len(column_texts[n]) for n in apart), len(columns) + 2)
 
     single_param = len(spec.parameter_names) == 1
     has_direction = spec.direction_column is not None
@@ -653,11 +576,11 @@ def write_timeseries_sheet_v2(
     # dtype for a multi-param _t sheet (e.g. node_t) and defaults to string,
     # so float time-series round-trip as string-valued Maps.
     if not single_param:
-        ws.cell(row=cur_row, column=2, value="data type")
+        ws.cell(row=cur_row, column=2, value=DATA_TYPE_ROW)
         for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
             dtype = _get_param_data_type(pname, [ec], db_contents, layout="timeseries")
             ws.cell(row=cur_row, column=col_idx, value=dtype)
-        row_types[cur_row] = "data type"
+        row_types[cur_row] = DATA_TYPE_ROW
         cur_row += 1
 
     # Index names: the column A label holds the most common; when the columns differ, each column's own.
@@ -666,10 +589,10 @@ def write_timeseries_sheet_v2(
         for col_idx, (ec, _byname, pname, _alt, m) in enumerate(columns, start=3)
     })
     if mixed_index_names:
-        ws.cell(row=cur_row, column=2, value="index name")
+        ws.cell(row=cur_row, column=2, value=INDEX_NAME_ROW)
         for col_idx, name in mixed_index_names.items():
             ws.cell(row=cur_row, column=col_idx, value=name)
-        row_types[cur_row] = "index name"
+        row_types[cur_row] = INDEX_NAME_ROW
         cur_row += 1
 
     # entity rows (one per dimension) and the filter row of merged classes
@@ -713,20 +636,27 @@ def write_timeseries_sheet_v2(
             value=f"index: {index_label or layout_index_name('timeseries')}")
 
     # ── Write time data rows ─────────────────────────────────────
-    col_index_maps: list[dict[str, Any]] = []
-    for ec, byname, pname, alt, m in columns:
-        idx_map: dict[str, Any] = {}
-        for mi, mv in zip(m.indexes, m.values):
-            idx_map[str(_to_native(mi))] = _to_native(mv)
-        col_index_maps.append(idx_map)
+    apart_set = set(apart)
+    col_index_maps: list[dict[str, Any]] = [
+        dict(zip(texts, map(_leaf, m.values))) if m is not None and n not in apart_set else {}
+        for n, (texts, (_ec, _byname, _pname, _alt, m)) in enumerate(zip(column_texts, columns))
+    ]
 
-    for time_row_idx, time_val in enumerate(sorted_times):
-        row = n_header_rows + 1 + time_row_idx
-        ws.cell(row=row, column=1, value=time_val)
-        for col_idx, idx_map in enumerate(col_index_maps):
-            value = idx_map.get(time_val)
-            if value is not None:
-                ws.cell(row=row, column=col_idx + 3, value=value)
+    row = n_header_rows + 1
+    for time_val in sorted_times:
+        _write_row(ws, row, 1, [time_val])
+        _write_row(ws, row, 3, [idx_map.get(time_val) for idx_map in col_index_maps])
+        row += 1
+    for n in apart:
+        for time_val, value in zip(column_texts[n], columns[n][4].values):
+            _write_row(ws, row, 1, [time_val])
+            ws.cell(row=row, column=3 + n, value=_leaf(value))
+            row += 1
+    for marker in dict.fromkeys(m for m in column_markers if m is not None):
+        _write_row(ws, row, 1, [marker])
+        _write_row(ws, row, 3, [marker if m == marker else None for m in column_markers])
+        row += 1
+    n_data_rows = row - n_header_rows - 1
 
     add_navigate_link(ws)
 
@@ -736,23 +666,16 @@ def write_timeseries_sheet_v2(
     color_end_col = last_data_col + 2
     _write_param_reference(
         ws, color_end_col, spec, db_contents, header_row=n_header_rows,
-        n_data_rows=len(sorted_times), layout="timeseries",
+        layout="timeseries",
         shown_params=list(spec.parameter_names),
     )
 
     # ── Dropdowns ─────────────────────────────────────────────────
-    from openpyxl.worksheet.datavalidation import DataValidation
     from openpyxl.utils import get_column_letter
 
     # Parameter dropdown for multi-param transposed sheets
     if param_row_num is not None and len(spec.parameter_names) > 1:
-        param_list = ",".join([""] + list(spec.parameter_names))
-        dv = DataValidation(
-            type="list",
-            formula1=f'"{param_list}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv = list_validation(list(spec.parameter_names), ws.title, "the parameter row")
         dv.error = "Select a parameter"
         dv.errorTitle = "Parameter"
         first_col = get_column_letter(3)
@@ -763,13 +686,7 @@ def write_timeseries_sheet_v2(
     # Filter dropdown for merged classes (input/output etc.)
     if filter_row_num is not None and has_direction:
         filter_values = sorted(set(spec.direction_map.values()))
-        filter_list = ",".join([""] + filter_values)
-        dv_filter = DataValidation(
-            type="list",
-            formula1=f'"{filter_list}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv_filter = list_validation(filter_values, ws.title, spec.direction_column or "the filter")
         dv_filter.error = f"Select: {', '.join(filter_values)}"
         dv_filter.errorTitle = spec.direction_column
         first_col = get_column_letter(3)
@@ -783,7 +700,7 @@ def write_timeseries_sheet_v2(
 
     # Column A: index fill (green, consistent with other index columns)
     from openpyxl.formatting.rule import CellIsRule
-    data_end = max(n_header_rows + len(sorted_times), n_header_rows + 1) + 100
+    data_end = max(n_header_rows + n_data_rows, n_header_rows + 1) + 100
     ws.cell(row=n_header_rows, column=1).fill = FILL_INDEX_HEADER
     ws.conditional_formatting.add(
         f"A{n_header_rows + 1}:A{data_end}",
@@ -813,11 +730,7 @@ def write_timeseries_sheet_v2(
         }
     finish_transposed_sheet(
         ws, n_header_rows=n_header_rows, def_col=2, last_data_col=last_data_col,
-        skip_rows={r for r, t in row_types.items() if t in ("data type", "description")},
+        skip_rows={r for r, t in row_types.items() if t in (DATA_TYPE_ROW, "description")},
         notes=ts_notes,
     )
 
-    _lock_metadata_cells(
-        ws, meta_rows=n_header_rows, meta_cols=2,
-        data_start_row=n_header_rows + 1, data_start_col=1,
-    )

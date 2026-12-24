@@ -1,15 +1,14 @@
-"""Regression test for Rivendell bug 4 — ``process_online_dt`` missing
-column for a UC unit (specs/model_bugs.md ``# Rivendell bug 4``).
+"""Regression test: ``process_online_dt`` missing the column of a UC unit.
 
 Bug recap
 ---------
-For ``S12_uc_flextool_linear_roll`` (Rivendell), post-processing crashed in
+For a rolling unit-commitment scenario of a user model, post-processing crashed in
 ``flextool/process_outputs/out_flows.py:271``::
 
     online_units_dt = r.process_online_dt[
         s.process_unit.intersection(s.process_online)
     ]
-    # KeyError: "None of [Index(['RVN_PP_NGS_UC_C'], dtype='str',
+    # KeyError: "None of [Index(['gas_uc_unit'], dtype='str',
     #           name='process')] are in the [columns]"
 
 The unit was tagged as ``process_online`` (UC machinery enabled), so it
@@ -33,8 +32,7 @@ Fix (commit ``91edd891``): when a UC process has no ``process_block``
 row, fall back to the per-step timeline (``steps_in_use.csv``), matching
 ``_input_writer``'s documented intent that empty entity_block /
 process_block stubs "fall through to identity (every entity mapped to
-'default')".  See ``# BUG p_online_dt_empty_no_blocks`` in
-``specs/model_bugs.md``.
+'default')".
 
 What this test guards
 ---------------------
@@ -42,7 +40,7 @@ The unit-level fallback already has its own assertion
 (``tests/engine/constraints/test_p_online_dt_fallback.py``).  The
 test here closes the loop at the post-processing layer: it runs the full
 ``run_chain_from_db`` → ``write_outputs`` pipeline for a UC fixture and
-asserts the invariant the bug 4 traceback violated::
+asserts the invariant the traceback above violated::
 
     ∀ p ∈ s.process_unit ∩ s.process_online :
         p ∈ r.process_online_dt.columns
@@ -124,10 +122,7 @@ def test_process_online_dt_has_uc_unit_columns(
                 raw_output_dir=str(workdir / "output_raw"),
                 solution=last.solution,
                 solve_name=last.solve_name,
-                solve_steps=[
-                    (s.solve_name, s.flex_data, s.effective_solution)
-                    for s in steps.values()
-                ],
+                flex_data=last.flex_data,
                 # In-memory path requires a Provider; this harness has no
                 # group output, so an empty Provider keeps behaviour identical.
                 flex_data_provider=FlexDataProvider(),
@@ -151,9 +146,8 @@ def test_process_online_dt_has_uc_unit_columns(
             assert "coal_plant" in set(df.columns), (
                 f"UC unit 'coal_plant' missing from {csv_path.name} "
                 f"columns {sorted(df.columns)} — r.process_online_dt "
-                f"regressed to dropping the column.  See "
-                f"specs/model_bugs.md '# Rivendell bug 4' and "
-                f"'# BUG p_online_dt_empty_no_blocks'."
+                f"regressed to dropping the column (a UC unit without a "
+                f"process_block row must fall back to the per-step timeline)."
             )
             # The unit must carry non-null values across the dt grid —
             # an all-NaN column would mean the underlying parquet

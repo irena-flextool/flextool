@@ -169,7 +169,7 @@ class _SolveCopies:
 
     def _check_split_realized_periods(self) -> None:
         """Raise when two split solves of one solve realize the same period (``realized_periods`` /
-        ``realized_invest_periods``): the later one's results would overwrite the earlier ones (decision D3).  Run
+        ``realized_invest_periods``): the later one's results would overwrite the earlier ones.  Run
         after :meth:`_check_realized_invest_periods`, whose messages are more specific."""
         by_parent: dict[str, list[str]] = {}
         for new, (parent, _outer) in self.map2d_duplicate_of.items():
@@ -188,7 +188,7 @@ class _SolveCopies:
 
     def _split_overlap_message(self, parent: str, field_name: str, first: str, second: str, period: str,
                                realized: dict[str, list[str]]) -> str:
-        """The D3 error: what overlaps, where it comes from, and the values that would run."""
+        """The overlap error: what overlaps, where it comes from, and the values that would run."""
         row = {new: self.map2d_duplicate_of[new][1] for new in realized}
         head = (f"solve '{parent}': the split solves '{first}' and '{second}' both realize period '{period}' "
                 f"({field_name}), and each period can be realized by one solve only.")

@@ -91,7 +91,7 @@ SEAM_WIND = {"R": {"t01": {t: 0.0 for t in ("t01", "t02", "t03", "t04")}, "t03":
              "A": {"t03": {"t03": 1.0, "t04": 1.0}}, "B": {"t03": {"t03": 0.0, "t04": 0.0}}}
 SEAM_GAS = {"t01": 10.0, "t02": 10.0, "t03": 30.0, "t04": 30.0}
 SEAM_ROWS = [("p2", "R", {"t03": 0.0}, "yes"), ("p2", "A", {"t03": 0.5}, "no"), ("p2", "B", {"t03": 0.5}, "no")]
-#: The rolling solve reads the jump p1 on R by its realized rows (D7): R is designated at p1's start too.  The
+#: The rolling solve reads the jump p1 on R by its realized rows: R is designated at p1's start too.  The
 #: single solve keeps today's cohort rule (a row at (p1, t01) would be a cohort without forecasts).
 SEAM_FAN = _fan([("p1", "R", {"t01": 0.0}, "yes"), *SEAM_ROWS])
 SEAM_SINGLE_FAN = _fan(SEAM_ROWS)

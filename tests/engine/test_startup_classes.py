@@ -17,6 +17,7 @@ import polars as pl
 import pytest
 from spinedb_api import to_database
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_derivation._method_constants import startup_class
 from flextool.input_derivation._process_method import derive_process_method
 from tests._support.coded_warnings import capture_coded
@@ -38,8 +39,8 @@ INTEGER = {"coal_chp", "west_north"}
 
 
 def test_startup_class_of_each_member() -> None:
-    """Plan §2: the class of each member; ``binary`` (before data version 83) reads as ``integer``; an unknown value
-    is its own class."""
+    """Plan §2: the class of each member; an unknown value is its own class (also ``binary``, the member before data
+    version 83, which the migration rewrites: the engine's class of the same name)."""
     assert {raw: startup_class(raw) for raw in ("no_startup", "linear", "integer", "binary", "other")} == {
         "no_startup": "no_startup", "linear": "linear", "integer": "binary", "binary": "binary", "other": "other"}
 
@@ -108,3 +109,67 @@ def test_w0228_names_the_stored_member(tmp_path: Path, schema_db_url: str) -> No
         derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
     assert [(c.code, n, c.details.get(n)) for c in got.calls for n in c.names if c.code == "W-0228"] == [
         ("W-0228", "x", "ct_method regular, startup_method integer, fork_method fork_yes")]
+
+
+def _derive_units(tmp_path: Path, schema_db_url: str, units: dict[str, dict[str, str]]) -> None:
+    """``derive_process_method`` on a schema database with *units* (``{unit: {parameter: str value}}``), each
+    fuel -> elec."""
+    path = tmp_path / "mle.sqlite"
+    shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        for cls, byname in [("node", ("fuel",)), ("node", ("elec",))]:
+            db.add_entity(entity_class_name=cls, entity_byname=byname)
+        for unit, params in units.items():
+            db.add_entity(entity_class_name="unit", entity_byname=(unit,))
+            db.add_entity(entity_class_name="unit__inputNode", entity_byname=(unit, "fuel"))
+            db.add_entity(entity_class_name="unit__outputNode", entity_byname=(unit, "elec"))
+            for par, value in params.items():
+                val, typ = to_database(value)
+                db.add_parameter_value(entity_class_name="unit", entity_byname=(unit,),
+                                       parameter_definition_name=par, alternative_name="base", value=val, type=typ)
+        db.commit_session("mle")
+
+    class _Provider:
+        def __init__(self) -> None:
+            self.frames: dict[str, pl.DataFrame] = {}
+
+        def has(self, key: str) -> bool:
+            return key in self.frames
+
+        def get(self, key: str) -> pl.DataFrame:
+            return self.frames[key]
+
+        def put(self, key: str, frame: pl.DataFrame) -> None:
+            self.frames[key] = frame
+
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
+
+
+def test_min_load_efficiency_without_online_variables_is_an_error(tmp_path: Path, schema_db_url: str) -> None:
+    """``units.md``: min_load_efficiency needs online variables.  Without a startup_method (or with no_startup) and
+    without a minimum_time_method the unit has none: an input error naming the units (before, the unit was left out
+    of the model while its capacity counted).  A minimum_time_method switches linear start-ups on (W-0229): no
+    error for that unit."""
+    units = {"mle_default": {"conversion_method": "min_load_efficiency"},
+             "mle_no_startup": {"conversion_method": "min_load_efficiency", "startup_method": "no_startup"},
+             "mle_min_time": {"conversion_method": "min_load_efficiency", "minimum_time_method": "min_uptime"},
+             "mle_linear": {"conversion_method": "min_load_efficiency", "startup_method": "linear"}}
+    with pytest.raises(FlexToolConfigError) as err:
+        _derive_units(tmp_path, schema_db_url, units)
+    msg = str(err.value)
+    assert "'mle_default', 'mle_no_startup'." in msg
+    assert "mle_min_time" not in msg and "mle_linear" not in msg
+
+
+def test_min_load_efficiency_without_online_variables_stops_the_run(tmp_path_factory) -> None:
+    """The same end to end: coal_plant (init, west, coal) with min_load_efficiency and no startup_method stops the
+    run with the input error, not the internal "p_section is not populated" error of before."""
+    from flextool.engine import run_chain_from_db
+
+    url, scen = make_db(tmp_path_factory, alt="mle_no_online", base_chain=["init", "west", "coal"], values=[
+        ["unit", "coal_plant", "conversion_method", b64("min_load_efficiency", "str")],
+        ["unit", "coal_plant", "min_load", b64(0.3, "float")],
+        ["unit", "coal_plant", "efficiency_at_min_load", b64(0.3, "float")]])
+    with pytest.raises(FlexToolConfigError, match="min_load_efficiency needs online variables.*'coal_plant'"):
+        run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("mle_w"))

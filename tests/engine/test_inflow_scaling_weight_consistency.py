@@ -85,8 +85,6 @@ def _provider(
     put("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []},
         schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put("solve_data", "complete_time_in_use_set",
-        pl.DataFrame({"time": times}))
     # dt_complete[d1] = every timestep — the A4 output stage sums over these.
     put("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1"] * len(times), "time": times}))
@@ -166,15 +164,23 @@ def test_uniform_control_hand_calculated():
 
 def test_peak_method_annual_leg_uses_weighted_orig_flow_sum():
     """scale_to_annual_and_peak_flow's ANNUAL leg (A3) is built from the
-    WEIGHTED orig_flow_sum (Σ I·w), not the uniform Σ I.  By hand, with
-    I = [5, 6, 7, 8], w = [0.5, 1, 1.5, 2]:
+    WEIGHTED orig_flow_sum (Σ I·w), not the uniform Σ I.  orig_flow_sum is
+    not an output, so it is pinned through new_old_slope / new_old_section.
+    By hand, with I = [5, 6, 7, 8], w = [0.5, 1, 1.5, 2], af = 80,
+    cpsoy = 0.5 (H = cpsoy · 8760 = 4380 h), peak = 12:
 
-        weighted orig_flow_sum = 5·0.5 + 6·1 + 7·1.5 + 8·2 = 35   <- pinned
-        uniform  orig_flow_sum = 5 + 6 + 7 + 8              = 26
+        weighted orig_flow_sum ofs = 5·0.5 + 6·1 + 7·1.5 + 8·2 = 35
+        (uniform                    = 5 + 6 + 7 + 8              = 26)
+        old_peak = max I = 8 (unweighted), op_sign +1, npop = 12/8 = 1.5
+        weighted steps S = 0.5 + 1 + 1.5 + 2 = 5
+        npis   = (peak · 8760) · S / H = 105 120 · 5 / 4380 = 120
+        npopis = npop · ofs / cpsoy    = 1.5 · 35 / 0.5    = 105
+        nom    = (npopis − af) / (npis − npopis) = 25 / 15 = 5/3
+        slope   = npop · (1 + nom) = 1.5 · 8/3 = 4        <- pinned
+        section = peak · nom       = 12 · 5/3  = 20       <- pinned
 
-    The peak match itself stays UNWEIGHTED (spec A3), so we pin the
-    load-bearing weighted ingredient directly rather than round-trip the
-    whole affine map.
+    With the uniform ofs 26: npopis = 78, nom = −2/42, slope = 10/7 and
+    section = −4/7, so a regression to uniform annualisation fails.
     """
     provider, _times = _provider(
         weights=[0.5, 1.0, 1.5, 2.0], inflow=[5.0, 6.0, 7.0, 8.0],
@@ -182,24 +188,32 @@ def test_peak_method_annual_leg_uses_weighted_orig_flow_sum():
         method="scale_to_annual_and_peak_flow", peak_inflow=12.0)
     frames = _compute_inflow_scaling_frames(INP, SDD, provider=provider)
 
-    ofs = _cell(frames["orig_flow_sum.csv"], ("annN", "d1"))
-    assert abs(ofs - 35.0) <= 1e-12, \
-        f"orig_flow_sum {ofs} != weighted hand-calc 35 (uniform would be 26)"
+    slope = _cell(frames["new_old_slope.csv"], ("annN", "d1"))
+    section = _cell(frames["new_old_section.csv"], ("annN", "d1"))
+    assert abs(slope - 4.0) <= 1e-9, \
+        f"slope {slope} != weighted hand-calc 4 (uniform ofs would give 10/7)"
+    assert abs(section - 20.0) <= 1e-9, \
+        f"section {section} != weighted hand-calc 20 (uniform ofs would give -4/7)"
 
 
 def test_peak_method_constant_peak_sum_counts_weighted_steps():
-    """The annual sum of a constant peak (``new_peak_inflow_sum``) is
+    """The annual sum of a constant peak (npis, not an output) is
     ``peak × (time steps in the period) / (period share of the year)``,
-    with the steps weighted like ``orig_flow_sum``.  By hand, with
-    w = [0.5, 1, 1.5, 2], cpsoy = 0.5 (4380 h), peak = 12:
+    with the steps weighted like ``orig_flow_sum``; it is pinned through
+    new_old_slope / new_old_section.  By hand, with w = [0.5, 1, 1.5, 2],
+    cpsoy = 0.5 (4380 h), peak = 12, af = 80, I = [5, 6, 7, 8]:
 
         weighted steps S = 0.5 + 1 + 1.5 + 2 = 5
-        npis = peak · S / cpsoy = 12 · 5 / 0.5 = 120   <- pinned
+        npis = peak · S / cpsoy = 12 · 5 / 0.5 = 120
              = (peak · 8760) · S / H = 105 120 · 5 / 4380
+        npop = 12/8 = 1.5; npopis = 1.5 · 35 / 0.5 = 105 (weighted ofs 35)
+        nom = (105 − 80) / (120 − 105) = 5/3
+        slope = 1.5 · (1 + 5/3) = 4,  section = 12 · 5/3 = 20   <- pinned
 
-    Before: npis = peak · 8760 = 105 120 (one step per hour of a year).
-    Pinned with ``complete_hours_in_period`` given (4380) and with its
-    ``cpsoy · 8760`` fallback.
+    Before: npis = peak · 8760 = 105 120 (one step per hour of a year), so
+    nom = 25 / 105 015, slope ≈ 1.5 and section ≈ 0.003.  Pinned with
+    ``complete_hours_in_period`` given (4380) and with its ``cpsoy · 8760``
+    fallback.
     """
     for hours in (4380.0, None):
         provider, _times = _provider(
@@ -208,5 +222,7 @@ def test_peak_method_constant_peak_sum_counts_weighted_steps():
             method="scale_to_annual_and_peak_flow", peak_inflow=12.0,
             hours=hours)
         frames = _compute_inflow_scaling_frames(INP, SDD, provider=provider)
-        npis = _cell(frames["new_peak_inflow_sum.csv"], ("annN", "d1"))
-        assert abs(npis - 120.0) <= 1e-9, (hours, npis)
+        slope = _cell(frames["new_old_slope.csv"], ("annN", "d1"))
+        section = _cell(frames["new_old_section.csv"], ("annN", "d1"))
+        assert abs(slope - 4.0) <= 1e-9, (hours, slope)
+        assert abs(section - 20.0) <= 1e-9, (hours, section)

@@ -15,8 +15,7 @@ from flextool.engine.preprocess.params._block_layout import BlockLayout
 # arms this — it's a tool for ``tests/engine/test_native_cascade_parity.py``
 # (and ad-hoc investigation) to compare the cascade's native-override
 # objective against the CSV-seed-preserved objective on the same
-# fixture.  See ``specs/native_cascade_parity.md`` for the bug class
-# this diagnoses.
+# fixture.
 #
 # When ``_CASCADE_GATE_ACTIVE`` is True (set via ``_cascade_gate()``),
 # ``FlexData.__setattr__`` drops any reassignment of a field that
@@ -120,7 +119,7 @@ class FlexData:
     process_source_sink: pl.DataFrame | None = None
     process_source_sink_eff: pl.DataFrame | None = None
     process_source_sink_noEff: pl.DataFrame | None = None
-    # Phase E.3: ``pss_dt`` / ``nodeBalance_dt`` / ``nodeState_dt`` /
+    # ``pss_dt`` / ``nodeBalance_dt`` / ``nodeState_dt`` /
     # ``nodeState_first_dt`` / ``process_indirect_dt`` are no longer
     # eager-built up-front.  Consumers call the on-demand helpers in
     # :mod:`flextool.engine.model._pdt_join`.  Fields stay declared
@@ -140,7 +139,7 @@ class FlexData:
     flow_to_commodity: pl.DataFrame | None = None  # §2.4 sell into priced commodity node
     p_unitsize: Param | None = None              # (p,)
     p_all_entity_unitsize: Param | None = None  # (e,) — all entities (processes + connections + nodes); used by scaling
-    p_flow_upper: Param | None = None            # (p, source, sink, d, t) — preprocessed structural max (existing + max_invest_cum)
+    p_flow_upper: Param | None = None            # (p, source, sink, d, t) — structural max per unitsize: existing + invest limit when the solve invests, else the capacity in service
     p_flow_upper_existing: Param | None = None   # (p, source, sink, d) — existing unit count (capacity/unitsize) only; used by maxFlow
     p_arc_max_cap_coef: Param | None = None      # (p, source, sink) — per-arc capacity factor for DIRECT + indirect OUTPUT arcs (maxToSink: capacity_max_coeff, min'd with an authored input_share_max on direct units; maxFromSource: input_share_max); folded onto p_flow_upper_existing in maxFlow
     p_indirect_input_cap: Param | None = None    # (p, source, sink, d, t) — indirect-unit INPUT arcs: input_share_max × full-load input flow per unit of capacity; × availability × capacity = the arc's limit (v_flow upper bound, or maxFlow row when the unit invests/divests)
@@ -511,10 +510,10 @@ class FlexData:
     # connection tables).  Text columns.
     storage_state_node: pl.DataFrame | None = None       # (storage, n)
     storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
-    # The storages' explicit unit_conversion (node units per storage unit), for the outputs (D57).
+    # The storages' explicit unit_conversion (node units per storage unit), for the outputs.
     storage_unit_conversion: pl.DataFrame | None = None  # (storage, value)
     # 1 / unit_conversion of a built-in storage's state node: a group's capacity limits count it in the storage's
-    # unit (model/_common.group_scale, D60).
+    # unit (model/_common.group_scale).
     storage_group_scale: pl.DataFrame | None = None      # (n, value)
     # The built-in storages' internal connection p and state node n invested and retired together, their
     # combined_limit connections and the arcs that pay a connection's variable cost (model/_storage_ties.py,
@@ -527,11 +526,7 @@ class FlexData:
     storage_bind_within_solve: pl.DataFrame | None = None    # set: (n,)
     storage_bind_within_period: pl.DataFrame | None = None   # set: (n,)
     storage_bind_within_solve_blended_weights: pl.DataFrame | None = None  # set: (n,)
-    # Phase C — recognised by the v55 value_list but the constraint
-    # implementations land in Phases D / E.  Loaded here so the
-    # ``nodeBalance_eq`` guard in :mod:`flextool.engine.model.core`
-    # can raise a precise "not yet implemented" error instead of
-    # silently emitting zero state-change residuals.
+    # Closed per period (``model/core/_rp_storage.py``).
     storage_bind_within_period_blended_weights: pl.DataFrame | None = None  # set: (n,)
     storage_bind_forward_only_blended_weights: pl.DataFrame | None = None   # set: (n,)
     storage_fix_start: pl.DataFrame | None = None
@@ -573,7 +568,7 @@ class FlexData:
     n_fix_storage_quantity: pl.DataFrame | None = None  # (n,)
     ndt_fix_storage_quantity: pl.DataFrame | None = None  # (n, d_upper, t_upper)
     p_fix_storage_quantity: Param | None = None       # (n, d_upper, t_upper)
-    # Phase B4-pre — fix_storage_usage loader (constraint added in B4).
+    # fix_storage_usage (constraint in ``model/core/_node_balance.py``).
     # Mirrors the fix_storage_quantity triplet above; populated from the
     # canonical handoff key ``handoff/fix_storage_usage`` (schema
     # ``[node, period, step, p_fix_storage_usage]``).
@@ -614,9 +609,8 @@ class FlexData:
     # Eight per-solve sets / params that drive the intra-period state-change
     # branch for ``nodeState_rp`` plus the three ``rp_inter_period_*``
     # constraints (.mod:2197-2200, .mod:2965-2997).  Populated by
-    # ``_load_storage`` from the Phase-1 Provider keys (see
-    # ``_provider_keys.SOLVE_DATA_NODE_STATE_RP`` + siblings).  Loader-only
-    # at this commit — model/core/ wiring lands in Phase 5+.  When
+    # ``_load_storage`` from the Provider keys (see
+    # ``_provider_keys.SOLVE_DATA_NODE_STATE_RP`` + siblings).  When
     # ``nodeState_rp`` is non-empty the loader enforces that the four
     # tightly-coupled fields (``rp_base_period_set``, ``rp_base__rep``,
     # ``rp_block_first``, ``p_rp_last_step``) are also non-empty.
@@ -686,12 +680,11 @@ class FlexData:
     storage_use_reference_value: pl.DataFrame | None = None  # (n,)
     p_storage_state_reference_value: Param | None = None     # (n, d, t)
     # ─── Storage end-state binding (use_reference_price) ─────────────────
-    # B1a — per-(node, period) reference price emitted by
+    # Per-(node, period) reference price emitted by
     # ``_arc_unions.emit_p_storage_state_reference_price`` into
     # ``solve_data/p_storage_state_reference_price.csv``.  Consumed by
-    # the use_reference_price objective term (B1b) for nodes whose
-    # ``storage_solve_horizon_method=use_reference_price``.  Loaded but
-    # unused at the B1a commit; B1b wires it into model/core/.
+    # the use_reference_price objective term (``model/core/_objective.py``)
+    # for nodes whose ``storage_solve_horizon_method=use_reference_price``.
     p_storage_state_reference_price: Param | None = None     # (n, d)
     # ─── State-profile bounds (node__profile__profile_method) ────────────
     # (n, f) tuples for nodes with a profile-method state bound.  Mirrors
@@ -722,9 +715,6 @@ class FlexData:
     p_ed_fixed_cost: Param | None = None         # (e, d)
     p_entity_all_existing: Param | None = None   # (e, d)
 
-    # ─── Slack penalty scaling ────────────────────────────────────────────
-    p_node_capacity_for_scaling: Param | None = None  # (n, d)
-
     # ─── Group-level slack (capacity_margin / inertia / non_sync) ─────────
     groupCapacityMargin: pl.DataFrame | None = None      # (g,)
     groupInertia: pl.DataFrame | None = None             # (g,)
@@ -737,8 +727,6 @@ class FlexData:
     process_source_inertia: pl.DataFrame | None = None   # (p, source)
     process_sink_nonSync: pl.DataFrame | None = None     # (p, sink)
     process_group_inside_nonSync: pl.DataFrame | None = None  # (p, g)
-    p_inv_group_cap: Param | None = None                 # (g, d)
-    p_group_capacity_for_scaling: Param | None = None    # (g, d)
     pdGroup_capacity_margin: Param | None = None         # (g, d) MW: absolute, and relative_of_peak_demand once resolved
     pdGroup_capacity_margin_relative: Param | None = None   # (g, d) share of the peak (relative_of_peak_demand groups)
     pdGroup_peak_demand: Param | None = None             # (g, d) MW: peak demand over the period's timeline
@@ -790,8 +778,8 @@ class FlexData:
     g_invest_total: pl.DataFrame | None = None                     # (g,)
     g_divest_total: pl.DataFrame | None = None                     # (g,)
     g_invest_cumulative: pl.DataFrame | None = None                # (g,)
-    gd_invest_period: pl.DataFrame | None = None                   # (g, d)
-    gd_divest_period: pl.DataFrame | None = None                   # (g, d)
+    g_invest_period: pl.DataFrame | None = None                    # (g,) — invest …_period group methods
+    g_divest_period: pl.DataFrame | None = None                    # (g,) — retire …_period group methods
     group_process_node: pl.DataFrame | None = None                 # (g, p, n)
     # Parameters
     ed_invest_min_period: Param | None = None             # (e, d)
@@ -885,11 +873,10 @@ class FlexData:
     p_ladder_cum_realized_mwh: Param | None = None               # (c, i, d)
     p_ladder_cum_weight: Param | None = None                     # (d,)
 
-    # ─── Stochastic / multi-branch operational data (A6) ─────────────────
+    # ─── Stochastic / multi-branch operational data ──────────────────────
     # All fields populated only when the active solve actually runs a
-    # multi-branch stochastic dispatch (signalled by ``solve_data/
-    # pdt_branch_weight.csv`` containing rows where the cohort
-    # (anchor period d) has multiple sibling periods b).  When stochastics
+    # multi-branch stochastic dispatch (a cohort, anchor period d, with
+    # multiple sibling periods b in ``period__branch``).  When stochastics
     # is inactive every (d, t) carries weight 1.0 and these fields stay
     # ``None`` (the model layer falls back to the deterministic path).
     #
@@ -911,16 +898,16 @@ class FlexData:
     # (d,) — investment periods of the active solve and their stochastic branch periods: the capacity-margin
     # domain.  Empty frame = the solve has no investment periods; None = not loaded.
     period_invest: pl.DataFrame | None = None
-    # Scenario-lineage frames (recourse plan §6b Slice A).  Built by
+    # Scenario-lineage frames.  Built by
     # apply_branch_cluster for every solve; None only when the derived
     # cascade never ran (hand-built FlexData).  dd_same_scenario:
     # (d, d_other) pairs sharing a scenario leaf-path (all-pairs over
     # period_in_use for deterministic solves).  pd_non_anticipativity:
     # (d, b) invest-NA period pairs — empty until mid-horizon branch
-    # points exist (Slice E).
+    # points exist.
     dd_same_scenario: pl.DataFrame | None = None       # (d, d_other)
     pd_non_anticipativity: pl.DataFrame | None = None  # (d, b)
-    # Slice D — per-scenario-leaf partition of period_in_use (design §7.2):
+    # Per-scenario-leaf partition of period_in_use:
     # (d, leaf) with real-named calendar anchors → "__anchor", synthetic
     # fan members → their time-branch id.  Drives the per-path total caps
     # (maxInvest/maxDivest_entity_total_path, maxDivestGroup_entity_total_path)
@@ -929,14 +916,14 @@ class FlexData:
     # caps stay on the legacy single-row shape (byte-parity).
     d_leaf: pl.DataFrame | None = None                 # (d, leaf)
 
-    # Slice D — per-scenario (wait-and-see) stochastic investment gate.
+    # Per-scenario (wait-and-see) stochastic investment gate.
     # Set once in ``apply_derived_c`` from
     # ``solve_data/stochastic_invest_method.csv`` == 'recourse'.  Survives
     # ``dataclasses.replace`` (region filter) like the lineage frames so
     # ``model/core/`` reads ``d.recourse_invest`` without a second CSV read.
     recourse_invest: bool = False
 
-    # ─── Gap F final — handoff-path auxiliaries ───────────────────────────
+    # ─── Handoff-path auxiliaries ─────────────────────────────────────────
     # Per-solve in-memory carriers for fields that ``build_handoff_from_solution``
     # would otherwise re-read from ``solve_data/`` to capture the post-solve
     # handoff.  Populated by :func:`load_flextool` from the corresponding

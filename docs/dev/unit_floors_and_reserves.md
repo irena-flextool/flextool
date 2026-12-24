@@ -125,7 +125,7 @@ a unit ramping down from t′ to t can hold its decrease in addition as upward
 reserve (that is what "reserve reduces the ramp room" means per model step;
 activation-time-scaled room is item 81).
 
-For a unit WITH online variables (c14c part C, design §3) the room is on the
+For a unit WITH online variables the room is on the
 *units online*, split by state, instead of on `existing_count` flat: the
 `existing_count`/invest/divest terms drop out of that row entirely and are
 replaced (per UC class `linear`/`integer`) by
@@ -146,11 +146,11 @@ sets `minFlow_minload` / `minFlow_output_floor` use):
 | an output of a multi-output unit with `capacity_min_coeff > 0` | `min_load · capacity_min_coeff` |
 | any other (other outputs, input arcs, units without `min_load`) | 0 |
 
-A single-input indirect unit's own fuel (input) arc also gets `F = 0` here, by design, not oversight
-(c14c critique item 10): `conversion_indirect` plus the output floor already give
+A single-input indirect unit's own fuel (input) arc also gets `F = 0` here, by design, not oversight:
+`conversion_indirect` plus the output floor already give
 `input ≥ (slope·ml + section)·on = c·ml_in·on` structurally, so `F_in = c·ml_in` would be a valid,
-tighter floor there too (closing the same pair-gain gap the output-side table closes). c14c's own
-target was single-output arcs only; the input-arc floor is left for a follow-up (see "Follow-ups"
+tighter floor there too (closing the same pair-gain gap the output-side table closes). The floor
+was designed for single-output arcs only; the input-arc floor is left for a follow-up (see "Follow-ups"
 below, item 6), not adopted silently.
 
 So a continuing unit's online capacity changes by at most `ρ̄` each step, a
@@ -172,7 +172,7 @@ roll), and the down row's stopper allowance is
 `SD′_carry = max(1, f̂ / (c·ĉ))` (`f̂` = the carried flow, `ĉ` =
 `p_roll_continue_online`; `1` where `ĉ = 0`, no stoppers then) — exact and
 always feasible for any history the previous roll realized, unlike a fixed
-`κ/c` guess (critique item 3).  Starters at the carry row keep `SU`/`F` as
+`κ/c` guess.  Starters at the carry row keep `SU`/`F` as
 usual (this roll's own data).
 
 Steps without a predecessor (`dt_ramp_link` / `dt_ramp_carry`),
@@ -211,7 +211,7 @@ unit's input arc):
 The pair is the exact aggregate bound for any mix of starts at t and stops at
 t⁺ (one-step runs get `min(SU, SD)`); GMPL's single row with both reductions is
 the minimum-uptime ≥ 2 form and forbids one-step runs.  t⁺ ranges over every
-successor whose `dt_ramp_link` predecessor is t (c14c #98 / critique item 1):
+successor whose `dt_ramp_link` predecessor is t:
 the same period (the original case), or the next period continuing the
 timeline (two periods on consecutive parts of one timeline, or a mid-horizon
 branch continuing from its trunk step) — none at a period's last step that
@@ -268,10 +268,12 @@ objective penalty and in `process_outputs` (`calc_slacks`):
   filtered `group_node`, so each region gets its own nodes' demand;
 * authored `reservation` is added for any group; methods add up.
 
-`p_flow_upper` is the structural bound (existing + max invest by that
-period, per unit size); unlimited invest and `conversion_flow_coeff = 0`
-arcs carry `max_flow_for_unconstrained_variables`, so the multiplier stays
-finite. Rows with a zero multiplier are dropped (no coefficient).
+`p_flow_upper` is the structural bound per unit size: existing + max invest
+by that period in a solve that invests, the capacity in service (existing,
+the investments earlier solves realized, less the carried retirements) in
+one that cannot (a roll or a nested sub-solve of a dispatch solve);
+unlimited invest and `conversion_flow_coeff = 0` arcs carry
+`max_flow_for_unconstrained_variables`, so the multiplier stays finite. Rows with a zero multiplier are dropped (no coefficient).
 
 Activation (`_reserve_methods.demanded_reserves`, shared by
 `_derived.prundt_from_source` and `emit/_reserve_sets`): a reserve's
@@ -383,8 +385,8 @@ with the orientation of `nodeBalance_eq` (into the arc's source, out of its sink
    `process_source_sink_eff` to `_noEff` (efficiency losses dropped) and
    turned a `regular` connection one-way. Now every reader of `delay`
    reads `unit.delay` only (`input_derivation/_specs.py` delay tables,
-   `input_derivation/_process_method.py`, `_derived`
-   `_process_method._classify_process_method` / `_delay._delay_distributions_from_source`,
+   `input_derivation/_process_method.py` (the process classification the
+   engine reads), `_derived._delay._delay_distributions_from_source`,
    `_projection._topology.process_delayed`), so a connection is modelled as
    if no delay were set, and `_validators.validate_connection_delay` warns
    once per connection with a non-zero delay
@@ -393,8 +395,8 @@ with the orientation of `nodeBalance_eq` (into the arc's source, out of its sink
    added, drop the filters and the warning.
 5. (Done: `v_flow_back` in the dynamic and n-1 rows, see "Connections and reserve".)
 6. A single-input indirect unit's fuel (input) arc gets `F = 0` in the ramp-row table above
-   (c14c critique item 10) instead of `F_in = c·ml_in`, which `conversion_indirect` plus the output
-   floor would justify structurally. Deliberately left: c14c's target was single-output arcs; see
+   instead of `F_in = c·ml_in`, which `conversion_indirect` plus the output
+   floor would justify structurally. Deliberately left: the floor was designed for single-output arcs; see
    `specs/github_issues.md` §3 item 178.
 
 ## To do: the schema description of `availability`

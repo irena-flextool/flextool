@@ -1,22 +1,16 @@
-"""Shared period-walk utilities for derived-helper clusters (Δ.6).
+"""Shared period-walk utilities for derived-helper clusters.
 
 This module hosts the lazy-polars period-walk + lifetime-window join
-utility consumed by both Cluster A (annual integration / NPV; Δ.5) and
-Cluster B (existing chain & invest sets; Δ.6) of the derived-helper
-port.
+utility consumed by both Cluster A (annual integration / NPV) and
+Cluster B (existing chain & invest sets) of the derived helpers; it is
+a module of its own so both can import it without a circular import.
 
-The Δ.5 close stanza in ``progress.md`` flagged that the
-``period_walk_iterator`` helper in ``_npv.py`` was a candidate
-for extraction so Cluster B can re-use it without circular import.
-This file is the realised refactor.
-
-User-locked decisions (per the Δ.6 dispatch):
+Design rules:
 
 * **Lazy polars throughout.** Helpers return ``pl.LazyFrame`` chains;
   the ``Param`` constructor calls ``.collect()`` at the boundary.
 * **``window_method`` enum dispatches bounded vs. unbounded** lifetime
-  windows in a single helper signature (replacing the Δ.5 ``bounded:
-  bool`` + conditional kwarg).
+  windows in a single helper signature.
 * **No defensive gating** — invalid inputs raise.
 
 Algorithm
@@ -39,12 +33,11 @@ weight column to sum (``factor_side``: ``"inv"`` / ``"ops"`` →
 inflation factor), or skip aggregation entirely and return the
 ``(e, d, d_all)`` triples (``factor_side=None``) for set-shape outputs.
 
-Scenario-lineage filter (recourse plan §6b Slice B)
----------------------------------------------------
+Scenario-lineage filter
+-----------------------
 
 ``lineage`` optionally restricts the ``(d, d_all)`` pair domain to the
-Slice A ``dd_same_scenario`` contract
-(``specs/sliceA_lineage_frames_design.md`` §2.2/§2.5.3) BEFORE the
+``dd_same_scenario`` contract BEFORE the
 ``factor_side`` aggregation — remove a walk row ``(e, d, d_all)`` iff
 ``d ∈ period_in_use`` AND ``d_all ∈ period_in_use`` AND
 ``(d, d_all) ∉ lineage``; any row with either end outside
@@ -92,11 +85,10 @@ def _assert_lineage_castable(lineage: pl.DataFrame,
     A silently-nulled token would make the marker left-join miss and
     DELETE a pair that IS in the lineage frame — exactly the
     silent-lineage failure class the recourse program keeps
-    eliminating.  Mirrors the Slice A ``_finalize_lineage_frame``
+    eliminating.  Mirrors the ``_finalize_lineage_frame``
     live-assert idiom (``_branch/_lineage.py``).
 
-    Empirical polars 1.40.1 behavior this guard exists for (Slice B
-    design W5(c)): a NON-STRICT cast between two different Enum
+    Empirical polars 1.40.1 behavior this guard exists for: a NON-STRICT cast between two different Enum
     vocabularies (and Utf8 → Enum) NULLS every token missing from the
     target vocabulary instead of raising — so it is THIS guard that
     raises, never polars itself.
@@ -113,8 +105,7 @@ def _assert_lineage_castable(lineage: pl.DataFrame,
             "period_walk_iterator lineage filter: token(s) "
             f"{sorted(set(bad))} in the lineage frame are not castable "
             f"to the walk's d dtype {d_dtype!r} — a silently-nulled "
-            "token would delete lineage pairs from the walk (Slice B "
-            "design §4.2 null guard)."
+            "token would delete lineage pairs from the walk."
         )
 
 
@@ -127,7 +118,7 @@ def _apply_lineage_filter(
         anchor_col: str = "d",
         dall_col: str = "d_all",
         ) -> pl.LazyFrame:
-    """Slice A semi-join contract (sliceA design §2.2/§2.5.3):
+    """Lineage semi-join contract:
     remove ``(anchor, other)`` iff BOTH ends ∈ ``period_in_use`` AND
     the pair is not in ``lineage``; rows with either end outside
     ``period_in_use`` (history-anchored walk rows) pass through
@@ -136,7 +127,7 @@ def _apply_lineage_filter(
     Dtype alignment is fixed-direction: the LINEAGE side is cast
     (non-strict) to the walk's ``d`` dtype; the walk's column dtypes
     are invariant under the filter.  ``align_join_dtypes`` was
-    evaluated for this seam and REJECTED (Slice B design §4.2 F6): its
+    rejected for this seam: its
     preference rule casts toward whichever side is Enum, so on the
     raw-CSV cascade path (walk ``d`` = Utf8, lineage = Enum) it would
     mutate the walk's output dtype mid-pipeline and null-poison walk
@@ -145,8 +136,8 @@ def _apply_lineage_filter(
 
     ``anchor_col`` / ``dall_col`` parametrise the walk-side column
     names so the one helper also serves the non-walker pair-former
-    :func:`._cohorts.forward_pairs` (``(d_retire, d)`` frame —
-    Slice B design §7.0); both resolve to the d-axis vocabulary.
+    :func:`._cohorts.forward_pairs` (``(d_retire, d)`` frame);
+    both resolve to the d-axis vocabulary.
     """
     lin = (lineage.lazy()
              .select(
@@ -221,11 +212,10 @@ def period_walk_iterator(
         invest-history callers do.
     lineage
         Optional ``(d, d_other)`` scenario-lineage frame
-        (``flex_data.dd_same_scenario``, Slice A — see
-        ``specs/sliceA_lineage_frames_design.md`` §2.2/§2.5.3).  When
+        (``flex_data.dd_same_scenario``).  When
         provided, the ``(d, d_all)`` pairs are filtered BEFORE the
         ``factor_side`` aggregation / set-shape dedup under the
-        Slice A semi-join contract: remove a walk row
+        lineage semi-join contract: remove a walk row
         ``(e, d, d_all)`` iff ``d ∈ period_in_use`` AND
         ``d_all ∈ period_in_use`` AND ``(d, d_all) ∉ lineage``; any
         row with either end outside ``period_in_use`` passes through
@@ -235,7 +225,7 @@ def period_walk_iterator(
         deliberately do not consult ``lineage`` (with no pairs there
         is nothing to filter).
     commission_lf
-        Optional ``[e, d, yr_c]`` commissioning-year frame (Slice H
+        Optional ``[e, d, yr_c]`` commissioning-year frame (the
         construction lead time — see
         :func:`._existing.commissioning_year_lf`).  When provided,
         the availability filters compare ``yr_dall`` against
@@ -329,13 +319,13 @@ def period_walk_iterator(
               )
             )
 
-    # Slice H — construction lead time.  Swap the anchor year ``yr_d`` for
+    # Construction lead time.  Swap the anchor year ``yr_d`` for
     # a per-(e, d_invest) COMMISSIONING year ``yr_c`` in the availability
-    # filters (design §2.5).  ``commission_lf`` is passed by the availability
+    # filters.  ``commission_lf`` is passed by the availability
     # callers and by the invest-side annuity / fixed-cost walks (cost over the
     # operating years); the divest walks never pass it.
     if commission_lf is not None:
-        # [F3a] MANDATORY cast — the walk's e/d dtypes may be Enum while
+        # MANDATORY cast — the walk's e/d dtypes may be Enum while
         # commission_lf emits Utf8.  A dtype-skewed left-join yields
         # all-null yr_c -> coalesce -> yr_d -> the lag SILENTLY vanishes.
         # Align both keys exactly as the pyd dance above does for d.
@@ -343,7 +333,7 @@ def period_walk_iterator(
         c_lf = commission_lf.select("e", "d", "yr_c").with_columns(
             pl.col("e").cast(walk_e_dtype, strict=False),
             pl.col("d").cast(ed_d_dtype, strict=False))
-        # [F3 GUARD, round-2] Raise ONLY when the PRE-CAST (string-
+        # Raise ONLY when the PRE-CAST (string-
         # normalized) [e,d] key-overlap between the walk's anchors and
         # commission_lf is NON-EMPTY but the POST-CAST join yields zero
         # non-null survivors — that is the real dtype/calendar desync (or
@@ -368,7 +358,7 @@ def period_walk_iterator(
             _desync_msg = (
                 "commission_lf join produced no surviving lag rows "
                 "despite a non-empty pre-cast key overlap — dtype or "
-                "calendar desync (see Slice H design §2.5 F3)")
+                "calendar desync")
             try:
                 post_survivors = (walk
                                     .select(pl.col("yr_c").is_not_null().sum())
@@ -403,7 +393,7 @@ def period_walk_iterator(
                           < pl.col("yr_avail") + pl.col("life"))
                 )
 
-    # Scenario-lineage filter (Slice B) — PRE-aggregation, so the
+    # Scenario-lineage filter — PRE-aggregation, so the
     # factor-side Σ over d_all only ever sees same-scenario pairs.
     if lineage is not None:
         _assert_lineage_castable(lineage, ed_d_dtype)

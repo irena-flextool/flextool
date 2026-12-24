@@ -6,13 +6,13 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
-    _cell_str,
     _emit,
-    _provider_key,
     _read_keyed2_float,
+    _read_keyed3_float,
     _read_keyed5_float,
     _read_pairs,
     _read_pairs_to_dict,
+    _read_singles,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -24,7 +24,6 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     fold_over_tiers,
     inherit_pd_branch_periods,
     read_fan_for_d,
-    ts_tiers,
 )
 from flextool.engine.preprocess.emit._vectorize import (
     build_entity_dt_grid,
@@ -34,10 +33,6 @@ from flextool.engine.preprocess.emit._vectorize import (
     collect_value_frame,
     lift_dict_to_lookup,
 )
-from flextool.engine.preprocess.emit._period_params._common import (
-    _read_singles,
-    _utf8_frame,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -45,8 +40,7 @@ from flextool.engine.preprocess.emit._period_params._common import (
 # positive/negative split.
 #
 # Procedural shape with dict lookups in a nested loop — optimal for the
-# per-row access pattern.  Output is byte-for-byte so the
-# parity tests can ``filecmp``.
+# per-row access pattern.
 # ---------------------------------------------------------------------------
 
 
@@ -68,53 +62,14 @@ _GROUP_PARAM_DEFAULT_5000: frozenset[str] = frozenset((
 ))
 
 
-def _read_pd_2(path: Path,
-               *, provider: "object | None" = None,
-               ) -> dict[tuple[str, str, str], float]:
-    """Read a 4-col CSV ``(k1, k2, k3, value)`` into a dict."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c = [_cell_str(row[i]) for i in range(3)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2])] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
 def _inherit_pd_2_branch_periods(pd_: dict, dt: "list[tuple[str, str]]", solve_data_dir: Path,
                                  *, key_cols: "list[str]",
                                  provider: "object | None") -> dict:
     """``pd_`` (``(entity, param, period) -> value``) with each stochastic branch period of ``dt``
-    given its anchor period's entries (:func:`inherit_pd_branch_periods`).  Shared by the legacy
-    and vectorized ``pdtGroup`` / ``pdtCommodity`` derives so both read the same dict."""
+    given its anchor period's entries (:func:`inherit_pd_branch_periods`); read by the ``pdtGroup`` / ``pdtCommodity`` derives."""
     pe_for_d = _read_pairs_to_dict(solve_data_dir / "period__branch.csv", key_col=1, provider=provider)
     return inherit_pd_branch_periods(pd_, pe_for_d, key_cols=key_cols, period_pos=2,
                                      periods=dict.fromkeys(d for d, _ in dt))
-
-def _read_branches_for_d(period_branch_csv: Path,
-                         *, provider: "object | None" = None,
-                         ) -> dict[str, list[str]]:
-    """``period__branch.csv`` is ``(branch_period, period)`` — index by
-    the child period (column 1) and gather branch list."""
-    out: dict[str, list[str]] = {}
-    df = provider.get(_provider_key(period_branch_csv))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.setdefault(c1, []).append(c0)
-    return out
-
 
 # ---------------------------------------------------------------------------
 # write_pdGroup — flextool.mod L1115 (5-branch fallback).
@@ -122,59 +77,6 @@ def _read_branches_for_d(period_branch_csv: Path,
 
 
 def derive_pdGroup(input_dir: Path, solve_data_dir: Path,
-                   *, provider: "object | None" = None) -> pl.DataFrame:
-    """Materialise the ``pdGroup`` frame (5-branch fallback per (g, param, d)).
-
-    Branches:
-      1. ``pd_group[g, param, d]``                        — direct.
-      2. ``sum_{db ∈ branches_for_d[d]} pd_group[g, param, db]`` — fold.
-      3. ``p_group[g, param]``                            — scalar fallback.
-      4. ``5000`` when ``param`` is a 5000-default penalty.
-      5. ``0``.
-    """
-    pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
-    p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
-    branches_for_d = _read_branches_for_d(
-        solve_data_dir / "period__branch.csv", provider=provider,
-    )
-    groups = _read_singles(input_dir / "group.csv", provider=provider)
-    period_in_use = _read_singles(
-        solve_data_dir / "period_in_use_set.csv", provider=provider,
-    )
-
-    g_col: list[str] = []
-    p_col: list[str] = []
-    d_col: list[str] = []
-    v_col: list[str] = []
-    for g in groups:
-        for param in _GROUP_PERIOD_PARAM:
-            for d in period_in_use:
-                if (g, param, d) in pd_g:
-                    v = pd_g[(g, param, d)]
-                else:
-                    branched = [
-                        pd_g[(g, param, db)]
-                        for db in branches_for_d.get(d, ())
-                        if (g, param, db) in pd_g
-                    ]
-                    if branched:
-                        v = sum(branched)
-                    elif (g, param) in p_g:
-                        v = p_g[(g, param)]
-                    elif param in _GROUP_PARAM_DEFAULT_5000:
-                        v = 5000.0
-                    else:
-                        v = 0.0
-                g_col.append(g)
-                p_col.append(param)
-                d_col.append(d)
-                v_col.append(repr(v))
-    return _utf8_frame({
-        "group": g_col, "param": p_col, "period": d_col, "value": v_col,
-    })
-
-
-def derive_pdGroup_vectorized(input_dir: Path, solve_data_dir: Path,
                               *,
                               provider: "object | None" = None,
                               engine: str = "eager") -> pl.DataFrame:
@@ -202,16 +104,16 @@ def derive_pdGroup_vectorized(input_dir: Path, solve_data_dir: Path,
     4. ``5000`` when ``param ∈ _GROUP_PARAM_DEFAULT_5000``.
     5. ``0``.
 
-    The branch-sum (D3 critique fix) is computed on the **de-duplicated**
+    The branch-sum is computed on the **de-duplicated**
     ``(group, param)`` set so a duplicated ``group`` entry in
     ``group.csv`` does NOT double-count the fold; the dup-preserving final
     grid then left-joins the per-``(group,param,period)`` sum back,
     re-expanding to every output row.
     """
-    pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
+    pd_g = _read_keyed3_float(input_dir / "pd_group.csv", provider=provider)
     p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
-    branches_for_d = _read_branches_for_d(
-        solve_data_dir / "period__branch.csv", provider=provider,
+    branches_for_d = _read_pairs_to_dict(
+        solve_data_dir / "period__branch.csv", key_col=1, provider=provider,
     )
     groups = _read_singles(input_dir / "group.csv", provider=provider)
     period_in_use = _read_singles(
@@ -249,7 +151,7 @@ def derive_pdGroup_vectorized(input_dir: Path, solve_data_dir: Path,
     )
 
     # Branch 2 — branch-sum.  Expand (period d → branch period db),
-    # preserving duplicate (d, db) rows (D2: duplicates must double-count
+    # preserving duplicate (d, db) rows (duplicates must double-count
     # to match the legacy ``sum(...)`` over the branches list).
     exp_period: list[str] = []
     exp_db: list[str] = []
@@ -265,7 +167,7 @@ def derive_pdGroup_vectorized(input_dir: Path, solve_data_dir: Path,
     if exp.height > 0:
         pd_db = lift_dict_to_lookup(
             pd_g, ["group", "param", "db"], "v_pddb")
-        # D3: de-dup the (group, param) set for the SUM ONLY so a
+        # De-dup the (group, param) set for the SUM ONLY so a
         # duplicated group does not double-count; the dup-preserving grid
         # re-expands the result back to every output row via the final
         # left-join.
@@ -316,7 +218,7 @@ def emit_pdGroup(input_dir: Path, solve_data_dir: Path,
                   *, provider) -> None:
     """Emit ``pdGroup`` to the Provider."""
     _emit(provider, "solve_data/pdGroup.csv",
-          derive_pdGroup_vectorized(
+          derive_pdGroup(
               input_dir, solve_data_dir, provider=provider))
 
 
@@ -326,60 +228,14 @@ def emit_pdGroup(input_dir: Path, solve_data_dir: Path,
 
 
 def derive_pdtGroup(input_dir: Path, solve_data_dir: Path,
-                    *, provider: "object | None" = None) -> pl.DataFrame:
-    """Materialise the ``pdtGroup`` frame.
-
-    Branches: ``pt_group[g, param, t]`` → ``pd_group[g, param, d]`` →
-    ``p_group[g, param]`` → 0.  A stochastic branch period without a
-    ``pd_group`` row of its own uses its anchor period's.
-    """
-    pt_g = _read_pd_2(solve_data_dir / "pt_group.csv", provider=provider)  # same (k1, k2, k3, v) shape
-    pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
-    p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
-    groups = _read_singles(input_dir / "group.csv", provider=provider)
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-    pd_g = _inherit_pd_2_branch_periods(pd_g, dt, solve_data_dir, key_cols=["group", "param", "period"],
-                                        provider=provider)
-
-    g_col: list[str] = []
-    p_col: list[str] = []
-    d_col: list[str] = []
-    t_col: list[str] = []
-    v_col: list[str] = []
-    for g in groups:
-        for param in _GROUP_TIME_PARAM:
-            for (d, t) in dt:
-                if (g, param, t) in pt_g:
-                    v = pt_g[(g, param, t)]
-                elif (g, param, d) in pd_g:
-                    v = pd_g[(g, param, d)]
-                elif (g, param) in p_g:
-                    v = p_g[(g, param)]
-                else:
-                    v = 0.0
-                g_col.append(g)
-                p_col.append(param)
-                d_col.append(d)
-                t_col.append(t)
-                v_col.append(repr(v))
-    return _utf8_frame({
-        "group": g_col, "param": p_col, "period": d_col, "time": t_col,
-        "value": v_col,
-    })
-
-
-def derive_pdtGroup_vectorized(input_dir: Path, solve_data_dir: Path,
                                *,
                                provider: "object | None" = None,
                                engine: str = "eager") -> pl.DataFrame:
-    """Vectorized ``pdtGroup`` derive — byte-parity with the legacy.
+    """Materialise the ``pdtGroup`` frame.
 
-    Replaces the per-cell cascade loop in :func:`derive_pdtGroup` with
-    vectorized polars (left-joins + ``coalesce`` in cascade-priority
-    order), still per roll over the roll's own window.  Output is
-    byte-identical to :func:`derive_pdtGroup`: columns ``group, param,
-    period, time, value`` all ``Utf8``, entity-major row order,
-    ``repr(v)`` value cells.
+    Vectorized polars (left-joins + ``coalesce`` in cascade-priority order), per roll over the roll's own
+    window.  Columns ``group, param, period, time, value``, all ``Utf8``; entity-major row order; ``repr(v)``
+    value cells.
 
     Domain = ``group × _GROUP_TIME_PARAM`` (the live module frozenset, so
     iteration order matches legacy — S4) preserving order and duplicates,
@@ -388,8 +244,8 @@ def derive_pdtGroup_vectorized(input_dir: Path, solve_data_dir: Path,
     Cascade (inline 4-branch, time-first):
     ``pt_group`` → ``pd_group`` → ``p_group`` → ``0.0``.
     """
-    pt_g = _read_pd_2(solve_data_dir / "pt_group.csv", provider=provider)
-    pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
+    pt_g = _read_keyed3_float(solve_data_dir / "pt_group.csv", provider=provider)
+    pd_g = _read_keyed3_float(input_dir / "pd_group.csv", provider=provider)
     p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
     groups = _read_singles(input_dir / "group.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
@@ -431,7 +287,7 @@ def emit_pdtGroup(input_dir: Path, solve_data_dir: Path,
                    *, provider) -> None:
     """Emit ``pdtGroup`` to the Provider."""
     _emit(provider, "solve_data/pdtGroup.csv",
-          derive_pdtGroup_vectorized(
+          derive_pdtGroup(
               input_dir, solve_data_dir, provider=provider))
 
 
@@ -445,7 +301,7 @@ _COMMODITY_TIME_PARAM: tuple[str, ...] = ("price",)
 
 class _CommodityFold:
     """The stochastic-time inputs of ``pdtCommodity``, shared by :func:`derive_pdtCommodity` and
-    :func:`derive_pdtCommodity_vectorized`.
+    :func:`derive_pdtCommodity`.
 
     ``pbt`` (``solve_data/pbt_commodity``, keys ``(commodity, param, branch, analysis_time, time)``; commodities
     with a price ladder are left out, their ``price`` is not used), the fold indexes of the solve, and ``stoch``: the
@@ -501,70 +357,20 @@ class _CommodityFold:
 
 
 def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
-                        *, provider: "object | None" = None) -> pl.DataFrame:
-    """Materialise the ``pdtCommodity`` frame.
-
-    Domain: commodity × commodityTimeParam × dt.
-    Branches: stochastic fold (a commodity of :attr:`_CommodityFold.stoch` on a forecast branch period) →
-    parent-period fold (the realized branch) → ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → 0.
-    A stochastic branch period without a ``pd_commodity`` row of its own
-    uses its anchor period's.
-    """
-    pt = _read_pd_2(solve_data_dir / "pt_commodity.csv", provider=provider)
-    pd_ = _read_pd_2(input_dir / "pd_commodity.csv", provider=provider)
-    p = _read_keyed2_float(input_dir / "p_commodity.csv", provider=provider)
-    commodities = _read_singles(input_dir / "commodity.csv", provider=provider)
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-    pd_ = _inherit_pd_2_branch_periods(pd_, dt, solve_data_dir,
-                                       key_cols=["commodity", "param", "period"], provider=provider)
-    fold = _CommodityFold(input_dir, solve_data_dir, commodities, provider=provider)
-    tiers_by_d = ({d: ts_tiers(d, fold.ts_for_d, fold.fan_for_d) for d in dict.fromkeys(d for d, _t in dt)}
-                  if fold.pbt else {})
-
-    c_col: list[str] = []
-    p_col: list[str] = []
-    d_col: list[str] = []
-    t_col: list[str] = []
-    v_col: list[str] = []
-    for c in commodities:
-        for param in _COMMODITY_TIME_PARAM:
-            for (d, t) in dt:
-                v = fold.get(c, param, d, t, tiers_by_d.get(d, []))
-                if v is None:
-                    v = pt.get((c, param, t))
-                if v is None:
-                    v = pd_.get((c, param, d))
-                if v is None:
-                    v = p.get((c, param), 0.0)
-                c_col.append(c)
-                p_col.append(param)
-                d_col.append(d)
-                t_col.append(t)
-                v_col.append(repr(v))
-    return _utf8_frame({
-        "commodity": c_col, "param": p_col, "period": d_col, "time": t_col,
-        "value": v_col,
-    })
-
-
-def derive_pdtCommodity_vectorized(input_dir: Path, solve_data_dir: Path,
                                    *,
                                    provider: "object | None" = None,
                                    engine: str = "eager") -> pl.DataFrame:
-    """Vectorized ``pdtCommodity`` derive — byte-parity with the legacy.
+    """Materialise the ``pdtCommodity`` frame.
 
-    Replaces the per-cell cascade loop in :func:`derive_pdtCommodity`
-    with vectorized polars (left-joins + ``coalesce`` in cascade-priority
-    order), still per roll over the roll's own window.  Output is
-    byte-identical to :func:`derive_pdtCommodity`: columns ``commodity,
-    param, period, time, value`` all ``Utf8``, entity-major row order,
-    ``repr(v)`` value cells.
+    Vectorized polars (left-joins + ``coalesce`` in cascade-priority order), per roll over the roll's own
+    window.  Columns ``commodity, param, period, time, value``, all ``Utf8``; entity-major row order; ``repr(v)``
+    value cells.
 
     Cascade: the stochastic + parent-period fold (:func:`build_fold_frame` over :class:`_CommodityFold`), then
     inline time-first ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → ``0.0``.
     """
-    pt = _read_pd_2(solve_data_dir / "pt_commodity.csv", provider=provider)
-    pd_ = _read_pd_2(input_dir / "pd_commodity.csv", provider=provider)
+    pt = _read_keyed3_float(solve_data_dir / "pt_commodity.csv", provider=provider)
+    pd_ = _read_keyed3_float(input_dir / "pd_commodity.csv", provider=provider)
     p = _read_keyed2_float(input_dir / "p_commodity.csv", provider=provider)
     commodities = _read_singles(input_dir / "commodity.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
@@ -628,5 +434,5 @@ def emit_pdtCommodity(input_dir: Path, solve_data_dir: Path,
                        *, provider) -> None:
     """Emit ``pdtCommodity`` to the Provider."""
     _emit(provider, "solve_data/pdtCommodity.csv",
-          derive_pdtCommodity_vectorized(
+          derive_pdtCommodity(
               input_dir, solve_data_dir, provider=provider))

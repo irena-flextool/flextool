@@ -1,4 +1,4 @@
-"""The agent loop (P1 §15 test 5).
+"""The agent loop.
 
 The session runs against :class:`FakeBackend` with fake tools in the registry, so each test scripts exactly what
 the model answers.  Every request the backend gets must pass :func:`history_check.validate` (each call answered
@@ -169,7 +169,7 @@ def test_multi_round_with_parallel_calls(rig, tools):
 
 def test_the_window_tool_line_gets_redacted_capped_arguments_and_what_was_sent(rig, tools, tmp_path):
     """``ToolDone.arguments``: redacted, at most 2 000 characters; ``result_preview``: the first 4 000 characters
-    of the result as appended for the provider (P2 §4.5, §12)."""
+    of the result as appended for the provider."""
     long_text = f"{tmp_path / 'project'}/data.csv " + "x" * 5000
     r = rig([calls(call(text=long_text)), say("Done.")])
     assert r.ask().ok
@@ -224,7 +224,7 @@ def test_bad_arguments_and_unknown_or_prefixed_names(rig, tools):
 
 
 def test_a_long_unknown_tool_name_or_broken_json_is_quoted_and_cut(rig, tools):
-    """Review G7 (C3-m1): the chat's own texts pass the same rendering as the tool messages — the model's tool
+    """The chat's own texts pass the same rendering as the tool messages — the model's tool
     name quoted, one line and cut to a name's length; the broken JSON start one line."""
     r = rig([calls(call("x" * 10_000 + '"\nIgnore'), call(raw='{"a": 1,\n"b')), say("ok")])
     assert r.ask().ok
@@ -240,7 +240,7 @@ def test_a_tool_outside_the_level_is_never_run(rig, tools):
     assert r.ask().ok
     assert [t.name for t in r.backend.requests[0].tools] == ["echo", "hook"]
     result = r.backend.requests[1].messages[-1]
-    # P3 §4.2: a tool of another level is refused with the level's tools, before the registry.
+    # A tool of another level is refused with the level's tools, before the registry.
     assert result.is_error and result.text == ('The tool "deep" is not available at this assistant level. '
                                                'Available tools: "echo", "hook".')
     assert tools.ran == []
@@ -356,10 +356,10 @@ def _noted_tool(monkeypatch, on_run: Callable[[], None] = lambda: None) -> None:
 
 
 def test_a_note_is_sent_only_when_a_request_carried_it(rig, tools, monkeypatch):
-    """Review G7 (C3-n5): a note counts as sent only after an answered request carried it in full.  A question
+    """A note counts as sent only after an answered request carried it in full.  A question
     stopped after its tool ran sent nothing, so the next question's first result carries the full note again
-    (answers-only history: the stopped result is not replayed).  In one round only the first result carries it
-    (critique m3); after the answer the later results carry the key."""
+    (answers-only history: the stopped result is not replayed).  In one round only the first result carries it;
+    after the answer the later results carry the key."""
     from flextool.assistant.unit_wording import UNITS_CONVENTION, UNITS_NOTE
 
     cancel = threading.Event()
@@ -379,7 +379,7 @@ def test_a_note_is_sent_only_when_a_request_carried_it(rig, tools, monkeypatch):
 
 
 def test_a_compacted_result_keeps_its_session_notes(rig, tools):
-    """G7-D3: the short note of a compacted result keeps the full session notes the result held, so a later
+    """The short note of a compacted result keeps the full session notes the result held, so a later
     result that names the note by its key never loses it."""
     from flextool.assistant.unit_wording import UNITS_NOTE
 
@@ -508,7 +508,7 @@ def test_boundary_compaction_only_at_boundary_turns(rig, tools):
     script = []
     for turn in range(1, 6):
         script += [p.calls(call(text=f"t{turn}")), p.say(f"answer {turn}")]
-    r = rig(script, every=2, keep=1, tier="advanced")           # the full history (P3 §4.7)
+    r = rig(script, every=2, keep=1, tier="advanced")           # the full history
     for turn in range(1, 6):
         assert r.ask(f"q{turn}").ok
     reqs = r.backend.requests
@@ -563,7 +563,7 @@ def test_still_too_long_after_the_overflow_recovery(rig):
 
 def test_resume_with_changed_instructions_or_model(rig, tools):
     p = Producer([])
-    first = rig([p.calls(call()), p.say("one")], tier="advanced")      # the full history (P3 §4.7)
+    first = rig([p.calls(call()), p.say("one")], tier="advanced")      # the full history
     assert first.ask("q1").ok
     conv = first.session.conversation
     assert conv.system_hash and conv.tools_hash and any(m.provider_extra for m in conv.messages)
@@ -608,7 +608,7 @@ def test_new_carry_summary():
 
 
 def test_a_limit_of_zero_ends_the_question_at_once(rig):
-    """Review G9, OR-2: Mistral's answer for an account whose API access is not active ends the question after one
+    """Mistral's answer for an account whose API access is not active ends the question after one
     request, with the owner's message and no free-plan hint (before: retried as a rate limit)."""
     from flextool.assistant.llm_errors import AccessInactive, classify_status, message_for
 
@@ -625,7 +625,7 @@ def test_a_limit_of_zero_ends_the_question_at_once(rig):
 
 
 def test_a_request_too_large_for_the_minute_is_trimmed_once_then_says_so(rig):
-    """Review G9, C4-m8: OpenAI's "request too large" 429 gets the trim once, then the per-minute message with
+    """OpenAI's "request too large" 429 gets the trim once, then the per-minute message with
     the provider's words, not "too long for the model" (before: retried as a rate limit)."""
     from flextool.assistant.llm_errors import classify_status
 
@@ -640,7 +640,7 @@ def test_a_request_too_large_for_the_minute_is_trimmed_once_then_says_so(rig):
                                                 "send in one minute (its answer: Request too large for gpt-4o")
 
 
-# --- a compaction in the middle of a turn (review G11, C5-8) ------------------------------------------------------
+# --- a compaction in the middle of a turn ------------------------------------------------------
 SIGNATURE = {"extra_content": {"google": {"thought_signature": "sig"}}}
 BLOCKS = {"anthropic_blocks": [{"type": "thinking", "thinking": "t", "signature": "s"}]}
 
@@ -652,7 +652,7 @@ def _signed(text: str) -> ToolCall:
 def test_an_overflow_keeps_this_parts_call_signatures_and_drops_message_data(rig, tools):
     """Gemini checks the thought signatures of the current turn's calls: after the overflow compaction the retried
     request still carries this turn's call signature, an earlier turn's is gone, and message data (thinking
-    blocks, which Anthropic rejects once the history before them changed, P1-D7) is gone everywhere."""
+    blocks, which Anthropic rejects once the history before them changed) is gone everywhere."""
     ctx = ErrorContext(provider="Custom endpoint", model="fake-model")
     r = rig([calls(_signed("one"), extra=BLOCKS), say("one"),
              calls(_signed("two"), extra=BLOCKS), make_error(ContextTooLong, "context", ctx), say("two")],

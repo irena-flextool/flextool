@@ -217,6 +217,39 @@ def fixed_costs_in_service(par, v) -> tuple[pd.DataFrame, pd.DataFrame]:
     return invested, divested
 
 
+def _ladder_cost_by_process(cost_node_d: pd.DataFrame, taken: pd.DataFrame, flows: pd.DataFrame,
+                            step_x_rp: pd.Series, share: pd.Series) -> pd.DataFrame:
+    """The price-ladder cost of each process per (d, t) (CUR, as ``cost_commodity_process_dt``): each node's ladder
+    cost of a period ``cost_node_d`` (period × node) split over the processes in proportion to their net draw from
+    the node in the period, the measure of ``commodity_ladder_balance``::
+
+        net[p,n,d]  = Σ_t (taken[p,n,·,d,t] − flow[p,·,n,d,t]) · step_duration · timestep_weight
+        cost[p,d,t] = Σ_n cost_node[n,d] · net[p,n,d] / Σ_p' net[p',n,d] · share[d,t]
+
+    (the period's average tier price times the process's net purchase; a process selling to the node gets a credit),
+    ``share`` the step's part of the period (as the system line).  The processes of a period add up to the system
+    ladder cost.  A node with no net purchase in a period (within 1e-9 of the processes' draws) has no ladder cost to
+    split."""
+    nodes = cost_node_d.columns
+    buy = taken[taken.columns[taken.columns.get_level_values(1).isin(nodes)]]
+    buy = buy.T.groupby(level=[0, 1]).sum().T
+    sell = flows[flows.columns[flows.columns.get_level_values(2).isin(nodes)]]
+    sell = sell.T.groupby(level=[0, 2]).sum().T
+    buy.columns.names = sell.columns.names = ['process', 'node']
+    net = buy.sub(sell, fill_value=0.0).mul(step_x_rp, axis=0).groupby(level='period').sum()
+    total = net.T.groupby(level='node').sum().T
+    node_of = net.columns.get_level_values('node')
+    price = cost_node_d.reindex(index=net.index, columns=nodes).div(total.reindex(columns=nodes))
+    # A net purchase within the noise of the gross draws (buy and sell cancel) has no price: 0, not a ratio of noise.
+    gross = net.abs().T.groupby(level='node').sum().T.reindex(columns=nodes)
+    price = price.where(total.reindex(columns=nodes).abs().gt(1e-9 * gross))
+    cost_d = net.mul(price.reindex(columns=node_of).to_numpy()).fillna(0.0)
+    cost_d = cost_d.T.groupby(level='process').sum().T
+    cost_dt = cost_d.reindex(share.index.get_level_values('period'))
+    cost_dt.index = share.index
+    return cost_dt.mul(share, axis=0)
+
+
 def compute_costs(par, s, v, r) -> None:
     """Compute all cost quantities (depends on r.costPenalty_* from compute_slacks).
 
@@ -277,6 +310,7 @@ def compute_costs(par, s, v, r) -> None:
     # cost_commodity_dt / cost_commodity_d / costOper_dt / costOper_d (and
     # out_costs.py's per-(d, t) commodity_cost output) the same way every
     # other commodity cost does, with no separate annualisation of its own.
+    ladder_process_dt = None
     trade = getattr(v, 'trade', None)
     if trade is not None and not trade.empty and len(ladder_commodities) > 0:
         trade = trade.loc[:, trade.columns.get_level_values('commodity').isin(ladder_commodities)]
@@ -297,6 +331,7 @@ def compute_costs(par, s, v, r) -> None:
         price.columns = mwh.columns
 
         ladder_cost_d = mwh.mul(price)
+        ladder_cost_node_d = ladder_cost_d.T.groupby('node').sum().T
         ladder_cost_d.columns = tiers
         ladder_cost_d = ladder_cost_d.T.groupby('commodity').sum().T
 
@@ -307,9 +342,8 @@ def compute_costs(par, s, v, r) -> None:
         ladder_cost_dt.index = share.index
         ladder_cost_dt = ladder_cost_dt.mul(share, axis=0)
         r.cost_commodity_dt = r.cost_commodity_dt.add(ladder_cost_dt, fill_value=0.0)
+        ladder_process_dt = _ladder_cost_by_process(ladder_cost_node_d, taken, r.flow_dt, step_x_rp, share)
 
-    r.cost_commodity_d = r.cost_commodity_dt.groupby('period').sum()
-    r.sales_commodity_d = r.sales_commodity_dt.groupby('period').sum()
 
     # --- Per-process commodity (fuel) buy & sales (additive output layer) ---
     # Attribute fuel cost to the consuming process.  Same dt-price, step_x_rp
@@ -330,6 +364,8 @@ def compute_costs(par, s, v, r) -> None:
         return flow_frame.mul(step_x_rp, axis=0).mul(pf).T.groupby('process').sum().T
 
     r.cost_commodity_process_dt = _per_process_commodity_cost(flow_from_commodity_node)
+    if ladder_process_dt is not None:
+        r.cost_commodity_process_dt = r.cost_commodity_process_dt.add(ladder_process_dt, fill_value=0.0)
     r.sales_commodity_process_dt = _per_process_commodity_cost(flow_to_commodity_node)
 
     # --- CO2 emissions ---
@@ -402,7 +438,6 @@ def compute_costs(par, s, v, r) -> None:
     r.process_emissions_co2_d = annualize_dt_to_d(r.process_emissions_co2_dt, par.timestep_weight, par.complete_period_share_of_year)
 
     r.emissions_co2_d = r.process_emissions_co2_d.sum(axis=1)
-    r.emissions_co2_dt = r.process_emissions_co2_dt.sum(axis=1)
 
     # Group CO2 is reported for every group with group__node members, priced, capped or neither: the emissions of
     # a fuel are counted at the node it leaves (process_emissions_co2_dt's 'node' level), so a group holds the
@@ -439,7 +474,6 @@ def compute_costs(par, s, v, r) -> None:
     r.group_cost_co2_dt = group_co2_cost_dt.mul(par.group_co2_price).mul(par.timestep_weight, axis=0)
     r.group_cost_co2_d = r.group_cost_co2_dt.groupby('period').sum()
     r.cost_co2_dt = r.group_cost_co2_dt.sum(axis=1)
-    r.cost_co2_d = r.group_cost_co2_d.sum(axis=1)
 
     # --- Per-process CO2 cost (additive output layer) ---
     # group_process_emissions_co2_dt replicates per-process emissions once per
@@ -557,13 +591,7 @@ def compute_costs(par, s, v, r) -> None:
         r.costPenalty_dt = r.costPenalty_dt.add(line, fill_value=0.0)
 
     r.cost_process_other_operational_cost_d = r.cost_process_other_operational_cost_dt.groupby('period').sum()
-    r.cost_variable_d = r.cost_process_other_operational_cost_d.sum(axis=1)
 
-    r.cost_startup_d = _agg_period_or_empty(r.cost_startup_dt, s.d_realized_period)
-    r.cost_ramp_d = _agg_period_or_empty(r.cost_ramp_dt, s.d_realized_period)
-    r.costPenalty_inertia_d = _agg_period_or_empty(r.costPenalty_inertia_dt, s.d_realized_period)
-    r.costPenalty_non_synchronous_d = _agg_period_or_empty(r.costPenalty_non_synchronous_dt, s.d_realized_period)
-    r.costPenalty_reserve_upDown_d = _agg_period_or_empty(r.costPenalty_reserve_upDown_dt, s.d_realized_period)
 
     r.costOper_d = r.costOper_dt.groupby('period').sum() \
                                 .mul(par.inflation_factor_operations_yearly, axis=0) \

@@ -4,12 +4,10 @@ import os
 import subprocess
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
-try: 
-    from spinedb_api import import_data
-    from flextool.update_flextool.db_handle import open_database_mapping
-except ModuleNotFoundError:
-    exit("Cannot find the required Spine-Toolbox module. Check that the environment is activated and the toolbox is installed")
+from spinedb_api import import_data
+from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from flextool._child_python import pip_env, python_module_argv
 from flextool._resources import package_data_path
@@ -57,7 +55,7 @@ def _reinstall_if_needed():
 
     result = subprocess.run(
         python_module_argv("pip", "show", "flextool"),
-        capture_output=True, text=True, env=pip_env(),
+        capture_output=True, text=True, encoding="utf-8", env=pip_env(),
     )
     is_editable = "Editable project location" in result.stdout
 
@@ -304,7 +302,22 @@ def _list_workspace(solver_config_is_own: bool, *, warn: bool = False) -> None:
     )
 
 
-def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
+def _copy_built_database(source: str, target: str, *, verbose: bool) -> None:
+    """Copy the database *source* this call has just built to the missing *target* (the same JSON makes the same
+    database): through ``<target>.tmp-<pid>`` and ``os.replace``, so a stopped copy leaves no half file."""
+    if verbose:
+        print(f"Seeding {target} (a copy of {source})")
+    tmp = f"{target}.tmp-{os.getpid()}"
+    try:
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def ensure_runtime_files(verbose: bool = False, *, warn: bool = False,
+                         progress: Callable[[str], None] | None = None) -> None:
     """Idempotently materialize the per-installation runtime files that
     FlexTool needs but does not track in git.
 
@@ -320,9 +333,16 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     overwritten, so this is safe to call on every GUI launch *and* as the
     seeding step of :func:`update_flextool` (which passes *warn*, so a
     file it cannot replace is a warning there and an INFO line at the
-    GUI start).  Each group is wrapped
+    GUI start, and *verbose*, so each file it makes is printed; the GUI
+    start prints nothing but warnings and errors).  Each group is wrapped
     so that one failure (e.g. a locked DB) logs a warning and the rest
     still run — a seeding hiccup must never block GUI startup.
+
+    *progress*, when given, is called with a short description of each group before it runs (the FlexTool
+    window shows it while this runs on a worker thread after the window is shown).  The solver option files and
+    the workspace listing come first: they are what a run started from the window reads, and they take
+    milliseconds.  Two databases made from one JSON (``input_data.sqlite`` and its ``templates/`` copy, each
+    settings database and its copy) are built once and copied when both are missing.
 
     Paths are interpreted relative to the current working directory (the
     FlexTool workspace root), matching :func:`update_flextool` and the
@@ -343,6 +363,10 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     back-fill into existing DBs, or DB-version migration) — those remain
     in :func:`update_flextool`.
     """
+    def step(text: str) -> None:
+        if progress is not None:
+            progress(text)
+
     master_json = str(package_data_path("schemas/spinedb_schema.json"))
     output_settings_json = str(package_data_path("schemas/output_settings_template.json"))
     output_info_json = str(package_data_path("schemas/output_info_template.json"))
@@ -350,74 +374,30 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
 
     os.makedirs("templates", exist_ok=True)
     # Item 240 B3: before anything is seeded, whether solver_config/ is missing or holds nothing but FlexTool's
-    # own default files.  Only then is this workspace listed as set up by this computer (step 3b).
+    # own default files.  Only then is this workspace listed as set up by this computer (step 1b).
     from flextool._solver_config_source import holds_only_flextool_defaults
     solver_config_is_own = holds_only_flextool_defaults(Path("solver_config"))
     os.makedirs("solver_config", exist_ok=True)
 
-    # 1. Root input/settings DBs + their templates/ copies, from the
-    #    bundled package JSON.  Created once; user edits then survive.
-    #    templates/input_data_template.sqlite is FlexTool's own (users do not
-    #    edit it): one left by an earlier FlexTool is rebuilt like the
-    #    canonical databases, so the empty Excel template made from it in
-    #    step 2 follows.  The settings templates carry no data version.
-    try:
-        for sqlite_rel, json_src in (
-            ("input_data.sqlite", master_json),
-            ("templates/input_data_template.sqlite", master_json),
-            ("output_settings.sqlite", output_settings_json),
-            ("output_info.sqlite", output_info_json),
-            ("comparison_settings.sqlite", comparison_settings_json),
-            ("templates/output_settings.sqlite", output_settings_json),
-            ("templates/output_info.sqlite", output_info_json),
-            ("templates/comparison_settings.sqlite", comparison_settings_json),
-        ):
-            if not os.path.exists(sqlite_rel):
-                if verbose:
-                    print(f"Seeding {sqlite_rel}")
-                initialize_database(json_src, sqlite_rel)
-        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute())
-    except Exception as exc:
-        logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
-
-    # 2. Canonical example DBs, the XLSX templates derived from them (also
-    #    rebuilt when older than their SQLite), and the user-facing
-    #    example_input.xlsx (create-if-missing).
-    try:
-        canonical_databases.materialize(overwrite=False)
-        from flextool.export_to_tabular import export_to_excel
-        for sqlite_rel, xlsx_rel in (
-            ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
-            ("templates/input_data_template.sqlite", "templates/empty_input_template.xlsx"),
-        ):
-            # Also when the sqlite is newer: materialize rebuilds a template sqlite left by an earlier FlexTool,
-            # and its workbook must follow (the binaries are generated, never edited by users).
-            if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
-                                               or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel)):
-                export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel)
-        if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
-            shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
-    except Exception as exc:
-        logging.warning("ensure_runtime_files: example/template seeding failed: %s", exc)
-
-    # 3. Live solver options — HiGHS + the four commercial solvers — each
+    # 1. Live solver options — HiGHS + the four commercial solvers — each
     #    seeded from its bundled <solver>.opt.template if missing, and an
     #    unedited copy of an earlier template replaced by the current one.
     #    The runtime files are gitignored and user-editable (delete one to
     #    reset it to the bundled default).
+    step("solver option files")
     try:
         _refresh_solver_config(Path("solver_config"), verbose=verbose, warn=warn)
     except Exception as exc:
         logging.warning("ensure_runtime_files: solver_config seeding failed: %s", exc)
 
-    # 3b. Item 240 B3: list this workspace as one this computer set up (in the user config folder, outside the
+    # 1b. Item 240 B3: list this workspace as one this computer set up (in the user config folder, outside the
     #     workspace), so the option files of its solver_config/ are trusted when a run finds them on its own.
     try:
         _list_workspace(solver_config_is_own, warn=warn)
     except Exception as exc:
         logging.warning("ensure_runtime_files: listing the workspace failed: %s", exc)
 
-    # 4. templates/project_folder.txt — a commented guide; its CONTENTS are
+    # 2. templates/project_folder.txt — a commented guide; its CONTENTS are
     #    load-bearing for Spine Toolbox (the run Tool reads the first
     #    non-comment line as the output project folder).  Gitignored.
     try:
@@ -427,42 +407,212 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     except Exception as exc:
         logging.warning("ensure_runtime_files: project_folder.txt seeding failed: %s", exc)
 
+    # 3. Root input/settings DBs + their templates/ copies, from the
+    #    bundled package JSON.  Created once; user edits then survive.
+    #    templates/input_data_template.sqlite is FlexTool's own (users do not
+    #    edit it): one left by an earlier FlexTool is rebuilt like the
+    #    canonical databases, so the empty Excel template made from it in
+    #    step 4 follows.  The settings templates carry no data version.
+    step("input and settings databases")
+    try:
+        for json_src, targets in (
+            (master_json, ("input_data.sqlite", "templates/input_data_template.sqlite")),
+            (output_settings_json, ("output_settings.sqlite", "templates/output_settings.sqlite")),
+            (output_info_json, ("output_info.sqlite", "templates/output_info.sqlite")),
+            (comparison_settings_json, ("comparison_settings.sqlite", "templates/comparison_settings.sqlite")),
+        ):
+            missing = [rel for rel in targets if not os.path.exists(rel)]
+            if not missing:
+                continue
+            # Only a database built here is copied: an existing one may hold the user's edits.
+            if verbose:
+                print(f"Seeding {missing[0]}")
+            initialize_database(json_src, missing[0], verbose=verbose)
+            for rel in missing[1:]:
+                _copy_built_database(missing[0], rel, verbose=verbose)
+        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute(),
+                                             verbose=verbose)
+    except Exception as exc:
+        logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
+
+    # 4. Canonical example DBs, the XLSX templates derived from them (also
+    #    rebuilt when older than their SQLite), and the user-facing
+    #    example_input.xlsx (create-if-missing).
+    step("example databases and Excel templates")
+    try:
+        canonical_databases.materialize(overwrite=False, verbose=verbose)
+        templates = (
+            ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
+            ("templates/input_data_template.sqlite", "templates/empty_input_template.xlsx"),
+        )
+        # Also when the sqlite is newer: materialize rebuilds a template sqlite left by an earlier FlexTool,
+        # and its workbook must follow (the binaries are generated, never edited by users).
+        stale = [(sqlite_rel, xlsx_rel) for sqlite_rel, xlsx_rel in templates
+                 if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
+                                                    or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel))]
+        if stale:
+            from flextool.export_to_tabular import export_to_excel  # 0.1 s to import: only when a workbook is due
+            for sqlite_rel, xlsx_rel in stale:
+                export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel, verbose=verbose)
+        if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
+            shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
+    except Exception as exc:
+        logging.warning("ensure_runtime_files: example/template seeding failed: %s", exc)
+
     # 5. results.sqlite (and its template), both create-if-missing.
+    step("results database")
     try:
         result_template_path = str(package_data_path("schemas/spinedb_results_schema.json"))
         if not os.path.exists("templates/results_template.sqlite"):
-            initialize_result_database("templates/results_template.sqlite", result_template_path)
+            initialize_result_database("templates/results_template.sqlite", result_template_path, verbose=verbose)
         if not os.path.exists("results.sqlite") and os.path.exists("templates/results_template.sqlite"):
             shutil.copy("templates/results_template.sqlite", "results.sqlite")
     except Exception as exc:
         logging.warning("ensure_runtime_files: results DB seeding failed: %s", exc)
 
 
-def update_flextool(skip_git):
+#: The Spine Toolbox project of the FlexTool folder (relative to it, the current folder).
+TOOLBOX_PROJECT = Path(".spinetoolbox/project.json")
+#: The copy of the user's project kept while ``git pull`` brings the shipped one (merged back by
+#: :func:`migrate_project`).
+_PROJECT_KEPT = Path(".spinetoolbox/project_temp.json")
 
-    shutil.copy("./.spinetoolbox/project.json", "./.spinetoolbox/project_temp.json")
-    if not skip_git:
-        completed = subprocess.run(["git", "restore", "."])
-        if completed.returncode != 0:
-            print("Failed to restore version controlled files.")
-            exit(-1)
 
-        completed = subprocess.run(["git", "pull"])
-        if completed.returncode != 0:
-            print("Failed to get the new version.")
-            exit(-1)
+def _git_output(root: Path, *args: str) -> subprocess.CompletedProcess:
+    """``git *args`` run in *root*, its output captured as text."""
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
 
-    # Re-install the package so that code changes from git pull take effect.
-    # Skip if the package is installed in editable mode (changes are live already).
-    _reinstall_if_needed()
+
+def _restore_shipped_toolbox_files(root: Path, project_kept: bool) -> bool:
+    """Put every tracked file under ``.spinetoolbox/`` of the checkout *root* that differs from the last commit back to
+    the shipped one (staged or not); ``True`` on success.  Spine Toolbox rewrites these files (the project and the
+    tool specifications) and FlexTool's updates change them, so a rewritten one would stop the pull.  The project
+    file only with *project_kept* (a copy of it is merged back by :func:`migrate_project`)."""
+    folder = TOOLBOX_PROJECT.parent.as_posix()
+    listed = _git_output(root, "diff", "--name-only", "-z", "HEAD", "--", folder)
+    if listed.returncode != 0:
+        print(listed.stderr, end="", file=sys.stderr)
+        print(f"git could not compare the files of {folder} in {root}; FlexTool was not updated.", file=sys.stderr)
+        return False
+    changed = [name for name in listed.stdout.split("\0") if name]
+    if not project_kept:
+        changed = [name for name in changed if name != TOOLBOX_PROJECT.as_posix()]
+    if not changed:
+        return True
+    completed = subprocess.run(["git", "restore", "--staged", "--worktree", "--source=HEAD", "--", *changed],
+                               cwd=root)
+    if completed.returncode != 0:
+        print(f"Failed to put back the shipped files of {folder}; FlexTool was not updated.", file=sys.stderr)
+        return False
+    return True
+
+
+def _unrelated_upstream(root: Path, ref: str) -> str | None:
+    """The branch *ref* pulled into the checkout *root* (by its name) when it shares no commit with the checkout's
+    history (FlexTool 4 began a new history at v4.0.0 on ``main``, unrelated to FlexTool 3.x's ``master``), else
+    ``None``."""
+    named = _git_output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", ref)
+    if named.returncode != 0:
+        return None
+    base = _git_output(root, "merge-base", "HEAD", ref)
+    # merge-base: 1 without output = no common commit; anything else is a merge base or another git error.
+    return named.stdout.strip() if base.returncode == 1 and not base.stdout.strip() else None
+
+
+def _pull_checkout(root: Path, project_kept: bool) -> bool:
+    """Bring the git checkout *root* to the newest FlexTool with ``git pull --ff-only``; ``True`` on success.
+
+    First the tracked files under ``.spinetoolbox/`` are put back to the shipped ones
+    (:func:`_restore_shipped_toolbox_files`; the project file only with *project_kept*: the update runs in *root* and
+    has a copy of it, merged back by :func:`migrate_project`).  Other local edits to tracked files stay: a pull they
+    conflict with stops with git's message, and so does a branch that has diverged (no merge commit is made).  A
+    branch that follows a branch of an unrelated history (FlexTool 3.x's ``master``) stops with how to follow
+    FlexTool 4."""
+    from flextool.update_flextool.install_info import pull_command
+
+    try:
+        if not _restore_shipped_toolbox_files(root, project_kept):
+            return False
+        pull, ref = pull_command(root)
+        completed = subprocess.run(pull, cwd=root)
+        unrelated = _unrelated_upstream(root, ref) if completed.returncode != 0 else None
+    except FileNotFoundError:
+        print("git was not found; FlexTool was not updated. Install git, or run with --skip-git to update only the "
+              "databases and templates.", file=sys.stderr)
+        return False
+    if unrelated is not None:
+        print(f"FlexTool was not updated: this checkout follows {unrelated}, which shares no history with it. "
+              "FlexTool 4 began a new history at version 4.0.0 on the branch main, unrelated to the FlexTool 3.x "
+              "branch master. To follow FlexTool 4 here, run 'git switch main' in "
+              f"{root} and then this update again.", file=sys.stderr)
+        return False
+    if completed.returncode != 0:
+        print("Failed to get the new version (git pull --ff-only, see its message above); FlexTool was not updated. "
+              "Commit or set aside the local changes git names, or run with --skip-git to update only the "
+              "databases and templates.", file=sys.stderr)
+        return False
+    return True
+
+
+def pull_flextool_checkout(root: Path, keep_project: bool) -> bool:
+    """The git step of ``flextool-update`` and of the window's Update FlexTool: :func:`_pull_checkout` of the checkout
+    *root*; ``True`` on success.  With *keep_project* and a Spine Toolbox project in *root*, a copy of the project
+    file is kept, the shipped one is pulled, and the copy's own items are merged with it (:func:`migrate_project`);
+    when the pull fails the user's file comes back as it was."""
+    project, kept = Path(root) / TOOLBOX_PROJECT, Path(root) / _PROJECT_KEPT
+    if not (keep_project and project.is_file()):
+        return _pull_checkout(root, False)
+    shutil.copy(project, kept)
+    merged = False
+    try:
+        if not _pull_checkout(root, True):
+            return False
+        migrate_project(str(kept), str(project))
+        merged = True
+        return True
+    finally:
+        if merged:
+            kept.unlink()
+        else:
+            os.replace(kept, project)
+
+
+def update_flextool(skip_git) -> int:
+    """``flextool-update``: update FlexTool and the files of the FlexTool folder (the current folder); the exit code.
+
+    In a git checkout of FlexTool (not with *skip_git*): ``git pull --ff-only`` (:func:`pull_flextool_checkout`)
+    and the reinstall.  A PyPI install is not upgraded here (a line says how).  Then: the Spine Toolbox project's settings
+    (when the folder has ``.spinetoolbox/project.json``), the runtime files and templates, the migration of the
+    input databases (one that cannot be migrated does not stop the others).  Returns 1 when FlexTool could not be
+    pulled or a database was not migrated, else 0."""
+    from flextool.update_flextool.install_info import git_checkout_root
+
+    root = git_checkout_root()
+    has_project = TOOLBOX_PROJECT.is_file()
+    project_merged = False
+    if root is None:
+        print("FlexTool does not run from an editable git checkout, so this updates only the databases and "
+              "templates of this folder. To upgrade FlexTool itself: pip install --upgrade flextool (or Update "
+              "FlexTool in the FlexTool window); for a clone installed without -e, git pull and pip install there "
+              "(or run python update_flextool.py in the clone).")
+    else:
+        if not skip_git:
+            # The project file is the checkout's own only when the update runs there (else it is not put back).
+            here = has_project and Path.cwd().resolve() == Path(root).resolve()
+            if not pull_flextool_checkout(Path(root), keep_project=here):
+                return 1
+            project_merged = here
+        # Re-install the package so that code and dependency changes from git pull take effect.
+        _reinstall_if_needed()
 
     # After (re)install, make sure the native solver stack actually runs on
     # this machine; auto-fix the known incompatible-build cases (polars CPU
     # baseline, a highspy older than 1.15 on older Windows) if a component crashes.
     _ensure_compatible_solver_stack()
 
-    migrate_project("./.spinetoolbox/project_temp.json","./.spinetoolbox/project.json")
-    os.remove("./.spinetoolbox/project_temp.json")
+    if has_project and not project_merged:
+        # A project not pulled here: only its outdated items are cleaned up (migrate_project with itself).
+        migrate_project(str(TOOLBOX_PROJECT), str(TOOLBOX_PROJECT))
 
     # Idempotently materialize all per-installation runtime files
     # (root/settings DBs + templates, canonical examples + XLSX,
@@ -470,8 +620,9 @@ def update_flextool(skip_git):
     # results.sqlite).  Shared with the GUI startup path, so "an update
     # brought a new file to copy" is handled by the same create-if-missing
     # logic in both places — no duplication.  ``warn``: a solver_config/*.opt
-    # that cannot be brought to the current default is a warning here.
-    ensure_runtime_files(warn=True)
+    # that cannot be brought to the current default is a warning here;
+    # ``verbose``: each file made is printed (the window's start is quiet).
+    ensure_runtime_files(verbose=True, warn=True)
 
     # ----- Update-only refresh of EXISTING artifacts (after a git pull) ---
     # These differ from the seeding above: they bring already-present files
@@ -528,11 +679,11 @@ def update_flextool(skip_git):
         "input_data.sqlite",
     ]
 
-    # add the database used in the input_data tool
-    with open("./.spinetoolbox/project.json", encoding="utf-8") as json_file:
-        specifications = json.load(json_file)
-    path = specifications["items"]["Input data"]["url"]["database"]["path"]
-    db_to_update.append(path)
+    # add the database of the Spine Toolbox project's Input data item
+    if has_project:
+        path = _toolbox_input_database(TOOLBOX_PROJECT)
+        if path is not None:
+            db_to_update.append(path)
 
     # migrate the databases to new version; a database that cannot be
     # migrated is skipped, the rest of the update goes on, and every skipped
@@ -563,11 +714,25 @@ def update_flextool(skip_git):
     return _report_skipped_databases(skipped_frozen, not_migrated)
 
 
+def _toolbox_input_database(project_json: Path) -> str | None:
+    """The database path of the Spine Toolbox project's ``Input data`` item, or ``None`` (a project without the item,
+    as those of FlexTool 3.0–3.1, says so)."""
+    with open(project_json, encoding="utf-8") as json_file:
+        project = json.load(json_file)
+    try:
+        return project["items"]["Input data"]["url"]["database"]["path"]
+    except (KeyError, TypeError):
+        print(f"{project_json} has no 'Input data' item with a database path: its database is not migrated here "
+              "(the FlexTool window and flextool-migrate-database migrate any database).")
+        return None
+
+
 def _migrate_databases(paths) -> tuple[list[str], list[str]]:
     """Migrate each database of *paths* to the current version; return the messages of the frozen databases that
     were skipped (migrate a copy of one with ``flextool-migrate-database DB --copy-to NEW.sqlite``) and of the ones
-    that were not migrated (a kept or impossible pre-migration copy, a lock) or could not be restored after a failed
-    migration.  One such database does not stop the others."""
+    that were not migrated: a kept or impossible pre-migration copy, a lock, a newer or unreadable data version, a
+    missing file, a step that failed (its database is restored) or a failed restore.  One such database does not
+    stop the others."""
     from flextool._file_lock import FileLockError
     from flextool.update_flextool.frozen import FrozenDatabaseError
     from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
@@ -583,6 +748,9 @@ def _migrate_databases(paths) -> tuple[list[str], list[str]]:
             not_migrated.append(f"{path} was not migrated: {exc}")
         except (MigrationBackupError, MigrationRestoreError) as exc:
             not_migrated.append(str(exc))
+        except Exception as exc:  # noqa: BLE001 - listed with its message; the others are still migrated
+            logging.debug("Migration of %s failed", path, exc_info=True)
+            not_migrated.append(f"{path} was not migrated: {exc}")
     return skipped_frozen, not_migrated
 
 
@@ -600,13 +768,14 @@ def _report_skipped_databases(skipped_frozen: list[str], not_migrated: list[str]
         return 1
     return 0
 
-def initialize_result_database(filename,json_path):
+def initialize_result_database(filename, json_path, *, verbose=True):
 
     with open (json_path, encoding="utf-8") as json_file:
         template = json.load(json_file)
     with open_database_mapping(sqlite_url_string(filename), create = True) as db:
         (num,log) = import_data(db,**template)
-        print("Result database initialized")
+        if verbose:
+            print("Result database initialized")
         db.commit_session("Result database initialized")
 
 def migrate_project(old_path, new_path):
@@ -629,9 +798,10 @@ def migrate_project(old_path, new_path):
         new_dict = json.load(new_json)
     
     for item in items:
-        if item in old_dict["items"].keys():
+        # A project of FlexTool 3.0-3.1 has items today's project no longer has: they are left as they are.
+        if item in old_dict["items"] and item in new_dict["items"]:
             for param in old_dict["items"][item].keys():
-                if param != "x" and param != "y":
+                if param not in ("x", "y") and param in new_dict["items"][item]:
                     old_dict["items"][item][param] = new_dict["items"][item][param]
 
     # The Open_summary item of old projects ran open_summary.py, which no longer exists, and its specification file
@@ -646,24 +816,24 @@ def migrate_project(old_path, new_path):
             spec for spec in tool_specs if not str(spec.get("path", "")).endswith("specifications/Tool/open_summary.json")
         ]
 
-    if ("Migrate database version" not in old_dict["items"].keys()) and ("Migrate database version" in new_dict["items"].keys()):
-        old_dict["items"]["Migrate database version"] = new_dict["items"]["Migrate database version"]
-        old_dict["project"]["connections"].append({"name": "from Migrate database version to Input_data", 
-                                                   "from": ["Migrate database version","right"],
-                                                   "to": ["Input_data","bottom"]})
-        old_dict["project"]["specifications"]["Tool"].append({  "type": "path",
-                                                                "relative": True,
-                                                                "path": ".spinetoolbox/specifications/Tool/migrate_database.json"})
 
-    
-    with open("./.spinetoolbox/project_temp2.json", "w", encoding="utf-8") as outfile: 
+    staged = Path(new_path).with_name("project_temp2.json")
+    with open(staged, "w", encoding="utf-8") as outfile:
         json.dump(old_dict, outfile, indent=4)
-
-    shutil.copy("./.spinetoolbox/project_temp2.json", new_path)
-    os.remove("./.spinetoolbox/project_temp2.json")
+    os.replace(staged, new_path)
 
 
 def main():
+    """``python -m flextool.update_flextool.self_update``: ``flextool-update``; with ``--pull-checkout ROOT`` only
+    its git step on the checkout ``ROOT`` (the FlexTool window's Update FlexTool runs it, then the reinstall)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m flextool.update_flextool.self_update")
+    parser.add_argument("--pull-checkout", metavar="ROOT", type=Path,
+                        help="only bring the git checkout ROOT to the newest FlexTool (pull_flextool_checkout)")
+    args = parser.parse_args()
+    if args.pull_checkout is not None:
+        sys.exit(0 if pull_flextool_checkout(args.pull_checkout, keep_project=True) else 1)
     sys.exit(update_flextool(False))
 
 

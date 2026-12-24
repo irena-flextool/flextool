@@ -215,7 +215,7 @@ def test_summary_solve_lists_the_fees(tmp_path):
             write_methods=["parquet"], fallback_output_location=str(out),
             raw_output_dir=str(tmp_path / "w" / "output_raw"), solution=last.solution, solve_name=last.solve_name,
             flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()])
+            flex_data=last.flex_data)
     finally:
         os.chdir(cwd)
     rows = {line.split(",")[0].strip('"'): float(line.split(",")[1]) for line in text.splitlines()
@@ -355,6 +355,70 @@ def test_fee_zero_warns(tmp_path, coded_log):
     assert log.count("[W-0656]") == 1 and "co2g" in log
 
 
+def _per_period(shape: str, period: str) -> list:
+    """Fee 20 under one period key: a period map, or a one-tier ladder period -> tier -> price."""
+    if shape == "period":
+        return pack(pmap([(period, 20.0)], index_name="period"), "map")
+    tier = {"type": "map", "index_type": "str", "data": [["price", 20.0]]}
+    return pack({"index_type": "str", "index_name": "period", "data": [
+        [period, {"type": "map", "index_type": "str", "index_name": "tier", "data": [["1", tier]]}]]}, "map")
+
+
+@pytest.mark.parametrize("shape", ["period", "ladder"])
+def test_per_period_fee_without_the_solve_period_has_no_fee_there(tmp_path, shape):
+    """A per-period fee (map or ladder) keyed only by p0 (a period of ``model.periods_available``, not of the solve)
+    gives p1 no value: no fee there, the cap stays hard (compliance_fees.md, "Not set ... no fee").  The LP is the
+    one without a fee, no ``vq_co2_max_period`` column, and the cost the hard cap's 100 (case 1)."""
+    from tests.model.test_user_constraint_fees import _lp
+
+    def spec(caps):
+        s = _spec(caps=caps)
+        s["parameter_values"].append(["model", "flextool", "periods_available", array(["p0", "p1"]), "init"])
+        return s
+
+    hard = _run(spec([PERIOD_CAP]), tmp_path / "hard")
+    gap = _run(spec([PERIOD_CAP, ("fee_above_co2_max_period", _per_period(shape, "p0"))]), tmp_path / "gap")
+    assert _costs(gap) == pytest.approx([100.0], rel=1e-9)
+    lp = _lp(gap[0].flex_data)
+    assert not any(c.startswith("vq_co2_max_period[") for c in lp["cols"])
+    assert lp == _lp(hard[0].flex_data)
+
+
+@pytest.mark.parametrize("shape", ["period", "ladder"])
+def test_per_period_fee_with_a_mistyped_period_is_an_error(tmp_path, shape):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    fee = _per_period(shape, "q1")
+    with pytest.raises(FlexToolConfigError, match="map key 'q1' is not a period. Did you mean 'p1'"):
+        _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", fee)]), tmp_path)
+
+
+
+# ---------------------------------------------------------------------------
+# 7. A zero total cap
+
+
+@pytest.mark.parametrize("kind", ["single", "rolling", "nested"])
+def test_zero_total_cap_is_a_cap(tmp_path, kind):
+    """``co2_max_total`` 0 (groups.md: only inf means no limit) allows no tonne: coal (10 CUR/MWh, 1 t/MWh) never
+    runs, clean (40) carries the 1 MW demand, and every solve has its ``co2_max_total`` row at 0 — the single
+    solve, each roll of a rolling one (0 · f_d_k − 0 realized), and the upper solve of a nested pair whose rolling
+    lower solve takes the plan (``cap_from_upper_level``).  Before, 0 read as "no cap": no row, coal 1 MW."""
+    from tests.model.test_user_constraint_fees import _lp
+
+    steps = _run(_spec(caps=[("co2_max_total", scalar(0.0))], rolling=kind == "rolling", nested=kind == "nested"),
+                 tmp_path)
+    assert len(steps) == {"single": 1, "rolling": 4, "nested": 5}[kind]
+    for step in steps:
+        assert step.solution.optimal
+        assert all(v == pytest.approx(0.0, abs=1e-9) for v in _coal(step)), _coal(step)
+    for step in steps if kind != "nested" else steps[:1]:
+        rows = {nm: (lo, hi) for nm, (lo, hi, _t) in _lp(step.flex_data)["rows"].items()
+                if nm.startswith("co2_max_total[")}
+        assert rows == {"co2_max_total[co2g]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}, rows
+    if kind == "single":
+        assert _costs(steps) == pytest.approx([160.0], rel=1e-9)
+
 def _chain_two_periods(spec: dict) -> dict:
     """*spec* as a chain: periods p1 (t01-t02) and p2 (t03-t04), 1 year each; ``s1`` and ``s2`` both hold p1 and p2
     (a co2_max_total solve sees every period), ``s1`` realizes p1, ``s2`` p2 (whole periods per solve)."""
@@ -418,6 +482,7 @@ def test_total_weight_counts_a_split_period_once():
 
     periods = ["p1", "p1_f", "p2_f"]
     d = SimpleNamespace(
+        dt=pl.DataFrame({"d": periods, "t": ["t1", "t2", "t3"]}),
         p_step_duration=Param(("d", "t"), pl.DataFrame({"d": periods, "t": ["t1", "t2", "t3"], "value": [1.0] * 3})),
         p_inflation_op=per_d({"p1": 4.5, "p1_f": 4.5, "p2_f": 3.0}),
         pd_branch_weight=per_d({"p1": 1.0, "p1_f": 0.5, "p2_f": 0.5}),

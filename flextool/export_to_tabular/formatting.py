@@ -23,6 +23,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from flextool.units_of_measure import bracket
+from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_NAME_ROW
 
 # ---------------------------------------------------------------------------
 # Colour / font constants
@@ -48,9 +49,6 @@ FILL_ENTITY_DATA = PatternFill(
 )
 
 # Timeseries-specific fills
-FILL_TIME_HEADER = PatternFill(
-    patternType="solid", fgColor=Color(theme=0, tint=-0.249977111117893)
-)
 FILL_TIME_DATA = PatternFill(
     patternType="solid", fgColor=Color(theme=0, tint=-0.1499984740745262)
 )
@@ -113,183 +111,6 @@ FILL_INDEX_DATA = PatternFill(
 # ---------------------------------------------------------------------------
 # Formatting helpers
 # ---------------------------------------------------------------------------
-
-
-def format_constant_sheet(
-    ws: Worksheet,
-    n_entity_cols: int,
-    n_extra_cols: int = 0,
-    has_entity_alt: bool = True,
-) -> None:
-    """Apply formatting to a constant-layout sheet.
-
-    Column layout (1-based):
-        1                       alternative
-        2 .. 1+n_entity_cols    entity dimension columns
-        next n_extra_cols       extra columns (e.g. left_node, right_node)
-        remaining               parameter columns (+ optional Entity Alternative)
-
-    Row layout:
-        1   description / navigate
-        2   headers
-        3+  data
-    """
-    max_row = ws.max_row
-    max_col = ws.max_column
-
-    1 + n_entity_cols + n_extra_cols + 1  # 1-based
-
-    for col in range(1, max_col + 1):
-        # --- Row 1: description row ---
-        cell_r1 = ws.cell(row=1, column=col)
-        if col == 1:
-            # 'navigate' cell gets link font, no dark fill
-            pass
-        elif cell_r1.value is not None:
-            cell_r1.fill = FILL_DESC_ROW
-            cell_r1.font = FONT_DESC_ROW
-
-        # --- Row 2: header row ---
-        cell_r2 = ws.cell(row=2, column=col)
-        if col == 1:
-            cell_r2.fill = FILL_ALT_HEADER
-        elif col <= 1 + n_entity_cols + n_extra_cols:
-            cell_r2.fill = FILL_ENTITY_HEADER
-        else:
-            cell_r2.fill = FILL_PARAM_HEADER
-
-        # --- Rows 3+: data rows ---
-        for row in range(3, max_row + 1):
-            cell = ws.cell(row=row, column=col)
-            if col == 1:
-                cell.fill = FILL_ALT_DATA
-            elif col <= 1 + n_entity_cols + n_extra_cols:
-                cell.fill = FILL_ENTITY_DATA
-            # parameter data cells: no fill (default white)
-
-
-def format_periodic_sheet(
-    ws: Worksheet,
-    n_entity_cols: int,
-    n_extra_cols: int = 0,
-) -> None:
-    """Apply formatting to a periodic-layout sheet.
-
-    Same as constant but:
-    - The period / index column after entity columns gets entity colouring.
-    - No Entity Alternative column.
-
-    Column layout (1-based):
-        1                       alternative
-        2 .. 1+n_entity_cols    entity dimension columns
-        next n_extra_cols       extra columns
-        remaining               parameter columns
-    """
-    max_row = ws.max_row
-    max_col = ws.max_column
-
-    entity_end_col = 1 + n_entity_cols + n_extra_cols  # last entity-ish column
-
-    for col in range(1, max_col + 1):
-        # --- Row 1: description row ---
-        cell_r1 = ws.cell(row=1, column=col)
-        if col == 1:
-            pass  # navigate link
-        elif cell_r1.value is not None:
-            cell_r1.fill = FILL_DESC_ROW
-            cell_r1.font = FONT_DESC_ROW
-
-        # --- Row 2: header row ---
-        cell_r2 = ws.cell(row=2, column=col)
-        if col == 1:
-            cell_r2.fill = FILL_ALT_HEADER
-        elif col <= entity_end_col:
-            cell_r2.fill = FILL_ENTITY_HEADER
-        else:
-            cell_r2.fill = FILL_PARAM_HEADER
-
-        # --- Rows 3+: data rows ---
-        for row in range(3, max_row + 1):
-            cell = ws.cell(row=row, column=col)
-            if col == 1:
-                cell.fill = FILL_ALT_DATA
-            elif col <= entity_end_col:
-                cell.fill = FILL_ENTITY_DATA
-            # parameter data cells: no fill
-
-
-def format_timeseries_sheet(
-    ws: Worksheet,
-    n_header_rows: int,
-) -> None:
-    """Apply formatting to a transposed timeseries-layout sheet.
-
-    Row layout (1-based):
-        1                   alternative row   (B='alternative', C+= alt values)
-        2                   parameter row     (B='parameter',   C+= param names)
-        3 .. n_header_rows-1  entity dim rows (B=dim name,      C+= entity names)
-        n_header_rows       last entity/time  (A='time', B=dim, C+= entity names)
-        n_header_rows+1 ..  data rows         (A=time values,   C+= numeric data)
-
-    Column layout:
-        A   navigate / empty / 'time' label / time values
-        B   row labels ('alternative', 'parameter', entity dim names)
-        C+  data columns
-    """
-    max_row = ws.max_row
-    max_col = ws.max_column
-
-    for row in range(1, max_row + 1):
-        for col in range(1, max_col + 1):
-            cell = ws.cell(row=row, column=col)
-
-            if col == 1:
-                # Column A
-                if row == 1:
-                    # navigate cell – handled by add_navigate_link
-                    pass
-                elif row < n_header_rows:
-                    # empty cells above the time row
-                    pass
-                elif row == n_header_rows:
-                    cell.fill = FILL_TIME_HEADER
-                else:
-                    # time data values
-                    cell.fill = FILL_TIME_DATA
-
-            elif col == 2:
-                # Column B – row labels
-                if row == 1:
-                    cell.fill = FILL_ALT_HEADER
-                elif row == 2:
-                    cell.fill = FILL_PARAM_LABEL
-                elif row <= n_header_rows:
-                    cell.fill = FILL_ENTITY_HEADER
-                # data rows in col B: no fill
-
-            else:
-                # Columns C+ – data columns
-                if row == 1:
-                    cell.fill = FILL_ALT_DATA
-                elif row == 2:
-                    cell.fill = FILL_PARAM_HEADER
-                elif row <= n_header_rows:
-                    cell.fill = FILL_ENTITY_DATA
-                # data rows: no fill
-
-
-def format_link_sheet(ws: Worksheet) -> None:
-    """Apply formatting to a link-only (relationship) sheet.
-
-    Row 1: entity headers.  Rows 2+: entity data.
-    """
-    max_row = ws.max_row
-    max_col = ws.max_column
-
-    for col in range(1, max_col + 1):
-        ws.cell(row=1, column=col).fill = FILL_ENTITY_HEADER
-        for row in range(2, max_row + 1):
-            ws.cell(row=row, column=col).fill = FILL_ENTITY_DATA
 
 
 def add_navigate_link(ws: Worksheet) -> None:
@@ -459,8 +280,8 @@ def format_timeseries_sheet_v2(
     # Map row type to (label_fill, data_fill) for col 2 and cols 3+
     type_fills = {
         "description": (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
-        "data_type":   (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
-        "index name":  (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
+        DATA_TYPE_ROW:   (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
+        INDEX_NAME_ROW:  (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
         "default":     (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
         "alternative": (FILL_ALT_HEADER, FILL_ALT_DATA, None, None),
         "parameter":   (FILL_PARAM_LABEL, FILL_PARAM_HEADER, None, None),
@@ -517,7 +338,7 @@ def format_link_sheet_v2(ws: Worksheet) -> None:
 def auto_column_width(ws: Worksheet, min_width: float = 22, max_width: float = 40) -> None:
     """Size every column to its longest value, between *min_width* and *max_width*.
 
-    Used by the navigate sheet and the v1 writers; the v2 sheets use :func:`fit_column_widths`.
+    Used by the navigate sheet; the data sheets use :func:`fit_column_widths`.
     """
     for col_idx in range(1, (ws.max_column or 0) + 1):
         longest = min_width
@@ -557,6 +378,10 @@ CHAR_WIDTHS: dict[str, float] = {
 WIDTH_PADDING = 1.0
 # Excel's General number format shows at most 11 characters.
 _NUMBER_DISPLAY_CHARS = 11
+# A column whose widest text is wider than this is at least as wide as any finite number makes it: a number shows
+# at most 11 characters, none wider than "0", so it needs at most ceil(11 + WIDTH_PADDING), and a text wider than
+# this already rounds up to that.
+_NUMBER_NEVER_WIDER = math.ceil(_NUMBER_DISPLAY_CHARS + WIDTH_PADDING) - 1 - WIDTH_PADDING
 
 
 def text_width(text: str) -> float:
@@ -602,7 +427,14 @@ def fit_column_widths(
         spec = columns.get(col)
         if spec is None or row < spec[1] or row in skip_rows or (row, col) in skip_cells:
             continue
-        longest[col] = max(longest[col], _display_width(cell.value))
+        value = cell.value
+        if type(value) is int or (type(value) is float and math.isfinite(value)):
+            # The width of a finite number is at most its character count (no character of one is wider than
+            # "0"): measure it only when that could widen the column.  The same widths, without measuring the
+            # millions of numbers of a time-series sheet.
+            if longest[col] > _NUMBER_NEVER_WIDER or len(repr(value)) <= longest[col]:
+                continue
+        longest[col] = max(longest[col], _display_width(value))
     for col, (role, _first_row) in columns.items():
         lo, hi = WIDTH_BOUNDS[role]
         width = math.ceil(longest[col] + WIDTH_PADDING)

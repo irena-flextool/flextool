@@ -7,8 +7,10 @@ group.
 The registry is populated by walking every ``add_var(...)`` and
 ``add_cstr(...)`` call site in ``flextool/engine/`` (see comments
 on each entry).  An unregistered name raises :class:`KeyError` at
-lookup time — Layer 2 refuses to silently default, on principle (see
-``feedback_no_shortcuts`` user memory).
+lookup time — Layer 2 refuses to silently default.  One exception: a
+constraint name that extends a registered key (``name.startswith(key +
+"_")``, :func:`resolve_cstr_key`'s last step) resolves to that key, so a
+new row named that way must be registered under its own name.
 
 Per :class:`CstrFamily` semantics:
 
@@ -185,10 +187,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_commodity_ladder.py add_variables
     "v_trade": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="unitsize"),
 
-    # ── Group-level slacks.  Not physical quantities: each slack is a fraction of its row's requirement, with
-    # that requirement (MW, MWs) as its coefficient, or 1 in a row pre-normalised by inv_group_cap.  The type is
-    # the row's own type, so in a row of the same type the row and column factors cancel and the entry keeps its
-    # raw value.  Re-typing them DIMENSIONLESS was equal or worse in every fixture measured (bug review §26).
+    # ── Group-level slacks: the capacity-margin and non-synchronous slacks are in MW (coefficient 1, or Δt in the
+    # energy row); the inertia slack is a fraction of its row's requirement (MWs), with that requirement as its
+    # coefficient.  The type is the row's own type, so in a row of the same type the row and column factors cancel
+    # and the entry keeps its raw value.  Re-typing them DIMENSIONLESS was equal or worse in every fixture measured (bug review §26).
     # flextool/engine/model/_group_slack.py add_variables
     "vq_capacity_margin": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_group_slack.py add_variables: the slack energy of a storage node feeding a
@@ -229,23 +231,6 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # The last-resort slack of a market stage's reserve award (flextool/engine/model/_reserve_market.py), in units of
     # unitsize as v_reserve.
     "vq_reserve_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
-
-    # ── Benders (Option C) hand-built master families.  The hand master
-    # (``master="hand"``) is built AUTOSCALE-OFF, so Layer 2 never scales
-    # these columns; registering them keeps the registry-coverage invariant
-    # complete (CLAUDE.md #1).
-    # ``f`` = cross-region trade flow, in the SAME unitsize-normalised units
-    # as the region half-flow ``v_flow`` ⇒ same family as v_flow.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
-    "f": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
-    # ``C`` = invested trade-connection capacity (normalised) ⇒ same family
-    # as v_invest_p.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
-    "C": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
-    # ``eta`` = per-region recourse cost (enters the objective at coef 1.0
-    # carrying the region's currency cost) ⇒ CURRENCY column.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
-    "eta": VarFamily(QuantityType.CURRENCY),
 }
 
 
@@ -438,7 +423,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "extendedCapacity_p": CstrFamily(QuantityType.DIMENSIONLESS),
     "extendedCapacity_n": CstrFamily(QuantityType.DIMENSIONLESS),
 
-    # Slice D per-path total caps (design §7.2/§14) — one cap row per
+    # Per-path total caps — one cap row per
     # (entity, scenario-leaf).  Emitted by
     # ``_eq_invest_total_caps`` (model/core/_invest.py) when >1 scenario leaf exists
     # (recourse); the leaf-suffixed sums replace the cross-scenario
@@ -502,7 +487,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "maxDivestGroup_entity_total": CstrFamily(
         None, member_class_resolver="group_capacity"
     ),
-    # Slice D per-path total caps (extended
+    # Per-path total caps (extended
     # to the invest side and to both min families):
     # ``{max,min}{Invest,Divest}Group_entity_total_path_{p,n}`` emitted by
     # ``_cumulative_invest._eq_group_invest_total`` / ``_eq_group_divest_total``.  The
@@ -623,7 +608,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "maxStartup": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py (maxShutdown_<sfx>)
     "maxShutdown": CstrFamily(QuantityType.DIMENSIONLESS),
-    # c14c part B — flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
+    # flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
     # online__startup_<sfx> / online__shutdown_<sfx> (two >= rows).
     "online_change": CstrFamily(QuantityType.DIMENSIONLESS),
     # The units online a roll of a market stage holds (_online.py
@@ -645,7 +630,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # explicitly: the "maxFlow_online" prefix would otherwise resolve them silently.
     "maxFlow_online_shutdown": CstrFamily(QuantityType.DIMENSIONLESS),
     "maxInputFlow_online_shutdown": CstrFamily(QuantityType.DIMENSIONLESS),
-    # c14c critique item 1 — flextool/engine/model/_online.py (maxFlow_online_shutdown_branch_<sfx> /
+    # flextool/engine/model/_online.py (maxFlow_online_shutdown_branch_<sfx> /
     # maxInputFlow_online_shutdown_branch_<sfx>): the pre-shutdown twin's per-successor rows at a branch point
     # (several mid-horizon branches continuing from the same trunk step).  Registered explicitly: the
     # "maxFlow_online_shutdown" / "maxInputFlow_online_shutdown" prefixes would otherwise resolve them silently.
@@ -814,19 +799,6 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     **{f"profile_state_fee_{side}{soft}": CstrFamily(QuantityType.ENERGY)
        for side in ("above", "below") for soft in ("", "_soft")},
 
-    # ── Benders (Option C) hand-built master constraints.  The hand master
-    # is built AUTOSCALE-OFF, so Layer 2 never scales these rows; registering
-    # them keeps the registry-coverage invariant complete (CLAUDE.md #1).
-    # ``maxInvest``: C[conn] <= max_units — a count of units (C is in units
-    # of unitsize), mirrors the entity-scope ``maxInvest_var_bound``
-    # (DIMENSIONLESS RHS).
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build (EQ. maxInvest)
-    "maxInvest": CstrFamily(QuantityType.DIMENSIONLESS),
-    # ``trade_capacity``: C[conn] - f[arc,d,t] >= 0 — the RHS is identically
-    # zero (no per-row scaling), so CstrFamily(None) like the other zero-RHS
-    # structural rows; the column scalers on C / f still propagate.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build (EQ. trade_capacity)
-    "trade_capacity": CstrFamily(None),
 }
 
 

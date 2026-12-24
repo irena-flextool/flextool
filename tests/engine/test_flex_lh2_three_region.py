@@ -39,7 +39,7 @@ def test_lh2_three_region_parity(scenario_run):
     build_flextool(pb, data)
     sol = pb.solve()
     assert sol.optimal
-    # Γ.4: prefer golden_obj.json if present, fall back to parquet.
+    # Prefer golden_obj.json if present, fall back to parquet.
     from _golden import has_golden, assert_obj_within
     if has_golden(work):
         assert_obj_within(sol.obj, work)

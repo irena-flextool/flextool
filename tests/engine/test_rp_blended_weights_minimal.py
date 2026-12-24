@@ -1,8 +1,6 @@
-"""Hand-calculable RP-blended-weights minimal test (Phases 7-9 exerciser).
+"""Hand-calculable RP-blended-weights minimal test of the inter-period storage constraints.
 
-Designed as part of Phase 6.6 (see
-``specs/rp_blended_weights_test_design.md``) to give the next agent a
-small, closed-form fixture that distinguishes the *with-inter-period*
+A small, closed-form fixture that distinguishes the *with-inter-period*
 optimum from the *without-inter-period* optimum by a fixed cost
 increment of 2.0 — entirely from hand arithmetic, no black-box solver
 required for the golden.
@@ -21,25 +19,19 @@ Scenario
 
 Expected LP optima
 ------------------
-* **Phase 6 only** (intra-period state-change only; current Phase
-  6.5 HEAD): the +2 surplus accumulates into ``v_state[t02] -
+* **Intra-period state change only**: the +2 surplus accumulates into ``v_state[t02] -
   v_state_rp_start = +2`` at no slack cost.  ``sol.obj = 0.0``.
-* **Phase 7 + 8** (``rp_inter_period_balance`` + ``..._cyclic``): the
+* **With** ``rp_inter_period_balance`` + ``..._cyclic``: the
   sum of cyclic + balance LHS = 0 over the 2-base-period chain forces
   ``v_state[t02] - v_state_rp_start = 0``.  The +2 imbalance must
   spill via slack; cost = ``1.0 × 2 = 2.0`` (penalty × qty).
 
-Phase 9 (``rp_inter_period_max_state``) is *emitted* but inactive
+``rp_inter_period_max_state`` is *emitted* but inactive
 here — ``v_state_inter`` has no coupling beyond the chain, defaults to
-0, and the capacity bound (100) is non-binding.  See ``specs/`` for
-the surfaced Phase-9 verification gap.
+0, and the capacity bound (100) is non-binding, so this fixture does not
+verify it.
 
-Phases 7-9 are now landed (HEAD `1f445528`), so this test PASSES with
-the hand-derived golden ``sol.obj == 2.0``.  Phase 10 stripped the
-strict-xfail mark and deleted the Phase-6-only baseline canary.
-
-The full derivation is in
-``specs/rp_blended_weights_test_design.md`` §B.1.
+The test asserts the hand-derived golden ``sol.obj == 2.0``.
 """
 from __future__ import annotations
 
@@ -105,7 +97,7 @@ def _build_toy_rp_2base_1rep() -> FlexData:
     storage_bind_within_solve_blended_weights = pl.DataFrame({"n": ["bat"]})
     nodeState_rp = pl.DataFrame({"n": ["bat"]})
     rp_base_period_set = pl.DataFrame({"d": ["p_rp", "p_rp"], "b": ["b1", "b2"]})
-    # Chain b2 ← b1 (Phase 7 active edge).
+    # Chain b2 ← b1 (the active inter-period edge).
     rp_base_chain = pl.DataFrame({"d": ["p_rp"], "b": ["b2"], "b_prev": ["b1"]})
     rp_base_first = pl.DataFrame({"d": ["p_rp"], "b": ["b1"]})
     rp_base_last = pl.DataFrame({"d": ["p_rp"], "b": ["b2"]})
@@ -140,9 +132,9 @@ def _build_toy_rp_2base_1rep() -> FlexData:
 
 
 def test_rp_2base_1rep_cyclic_forces_two_unit_spill():
-    """Phase 7+8: cyclic forces Δs = 0, slack absorbs the +2 surplus.
+    """Cyclic + balance force Δs = 0, slack absorbs the +2 surplus.
 
-    Hand-derivation summary (full version in specs/):
+    Hand-derivation summary:
 
         @ t01 (rp_block_first):
             (v_state_rp_start - v_state[t01]) + vq_up - vq_dn = -5
@@ -161,10 +153,10 @@ def test_rp_2base_1rep_cyclic_forces_two_unit_spill():
     sol = pb.solve(options={"random_seed": 42, "parallel": "off"})
     assert sol.optimal, "LP did not solve to optimum"
     assert abs(sol.obj - 2.0) < 1e-9, (
-        f"obj = {sol.obj!r}, expected 2.0.  Phase 7+8 should emit "
+        f"obj = {sol.obj!r}, expected 2.0.  The build should emit "
         f"rp_inter_period_balance + ..._cyclic and force the +2 "
         f"intra-RP surplus to spill via slack (cost = 2.0).  "
-        f"Cost 0.0 ⇒ constraints missing (Phase 6 only).  Other "
+        f"Cost 0.0 ⇒ inter-period constraints missing.  Other "
         f"value ⇒ partial/incorrect constraint emission — inspect "
         f"the LP build."
     )

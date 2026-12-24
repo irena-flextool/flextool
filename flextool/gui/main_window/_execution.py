@@ -9,16 +9,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from flextool import project_paths
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.data_models import ScenarioInfo
-from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus
+from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
 from flextool.gui.execution_window import ExecutionWindow
-from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.sqlite_url import sqlite_url_string
-from flextool.gui.main_window._helpers import CHECK_ON, STATUS_EDITING, _DOCS_MIGRATION, _source_name_from_iid, logger
+from flextool.gui.main_window._helpers import CHECK_ON, STATUS_EDITING, _DOCS_MIGRATION, logger
 
 
 class ExecutionMixin:
@@ -133,15 +133,10 @@ class ExecutionMixin:
 
         # Check if any checked scenarios come from editing sources (Change 5)
         editing_source_numbers: set[int] = set()
-        sources_by_name = (
-            {s.name: s for s in self.input_source_mgr._sources}
-            if self.input_source_mgr else {}
-        )
         for item in self.input_sources_tree.get_children():
             values = self.input_sources_tree.item(item, "values")
             if not values:
                 continue
-            source_name = _source_name_from_iid(item)
             # Existing check: treeview status column shows editing
             if values[3] == STATUS_EDITING:
                 try:
@@ -150,17 +145,10 @@ class ExecutionMixin:
                     pass
                 continue
             # Enhanced check: sqlite sources with a running editor process
-            if source_name.lower().endswith(".sqlite") and self.input_source_mgr:
-                source = sources_by_name.get(source_name)
-                if source is not None:
-                    filepath = self.input_source_mgr.resolve_path(source)
-                else:
-                    filepath = self.input_source_mgr.input_dir / source_name
-                if self.db_editor_mgr.has_uncommitted_changes(filepath):
-                    try:
-                        editing_source_numbers.add(int(values[2]))
-                    except (ValueError, IndexError):
-                        pass
+            source = self._source_for_iid(item)
+            if source is not None and source.name.lower().endswith(".sqlite"):
+                if self.db_editor_mgr.has_uncommitted_changes(self.input_source_mgr.resolve_path(source)):
+                    editing_source_numbers.add(source.number)
 
         editing_scenarios = [
             s for s in checked if s.source_number in editing_source_numbers
@@ -198,19 +186,21 @@ class ExecutionMixin:
         self._ensure_execution_mgr()
         assert self.execution_mgr is not None
 
-        already_queued: set[str] = set()
-        for job in self.execution_mgr.get_jobs():
-            if job.status in (JobStatus.PENDING, JobStatus.RUNNING):
-                already_queued.add(job.scenario_name)
+        # By (source number, scenario): same-named scenarios of two sources are two runs (two result folders).
+        already_queued: set[tuple[int, str]] = {
+            (job.source_number, job.scenario_name)
+            for job in self.execution_mgr.get_jobs()
+            if job.job_type == JobType.SCENARIO and job.status in (JobStatus.PENDING, JobStatus.RUNNING)
+        }
 
-        duplicates = [s for s in checked if s.name in already_queued]
-        new_scenarios = [s for s in checked if s.name not in already_queued]
+        duplicates = [s for s in checked if (s.source_number, s.name) in already_queued]
+        new_scenarios = [s for s in checked if (s.source_number, s.name) not in already_queued]
 
         if duplicates and not new_scenarios:
             message_box.tell(
                 self, "These scenarios are already running",
                 "All selected scenarios are already waiting or running, so none were added:",
-                message_box.name_list([s.name for s in duplicates]),
+                message_box.name_list([f"{s.name} ({s.source_name})" for s in duplicates]),
             )
             return
 
@@ -218,14 +208,13 @@ class ExecutionMixin:
             message_box.tell(
                 self, "Some scenarios were skipped",
                 "These are already waiting or running:",
-                message_box.name_list([s.name for s in duplicates]),
+                message_box.name_list([f"{s.name} ({s.source_name})" for s in duplicates]),
                 "The others were added.",
             )
 
         if not new_scenarios:
             return
 
-        self._pending_execution_scenarios = new_scenarios
         names = [s.name for s in new_scenarios]
         logger.info("Scenarios queued for execution: %s", names)
 
@@ -247,8 +236,9 @@ class ExecutionMixin:
         if xlsx_scenarios:
             self._start_xlsx_preconversion(xlsx_scenarios)
 
-    def _sqlite_sources_not_current(self, scenarios: list[ScenarioInfo]) -> dict[str, str]:
-        """The sqlite input sources of *scenarios* that are not current, each with the reason (read-only probe).
+    def _sqlite_sources_not_current(self, scenarios: list[ScenarioInfo]) -> dict[Path, str]:
+        """The sqlite input sources (their files) of *scenarios* that are not current, each with the reason
+        (read-only probe).
 
         Not current: a FlexTool data version other than this FlexTool's, an
         older SpineDB schema, or a version that cannot be read.
@@ -259,22 +249,19 @@ class ExecutionMixin:
         if self.input_source_mgr is None:
             return {}
         target = get_target_flextool_version()
-        by_name = {s.name: s for s in self.input_source_mgr._sources}
-        stale: dict[str, str] = {}
-        for name in {s.source_name for s in scenarios}:
-            if not name.lower().endswith(".sqlite"):
+        stale: dict[Path, str] = {}
+        for path in dict.fromkeys(s.source_path for s in scenarios):
+            if path.suffix.lower() != ".sqlite":
                 continue
-            source = by_name.get(name)
-            if source is None:
-                continue
-            path = self.input_source_mgr.resolve_path(source)
             version = read_db_version_ro(path)
             if version is None:
-                stale[name] = "could not read the FlexTool version"
+                stale[path] = "could not read the FlexTool version"
+            elif version > target:
+                stale[path] = f"FlexTool data version {version}, newer than this FlexTool ({target})"
             elif version != target:
-                stale[name] = f"FlexTool data version {version}, this FlexTool needs {target}"
+                stale[path] = f"FlexTool data version {version}, this FlexTool needs {target}"
             elif schema_outdated_ro(path):
-                stale[name] = "older SpineDB schema"
+                stale[path] = "older SpineDB schema"
         return stale
 
     def _migrate_sources_before_run(self, scenarios: list[ScenarioInfo]) -> list[ScenarioInfo]:
@@ -293,14 +280,25 @@ class ExecutionMixin:
         still = self._sqlite_sources_not_current(scenarios)
         if not still:
             return scenarios
-        message_box.tell(
-            self, "These scenarios were not run",
-            "Their input sources are not up to date and were not upgraded:",
-            message_box.name_list([f"{name} ({still[name]})" for name in sorted(still)]),
-            "Upgrade them (for a frozen one: upgrade a copy), then run again.",
-            kind="warning", docs=_DOCS_MIGRATION,
-        )
-        return [s for s in scenarios if s.source_name not in still]
+        from flextool.gui.db_version_check import get_target_flextool_version
+        from flextool.update_flextool.frozen import read_db_version_ro
+
+        target = get_target_flextool_version()
+        newer = {path for path in still if (version := read_db_version_ro(path)) is not None and version > target}
+        older = [path for path in sorted(still) if path not in newer]
+        text: list[str] = []
+        if older:
+            text += ["Their input sources are not up to date and were not upgraded:",
+                     message_box.name_list([f"{path.name} ({still[path]})" for path in older]),
+                     "Upgrade them (for a frozen one: upgrade a copy), then run again."]
+        if newer:
+            # The docs: running a source newer than FlexTool asks you to update FlexTool.
+            text += ["These input sources were made by a newer FlexTool:",
+                     message_box.name_list([f"{path.name} ({still[path]})" for path in sorted(newer)]),
+                     "Update FlexTool (the Update button, flextool-update, or pip install --upgrade flextool) to "
+                     "run them."]
+        message_box.tell(self, "These scenarios were not run", *text, kind="warning", docs=_DOCS_MIGRATION)
+        return [s for s in scenarios if s.source_path not in still]
 
     def _on_execution_menu(self) -> None:
         """Open the ExecutionWindow (or raise it if already open)."""
@@ -322,13 +320,11 @@ class ExecutionMixin:
             settings=self.project_settings,
             on_status_change=self._on_job_status_change,
             on_all_finished=self._on_all_jobs_finished,
-            global_settings=self.global_settings,
             # The GUI finished a job's run record after the job's status notify (a kill, a failure): show it.
             on_run_record_closed=lambda job: self.post_to_main(self._refresh_executed_scenarios),
+            on_comparison_done=lambda *done: self.post_to_main(self._record_auto_comparison, *done),
         )
-        # ExecutionManager seeds max_workers from ProjectSettings (with
-        # the legacy GlobalSettings.max_workers as fallback) in its
-        # constructor, so no extra apply step is needed here.
+        # ExecutionManager seeds max_workers from ProjectSettings in its constructor.
 
     @safe_callback
     def _open_calibrate_dialog(self) -> None:
@@ -370,28 +366,27 @@ class ExecutionMixin:
         def _resolve_db_url(scenario: Any) -> str:
             # Mirrors ExecutionManager.add_jobs: xlsx sources run against the
             # regenerated intermediate sqlite, sqlite sources against the
-            # resolved source path (honouring external refs).
-            source_path = mgr._resolve_source_path(scenario.source_name)
+            # source's own file.
             if scenario.is_xlsx:
-                stem = Path(scenario.source_name).stem
-                return sqlite_url_string(
-                    project_path / "intermediate" / f"{stem}.sqlite"
-                )
-            return sqlite_url_string(source_path)
+                return sqlite_url_string(project_paths.intermediate_db(project_path, scenario.source_path))
+            return sqlite_url_string(scenario.source_path)
 
         # The dialog reads only ``name``, ``is_xlsx`` and ``source_number`` (the
-        # calibration's check of the bare result folder) off each scenario, and
-        # ``resolve_db_url`` reads ``source_name``; wrap each ScenarioInfo so it
-        # exposes exactly those.
+        # calibration's result folder ``<name>_<source_number>``) off each
+        # scenario, and ``resolve_db_url`` reads ``source_name`` and
+        # ``source_path``; wrap each ScenarioInfo so it exposes exactly those.
         scenarios = [
             SimpleNamespace(
                 name=info.name,
                 is_xlsx=_is_xlsx(info.source_name),
                 source_name=info.source_name,
+                source_path=info.source_path,
                 source_number=info.source_number,
             )
             for info in checked
         ]
+
+        from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog  # imports the engine: when first opened
 
         dialog = CalibrateDialog(
             self,
@@ -452,7 +447,7 @@ class ExecutionMixin:
                 self._refresh_executed_scenarios()
         elif job.status == JobStatus.SUCCESS:
             self._refresh_and_autocheck_scenario(
-                job.scenario_name, job.finish_timestamp,
+                job.source_number, job.scenario_name, job.finish_timestamp,
             )
         elif job.status in (JobStatus.FAILED, JobStatus.KILLED):
             self._refresh_executed_scenarios()

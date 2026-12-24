@@ -4,7 +4,7 @@ Bridges the polars-build :class:`polar_high.Solution` to the post-solve
 writers in ``flextool.process_outputs``.  Feeds them the live
 ``highspy.Highs`` instance the polars LP just produced + the work
 folder so they read the support CSVs (``p_step_duration.csv``,
-``entity_block.csv``, …) emitted by ``FlexToolRunner.write_input`` /
+``entity_block.csv``, …) emitted by the input derivation /
 ``preprocessing_solve_time``.
 
 Variable-name reconciliation: the polars LP carries
@@ -23,16 +23,10 @@ fallback).
 
 The carry-forward dependency is the support CSV cluster
 (``p_step_duration.csv``, ``entity_block.csv``, …) read by
-``handoff_writers._load_*``.  Δ.2-Δ.10 retire those one cluster at a
-time; Δ.1's job is to consume them via the writers, not to replace.
+``handoff_writers._load_*``; this module consumes them via the
+writers, it does not replace them.
 
-``periods_already_emitted`` carrier
------------------------------------
-``handoff_writers._bump_period_capacity`` accumulates this set on disk
-into ``solve_data/period_capacity.csv``.  Δ.1 removed the in-memory
-mirror that previously lived on :class:`SolveHandoff` and put it
-where it belongs — :class:`OutputWriterState`, this module's
-per-cascade scratch carrier.
+:class:`OutputWriterState` is this module's per-cascade scratch carrier.
 """
 from __future__ import annotations
 
@@ -59,16 +53,7 @@ _logger = logging.getLogger(__name__)
 class OutputWriterState:
     """Cross-solve carrier for the output writer.
 
-    Δ.1 placement: ``periods_already_emitted`` was previously a field on
-    :class:`SolveHandoff` (and is still populated there for backward
-    compatibility — Δ.2-Δ.10 will retire that mirror).  The canonical
-    in-memory location for new consumers is this writer-owned state.
-
-    The set is bumped after each successful adapter call by reading
-    back the file ``handoff_writers._bump_period_capacity`` just
-    overwrote; that's the same source of truth flextool uses.
-
-    Other writer-level scratch state (e.g. solve_progress.csv append
+    Writer-level scratch state (e.g. solve_progress.csv append
     pointers if ever ported) belongs here too.
 
     Item 163 (c24) added the fields below: the handoff-mirror
@@ -88,9 +73,6 @@ class OutputWriterState:
       folder (or a leftover file from an earlier run) made unreliable.
     """
 
-    # Per-period bare-set; periods accumulated by ``_bump_period_capacity``
-    # across the cascade.  Empty initially; grows monotonically.
-    periods_already_emitted: set[str] = field(default_factory=set)
     # Item 163 — handoff-mirror writer scratch (see the class docstring).
     divested: dict[str, float] = field(default_factory=dict)
     mirrors_written: set[str] = field(default_factory=set)
@@ -300,21 +282,15 @@ def write_outputs_for_solve(
     CSVs in ``output_raw/``) using the live HiGHS
     instance carried on :class:`Solution`.  The writers consume the
     support CSVs in ``solve_data/`` that flextool's preprocessing has
-    already produced — Δ.1's carry-forward dependency.
+    already produced (the carry-forward dependency).
 
-    ``writer_state`` (optional) accumulates cross-solve scratch
-    (``periods_already_emitted``).  When present, the set is updated
-    from the freshly-bumped ``solve_data/period_capacity.csv``.
+    ``writer_state`` (optional) carries the handoff writers' cross-solve scratch.
 
-    No-ops gracefully when ``sol.highs is None`` (no live solver
-    instance available — typically a synthesized Solution in a unit
-    test); callers should pass solutions from a real
-    :func:`polar_high.Problem.solve` call.  Post task #15 every cold
-    solve (HiGHS and commercial) goes through
+    Raises when ``sol.highs is None`` (no solver handle to read the results
+    from): every solve, in process or through
     :func:`flextool.engine.solve._subprocess_solve.solve_via_subprocess`,
-    which always returns a Solution with a populated ``highs`` instance
-    read back from the MPS — so the None branch is only hit by unit
-    tests that synthesize Solutions by hand.
+    returns a Solution with one, so a missing handle is a bug, not a solve
+    without results.
 
     ``horizon_cstr_keys`` is the build-time constraint-key snapshot
     (:func:`flextool.engine.output._horizon_dump.snapshot_cstr_keys`) the
@@ -323,12 +299,10 @@ def write_outputs_for_solve(
     """
     h = getattr(sol, "highs", None)
     if h is None:
-        _logger.warning(
-            "write_outputs_for_solve: Solution carries no live HiGHS "
-            "instance (sol.highs is None); skipping output emission for "
-            "solve '%s'", solve_name,
+        raise RuntimeError(
+            f"The solution of solve '{solve_name}' has no solver handle (sol.highs is None): its results cannot "
+            "be written."
         )
-        return
 
     work_folder = Path(work_folder)
     output_dir = work_folder / "output_raw"
@@ -401,14 +375,9 @@ def write_outputs_for_solve(
     # ``keep_solutions=False`` flow, where ``solve__p_entity_pre_existing
     # .csv`` is absent (so ``load_solve_order`` would otherwise fall back
     # to filesystem glob order and mis-pick the realizing solve label).
-    try:
-        from flextool.process_outputs.solve_order import append_solve_order
+    from flextool.process_outputs.solve_order import append_solve_order
 
-        append_solve_order(output_dir, roll_name)
-    except Exception as exc:  # noqa: BLE001
-        _logger.warning(
-            "append_solve_order failed for solve '%s': %s", solve_name, exc,
-        )
+    append_solve_order(output_dir, roll_name)
 
     # The features this sub-solve left out (reduce_*_detail_method, set by the cascade on its reduced data), whole
     # or for some entities only: the outputs leave their cells empty in its steps (process_outputs.reduced_cells).
@@ -423,26 +392,21 @@ def write_outputs_for_solve(
     # every LP variable and constraint over all rows, as raw solver values,
     # one part per family under ``output_raw/horizon/``.  After
     # ``append_solve_order`` so the part's sequence number is this
-    # sub-solve's manifest position.  A failed dump is logged at ERROR and
-    # does not stop the normal outputs.
+    # sub-solve's manifest position.  A failed dump stops the run, as every
+    # output write does.
     from flextool.engine.output._horizon_dump import (
         output_horizon_enabled,
         write_horizon_parts,
     )
     if output_horizon_enabled(work_folder, provider=provider):
-        try:
-            write_horizon_parts(
-                sol, horizon_cstr_keys,
-                work_folder=work_folder,
-                solve_name=solve_name,
-                roll_name=roll_name,
-                scale_the_objective=scale_the_objective,
-                provider=provider,
-            )
-        except Exception as exc:  # noqa: BLE001
-            _logger.error(
-                "raw horizon dump failed for solve '%s': %s", solve_name, exc,
-            )
+        write_horizon_parts(
+            sol, horizon_cstr_keys,
+            work_folder=work_folder,
+            solve_name=solve_name,
+            roll_name=roll_name,
+            scale_the_objective=scale_the_objective,
+            provider=provider,
+        )
 
     sd = work_folder / "solve_data"
     realized_dispatch_csv = sd / "realized_dispatch.csv"
@@ -452,61 +416,54 @@ def write_outputs_for_solve(
     # data pathway; the on-disk CSVs are debug dumps, never an input.
     def _provider_has_frame(name: str) -> bool:
         return provider is not None and provider.has(name)
-    try:
-        write_all_variables(
-            h,
-            solve_name=roll_name,
-            output_dir=output_dir,
-            realized_dispatch_csv=(
-                realized_dispatch_csv
-                if _provider_has_frame(
-                    "solve_data/realized_dispatch",
-                ) else None
-            ),
-            realized_periods_csv=(
-                realized_periods_csv
-                if _provider_has_frame(
-                    "solve_data/realized_invest_periods_of_current_solve",
-                ) else None
-            ),
-            # Phase G — route in-memory carriers through to the
-            # extractor + custom writers so per-iter file reads
-            # (_load_canonical_*, _load_inflation_*, _load_row_scaler,
-            # scale_the_objective.csv) can short-circuit.  CSV fallback
-            # preserved.
-            flex_data=flex_data,
-            scale_the_objective=scale_the_objective,
-            provider=provider,
-            # The objective constant the solver's own objective leaves out
-            # (absent on a polar-high whose HiGHS handle includes it).
-            obj_offset=float(getattr(sol, "obj_offset", 0.0) or 0.0),
-            # The values with the solver noise snapped (_solution_noise.snap_solution) and their floors.
-            col_value=sol.col_value,
-            noise_floors=getattr(sol, "flextool_noise_floors", None),
-        )
-    except Exception as exc:  # noqa: BLE001
-        _logger.warning(
-            "write_all_variables failed for solve '%s': %s", solve_name, exc,
-        )
+    from flextool.engine.preprocess.flex_data._handoff_commodity import ladder_realized_shares
+
+    write_all_variables(
+        h,
+        solve_name=roll_name,
+        output_dir=output_dir,
+        realized_dispatch_csv=(
+            realized_dispatch_csv
+            if _provider_has_frame(
+                "solve_data/realized_dispatch",
+            ) else None
+        ),
+        realized_periods_csv=(
+            realized_periods_csv
+            if _provider_has_frame(
+                "solve_data/realized_invest_periods_of_current_solve",
+            ) else None
+        ),
+        # Route in-memory carriers through to the
+        # extractor + custom writers so per-iter file reads
+        # (_load_canonical_*, _load_inflation_*,
+        # scale_the_objective.csv) can short-circuit.  CSV fallback
+        # preserved.
+        flex_data=flex_data,
+        scale_the_objective=scale_the_objective,
+        provider=provider,
+        # The objective constant the solver's own objective leaves out
+        # (absent on a polar-high whose HiGHS handle includes it).
+        obj_offset=float(getattr(sol, "obj_offset", 0.0) or 0.0),
+        # The values with the solver noise snapped (_solution_noise.snap_solution) and their floors.
+        col_value=sol.col_value,
+        noise_floors=getattr(sol, "flextool_noise_floors", None),
+        # The part of each ladder purchase the solve realizes (the measure of the run's realized ladder total).
+        realized_shares=ladder_realized_shares(sol, flex_data) if flex_data is not None else None,
+    )
 
     # The capacity margin of a solve with investment periods: its per-solve tables (kept under this solve's
     # name over all its investment periods, not realized-filtered) and the run-log line of a shortfall.
-    try:
-        from flextool.engine.output._capacity_margin import write_capacity_margin_report
+    from flextool.engine.output._capacity_margin import write_capacity_margin_report
 
-        write_capacity_margin_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name,
-                                     scale_the_objective=scale_the_objective)
-    except Exception as exc:  # noqa: BLE001
-        _logger.error("capacity margin report failed for solve '%s': %s", solve_name, exc)
+    write_capacity_margin_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name,
+                                 scale_the_objective=scale_the_objective)
 
     # The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method).
-    try:
-        from flextool.engine.output._co2_plan import write_co2_plan_report
+    from flextool.engine.output._co2_plan import write_co2_plan_report
 
-        write_co2_plan_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
-                              work_folder=work_folder)
-    except Exception as exc:  # noqa: BLE001
-        _logger.error("CO2 plan report failed for solve '%s': %s", solve_name, exc)
+    write_co2_plan_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+                          work_folder=work_folder)
 
     # The capacity of each cohort over the solve's periods (unioned with the last solve winning a period).
     from flextool.engine.output._cohort_capacity import write_cohort_capacity
@@ -515,22 +472,16 @@ def write_outputs_for_solve(
 
     # The reserve requirement of each reserve group (#234): its per-solve tables over the realized steps (unioned
     # with the last solve winning a step, as the other per-step outputs) and the run-log line of a broken check.
-    try:
-        from flextool.engine.output._reserve_report import write_reserve_report
+    from flextool.engine.output._reserve_report import write_reserve_report
 
-        write_reserve_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
-    except Exception as exc:  # noqa: BLE001
-        _logger.error("reserve requirement report failed for solve '%s': %s", solve_name, exc)
+    write_reserve_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
 
     # The compliance fees of the priced limits: the deviations and their fees over the realized rows (unioned with
     # the last solve winning a row).
-    try:
-        from flextool.engine.output._priced_limits_report import write_priced_limits_report
+    from flextool.engine.output._priced_limits_report import write_priced_limits_report
 
-        write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
-                                   work_folder=work_folder)
-    except Exception as exc:  # noqa: BLE001
-        _logger.error("priced limits report failed for solve '%s': %s", solve_name, exc)
+    write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+                               work_folder=work_folder)
 
     # The fixes of earlier market stages this roll's last-resort slacks broke, and their cost (the cost tables'
     # fix slack penalty lines; a roll without such a slack writes nothing).
@@ -538,20 +489,15 @@ def write_outputs_for_solve(
 
     write_fix_slack_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
 
-    try:
-        write_all_handoffs(
-            h, solve_name=roll_name, work_folder=work_folder,
-            prior_handoff=prior_handoff,
-            flex_data=flex_data,
-            writer_state=writer_state,
-            is_first_solve=is_first_solve,
-            provider=provider,
-            csv_dump=csv_dump,
-        )
-    except Exception as exc:  # noqa: BLE001
-        _logger.warning(
-            "write_all_handoffs failed for solve '%s': %s", solve_name, exc,
-        )
+    write_all_handoffs(
+        h, solve_name=roll_name, work_folder=work_folder,
+        prior_handoff=prior_handoff,
+        flex_data=flex_data,
+        writer_state=writer_state,
+        is_first_solve=is_first_solve,
+        provider=provider,
+        csv_dump=csv_dump,
+    )
 
     # Multi-solve output union (stage 2a) — persist this roll's realized
     # slice of every per-roll-VARYING parameter to ``output_raw/`` as
@@ -572,33 +518,20 @@ def write_outputs_for_solve(
         from flextool.process_outputs.read_highs_solution import (
             _load_realized_periods,
         )
-        try:
-            invest_periods = _load_realized_periods(
-                realized_periods_csv
-                if _provider_has_frame(
-                    "solve_data/realized_invest_periods_of_current_solve",
-                ) else None,
-                provider=provider,
-            )
-        except Exception as exc:  # noqa: BLE001
-            _logger.warning(
-                "loading realized invest periods failed for solve '%s': %s",
-                solve_name, exc,
-            )
-            invest_periods = None
-        try:
-            write_all_params_realized_slice(
-                flex_data,
-                sol,
-                solve_name=roll_name,
-                output_dir=output_dir,
-                realized_invest_periods=invest_periods,
-            )
-        except Exception as exc:  # noqa: BLE001
-            _logger.warning(
-                "write_all_params_realized_slice failed for solve '%s': %s",
-                solve_name, exc,
-            )
+        invest_periods = _load_realized_periods(
+            realized_periods_csv
+            if _provider_has_frame(
+                "solve_data/realized_invest_periods_of_current_solve",
+            ) else None,
+            provider=provider,
+        )
+        write_all_params_realized_slice(
+            flex_data,
+            sol,
+            solve_name=roll_name,
+            output_dir=output_dir,
+            realized_invest_periods=invest_periods,
+        )
 
         # Multi-solve output union (stage 2b) — persist this roll's
         # realized slice of every per-roll-VARYING set (incl. the
@@ -607,27 +540,14 @@ def write_outputs_for_solve(
         # HERE, while the Solution is live, alongside the param writer so
         # the per-roll realized window (``flex_data.realized_dispatch``)
         # is available.  The stage-3 reader unions these per-roll set
-        # parquets, replacing the dead ``read_sets_multi`` source.
-        try:
-            write_all_sets_realized_slice(
-                flex_data,
-                sol,
-                solve_name=roll_name,
-                output_dir=output_dir,
-                realized_invest_periods=invest_periods,
-            )
-        except Exception as exc:  # noqa: BLE001
-            _logger.warning(
-                "write_all_sets_realized_slice failed for solve '%s': %s",
-                solve_name, exc,
-            )
-
-    # Phase G — ``writer_state.periods_already_emitted`` is updated
-    # in-place by ``handoff_writers._bump_period_capacity`` when the
-    # writer_state is threaded through (above).  The previous paranoia
-    # re-read of ``solve_data/period_capacity.csv`` was redundant because
-    # ``_bump_period_capacity`` is the sole producer and now updates
-    # both sinks atomically.  No file re-read here.
+        # parquets.
+        write_all_sets_realized_slice(
+            flex_data,
+            sol,
+            solve_name=roll_name,
+            output_dir=output_dir,
+            realized_invest_periods=invest_periods,
+        )
 
 
 __all__ = [

@@ -1,13 +1,13 @@
-"""Coarse ``new_stepduration`` groups (Q1: #11, #12, #33, #36, #8 and the c15b found defects).
+"""Coarse ``new_stepduration`` groups (#11, #12, #33, #36, #8).
 
-Owner decision Q1: a node of a group whose ``new_stepduration`` is longer than the solve's step is balanced once
+A node of a group whose ``new_stepduration`` is longer than the solve's step is balanced once
 per coarse step by summing its fine balance terms (``nodeBalanceCoarse_eq``), and a coarse storage node keeps one
 state per coarse step (``stateConstantCoarse_eq``).  A unit or connection whose balance nodes are all coarse has
-one flow per coarse step (owner decision 2026-11-03, ``tests/engine/test_coarse_flows.py``), with online variables
+one flow per coarse step (``tests/engine/test_coarse_flows.py``), with online variables
 its units online and with reserves its reserve once per coarse step (``tests/engine/test_coarse_online_reserves.py``),
 and the nodes of an all-coarse DC network one angle per coarse step (``tests/engine/test_coarse_row_rule.py``); every
 other flow, online status, reserve and angle stays on the solve's step; listing a unit or connection in a coarse
-group has no effect on time resolution (Q-c15-A default, warned where it would have mattered).
+group has no effect on time resolution (the default, warned where it would have mattered).
 
 Fixtures: ``tests/fixtures/lh2_three_region.json`` (h2_* / lh2_* in the 24-h ``daily_group``, elec_* hourly),
 ``tests.json`` (battery in an added 24-h group), ``case14_dc_power_flow.json`` (bus_14 in an added 2-h group),
@@ -405,7 +405,7 @@ def _roll_cut_checks(steps) -> None:
 def test_coarse_rolling_cut_at_realized_end(tmp_path_factory) -> None:
     """Rolling 48 h / 12 h with a 24-h group: each roll's coarse steps end at its last realized step (t0012 in
     roll 1: t0001-12, t0013-36, t0037-48), so the state a roll hands over is the state after the realized hours
-    only, never one that already includes look-ahead flows (critique 6)."""
+    only, never one that already includes look-ahead flows."""
     steps = list(_run(tmp_path_factory, "c_roll12", _roll(12.0), BATTERY + ["fullYear", "dispatch_fullYear_roll"],
                       DAILY).values())
     _roll_cut_checks(steps)
@@ -445,7 +445,7 @@ def test_coarse_steps_restart_at_a_jump_that_is_not_a_whole_coarse_step(tmp_path
 
 def test_coarse_rolling_cut_ignores_output_horizon(tmp_path_factory) -> None:
     """``model.output_horizon`` (write the whole horizon) changes only the output rows: the coarse steps still
-    end at each roll's realized end and every roll's LP is the one without the flag (review F1).  Before the
+    end at each roll's realized end and every roll's LP is the one without the flag.  Before the
     fix the cut read the output row set, so roll 1 got coarse steps t0001-24 / t0025-48 and handed over a state
     that already included look-ahead hours t0013-t0024."""
     chain = BATTERY + ["fullYear", "dispatch_fullYear_roll"]
@@ -577,7 +577,7 @@ def test_coarse_price_sign(tmp_path_factory) -> None:
 
 def test_intraperiod_price_sign(tmp_path_factory) -> None:
     """battery bind_intraperiod_blocks on 5weeks: its block price has the sign of the price of the electricity
-    node it trades with (critique 11).  The block row has the sign of nodeBalance_eq (σ = +1).  Before:
+    node it trades with.  The block row has the sign of nodeBalance_eq (σ = +1).  Before:
     nodeBalanceBlock_eq was written as the negation of nodeBalance_eq but extracted with the nodeBalance_eq sign,
     so the block prices had the opposite sign."""
     _steps, wf = _run_wf(tmp_path_factory, "c_ipb", [], ["init", "west", "wind", "coal", "battery", "5weeks",
@@ -590,14 +590,14 @@ def test_intraperiod_price_sign(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# nested fix_price from a coarse parent (critique 7)
+# nested fix_price from a coarse parent
 
 
 def test_nested_fix_price_from_coarse_parent(tmp_path_factory) -> None:
     """Nested invest (24 h) -> storage (6 h) -> rolling dispatch with battery fix_price and the battery in a 12-h
     group (not coarse in the 24-h solve, coarse in the 6-h one): the storage solve hands the dispatch the battery
     price of each fix step = its coarse row's dual / s / (tw[d,t] · inflation[d] / period share[d] · bw[d,t])
-    (critique 7; tw and bw are per fine step, read from the solve, 1 where the solve has none).  Before: the
+    (tw and bw are per fine step, read from the solve, 1 where the solve has none).  Before: the
     storage solve had no nodeBalance_eq row for the battery, so no price reached the child."""
     from flextool.engine.solve._orchestration._highs_options import _LEGACY_DEFAULT_OBJECTIVE_SCALE as s_obj
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],

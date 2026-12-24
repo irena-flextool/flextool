@@ -198,7 +198,7 @@ def test_twins_lack_the_extensions(twins) -> None:
                 ("unit", "age_at_model_start"), ("connection", "build_year"), ("storage", "age_at_model_start"),
                 ("model", "start_year")} & definitions
     assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
-            ("storage", "invest_forced"), ("model", "social_discount_rate")} <= definitions
+            ("storage", "invest_max_period"), ("model", "social_discount_rate")} <= definitions
     assert {v for lst, v in entries if lst == "invest_methods"} == {
         "not_allowed", "invest_no_limit", "invest_period", "invest_total", "invest_period_total"}
     assert not {e for e in entries if e[0] in ("lifetime_methods", "group_invest_methods", "capacity_margin_methods")}

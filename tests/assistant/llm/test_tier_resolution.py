@@ -1,6 +1,6 @@
-"""The level of a model from its name, size and context (P3 §8 test 2; §3).
+"""The level of a model from its name, size and context.
 
-The expected levels are the ones the design states (P3 §3.2's examples column and the critique's M8 table of
+The expected levels are the ones the design states (its examples column and a table of
 real ids, both written before the code), never read back from the code: every new rule adds an example here.
 Checked besides: the normalisation (vendor paths, tags, date stamps, quantisation suffixes), the size rules
 (expert and active counts ignored), the reported size before the id, the window classes and their ceiling, the
@@ -25,7 +25,7 @@ from tests.assistant.llm.local_server import FakeServer
 
 REPO = Path(__file__).resolve().parents[3]
 
-#: (model id, level) on a remote route without facts: P3 §3.2's examples and the critique's ids.
+#: (model id, level) on a remote route without facts: the design's examples and real ids.
 NAME_LEVELS = [
     # rule 1: small-model words, also joined to a version
     ("gpt-5-mini", "small"), ("o4-mini", "small"), ("gemini-2.5-flash-lite", "small"),
@@ -98,7 +98,7 @@ def test_size_tag(model, size):
 
 
 def test_the_reported_size_comes_before_the_name():
-    """Ollama reports the size of a model whose name has none (critique M8): the default deepseek-r1 is 8 B."""
+    """Ollama reports the size of a model whose name has none: the default deepseek-r1 is 8 B."""
     facts = ModelFacts(context_window=131_072, loaded_context=65_536, source="ollama", parameter_count=8_030_000_000)
     choice = tiers.resolve_tier(PRESETS["ollama"], "deepseek-r1", facts, None, "loopback")
     assert (choice.automatic, choice.source, choice.reason) == (
@@ -199,7 +199,7 @@ def test_a_stored_higher_level_is_lowered_with_a_notice():
 
 
 def test_an_unrecognised_model_may_go_higher_at_the_users_risk():
-    assert tiers.ALLOW_HIGHER_WHEN_UNRECOGNISED is True        # P3-O12, final
+    assert tiers.ALLOW_HIGHER_WHEN_UNRECOGNISED is True        # the owner's final choice
     facts = ModelFacts(context_window=40_000)
     choice = tiers.resolve_tier(None, "my-finetune", facts, None, "remote")
     assert (choice.automatic, choice.allowed) == ("medium", ("small", "medium"))     # up to the window's level
@@ -216,7 +216,7 @@ def test_an_unrecognised_model_stays_at_its_guess_when_the_constant_is_off(monke
     assert choice.notice is not None
 
 
-def test_tier_from_model_keeps_p1_callers():
+def test_tier_from_model_guesses_without_facts():
     assert tier_from_model("openai", "gpt-5-mini") == "small"
     assert tier_from_model("anthropic", "claude-opus-5-5") == "large"
     assert tier_from_model("ollama", "my-finetune") == "small"           # a local preset: the local guess
@@ -224,7 +224,7 @@ def test_tier_from_model_keeps_p1_callers():
 
 
 def test_nothing_forces_a_level_past_the_rules():
-    """P3-D9: the forced level choice of the calibration lives in tools/, never in the shipped code."""
+    """The forced level choice of the calibration lives in tools/, never in the shipped code."""
     pattern = re.compile(r"forced_choice|force_level|forced_level|bypass_level|level_bypass")
     hits = [str(p.relative_to(REPO)) for p in (REPO / "flextool").rglob("*.py")
             if pattern.search(p.read_text(encoding="utf-8"))]
@@ -293,8 +293,8 @@ def test_a_custom_endpoint_lists_the_context():
     assert missing.listed_context is None
 
 
-# --- advanced models before and after the probe (owner GUI feedback 2026-11-08 (2)) -------------------------------
-#: Ids the design places at advanced (P3 §3.2 rule 4 and 5), on the provider they run at.
+# --- advanced models before and after the probe -------------------------------------------------------------------
+#: Ids the design places at advanced (its rules 4 and 5), on the provider they run at.
 ADVANCED_IDS = [("anthropic", "claude-opus-5-5"), ("anthropic", "claude-sonnet-5"), ("anthropic", "claude-fable-5-1"),
                 ("openai", "gpt-5"), ("openai", "o3"), ("gemini", "gemini-2.5-pro"),
                 ("openrouter", "anthropic/claude-opus-5-5")]

@@ -6,13 +6,12 @@ occasionally, a leaf-level ``solve_data/*.csv`` written earlier by
 
 Families:
 
-* ``node_type_sets.py``             —  77 LOC — 4 partitions of node by p_node_type
+* ``node_type_sets.py``             —  77 LOC — 3 partitions of node by p_node_type
 * ``union_sets.py``                 —  69 LOC — 2 ordered-union 2-tuples
 * ``dc_angle_bounds.py``            —  52 LOC — per-DC-node angle bounds
 * ``reserve_method_partitions.py``  —  73 LOC — 3 method partitions
-* ``nonsync_sets.py``               — 153 LOC — process__sink_nonSync + group_inside_group_nonSync
-* ``method_with_fallback_sets.py``  — 194 LOC — 5 per-entity fallback method tables
-* ``invest_total_sets.py``          — 113 LOC — 5 invest/divest-total filters + ci_ladder_cumulative
+* ``method_with_fallback_sets.py``  — 194 LOC — 4 per-entity fallback method tables
+* ``invest_total_sets.py``          — 113 LOC — 4 invest/divest-total filters + ci_ladder_cumulative
 * ``structural_filters.py``         — 182 LOC — 6 single-condition filters
 
 Total ~913 LOC of legacy code ported.  Each ``derive_*`` returns a
@@ -57,7 +56,6 @@ DEFAULT_NODE_TYPE = "balance"
 
 # (output filename, set of effective types that match the partition)
 _NODE_TYPE_PARTITIONS: list[tuple[str, frozenset[str]]] = [
-    ("nodeCommodity.csv",     frozenset(("commodity",))),
     ("nodeBalance.csv",       frozenset(("balance", "storage"))),
     ("nodeState.csv",         frozenset(("storage",))),
     ("nodeBalancePeriod.csv", frozenset(("balance_within_period",))),
@@ -194,149 +192,6 @@ def emit_reserve_partitions(input_dir: Path, solve_data_dir: Path,
 
 
 # ===========================================================================
-# Family 9 — nonsync_sets (legacy: preprocessing/nonsync_sets.py)
-# ===========================================================================
-
-def derive_process__sink_nonSync(input_dir: Path,
-                                  *, provider: "object | None" = None,
-                                  ) -> pl.DataFrame:
-    """flextool.mod:1980-1985 — 3-branch OR over sink/source membership.
-
-    Output: (process, sink) 2-tuples.  Branch order (deduped):
-      1. ``(p, sink) in process_sink`` AND ``(p, sink) in process__sink_nonSync_unit``
-      2. ``(p, sink) in process_sink`` AND ``p in process_nonSync_connection``
-      3. ``(p, source) in process_source`` AND ``p in process_nonSync_connection``
-    """
-    sinks = _read_csv(input_dir / "process__sink.csv", ["process", "sink"],
-                       provider=provider)
-    sinks = _drop_blank_rows(sinks, ["process", "sink"])
-    sources = _read_csv(input_dir / "process__source.csv", ["process", "sink"],
-                        provider=provider)
-    sources = _drop_blank_rows(sources, ["process", "sink"])
-    nonsync_units = _read_csv(
-        input_dir / "process__sink_nonSync_unit.csv", ["process", "sink"],
-        provider=provider,
-    )
-    nonsync_conn = _read_csv(
-        input_dir / "process_nonSync_connection.csv", ["process"],
-        provider=provider,
-    )
-    nonsync_conn_set = (
-        nonsync_conn.filter(pl.col("process") != "")
-                    .get_column("process").to_list()
-    )
-
-    # Branch 1+2: walk sinks once, admit if either condition matches.
-    sink_matches = sinks.join(
-        nonsync_units, on=["process", "sink"], how="inner",
-    ).select("process", "sink")
-    sink_conn_matches = sinks.filter(
-        pl.col("process").is_in(nonsync_conn_set)
-    ).select("process", "sink")
-    # Branch 3: source rows admitted whenever process ∈ nonSync_connection.
-    source_conn_matches = sources.filter(
-        pl.col("process").is_in(nonsync_conn_set)
-    ).select("process", "sink")
-
-    # Legacy walks sinks first (in order), THEN sources.  Within the sink
-    # walk, branch 1 takes precedence over branch 2 but neither emits
-    # duplicates because the dict deduplicates.  Reproducing that with
-    # vertical-concat-then-unique preserves the same first-seen order.
-    combined = pl.concat(
-        [sink_matches, sink_conn_matches, source_conn_matches],
-        how="vertical",
-    )
-    return combined.unique(maintain_order=True)
-
-
-def derive_process__group_inside_group_nonSync(input_dir: Path,
-                                                 *, provider: "object | None" = None,
-                                                 ) -> pl.DataFrame:
-    """flextool.mod:2017-2023 — exists (source, sink) ∈ g, source ≠ sink, for p.
-
-    Iterate process × groupNonSync in CSV order to match the order the
-    mod's nested loops would produce.
-    """
-    nonsync_groups = _read_csv(input_dir / "groupNonSync.csv", ["group"],
-                                provider=provider)
-    nonsync_groups = _drop_blank_rows(nonsync_groups, ["group"])
-    if nonsync_groups.height == 0:
-        return pl.DataFrame({"process": [], "group": []},
-                            schema={"process": pl.Utf8, "group": pl.Utf8})
-
-    processes = _read_csv(input_dir / "process.csv", ["process"],
-                          provider=provider)
-    processes = _drop_blank_rows(processes, ["process"])
-    group_nodes = _read_csv(input_dir / "group__node.csv", ["group", "node"],
-                             provider=provider)
-    group_nodes = _drop_blank_rows(group_nodes, ["group", "node"])
-    sources = _read_csv(input_dir / "process__source.csv", ["process", "node"],
-                        provider=provider)
-    sources = _drop_blank_rows(sources, ["process", "node"])
-    sinks = _read_csv(input_dir / "process__sink.csv", ["process", "node"],
-                      provider=provider)
-    sinks = _drop_blank_rows(sinks, ["process", "node"])
-
-    # Lookup tables.  We materialise to python dicts because the per-row
-    # set-intersection logic ("∃ source ≠ sink both in g") is awkward to
-    # express as a pure polars expression and the input sizes are tiny.
-    group_node_lookup: dict[str, set[str]] = {}
-    for g, n in group_nodes.iter_rows():
-        group_node_lookup.setdefault(g, set()).add(n)
-    process_sources: dict[str, set[str]] = {}
-    for p, n in sources.iter_rows():
-        process_sources.setdefault(p, set()).add(n)
-    process_sinks: dict[str, set[str]] = {}
-    for p, n in sinks.iter_rows():
-        process_sinks.setdefault(p, set()).add(n)
-
-    nonsync_group_list = nonsync_groups.get_column("group").to_list()
-    rows: list[tuple[str, str]] = []
-    for p in processes.get_column("process").to_list():
-        psrc = process_sources.get(p)
-        psnk = process_sinks.get(p)
-        if not psrc or not psnk:
-            continue
-        for g in nonsync_group_list:
-            gnodes = group_node_lookup.get(g)
-            if not gnodes:
-                continue
-            srcs_in = psrc & gnodes
-            sinks_in = psnk & gnodes
-            if not srcs_in or not sinks_in:
-                continue
-            # ∃ s ≠ t with s ∈ srcs_in, t ∈ sinks_in iff NOT
-            # (|srcs|=1 ∧ |sinks|=1 ∧ srcs==sinks).
-            if (len(srcs_in) == 1 and len(sinks_in) == 1
-                    and srcs_in == sinks_in):
-                continue
-            rows.append((p, g))
-    return pl.DataFrame(
-        {"process": [r[0] for r in rows], "group": [r[1] for r in rows]},
-        schema={"process": pl.Utf8, "group": pl.Utf8},
-    )
-
-
-def emit_process__sink_nonSync(input_dir: Path, solve_data_dir: Path,
-                                 *, provider) -> None:
-    """Emit ``process__sink_nonSync`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/process__sink_nonSync.csv",
-          derive_process__sink_nonSync(input_dir, provider=provider))
-
-
-def emit_process_group_inside_group_nonsync(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider,
-) -> None:
-    """Emit ``process_group_inside_group_nonsync`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/process__group_inside_group_nonSync.csv",
-          derive_process__group_inside_group_nonSync(input_dir,
-                                                       provider=provider))
-
-
-# ===========================================================================
 # Family 10 — method_with_fallback_sets
 # (legacy: preprocessing/method_with_fallback_sets.py)
 # ===========================================================================
@@ -344,7 +199,6 @@ def emit_process_group_inside_group_nonsync(
 # Single-element defaults from flextool/flextool_base.dat — mirror exactly.
 _CT_METHOD_REGULAR = "regular"
 _CT_METHOD_CONSTANT = "constant_efficiency"
-_STARTUP_METHOD_NO = "no_startup"
 _INFLOW_METHOD_DEFAULT = "use_original"
 _PENALTY_METHOD_DEFAULT = "regular"
 _STORAGE_BINDING_METHOD_DEFAULT = "bind_forward_only"
@@ -501,38 +355,12 @@ def derive_node_storage_binding_method(input_dir: Path,
     return frame
 
 
-def derive_process_startup_method(input_dir: Path,
-                                    *, provider: "object | None" = None,
-                                    ) -> pl.DataFrame:
-    explicit = _read_csv(
-        input_dir / "process__startup_method.csv",
-        ["process", "startup_method"], provider=provider,
-    )
-    explicit = _drop_blank_rows(explicit, ["process", "startup_method"])
-    processes = _read_csv(input_dir / "process.csv", ["process"],
-                           provider=provider)
-    processes = _drop_blank_rows(processes, ["process"])
-    defaults = {p: _STARTUP_METHOD_NO
-                for p in processes.get_column("process").to_list()}
-    return _per_entity_fallback(
-        explicit, processes, defaults, ("process", "startup_method"),
-    )
-
-
 def emit_process_ct_method(input_dir: Path, solve_data_dir: Path,
                             *, provider) -> None:
     """Emit ``process_ct_method`` to the Provider."""
     del solve_data_dir
     _emit(provider, "solve_data/process__ct_method.csv",
           derive_process_ct_method(input_dir, provider=provider))
-
-
-def emit_process_startup_method(input_dir: Path, solve_data_dir: Path,
-                                 *, provider) -> None:
-    """Emit ``process_startup_method`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/process__startup_method.csv",
-          derive_process_startup_method(input_dir, provider=provider))
 
 
 def emit_node_inflow_method(input_dir: Path, solve_data_dir: Path,
@@ -642,8 +470,6 @@ def emit_invest_total_sets(input_dir: Path, solve_data_dir: Path,
 
     e_with_invest = _entities_with_method_in(
         entity_methods_csv, _INVEST_TOTAL_METHODS, "entity", provider=provider)
-    e_with_retire = _entities_with_method_in(
-        entity_methods_csv, _RETIRE_TOTAL_METHODS, "entity", provider=provider)
     g_with_invest = _entities_with_method_in(
         group_methods_csv,  _INVEST_TOTAL_METHODS, "group", provider=provider)
     g_with_retire = _entities_with_method_in(
@@ -653,9 +479,6 @@ def emit_invest_total_sets(input_dir: Path, solve_data_dir: Path,
 
     _emit(provider, "solve_data/e_invest_total.csv",
           _filter_singles(solve_data_dir / "entityInvest.csv", e_with_invest,
-                           "entity", provider=provider))
-    _emit(provider, "solve_data/e_divest_total.csv",
-          _filter_singles(solve_data_dir / "entityDivest.csv", e_with_retire,
                            "entity", provider=provider))
     _emit(provider, "solve_data/g_invest_total.csv",
           _filter_singles(solve_data_dir / "group_invest.csv", g_with_invest,
@@ -725,71 +548,9 @@ def derive_commodity_node_co2(input_dir: Path,
     )
 
 
-def _derive_coeff_zero(
-    arc_csv: Path, coef_csv: Path, second_col: str,
-    *, provider: "object | None" = None,
-) -> pl.DataFrame:
-    """(process, source/sink) rows whose ``conversion_flow_coeff`` is 0 —
-    the uncapped (hydro-pass-through) edges, outside every per-edge
-    capacity / ramp / min-load constraint.  (``capacity_max_coeff = 0`` is
-    a zero cap, not "uncapped".)
-
-    Default of 1 on missing coefficients means only EXPLICITLY-zero rows
-    appear in the output (matches the mod's truthy-check behaviour).
-    """
-    arcs = _read_csv(arc_csv, ["process", second_col], provider=provider)
-    arcs = _drop_blank_rows(arcs, ["process", second_col])
-    coef = _read_csv(coef_csv, ["process", second_col, "value"],
-                      provider=provider)
-    zeros = (
-        coef.filter(
-            (pl.col("process") != "")
-            & (pl.col(second_col) != "")
-            & (pl.col("value") != "")
-            & (pl.col("value").cast(pl.Float64, strict=False) == 0.0)
-        )
-        .select("process", second_col)
-        .unique()
-    )
-    return (
-        arcs.join(zeros, on=["process", second_col], how="semi")
-            .unique(maintain_order=True)
-    )
-
-
-def derive_process_source_coeff_zero(input_dir: Path,
-                                       *, provider: "object | None" = None,
-                                       ) -> pl.DataFrame:
-    return _derive_coeff_zero(
-        input_dir / "process__source.csv",
-        input_dir / "p_process_source_conversion_flow_coeff.csv",
-        "source", provider=provider,
-    )
-
-
-def derive_process_sink_coeff_zero(input_dir: Path,
-                                     *, provider: "object | None" = None,
-                                     ) -> pl.DataFrame:
-    return _derive_coeff_zero(
-        input_dir / "process__sink.csv",
-        input_dir / "p_process_sink_conversion_flow_coeff.csv",
-        "sink", provider=provider,
-    )
-
-
 def emit_commodity_node_co2(input_dir: Path, solve_data_dir: Path,
                              *, provider) -> None:
     """Emit ``commodity_node_co2`` to the Provider."""
     del solve_data_dir
     _emit(provider, "solve_data/commodity_node_co2.csv",
           derive_commodity_node_co2(input_dir, provider=provider))
-
-
-def emit_process_coeff_zero_sets(input_dir: Path, solve_data_dir: Path,
-                                   *, provider) -> None:
-    """Emit ``process_coeff_zero_sets`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/process_source_coeff_zero.csv",
-          derive_process_source_coeff_zero(input_dir, provider=provider))
-    _emit(provider, "solve_data/process_sink_coeff_zero.csv",
-          derive_process_sink_coeff_zero(input_dir, provider=provider))

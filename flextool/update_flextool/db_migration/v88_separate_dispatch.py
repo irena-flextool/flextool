@@ -6,14 +6,17 @@ A solve with ``separate_dispatch`` (in alternative *A*) was a stochastic solve (
 units online of the ``_fix_in_uc`` units, followed by an engine-added realization solve that kept them.  It becomes
 the design solve of a two-stage market design: in *A* its ``solve_mode`` is ``market_design`` and its
 ``market_stages`` the two new stage solves ``<solve>_uc`` and ``<solve>_dispatch`` (``_2``, ``_3``, … when the name
-is taken).  Each stage gets a copy of every value of the solve in every alternative (the same precedence in every
+is taken); where a scenario takes the solve's ``solve_mode`` from an alternative ranked above *A*, that alternative
+gets the design rows too, unless another scenario reads it without the design (then the step names the scenarios it
+cannot reproduce: :func:`plan_design_modes`).  Each stage gets a copy of every value of the solve in every alternative (the same precedence in every
 scenario), its ``dispatch_realization_method`` ``within_solve`` where the solve had ``separate_dispatch``; the uc stage
 fixes ``online`` of the new group ``fix_in_uc`` in *A*.  The group holds every unit and connection with a
 ``_fix_in_uc`` startup method in some alternative; its membership follows that value through entity alternatives
 (active where the value was a ``_fix_in_uc`` member, inactive where it was another one), so a scenario has the
 entity in the group exactly when it was a ``_fix_in_uc`` unit there.  ``separate_dispatch`` was ignored on an
 investment solve that does not roll (W-0640) and refused on a solve that contains solves: there it becomes
-``within_solve``.  A solve without ``solve_mode`` (a single solve) gets stages with ``solve_mode`` ``single_solve``;
+``within_solve``.  Where a scenario has no ``solve_mode`` row of the solve (a single solve), its stages get
+``solve_mode`` ``single_solve`` in *A*;
 ``rolling_duration`` stays on the design solve (it ends the design's clock).  Every
 ``_fix_in_uc`` value and default becomes ``linear`` / ``integer``, and the members ``separate_dispatch``,
 ``linear_fix_in_uc`` and ``integer_fix_in_uc`` leave their lists.  The step marks every extension installed before
@@ -39,6 +42,11 @@ from flextool.update_flextool.db_migration.common import (
     _detach_list_defaults,
     _list_members,
     _pdef_or_none,
+    plan_scenario_writes,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
+    winning_value,
 )
 from flextool.update_flextool.db_migration.v83 import (
     V83_SEPARATE_DISPATCH_MARKER,
@@ -203,16 +211,50 @@ def _single_solve_realized_window(values: list) -> "set[str] | None":
     return window if window != set(periods) else None
 
 
-def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group: str) -> tuple[str, str]:
+def plan_design_modes(methods: dict, modes: dict, alternatives: list[str], scenarios: dict):
+    """Where the design solve and its stages get ``solve_mode`` so that every scenario whose method comes from an
+    alternative of *alternatives* runs the market design.  Pure.
+
+    *methods* / *modes*: the solve's ``{alternative: value}`` of ``dispatch_realization_method`` / ``solve_mode``.
+    A design scenario takes its method from one of *alternatives*.  The design solve has ``market_design`` in
+    *alternatives*; where a design scenario takes ``solve_mode`` from an alternative above them, that alternative is
+    asked for ``market_design`` as well (a write that would change a scenario without the design is dropped).  The
+    stages copy the solve's ``solve_mode`` rows; a design scenario without one asks for ``single_solve`` in its method's
+    alternative (a stage without ``solve_mode`` rolls); a scenario that reads ``market_design`` on the planned rows
+    without being a design scenario (another method wins over the design's alternative there) runs the stages too and
+    keeps their ``solve_mode``; the other scenarios do not run them.  A solve without any ``solve_mode`` row gets
+    ``single_solve`` in every alternative of *alternatives*.  Returns ``(design plan, stage plan)``
+    (:class:`~.common.ScenarioWritePlan`)."""
+    design = {s: m for s, alts in scenarios.items() if (m := winning_alternative(alts, methods)) in alternatives}
+    after = {**modes, **{alternative: "market_design" for alternative in alternatives}}
+    design_plan = plan_scenario_writes(
+        scenarios, {s: (winning_alternative(scenarios[s], after), "market_design") for s in design}, current=after)
+    planned = {**after, **design_plan.writes}
+    stage_plan = plan_scenario_writes(
+        scenarios, {s: (m, "single_solve") for s, m in design.items()
+                    if winning_alternative(scenarios[s], modes) is None},
+        current=modes, ignored={s for s, alts in scenarios.items() if winning_value(alts, planned) != "market_design"},
+        fallback=None if modes else {alternative: "single_solve" for alternative in alternatives})
+    return design_plan, stage_plan
+
+
+def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group: str,
+                 scenarios: dict) -> tuple[str, str, list[str]]:
     """Make *solve* the design solve of a two-stage market design in *alternatives*, where its
-    ``dispatch_realization_method`` is ``separate_dispatch`` or ``within_solve`` (see the module docstring); returns
-    the names of its uc stage and realization stage."""
+    ``dispatch_realization_method`` is ``separate_dispatch`` or ``within_solve`` (see the module docstring), and in
+    the alternatives :func:`plan_design_modes` adds; returns the names of its uc stage and realization stage and the
+    scenarios the plan cannot reproduce."""
     stages = []
     for suffix in STAGE_SUFFIXES:
         stages.append(_free_name(taken, solve + suffix))
         taken.add(stages[-1])
     values = _solve_values(db, solve)
     realized = _single_solve_realized_window(values)
+    design_plan, stage_plan = plan_design_modes(
+        {pv["alternative_name"]: pv["parsed_value"] for pv in values
+         if pv["parameter_definition_name"] == "dispatch_realization_method"},
+        {pv["alternative_name"]: pv["parsed_value"] for pv in values if pv["parameter_definition_name"] == "solve_mode"},
+        alternatives, scenarios)
     for stage in stages:
         db.add_entity(entity_class_name="solve", name=stage)
         for pv in values:
@@ -235,16 +277,15 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
         if pv["parameter_definition_name"] == "dispatch_realization_method" and \
                 pv["parsed_value"] in (SEPARATE_DISPATCH, WITHIN_SOLVE) and pv["alternative_name"] in alternatives:
             db.remove_item("parameter_value", pv["id"])
-    if not any(pv["parameter_definition_name"] == "solve_mode" for pv in values):
-        # A solve without solve_mode was a single solve; a stage without one rolls.
+    for alternative, mode in stage_plan.writes.items():
+        # Without solve_mode the solve was a single solve; a stage without one rolls.
         for stage in stages:
-            for alternative in alternatives:
-                _set_value(db, stage, "solve_mode", alternative, "single_solve")
-    for alternative in alternatives:
+            _set_value(db, stage, "solve_mode", alternative, mode)
+    for alternative in sorted(set(alternatives) | set(design_plan.writes)):
         _set_value(db, solve, "solve_mode", alternative, "market_design")
         _set_value(db, solve, "market_stages", alternative, Array(list(stages)))
         _set_value(db, stages[0], "fixes", alternative, Map(["online"], [group], index_name="decision_type"))
-    return stages[0], stages[1]
+    return stages[0], stages[1], sorted(set(design_plan.unmet) | set(stage_plan.unmet))
 
 
 def _solve_values_of(db, parameter: str) -> list:
@@ -358,6 +399,7 @@ def migrate_separate_dispatch(db) -> None:
         db.add_entity(entity_class_name="group", name=group)
         _group_memberships(db, group)
     taken = _names(db, "solve")
+    scenarios = scenario_alternatives(db)
     for solve in sorted(set(by_solve) | set(pinned)):
         if solve in by_solve and (solve in invest or solve in containing):
             plain.append(solve)
@@ -367,11 +409,11 @@ def migrate_separate_dispatch(db) -> None:
                     db.update_parameter_value(id=pv["id"], value=val, type=typ)
             continue
         alternatives = by_solve.get(solve, []) + (within[solve] if solve in pinned else [])
-        designs[solve] = _make_design(db, solve, sorted(alternatives), taken, group)
+        designs[solve] = _make_design(db, solve, sorted(alternatives), taken, group, scenarios)
     mixed = sorted(s for s in designs if any(
         pv["entity_byname"][0] == s and pv["parsed_value"] not in
         (SEPARATE_DISPATCH, WITHIN_SOLVE if s in pinned else SEPARATE_DISPATCH, None) for pv in methods))
-    for solve, (uc, dispatch) in designs.items():
+    for solve, (uc, dispatch, unmet) in designs.items():
         if solve not in pinned:
             why, same = "had dispatch_realization_method separate_dispatch", "Results are the same."
         else:
@@ -381,6 +423,11 @@ def migrate_separate_dispatch(db) -> None:
             same = ("The realization keeps their units online as before; the stochastic stage ties only those "
                     "across the forecasts (not storage, other units online or reserves)"
                     + (", and a rolling realization now looks ahead with the forecasts." if solve in rolling else "."))
+        if unmet:
+            same = (f"In {scenarios_text(unmet)} it does not run as before: the solve_mode of {solve} or of its stages "
+                    "comes there from an alternative that other scenarios read without the market design; set "
+                    f"solve_mode market_design on {solve} (and the stages' solve_mode) in an alternative of those "
+                    "scenarios yourself.")
         print(f"v88: solve {solve} {why}; it is now a market design (solve_mode market_design) with the stages {uc} "
               f"(stochastic, fixes the units online of group {group}) and {dispatch} (the realization). {same}")
     if plain:

@@ -55,9 +55,8 @@ def _autoscale_emit_layer1(
     detection, and logs the four ranges + trigger flag.  Optionally
     writes a YAML audit report when the config carries a path.
 
-    Phase 1b is detection-only — this function does NOT modify the LP
-    or the solve options.  Layer 2 / Layer 3 will hook in alongside
-    it in later phases.
+    Detection only — this function does NOT modify the LP or the
+    solve options.
 
     Failures here are non-fatal: a missing ``streamed_lp_ranges`` (the
     subprocess path — polar-high streams ranges during the in-process
@@ -670,14 +669,8 @@ def _autoscale_unscale_post_solve(
     if sol is None:
         return
     if plan is not None:
-        try:
-            _autoscale_unscale_solution(sol, plan)
-        except Exception:  # pragma: no cover
-            logger.exception(
-                "autoscale Layer 2 unscale failed for %s; downstream output "
-                "values are still in scaled units — re-run with autoscale off",
-                solve_name,
-            )
+        # A failure stops the run: the solution would stay in scaled units for every reader.
+        _autoscale_unscale_solution(sol, plan)
     from flextool.engine.output._solution_noise import snap_solution, zero_capacity_operation
 
     snap_solution(sol, problem, solve_name=solve_name, logger=logger)

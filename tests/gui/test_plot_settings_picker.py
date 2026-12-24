@@ -23,6 +23,7 @@ All Tk widgets are constructed under a withdrawn root; run headless via
 
 from __future__ import annotations
 
+import gc
 import time
 import tkinter as tk
 import types
@@ -113,8 +114,21 @@ def _make_picker(tk_root, tmp_path, data=None, on_apply=None):
         yaml.safe_dump(data if data is not None else _SAMPLE, sort_keys=False),
         encoding="utf-8",
     )
+    # Garbage of earlier tests' Tk objects is collected here, on the Tk thread: a collection in the discovery thread
+    # would call Tk from it (an image's __del__), which waits for a main loop these tests do not run.
+    gc.collect()
     picker = PlotSettingsPicker(tk_root, f, on_apply=on_apply)
+    _wait_for_discovery(picker)
     return picker, f
+
+
+def _wait_for_discovery(picker, timeout: float = 30.0) -> None:
+    """Pump Tk until the picker's discovery thread has ended and its result is merged (``_poll_discovery``)."""
+    deadline = time.monotonic() + timeout
+    while getattr(picker, "_discovery_thread", None) is not None:
+        assert time.monotonic() < deadline, "the discovery did not end"
+        picker.update()
+        time.sleep(0.005)
 
 
 def _tab_titles(picker) -> list[str]:
@@ -132,6 +146,16 @@ def _tree_in_tab(picker, index):
 
 def _row_names(tree) -> list[str]:
     return [tree.item(iid, "text") for iid in tree.get_children("")]
+
+
+def _row_image(picker, tree, iid):
+    """The swatch PhotoImage shown on row *iid* (one of ``picker._swatches``)."""
+    name = tree.item(iid, "image")
+    if isinstance(name, (list, tuple)):
+        name = name[0]
+    found = [img for img in picker._swatches.values() if str(img) == str(name)]
+    assert len(found) == 1, f"row image {name!r} is not one kept swatch"
+    return found[0]
 
 
 class TestPickerBuild:
@@ -234,17 +258,41 @@ class TestPickerBuild:
 
     def test_swatches_created_and_referenced(self, tk_root, tmp_path):
         picker, _ = _make_picker(tk_root, tmp_path)
-        # One swatch per row: 2 unit + 1 node + 1 costs + 1 dispatch + 2 scen,
-        # plus the rows of the category sections filled from the default.
-        filled = sum(
-            len(_SAMPLE_OPENED["categories"][t])
-            for t in _SAMPLE_CATEGORY_TABS if t not in ("costs", "dispatch")
+        # Every row (but the dispatch divider) shows a kept swatch; one image
+        # per look: the unit rows coal (#212121, entity) and chp (#e64a19 /
+        # #9c3010) differ, so they have two images.
+        for tree in picker._category_trees.values():
+            for iid in tree.get_children(""):
+                if not picker._is_divider(tree, iid):
+                    img = _row_image(picker, tree, iid)
+                    assert img.width() > 0 and img.height() > 0
+        assert ("#212121", None, True) in picker._swatches
+        assert ("#e64a19", "#9c3010", True) in picker._swatches
+        # The same look on a second row reuses the image; an undo-style rebuild
+        # draws no new image.
+        kept = dict(picker._swatches)
+        picker._rebuild_panes()
+        assert picker._swatches == kept
+
+    def test_swatch_pixels(self, tk_root, tmp_path):
+        """A box is a 1 px gray frame (#808080) with the color inside; a
+        reserved negative box is transparent."""
+        from flextool.gui.dialogs.plot_settings_picker import (
+            _SWATCH_GAP, _SWATCH_H, _SWATCH_PAD_L, _SWATCH_W,
         )
-        assert len(picker._swatches) == 7 + filled
-        # Every swatch is a live PhotoImage (not GC'd).
-        for img in picker._swatches:
-            assert isinstance(img, tk.PhotoImage)
-            assert img.width() > 0 and img.height() > 0
+
+        picker, _ = _make_picker(tk_root, tmp_path)
+        img = picker._make_swatch("#123456", None, reserve_neg=True)
+        x0 = _SWATCH_PAD_L
+        assert img.get(x0, 0) == (128, 128, 128)
+        assert img.get(x0 + _SWATCH_W - 1, _SWATCH_H - 1) == (128, 128, 128)
+        assert img.get(x0 + 1, 1) == (0x12, 0x34, 0x56)
+        assert img.get(x0 + _SWATCH_W - 2, _SWATCH_H - 2) == (0x12, 0x34, 0x56)
+        nx = x0 + _SWATCH_W + _SWATCH_GAP
+        assert img.transparency_get(nx + 2, 2)
+        assert img.transparency_get(0, 0)
+        both = picker._make_swatch("#123456", "#abcdef", reserve_neg=True)
+        assert both.get(nx, 0) == (128, 128, 128) and both.get(nx + 1, 1) == (0xab, 0xcd, 0xef)
 
     def test_entity_swatches_always_reserve_neg_column(self, tk_root, tmp_path):
         """Every entity row is two boxes wide so names align: the negative
@@ -653,15 +701,25 @@ class TestPickerButtons:
         picker._on_cancel()
         assert f.read_text(encoding="utf-8") == original
 
-    def test_close_writes_and_closes(self, tk_root, tmp_path):
+    def test_close_without_edit_writes_nothing(self, tk_root, tmp_path):
+        """Close (also Escape and the window X, which route to it) with no
+        edit leaves the file byte for byte as it was, its comments included,
+        and re-renders nothing, although the window filled category sections
+        from the default on open."""
+        from flextool.gui.dialogs.plot_settings_picker import PlotSettingsPicker
+
+        f = tmp_path / "plot_settings.yaml"
+        f.write_text("# my notes\n" + yaml.safe_dump(_SAMPLE, sort_keys=False), encoding="utf-8")
+        before = f.read_bytes()
         calls = []
-        picker, f = _make_picker(
-            tk_root, tmp_path, on_apply=lambda: calls.append(1),
-        )
+        gc.collect()
+        picker = PlotSettingsPicker(tk_root, f, on_apply=lambda: calls.append(1))
+        _wait_for_discovery(picker)
+        assert picker._data == _SAMPLE_OPENED
         picker._on_close()
-        assert calls == [1]
         assert not picker.winfo_exists()
-        assert yaml.safe_load(f.read_text(encoding="utf-8")) == _SAMPLE_OPENED
+        assert f.read_bytes() == before
+        assert calls == []
 
     def test_cancel_restores_original_and_calls_on_apply(self, tk_root, tmp_path):
         calls = []
@@ -669,13 +727,24 @@ class TestPickerButtons:
             tk_root, tmp_path, on_apply=lambda: calls.append(1),
         )
         original = f.read_text(encoding="utf-8")
-        # Simulate a prior live write that changed the file on disk.
-        f.write_text("scenarios:\n  X: '#000000'\n", encoding="utf-8")
+        # A live write changed the file on disk.
+        picker._data["scenarios"]["S1"] = "#000000"
+        picker._flush_live_update()
+        assert f.read_text(encoding="utf-8") != original
         picker._on_cancel()
-        # Original on-open text restored byte-for-byte; on_apply (revert) fired.
+        # Original on-open text restored byte-for-byte; on_apply fired for the
+        # live write and for the revert.
         assert f.read_text(encoding="utf-8") == original
-        assert calls == [1]
+        assert calls == [1, 1]
         assert not picker.winfo_exists()
+
+    def test_cancel_without_a_write_leaves_the_file(self, tk_root, tmp_path):
+        calls = []
+        picker, f = _make_picker(tk_root, tmp_path, on_apply=lambda: calls.append(1))
+        mtime = f.stat().st_mtime_ns
+        picker._on_cancel()
+        assert f.stat().st_mtime_ns == mtime
+        assert calls == []
 
     def test_no_on_apply_is_fine(self, tk_root, tmp_path):
         """Picker opened with no callback (PNG dialog) just writes on flush."""
@@ -687,7 +756,9 @@ class TestPickerButtons:
         """After an edit, Close writes the edited content and destroys; the
         file holds the edit (Close keeps changes)."""
         picker, f = _make_picker(tk_root, tmp_path, on_apply=lambda: None)
+        picker._snapshot()
         picker._data["scenarios"]["S1"] = "#abcdef"
+        picker._schedule_live_update()
         picker._on_close()
         assert not picker.winfo_exists()
         assert (
@@ -1289,7 +1360,6 @@ class TestPickerDoubleClickEdit:
         coal = unit.get_children("")[0]
 
         captured = _patch_dialog(monkeypatch, ("#00ff00", None))
-        before = list(picker._swatches)
         picker._edit_row_color(unit, coal)
 
         # Bare "coal" opened LINKED; write-back is a bare color string.
@@ -1299,15 +1369,8 @@ class TestPickerDoubleClickEdit:
         # Order + other entries untouched.
         assert list(sect.keys()) == ["coal", "chp"]
         assert sect["chp"] == {"color": "#E64A19", "neg_color": "#9c3010"}
-        # A new swatch image was created and attached to the row.
-        assert len(picker._swatches) == len(before) + 1
-        assert (unit, coal) in picker._row_swatches
-        img = picker._row_swatches[(unit, coal)]
-        assert isinstance(img, tk.PhotoImage)
-        name = unit.item(coal, "image")
-        if isinstance(name, (list, tuple)):
-            name = name[0]
-        assert str(name) == str(img)
+        # The swatch of the new color is attached to the row.
+        assert _row_image(picker, unit, coal) is picker._swatches[("#00ff00", None, True)]
 
     def test_entity_unlink_pick_writes_color_neg(
         self, tk_root, tmp_path, monkeypatch,
@@ -1325,7 +1388,8 @@ class TestPickerDoubleClickEdit:
         sect = _section(picker._data, ("entities", "unit"))
         assert sect["coal"] == {"color": "#111111", "neg_color": "#222222"}
         # Composite (two-box) swatch now attached.
-        img = picker._row_swatches[(unit, coal)]
+        img = _row_image(picker, unit, coal)
+        assert img is picker._swatches[("#111111", "#222222", True)]
         assert img.width() == _swatch_width(True)
 
     def test_entity_with_neg_opens_unlinked(
@@ -1359,7 +1423,8 @@ class TestPickerDoubleClickEdit:
 
         sect = _section(picker._data, ("entities", "unit"))
         assert sect["chp"] == "#abcdef"  # collapsed to bare
-        img = picker._row_swatches[(unit, chp)]
+        img = _row_image(picker, unit, chp)
+        assert img is picker._swatches[("#abcdef", None, True)]
         # Entity rows always reserve the (now transparent) negative column,
         # so the image stays two-box width even after collapsing to bare.
         assert img.width() == _swatch_width(True)
@@ -1373,13 +1438,11 @@ class TestPickerDoubleClickEdit:
         co2 = costs.get_children("")[0]
 
         _patch_dialog(monkeypatch, ("#fedcba", None))
-        before = list(picker._swatches)
         picker._edit_row_color(costs, co2)
 
         sect = _section(picker._data, ("categories", "costs"))
         assert sect["co2"] == "#fedcba"
-        assert len(picker._swatches) == len(before) + 1
-        assert (costs, co2) in picker._row_swatches
+        assert _row_image(picker, costs, co2) is picker._swatches[("#fedcba", None, False)]
 
     def test_scenario_row_edits_bare_color(
         self, tk_root, tmp_path, monkeypatch,
@@ -1402,13 +1465,13 @@ class TestPickerDoubleClickEdit:
         coal = unit.get_children("")[0]
 
         _patch_dialog(monkeypatch, None)  # Cancel.
-        before = list(picker._swatches)
+        before = dict(picker._swatches)
         picker._edit_row_color(unit, coal)
         sect = _section(picker._data, ("entities", "unit"))
         assert sect["coal"] == "#212121"  # unchanged
-        # No new swatch, no row-swatch override.
-        assert len(picker._swatches) == len(before)
-        assert (unit, coal) not in picker._row_swatches
+        # No new swatch; the row keeps its image.
+        assert picker._swatches == before
+        assert _row_image(picker, unit, coal) is picker._swatches[("#212121", None, True)]
 
     def test_category_cancel_makes_no_change(
         self, tk_root, tmp_path, monkeypatch,
@@ -2128,10 +2191,7 @@ def _make_stub_viewer(project_path: Path, live_plan=None):
     stub._dispatch_ylims = {}
     stub._dispatch_columns = {}
     stub.calls = []
-    stub._clear_figure_cache = lambda: stub.calls.append("clear_figure_cache")
-    stub._clear_prefetched_figures = lambda: stub.calls.append(
-        "clear_prefetched_figures"
-    )
+    stub._clear_live_plan = lambda: stub.calls.append("clear_live_plan")
     stub._trigger_replot = lambda: stub.calls.append("trigger_replot")
     stub._on_change_colors = types.MethodType(
         ResultViewer._on_change_colors, stub,
@@ -2222,11 +2282,11 @@ class TestApplyColorSettings:
         stub._apply_color_settings()
 
         assert cleared == [True]
-        assert stub.calls == ["clear_figure_cache", "trigger_replot"]
+        assert stub.calls == ["clear_live_plan", "trigger_replot"]
 
     def test_rebuilds_color_map_in_place(self, tk_root, tmp_path, monkeypatch):
         """A cached live plan with hints recolors IN PLACE: plan identity
-        preserved, only prefetched figures dropped."""
+        preserved, the plan kept."""
         from flextool.plot_outputs import color_template
         from flextool.plot_outputs.plan import PlotPlan
         import pandas as pd
@@ -2254,7 +2314,7 @@ class TestApplyColorSettings:
 
         assert stub._live_plan is plan
         assert plan.shared_color_map == {'coal': (0.0, 1.0, 0.0)}
-        assert stub.calls == ["clear_prefetched_figures", "trigger_replot"]
+        assert stub.calls == ["trigger_replot"]
 
     def test_clears_dispatch_order_cache(self, tk_root, tmp_path):
         """Apply must invalidate the dispatch column/ylim caches so a
@@ -2508,3 +2568,138 @@ class TestStorageColours:
         view, plot = self._drawn(f)
         assert view["b1 discharge"] == "#8b0000" and view["b1 charge"] == "#2ca02c"
         assert plot["('from_storage', 'b1')"] == "#8b0000" and plot["('to_storage', 'b1')"] == "#2ca02c"
+
+
+# ---------------------------------------------------------------------------
+#  PlotSettingsPicker — an unreadable file; the discovery off the Tk thread
+# ---------------------------------------------------------------------------
+
+
+class TestPickerUnreadableFile:
+    """A plot_settings.yaml that cannot be parsed opens a window that says why and offers Close only; the file is
+    never written (before: Close replaced it by the default categories, the user's colors gone)."""
+
+    BROKEN = ("# my colours\nentities:\n  unit:\n    coal_plant: '#000000'\n"
+              "    gas_plant: ['#ff0000', '#00ff00'\n")
+
+    def _open(self, tk_root, tmp_path):
+        from flextool.gui.dialogs.plot_settings_picker import PlotSettingsPicker
+
+        f = tmp_path / "plot_settings.yaml"
+        f.write_text(self.BROKEN, encoding="utf-8")
+        return PlotSettingsPicker(tk_root, f), f
+
+    def test_window_says_why_and_offers_close_only(self, tk_root, tmp_path):
+        picker, f = self._open(tk_root, tmp_path)
+        texts = [str(w.cget("text")) for w in picker.winfo_children() if isinstance(w, (ttk.Label, ttk.Button))]
+        assert any("cannot be read: it is not valid YAML" in t for t in texts)
+        assert [t for t in texts if t in ("Close", "Cancel", "Undo", "Redo")] == ["Close"]
+        assert not hasattr(picker, "_discovery_thread")      # nothing is discovered for a file it cannot edit
+
+    def test_close_escape_and_x_leave_the_file(self, tk_root, tmp_path):
+        for close in ("button", "<Escape>", "WM_DELETE_WINDOW"):
+            picker, f = self._open(tk_root, tmp_path)
+            picker.update()
+            if close == "button":
+                [b for b in picker.winfo_children() if isinstance(b, ttk.Button)][0].invoke()
+            elif close == "<Escape>":
+                # A key reaches only a mapped, focused, non-transient window under bare Xvfb.
+                picker.wm_transient("")
+                picker.deiconify()
+                picker.update()
+                picker.focus_force()
+                picker.update()
+                picker.event_generate("<Escape>", when="now")
+            else:
+                picker.tk.call(picker.protocol("WM_DELETE_WINDOW"))
+            picker.update()
+            assert not picker.winfo_exists(), close
+            assert f.read_text(encoding="utf-8") == self.BROKEN, close
+
+
+class TestPickerDiscoveryThread:
+    """Item 1084: the window opens before the result folders are read; names come from the mapping files, and a
+    result bundle is loaded only to order names the file does not list yet."""
+
+    def test_window_is_built_before_the_discovery_ends(self, tk_root, tmp_path, monkeypatch):
+        import threading as _threading
+
+        from flextool.gui.dialogs.plot_settings_picker import PlotSettingsPicker
+
+        _write_dispatch_flowgroup_bundle(tmp_path / "output_parquet" / "base_1", "base_1",
+                                         [("Fossil", "u_fossil", [10.0, 0.0, 10.0, 0.0])])
+        release = _threading.Event()
+        real = PlotSettingsPicker._discover
+
+        def slow(self, known):
+            release.wait(30)
+            return real(self, known)
+
+        monkeypatch.setattr(PlotSettingsPicker, "_discover", slow)
+        f = tmp_path / "plot_settings.yaml"
+        f.write_text(yaml.safe_dump({"entities": {"flowGroup": {}}}), encoding="utf-8")
+        gc.collect()
+        picker = PlotSettingsPicker(tk_root, f)
+        picker.update()
+        # Built and shown, the discovery still running: the status line says so, no flowGroup yet.
+        assert picker._discovery_thread is not None
+        assert "Reading the entities" in str(picker._discovery_status.cget("text"))
+        assert picker._discovery_status.grid_info()
+        assert _row_names(picker._category_trees["flowGroup"]) == []
+        release.set()
+        _wait_for_discovery(picker)
+        assert _row_names(picker._category_trees["flowGroup"]) == ["Fossil"]
+        assert not picker._discovery_status.grid_info()
+
+    def test_a_bundle_is_loaded_only_for_new_names(self, tk_root, tmp_path, monkeypatch):
+        import flextool.scenario_comparison.dispatch_data as dd
+
+        for scen in ("a_1", "b_1", "c_1"):
+            _write_dispatch_flowgroup_bundle(tmp_path / "output_parquet" / scen, scen,
+                                             [("Fossil", "u_fossil", [10.0, 0.0, 10.0, 0.0]),
+                                              ("Wind", "u_wind", [1.0, 2.0, 1.0, 2.0])])
+        loaded: list[str] = []
+        real = dd.load_dispatch_bundle
+
+        def counting(base, scenario):
+            loaded.append(scenario)
+            return real(base, scenario)
+
+        monkeypatch.setattr(dd, "load_dispatch_bundle", counting)
+        # Every folder holds the same names: the first folder covers them (one load), and the std order holds.
+        picker, _ = _make_picker(tk_root, tmp_path, data={"entities": {"flowGroup": {}}})
+        assert loaded == ["a_1"]
+        assert list(_section(picker._data, ("entities", "flowGroup"))) == ["Wind", "Fossil"]
+        # A file that already lists every name loads no bundle.
+        loaded.clear()
+        known = {"entities": {"nodeGroup": {"elec": "#111111"}, "flowGroup": {"Fossil": "#aaaaaa", "Wind": "#bbbbbb"},
+                              "unit": {"u_fossil": "#222222", "u_wind": "#333333"}}}
+        picker2, _ = _make_picker(tk_root, tmp_path, data=known)
+        assert loaded == []
+        assert _section(picker2._data, ("entities", "flowGroup")) == {"Fossil": "#aaaaaa", "Wind": "#bbbbbb"}
+
+    def test_discovered_names_join_the_undo_states(self, tk_root, tmp_path, monkeypatch):
+        """An edit made before the discovery ends keeps the discovered names through an undo."""
+        import threading as _threading
+
+        from flextool.gui.dialogs.plot_settings_picker import PlotSettingsPicker
+
+        _write_dispatch_flowgroup_bundle(tmp_path / "output_parquet" / "base_1", "base_1",
+                                         [("Fossil", "u_fossil", [10.0, 0.0, 10.0, 0.0])])
+        release = _threading.Event()
+        real = PlotSettingsPicker._discover
+        monkeypatch.setattr(PlotSettingsPicker, "_discover", lambda self, known: (release.wait(30), real(self, known))[1])
+        f = tmp_path / "plot_settings.yaml"
+        f.write_text(yaml.safe_dump({"scenarios": {"S1": "#1f77b4"}, "entities": {"flowGroup": {}}}),
+                     encoding="utf-8")
+        gc.collect()
+        picker = PlotSettingsPicker(tk_root, f)
+        picker.update()
+        picker._snapshot()
+        picker._data["scenarios"]["S1"] = "#abcdef"
+        release.set()
+        _wait_for_discovery(picker)
+        picker._on_undo()
+        assert picker._data["scenarios"]["S1"] == "#1f77b4"
+        assert "Fossil" in _section(picker._data, ("entities", "flowGroup"))
+        picker._on_cancel()

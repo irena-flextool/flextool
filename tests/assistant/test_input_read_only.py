@@ -3,7 +3,7 @@
 The project path has a space, ``#``, ``%25`` and ``ä``: an unencoded SQLite URI breaks there and makes SQLite create
 another file next to the project, which the folder listing would show.  A database is opened through the read-only
 URI, fetched and closed (the closed mapping answers every fetched item type); a conversion replaced between two
-calls is read again; an exclusive lock gives the busy message within the 5 s timeout; a database older than this
+calls is read again; an exclusive lock gives the busy message after the assistant's SQLite timeout; a database older than this
 FlexTool gives ``stored: false`` with the note on older parameter names.
 """
 from __future__ import annotations
@@ -247,29 +247,35 @@ def test_spreadsheet_states(tmp_path: Path, tests_db: Path) -> None:
     assert not out.ok and out.message == MESSAGES["converting"]
 
 
+@pytest.mark.timeout(120)
 def test_an_exclusive_lock_gives_the_busy_message(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
     """A locked database is given up after the assistant's SQLite timeout, not after the database library's
-    default of 1 800 s.  The timeout is set to 1 s here, and the bound is generous: SQLite's busy handler counts its
-    nominal sleeps, which a loaded macOS or Windows runner oversleeps (9.2 s for the 5 s timeout: CI of PR #362).
-    The same call on another copy runs first, so the timed call does not include the worker's first import of the
-    database library."""
+    default of 1 800 s: the engine is created with the assistant's timeout (1 s here) and the call ends with the busy
+    message.  No wall-clock bound: SQLite's busy handler counts its nominal sleeps, which a loaded macOS or Windows
+    runner oversleeps (9.2 s for the 5 s timeout in CI); the test's own timeout only stops a hang."""
+    from spinedb_api import DatabaseMapping
+
     args = {"entity_class": "unit", "parameter": "existing", "entity": ["coal_plant"], "scenario": "coal"}
-    warm = make_project(tmp_path / "warm", tests_db)
-    assert call_tool(make_context(warm), "get_parameter", args).ok
     monkeypatch.setattr(_db, "SQLITE_TIMEOUT_S", 1)
+    timeouts: list[float] = []
+    create_engine = DatabaseMapping.create_engine
+
+    def recording_create_engine(*a, **kw):
+        timeouts.append(kw.get("sqlite_timeout"))
+        return create_engine(*a, **kw)
+
+    monkeypatch.setattr(DatabaseMapping, "create_engine", staticmethod(recording_create_engine))
     project = make_project(tmp_path, tests_db)
     db_path = project / "input_sources" / "tests.sqlite"
     holder = sqlite3.connect(db_path)
     try:
         holder.execute("BEGIN EXCLUSIVE")
-        started = time.monotonic()
         out = call_tool(make_context(project), "get_parameter", args)
-        elapsed = time.monotonic() - started
     finally:
         holder.rollback()
         holder.close()
     assert not out.ok and out.message == MESSAGES["busy"]
-    assert elapsed < 4.0
+    assert timeouts == [1]
 
 
 def _make_older(db_path: Path) -> None:

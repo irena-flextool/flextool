@@ -12,21 +12,16 @@ from flextool.update_flextool.db_migration.common import (
     _ensure_parameter_group,
     _pdef_or_none,
     _remove_items_bounded,
-    _replace_superseded_pairs,
+    numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
-from flextool.update_flextool.db_migration.v79 import _v79_numbers, V79_NODE_UNIT_OF_MEASURE_DESCRIPTION
+from flextool.update_flextool.db_migration.v79 import V79_NODE_UNIT_OF_MEASURE_DESCRIPTION
 
 
 # ─── v81: technical lifetime and payback time, net salvage value, no_reinvestment ───
 #
 # The step is table-driven: the tables below say what it adds, moves, renames and rewrites.  The tables are frozen
-# since v82.  A database migrated to 81 by a development build of this step is brought up to them by the v81 refresh
-# (:func:`_v81_refresh`, part 1 of v82): it adds the missing definitions and list members, and a shipped field of a
-# definition that was superseded (:func:`_v81_superseded`: a default and its description, together; a definition
-# without a default has the pair (None, description)) is replaced where the database still has exactly a pair
-# FlexTool shipped, never a value and never an edited pair.  The refresh writes neither the behaviour-change markers
-# nor a description that is not part of a superseded pair.
+# since v82.
 
 #: v81: parameters whose values move to new names (old name -> the new names that each get a copy of every value).
 #: ``lifetime`` moves to ``lifetime_technical`` only: an entity without ``payback_time`` pays back over its
@@ -49,12 +44,6 @@ V81_NEW_VALUE_LISTS: dict[str, tuple[str, ...]] = {
 }
 #: v81: the default of ``end_of_life_method`` (the rounding of an end of life to a period start).
 V81_END_OF_LIFE_METHOD_DEFAULT = "closest_seam"
-#: v81: the default of ``end_of_life_method`` that FlexTool shipped before it became closest_seam (its description:
-#: :func:`_v81_superseded_end_of_life_text`).
-V81_SUPERSEDED_END_OF_LIFE_METHOD_DEFAULT = "next_seam"
-#: The shipped default of ``discount_rate`` (unit, connection, node), which v81 keeps; with the superseded description
-#: it forms a superseded pair (:func:`_v81_superseded`).
-V81_DISCOUNT_RATE_DEFAULT = 0.05
 
 _V81_CAPACITY = {"unit": ("capacity", "unit", "kW"), "connection": ("capacity", "connection", "kW"),
                  "node": ("storage capacity", "node", "kWh")}
@@ -157,55 +146,9 @@ def _v81_net_salvage_text(cap: str, per: str) -> str:
             "the salvage happens in, after the last period the last value.")
 
 
-def _v81_superseded_net_salvage_text(cap: str, per: str) -> str:
-    """The description of ``net_salvage_value`` that FlexTool shipped before the salvage terms of retirement and of
-    new capacity (verbatim)."""
-    return (f"[CUR/{per}] Net salvage value: scrap value minus decommissioning cost, received once when {cap} is "
-            "retired (at end of life or earlier). Negative when decommissioning costs more than the scrap is worth. "
-            "Does not depend on age. Constant or period.")
-
-
-def _v81_superseded_end_of_life_text(cls: str) -> str:
-    """The description of ``end_of_life_method`` on ``cls`` that FlexTool shipped with the default ``next_seam``
-    (verbatim)."""
-    cap = _V81_CAPACITY[cls][0]
-    return (f"[choice] How the end of life of {cap} (start of operation plus lifetime_technical; existing {cap}: "
-            "lifetime_technical minus its age, from the model start) is rounded to a period start. next_seam "
-            "(default): the start at or after it (operates to the end of the period its life ends in). "
-            "closest_seam: the nearer start, a tie goes to the later one. previous_seam: the start at or before "
-            f"it (gone for that whole period). An end of life after the model horizon keeps the {cap} to the "
-            "end. Used with lifetime_method reinvest_choice / no_reinvestment.")
-
-
-def _v81_superseded_discount_rate_text() -> str:
-    """The description of ``discount_rate`` (unit, connection, node) that FlexTool shipped with the annuity formula
-    before the yearly payment was sized for when it is paid (verbatim)."""
-    return ("[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and "
-            "risk premium for this technology. When the model inflation_rate > 0, this should be a nominal rate. "
-            "When inflation_rate = 0, this should be a real rate. Used to annualize investment costs over the "
-            "payback time: annuity = invest_cost x r / (1 - (1 + r)^-payback_time). 0 gives the straight-line "
-            "annuity invest_cost / payback_time. No value means 0.05. Must be 0 or above. Constant or period.")
-
-
-def _v81_superseded() -> dict[tuple[str, str], tuple[str | None, str]]:
-    """``{(class, name): (default, description)}``: the default and description pairs of v81 definitions that
-    FlexTool shipped and has since superseded (the current pair is in :func:`_v81_definitions`; for a definition
-    that v81 does not add, only the description of :func:`_v81_texts` is current and the default stays).  A
-    database at 81 that has exactly such a pair gets the current one (:func:`_v81_refresh`)."""
-    out: dict[tuple[str, str], tuple[str | None, str]] = {}
-    for cls, (cap, _what, per) in _V81_CAPACITY.items():
-        out[(cls, "end_of_life_method")] = (V81_SUPERSEDED_END_OF_LIFE_METHOD_DEFAULT,
-                                            _v81_superseded_end_of_life_text(cls))
-        out[(cls, "payback_time")] = (None, _v81_payback_time_text(cap, "changes nothing"))
-        out[(cls, "net_salvage_value")] = (None, _v81_superseded_net_salvage_text(cap, per))
-        out[(cls, "discount_rate")] = (V81_DISCOUNT_RATE_DEFAULT, _v81_superseded_discount_rate_text())
-    return out
-
-
-def _v81_definitions(texts: dict[tuple[str, str], str] | None = None) -> dict[tuple[str, str], dict]:
-    """The definitions v81 adds, with the fields it gives them (types, group, default, value list, description).
-    *texts* replaces a description of :func:`_v81_texts` (a later step's text of the same definition)."""
-    texts = {**_v81_texts(), **(texts or {})}
+def _v81_definitions() -> dict[tuple[str, str], dict]:
+    """The definitions v81 adds, with the fields it gives them (types, group, default, value list, description)."""
+    texts = _v81_texts()
     out: dict[tuple[str, str], dict] = {}
     for cls in _V81_CAPACITY:
         for name, group in (("lifetime_technical", "investment"), ("payback_time", "investment"),
@@ -242,11 +185,10 @@ def _v81_value_lists(db) -> None:
         _append_list_members(db, name, members)
 
 
-def _v81_definitions_part(db, *, update: bool = True, texts: dict[tuple[str, str], str] | None = None) -> None:
-    """Part 2 of v81: each definition of :func:`_v81_definitions` (with *texts*) on an existing class is added, or
-    (``update``) set to the given fields.  ``update=False`` only adds the missing ones (an existing one keeps its own
-    fields, e.g. a description the user edited).  Idempotent."""
-    for (cls, name), fields in _v81_definitions(texts).items():
+def _v81_definitions_part(db) -> None:
+    """Part 2 of v81: each definition of :func:`_v81_definitions` on an existing class is added, or set to the given
+    fields.  Idempotent."""
+    for (cls, name), fields in _v81_definitions().items():
         if not db.get_item("entity_class", name=cls):
             continue
         group = fields["parameter_group_name"]
@@ -256,8 +198,8 @@ def _v81_definitions_part(db, *, update: bool = True, texts: dict[tuple[str, str
         if pdef is None:
             db.add_parameter_definition(entity_class_name=cls, name=name,
                                         **{k: v for k, v in fields.items() if v is not None})
-        elif update and any((tuple(pdef[k] or ()) if k == "parameter_type_list" else pdef[k]) != v
-                            for k, v in fields.items()):
+        elif any((tuple(pdef[k] or ()) if k == "parameter_type_list" else pdef[k]) != v
+                 for k, v in fields.items()):
             db.update_parameter_definition(id=pdef["id"], **fields)
 
 
@@ -381,7 +323,7 @@ def _v81_annuity_marker(db) -> None:
             if from_database(pv["value"], pv["type"]) in ("reinvest_choice", "no_reinvestment")}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="invest_cost"):
             name = pv["entity_byname"][0]
-            if name in bounded and any(v != 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"]))):
+            if name in bounded and any(v != 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"]))):
                 entities.add(name)
     if entities:
         _v77_set_marker(db, "annuity_over_payback_time", json.dumps({"since": 81, "entities": sorted(entities)}))
@@ -423,7 +365,7 @@ def _v81_fixed_cost_marker(db) -> None:
             if from_database(pv["value"], pv["type"]) not in no_invest}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="fixed_cost"):
             name = pv["entity_byname"][0]
-            if name in investing and len(set(_v79_numbers(from_database(pv["value"], pv["type"])))) > 1:
+            if name in investing and len(set(numeric_leaves(from_database(pv["value"], pv["type"])))) > 1:
                 entities.add(name)
     if entities:
         _v77_set_marker(db, "fixed_cost_per_operating_period", json.dumps({"since": 81, "entities": sorted(entities)}))
@@ -451,12 +393,12 @@ def _v81_annuity_timing_marker(db) -> None:
         rates: dict[str, list[float]] = {}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="discount_rate"):
             rates.setdefault(pv["entity_byname"][0], []).extend(
-                _v79_numbers(from_database(pv["value"], pv["type"])))
+                numeric_leaves(from_database(pv["value"], pv["type"])))
         for param, excluded in (("invest_cost", no_invest), ("net_salvage_value", no_retire)):
             for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=param):
                 name = pv["entity_byname"][0]
                 if (methods.get(name, set()) - excluded
-                        and any(v != 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"])))
+                        and any(v != 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"])))
                         and not (rates.get(name) and all(v == 0.0 for v in rates[name]))):
                     entities.add(name)
     if entities:
@@ -487,7 +429,7 @@ def _v81_net_salvage_marker(db) -> None:
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="net_salvage_value"):
             name = pv["entity_byname"][0]
             own = methods.get(name, set())
-            if (any(v != 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"])))
+            if (any(v != 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"])))
                     and (own - no_retire or (name in bounded and own - no_invest))):
                 entities.add(name)
     if entities:
@@ -572,16 +514,3 @@ def _migrate_v81_schema_batch(db) -> None:
     _v81_built_retirable_marker(db)
     _commit_step(db, "v81: lifetime is lifetime_technical (payback_time added, no value), salvage_value is "
                      "net_salvage_value, the lifetime_method value no_investment is no_reinvestment")
-
-
-def _v81_refresh(db, texts: dict[tuple[str, str], str]) -> None:
-    """Bring a database migrated to 81 by a development build of v81 up to the frozen v81 tables: add the value lists,
-    list members and definitions it lacks (an existing definition keeps its fields) and replace a superseded shipped
-    default and description pair (:func:`_v81_superseded`) with the current one, both together.  *texts* are the
-    current descriptions where a later step rewrote a v81 one (an added definition and a replaced pair get them).  A
-    description the user edited, a default the user set and every value are kept; the behaviour-change markers of v81
-    and its other descriptions are not written.  After a full v81 it changes nothing.  Idempotent."""
-    texts = {**_v81_texts(), **texts}
-    _v81_value_lists(db)
-    _v81_definitions_part(db, update=False, texts=texts)
-    _replace_superseded_pairs(db, _v81_superseded(), _v81_definitions(texts), texts)

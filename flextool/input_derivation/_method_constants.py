@@ -64,27 +64,14 @@ METHOD_1WAY_1VAR: frozenset[str] = frozenset((
     "method_1way_1var_MIP",
 ))
 
-# all 1-way methods (1var + nvar variants)
-METHOD_1WAY: frozenset[str] = frozenset((
-    "method_1way_1var_off", "method_1way_1var_LP", "method_1way_1var_MIP",
-    "method_1way_nvar_off", "method_1way_nvar_LP", "method_1way_nvar_MIP",
-))
-
-# universe of ramp methods
-RAMP_METHOD: frozenset[str] = frozenset(("ramp_limit", "ramp_cost", "both"))
-
 RAMP_LIMIT_METHOD: frozenset[str] = frozenset(("ramp_limit", "both"))
 
-RAMP_COST_METHOD: frozenset[str] = frozenset(("ramp_cost", "both"))
-
 #: ``startup_method`` member → startup class.  The engine keeps the classes ``no_startup``, ``linear`` and
-#: ``binary`` (whole units, a MIP).  ``binary`` (the member before data version 83) reads as ``integer``: only a
-#: database that was never upgraded, or a row written with raw SQL, still has it.
+#: ``binary`` (whole units, a MIP).
 STARTUP_CLASSES: dict[str, str] = {
     "no_startup": "no_startup",
     "linear": "linear",
     "integer": "binary",
-    "binary": "binary",
 }
 
 

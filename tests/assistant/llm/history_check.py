@@ -4,7 +4,7 @@ order; no message is empty; tool results are grouped the way the backend's wire 
 The session's own user messages (the note request, the first
 message of a fresh context, the "tool limit reached" instruction) must be answered: each is the request's last
 message or is followed by the model's answer of the same question.  No two user messages follow each other, and no
-question holds the session's instruction texts (a question merged into one, review G11 C5-1).
+question holds the session's instruction texts (a question merged into one).
 
 :func:`validate` checks a neutral :class:`Request` and :func:`check_stored` a saved history (where no session
 message is left unanswered); :func:`validate_openai_body` and :func:`validate_anthropic_body` check the body that
@@ -15,7 +15,7 @@ from __future__ import annotations
 from flextool.assistant.llm_adapter import Message, Request
 from flextool.assistant.session import SESSION_MESSAGES
 
-#: The kinds of the session's own user messages (as P3 §4.7 names them; not taken from the session's code).
+#: The kinds of the session's own user messages (as the design names them; not taken from the session's code).
 CONTROL_KINDS = frozenset({"note_request", "continuation", "limit"})
 #: The session's instruction texts no question may hold.
 _CONTROL_TEXTS = (SESSION_MESSAGES["limit"], SESSION_MESSAGES["note_request"])

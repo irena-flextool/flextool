@@ -1,4 +1,4 @@
-"""The chat window's tabs (P2 §13.2 test 6; P2-O13–O17, critique 2 MJ3, MJ4, MJ6, m3).
+"""The chat window's tabs.
 
 Sending in "New chat" makes chat 1 and a new "New chat"; the Chats menu shows number, date and first words; chats
 that do not fit are hidden and reachable from the menu and by Ctrl+Tab / Ctrl+Shift+Tab (as ``ISO_Left_Tab``) from
@@ -118,7 +118,7 @@ def test_twelve_chats_in_a_narrow_window_hide_and_the_menu_shows_them(windows, b
     assert len(tabs) == 12
 
 
-# --- the menus close like menus (OR-1): real X events, because a menu's global grab ignores event_generate -------
+# --- the menus close like menus: real X events, because a menu's global grab ignores event_generate -------
 @pytest.mark.usefixtures("real_input")
 def test_the_chats_menu_closes_on_a_click_in_the_transcript(windows):
     window = windows.open()
@@ -482,7 +482,7 @@ def test_the_window_takes_the_work_area_height_beside_the_execution_window(windo
 
 def test_the_tab_and_transcript_paddings_follow_the_dpi(windows, monkeypatch):
     """The tab-fit padding and the transcript's chrome are pixels at 96 DPI, scaled at the screen's DPI and never
-    below the 96-DPI value (review G19, C7-n6)."""
+    below the 96-DPI value."""
     from flextool.gui import ui_metrics
 
     save_provider(LOCAL)
@@ -526,7 +526,7 @@ def test_the_work_area_on_x11_is_cut_to_the_monitor(tk_root, monkeypatch):
     assert ui_metrics.monitor_work_area(tk_root) == (1920, 0, 1920, 1080 - 4 * lh)
 
 
-# --- the selected chat's model in the header (owner GUI feedback 2026-11-08 (2)) ----------------------------------
+# --- the selected chat's model in the header ----------------------------------------------------------------------
 def test_the_header_shows_the_model_of_the_selected_chat(windows, backends):
     from flextool.assistant.settings import ProviderSettings
 
@@ -560,7 +560,7 @@ def test_the_header_shows_the_model_of_the_selected_chat(windows, backends):
     assert str(window.route_label.cget("text")).startswith("Endpoint on this computer (127.0.0.1:9)")
 
 
-# --- the Tk thread does no store or cache I/O (review G18, C7-n5 and critique M2) -------------------------------
+# --- the Tk thread does no store or cache I/O -------------------------------
 def test_a_window_opened_right_after_a_rename_restores_the_moved_chats(tk_root, tmp_path, backends, tools,
                                                                        monkeypatch):
     """The rename returns while the store is still held (the chats move on the project-hook thread); the new

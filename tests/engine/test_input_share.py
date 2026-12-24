@@ -546,8 +546,8 @@ def test_rolling_sub_solves_apply_input_share_and_output_coeffs(
             [limit] * cap.height, rel=1e-6), name
         us = float(_utf8(fd.p_unitsize.frame, ("p",))
                    .filter(pl.col("p") == UNIT)["value"][0])
-        # The roll sub-solves' p_flow_upper is the CSV-chain seed
-        # (``derive_p_flow_max``): its fuel arc mirrors the native formula.
+        # The roll sub-solves' p_flow_upper (``_derived.p_flow_upper_from_source``): the
+        # fuel arc is the input limit times the capacity count.
         pfu = (_utf8(fd.p_flow_upper.frame)
                .filter((pl.col("p") == UNIT) & (pl.col("source") == COAL)))
         assert pfu.height > 0, name

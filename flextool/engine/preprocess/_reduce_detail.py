@@ -96,6 +96,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
+from flextool.engine.input._axis_enums import frame_of
 from flextool.engine.input._solve_config import REDUCE_SYSTEM_DETAIL_METHODS, REDUCE_UNIT_DETAIL_METHODS
 from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -275,28 +276,21 @@ def system_parts(value: str) -> frozenset[str]:
 # helpers
 
 
-def _frame(x) -> pl.DataFrame | None:
-    if x is None:
-        return None
-    f = x.frame if isinstance(x, Param) else x
-    return f.collect() if isinstance(f, pl.LazyFrame) else f
-
-
 def _names(x, col: str = "p") -> set[str]:
     """The Utf8 values of column ``col`` of a set frame or a Param (empty when absent)."""
-    f = _frame(x)
+    f = frame_of(x)
     if f is None or f.height == 0 or col not in f.columns:
         return set()
     return {str(v) for v in f.get_column(col).cast(pl.Utf8).unique().to_list()}
 
 
 def _has_rows(x) -> bool:
-    f = _frame(x)
+    f = frame_of(x)
     return f is not None and f.height > 0
 
 
 def _positive_names(param, col: str = "p") -> set[str]:
-    f = _frame(param)
+    f = frame_of(param)
     if f is None or f.height == 0:
         return set()
     return {str(v) for v in f.filter(pl.col("value") > 0).get_column(col).cast(pl.Utf8).unique().to_list()}
@@ -320,10 +314,10 @@ def _unit_widths(d: "FlexData", procs: set[str]) -> pl.DataFrame:
 
     keys = ["p", "source", "sink"]
     u8 = [pl.col(k).cast(pl.Utf8) for k in keys]
-    kap = _frame(d.p_arc_max_cap_coef)
+    kap = frame_of(d.p_arc_max_cap_coef)
     kap = (kap.select(*u8, pl.col("value").cast(pl.Float64).alias("cap")) if kap is not None and kap.height > 0
            else pl.DataFrame(schema={"p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8, "cap": pl.Float64}))
-    conv = _frame(d.p_process_sink_conversion_flow_coeff)
+    conv = frame_of(d.p_process_sink_conversion_flow_coeff)
     conv = (conv.select(pl.col("p").cast(pl.Utf8), pl.col("sink").cast(pl.Utf8),
                         pl.col("value").cast(pl.Float64).alias("conv"))
             if conv is not None and conv.height > 0
@@ -375,7 +369,7 @@ def _fold_min_load_efficiency(d: "FlexData", procs: set[str]) -> tuple[Param, Pa
     keys = ("p", "d", "t")
     u = [pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in keys]
     uk = [f"__{k}" for k in keys]
-    sf, ef = _frame(slope), _frame(section)
+    sf, ef = frame_of(slope), frame_of(section)
     sec = (ef.select(*u, pl.col("value").cast(pl.Float64).alias("__sec"))
            .filter(pl.col("__p").is_in(sorted(procs))))
     dup = sec.group_by(uk).len().filter(pl.col("len") > 1)
@@ -408,7 +402,7 @@ def _falling_min_load_eff(d: "FlexData") -> set[str]:
     ``(d, t)``: more efficient at min load than at full load (``section = ℓ_min·(1/η_min − 1/η)/(1 − ℓ_min) < 0``
     exactly when ``η_min > η``)."""
     mle = _names(d.process_min_load_eff)
-    sec = _frame(d.p_section)
+    sec = frame_of(d.p_section)
     if not mle or sec is None or sec.height == 0:
         return set()
     return {str(p) for p in sec.filter(pl.col("p").cast(pl.Utf8).is_in(sorted(mle)) & (pl.col("value") < 0.0))
@@ -448,14 +442,14 @@ def _full_load_piecewise(d: "FlexData", procs: set[str]) -> dict:
         lk = ["__p", "seg", "__d"]
 
         def lines(prm: Param, col: str) -> pl.DataFrame:
-            return _frame(prm).select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("seg").cast(pl.Utf8),
+            return frame_of(prm).select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("seg").cast(pl.Utf8),
                                       pl.col("d").cast(pl.Utf8).alias("__d"), pl.col("value").cast(pl.Float64).alias(col))
 
         w = pl.DataFrame({"__p": list(other), "__w": list(other.values())}, schema={"__p": pl.Utf8, "__w": pl.Float64})
         full = (lines(a, "__a").join(lines(b, "__b"), on=lk, how="inner").join(w, on="__p", how="inner")
                 .group_by("__p", "__d").agg(__fl=(pl.col("__a") * pl.col("__w") + pl.col("__b")).max()
                                             / pl.col("__w").first()))
-        sf = _frame(slope)
+        sf = frame_of(slope)
         joined = (sf.with_row_index("__row")
                   .with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("d").cast(pl.Utf8).alias("__d"))
                   .join(full, on=["__p", "__d"], how="left").sort("__row"))
@@ -475,7 +469,7 @@ def _full_load_piecewise(d: "FlexData", procs: set[str]) -> dict:
     keep = sorted(procs)
     for f in PIECEWISE_FIELDS:
         cur = getattr(d, f, None)
-        frame = _frame(cur)
+        frame = frame_of(cur)
         if frame is None:
             continue
         kept = frame.filter(~pl.col("p").cast(pl.Utf8).is_in(keep))
@@ -496,7 +490,7 @@ def _fold_piecewise(d: "FlexData", procs: set[str]) -> tuple[Param, Param]:
     are kept, in place; the new rows of ``procs`` follow in ``(p, d, seg)`` order of the curve functions."""
     from flextool.engine.input._piecewise_curve import curve_lines
 
-    points = _frame(d.p_piecewise_points)
+    points = frame_of(d.p_piecewise_points)
     slope, intercept = d.p_piecewise_slope, d.p_piecewise_intercept
     if points is None or slope is None or intercept is None:
         raise ValueError(f"reduce_unit_detail_method: piecewise_linear unit(s) {', '.join(sorted(procs))} have no "
@@ -506,7 +500,7 @@ def _fold_piecewise(d: "FlexData", procs: set[str]) -> tuple[Param, Param]:
     lines = curve_lines(mine.select("p", "d", "load", "eff"), online=())
     out = []
     for prm, col in ((slope, "slope"), (intercept, "intercept")):
-        f = _frame(prm)
+        f = frame_of(prm)
         kept = f.filter(~pl.col("p").cast(pl.Utf8).is_in(sorted(procs)))
         new = lines.select(*(pl.col(c).cast(f.schema[c]) for c in ("p", "seg", "d")),
                            pl.col(col).cast(f.schema["value"]).alias("value"))
@@ -517,7 +511,7 @@ def _fold_piecewise(d: "FlexData", procs: set[str]) -> tuple[Param, Param]:
 
 def _online_constraints(d: "FlexData") -> list[str]:
     """User constraints of this solve with a ``constraint_online_coeff`` term of a process in the solve."""
-    coef = _frame(d.p_process_constraint_online_coeff)
+    coef = frame_of(d.p_process_constraint_online_coeff)
     if coef is None or coef.height == 0:
         return []
     in_solve = _names(d.process_source_sink)
@@ -527,7 +521,7 @@ def _online_constraints(d: "FlexData") -> list[str]:
 
 
 def _drop_constraints(frame: pl.DataFrame | None, cns: list[str]) -> pl.DataFrame | None:
-    frame = _frame(frame)
+    frame = frame_of(frame)
     if frame is None:
         return None
     out = frame.filter(~pl.col("cn").cast(pl.Utf8).is_in(cns))
@@ -545,11 +539,11 @@ def _inertia_providers(d, procs: set[str]) -> pl.DataFrame:
     if not procs or not groups or d.group_node is None:
         return empty
     arcs = [f.select(pl.col("p").cast(pl.Utf8), pl.col(side).cast(pl.Utf8).alias("n"))
-            for f, side in ((_frame(d.process_sink_inertia), "sink"), (_frame(d.process_source_inertia), "source"))
+            for f, side in ((frame_of(d.process_sink_inertia), "sink"), (frame_of(d.process_source_inertia), "source"))
             if f is not None and f.height > 0]
     if not arcs:
         return empty
-    group_node = (_frame(d.group_node).select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8))
+    group_node = (frame_of(d.group_node).select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8))
                   .filter(pl.col("g").is_in(sorted(groups))))
     return (pl.concat(arcs).filter(pl.col("p").is_in(sorted(procs)))
             .join(group_node, on="n", how="inner").select("p", "g").unique())
@@ -573,7 +567,7 @@ def online_uses(d: "FlexData", sparts: frozenset[str] = frozenset()) -> dict[str
         "startup_energy": _names(d.process_startup_node),
         "piecewise_linear": _names(getattr(d, "process_piecewise_needs_online", None)),
     }
-    coef = _frame(d.p_process_constraint_online_coeff)
+    coef = frame_of(d.p_process_constraint_online_coeff)
     cns = set(_online_constraints(d))
     uses["user_constraint"] = ({str(p) for p, cn in coef.select(pl.col("p").cast(pl.Utf8), pl.col("cn").cast(pl.Utf8))
                                 .iter_rows() if cn in cns} if cns else set())
@@ -590,7 +584,7 @@ def _prune_online(d: "FlexData", procs: set[str], new: dict) -> None:
     keep = sorted(procs)
     for f in ("process_online", "process_online_linear", "process_online_integer") + PRUNE_FIELDS:
         cur = new[f] if f in new else getattr(d, f)
-        frame = _frame(cur)
+        frame = frame_of(cur)
         if frame is None or "p" not in frame.columns:
             continue
         kept = frame.filter(~pl.col("p").cast(pl.Utf8).is_in(keep))
@@ -732,7 +726,7 @@ def _reduce_system(d: "FlexData", parts: frozenset[str], report: ReduceReport) -
         frames = [f for f in (d.reserve_upDown_group_method_timeseries, d.reserve_upDown_group_method_dynamic,
                               d.reserve_upDown_group_method_n_1) if _has_rows(f)] or [d.reserve_upDown_group]
         groups = {"__".join(row) for f in frames
-                  for row in _frame(f).select(*(pl.col(c).cast(pl.Utf8) for c in ("r", "ud", "g"))).iter_rows()}
+                  for row in frame_of(f).select(*(pl.col(c).cast(pl.Utf8) for c in ("r", "ud", "g"))).iter_rows()}
         if groups:
             removed["reserves"] = sorted(groups)
     if "inertia" in parts and _names(d.groupInertia, "g"):
@@ -749,7 +743,7 @@ def _interaction_notes(d: "FlexData", uparts: frozenset[str], sparts: frozenset[
                        report: ReduceReport) -> None:
     """The interactions of the unit level with the system detail the solve keeps (``report.notes``)."""
     online_gone = set(report.removed.get("online", ()))
-    reserve = _frame(d.process_reserve_upDown_node_active)
+    reserve = frame_of(d.process_reserve_upDown_node_active)
     if "reserves" not in sparts and _has_rows(d.reserve_upDown_group) and reserve is not None:
         if online_gone:
             hit = sorted(online_gone & _names(reserve))
@@ -964,7 +958,7 @@ def cold_start_online_flow_carry(d: "FlexData", left_out: "set[str] | frozenset[
         prm = getattr(d, name)
         if prm is None:
             continue
-        kept = _frame(prm).filter(~pl.col("p").cast(pl.Utf8).is_in(cold))
+        kept = frame_of(prm).filter(~pl.col("p").cast(pl.Utf8).is_in(cold))
         setattr(out, name, Param(prm.dims, kept, name=prm.name) if kept.height > 0 else None)
     return out, cold
 
@@ -991,7 +985,7 @@ def output_static_view(d: "FlexData", unreduced: "FlexData", reduced_everywhere:
         # only some solves left out keeps its column, the cells of those solves stay empty).
         gone = sorted(online_gone_everywhere)
         for f in ("process_online", "process_online_linear", "process_online_integer"):
-            frame = _frame(getattr(unreduced, f))
+            frame = frame_of(getattr(unreduced, f))
             if frame is None:
                 continue
             kept = frame.filter(~pl.col("p").cast(pl.Utf8).is_in(gone))

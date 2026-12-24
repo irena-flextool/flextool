@@ -7,8 +7,8 @@ its one way).  A reserve ``rs`` of group ``g`` {elec} with penalty 5000 CUR/MW; 
 case says otherwise.
 
 A built-in storage provides through its connection (``reserve__upDown__connection__node``: the net position, so its
-upward reserve is the free capacity into elec plus the draw it can stop), up to ``max_share`` of its capacity at elec
-(D59, D22).  The storage's link names no node: the reserve is at the storage's ``storage__node`` node.
+upward reserve is the free capacity into elec plus the draw it can stop), up to ``max_share`` of its capacity at elec.
+The storage's link names no node: the reserve is at the storage's ``storage__node`` node.
 """
 from __future__ import annotations
 

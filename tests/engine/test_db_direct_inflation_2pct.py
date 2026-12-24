@@ -3,7 +3,6 @@
 
 Background
 ----------
-``audit/gamma_3f_value_audit.md`` (Part A, "Caveats" §2) documents that
 ``test_p_inflation_op_full_cascade_parity`` exercises the cascade
 arithmetic only through the structural CSV-vs-DB-direct frame
 equality assertion — the bit-exact analytical oracle was hand-checked
@@ -62,9 +61,9 @@ from tests._support.load import load_scenario
 
 pytestmark = pytest.mark.solver
 
-# Phase 3d: ``work_inflation_check`` was a derivative of
+# ``work_inflation_check`` is a derivative of
 # ``wind_battery_invest_lifetime_renew`` with model.social_discount_rate
-# patched from 0.04 to 0.02.  We now expose this as a real scenario in
+# patched from 0.04 to 0.02, exposed as a real scenario in
 # ``tests.json`` (``wind_battery_invest_lifetime_renew_inflation_2pct``,
 # alt chain + ``inflation_2pct``).  ``scenario_run`` runs its cascade
 # once per session; the tests rebuild its FlexData through the
@@ -281,13 +280,12 @@ def test_solve_parity_2pct(scenario_run):
 def test_solve_parity_2pct_db_direct(scenario_run):
     """End-to-end DB-direct solve parity for the rate=0.02 fixture.
 
-    Γ.6 close: this previously diverged from the CSV path by ~1.1 %
-    because the unitsize cascade in ``p_flow_upper_existing`` /
-    ``p_process_existing_count`` / ``p_state_upper`` mishandled
-    explicit ``virtual_unitsize=1`` rows (treating them as default-
-    broadcast).  Helpers now use ``InputSource.parameter_explicit``
-    so explicit-set values pass through; default-broadcast rows are
-    suppressed.  See ``audit/handoff_db_direct_battery_inverter_divergence.md``.
+    The unitsize cascade in ``p_flow_upper_existing`` /
+    ``p_process_existing_count`` / ``p_state_upper`` must keep explicit
+    ``virtual_unitsize=1`` rows (treating them as default-broadcast made
+    this diverge from the CSV path by ~1.1 %).  The helpers use
+    ``InputSource.parameter_explicit`` so explicit-set values pass
+    through; default-broadcast rows are suppressed.
     """
     run = scenario_run(SCENARIO)
     data = load_scenario(run)

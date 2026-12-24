@@ -9,8 +9,8 @@ structure is incomplete:
 * **Rule 3** -- a timeset with no ``timeset.timeline`` row, and exactly one timeline -- that
   timeset uses the sole timeline.
 
-The three DB-side timeline readers (``_derived.dt_and_step_duration_from_source``,
-``_derived._active_steps._dt_period_active_steps``, ``_per_solve_sets.derive_per_solve_aggregates``) had no
+The DB-side timeline readers (``_derived.dt_and_step_duration_from_source``,
+``_per_solve_sets.derive_per_solve_aggregates``) had no
 such defaults: each re-reads ``timeset.timeset_duration`` / ``timeset.timeline`` directly and
 returns ``None`` the moment either is absent, so ``apply_derived_a`` bails before
 ``p_period_share``, ``p_inflation_op``, ``p_timestep_weight``, ``pd_branch_weight``,
@@ -129,12 +129,10 @@ def _run_ablated(url: str, scenario: str, work_folder: Path):
 # ---------------------------------------------------------------------------
 
 def test_producers_match_the_explicit_full_timeline_twin(tmp_path):
-    """``dt_and_step_duration_from_source``, ``_dt_period_active_steps`` and
-    ``derive_per_solve_aggregates`` give the same result whether the whole-timeline block comes
+    """``dt_and_step_duration_from_source`` and ``derive_per_solve_aggregates`` give the same result whether the whole-timeline block comes
     from Rule 2's default or from an equivalent explicit Map.  Before the fix every producer
     returns ``None`` for ``timeline_default`` (no ``timeset_duration`` anywhere, Rule 2 absent)."""
     from flextool.engine.preprocess.params._derived import dt_and_step_duration_from_source
-    from flextool.engine.preprocess.params._derived._active_steps import _dt_period_active_steps
     from flextool.engine.preprocess.params._per_solve_sets import derive_per_solve_aggregates
 
     url = _build_db(tmp_path, _timeline_default_data())
@@ -149,12 +147,6 @@ def test_producers_match_the_explicit_full_timeline_twin(tmp_path):
     twin_dt, twin_step_dur = twin_r
     assert field_diff(case_dt, twin_dt) is None
     assert field_diff(case_step_dur, twin_step_dur) is None
-
-    case_steps = _dt_period_active_steps(case_src, ACTIVE_SOLVE)
-    twin_steps = _dt_period_active_steps(twin_src, ACTIVE_SOLVE)
-    assert case_steps is not None
-    assert twin_steps is not None
-    assert case_steps == twin_steps
 
     case_agg = derive_per_solve_aggregates(case_src, ACTIVE_SOLVE)
     twin_agg = derive_per_solve_aggregates(twin_src, ACTIVE_SOLVE)
@@ -274,7 +266,7 @@ def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# (c), critique item 9 extension: the exact 3c7726a9 trigger shape.
+# (c), extended: the exact 3c7726a9 trigger shape.
 # ---------------------------------------------------------------------------
 
 _GENERATED_YAML = """\

@@ -26,7 +26,10 @@ import types
 import pytest
 
 from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN, fit_to_area, fitted_length, page_to_area
-from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_width, _vertical_bar_figure_height
+from flextool.plot_outputs.plot_bars import (
+    _horizontal_bar_figure_height, _horizontal_bar_figure_width, _vertical_bar_figure_height,
+    _vertical_bar_figure_width,
+)
 from flextool.plot_outputs.plot_lines import _line_figure_height, _line_figure_widths
 from flextool.plot_outputs.subplot_helpers import BarLayoutParams, LineLayoutParams
 
@@ -104,28 +107,75 @@ def test_fewer_subplots_than_columns():
 
 
 @pytest.mark.parametrize(
-    ("n_subs", "max_width_in", "fit"),
+    ("n_subs", "max_width_in", "fixed", "fit"),
     [
-        (2, 20.0, (2, None, None)),
-        (2, 12.0, (2, 3.7, None)),     # 2 columns kept; excess 0.55 over 2 columns: 4 - 0.275 = 3.725 -> 3.7
-        (2, 10.55, (2, 3.0, None)),    # excess 2 over 2 columns: 3.0
-        (1, 6.65, (2, 3.5, None)),     # one subplot: 7.15 - 6.65 = 0.5 -> 3.5 (columns as configured)
+        (2, 20.0, False, (2, None, None)),
+        (2, 12.0, False, (1, None, None)),     # 2 columns 12.55 > 12: one column, 7.15 fits
+        (2, 6.65, False, (1, 3.5, None)),      # one column, then 7.15 - 6.65 = 0.5 -> 3.5
+        (1, 6.65, False, (1, 3.5, None)),
+        (2, 12.0, True, (2, 3.7, None)),       # fixed_layout keeps 2 columns: 4 - 0.55 / 2 = 3.725 -> 3.7
     ],
 )
-def test_horizontal_bars_keep_their_columns_and_narrow(n_subs, max_width_in, fit):
-    assert fit_to_area(_plan("bar", spr=2, n_subs=n_subs), 0, max_width_in, None) == fit
+def test_horizontal_bars_drop_columns_then_narrow(n_subs, max_width_in, fixed, fit):
+    plan = _plan("bar", spr=2, n_subs=n_subs)
+    plan.fixed_layout = fixed
+    assert fit_to_area(plan, 0, max_width_in, None) == fit
 
 
-def test_horizontal_bars_keep_their_height():
-    # The height of a horizontal-bar figure is bars x slot (text-sized): a short plot area scrolls, no paging.
-    plan = _plan("bar", spr=1, n_subs=3)
-    assert fit_to_area(plan, 0, None, 2.0) == (1, None, None)
-    assert page_to_area(plan, None, 2.0) is plan
+# Horizontal-bar heights (plot_bars.py: TITLE_PAD 0.3, BOTTOM_PAD 0.35, SUBPLOT_VPAD 0.3, INTER_ROW_GAP 0.6), no
+# x-label, subplots whose bars take e in (10 simple bars: 10 x 0.168 = 1.68): a row is its tallest subplot e + 0.3,
+# and the 1-in legend adds max(0, 1 - (smallest e + 0.3) + 0.3).
+# Subplots e = 1.68, 0.5, 3.0, 0.5 (sizes 1.98, 0.8, 3.3, 0.8), one column:
+#   [0, 1] 1.98 + 0.8 + 0.6 + 0.65 + 0.5 = 4.53; [2] 3.3 + 0.65 = 3.95; [2, 3] 3.3 + 0.8 + 0.6 + 0.65 + 0.5 = 5.85;
+#   all four 1.98 + 0.8 + 3.3 + 0.8 + 3 x 0.6 + 0.65 + 0.5 = 9.83.
+UNEVEN = {0: 1.68, 1: 0.5, 2: 3.0, 3: 0.5}
 
 
-def test_vertical_bars_keep_their_width():
-    # Their width comes from the number of bars.
-    assert fit_to_area(_plan("bar", spr=2, orientation="vertical"), 0, 3.0, None) == (2, None, None)
+@pytest.mark.parametrize(("spr", "max_width_in", "max_height_in", "pages"),
+                         [(1, None, 20.0, None), (1, None, 6.0, [[0, 1], [2, 3]]),
+                          (1, None, 5.0, [[0, 1], [2], [3]]),
+                          # two columns, rows 1.98 and 3.3: 1.98 + 3.3 + 0.6 + 0.65 + 0.5 = 7.03 > 6
+                          (2, None, 6.0, [[0, 1], [2, 3]]), (2, None, 8.0, None),
+                          # 12 in wide holds one column: the rows of the one-column layout are paged
+                          (2, 12.0, 5.0, [[0, 1], [2], [3]]),
+                          (1, None, 2.0, [[0], [1], [2], [3]])])     # a row taller than the area: its own page
+def test_horizontal_bar_rows_that_do_not_fit_go_to_pages(spr, max_width_in, max_height_in, pages):
+    plan = _plan("bar", spr=spr, n_subs=4)
+    plan.bar_extents = dict(UNEVEN)
+    paged = page_to_area(plan, max_width_in, max_height_in)
+    if pages is None:
+        assert paged is plan
+    else:
+        assert paged.file_batches == pages
+        assert paged.page_offsets == [page[0] for page in pages]
+
+
+def test_horizontal_bar_figure_height():
+    layout = BarLayoutParams(**BAR)
+    assert _horizontal_bar_figure_height(layout, [1.68, 0.5], 1, False) == pytest.approx(4.53)
+    assert _horizontal_bar_figure_height(layout, [3.0, 0.5], 1, True) == pytest.approx(6.05)   # + 0.2 x-label
+    assert _horizontal_bar_figure_height(layout, [3.0, 0.5], 2, False) == pytest.approx(4.45)  # one row
+
+
+# Vertical-bar widths (plot_bars.py: LEFT_PAD 0.25, YLABEL_WIDTH 0.4, RIGHT_PAD 0.35, INTER_COL_GAP 0.4,
+# LEGEND_GAP 0.15): value-axis labels 0.5 in, a subplot's bars e, a 1-in legend on the right once per row:
+# width = 0.65 + sum(0.5 + e + 0.35) + 0.4 (columns - 1) + 1.15; two subplots of 2 in: 7.9 in 2 columns, 4.65 in 1.
+
+@pytest.mark.parametrize(("max_width_in", "columns"), [(None, 2), (8.0, 2), (7.9, 2), (7.0, 1), (3.0, 1)])
+def test_vertical_bars_drop_columns(max_width_in, columns):
+    plan = _plan("bar", spr=2, n_subs=2, orientation="vertical")
+    plan.bar_extents = {0: 2.0, 1: 2.0}
+    assert _vertical_bar_figure_width(BarLayoutParams(**BAR), [2.0, 2.0], 2, "right", True) == pytest.approx(7.9)
+    assert fit_to_area(plan, 0, max_width_in, None if max_width_in else 30.0).columns == columns
+
+
+def test_dropped_vertical_bar_columns_add_rows_before_the_height_is_fitted():
+    # 7 in wide: one column, two rows: 2b + 4.05 <= 12 -> 3.975 -> 3.9.
+    plan = _plan("bar", spr=2, n_subs=2, orientation="vertical", layout=dict(BAR, base_bar_length=6.0),
+                 xlabel="M CUR")
+    plan.bar_extents = {0: 2.0, 1: 2.0}
+    assert fit_to_area(plan, 0, 7.0, 12.0) == (1, None, 3.9)
+    assert fit_to_area(plan, 0, 30.0, 12.0) == (2, None, None)     # two columns, one row: 6 + 2.15 fits
 
 
 # ── Heights ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -312,6 +362,85 @@ def test_built_vertical_bar_figure_is_the_height_of_the_fit(n_periods, max_heigh
             assert expected <= max_height_in + 1e-9 or b == pytest.approx(2.0)
 
 
+def _horizontal_bar_plan(n_periods: int = 4, n_units: int = 10):
+    """A real horizontal-bar plan: one subplot per period, *n_units* simple bars each (bars 10 x 0.168 = 1.68 in),
+    two subplot columns."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import pandas as pd
+
+    from flextool.plot_outputs.config import PlotConfig
+    from flextool.plot_outputs.plan import compute_live_plan
+
+    index = pd.MultiIndex.from_tuples([(f"unit{u:02d}", f"p{k}") for u in range(n_units) for k in range(n_periods)],
+                                      names=["unit", "period"])
+    df = pd.DataFrame({"capacity": [float(i + 1) for i in range(len(index))]}, index=index)
+    df.columns.name = "parameter"
+    cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_s"], bar_orientation="horizontal", base_length=4.0,
+                     subplots_per_row=2, ylabel="unit")
+    return compute_live_plan(df, cfg, "Capacity")
+
+
+@pytest.mark.parametrize(("max_width_in", "max_height_in"), [(None, None), (30.0, 30.0), (10.0, 6.0), (6.0, 3.0)])
+def test_built_horizontal_bar_figure_is_the_size_of_the_fit(max_width_in, max_height_in):
+    """A real horizontal-bar plan drawn in a plot area: each page is drawn in the fitted columns and bar length,
+    _horizontal_bar_figure_width wide and _horizontal_bar_figure_height tall, and within the area unless the bars
+    hit 3 in or a single row is taller than the area."""
+    from dataclasses import replace
+
+    from flextool.plot_outputs.fit_area import _bar_extents
+    from flextool.plot_outputs.plan import build_figure_from_plan
+
+    plan = page_to_area(_horizontal_bar_plan(), max_width_in, max_height_in)
+    layout = BarLayoutParams(**plan.layout_params)
+    for page in range(plan.total_file_count):
+        cols, b, _ = fit_to_area(plan, page, max_width_in, max_height_in)
+        b = layout.base_bar_length if b is None else b
+        extents = _bar_extents(plan, page)
+        n_cols = min(cols, len(extents))
+        fig = build_figure_from_plan(plan, page, area=(max_width_in, max_height_in))
+        width, height = fig.get_size_inches()
+        assert width == pytest.approx(_horizontal_bar_figure_width(replace(layout, base_bar_length=b), n_cols,
+                                                                   "right", True))
+        assert height == pytest.approx(_horizontal_bar_figure_height(layout, extents, n_cols, False))
+        if max_width_in is not None:
+            assert width <= max_width_in + 1e-9 or b == pytest.approx(3.0)
+            assert height <= max_height_in + 1e-9 or len(extents) <= n_cols
+    if max_width_in is None:
+        assert plan.total_file_count == 1 and fit_to_area(plan, 0, None, None).columns == 2
+
+
+def test_horizontal_bars_in_a_narrow_area_are_one_column_on_pages():
+    # Two columns at 4 in: 2 (4 + 0.486) + 0.4 + 0.25 + 0.4 + 0.35 + 2.3 + 0.15 = 12.822 > 10; one column: 7.936.
+    # Rows of 1.68 + 0.3 = 1.98: 1.98 r + 0.6 (r - 1) + 0.65 <= 6 -> two rows per page.
+    plan = page_to_area(_horizontal_bar_plan(), 10.0, 6.0)
+    assert plan.file_batches == [[0, 1], [2, 3]]
+    assert fit_to_area(plan, 0, 10.0, 6.0) == (1, None, None)
+
+
+def test_single_vertical_bar_figure_shows_its_y_label():
+    """The y-label of a one-subplot vertical-bar figure lies inside the figure (it had no left pad)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    from flextool.plot_outputs.plan import build_figure_from_plan
+
+    plan = _vertical_bar_plan(1)
+    plan.ylabel = "M CUR"
+    fig = build_figure_from_plan(plan, 0)
+    canvas = FigureCanvasAgg(fig)
+    canvas.draw()                      # places the axis label
+    renderer = canvas.get_renderer()
+    label = fig.axes[0].yaxis.label
+    assert label.get_text() == "M CUR"
+    assert label.get_window_extent(renderer).x0 >= 0
+    layout = BarLayoutParams(**plan.layout_params)
+    # 0.25 + 0.4 (y-label) + value axis + bars + 0.35 + legend
+    assert fig.get_size_inches()[0] == pytest.approx(_vertical_bar_figure_width(
+        layout, [fig.axes[0].get_position().width * fig.get_size_inches()[0]], 1, plan.legend_position, True))
+    assert fig.axes[0].get_position().x0 * fig.get_size_inches()[0] == pytest.approx(0.65 + layout.value_axis_width)
+
+
 # ── Dispatch and ramp envelope ──────────────────────────────────────────────────────────────────────────────────
 # A 2.8-in drawing area with 0.8 in below (step labels) and 0.4 in above (title): 4 in in all.
 
@@ -328,10 +457,89 @@ def test_dispatch_and_ramp_envelope_drawing_height_fits(max_height_in, fig_heigh
     flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
     envelope = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
     for fig in (_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
-                                       max_height_in=max_height_in),
-                build_ramp_envelope_figure(envelope, "r", timeline=(0, 24), max_height_in=max_height_in)):
+                                       area=(None, max_height_in)),
+                build_ramp_envelope_figure(envelope, "r", timeline=(0, 24), area=(None, max_height_in))):
         height = fig.get_size_inches()[1]
         assert height == pytest.approx(fig_height)
         position = fig.axes[0].get_position()
         assert position.height * height == pytest.approx(drawing)
         assert position.y0 * height == pytest.approx(0.8)
+
+
+# Widths.  Dispatch with the labels a, b and Demand: legend L = max(1.5, 6 x 0.08 + 0.6) = 1.5, figure 10 + L + 0.3
+# = 11.8 in, axes from 0.08 of it (0.944 in) to 1.7 in (L + 0.2) from the right: drawing 9.156 in, 2.644 in fixed.
+# Ramp envelope: 12 in, axes from 0.08 (0.96 in) over 0.74 (8.88 in): 3.12 in fixed.
+
+@pytest.mark.parametrize(("max_width_in", "dispatch", "envelope"),
+                         [(None, None, None), (20.0, None, None),
+                          (8.0, 5.3, 4.8),        # 8 - 2.644 = 5.356 -> 5.3; 8 - 3.12 = 4.88 -> 4.8
+                          (5.0, 3.0, 3.0)])       # never below 3 in: the plot area scrolls
+def test_dispatch_and_ramp_envelope_drawing_width_fits(max_width_in, dispatch, envelope):
+    import numpy as np
+    import pandas as pd
+
+    from flextool.scenario_comparison.dispatch_plots import _build_dispatch_figure
+    from flextool.scenario_comparison.ramp_plots import DOWN_BANDS, UP_BANDS, build_ramp_envelope_figure
+
+    flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
+    envelope_df = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
+    figures = ((_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
+                                       area=(max_width_in, None)), 11.8, 0.944, 9.156, dispatch),
+               (build_ramp_envelope_figure(envelope_df, "r", timeline=(0, 24), area=(max_width_in, None)),
+                12.0, 0.96, 8.88, envelope))
+    for fig, width, left, preferred, drawing in figures:
+        fig_width = fig.get_size_inches()[0]
+        position = fig.axes[0].get_position()
+        assert position.x0 * fig_width == pytest.approx(left)
+        assert position.width * fig_width == pytest.approx(preferred if drawing is None else drawing)
+        assert fig_width == pytest.approx(width if drawing is None else width - preferred + drawing)
+        assert fig.get_size_inches()[1] == pytest.approx(4.0)
+
+
+# ── Ramp frequency ──────────────────────────────────────────────────────────────────────────────────────────────
+# Per period a drawing area d (2.2 in) and 1 in of text, plus 0.8 in: height(r, d) = r (d + 1) + 0.8 (10.4 in for
+# three periods at 2.2).  10 in wide, of which 1 in is text: drawing 9 in, at least 3.
+
+@pytest.mark.parametrize(("n_periods", "max_height_in", "pages"),
+                         [(3, None, [[0, 1, 2]]), (3, 12.0, [[0, 1, 2]]),
+                          (3, 9.8, [[0, 1, 2]]),          # 3 (2 + 1) + 0.8 = 9.8 fits at the 2-in minimum
+                          (3, 9.0, [[0, 1], [2]]),        # 2 rows: 6.8 <= 9
+                          (3, 4.5, [[0], [1], [2]]),      # 2 rows at 2 in: 6.8 > 4.5
+                          (1, 2.0, [[0]])])
+def test_ramp_frequency_pages(n_periods, max_height_in, pages):
+    from flextool.scenario_comparison.ramp_plots import ramp_histogram_pages
+
+    assert ramp_histogram_pages(n_periods, max_height_in) == pages
+
+
+@pytest.mark.parametrize(("n_rows", "area", "size"),
+                         [(3, None, (10.0, 10.4)), (3, (20.0, 20.0), (10.0, 10.4)),
+                          (3, (8.0, 9.8), (8.0, 9.8)),        # 7 in drawing; 3 (d + 1) + 0.8 <= 9.8 -> d = 2.0
+                          (2, (8.55, 9.0), (8.5, 7.2)),       # 7.55 -> 7.5; 2 (d + 1) + 0.8 <= 9 -> 3.1 > 2.2: as is
+                          (1, (3.0, 4.5), (4.0, 4.0)),        # 3-in minimum (scrolls); 4.0 fits 4.5
+                          (1, (6.0, 3.5), (6.0, 3.8))])       # 3.5 - 1.8 = 1.7: not below 2 in (scrolls)
+def test_ramp_frequency_size(n_rows, area, size):
+    from flextool.scenario_comparison.ramp_plots import ramp_histogram_size
+
+    assert ramp_histogram_size(n_rows, area) == pytest.approx(size)
+
+
+def test_ramp_frequency_figure_draws_a_page_in_the_fitted_size():
+    import numpy as np
+    import pandas as pd
+
+    from flextool.scenario_comparison.ramp_plots import (
+        DOWN_BANDS, UP_BANDS, build_ramp_histogram_figure, histogram_data)
+
+    index = pd.MultiIndex.from_tuples([(p, f"t{t:02d}") for p in ("p2030", "p2040", "p2050") for t in range(24)],
+                                      names=["period", "time"])
+    envelope = pd.DataFrame({c: np.tile(np.arange(24.0), 3) for c in [*UP_BANDS, *DOWN_BANDS]}, index=index)
+    envelope["ramp_net_load"] = np.tile(np.sin(np.arange(24.0)), 3)
+    envelope["ramp_demand"] = np.tile(np.cos(np.arange(24.0)), 3)
+    data = histogram_data({"s": envelope}, {"s": pd.Series(1.0, index=index)}, {"s": pd.Series(10.0, index=index)})
+    whole = build_ramp_histogram_figure(data, "h")
+    assert tuple(whole.get_size_inches()) == pytest.approx((10.0, 10.4))
+    page = build_ramp_histogram_figure(data, "h", area=(8.0, 4.5), periods=[1])
+    assert tuple(page.get_size_inches()) == pytest.approx((8.0, 4.0))
+    assert [ax.get_title() for ax in page.axes] == ["h — p2040"]
+

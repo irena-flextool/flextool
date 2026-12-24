@@ -270,22 +270,37 @@ def test_commercial_path_maps_generic_primal_by_index(
     assert sol.row_dual.size == 0
 
 
-def test_commercial_path_missing_primal_defaults_zero(
+def test_commercial_path_missing_primal_stops_the_solve(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A ``.sol`` omitting a column defaults it to 0.0 — columns come from
-    ``_vars``, not the .sol."""
+    """A text ``.sol`` lists every column; one without a column (a truncated file) stops the solve, as on the
+    HiGHS path, instead of reading that column as 0."""
     pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
     sol_lines = ["# Objective value = 5", "C0000001 5"]   # C0000002 absent
-    stub = _write_fake_gurobi(tmp_path, sol_lines)
+    stub = _write_fake_gurobi(tmp_path, sol_lines, stdout="Optimal solution found\n")
     monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
-    sol = _solve_commercial_subprocess(
-        pb, "gurobi", options=None, solve_name="unit",
-        logger=None, work_folder=None,
-    )
-    assert list(sol.highs.allVariableNames()) == _expected_names(["A", "B"])
-    np.testing.assert_allclose(sol.col_value, [5.0, 0.0])
+    with pytest.raises(sps.SubprocessSolutionMismatch, match="values for 1 of the LP's 2 columns"):
+        _solve_commercial_subprocess(
+            pb, "gurobi", options=None, solve_name="unit",
+            logger=None, work_folder=None,
+        )
+
+
+def test_commercial_path_unreadable_value_stops_the_solve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value that is not a number stops the solve (before: the line was skipped and the column read as 0)."""
+    pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
+    stub = _write_fake_gurobi(tmp_path, ["# Objective value = 5", "C0000001 5", "C0000002 5.0e"],
+                              stdout="Optimal solution found\n")
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
+
+    with pytest.raises(sps.SubprocessSolutionMismatch, match="not a number.*C0000002 5.0e"):
+        _solve_commercial_subprocess(
+            pb, "gurobi", options=None, solve_name="unit",
+            logger=None, work_folder=None,
+        )
 
 
 def test_commercial_path_no_real_names_in_mps(
@@ -295,7 +310,7 @@ def test_commercial_path_no_real_names_in_mps(
     (space-bearing) entity name that would corrupt free-format MPS."""
     nodes = ["coal fired", "gas", "wind"]
     pb = _cost_lp(nodes)
-    stub = _write_fake_gurobi(tmp_path, ["# Objective value = 0", "C0000001 0"])
+    stub = _write_fake_gurobi(tmp_path, ["# Objective value = 0", "C0000001 0", "C0000002 0", "C0000003 0"])
     monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
     work = tmp_path / "work"
@@ -482,6 +497,8 @@ _GUROBI_TIME_LIMIT_LOG = (
     "Best objective 1.000000000000e+02, best bound 9.900000000000e+01, gap 1.0101%\n"
 )
 _SOL_20 = ["# Objective value = 20", "C0000001 10", "C0000002 5", "C0000003 0"]
+# The same solution of ``_mip_lp``: a text result file lists every column, also the integer one.
+_SOL_20_MIP = _SOL_20 + ["C0000004 0"]
 
 
 def _mip_lp(nodes: list[str]) -> Problem:
@@ -498,7 +515,7 @@ def _gurobi(stub: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_gurobi_time_limit_from_the_console(tmp_path, monkeypatch) -> None:
     """A text result file has no status: ``Time limit reached`` on the console makes it TIME_LIMIT, and the
     gap line gives the gap; a MIP is then kept with a warning naming it."""
-    _gurobi(_write_fake_gurobi(tmp_path, _SOL_20, stdout=_GUROBI_TIME_LIMIT_LOG), monkeypatch)
+    _gurobi(_write_fake_gurobi(tmp_path, _SOL_20_MIP, stdout=_GUROBI_TIME_LIMIT_LOG), monkeypatch)
     sol = _solve_commercial_subprocess(
         _mip_lp(["A", "B", "C"]), "gurobi", options=None, solve_name="unit", logger=None, work_folder=None,
     )
@@ -591,7 +608,7 @@ def test_gurobi_text_result_with_another_limit_keeps_a_mip(tmp_path, monkeypatch
         "Node limit reached\n"
         "Best objective 2.000000000000e+01, best bound 1.900000000000e+01, gap 5.0000%\n"
     )
-    _gurobi(_write_fake_gurobi(tmp_path, _SOL_20, stdout=log), monkeypatch)
+    _gurobi(_write_fake_gurobi(tmp_path, _SOL_20_MIP, stdout=log), monkeypatch)
     sol = _solve_commercial_subprocess(
         _mip_lp(["A", "B", "C"]), "gurobi", options=None, solve_name="unit", logger=None, work_folder=None,
     )
@@ -645,7 +662,7 @@ def test_gurobi_json_stop_without_a_solution_names_it(status, reason, tmp_path, 
 def test_gurobi_text_result_without_a_status_line_is_not_optimal(tmp_path, monkeypatch) -> None:
     """Review L2-2: a text result file and a console without a status line (``LogToConsole 0``): how the solve
     ended is unknown (a node limit would read the same), so it is ``NO_STATUS`` and the run stops, saying why."""
-    _gurobi(_write_fake_gurobi(tmp_path, _SOL_20, stdout=""), monkeypatch)
+    _gurobi(_write_fake_gurobi(tmp_path, _SOL_20_MIP, stdout=""), monkeypatch)
     sol = _solve_commercial_subprocess(
         _mip_lp(["A", "B", "C"]), "gurobi", options=None, solve_name="unit", logger=None, work_folder=None,
     )

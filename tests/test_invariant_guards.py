@@ -64,9 +64,8 @@ AXIS_BY_NAME_BASELINE: dict[str, int] = {
     "flextool/engine/preprocess/params/_derived/_dtttdt.py": 2,
     "flextool/engine/preprocess/params/_derived/_existing_capacity.py": 4,
     "flextool/engine/preprocess/params/_derived/_handoff_state.py": 1,
-    "flextool/engine/preprocess/params/_derived/_inflation.py": 2,
     "flextool/engine/preprocess/params/_derived/_ladder.py": 2,
-    "flextool/engine/preprocess/params/_derived/_periods.py": 5,
+    "flextool/engine/preprocess/params/_derived/_periods.py": 6,
     "flextool/engine/preprocess/params/_derived/_storage.py": 1,
     "flextool/engine/preprocess/params/_derived/_time.py": 1,
     "flextool/engine/preprocess/params/_direct/_commodity_co2.py": 1,
@@ -85,11 +84,10 @@ _TEMPLATE_DB = re.compile(
 TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/conftest.py",
     "tests/docs/test_parameter_catalogue.py",
-    "tests/engine/test_param_shapes_phase_a.py",
+    "tests/engine/test_param_shapes_axes_contract.py",
     "tests/engine/test_spinedb_settings.py",
     "tests/gui/test_input_source_numbering.py",
     "tests/model/test_examples_e2e.py",
-    "tests/spinedb_backend/test_parsed_value_eviction.py",
     "tests/test_ensure_settings_db.py",
     "tests/test_export_to_tabular.py",
     "tests/test_open_results_db.py",
@@ -107,13 +105,14 @@ GROWTH_SLACK = 150
 #: module shrinks; drop it when it is split under the limit.
 LARGE_MODULES: dict[str, int] = {
     # One function (the cascade's per-roll loop, _run_one); a phased refactor is planned separately (item 1048).
-    "flextool/engine/solve/_orchestration/_cascade.py": 3012,
+    "flextool/engine/solve/_orchestration/_cascade.py": 2972,
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
-    "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
+    "flextool/engine/solve/_run_model/_native_run_model.py": 1589,
     # One topic (bar figures); its bulk is one 780-line function, _build_bar_figure, so a split would not help.
     "flextool/plot_outputs/plot_bars.py": 1543,
-    # One coherent class (the specification-driven tabular reader), two lines over the limit.
-    "flextool/process_inputs/read_tabular_with_specification.py": 1502,
+    # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
+    # eleven lines over the limit.
+    "flextool/process_inputs/read_self_describing_excel.py": 1511,
     # One topic: the proof that a split only moved code; the class-into-mixins check (check 8) shares its
     # resolution, scope and order logic.
     "tools/split_check.py": 1530,

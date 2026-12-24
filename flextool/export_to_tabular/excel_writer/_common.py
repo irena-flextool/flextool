@@ -7,15 +7,19 @@ Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstrin
 from __future__ import annotations
 
 import math
+from collections.abc import Hashable, Iterable, Sequence
 from typing import Any
 
 import numpy as np
+from openpyxl.cell.cell import Cell
+from openpyxl.worksheet.worksheet import Worksheet
 
 from spinedb_api import Map, Array
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import EMPTY_MARKER, NULL_MARKER
 
 
 def _to_native(value: Any) -> Any:
@@ -23,6 +27,10 @@ def _to_native(value: Any) -> Any:
     ``-inf`` / ``nan``: openpyxl writes it as an empty cell, which would drop the value (an ``inf`` in a time series
     leaves a limit out in that step, the last tier of a ladder has quantity ``inf``).  The reader converts the text
     back in a float column (:func:`read_self_describing_excel._convert_value`)."""
+    if type(value) is str:  # the common cases first: the export converts millions of values
+        return value
+    if type(value) is float and math.isfinite(value):
+        return value
     if isinstance(value, (float, np.floating)):
         value = float(value)
         return value if math.isfinite(value) else ("nan" if math.isnan(value) else ("inf" if value > 0 else "-inf"))
@@ -33,6 +41,123 @@ def _to_native(value: Any) -> Any:
     if isinstance(value, np.bool_):
         return bool(value)
     return value
+
+
+def _index_texts(indexes: Any) -> list[str]:
+    """The indexes of a Map or Array as text: ``str(_to_native(index))`` for each, in order.
+
+    A NumPy text array (how spinedb_api holds a Map's indexes) converts in one call to the same strings."""
+    if isinstance(indexes, np.ndarray) and indexes.dtype.kind == "U":
+        return indexes.tolist()
+    return [str(_to_native(index)) for index in indexes]
+
+
+def value_marker(value: Any) -> str | None:
+    """The marker cell of a value that has no cells of its own: :data:`NULL_MARKER` for a null,
+    :data:`EMPTY_MARKER` for an empty Array or Map; None for any other value."""
+    if value is None:
+        return NULL_MARKER
+    if isinstance(value, Map) and len(value.indexes) == 0:
+        return EMPTY_MARKER
+    if isinstance(value, Array) and len(value.values) == 0:
+        return EMPTY_MARKER
+    return None
+
+
+def _leaf(value: Any) -> Any:
+    """The cell of a Map's leaf *value*: :data:`NULL_MARKER` for a null entry, else :func:`_to_native`."""
+    return NULL_MARKER if value is None else _to_native(value)
+
+
+def home_marker(spec: SheetSpec, db_contents: DatabaseContents, key: tuple) -> str | None:
+    """The marker of the value at *key* (class, byname, parameter, alternative) when *spec* is its parameter's home
+    sheet (:func:`sheet_config.assign_marker_homes`) and the value is null or an empty collection."""
+    if (key[0], key[2]) not in spec.marker_params or key not in db_contents.parameter_values:
+        return None
+    return value_marker(db_contents.parameter_values[key])
+
+
+def add_entity_description(data_rows: list[list[tuple[int, Any]]], first_row: int, col: int,
+                           entity: dict) -> None:
+    """Put the description of *entity* in column *col* of its first row, ``data_rows[first_row]``, when it has
+    one and a row.  The rows are later sorted by alternative and entity, stably, and an entity's alternatives come
+    in sorted order, so that row stays the entity's first."""
+    if entity.get("description") and first_row < len(data_rows):
+        data_rows[first_row].append((col, entity["description"]))
+
+
+# The largest sheet Excel opens.
+EXCEL_MAX_ROWS = 1_048_576
+EXCEL_MAX_COLUMNS = 16_384
+
+
+def check_sheet_size(sheet: str, rows: int, columns: int) -> None:
+    """Raise ValueError when a sheet of *rows* rows and *columns* columns is larger than Excel opens."""
+    if rows > EXCEL_MAX_ROWS or columns > EXCEL_MAX_COLUMNS:
+        raise ValueError(
+            f"Sheet '{sheet}' would have {rows} rows and {columns} columns, more than Excel opens "
+            f"({EXCEL_MAX_ROWS} rows, {EXCEL_MAX_COLUMNS} columns).  Keep this data in the database, or export "
+            "fewer alternatives or entities to the workbook.")
+
+
+def merge_orders(sequences: Sequence[Sequence[Hashable]]) -> tuple[list[Any], list[int]]:
+    """One row order for the indexes of *sequences* (each a value's indexes in its own order) that keeps the order
+    of every sequence, and the positions of the sequences that cannot keep theirs in it.
+
+    The importer rebuilds each value from its rows in sheet order, so a value keeps its order when its indexes
+    come in that order on the rows (the engine takes step, period and market-stage order from it).  A new index
+    goes right before the next index of its sequence that is already placed (at the end without one).  A sequence
+    with a repeated index, or whose placed indexes come in another order, cannot share the rows: the caller gives
+    it rows of its own.
+    """
+    order: list[Any] = []
+    position: dict[Any, int] = {}
+    apart: list[int] = []
+    for i, seq in enumerate(sequences):
+        if seq == order:
+            continue
+        last = -1
+        fits = len(set(seq)) == len(seq)
+        for key in seq if fits else ():
+            placed = position.get(key)
+            if placed is not None:
+                if placed <= last:
+                    fits = False
+                    break
+                last = placed
+        if not fits:
+            apart.append(i)
+            continue
+        before: dict[Any, list[Any]] = {}
+        pending: list[Any] = []
+        for key in seq:
+            if key in position:
+                if pending:
+                    before[key], pending = pending, []
+            else:
+                pending.append(key)
+        if before:
+            order = [new for key in order for new in (*before.get(key, ()), key)]
+            order.extend(pending)
+            position = {key: n for n, key in enumerate(order)}
+        else:
+            for key in pending:
+                position[key] = len(order)
+                order.append(key)
+    return order, apart
+
+
+def _write_row(ws: Worksheet, row: int, first_col: int, values: Iterable[Any]) -> None:
+    """Write *values* to *row* from column *first_col* on, skipping each ``None`` (no cell for it).
+
+    The same cells as ``ws.cell(row=row, column=col, value=value)`` for each value, for a sheet that has no cell
+    there yet (the data block of a sheet being written); it skips that call's lookup of an existing cell, which
+    matters for the millions of cells of the time-series sheets.
+    """
+    cells = ws._cells
+    for col, value in enumerate(values, first_col):
+        if value is not None:
+            cells[(row, col)] = Cell(ws, row=row, column=col, value=value)
 
 
 def _is_map(value: Any) -> bool:
@@ -54,22 +179,25 @@ class IndexClassifier:
     """Classifies Map index values as time-indexed or period-indexed.
 
     Built once from DatabaseContents by collecting known timestep names
-    (from timeline entities) and period names (from solve entities).
+    (from timeline entities) and period names (from solve entities).  Each value is classified once: several
+    writers ask about the same value, and a time series has thousands of indexes to compare.
     """
 
     def __init__(self, db_contents: DatabaseContents) -> None:
         self.time_indexes: set[str] = set()
         self.period_indexes: set[str] = set()
+        # id(value) -> (value, is time-indexed); the value is kept so that its id cannot be reused.
+        self._classified: dict[int, tuple[Any, bool]] = {}
 
         for (cls, _byname, pname, _alt), val in db_contents.parameter_values.items():
             if not isinstance(val, Map):
                 continue
             # Timeline timestep_duration maps contain all timestep names as indexes
             if cls == "timeline" and pname == "timestep_duration":
-                self.time_indexes.update(str(_to_native(idx)) for idx in val.indexes)
+                self.time_indexes.update(_index_texts(val.indexes))
             # Solve parameters with Map values use period names as indexes
             if cls == "solve" and pname != "solver_arguments":
-                self.period_indexes.update(str(_to_native(idx)) for idx in val.indexes)
+                self.period_indexes.update(_index_texts(val.indexes))
 
     def is_time_indexed(self, value: Any) -> bool:
         """Check if a Map value contains time-series data (should go on _t sheet).
@@ -82,6 +210,13 @@ class IndexClassifier:
         """
         if not isinstance(value, Map) or len(value.indexes) == 0:
             return False
+        known = self._classified.get(id(value))
+        if known is None:
+            known = self._classified[id(value)] = (value, self._classify(value))
+        return known[1]
+
+    def _classify(self, value: Map) -> bool:
+        """:meth:`is_time_indexed` for a non-empty Map, computed."""
         iname = getattr(value, "index_name", "")
         if iname == "time":
             return True
@@ -89,7 +224,7 @@ class IndexClassifier:
             return False
 
         # Cross-reference with known indexes
-        map_idxs = {str(_to_native(idx)) for idx in value.indexes}
+        map_idxs = set(_index_texts(value.indexes))
         has_time_overlap = bool(map_idxs & self.time_indexes)
         has_period_overlap = bool(map_idxs & self.period_indexes)
 

@@ -158,7 +158,7 @@ def _vals(step, var: str, **flt) -> dict[str, float]:
 @pytest.mark.parametrize("ud,expect,short_t", [("up", {"t0001": 0.75, "t0002": 0.5}, "t0002"),
                                                ("down", {"t0001": 0.5, "t0002": 0.75}, "t0001")])
 def test_one_variable_reserve_net_position(tmp_path_factory, ud, expect, short_t) -> None:
-    """D1: ll (200 MW) holds a 150 MW reserve at lw.  Up: room = capacity into lw − import + export, 1.5 units at
+    """ll (200 MW) holds a 150 MW reserve at lw.  Up: room = capacity into lw − import + export, 1.5 units at
     t0001 (export 100 MW: the reservation 0.75 is met) and 0.5 at t0002 (import 100 MW: shortfall 50 MW = 1/3 of
     the 150 MW scale); down mirrored.  Before: 1 unit (200 MW) in both steps whatever the flow."""
     ents, vals = _reserve(f"ts{ud[0]}", ud, "gw", [("ll", "lw")], reservation=150.0)
@@ -180,7 +180,7 @@ def test_one_variable_reserve_net_position(tmp_path_factory, ud, expect, short_t
 
 
 def test_one_way_connection_floor_and_headroom(tmp_path_factory) -> None:
-    """D2: one-way west_east (400 MW, efficiency 0.9, west → east) at its sending node west.  Down reserve (send
+    """One-way west_east (400 MW, efficiency 0.9, west → east) at its sending node west.  Down reserve (send
     more): ``v_flow + R·0.9 ≤ 1`` (R/s, s = 1/0.9); up reserve (send less): ``−v_flow/0.9 + R ≤ 0`` (at most what it
     draws).  Solved (300 MW each): the flow and the down reserve share the line, the up reserve is at most what
     the line draws.  Before: no row, both reserves 1 unit at every step (test_reserve_input_side's
@@ -212,7 +212,7 @@ def test_one_way_connection_floor_and_headroom(tmp_path_factory) -> None:
 
 
 def test_two_way_reserve_rows(tmp_path_factory) -> None:
-    """D3: battery_inverter (regular, η 0.95) with up and down reserve at west (reserve_duration 2): maxFlow of
+    """battery_inverter (regular, η 0.95) with up and down reserve at west (reserve_duration 2): maxFlow of
     its arc into west has no v_reserve; up row (x_in 1, x_out −1/0.95, R 1), down row (x_out 1, x_in −0.95, R 0.95);
     objective 1030.991 M (was 1027.312 M: the down reserve now needs charging headroom, the up reserve may count
     stopping the charging).  The battery is bind_within_timeblock with fix_start 0.1, so 5 MWh is pinned on the
@@ -241,7 +241,7 @@ def test_two_way_reserve_rows(tmp_path_factory) -> None:
 
 
 def test_online_connection_reserve(tmp_path_factory) -> None:
-    """D4 (replaces test_up_reserve_online::test_online_connection_up_reserve): west_east with linear online
+    """west_east with linear online
     variables (JSON startup_method) holds upward reserve at its receiving node east and at its sending node west.
     connection_reserve_up_online_linear[west_east,east] = v_flow + R − v_online ≤ 0 (the old maxFlow_online
     coupling, now from its own row), maxFlow_online_linear has no v_reserve; at west the floor −v_flow/0.9 + R ≤ 0
@@ -274,7 +274,7 @@ def test_online_connection_reserve(tmp_path_factory) -> None:
 
 
 def test_exact_connection_reserve(tmp_path_factory) -> None:
-    """D5: exact ll (forward lw → le) with up and down reserve at lw.  The up row's channel is the reverse arc
+    """Exact ll (forward lw → le) with up and down reserve at lw.  The up row's channel is the reverse arc
     le → lw: ``… + Ū·y ≤ Ū``; the down row's channel is the forward arc lw → le: ``… − Ū·y ≤ 0``."""
     eu, vu = _reserve("ru", "up", "gw", [("ll", "lw")], reservation=50.0)
     ed, vd = _reserve("rd", "down", "gw", [("ll", "lw")], reservation=50.0)
@@ -343,7 +343,7 @@ def test_connection_reserve_with_investment(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# (3) The net-position headroom reaches 2 × capacity summed over the products (Q-c13-A)
+# (3) The net-position headroom reaches 2 × capacity summed over the products
 
 ONE_VAR = "no_losses_no_variable_cost"
 

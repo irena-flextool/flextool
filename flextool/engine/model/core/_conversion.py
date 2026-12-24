@@ -132,7 +132,6 @@ def _eq_conversion_piecewise(b: _Build) -> None:
     pidt = b.process_indirect_dt
     keys = ["p", "d"]
     lines = d.p_piecewise_slope.frame
-    lines = lines.collect() if isinstance(lines, pl.LazyFrame) else lines
     over = (_utf8_keys(pidt.lazy(), keys)
             .join(_utf8_keys(lines.lazy().select("p", "seg", "d"), keys).select("_p", "_d", "seg"),
                   on=["_p", "_d"], how="inner")
@@ -181,13 +180,11 @@ def _eq_conversion_piecewise(b: _Build) -> None:
     built = pw.join(pl.concat(online_p).unique(), on="p", how="anti") if online_p else pw
     if built.height > 0:
         ic = intercept.frame
-        ic = ic.collect() if isinstance(ic, pl.LazyFrame) else ic
         ic_built = (_utf8_keys(ic.lazy(), ["p"])
                     .join(_utf8_keys(built.lazy(), ["p"]).select("_p"), on="_p", how="semi")
                     .select("p", "seg", "d", "value").collect())
         # intercept · unitsize per unit built, (p, seg, d).
         us = d.p_unitsize.frame
-        us = us.collect() if isinstance(us, pl.LazyFrame) else us
         per_unit = (_utf8_keys(ic_built.lazy(), ["p"])
                     .join(_utf8_keys(us.lazy().select("p", pl.col("value").alias("__us")), ["p"])
                           .select("_p", "__us"), on="_p", how="left")
@@ -197,7 +194,6 @@ def _eq_conversion_piecewise(b: _Build) -> None:
         ec = b.cap.existing_count_p
         if ec is not None:
             ecf = ec.frame
-            ecf = ecf.collect() if isinstance(ecf, pl.LazyFrame) else ecf
             existing = (_utf8_keys(per_unit.lazy(), keys)
                         .join(_utf8_keys(ecf.lazy().select("p", "d", pl.col("value").alias("__n")), keys)
                               .select("_p", "_d", "__n"), on=["_p", "_d"], how="inner")

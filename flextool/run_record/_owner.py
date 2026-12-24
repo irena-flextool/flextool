@@ -764,11 +764,13 @@ def _replace(tmp: Path, path: Path, *, final: bool) -> None:
 def write_status_atomic(folder: Path | str, data: Mapping[str, Any], *, final: bool = False) -> None:
     """Write *data* as ``_run_status.json`` in *folder* through a sibling temp file, so readers never see half.
 
-    UTF-8, ``\\n`` line ends, non-ASCII kept as is.  A ``PermissionError`` on the replace is retried 5 times
-    50 ms apart; for the *final* write of a run it is retried for 2 s and then the file is written in place.
+    UTF-8, ``\\n`` line ends, non-ASCII kept as is.  The *final* write is indented for a reader; the writes while
+    the run goes are compact (a status of 1000 solves takes about a quarter of the time to serialise), with the
+    default ``": "`` separator that the run-id readers match.  A ``PermissionError`` on the replace is retried 5
+    times 50 ms apart; for the *final* write of a run it is retried for 2 s and then the file is written in place.
     """
     path = Path(folder) / RUN_STATUS_FILE
-    text = json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False)
+    text = json.dumps(data, ensure_ascii=False, indent=1 if final else None, allow_nan=False)
     tmp = path.with_name(f"{RUN_STATUS_FILE}.{os.getpid()}{STATUS_TMP_SUFFIX}")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
@@ -965,7 +967,7 @@ def finalize_unfinished(
 
 
 def carried_outputs(folder: Path, old: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The ``outputs`` a new run starts with, carried from the folder's previous status (D2).
+    """The ``outputs`` a new run starts with, carried from the folder's previous status.
 
     ``written`` -> ``previous_run`` pointing at that run; ``previous_run`` -> the same ``previous`` (so a series of
     failures points at the run that wrote the files); ``partial`` stays ``partial``.  Without a usable old record
@@ -1016,22 +1018,24 @@ class ExpectedRun:
     output: dict[str, Any] = field(default_factory=dict)
 
 
-_HEAD_RUN_ID_TEXT = re.compile(rb'"run_id":\s*"([^"\\]*)"')
+#: ``run_id`` is the third key of a status: it is within the first bytes of the file (any separator after the colon).
+HEAD_BYTES = 512
+HEAD_RUN_ID = re.compile(rb'"run_id":\s*"([^"\\]*)"')
 #: The text of a run that ended before it started its record (status message and ``_run.log`` line).
 _NO_RECORD_TEXT = "the run ended before it started its run record"
 
 
-def _status_run_id(folder: Path) -> tuple[bool, Any]:
+def status_run_id(folder: Path) -> tuple[bool, Any]:
     """``(exists, run_id)`` of the status in *folder*, from its first bytes when they show it (else the whole
-    file; ``None`` when it does not read)."""
+    file; ``None`` when it does not read or names no run)."""
     try:
         with open(folder / RUN_STATUS_FILE, "rb") as fh:
-            head = fh.read(512)
+            head = fh.read(HEAD_BYTES)
     except FileNotFoundError:
         return False, None
     except OSError:
         head = b""
-    match = _HEAD_RUN_ID_TEXT.search(head)
+    match = HEAD_RUN_ID.search(head)
     if match is not None:
         return True, match.group(1).decode("utf-8", errors="replace")
     status = read_status_file(folder)
@@ -1051,13 +1055,11 @@ def _not_before(text: Any, reference: Any) -> bool:
 
 
 def _pid_alive(pid: Any) -> bool:
-    """Whether a process *pid* exists on this host; ``True`` when that cannot be told (``psutil`` missing)."""
+    """Whether a process *pid* exists on this host; ``True`` when that cannot be told."""
+    import psutil
+
     if not isinstance(pid, int):
         return False
-    try:
-        import psutil
-    except ImportError:
-        return True
     try:
         return psutil.pid_exists(pid)
     except (OSError, psutil.Error):
@@ -1187,7 +1189,7 @@ def _record_run_without_marker(
         fh.write(text)
     # The last look before the replace: a run that started meanwhile owns the folder.
     seen = (old is not None, old.get("run_id") if old is not None else None)
-    if _status_run_id(folder) != seen:
+    if status_run_id(folder) != seen:
         try:
             tmp.unlink()
         except OSError:
@@ -1205,7 +1207,7 @@ def _record_run_without_marker(
 
     # The log after the status, and only while the status is still this run's: a run that started meanwhile
     # has truncated the log to its own header.
-    if _status_run_id(folder) == (True, run_id):
+    if status_run_id(folder) == (True, run_id):
         line = f"# {launcher}: {_NO_RECORD_TEXT} (exit code {returncode}): {state}"
         if state != "failed":
             line += f", {reason}"

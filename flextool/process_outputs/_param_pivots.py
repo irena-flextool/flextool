@@ -83,7 +83,7 @@ def _pdtX_per_entity(
             solve_name=solve_name,
             col_name=col_name or entity_dim,
         )
-    # Phase E.1: Param dims may be narrower than (entity, d, t) when
+    # Param dims may be narrower than (entity, d, t) when
     # the source was authored as scalar / 1d_map.  The pandas pivot
     # below requires explicit "d" and "t" columns, so promote via
     # flex_data.dt when needed.
@@ -103,6 +103,7 @@ def _pdtX_per_entity(
         pl_df,
         row_dims=("solve", "d", "t"),
         col_dim=entity_dim,
+        dt=flex_data.dt if flex_data is not None else None,
         row_names=("solve", "period", "time"),
         col_name=col_name or entity_dim,
     )
@@ -155,6 +156,7 @@ def _pdX_per_entity(
             pl_df,
             row_dims=("solve", "d"),
             col_dim=entity_dim,
+            dt=flex_data.dt if flex_data is not None else None,
             row_names=("solve", "period"),
             col_name=col_name or entity_dim,
         )
@@ -191,7 +193,7 @@ def _lines_per_entity(frame: "pl.DataFrame | None", *, solve_name: str, flex_dat
                       .group_by("e", "d", "line", "d_report", maintain_order=True).agg(pl.col("value").sum()))
     frame = with_label_rows(frame, recourse_branch_labels(flex_data), ("d",))
     return wide_per_entity(with_solve_column(frame, solve_name), row_dims=("solve", "d", "line", "d_report"),
-                           col_dim="e", row_names=names, col_name="entity")
+                           col_dim="e", dt=flex_data.dt, row_names=names, col_name="entity")
 
 
 def _ramp_cost_by_period(flex_data: "FlexData") -> "object | None":
@@ -203,7 +205,7 @@ def _ramp_cost_by_period(flex_data: "FlexData") -> "object | None":
     param = getattr(flex_data, "p_ramp_cost_arc", None)
     if param is None or flex_data.dt is None or flex_data.dt.height == 0:
         return None
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     if frame.height == 0:
         return None
     periods = flex_data.dt.select("d").unique(maintain_order=True)
@@ -298,6 +300,7 @@ def _pdX_multi_col(
     solve_name: str,
     col_dims: tuple[str, ...],
     col_names: tuple[str, ...],
+    flex_data: "FlexData",
 ) -> pd.DataFrame:
     """Param ``(*col_dims, d)`` → wide pandas with row ``(solve, period)`` ×
     column MultiIndex over ``col_dims``.
@@ -313,6 +316,7 @@ def _pdX_multi_col(
         pl_df,
         row_dims=("solve", "d"),
         col_dims=col_dims,
+        dt=flex_data.dt,
         row_names=("solve", "period"),
         col_names=col_names,
     )
@@ -340,7 +344,7 @@ def _pdtX_multi_col(
     if param is None or param.frame.height == 0:
         out = _empty_pdtX_multi_col(col_names=col_names)
     else:
-        # Phase E.1: Param dims may be narrower than (*col_dims, d, t)
+        # Param dims may be narrower than (*col_dims, d, t)
         # when the source was authored as scalar / 1d_map.  Promote via
         # flex_data.dt so the pivot below sees explicit d/t columns.
         if "d" not in param.dims or "t" not in param.dims:
@@ -361,6 +365,7 @@ def _pdtX_multi_col(
                 pl_df,
                 row_dims=("solve", "d", "t"),
                 col_dims=col_dims,
+                dt=flex_data.dt if flex_data is not None else None,
                 row_names=("solve", "period", "time"),
                 col_names=col_names,
             )
@@ -388,6 +393,7 @@ def _pdt_long_multi_col(
     solve_name: str,
     col_dims: tuple[str, ...],
     col_names: tuple[str, ...],
+    flex_data: "FlexData",
 ) -> pd.DataFrame:
     """A long polars frame ``(*col_dims, d, t, value)`` → wide pandas with row ``(solve, period, time)`` × column
     (Multi)Index over ``col_dims`` (a plain ``Index`` for one dim); no rows and no columns when ``frame`` is
@@ -408,6 +414,7 @@ def _pdt_long_multi_col(
         with_solve_column(frame, solve_name),
         row_dims=("solve", "d", "t"),
         col_dims=col_dims,
+        dt=flex_data.dt,
         row_names=("solve", "period", "time"),
         col_names=col_names,
     )

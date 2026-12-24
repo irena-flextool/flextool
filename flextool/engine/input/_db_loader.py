@@ -3,10 +3,10 @@ from contextlib import ExitStack
 import spinedb_api as api
 from flextool import run_record
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from pathlib import Path
 
 from flextool.engine.input._db_reader import check_version, schema_version_message
-from flextool.input_derivation import run as _input_derivation_run
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._solve_state import PathConfig, RunnerState, FlexToolConfigError
@@ -17,10 +17,8 @@ from flextool.run_options import RunOptions
 class FlexToolRunner:
     """Thin coordinator that builds RunnerState for the native cascade.
 
-    Public API:
-        write_input()  — reads DB, writes input/ CSV files (delegates to input_writer)
-
-    See the engine cascade modules for the full input-writing flow.
+    The cascade derives the input itself (``engine.solve._orchestration``); this class only assembles the
+    run state.
 
     A database that cannot be run (no scenario, an empty scenario, a version older than the tool) raises
     :class:`FlexToolConfigError` with the reason; the CLI logs it and records it as the run's error.
@@ -36,12 +34,13 @@ class FlexToolRunner:
         root_dir=None,
         work_folder=None,
         highs_threads=None,
-        auto_scale=False,
         timing_recorder: "TimingRecorder | None" = None,
         run_options: "RunOptions | None" = None,
         timeset_warned: "set[tuple] | None" = None,
+        logger: "logging.Logger | None" = None,
     ):
-        logger = logging.getLogger(__name__)
+        # The logger of the configuration loads and the run checks (run_chain_from_db passes the run's).
+        logger = logger if logger is not None else logging.getLogger(__name__)
         # Resolve work_folder: default to cwd for backward compatibility
         resolved_work_folder = Path(work_folder) if work_folder is not None else Path.cwd()
         # delete highs.log from previous run
@@ -82,6 +81,7 @@ class FlexToolRunner:
                 db = _db_stack.enter_context(open_database_mapping(input_db_url))
             except api.SpineDBVersionError as exc:
                 raise FlexToolConfigError(schema_version_message(input_db_url, exc)) from None
+            read_time_series_as_maps(db)   # Spine time series are read as time maps
             if scenario_name:
                 api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
             else:
@@ -114,6 +114,10 @@ class FlexToolRunner:
             check_version(db=db, logger=logger)
             # Solve-level fields — delegated to SolveConfig
             solve = SolveConfig.load_from_db(db=db, logger=logger)
+            # The run's solver settings are checked before anything else of the run (the timeline included):
+            # an option a solver refuses stops the run before its first solve.
+            from flextool.engine.solve._solver_dispatch import check_run_solver_settings
+            check_run_solver_settings(solve, logger)
             # Timeline-level fields — delegated to TimelineConfig
             timeline = TimelineConfig.load_from_db(db=db, logger=logger)
 
@@ -125,20 +129,12 @@ class FlexToolRunner:
 
         # Assemble RunnerState — the single cross-cutting state container
         self.state = RunnerState(
-            paths=paths, solve=solve, timeline=timeline, logger=logger,
+            paths=paths, solve=solve, timeline=timeline, logger=logging.getLogger(__name__),
         )
         # The run's operator options (``None`` = read the environment when a reader needs them).
         self.state.run_options = run_options
         # HiGHS thread count (CLI override; solver_runner defaults to 4 when None).
         self.state.highs_threads = highs_threads
-        # Agent 8 (LP-scaling) — opt-in flag that lets the Python
-        # ScaleAnalyzer enable row scaling.  Batch C.10 removed
-        # the DB-stored ``use_row_scaling`` setting; the per-solve
-        # row-scaling toggle is now driven by ``--scaling`` CLI +
-        # this auto-scale flag (or the FLEXTOOL_FORCE_ROW_SCALING
-        # env-var test hook).  Analysis itself runs unconditionally
-        # (writes JSON); this flag only gates auto-application.
-        self.state.auto_scale = auto_scale
         # Phase-timing recorder.  The CLI constructs one earlier and
         # passes it in; direct callers (tests) get a fresh recorder
         # bootstrapped here so timings.csv coverage is consistent
@@ -146,43 +142,5 @@ class FlexToolRunner:
         # ``state.timing_recorder``.
         if timing_recorder is not None:
             self.state.timing_recorder = timing_recorder
-            # Late-bind scenario when the CLI couldn't pass it in.
-            if scenario_name and not timing_recorder.scenario:
-                timing_recorder.set_scenario(scenario_name)
         elif self.state.timing_recorder is None:
-            self.state.timing_recorder = TimingRecorder(
-                work_folder=resolved_work_folder,
-                scenario=scenario_name,
-            )
-
-    def write_input(
-        self,
-        input_db_url,
-        scenario_name=None,
-        *,
-        provider=None,
-    ) -> None:
-        """Write input/ CSVs to the runner's workdir.
-
-        Used by the regional-decomposition wrapper and a handful of
-        debug callers that want a freshly-staged ``input/`` directory.
-        When *provider* is None an ephemeral
-        :class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
-        is constructed; the cascade itself constructs its own Provider in
-        ``_drive_cascade``.
-        """
-        if provider is None:
-            from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-            provider = FlexDataProvider()
-        _input_derivation_run(
-            input_db_url,
-            provider,
-            self.state.logger,
-            scenario_name=scenario_name,
-            work_folder=self.state.paths.work_folder,
-        )
-        # Persist the cascade-input Provider on ``self.state`` so the
-        # native cascade picks up the seeded ``input/<class>`` frames.
-        # Mirrors the same handoff that
-        # ``engine.solve._orchestration.run_orchestration`` performs.
-        self.state.cascade_input_provider = provider
+            self.state.timing_recorder = TimingRecorder(work_folder=resolved_work_folder)

@@ -22,7 +22,7 @@ from flextool.assistant.errors import (
 )
 from flextool.assistant.inputs import _db, _values
 from flextool.assistant.inputs._notes import notes_for
-from flextool.assistant.inputs._schema import ranks_in_words, shipped_schema
+from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 from flextool.assistant.inputs._units import NodeTopology, node_topology, parameter_unit_info
 from flextool.assistant.registry import Fit, make_tool
 from flextool.assistant.unit_wording import (
@@ -34,10 +34,10 @@ from flextool.assistant.unit_wording import (
 )
 
 LIST_HINT = "use name_contains or member to narrow the list"
-#: get_entity shows a map of at most this many rows as its table, a longer one as a summary (P3 §4.7).
+#: get_entity shows a map of at most this many rows as its table, a longer one as a summary.
 ENTITY_TABLE_ROWS = 6
 VALUE_HINT = "name an entity, or narrow with entity_class"
-#: One get_parameter call reads at most this many parameters and entities (P0 §4.3, batching 2026-11-08).
+#: One get_parameter call reads at most this many parameters and entities.
 MAX_PARAMETERS = 10
 MAX_ENTITIES = 20
 CELLS_HINT = "name fewer parameters or entities, or split the call"
@@ -94,7 +94,7 @@ def _names(byname: tuple[str, ...]) -> list[str]:
 
 def _description(text: str | None) -> str | None:
     """An entity's description for a result (a user string, cut to :data:`DESCRIPTION_MAX`); ``None`` when it has
-    none (P3 §2.4).  The payload is redacted when it is sent."""
+    none.  The payload is redacted when it is sent."""
     return cap_text(text, DESCRIPTION_MAX) if text and text.strip() else None
 
 
@@ -234,7 +234,7 @@ def _check_parameter(db: _db.InputDB, entity_class: str, parameter: str) -> None
 def value_record(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView, entity_class: str,
                  byname: tuple[str, ...], parameter: str, *, max_rows: int,
                  time_range: tuple[str, str] | None = None) -> dict:
-    """The value record of one (entity, parameter) in the scenario (P0 §4.3).  For an entity that is not part of
+    """The value record of one (entity, parameter) in the scenario.  For an entity that is not part of
     the scenario: ``used_in_scenario: false``, the note on it first, a stored value as stored (not used), and no
     default shown as if it applied."""
     record: dict[str, Any] = {"entity": _names(byname), "parameter": parameter, "scenario": view.scenario}
@@ -582,7 +582,7 @@ def _cell(ctx: AssistantContext, db: _db.InputDB, view: _db.ScenarioView, entity
 
 
 def _parameter_table(ctx: AssistantContext, args: dict) -> Fit:
-    """get_parameter with lists (P0 §4.3, batching 2026-11-08): a row per (entity, parameter), what the rows
+    """get_parameter with lists: a row per (entity, parameter), what the rows
     share in the header."""
     source, db, notes = _open(ctx, args)
     entity_class = str(args["entity_class"])
@@ -817,9 +817,9 @@ COMPARE_COLUMNS = ["alternative", "alternative_a", "alternative_b", "entity_clas
 def _difference_alternatives(ia: Any, ib: Any, va: _db.ScenarioView, vb: _db.ScenarioView) -> list[str]:
     """The alternatives that make the two scenarios differ in one value, the row's ``alternative`` first: each
     winner (b's, then a's) that the other scenario does not have; when both winners are in both scenarios (the
-    ranks differ), b's alone (Cycle 1 critique M1).  When b's and a's winners are both missing from the other
+    ranks differ), b's alone.  When b's and a's winners are both missing from the other
     scenario, both make the difference: the row is credited to b's, and the ``alternative`` filter finds it by
-    either (Cycle 1 review m1)."""
+    either."""
     candidates = [(ib, va), (ia, vb)]
     own = [item.alternative for item, other in candidates if item is not None and item.alternative not in other.rank]
     if own:
@@ -866,7 +866,7 @@ def compare_inputs(ctx: AssistantContext, args: dict) -> Fit:
         alt_a = ia.alternative if ia is not None else None
         alt_b = ib.alternative if ib is not None else None
         # Entities share a row only when their values are the same: the key hashes the whole value, not its
-        # summary (Cycle 1 review M1).
+        # summary.
         group_key = (alternative, alt_a, alt_b, cls, param,
                      _values.value_key(pa) if ia is not None else None,
                      _values.value_key(pb) if ib is not None else None)
@@ -945,7 +945,7 @@ def compare_inputs(ctx: AssistantContext, args: dict) -> Fit:
 # ---------------------------------------------------------------------------------------------------------
 # Registry entries
 
-_ENTITY = {"type": "array", "items": {"type": "string"}}     # P0-D7: one name per dimension
+_ENTITY = {"type": "array", "items": {"type": "string"}}     # one name per dimension
 _NAMES = {"type": "array", "items": {"type": "string"}}
 _ENTITIES = {"type": "array", "items": _ENTITY}
 _SOURCE = {"type": "string"}

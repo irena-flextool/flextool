@@ -1,4 +1,4 @@
-"""What every FlexTool modal dialog shares (moved from ``assistant/notices.py``, design §4.4): :class:`ModalBase`
+"""What every FlexTool modal dialog shares: :class:`ModalBase`
 and the helpers it uses.
 
 :class:`ModalBase` is a ``Toplevel`` that is transient of its parent only when the parent is viewable (a transient
@@ -9,7 +9,8 @@ only once the dialog is viewable (retrying for at most 5 s), and gives a grab an
 closes — also when it is destroyed with its parent.  With *return_invokes* the Return key invokes the focused
 button (``ttk.Button`` does not); *modal* ``False`` skips the grab.  A dialog being destroyed retires its Tk
 variables on the Tk thread (:func:`retire_variable`), so the garbage collector never needs the Tk thread for them on
-a worker thread.  Tk thread only.
+a worker thread; :func:`release_all_bindings` frees the ``bind_all`` commands of a window that closes.  Tk thread
+only.
 """
 from __future__ import annotations
 
@@ -213,7 +214,8 @@ class ModalBase(tk.Toplevel):
         self.modal = modal
         self.grab = ModalGrab(self, focus=self.initial_focus)
         self._parent = parent
-        self.bind("<Destroy>", self._retire, add="+")
+        self.bind("<Destroy>", self._release_grab, add="+")
+        retire_on_destroy(self)
 
     def _invoke_focused(self, _event: tk.Event) -> str | None:  # type: ignore[type-arg]
         """Return: invoke the focused button of this dialog (a ``ttk.Button`` only reacts to the space bar)."""
@@ -227,18 +229,9 @@ class ModalBase(tk.Toplevel):
             return "break"
         return None
 
-    def _retire(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """The dialog is being destroyed (closed, or with its parent): on the Tk thread, give the grab back and
-        retire its Tk variables (review G18, C7-m5).  A closed dialog lives on in reference cycles (its widgets
-        name it as their master) until the cyclic garbage collector runs, on whichever thread allocates then — a
-        worker's.  A variable's ``__del__`` there would call Tcl, which waits for the Tk thread, which may itself
-        be waiting for that worker.  A retired variable is unset and its trace commands deleted here, and its
-        ``_tk`` is ``None``, so its later ``__del__`` returns at once (tkinter's own guard)."""
-        if event.widget is not self:
-            return
-        self.grab.release()
-        for var in _tk_variables(vars(self).values()):
-            retire_variable(var)
+    def _release_grab(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        if event.widget is self:
+            self.grab.release()
 
     def initial_focus(self) -> tk.Misc | None:
         return None
@@ -290,6 +283,24 @@ def _tk_variables(values: object) -> list[tk.Variable]:
     return found
 
 
+def retire_on_destroy(window: tk.Misc) -> None:
+    """When *window* is destroyed (closed, or with its parent), retire its Tk variables on the Tk thread: those
+    among its attributes and one level into the dicts, lists and tuples among them (:func:`retire_variable`).
+
+    A closed window lives on in reference cycles (its widgets name it as their master) until the cyclic garbage
+    collector runs, on whichever thread allocates then — a worker's.  A variable's ``__del__`` there would call
+    Tcl, which waits for the Tk thread, which may itself be waiting for that worker.  A retired variable is unset
+    and its trace commands deleted here, and its ``_tk`` is ``None``, so its later ``__del__`` returns at once
+    (tkinter's own guard)."""
+
+    def retire(event: tk.Event) -> None:  # type: ignore[type-arg]
+        if event.widget is window:
+            for var in _tk_variables(vars(window).values()):
+                retire_variable(var)
+
+    window.bind("<Destroy>", retire, add="+")
+
+
 def retire_variable(var: tk.Variable) -> None:
     """Unset *var* in Tcl and delete its trace commands now (Tk thread), so its ``__del__`` needs no Tcl later."""
     if getattr(var, "_tk", None) is None:
@@ -299,3 +310,22 @@ def retire_variable(var: tk.Variable) -> None:
     except tk.TclError:
         pass
     var._tk = None
+
+
+def release_all_bindings(widget: tk.Misc, bindings: list[tuple[str, str]]) -> None:
+    """Undo ``bind_all`` calls of *widget*: *bindings* holds ``(sequence, funcid)`` as ``bind_all`` returned them.
+
+    A ``bind_all`` command outlives ``unbind_all`` and the widget (it is the root's, or registered without cleanup
+    before Python 3.12), holding the bound method and through it the window.  The ``all`` binding of a sequence is
+    removed only while it is still this command's (another window may have bound the sequence since), and the
+    command is deleted (and dropped from the root's cleanup list, which would delete it again)."""
+    root = widget._root()
+    for sequence, funcid in bindings:
+        try:
+            if funcid in widget.tk.call("bind", "all", sequence):
+                widget.unbind_all(sequence)
+            widget.tk.deletecommand(funcid)
+        except tk.TclError:
+            pass
+        if root._tclCommands is not None and funcid in root._tclCommands:
+            root._tclCommands.remove(funcid)

@@ -42,8 +42,8 @@ STUB = Path(__file__).resolve().parents[1] / "run_record" / "_stub_engine.py"
 
 @pytest.fixture
 def manager(tmp_path, monkeypatch) -> ExecutionManager:
-    monkeypatch.setattr(em, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
-    monkeypatch.setattr(_commands, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
+    monkeypatch.setattr(em, "scope_command", list)
+    monkeypatch.setattr(_commands, "scope_command", list)
     return ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
 
 
@@ -78,6 +78,19 @@ def test_the_gui_writes_the_log_and_hides_the_marker(manager, tmp_path):
     assert "done" in lines and not any(line.startswith(MARKER) for line in lines)
     # The engine exited 0 without finishing its record (a stub): the GUI finished it.
     assert record["state"] == "succeeded" and record["error"]["type"] == "RecordIncomplete"
+
+
+def test_the_gui_starts_the_engine_with_the_malloc_arena_cap_unless_one_is_set(manager, tmp_path, monkeypatch):
+    """glibc reads ``MALLOC_ARENA_MAX`` when a process starts: the window's engine gets ``4`` in its environment,
+    or the value the window's environment has."""
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
+    job = _stub_job(manager, tmp_path / "output_parquet" / "capped", "env-exit0")
+    manager._run_job(job)
+    assert "MALLOC_ARENA_MAX=4" in job.stdout_lines
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "2")
+    job = _stub_job(manager, tmp_path / "output_parquet" / "own", "env-exit0")
+    manager._run_job(job)
+    assert "MALLOC_ARENA_MAX=2" in job.stdout_lines
 
 
 def test_a_job_killed_from_the_gui_is_recorded_as_killed(manager, tmp_path):
@@ -144,6 +157,7 @@ def _start_sleeping_job(manager: ExecutionManager, folder: Path) -> tuple[Execut
     """A ``sleep`` stub job in a plain thread, returned once its engine has written its record."""
     job = _stub_job(manager, folder, "sleep")
     job.source_name = "model.sqlite"
+    job.source_path = folder.parent.parent / "input_sources" / "model.sqlite"
     worker = threading.Thread(target=manager._run_job, args=(job,), daemon=True)
     worker.start()
     _wait_for(lambda: job.run_record_folder is not None and "sleeping" in manager.get_stdout(job.job_id),
@@ -155,7 +169,10 @@ def test_removing_the_source_records_the_kill_and_closing_waits_for_it(manager, 
     folder = tmp_path / "output_parquet" / "scen"
     job, worker = _start_sleeping_job(manager, folder)
 
-    manager.remove_jobs_for_source("model.sqlite")
+    # An external source of the same name is another source: its removal leaves this job alone.
+    manager.remove_jobs_for_source(tmp_path / "elsewhere" / "model.sqlite")
+    assert manager.get_jobs() == [job]
+    manager.remove_jobs_for_source(tmp_path / "input_sources" / "model.sqlite")
     assert manager.get_jobs() == []
     # Closing FlexTool right away: cleanup waits for the worker of the job already taken off the list.
     manager.cleanup()
@@ -193,8 +210,8 @@ def test_cleanup_keeps_calling_its_progress_callback_while_it_waits(manager):
 
 
 def test_the_list_is_refreshed_after_the_record_is_finished(tmp_path, monkeypatch):
-    monkeypatch.setattr(em, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
-    monkeypatch.setattr(_commands, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
+    monkeypatch.setattr(em, "scope_command", list)
+    monkeypatch.setattr(_commands, "scope_command", list)
     folder = tmp_path / "output_parquet" / "scen"
     at_status: list[str] = []
     at_close: list[str] = []
@@ -372,7 +389,7 @@ def test_a_minimal_record_replaces_only_an_older_finished_record(manager, tmp_pa
 
 def test_the_gui_command_names_its_launcher_and_the_spreadsheet(manager, tmp_path):
     xlsx = tmp_path / "input_sources" / "model.xlsx"
-    job = ExecutionJob(job_id=0, scenario_name="scen", output_subdir="scen_1", is_xlsx_source=True, xlsx_path=xlsx,
+    job = ExecutionJob(job_id=0, scenario_name="scen", output_subdir="scen_1", is_xlsx_source=True, source_path=xlsx,
                        input_db_url="sqlite:///" + str(tmp_path / "intermediate" / "model.sqlite"))
     cmd = manager._build_run_command(job, tmp_path / "work")
 
@@ -443,17 +460,20 @@ def test_a_failed_folder_with_an_earlier_runs_parquet_is_not_checkable(project):
 
 def test_the_viewer_leaves_out_failed_folders_and_keeps_their_place(project):
     settings = ProjectSettings()
-    settings.executed_scenario_order = ["bad_1", "good_1", "old_1"]
+    # The saved order holds the settings keys (source|scenario) of the folders bad_1, good_1, old_1.
+    settings.executed_scenario_order = ["1|bad", "1|good", "1|old"]
     saves: list[int] = []
     viewer = SimpleNamespace(_project_path=project, _settings=settings,
                              _schedule_settings_save=lambda: saves.append(1))
+    viewer._folder_keys = ResultViewer._folder_keys.__get__(viewer)
+    viewer._key_folders = ResultViewer._key_folders.__get__(viewer)
 
     listed = ResultViewer._scan_scenarios(viewer)
 
     # Nothing checked: every folder on disk, minus those whose latest run did not succeed, in the saved order
-    # with the new folders (alphabetical) after it.
+    # with the new folders (alphabetical) after it.  The list holds folders, the settings their keys.
     assert listed == ["good_1", "old_1"]
-    assert settings.executed_scenario_order == ["bad_1", "good_1", "old_1", "csv_1", "live_1"]
+    assert settings.executed_scenario_order == ["1|bad", "1|good", "1|old", "1|csv", "1|live"]
     assert saves == [1]
 
 
@@ -509,6 +529,71 @@ def test_the_post_batch_comparison_leaves_out_a_success_without_new_parquet(mana
     (aux,) = [j for j in manager._jobs if j.job_type is JobType.OUTPUT_ACTION]
     assert aux.stdout_lines[0] == "Left out a: the run wrote no parquet"
     assert manager._comparison_scenarios == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succeeded(manager, monkeypatch, exit_code):
+    """The comparison of b and c with pngs and a workbook: on success the window's callback gets the folders and
+    the workbook (in the project folder, as the Gen. button writes it, of 2 members); the manager never writes the
+    settings itself (before, it wrote folder names into the key lists, also after a failed comparison, from its
+    own thread)."""
+    _run_folder(manager.project_path, "b", state="succeeded")
+    _run_folder(manager.project_path, "c", state="succeeded")
+    manager.settings.auto_generate_comp_plots = True
+    manager.settings.auto_generate_comp_excel = True
+    manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("bc", start=10)]
+    done: list[tuple] = []
+    manager._on_comparison_done = lambda *args: done.append(args)
+
+    class FakePopen:
+        def __init__(self, cmd, **kwargs):
+            self.stdout = iter(())
+            self.pid = 0
+
+        def wait(self):
+            return exit_code
+
+    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
+    manager._run_post_execution()
+
+    expected = [(manager.project_path, ["b", "c"], True, "compare_2_scens.xlsx")]
+    assert done == (expected if exit_code == 0 else [])
+    assert (manager.settings.comp_plots_scenarios, manager.settings.comp_excel_scenarios) == ([], [])
+
+
+@pytest.mark.parametrize("dispatch_box, debug", [(False, "off"), (True, "basic")])
+def test_the_post_batch_comparison_runs_the_gen_buttons_command(manager, monkeypatch, dispatch_box, debug):
+    """Auto-gen of both comparison outputs runs exactly the command of the Gen. buttons over the same folders, so
+    the Png settings' "Dispatch plots" box and Debug apply, the viewer's comparison parquet is written and the
+    workbook goes to the project folder (before: --dispatch-plots whatever the box, no --debug, no
+    --comparison-parquet-dir, no --excel-dir)."""
+    _run_folder(manager.project_path, "b", state="succeeded")
+    _run_folder(manager.project_path, "c", state="succeeded")
+    manager.settings.auto_generate_comp_plots = True
+    manager.settings.auto_generate_comp_excel = True
+    manager.settings.comparison_plot_settings.dispatch_plots = dispatch_box
+    manager.settings.debug_level = debug
+    manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("bc", start=10)]
+    commands: list[list[str]] = []
+
+    class FakePopen:
+        def __init__(self, cmd, **kwargs):
+            commands.append(list(cmd))
+            self.stdout = iter(())
+            self.pid = 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
+    manager._run_post_execution()
+
+    actions = OutputActionManager(manager.project_path, manager.settings)
+    gen = actions._build_comparison_cmd([(0, "b"), (0, "c")], plots=True, excel=True)
+    assert commands == [gen]
+    assert ("--dispatch-plots" in gen, any(a.startswith("--debug") for a in gen)) == (dispatch_box, dispatch_box)
+    assert gen[gen.index("--excel-dir") + 1] == str(manager.project_path)
+    assert "--comparison-parquet-dir" in gen
 
 
 @pytest.fixture

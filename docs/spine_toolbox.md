@@ -175,7 +175,9 @@ also writes the data drawn in each plot as a CSV file next to the plot (or add
 
 Outputs under `projects/<Name>/output_parquet/<scenario>/` are discovered
 automatically by the FlexTool GUI — the folder name is the result identity. A
-Toolbox-produced scenario appears under "source 0" in the GUI, which is cosmetic.
+Toolbox-produced scenario appears under "source 0" in the GUI, which is cosmetic
+(also when its name ends in digits, such as `base_2030`: the run record names the
+scenario, so the folder is not taken for scenario `base` of source 2030).
 Conversely, the Toolbox can run a project built in the GUI: point the **Input
 data** Data Store at `projects/<Name>/input_sources/<db>.sqlite` and set
 `templates/project_folder.txt` to `projects/<Name>`.

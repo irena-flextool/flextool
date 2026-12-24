@@ -15,7 +15,8 @@ item 6.
   files and flags warn on an unlisted name and pass it. Project import screens shipped files with the run's own
   rule for an untrusted file (`_solver_dispatch.untrusted_option_file_problems`: `validate_solver_option` +
   `check_database_solver_option` per line) and holds a refused one back as `<solver>.opt.review`; export's
-  privacy screen is the engine-free `flextool/_solver_option_rules.py`.
+  privacy screen (`_solver_dispatch.screen_solver_option_file`) reads the same path and server tables as a run
+  (`is_path_option` / `is_server_option`, built from the catalogue).
 - **Trust follows the source, per folder of the ladder (so per file).** A folder the run found by itself (ladder tiers
   2-4, and the GUI's `--workspace-solver-config-dir` folders) is trusted only when its parent (the workspace, or
   the project for `projects/<P>/solver_config`) is in `trusted_workspaces` of the settings file
@@ -28,8 +29,7 @@ item 6.
 - **Adding and removing trust.** Only `ensure_runtime_files` (when it creates `solver_config/` or finds only
   unedited templates, `holds_only_flextool_defaults`), the GUI's project create / open
   (`note_project_set_up_here`: only with nothing received waiting, `awaits_review`) and the GUI's explicit "trust
-  this workspace / project" add to the list; project import, the first-open rename of `imported_solver_config/`
-  and project deletion take the path off (`forget_trusted_folder`); nothing inside a workspace
+  this workspace / project" add to the list; project import and project deletion take the path off (`forget_trusted_folder`); nothing inside a workspace
   (`templates/project_folder.txt` included) is a trust anchor. An entry is bound to the folder trusted
   (`folder_identity`: device + inode + birth time, Windows volume serial + file ID + creation time, `st_ctime`
   before Python 3.12; ext4 reuses a deleted folder's inode at once, so the birth time is needed, and a stored one

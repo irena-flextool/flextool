@@ -12,7 +12,6 @@ import pytest
 from polar_high import Problem
 
 from flextool.engine import build_flextool
-from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from polar_high import Param
 
 from tests._support.load import (
@@ -128,15 +127,6 @@ def test_non_empty_load_folder_raises(scenario_run, tmp_path):
     moved = dataclasses.replace(run, load_folder=tmp_path)
     with pytest.raises(RuntimeError, match="is not empty"):
         load_scenario(moved)
-
-
-def test_clone_refuses_an_evicted_provider():
-    """A clone of a provider with evicted frames would read them as absent instead of raising."""
-    p = FlexDataProvider()
-    p.put("solve_data/x", pl.DataFrame({"a": [1]}))
-    p._evicted["solve_data/y"] = "group_1"
-    with pytest.raises(ValueError, match="evicted frames"):
-        clone_provider(p)
 
 
 def test_enum_provider_needs_axis_enums_flag(scenario_run):

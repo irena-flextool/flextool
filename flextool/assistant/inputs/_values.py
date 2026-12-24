@@ -278,7 +278,7 @@ def stored_shape(value: Any) -> str:
 
 def shape_of(entity_class: str, parameter: str, entity: str, value: Any) -> tuple[str, str | None]:
     """``(shape, shape_note)`` of a stored value (P0 §4.3, in order)."""
-    from flextool.assistant.inputs._schema import ranks_in_words, shipped_schema
+    from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
     from flextool.engine.input._param_shapes import (
         PARAM_ALLOWED_SHAPES,
         _FACET_SHAPES,

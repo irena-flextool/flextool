@@ -1,5 +1,5 @@
 """T-d3a: the stochastic stage of the market design that a rolling ``separate_dispatch`` solve becomes (data version
-88; design rev 7.1 §2.5, D3) has the ``market`` non-anticipativity role: across its forecasts it ties only what it
+88) has the ``market`` non-anticipativity role: across its forecasts it ties only what it
 fixes, the units online of the group ``fix_in_uc``.
 
 Model: lp_snapshot's patch ``rsd_storage_reserve`` = ``rolling_separate_dispatch.json`` (the design ``1week_rolling``,
@@ -130,6 +130,7 @@ def test_coarse_processes_kept_fine_only_where_tied(market, kept):
     d = SimpleNamespace(
         na_market_ties=frame(kind=["online"], p=["uc"]) if market else None,
         process_source_sink=frame(p=procs, source=procs, sink=["elec"] * 3),
+        dt=frame(d=["p_A", "p_A", "p_B", "p_B"], t=["t1", "t2", "t1", "t2"]),
         dt_non_anticipativity=frame(d=["p"], t=["t1"]),
         period_branch_full=frame(d=["p", "p", "p"], b=["p", "p_A", "p_B"]),
         period_in_use_set=frame(d=["p_A", "p_B"]),

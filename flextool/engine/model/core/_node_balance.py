@@ -50,8 +50,10 @@ def _eq_node_balance(b: _Build) -> None:
     #   h = Δt·ln(1 + self_discharge_loss[n,d,t]),  α = h/(1 − e^{−h}) − 1,  β = 1 − h/(e^{h} − 1)
     #   S⁻ = the state the step starts from: v_state[n,d′,t⁻] by the binding method, v_state_rp_start at a
     #        representative block's first step, the fix_start start state / the roll carry at an open chain's
-    #        first step, v_state[n,d,t] where the chain is open with neither
-    #   + start terms of open-start nodes (fix_start in the first solve, the roll carry in continuation solves)
+    #        first step, the upper plan's start of a later period of a roll (period_start_first), v_state[n,d,t]
+    #        where the chain is open with neither
+    #   + start terms of open-start nodes (fix_start in the first solve, the roll carry in continuation solves) and
+    #     of a later period of a roll that starts from the upper plan (_period_start_terms)
     #   + (B[n,d] − B_prev[n])·(1 − β[n,d,t])   at the seams of a max holding time (_storage_holding.seam_terms)
     #   = −inflow[n,d,t]
     #   ∀ (n,d,t) ∈ nodeBalance_dt, n ∉ nodeStateBlock ∪ nodeCoarse;   Δt = step_duration[d,t]
@@ -108,6 +110,7 @@ def _node_balance_terms(b: _Build) -> dict:
         terms.update(_state_change_terms(b))
         terms.update(_fix_start_terms(b))
         terms.update(_roll_continue_terms(b))
+        terms.update(_period_start_terms(b))
         terms.update(_open_start_loss_terms(b))
     return terms
 
@@ -227,7 +230,10 @@ def _state_change_terms(b: _Build) -> dict:
         else:
             prev = Lag(v_state, link.lag, "t", link.col)
         now = v_state if link.all_steps else Where(v_state, link.lag.select("d", "t").unique())
-        terms[link.key] = _weighted_change(b, Where(prev, link.nodes), Where(now, link.nodes))
+        # A binding method's nodes may come in several links (bind_within_period nodes with a period start,
+        # _self_discharge.period_start_first): each its own term.
+        key = link.key if link.key not in terms else f"{link.key}_{len(terms)}"
+        terms[key] = _weighted_change(b, Where(prev, link.nodes), Where(now, link.nodes))
     if b.has_rp:
         nodes = d.nodeState_rp
         first_dt = d.rp_block_first.select("d", "t").unique()
@@ -258,16 +264,6 @@ def _state_lag_cross_period(v_state: Var, lag_frame: pl.DataFrame):
     return Sum(Where(v_state_back, lag), over=("d_back", "t_back"))
 
 
-def _cyclic_nodes(b: _Build) -> "pl.DataFrame | None":
-    """Storage nodes whose chain closes on itself within the solve (_self_discharge.cyclic_nodes)."""
-    return _self_discharge.cyclic_nodes(b.d)
-
-
-def _open_start_nodes(b: _Build) -> "pl.DataFrame | None":
-    """Storage nodes whose chain starts open at the solve's first step (_self_discharge.open_start_nodes)."""
-    return _self_discharge.open_start_nodes(b.d)
-
-
 def _keep_prev_values(b: _Build, frame: pl.DataFrame) -> pl.DataFrame:
     """``frame`` (n, d, t, value) × (1 − β) of its step: a start energy weighted as the step's previous state."""
     loss = b.self_discharge
@@ -279,7 +275,7 @@ def _keep_prev_values(b: _Build, frame: pl.DataFrame) -> pl.DataFrame:
 
 
 def _fix_start_terms(b: _Build) -> dict:
-    """nodeBalance_eq start terms of open-start nodes (_open_start_nodes) with fix_start."""
+    """nodeBalance_eq start terms of open-start nodes (_self_discharge.open_start_nodes) with fix_start."""
     # ─── fix_start terms (in nodeBalance_eq) ─────────────────────────────────
     #   − v_state[n,d,t]·(1 + α[n,d,t])·state_unitsize[n]
     #   + (1 − β[n,d,t])·state_start[n]·(existing[n,d] + invested[n,d]·su[n]
@@ -380,11 +376,12 @@ def _roll_continue_terms(b: _Build) -> dict:
     # A node continues from the latest state realised before this solve at its own or a lower nesting level (the
     # previous roll, the previous solve of a sequence, the dispatch below a storage solve; roll_continue_state, MWh,
     # carried by the cascade: RealizedTimeline.state_at).  α, β: the self-discharge weights of an open-start node
-    # (_self_discharge).  A cyclic node (_cyclic_nodes) cycles within the solve and takes no carry (how_to/solve_sequences.md
+    # (_self_discharge).  A cyclic node (_self_discharge.cyclic_nodes) cycles within the solve and takes no carry (how_to/solve_sequences.md
     # rolling notes); a bind_within_solve node of a rolling roll that continues from a carried state is bind_forward_only
     # in that roll (_run_model._rolling_storage._anchor_cyclic_in_rolling) and takes the carry here, its horizon end in
-    # storage_state_roll_anchor / _close; a representative-period node starts each block from v_state_rp_start (no carry).  Nodes of
-    # neither kind outside the open-start set take the unweighted form.
+    # storage_state_roll_anchor / _close; a representative-period node starts each block from v_state_rp_start (no carry).  Every carried
+    # node is an open-start node (each node has one per-solve binding method, so carried − cyclic − rp ⊆
+    # bind_forward_only ∪ block_open ∪ scope_carry); without self-discharge the weights are 1.
     d = b.d
     first = _self_discharge.roll_first(d)
     if first is None:
@@ -394,24 +391,41 @@ def _roll_continue_terms(b: _Build) -> dict:
     handed_over = (d.p_roll_continue_state.frame
                    .join(first, on="n", how="inner")
                    .select("n", "d", "t", "value"))
-    open_start = _open_start_nodes(b)
-    if loss is None or open_start is None:
+    if loss is None:
         terms: dict = {"roll_continue_state": -(Where(b.v_state, first) * su)}
         if handed_over.height > 0:
             terms["roll_continue_value"] = Param(("n", "d", "t"), handed_over)
         return terms
-    weighted = first.join(open_start, on="n", how="semi")
-    plain = first.join(open_start, on="n", how="anti")
     terms = {}
-    if weighted.height > 0:
-        terms["roll_continue_state"] = -(Where(b.v_state, weighted) * loss.keep_now * su)
-    if plain.height > 0:
-        terms["roll_continue_state_rp"] = -(Where(b.v_state, plain) * su)
+    if first.height > 0:
+        terms["roll_continue_state"] = -(Where(b.v_state, first) * loss.keep_now * su)
     if handed_over.height > 0:
-        value = pl.concat([_keep_prev_values(b, handed_over.join(weighted.select("n"), on="n", how="semi")),
-                           handed_over.join(weighted.select("n"), on="n", how="anti")], how="vertical")
-        terms["roll_continue_value"] = Param(("n", "d", "t"), value)
+        terms["roll_continue_value"] = Param(("n", "d", "t"), _keep_prev_values(b, handed_over))
     return terms
+
+
+def _period_start_terms(b: _Build) -> dict:
+    """nodeBalance_eq start terms of a later period of a rolling roll that starts from the upper solve's plan."""
+    # ─── period-start terms (in nodeBalance_eq) ──────────────────────────────
+    #   − v_state[n,d,t]·(1 + α[n,d,t])·state_unitsize[n] + (1 − β[n,d,t])·period_start[n,d]
+    #   ∀ (n,d,t) ∈ period_start_first: n ∈ bind_within_period, d a period that the roll begins after its first
+    #     period and does not hold to its last step (it ends at the horizon end), t = d's first step
+    # Where an upper solve fixes the node by quantity or usage (a representative-period level plan, fix_quantity,
+    # fix_usage, follow_quantity) and hands its plans for d, the period starts from the level the upper's plan
+    # restarts from there (period_start, MWh; _run_model._nested_storage._later_period_starts), as a roll that
+    # begins d does (the borrowed carry, _roll_continue_terms).  The step has no wrap to d's own last step in the
+    # roll (_self_discharge.state_links): that is the horizon end, which the upper solve fixes, so the wrap would
+    # start d from the upper's level at the horizon end.  α, β: the self-discharge weights (1 and 0 without a loss).
+    cells = _self_discharge.period_start_first(b.d)
+    if cells is None:
+        return {}
+    schema = b.v_state.frame.schema
+    cells = cells.with_columns([pl.col(c).cast(schema[c], strict=False) for c in ("n", "d", "t")])
+    keys = cells.select("n", "d", "t")
+    loss = b.self_discharge
+    state = Where(b.v_state, keys) if loss is None else Where(b.v_state, keys) * loss.keep_now
+    return {"period_start_state": -(state * b.d.p_state_unitsize),
+            "period_start_value": Param(("n", "d", "t"), _keep_prev_values(b, cells))}
 
 
 def _open_start_loss_terms(b: _Build) -> dict:
@@ -560,7 +574,7 @@ def _eq_storage_follow_quantity(b: _Build) -> None:
         # roll whose horizon reaches it) and, for a storage bound over periods in this solve (bind_within_solve,
         # bind_forward_only), at the end of each period whose last step the horizon holds; clipped as L.  The
         # node's upward balance slack fills a floor the storage cannot reach (a configuration error before the
-        # upper solve without one, D17: _run_model._rp_methods._check_nested_storage_plan).  A fix_end /
+        # upper solve without one: _run_model._rp_methods._check_nested_storage_plan).  A fix_end /
         # fix_start_end of the user at the end of the model wins (warning W-0648 where it is below F).  Where a floor and storage_follow_quantity_ge fall on one step, only the floor is written.
         b.m.add_cstr(
             "storage_follow_quantity_floor",
@@ -598,9 +612,9 @@ def _eq_storage_usage_fix(b: _Build) -> None:
     # the solve instance to the horizon end, each window pro rata to its hours
     # in that span, less the usage the instance's earlier rolls realised in the
     # period — so a rolling lower level uses at most what the upper planned.
-    # The section term exists for min_load_efficiency units only.  The
-    # process sink/source coefficient ratio is not applied (nor in the
-    # source-side variable cost); it is 1 in every current dataset.
+    # The section term exists for min_load_efficiency units only.  On a direct
+    # unit slope and section carry the unit's sink/source conversion_flow_coeff
+    # ratio (k_sink/k_src, 1/k_src), as in nodeBalance_eq.
     nodes = d.n_fix_storage_usage.select("n")
 
     def _arcs_at_node(arcs: pl.DataFrame, side: str) -> pl.DataFrame:

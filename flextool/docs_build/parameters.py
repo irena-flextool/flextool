@@ -24,7 +24,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from flextool.assistant.inputs._schema import ranks_in_words, shipped_schema
+from flextool.assistant.inputs._schema import shape_sentence, shape_tokens
+from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 from flextool.units_of_measure import bracket
 from flextool.assistant.inputs._units import parameter_unit
 from flextool.export_to_tabular.formatting import description_cell_value
@@ -32,8 +33,6 @@ from flextool.sqlite_url import read_only_sqlite_url_string, sqlite_file_path
 
 PAGE_TITLE = "Parameter catalogue"
 
-#: The description's own shape sentence: "Constant, period or time." / "Constant or period.".
-_SHAPE_SENTENCE_RE = re.compile(r"(?<![\w-])(Constant[^.]*\.)")
 #: Its tokens: (the allow-list shape name, map rank).  ``stochastic time`` has no allow-list shape.
 _SENTENCE_TOKENS: dict[str, tuple[str | None, int]] = {
     "constant": ("SCALAR", 0), "period": ("MAP_PERIOD", 1), "time": ("MAP_TIME", 1),
@@ -171,7 +170,7 @@ def _sentence_shapes(sentence: str, value_types: tuple[tuple[str, int], ...]) ->
     ranks are the schema's; else the sentence verbatim."""
     from flextool.engine.input._param_shapes import Shape, allowed_shapes_in_words
 
-    tokens = [t.strip().lower() for t in re.split(r",|\bor\b", sentence.rstrip(".")) if t.strip()]
+    tokens = shape_tokens(sentence)
     if not tokens or any(t not in _SENTENCE_TOKENS for t in tokens):
         return sentence
     if {_SENTENCE_TOKENS[t][1] for t in tokens} != _schema_ranks(value_types):
@@ -233,8 +232,8 @@ def parameter_record(entity_class: str, parameter: str) -> ParameterRecord:
             shapes = f"{shapes}, or {STOCHASTIC_TIME_WORDS}"
     elif _exact_rank_words(value_types):
         shapes = declared
-    elif sentence := _SHAPE_SENTENCE_RE.search(text):
-        shapes = _sentence_shapes(sentence.group(1), value_types)
+    elif sentence := shape_sentence(text):
+        shapes = _sentence_shapes(sentence, value_types)
     else:
         shapes = _index_shapes(text, value_types) or rank_words
     unit, unit_reason = parameter_unit(entity_class, parameter)

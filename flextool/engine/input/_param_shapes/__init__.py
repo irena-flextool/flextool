@@ -1,6 +1,6 @@
-"""Δ.17c — centralized parameter-shape resolver.
+"""Centralized parameter-shape resolver.
 
-The user's authoritative directive (Δ.17c dispatch, Gap C):
+The design rule:
 
     There is no guarantee that e.g. 2d_map is (period, time). There is
     multi-level reliance on different factors. The source of truth
@@ -33,8 +33,8 @@ This module implements those three things:
   (e.g. ``co2_max_period``).
 
 Why a centralized resolver and not per-helper column checks?
-The previous Δ.17b approach inferred the shape from the column names
-of the source frame.  That's flawed when:
+Inferring the shape from the column names of the source frame is
+flawed when:
 
 * A 2d_map column ordering depends on which dim was outermost in the
   Map — *e.g.* ``2d_map[time, period]`` writes a column ``[t, period]``
@@ -91,7 +91,8 @@ Modules
 -------
 
 * ``_types`` — :class:`Shape`, :class:`AxisName`, :class:`LeafKind`, :class:`ParamAxes`, :class:`ResolvedShape`.
-* ``_table`` — :data:`PARAM_ALLOWED_SHAPES` and the parameter sets kept with it.
+* ``_table`` — :data:`PARAM_ALLOWED_SHAPES` and the parameter sets kept with it (:data:`PERIOD_AXIS_PARAMS`: every
+  parameter with a period axis, for the input checks).
 * ``_source`` — reading a parameter frame / a view without some entities from the input source.
 * ``_labels`` — raw ``index_name`` label paths: normalisation, allow-list checks and their user messages.
 * ``_stochastic_time`` — stochastic-time entities and the load's folded emit frames.
@@ -115,6 +116,7 @@ from flextool.engine.input._param_shapes._types import (
 from flextool.engine.input._param_shapes._table import (
     LADDER_PARAMS,
     PARAM_ALLOWED_SHAPES,
+    PERIOD_AXIS_PARAMS,
     PERIOD_TIME_PARAMS,
     STOCHASTIC_TIME_PARAMS,
 )
@@ -152,7 +154,11 @@ from flextool.engine.input._param_shapes._broadcast import (
 # Private names that modules outside the package import.
 from flextool.engine.input._param_shapes._types import _SHAPE_AXES as _SHAPE_AXES
 from flextool.engine.input._param_shapes._table import _FACET_SHAPES as _FACET_SHAPES
-from flextool.engine.input._param_shapes._source import _run_memo as _run_memo, _view_without as _view_without
+from flextool.engine.input._param_shapes._source import (
+    _run_memo as _run_memo,
+    _run_memo_on as _run_memo_on,
+    _view_without as _view_without,
+)
 from flextool.engine.input._param_shapes._labels import (
     _SHAPE_LABELS as _SHAPE_LABELS,
     _infer_silent_default_labels as _infer_silent_default_labels,
@@ -169,6 +175,7 @@ __all__ = [
     "LADDER_PARAMS",
     "LeafKind",
     "PARAM_ALLOWED_SHAPES",
+    "PERIOD_AXIS_PARAMS",
     "PERIOD_TIME_PARAMS",
     "ParamAxes",
     "ResolvedShape",

@@ -43,7 +43,7 @@ from ._config import (
     USER_BOUND_SCALE_MAX,
     USER_BOUND_SCALE_MIN,
     resolve_scaling_config,
-    resolve_user_bound_scale_override,
+    clamp_user_bound_scale,
 )
 from ._layer2 import (
     Layer2Plan,
@@ -70,7 +70,7 @@ from ._guard import (
 )
 from ._guard import enforce as enforce_scaling_guard
 from ._guard import warn_could_not_run as warn_guard_could_not_run
-from ._quantity_types import QuantityType, lookup, resolve_group_capacity_type
+from ._quantity_types import QuantityType, resolve_group_capacity_type
 from ._report import format_console_summary, format_nonoptimal_hint, render_guard, write_report
 
 __all__ = [
@@ -101,7 +101,6 @@ __all__ = [
     "format_nonoptimal_hint",
     "get_explicit_option",
     "has_explicit_option",
-    "lookup",
     "lookup_cstr",
     "lookup_var",
     "mode_enables_layer1",
@@ -114,7 +113,7 @@ __all__ = [
     "resolve_group_capacity_type",
     "resolve_guard_mode",
     "resolve_scaling_config",
-    "resolve_user_bound_scale_override",
+    "clamp_user_bound_scale",
     "run_guard",
     "unscale_solution",
     "warn_guard_could_not_run",

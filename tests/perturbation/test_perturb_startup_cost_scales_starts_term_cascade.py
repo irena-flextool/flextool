@@ -1,7 +1,6 @@
 """Tier 6 perturbation test #3 — startup cost multiplier.
 
-Δ.22 — ported to the native-cascade harness.  Mutation targets
-``FlexData.p_startup_cost`` (dims ``(p, d)``) directly.
+Mutation targets ``FlexData.p_startup_cost`` (dims ``(p, d)``) directly.
 
 Scenario choice deviation
 -------------------------

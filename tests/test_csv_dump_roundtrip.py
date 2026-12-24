@@ -1,7 +1,7 @@
-"""Verify Step 2.5 item 20: ``--csv-dump`` round-trips through the
+"""Verify that ``--csv-dump`` round-trips through the
 :class:`FlexDataProvider`.
 
-The cascade in Step 2.5 runs purely in-memory by default; the
+The cascade runs purely in-memory by default; the
 ``--csv-dump`` flag toggles two snapshot paths:
 
 * ``data.dump_csvs(work_folder)`` — per-solve snapshot of every
@@ -14,7 +14,7 @@ The cascade in Step 2.5 runs purely in-memory by default; the
 This test runs a small fixture through :func:`run_chain_from_db` with
 ``csv_dump=True`` and asserts the round-trip materialises both shards.
 
-Hard rules from Step 2.5:
+Hard rules:
 
 * ``--csv-dump`` must NOT change cascade arithmetic — the LP / outputs
   are byte-equivalent regardless of the flag.  We don't re-assert the

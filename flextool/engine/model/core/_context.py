@@ -48,8 +48,7 @@ INDIRECT: tuple[str, ...] = (
 PIECEWISE: tuple[str, ...] = ("process_piecewise", "p_piecewise_slope", "p_piecewise_intercept")
 
 
-CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_period",
-                                "group_d_co2_capped", "p_window_fraction")
+CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_period", "group_d_co2_capped")
 
 
 CO2_CAP_TOTAL: tuple[str, ...] = ("p_co2_content", "p_co2_max_total",
@@ -96,9 +95,9 @@ RAMP: tuple[str, ...] = ("dt_ramp_link", "p_step_duration", "p_process_existing_
 RAMP_COST: tuple[str, ...] = ("p_unitsize", "p_ramp_cost_arc")
 
 
-# Checked whenever a group has capacity_margin_method = absolute: without period_invest or the group scaling the
-# capacity margin would be skipped without a word.
-CAPACITY_MARGIN: tuple[str, ...] = ("period_invest", "p_inv_group_cap")
+# Checked whenever a group has a capacity_margin_method: without period_invest the capacity margin would be skipped
+# without a word.
+CAPACITY_MARGIN: tuple[str, ...] = ("period_invest",)
 
 
 # Investment adds the units of the earlier investment periods still in service (the cohorts' cohort_alive,
@@ -136,12 +135,8 @@ def _check_covers_dt(d, field: str, feature: str, *, positive: bool = False, mes
     value that is not finite and above 0).
 
     co2_max_total multiplies each period's emissions by its years (``p_years_represented_d``); a period
-    without a row would silently drop out of the cap.  ``p_window_fraction`` is still required /
-    validated here for co2_max_period (CO2_CAP) even though its cap row no longer multiplies by it
-    directly (#38, Q22 replaced that with the cumulative ``p_co2_f_d_k`` carry, see
-    ``_co2_period_cap_with_carry``) — the check is cheap dt-completeness insurance kept for whatever
-    else may still read it. A zero fraction would set a window-fraction-driven cap to 0.  The loader
-    builds both Params over the dt periods, so a gap is a loader bug.
+    without a row would silently drop out of the cap.  The loader builds these Params over the dt
+    periods, so a gap is a loader bug.
 
     ``message``: for a gap the user can cause (an edited or partial ``solve_data`` CSV, a hand-built
     FlexData), the plain-English text of a ``FlexToolConfigError`` instead of the loader-bug

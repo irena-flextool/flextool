@@ -1,15 +1,17 @@
 """Quantity-type lookup table for FlexTool parameters.
 
-Derived from parameter_definition.description in
-templates/input_data_template.sqlite (see specs/h2_trade_scaling_regression_handoff.md
-and the autoscaler design).  This module maps every (parameter_name, entity_class)
-pair declared in the template to a QuantityType so the autoscaler can apply a
-semantically appropriate scaling factor per quantity.
+Derived from parameter_definition.description in the shipped schema.  This module maps
+every (parameter_name, entity_class) pair the current schema defines, and the node
+parameters the storage view turns the ``storage`` parameters into, to a QuantityType;
+nothing else (every run migrates the database first, so no reader meets an old name).
+``PARAMETER_TYPES`` is read by the docs build (the unit words of the parameter
+reference, :mod:`flextool.docs_build.parameters`); Layer 2 autoscaling never reads it
+— it types the LP's variables and constraints from :mod:`._layer2_types`.  The
+``QuantityType`` enum itself is shared with Layer 2.
 
 UNKNOWN entries are intentional: the source description either gives no unit or
 gives a context-dependent unit (e.g. [MW or MWh] on a group whose composition
-decides the unit).  The autoscaler MUST refuse to scale UNKNOWN parameters and
-instead surface them to the operator.
+decides the unit).
 """
 from __future__ import annotations
 
@@ -78,20 +80,10 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [MW] Capacity the group needs above its demand at every time step of an investment period (capacity_margin_method absolute).
     ('capacity_margin_relative', 'group'): QuantityType.FRACTION,
     # [-] Capacity margin as a share of the group's peak demand (capacity_margin_method relative_of_peak_demand).
-    ('capacity_margin', 'group'): QuantityType.POWER,
-    ('capacity_margin_share', 'group'): QuantityType.FRACTION,
-    # Pre-v80 names of capacity_margin_absolute / capacity_margin_relative, carried during the migration window
-    # (renamed by db_migration v80).
-    # Pre-v70 input-side names, carried during the migration window
-    # (renamed to input_share_max / input_share_min by db_migration v70).
-    ('capacity_max_coeff', 'unit__inputNode'): QuantityType.FRACTION,
     ('capacity_max_coeff', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity (existing + invested - retired) available to this edge's upper cap (maxToSink / maxFro...
-    ('capacity_min_coeff', 'unit__inputNode'): QuantityType.FRACTION,
     ('capacity_min_coeff', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity imposed as a lower cap on this edge when online (combined multiplicatively with the un...
-    # Legacy long-form aliases still present in the template DB until db_migration renames
-    # max_capacity_coefficient → capacity_max_coeff and min_capacity_coefficient → capacity_min_coeff.
     ('constraint_capacity_coeff', 'connection'): QuantityType.DIMENSIONLESS,
     # Puts the connection's capacity in service in each period on the left side of the user constraint (existing plus investments still in service...
     ('constraint_capacity_coeff', 'node'): QuantityType.DIMENSIONLESS,
@@ -114,10 +106,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Puts the storage capacity retired in each period on the left side of the user constraint. Coefficient per MWh.
     ('constraint_retired_capacity_coeff', 'unit'): QuantityType.DIMENSIONLESS,
     # Puts the capacity retired in each period on the left side of the user constraint. Coefficient per MW.
-    ('max_capacity_coefficient', 'unit__inputNode'): QuantityType.FRACTION,
-    ('max_capacity_coefficient', 'unit__outputNode'): QuantityType.FRACTION,
-    ('min_capacity_coefficient', 'unit__inputNode'): QuantityType.FRACTION,
-    ('min_capacity_coefficient', 'unit__outputNode'): QuantityType.FRACTION,
     ('co2_content', 'commodity'): QuantityType.EMISSION_INTENSITY,
     # [CO2 ton per MWh] Constant.
     ('co2_max_nested_method', 'group'): QuantityType.DIMENSIONLESS,
@@ -145,8 +133,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # How yr(order)+construction_lead_time snaps to a period boundary (immediate/closest_seam/previous_seam/next_seam) — an enum string, no physical unit.
     ('construction_lead_time_method', 'unit'): QuantityType.DIMENSIONLESS,
     # How yr(order)+construction_lead_time snaps to a period boundary (immediate/closest_seam/previous_seam/next_seam) — an enum string, no physical unit.
-    ('debug', 'model'): QuantityType.DIMENSIONLESS,
-    # Instruction set for performing model debugging and testing — a string toggle, no physical unit.
     ('constraint_period_method', 'constraint'): QuantityType.DIMENSIONLESS,
     # [hours] The window of a window_total user constraint.
     ('constraint_window', 'constraint'): QuantityType.DURATION,
@@ -165,43 +151,26 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Puts the capacity in service at the start of each period on the left side of the user constraint (before that period's investments and retir...
     ('constraint_cumulative_pre_built_capacity_coeff', 'unit'): QuantityType.DIMENSIONLESS,
     # Puts the capacity in service at the start of each period on the left side of the user constraint (before that period's investments and retir...
-    # Legacy long-form names still present in the template DB until migration runs (db_migration renames *_coefficient → *_coeff).
-    ('constraint_cumulative_pre_built_capacity_coefficient', 'connection'): QuantityType.DIMENSIONLESS,
-    ('constraint_cumulative_pre_built_capacity_coefficient', 'node'): QuantityType.DIMENSIONLESS,
-    ('constraint_cumulative_pre_built_capacity_coefficient', 'unit'): QuantityType.DIMENSIONLESS,
     ('constraint_flow_coeff', 'connection__node'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the flow from the connection to a node ...
     ('constraint_flow_coeff', 'unit__inputNode'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the flow between unit and node in user-...
     ('constraint_flow_coeff', 'unit__outputNode'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the flow between unit and node in user-...
-    # Legacy long-form names still present in the template DB until migration runs.
-    ('constraint_flow_coefficient', 'connection__node'): QuantityType.DIMENSIONLESS,
-    ('constraint_flow_coefficient', 'unit__inputNode'): QuantityType.DIMENSIONLESS,
-    ('constraint_flow_coefficient', 'unit__outputNode'): QuantityType.DIMENSIONLESS,
     ('constraint_invested_capacity_coeff', 'connection'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (index: constraint name, value: coefficient) that places v_invest[e, d] — new-build capacity decided in the current pe...
     ('constraint_invested_capacity_coeff', 'node'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (index: constraint name, value: coefficient) that places v_invest[e, d] — new-build capacity decided in the current pe...
     ('constraint_invested_capacity_coeff', 'unit'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (index: constraint name, value: coefficient) that places v_invest[e, d] — new-build capacity decided in the current pe...
-    # Legacy long-form names still present in the template DB until migration runs.
-    ('constraint_invested_capacity_coefficient', 'connection'): QuantityType.DIMENSIONLESS,
-    ('constraint_invested_capacity_coefficient', 'node'): QuantityType.DIMENSIONLESS,
-    ('constraint_invested_capacity_coefficient', 'unit'): QuantityType.DIMENSIONLESS,
     ('constraint_state_coeff', 'node'): QuantityType.DIMENSIONLESS,
     # A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the storage state in user-defined const...
-    ('constraint_state_coefficient', 'node'): QuantityType.DIMENSIONLESS,
-    # Legacy long-form name still present in the template DB until migration runs (renamed to constraint_state_coeff).
     ('contains_solves', 'solve'): QuantityType.DIMENSIONLESS,
     # Array of solves - used for nested solve sequencesArray of solves - used for nested solve sequences
     ('conversion_flow_coeff', 'unit__inputNode'): QuantityType.FRACTION,
     # [factor, default 1] Fuel-equivalent energy per unit of this flow. It enters the unit's conversion equation, not the node balance. Applies to...
     ('conversion_flow_coeff', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1] Fuel-equivalent energy per unit of this flow. It enters the unit's conversion equation, not the node balance. Applies to...
-    # Legacy long-form alias still present in the template DB until db_migration renames flow_coefficient → conversion_flow_coeff.
-    ('flow_coefficient', 'unit__inputNode'): QuantityType.FRACTION,
-    ('flow_coefficient', 'unit__outputNode'): QuantityType.FRACTION,
     ('conversion_method', 'unit'): QuantityType.DIMENSIONLESS,
     # Choice of conversion method.
     ('cumulative_max_capacity', 'connection'): QuantityType.POWER,
@@ -252,8 +221,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [choice] How an end of life is rounded to a period start (closest_seam / previous_seam / next_seam).
     ('energy_margin_multiplier', 'node'): QuantityType.DIMENSIONLESS,
     # [factor] Multiplier applied to this node's inflow in the investment solve only, when energy_margin_method = 'inflow_multiplier'. Offsets rep...
-    ('energy_margin', 'node'): QuantityType.DIMENSIONLESS,
-    # Deprecated v65 name for energy_margin_multiplier; carried during the v65->v66 migration window so a pre-migration DB read is not silently un-scaled.
     ('energy_margin_adder', 'node'): QuantityType.ENERGY,
     # [MWh] Extra demand (negative inflow) added to this node in the investment solve only, when energy_margin_method = 'inflow_adder'. Raises ade...
     ('energy_margin_method', 'node'): QuantityType.DIMENSIONLESS,
@@ -264,8 +231,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [MWh or count] Existing storage capacity or number of storage units. If virtual_unitsize is given, then existing is the number of units (cap...
     ('existing', 'unit'): QuantityType.POWER,
     # [MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing ...
-    ('fix_storage_periods', 'solve'): QuantityType.DIMENSIONLESS,
-    # The name of plans_to_lower_solve_periods before data version 86.
     ('fixed_cost', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Annual fixed cost. Constant or period.
     ('fixed_cost', 'node'): QuantityType.PRICE_PER_STORAGE,
@@ -274,8 +239,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [CUR/kW] Annual fixed cost. Constant or period.
     ('flow_aggregator', 'flowGroup'): QuantityType.DIMENSIONLESS,
     # Used with group_unit_node or group_connection_node to combine the flows when producing the dispatch output of a node group. Renamed from out...
-    ('has_capacity_margin', 'group'): QuantityType.DIMENSIONLESS,
-    # A flag whether the group of nodes has a capacity margin constraint in the investment mode.
     ('capacity_margin_method', 'group'): QuantityType.DIMENSIONLESS,
     # Whether the group needs a capacity margin in investment solves, and how the margin is given (none, absolute, relative_of_peak_demand).
     ('has_inertia', 'group'): QuantityType.DIMENSIONLESS,
@@ -296,11 +259,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [MWs/MW] Inertia constant for a synchronously connected unit to this node. Constant.
     ('inertia_limit', 'group'): QuantityType.INERTIA,
     # [MWs] Minimum synchronous inertia in the group. Used only when has_inertia is yes. No value means no requirement. Constant or period.
-    ('inflation_offset_investment', 'model'): QuantityType.DURATION,
-    ('inflation_offset_operations', 'model'): QuantityType.DURATION,
-    ('inflation_rate', 'model'): QuantityType.FRACTION,
-    # Pre-v82 names of discount_offset_investment / discount_offset_operations / social_discount_rate, carried during
-    # the migration window (renamed by db_migration v82).
     ('inflow', 'node'): QuantityType.ENERGY,
     # [MWh] Inflow into the node (negative is outflow). Constant or time.
     ('inflow_method', 'node'): QuantityType.DIMENSIONLESS,
@@ -315,8 +273,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [CUR/kWh] Investment cost for new storage capacity. Constant or period.
     ('invest_cost', 'unit'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Investment cost of the unit. Constant or period.
-    ('invest_forced', 'node'): QuantityType.ENERGY,
-    # (empty description) — inferred from ('existing', 'node') = [MWh]: forced storage-capacity investment.
     ('invest_max_period', 'connection'): QuantityType.POWER,
     # [MW] Largest allowed investment in each period. Counts only what is built in that period; existing capacity and retirements do not change it...
     ('invest_max_period', 'group'): QuantityType.UNKNOWN,
@@ -367,10 +323,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [factor] With a large_failure method, the reserve must cover the loss of this connection's flow times this ratio. Its own reserve does not c...
     ('large_failure_ratio', 'reserve__upDown__unit__node'): QuantityType.FRACTION,
     # [factor] With a large_failure method, the reserve must cover the loss of this unit's flow times this ratio. Its own reserve does not count. ...
-    ('lifetime', 'connection'): QuantityType.DURATION,
-    ('lifetime', 'node'): QuantityType.DURATION,
-    ('lifetime', 'unit'): QuantityType.DURATION,
-    # Pre-v81 name of lifetime_technical, carried during the migration window (renamed by db_migration v81).
     ('lifetime_technical', 'connection'): QuantityType.DURATION,
     # [years] Technical lifetime: how long the capacity operates; its end depends on lifetime_method.
     ('lifetime_technical', 'node'): QuantityType.DURATION,
@@ -437,22 +389,12 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [CUR/MWh] Other operational variable cost for energy flows. Constant, Period or Time.
     ('other_operational_cost', 'unit__outputNode'): QuantityType.PRICE_PER_ENERGY,
     # [CUR/MWh] Other operational variable cost for energy flows. Constant, Period or Time.
-    ('output_connection__node__node_flow_t', 'model'): QuantityType.DIMENSIONLESS,
-    # Boolean output toggle: per-timestep connection→node flows. Flag, no physical unit.
-    ('output_connection_flow_separate', 'model'): QuantityType.DIMENSIONLESS,
-    # Boolean output toggle: produce connection flows separately for each direction. Flag.
     ('output_horizon', 'model'): QuantityType.DIMENSIONLESS,
     # Debug flag. yes writes one raw parquet file per LP variable and constraint, with every row of every solve and a realized column. Normal outp...
-    ('output_node_balance_t', 'model'): QuantityType.DIMENSIONLESS,
-    # Boolean output toggle: per-timestep node balance (inflows/outflows) for diagnostics. Flag.
     ('print_dispatch', 'group'): QuantityType.DIMENSIONLESS,
     # Creates the timewise flow output for this node group (node-group dispatch table). Renamed from output_nodeGroup_dispatch.
     ('print_indicators', 'group'): QuantityType.DIMENSIONLESS,
     # Flag to output node-group indicator results for groups whose members are nodes (group__node). Renamed from output_nodeGroup_indicators.
-    ('output_unit__node_flow_t', 'model'): QuantityType.DIMENSIONLESS,
-    # Boolean output toggle: per-timestep unit→node flows. Flag.
-    ('output_unit__node_ramp_t', 'model'): QuantityType.DIMENSIONLESS,
-    # Boolean output toggle: per-timestep per-unit ramps. Flag.
     ('peak_inflow', 'node'): QuantityType.ENERGY,
     # [MWh] Highest flow for scaling the inflow. Used only with inflow_method scale_to_annual_and_peak_flow. Constant or period.
     ('penalty_capacity_margin', 'group'): QuantityType.PRICE_PER_CAPACITY,
@@ -595,10 +537,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [years] Years over which invest_cost is annualized with discount_rate. No value: lifetime_technical.
     ('payback_time', 'unit'): QuantityType.DURATION,
     # [years] Years over which invest_cost is annualized with discount_rate. No value: lifetime_technical.
-    ('salvage_value', 'connection'): QuantityType.PRICE_PER_CAPACITY,
-    ('salvage_value', 'node'): QuantityType.PRICE_PER_STORAGE,
-    ('salvage_value', 'unit'): QuantityType.PRICE_PER_CAPACITY,
-    # Pre-v81 name of net_salvage_value, carried during the migration window (renamed by db_migration v81).
     ('scaling', 'solve'): QuantityType.DIMENSIONLESS,
     # Numerical scaling of this solve's LP. full (default): FlexTool rescales variables, constraints and costs and sets the solver's scaling. basi...
     ('self_discharge_loss', 'node'): QuantityType.FRACTION,
@@ -612,28 +550,10 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Choice of solver. HIGHs used as default. GLPSOL is another open source option. Out of commercial solvers CPLEX has been tested.
     ('solver_arguments', 'solve'): QuantityType.DIMENSIONLESS,
     # Array of text commands for passing command line arguments to a solver. Can be used to set additional solver parameters.
-    # HiGHS-specific config strings ('simplex'/'ipm'/'choose', 'on'/'off') — all DIMENSIONLESS toggles, no physical unit.
-    ('highs_method', 'solve'): QuantityType.DIMENSIONLESS,
-    ('highs_parallel', 'solve'): QuantityType.DIMENSIONLESS,
-    ('highs_presolve', 'solve'): QuantityType.DIMENSIONLESS,
-    # Cross-solver configuration knobs normalised by polar-high. All are config (strings/maps/integers) or unitless
-    # tolerances/counts; none carry a physical [MW/MWh/CUR] unit.
-    ('solver_io_api', 'solve'): QuantityType.DIMENSIONLESS,
-    # 'direct' | 'mps' | 'lp' — how the model is handed to the solver. String choice.
-    ('solver_log_level', 'solve'): QuantityType.DIMENSIONLESS,
-    # 'silent' | 'normal' | 'verbose' — solver-log verbosity. String choice.
     ('solver_mip_gap', 'solve'): QuantityType.FRACTION,
     # Relative MIP optimality gap (dimensionless ratio in [0, 1]); classified as FRACTION because it is a unitless share.
-    ('solver_options', 'solve'): QuantityType.DIMENSIONLESS,
-    # Map of solver-specific option name -> raw value. Composite, no physical unit.
-    ('solver_threads', 'solve'): QuantityType.DIMENSIONLESS,
-    # Maximum number of solver worker threads — an integer count, not a physical quantity.
-    ('solver_time_limit', 'solve'): QuantityType.DURATION,
-    # Wall-clock time limit in seconds. DURATION carries time semantics; autoscaler treats it like other durations.
     ('solver_precommand', 'solve'): QuantityType.DIMENSIONLESS,
     # Not used: FlexTool never runs solver_precommand (kept so older databases still read).
-    ('use_row_scaling', 'solve'): QuantityType.DIMENSIONLESS,
-    # Boolean-style toggle ('yes'/'no') enabling experimental automatic row scaling. Flag, no physical unit.
     ('solves', 'model'): QuantityType.DIMENSIONLESS,
     # Sequence of solves in the model. Array.
     ('small_number_threshold', 'model'): QuantityType.DIMENSIONLESS,
@@ -666,8 +586,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # System detail this solve leaves out (reserves, inertia, non_synchronous, dc_power_flow, combinations).
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
-    ('storage_nested_fix_method', 'node'): QuantityType.DIMENSIONLESS,
-    # The name of storage_nested_method before data version 86.
     ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,
     ('storage_balance_window', 'group'): QuantityType.DURATION,
     # [hours] The summed state of the group's storages returns to its value at the start of each window of this length.
@@ -710,7 +628,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Override transfer_method for all connections within this nodeGroup. Options: use_connection_transfer_methods (default, no override), no_loss...
     ('unitsize', 'commodity'): QuantityType.DIMENSIONLESS,
     # Numeric scaling for the v_trade variable column (analogous to virtual_unitsize on process/node entities).  The variable is in user-MWh divid...
-    # Enable automatic row scaling (experimental): derive node_capacity_for_scaling / group_capacity_for_scaling from connected-unit unitsizes (ro...
     ('unit_of_measure', 'node'): QuantityType.DIMENSIONLESS,
     # [text] Unit of measure of the node's amounts (m3, t, MWh_th; default MWh). A label only: not read by the LP.
     ('use_for_representative_periods', 'group'): QuantityType.DIMENSIONLESS,
@@ -756,16 +673,6 @@ def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
 
 
 PARAMETER_TYPES.update(_storage_parameter_types())
-
-
-def lookup(parameter_name: str, entity_class: str) -> QuantityType:
-    """Return the QuantityType for a (parameter_name, entity_class) key.
-
-    Raises KeyError if no type is registered.  The autoscaler MUST refuse to run
-    on a parameter whose type is not declared here — silently defaulting risks
-    rescaling currency as energy or vice-versa.
-    """
-    return PARAMETER_TYPES[(parameter_name, entity_class)]
 
 
 #: The unit brackets a parameter description may start with, per quantity

@@ -1,6 +1,6 @@
 """The run's ``solve_data/pdtProfile`` frame holds the profile values the LP used, period tiers included (item 222).
 
-The emitted seed (``emit._period_params.derive_pdtProfile_vectorized``) folds only the stochastic, time and scalar
+The emitted seed (``emit._period_params.derive_pdtProfile``) folds only the stochastic, time and scalar
 tiers: a period map, an unnamed map keyed by periods and a period x time map got 0 there, and ``--csv-dump`` (which
 writes the Provider's frames, ``snapshot_processed_inputs``) showed 0 although the LP used the cascade's value
 (``params._profiles.apply_profile_cascade``).  After the cascade the frame carries the cascade's values.

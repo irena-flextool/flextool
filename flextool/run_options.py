@@ -287,8 +287,9 @@ OPTIONS: dict[str, OptionSpec] = {
 class EnvKnob:
     """An environment variable that is not the twin of a flag: process-level, developer or test-only.
 
-    *read_by* names who reads it: ``"flextool"`` (this package, or for a test knob the test suite) or the
-    library that does (``"polars"``) when FlexTool only documents it.  ``tests/test_env_knob_registry.py`` checks
+    *read_by* names who reads it: ``"flextool"`` (this package, or for a test knob the test suite), ``"tools"``
+    (a developer script under ``tools/``, not shipped) or the library that does (``"polars"``) when FlexTool only
+    documents it.  ``tests/test_env_knob_registry.py`` checks
     that every variable FlexTool reads is registered here or in :data:`OPTIONS`, that each is on its page, and
     that no page lists one that is no longer read.
     """
@@ -312,8 +313,8 @@ def _user(name: str, help: str, read_by: str = "flextool") -> EnvKnob:
     return EnvKnob(name, "user", USER_PAGE, help, read_by)
 
 
-def _dev(name: str, help: str) -> EnvKnob:
-    return EnvKnob(name, "dev", DEV_PAGE, help)
+def _dev(name: str, help: str, read_by: str = "flextool") -> EnvKnob:
+    return EnvKnob(name, "dev", DEV_PAGE, help, read_by)
 
 
 def _test(name: str, help: str) -> EnvKnob:
@@ -330,7 +331,7 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _user("FLEXTOOL_NO_UPDATE_CHECK", "the GUI does not look for a newer FlexTool at start"),
         _user("FLEXTOOL_DPI", "GUI screen resolution override"),
         _user("FLEXTOOL_SLICE", "systemd slice for GUI-started runs (Linux)"),
-        _user("MALLOC_ARENA_MAX", "glibc malloc arena cap; run_flextool sets 4 unless you set it"),
+        _user("MALLOC_ARENA_MAX", "glibc malloc arena cap; FlexTool's engine launchers set 4 unless you set it"),
         _user("POLARS_PREFER_PKG", "which polars build loads first; a value you set is kept"),
         _user("POLARS_FORCE_PKG", "force one polars build; also skips FlexTool's processor check"),
         _user("FLEXTOOL_RUN_LOG_MAX_BYTES", "bytes of a run's _run.log kept from its end (4 MiB, at most 256 MiB); "
@@ -369,17 +370,13 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         # --- dev: checks and modes ------------------------------------------------------------------------
         _dev("FLEXTOOL_AUTOSCALE_STRICT", "a missing autoscale registry entry raises instead of solving unscaled"),
         _dev("FLEXTOOL_AXIS_ENUMS", "experimental axis-Enum mode for a whole run"),
-        _dev("FLEXTOOL_FORCE_ROW_SCALING", "turn on the legacy node / group balance row scaling"),
         _dev("FLEXTOOL_SKIP_SOLVER_PROBE", "skip the start-up probe of commercial solver licences"),
-        _dev("FLEXTOOL_NATIVE_SCENARIO", "scenario name for run_chain when the work folder name does not give it"),
         _dev("FLEXTOOL_AUDIT_SOURCES", "log every externally injected Provider entry to audit_sources.log"),
         _dev("FLEXTOOL_LEVEL_RELEASE_AUDIT", "record solves whose HiGHS instance outlives its level"),
         _dev("FLEXTOOL_DUMP_CSVS", "with --csv-dump, also write the eight largest debug CSVs"),
         _dev("FLEXTOOL_COLD_KEEP_PROVIDER", "under --save-memory keep the data provider across cold solves"),
-        _dev("FLEXTOOL_RSS_BUDGET_MB", "RSS budget above which the data provider evicts cached frames"),
         _dev("FLEXTOOL_WARM_AB_MARGIN", "warm start is kept when within this fraction of the cold time (0.10)"),
         _dev("FLEXTOOL_DISABLE_AUTOSCALE_CACHE", "recompute the autoscale plan in every roll"),
-        _dev("FLEXTOOL_DISABLE_OUTPUT_HOIST", "fetch solution arrays per output instead of once per solve"),
         # --- dev: profiling -------------------------------------------------------------------------------
         _dev("FLEXTOOL_MEMORY_DIAGNOSTICS", "memory recorder with tracemalloc and memory_diagnostics.csv"),
         _dev("FLEXTOOL_MEMORY_VERBOSE", "print every phase of the memory table"),
@@ -393,8 +390,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("FLEXTOOL_BUILD_PROFILE", "RSS line per model-build step on stderr"),
         _dev("FLEXTOOL_LOADFLEX_PROFILE", "RSS line per data-load step on stderr"),
         _dev("POLAR_HIGH_LAYER2_PROFILE", "profile line per term of the autoscale Layer 2 walk"),
-        _dev("POLAR_HIGH_RANGES_MAX_FAMILY_ROWS",
-             "row cap per constraint family of Layer 2 bucketing with an old polar-high (1000000)"),
         # --- dev: run record ------------------------------------------------------------------------------
         _dev("FLEXTOOL_RUN_LOG_OWNER", "set by the GUI / flextool-run for the engine it starts: they write _run.log "
              "from its output pipe; the engine removes it"),
@@ -407,6 +402,9 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         # --- dev: user folders ----------------------------------------------------------------------------
         _dev("FLEXTOOL_USER_HOME", "folder in place of FlexTool's user config and cache folders (config/, cache/); "
              "the test suite sets it for every test"),
+        # --- dev: developer tools (tools/, not shipped) ---------------------------------------------------
+        _dev("FLEXTOOL_LPSNAP_CURRENT", "folder of tools/lp_snapshot.py's current LP corpus (default "
+             "<FlexTool user cache folder>/lpsnap/current)", read_by="tools"),
         # --- dev: process level ---------------------------------------------------------------------------
         _dev("POLARS_ENGINE_AFFINITY", "polars engine; FlexTool sets in-memory, the only engine it verifies"),
         _dev("_RJEM_MALLOC_CONF", "jemalloc settings of polars' allocator; FlexTool sets page decay"),
@@ -415,6 +413,8 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _test("FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN", "1 rewrites the solver hand-off golden record"),
         _test("FLEXTOOL_TEST_WATCHDOG_DIR", "folder of the test workers' watchdog files (default <temp>/"
               "flextool_test_watchdog)"),
+        _test("FLEXTOOL_TEST_SOLVER_OPTION_FILES", "folder whose *.opt files the session's solver option folder "
+              "starts with (default none: FlexTool's packaged files); the CI probe run sets it"),
         _test("FLEXTOOL_TEST_RSS_BUDGET_MB", "RSS budget of the input-derivation memory test (1500)"),
         _test("FLEXTOOL_TEST_KEYRING_LOG", "set by the root conftest: the file the session's keyring violations go to"),
         _test("FLEXTOOL_TEST_SANDBOX", "set by the root conftest: the session's temp folder that HOME, XDG_* and "

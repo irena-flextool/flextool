@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
-from flextool.engine.preprocess.flex_data._handoff_co2 import _utf8
+from flextool.engine.input._axis_enums import frame_of, keys_utf8
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data._container import FlexData
@@ -59,10 +59,6 @@ _ARC = ["p", "source", "sink"]
 _FLOW = [*_ARC, "d", "t"]
 _ONLINE = ["p", "d", "t"]
 _RESERVE = ["p", "r", "ud", "n", "d", "t"]
-
-
-def _rows(param: "Param | None") -> "pl.DataFrame | None":
-    return None if param is None or param.frame.height == 0 else param.frame
 
 
 def _set(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
@@ -79,7 +75,7 @@ def _coarse_mean(cells: pl.DataFrame, keys: list[str], fd: "FlexData") -> pl.Dat
     coarse = getattr(fd, "process_coarse_step", None)
     if coarse is None or coarse.height == 0 or cells.height == 0:
         return cells
-    steps = _utf8(coarse.select("p", "d", "b_first", "t", pl.col("w").cast(pl.Float64)))
+    steps = keys_utf8(coarse.select("p", "d", "b_first", "t", pl.col("w").cast(pl.Float64)))
     with_b = cells.join(steps, on=["p", "d", "t"], how="left")
     mean = (with_b.filter(pl.col("b_first").is_not_null())
             .group_by(*keys, "d", "b_first")
@@ -94,7 +90,7 @@ def _at_fine_steps(cells: pl.DataFrame, fd: "FlexData") -> pl.DataFrame:
     coarse = getattr(fd, "process_coarse_step", None)
     if coarse is None or coarse.height == 0:
         return cells
-    steps = _utf8(coarse.select("p", "d", "b_first", "t"))
+    steps = keys_utf8(coarse.select("p", "d", "b_first", "t"))
     coarse_p = steps.select("p").unique()
     spread = (cells.join(coarse_p, on="p", how="semi").rename({"t": "b_first"})
               .join(steps, on=["p", "d", "b_first"], how="inner").select(cells.columns))
@@ -102,7 +98,7 @@ def _at_fine_steps(cells: pl.DataFrame, fd: "FlexData") -> pl.DataFrame:
 
 
 def _per_unit(fd: "FlexData") -> pl.DataFrame:
-    return _utf8(fd.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("us")))
+    return keys_utf8(fd.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("us")))
 
 
 def _dt_frame(param: "Param | None", fd: "FlexData", name: str) -> "pl.DataFrame | None":
@@ -112,7 +108,7 @@ def _dt_frame(param: "Param | None", fd: "FlexData", name: str) -> "pl.DataFrame
     if param is None or param.frame.height == 0:
         return None
     keys = [k for k in param.dims if k not in ("d", "t")]
-    return _utf8(promote_param_to_dt(param, fd.dt).select(*keys, "d", "t", pl.col("value").cast(pl.Float64).alias(name))
+    return keys_utf8(promote_param_to_dt(param, fd.dt).select(*keys, "d", "t", pl.col("value").cast(pl.Float64).alias(name))
                  .collect())
 
 
@@ -120,10 +116,10 @@ def _availability(fd: "FlexData", procs: pl.DataFrame) -> pl.DataFrame:
     """``(p, d, t, av)`` of *procs* ``(p,)``, 1 where not authored."""
     from flextool.engine.model._common import _availability_factor
 
-    base = procs.join(_utf8(fd.dt.select("d", "t")).unique(), how="cross")
+    base = procs.join(keys_utf8(fd.dt.select("d", "t")).unique(), how="cross")
     if getattr(fd, "p_process_availability", None) is None:
         return base.with_columns(av=pl.lit(1.0))
-    av = _utf8(_availability_factor(fd, procs).frame).select(*_ONLINE, pl.col("value").alias("av"))
+    av = keys_utf8(_availability_factor(fd, procs).frame).select(*_ONLINE, pl.col("value").alias("av"))
     return base.join(av, on=_ONLINE, how="left").with_columns(pl.col("av").fill_null(1.0))
 
 
@@ -168,7 +164,7 @@ def _profile_cells(fd: "FlexData", flows: pl.DataFrame, kind: str) -> "pl.DataFr
     if idx is None or idx.height == 0 or prof is None or count is None:
         return None
     fcol = "f" if "f" in idx.columns else "profile"
-    idx = _utf8(idx.select(*_ARC, pl.col(fcol).alias("f")))
+    idx = keys_utf8(idx.select(*_ARC, pl.col(fcol).alias("f")))
     idx = idx.join(flows.select(_ARC).unique(), on=_ARC, how="semi")
     if idx.height == 0:
         return None
@@ -188,11 +184,11 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
     from flextool.engine.model.core._flows import _max_flow_rhs
 
     us = _per_unit(fd)
-    rhs = _utf8(_max_flow_rhs(fd)[0].frame).select(*_FLOW, pl.col("value").cast(pl.Float64).alias("cap"))
+    rhs = keys_utf8(_max_flow_rhs(fd)[0].frame).select(*_FLOW, pl.col("value").cast(pl.Float64).alias("cap"))
     rhs = rhs.join(flows.select(_FLOW), on=_FLOW, how="semi").filter(pl.col("cap") < float("inf"))
     neg = getattr(fd, "pd_neg_cap", None)
     if neg is not None and neg.height > 0:
-        rhs = rhs.join(_utf8(neg.select("p", "d")), on=["p", "d"], how="anti")
+        rhs = rhs.join(keys_utf8(neg.select("p", "d")), on=["p", "d"], how="anti")
     rhs = _coarse_mean(rhs.join(us, on="p", how="left")
                        .select(*_FLOW, (pl.col("cap") * pl.col("us").fill_null(1.0)).alias("cap")), _ARC, fd)
     flows = _apply(flows, rhs, _FLOW, log, "MW", "capacity x availability", signed=True)
@@ -202,7 +198,7 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
             flows = _apply(flows, cap, _FLOW, log, "MW", why)
     # A 2-way 1-variable arc fixes its net flow v_flow − v_flow_back; its profile binds v_flow: no floor to release.
     twoway = getattr(fd, "process_source_sink_2way_1var", None)
-    twoway = _utf8(twoway.select(_ARC)) if twoway is not None and twoway.height > 0 else None
+    twoway = keys_utf8(twoway.select(_ARC)) if twoway is not None and twoway.height > 0 else None
     for kind, why in (("lower", "below the lower-limit profile"), ("fixed", "below the fixed profile")):
         floor = _profile_cells(fd, flows, kind)
         if floor is None:
@@ -217,11 +213,11 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
     sum_arcs = _indirect_sum_arcs(fd)
     fue = getattr(fd, "p_flow_upper_existing", None)
     if sum_arcs is not None and fue is not None:
-        arcs = _utf8(sum_arcs.select(_ARC))
-        existing = (_utf8(fue.frame).join(arcs, on=_ARC, how="semi")
+        arcs = keys_utf8(sum_arcs.select(_ARC))
+        existing = (keys_utf8(fue.frame).join(arcs, on=_ARC, how="semi")
                     .group_by("p", "d").agg(pl.col("value").max().alias("__ex")))
         if neg is not None and neg.height > 0:
-            existing = existing.join(_utf8(neg.select("p", "d")), on=["p", "d"], how="anti")
+            existing = existing.join(keys_utf8(neg.select("p", "d")), on=["p", "d"], how="anti")
         cap = (existing.join(_availability(fd, existing.select("p").unique()), on=["p", "d"], how="inner")
                .join(us, on="p", how="left")
                .select(*_ONLINE, (pl.col("__ex") * pl.col("av") * pl.col("us").fill_null(1.0)).alias("cap")))
@@ -307,7 +303,7 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
         return flows, online
     online_p = units.select("p").unique()
     measured = unit_measured_arcs(fd)
-    arcs = (_utf8(measured.select(_ARC)).join(online_p, on="p", how="semi") if measured is not None
+    arcs = (keys_utf8(measured.select(_ARC)).join(online_p, on="p", how="semi") if measured is not None
             else pl.DataFrame(schema=dict.fromkeys(_ARC, pl.Utf8)))
     # The fixed arcs of an online process without an output measure (a connection): maxFlow_online on each arc.
     other = flows.select(_ARC).unique().join(online_p, on="p", how="semi").join(arcs.select("p").unique(), on="p",
@@ -317,7 +313,7 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
         return flows, online
     us = _per_unit(fd)
     coef = getattr(fd, "p_arc_max_cap_coef", None)
-    coef = (_utf8(_coef_factor(cap_arcs, coef, _ARC).frame).select(*_ARC, pl.col("value").alias("coef"))
+    coef = (keys_utf8(_coef_factor(cap_arcs, coef, _ARC).frame).select(*_ARC, pl.col("value").alias("coef"))
             if coef is not None else cap_arcs.with_columns(coef=pl.lit(1.0)))
     kappa = coef.join(arcs, on=_ARC, how="semi").group_by("p").agg(pl.col("coef").sum().alias("kappa"))
     indirect = _set(getattr(fd, "process_indirect", None))
@@ -382,7 +378,7 @@ def _output_floor_units(fd: "FlexData", flows: pl.DataFrame, arcs: pl.DataFrame,
     if cmin is None or cmin.frame.height == 0 or ml.height == 0:
         return None
     multi = arcs.join(n_arcs.filter(pl.col("__n") >= 2).select("p"), on="p", how="semi")
-    coef = (_utf8(cmin.frame.select("p", "sink", pl.col("value").cast(pl.Float64).alias("__c")))
+    coef = (keys_utf8(cmin.frame.select("p", "sink", pl.col("value").cast(pl.Float64).alias("__c")))
             .filter(pl.col("__c") > 0.0).join(multi, on=["p", "sink"], how="inner"))
     if coef.height == 0:
         return None
@@ -404,22 +400,22 @@ def _reserve_caps(fd: "FlexData", awards: pl.DataFrame, log: _Lowering) -> pl.Da
     if prundt is None or prundt.height == 0 or awards.height == 0:
         return awards
     marked = prundt.with_columns(pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in _RESERVE)
-    idx = (marked.join(_utf8(awards.select(_RESERVE)).rename({k: f"__{k}" for k in _RESERVE}),
+    idx = (marked.join(keys_utf8(awards.select(_RESERVE)).rename({k: f"__{k}" for k in _RESERVE}),
                        on=[f"__{k}" for k in _RESERVE], how="semi")
            .select(prundt.columns))
     if idx.height == 0:
         return awards
-    cells = _utf8(idx.select(_RESERVE))
+    cells = keys_utf8(idx.select(_RESERVE))
     share = getattr(fd, "p_process_reserve_upDown_node_max_share", None)
     if share is not None and share.frame.height > 0:
-        cells = cells.join(_utf8(share.frame.select("p", "r", "ud", "n", pl.col("value").cast(pl.Float64)
+        cells = cells.join(keys_utf8(share.frame.select("p", "r", "ud", "n", pl.col("value").cast(pl.Float64)
                                                     .alias("__share"))), on=["p", "r", "ud", "n"], how="left")
     else:
         cells = cells.with_columns(__share=pl.lit(None, pl.Float64))
     c = _input_capacity_factor(fd, idx)
     if c is not None:
-        c_frame = c.frame.collect() if isinstance(c.frame, pl.LazyFrame) else c.frame
-        cells = cells.join(_utf8(c_frame.select("p", "n", "d", "t", pl.col("value").cast(pl.Float64).alias("__c"))),
+        c_frame = c.frame
+        cells = cells.join(keys_utf8(c_frame.select("p", "n", "d", "t", pl.col("value").cast(pl.Float64).alias("__c"))),
                            on=["p", "n", "d", "t"], how="left")
     else:
         cells = cells.with_columns(__c=pl.lit(1.0))
@@ -437,7 +433,7 @@ def _reserve_caps(fd: "FlexData", awards: pl.DataFrame, log: _Lowering) -> pl.Da
 def fixed_arcs(pss: pl.DataFrame) -> pl.DataFrame:
     """``(p, source, sink)`` (Utf8) of the arcs a flow fix holds: the arcs into a node (sink not the process), and
     the arcs from a node of a process that has none."""
-    arcs = _utf8(pss.select("p", "source", "sink")).unique()
+    arcs = keys_utf8(pss.select("p", "source", "sink")).unique()
     into = arcs.filter(pl.col("sink") != pl.col("p"))
     rest = (arcs.filter(pl.col("source") != pl.col("p"))
             .join(into.select("p").unique(), on="p", how="anti"))
@@ -454,14 +450,14 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
     {"flow": [process, source, sink, period, step], "online": [process, period, step]}}`` (``RealizedTimeline.lower``;
     ``RealizedTimeline.release``: the storage fixes released for the rest of their window, at their first released step),
     ``None`` when nothing is lowered or released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
-    flow0, online0 = _rows(getattr(fd, "p_fix_flow", None)), _rows(getattr(fd, "p_fix_online", None))
-    reserve0 = _rows(getattr(fd, "p_fix_reserve", None))
+    flow0, online0 = frame_of(getattr(fd, "p_fix_flow", None), nonempty=True), frame_of(getattr(fd, "p_fix_online", None), nonempty=True)
+    reserve0 = frame_of(getattr(fd, "p_fix_reserve", None), nonempty=True)
     if flow0 is None and online0 is None and reserve0 is None:
         return None
     log = _Lowering()
-    flows = (_utf8(flow0).select(*_FLOW, pl.col("value").cast(pl.Float64)) if flow0 is not None
+    flows = (keys_utf8(flow0).select(*_FLOW, pl.col("value").cast(pl.Float64)) if flow0 is not None
              else pl.DataFrame(schema={**dict.fromkeys(_FLOW, pl.Utf8), "value": pl.Float64}))
-    online = (_utf8(online0).select(*_ONLINE, pl.col("value").cast(pl.Float64)) if online0 is not None
+    online = (keys_utf8(online0).select(*_ONLINE, pl.col("value").cast(pl.Float64)) if online0 is not None
               else pl.DataFrame(schema={**dict.fromkeys(_ONLINE, pl.Utf8), "value": pl.Float64}))
     flows, online = flows.with_columns(__before=pl.col("value")), online.with_columns(__before=pl.col("value"))
     if flows.height > 0:
@@ -477,7 +473,7 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
         flows, online = _min_load(fd, checked, checked_online, units, unit_level, log)
     awards = None
     if reserve0 is not None:
-        awards = _reserve_caps(fd, _utf8(reserve0).select(*_RESERVE, pl.col("value").cast(pl.Float64))
+        awards = _reserve_caps(fd, keys_utf8(reserve0).select(*_RESERVE, pl.col("value").cast(pl.Float64))
                                .with_columns(__before=pl.col("value")), log)
     if not log.lines:
         return None
@@ -509,11 +505,11 @@ def market_min_time_rows_between_fixes(fd: "FlexData") -> None:
     at the online predecessor of each of them (``dt_ramp_link``, ``dt_online_wrap``; a carried or free start is a
     known value): the row's start-ups / shut-downs follow from fixed values only.  A row where a fixed step meets a
     free step stays."""
-    fixed = _rows(getattr(fd, "p_fix_online", None))
+    fixed = frame_of(getattr(fd, "p_fix_online", None), nonempty=True)
     if fixed is None:
         return
-    fixed = _utf8(fixed.select(_ONLINE)).with_columns(__fixed=pl.lit(True))
-    preds = [_utf8(f.select("d", "t", "d_previous", "t_previous"))
+    fixed = keys_utf8(fixed.select(_ONLINE)).with_columns(__fixed=pl.lit(True))
+    preds = [keys_utf8(f.select("d", "t", "d_previous", "t_previous"))
              for f in (getattr(fd, "dt_ramp_link", None), getattr(fd, "dt_online_wrap", None))
              if f is not None and f.height > 0]
     pred = (pl.concat(preds).unique(subset=["d", "t"], keep="first") if preds
@@ -522,7 +518,7 @@ def market_min_time_rows_between_fixes(fd: "FlexData") -> None:
         lb = getattr(fd, field, None)
         if lb is None or lb.height == 0:
             continue
-        rows = _utf8(lb.select("p", "d", "t", "d_back", "t_back"))
+        rows = keys_utf8(lb.select("p", "d", "t", "d_back", "t_back"))
         back = (rows.join(pred.rename({"d": "d_back", "t": "t_back"}), on=["d_back", "t_back"], how="left")
                 .join(fixed.rename({"d": "d_back", "t": "t_back", "__fixed": "__fb"}), on=["p", "d_back", "t_back"],
                       how="left")

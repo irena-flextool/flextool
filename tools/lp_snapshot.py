@@ -44,10 +44,22 @@ Usage::
     # constraint-family coverage of a snapshot (family -> fixtures)
     python tools/lp_snapshot.py coverage _audit_reports/lp_baseline
 
+    # the current corpus (most recent plain snapshot of every fixture)
+    python tools/lp_snapshot.py snapshot OUT --fixtures base,multi_year
+    python tools/lp_snapshot.py compare --against-current OUT [--canonical]
+    python tools/lp_snapshot.py current --install OUT   # then keep OUT as current
+    python tools/lp_snapshot.py snapshot OUT --update-current   # run + install
+    python tools/lp_snapshot.py current [-v]   # commit per entry, stale ones
+
     python tools/lp_snapshot.py list        # show the fixture set
 
 How it works
 ------------
+* The snapshot is of the checkout this file is in: every worker gets that
+  checkout first on ``PYTHONPATH`` and fails unless ``flextool`` imports
+  from it (an editable install may point to another checkout);
+  ``provenance.json`` records the package path.  No ``PYTHONPATH`` is
+  needed: run the tool of the tree you changed.
 * Each fixture runs in its own ``python`` subprocess with a fresh random
   ``PYTHONHASHSEED`` so a snapshot also proves cross-process determinism.
 * The fixture's Spine DB is built from a JSON fixture (``tests/fixtures/``
@@ -58,8 +70,11 @@ How it works
   appends an override alternative and a new scenario.  The fixture set
   (``FIXTURES``) and the patches (``PATCHES``, one module per family) are
   in ``tools/lp_snapshot_fixtures/``.
-* ``build_flextool`` in ``MODEL_MODULE`` is wrapped (in the
-  worker process only; production code is untouched).  Right after each
+* ``build_flextool`` is wrapped wherever a module holds it (in the
+  worker process only; production code is untouched), so the Benders
+  region and master builds are captured too (``<solve>__benders_<region>``,
+  ``<solve>__benders_master``; ``role`` in the manifest).  A build that
+  bypassed the wrapper fails the fixture (exit 4).  Right after each
   build returns -- before autoscale or any solver touches the Problem --
   the Problem is written with ``Problem.write_mps(emit_names=True)``.
   The objective constant (which MPS cannot carry) goes to
@@ -118,18 +133,34 @@ How it works
   (exit 1).  A YAML without ``bound_tag`` (an older FlexTool) has the tag
   read from its ``reasoning`` string; a missing guard verdict compares as
   ``None``.
-* ``coverage`` greps every ``add_cstr`` name in COVERAGE_SOURCES (plus
-  the hand-resolved dynamic names in DYNAMIC_CSTR_NAMES) and reports
-  which fixtures emit rows of each family; UNREACHABLE lists families no
-  production build can emit.
+* Current corpus: every snapshot writes ``<fixture>/provenance.json`` (the
+  commit, whether the tree was dirty and which LP paths were, the sha256 of
+  the fixture JSON, polar-high / highspy versions; not in ``manifest.json``,
+  which Tier A compares byte for byte).  ``--update-current`` also installs
+  each fixture that succeeded into the corpus folder (``--current-dir``, else
+  ``$FLEXTOOL_LPSNAP_CURRENT``, else ``<FlexTool user cache
+  folder>/lpsnap/current``), replacing its old entry; plain mode only.
+  ``current --install OUT`` does the same for a snapshot already taken
+  (typically after comparing it with the corpus).
+  ``compare --against-current NEW`` takes the corpus as BASE, compares NEW's
+  fixtures (or ``--fixtures``) and first prints ``STALE BASE`` per entry that
+  may not be the LP of HEAD: a commit since its stored commit touched an LP
+  path (``lp_snapshot_current.LP_PATHS``), its tree had uncommitted LP-path
+  changes, its fixture input (the JSON with its patch applied, compared by
+  hash, so a patch commit marks only the fixtures it changed) or definition
+  changed, or a library version differs.  A difference in a stale fixture may come from those commits, not
+  from the change at hand; the warnings do not change the exit code.
+  ``current`` shows the corpus state.  Logic in ``tools/lp_snapshot_current.py``.
+* ``coverage`` takes every equation family the ``EQ.`` headers declare
+  (``flextool.docs_build.formulation``, the formulation page's reader) and
+  reports which fixtures of the snapshot emit rows of each; a family with
+  none is a gap (exit 1), listed by source file.
 
-Known non-determinism (production, not the harness): the RHS of
-``node_storage_usage_fix_le`` sums several coarse-window usages with a
-polars ``group_by().sum()`` whose input order follows an unordered
-``.unique()`` (model/core/_node_balance.py, storage usage fix block), so
-``nested_fix_usage/dispatch_fullYear_roll.mps`` can differ in the last
-bits between processes.  Byte compare flags it; canonical compare with
-``--rtol 1e-12`` accepts it.
+Every fixture's LP is deterministic across processes: a sum over rows whose
+order a join or group_by leaves hash-dependent is sorted first (e.g. the
+fix_usage hand-off, ``preprocess/flex_data/_handoff_storage.py``), so two
+snapshots of the same commit are byte-identical.  A Tier A difference between
+them is a determinism bug.
 """
 from __future__ import annotations
 
@@ -155,6 +186,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lp_snapshot_fixtures import FIXTURES, PATCHES, Fixture, _fixture_by_name  # noqa: E402
 from lp_snapshot_fixtures._common import CANONICAL_PREFIX, REPO, TESTS_DIR  # noqa: E402
 
+# The tool builds the LP of its own checkout: REPO goes first on ``sys.path`` (here and, through ``PYTHONPATH``, in
+# every worker), ahead of an editable install that maps ``flextool`` to another checkout; each worker checks it.
+sys.path.insert(0, str(REPO))
+
 # The overlay helpers, fixture paths and patches the tests take from this file (loaded by path).
 from lp_snapshot_fixtures import (  # noqa: E402
     _T as _T,
@@ -165,31 +200,38 @@ from lp_snapshot_fixtures import (  # noqa: E402
 )
 from lp_snapshot_fixtures._common import _overlay as _overlay, _pack as _pack, _pmap as _pmap  # noqa: E402
 from lp_snapshot_fixtures._ramp_aggregation import _rp_multi_base as _rp_multi_base  # noqa: E402
+import lp_snapshot_current as current_corpus  # noqa: E402
 
-ENGINE_DIR = REPO / "flextool" / "engine"
-
-# Module whose ``build_flextool`` attribute the worker wraps.  Every
-# production caller must look it up there at call time (late
-# ``from <MODEL_MODULE> import build_flextool``), so the patch is seen.
+# Module whose ``build_flextool`` the worker wraps (with every other binding of the function at the time; a module
+# imported later binds the wrapper).  A build that bypasses the wrapper fails the fixture.
 MODEL_MODULE = "flextool.engine.model.core"
-
-# Files whose ``add_cstr`` calls define the constraint-family universe
-# checked by ``coverage``: POSIX paths relative to ENGINE_DIR.
-COVERAGE_SOURCES = (
-    "model/core/_co2.py", "model/core/_conversion.py", "model/core/_flows.py",
-    "model/core/_invest.py", "model/core/_node_balance.py", "model/core/_profiles.py",
-    "model/core/_ramp.py", "model/core/_rp_storage.py", "model/core/_storage_state.py",
-    "model/core/_user_constraints.py", "model/_reserve.py", "model/_group_slack.py",
-    "model/_cumulative_invest.py", "model/_delay.py",
-    "model/_commodity_ladder.py", "model/_dc_power_flow.py",
-    "model/_online.py", "model/_unit_floors.py",
-    "model/_non_anticipativity.py", "model/_exact.py",
-)
-
 
 # ---------------------------------------------------------------------------
 # Worker (runs inside the per-fixture subprocess)
 # ---------------------------------------------------------------------------
+
+#: The worker's first stdout line: the ``flextool`` package it imported (``provenance.json`` records it).
+ENGINE_LINE = "flextool package: "
+
+
+def own_tree_env(env: dict[str, str]) -> dict[str, str]:
+    """*env* with REPO first on ``PYTHONPATH``, so a worker (and any Python it starts) imports this checkout's
+    ``flextool``, never the one an editable install points to."""
+    rest = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(REPO) + (os.pathsep + rest if rest else "")
+    return env
+
+
+def own_engine_path() -> Path:
+    """The imported ``flextool`` package folder; raises unless it is REPO's (the tool snapshots its own tree)."""
+    import flextool
+
+    package = Path(flextool.__file__).resolve().parent
+    if package != (REPO / "flextool").resolve():
+        raise RuntimeError(f"imported flextool from {package}, not from this checkout {REPO}: the snapshot "
+                           f"would build another tree's LP")
+    return package
+
 
 def _solve_name_from_stack() -> str:
     """Return the ``complete_solve_name`` of the orchestration frame that
@@ -203,8 +245,36 @@ def _solve_name_from_stack() -> str:
     return "solve"
 
 
+def _build_role() -> str:
+    """``benders_master`` or ``benders_<region>`` for a build of the Benders loop, else "" (the build of
+    the solve itself)."""
+    frame = sys._getframe(2)
+    while frame is not None:
+        name = frame.f_code.co_name
+        if name == "_build_flextool_master":
+            return "benders_master"
+        if name == "_solve_benders_inner":
+            region = getattr(frame.f_locals.get("s"), "region", None)
+            if isinstance(region, str):
+                return f"benders_{region}"
+        frame = frame.f_back
+    return ""
+
+
 def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.+-]", "_", name)
+
+
+def fixture_input(fx: Fixture) -> dict:
+    """``fx``'s input: its fixture JSON with its patch applied."""
+    return PATCHES[fx.patch](json.loads((REPO / fx.json).read_text(encoding="utf-8")))
+
+
+def fixture_input_hash(fx: Fixture) -> str | None:
+    """``lp_snapshot_current.input_hash`` of ``fx``'s input; None when its JSON no longer exists."""
+    if not (REPO / fx.json).is_file():
+        return None
+    return current_corpus.input_hash(fixture_input(fx))
 
 
 def _build_fixture_db(fx: Fixture, tmp_path: Path, stem: str) -> tuple[str, Path]:
@@ -217,8 +287,7 @@ def _build_fixture_db(fx: Fixture, tmp_path: Path, stem: str) -> tuple[str, Path
         initialize_database,
     )
 
-    data = json.loads((REPO / fx.json).read_text())
-    data = PATCHES[fx.patch](data)
+    data = fixture_input(fx)
     src_json = tmp_path / f"{stem}.json"
     src_json.write_text(json.dumps(data))
     db_path = tmp_path / f"{stem}.sqlite"
@@ -278,11 +347,11 @@ def _bound_tag(layer3: dict) -> str | None:
 def _collect_autoscale_plan(work: Path) -> list[dict]:
     """Every solve's Layer 3 decision and scaling-guard verdict, read from
     ``work/solve_data/autoscale_<solve>.yaml``, sorted by solve name."""
-    import yaml
+    from flextool._yaml_file import load_yaml_file
 
     out: list[dict] = []
     for path in sorted((work / "solve_data").glob("autoscale_*.yaml")):
-        tree = yaml.safe_load(path.read_text()) or {}
+        tree = load_yaml_file(path) or {}
         layer3 = tree.get("layer3") or {}
         guard = tree.get("guard") or {}
         out.append({
@@ -326,7 +395,9 @@ def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
 
     import importlib
 
+    print(f"{ENGINE_LINE}{own_engine_path()}", flush=True)
     from flextool.engine import run_chain_from_db
+    from flextool.engine.model.core import _build as build_mod
 
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest: list[dict] = []
@@ -336,8 +407,17 @@ def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
     original = model_mod.build_flextool
     from flextool.engine.model._period_rows import registry_gaps
     pin_failures: list[str] = []
+    # Every build constructs one ``_Build`` (looked up in build_mod's globals at call time); every captured one
+    # also passes the wrapper.  More builds than wrapper calls = a caller holds the unwrapped function.
+    counts = {"builds": 0, "wrapped": 0}
+    build_cls = build_mod._Build
+
+    def counting_build(*args, **kwargs):
+        counts["builds"] += 1
+        return build_cls(*args, **kwargs)
 
     def capturing_build_flextool(m, d, *args, **kwargs):
+        counts["wrapped"] += 1
         result = original(m, d, *args, **kwargs)
         # Pins of the realization-roll checks, per build: every period-level family (over with d, no step column)
         # is in PERIOD_ROW_KINDS, every family name is classified or reviewed, every FlexData frame with two step
@@ -347,7 +427,8 @@ def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
         if not capture["on"]:
             return result
         solve = _solve_name_from_stack()
-        stem = _safe(solve)
+        role = _build_role()
+        stem = _safe(f"{solve}__{role}" if role else solve)
         used[stem] = used.get(stem, 0) + 1
         if used[stem] > 1:
             stem = f"{stem}__{used[stem]}"
@@ -359,12 +440,20 @@ def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
         manifest.append({
             "file": path.name,
             "solve": solve,
+            **({"role": role} if role else {}),
             "obj_offset": repr(float(m._obj_offset)),
             "build_kwargs": {k: repr(v) for k, v in sorted(kwargs.items())},
         })
         return result
 
-    model_mod.build_flextool = capturing_build_flextool
+    # Wrap every binding of the function: ``MODEL_MODULE``'s, the definition's and each module that bound it at
+    # import (``from flextool.engine import build_flextool``, the Benders loop and master); a module imported later
+    # binds the wrapper from one of these.
+    for module in list(sys.modules.values()):
+        for attr, value in list(getattr(module, "__dict__", {}).items()):
+            if value is original:
+                setattr(module, attr, capturing_build_flextool)
+    build_mod._Build = counting_build
     by_name = _fixture_by_name()
     target = Fixture("target", json_name, scenario, patch)
 
@@ -412,6 +501,10 @@ def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
         print("ERROR: no Problem was built through build_flextool",
               file=sys.stderr)
         return 2
+    if counts["builds"] != counts["wrapped"]:
+        print(f"ERROR: {counts['builds']} builds ran, {counts['wrapped']} through the capturing wrapper: a caller "
+              f"bound build_flextool where the worker did not wrap it", file=sys.stderr)
+        return 4
     if pin_failures:
         print("ERROR: " + "\n".join(pin_failures), file=sys.stderr)
         return 3
@@ -459,12 +552,14 @@ class WorkMode:
 
 def _run_fixture(fx: Fixture, out_root: Path,
                  mode: WorkMode = WorkMode(),  # noqa: B008 (frozen dataclass)
-                 autoscale_plan: bool = False) -> tuple[str, int, float, str]:
+                 autoscale_plan: bool = False) -> tuple[str, int, float, str, str]:
+    """Run *fx*'s worker; ``(name, exit code, seconds, stderr tail of a failure, the flextool package it
+    imported)``."""
     out_dir = out_root / fx.name
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
-    env = dict(os.environ)
+    env = own_tree_env(dict(os.environ))
     env["PYTHONHASHSEED"] = str(secrets.randbelow(2**32 - 1) + 1)
     env["FLEXTOOL_SKIP_SOLVER_PROBE"] = "1"
     # One thread per fixture run (polars and HiGHS), as in the test suite: -j runs
@@ -478,16 +573,17 @@ def _run_fixture(fx: Fixture, out_root: Path,
            *mode.worker_args(fx),
            *(["--autoscale-plan"] if autoscale_plan else [])]
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, env=env, cwd=str(REPO),
-                          capture_output=True, text=True)
+    proc = subprocess.run(cmd, env={**env, "PYTHONIOENCODING": "utf-8"}, cwd=str(REPO),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     dt = time.monotonic() - t0
     (out_dir / "_run.log").write_text(
         f"PYTHONHASHSEED={env['PYTHONHASHSEED']}\nmode={mode.describe()}\n"
         f"exit={proc.returncode}\n"
         f"seconds={dt:.1f}\n--- stdout ---\n{proc.stdout}\n"
-        f"--- stderr ---\n{proc.stderr}\n")
+        f"--- stderr ---\n{proc.stderr}\n", encoding="utf-8")
     tail = "" if proc.returncode == 0 else proc.stderr.strip()[-2000:]
-    return fx.name, proc.returncode, dt, tail
+    engine = next((line[len(ENGINE_LINE):] for line in proc.stdout.splitlines() if line.startswith(ENGINE_LINE)), "")
+    return fx.name, proc.returncode, dt, tail, engine
 
 
 def cmd_snapshot(args: argparse.Namespace) -> int:
@@ -511,6 +607,24 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     if bad:
         print(f"unknown dirt fixtures: {bad}", file=sys.stderr)
         return 2
+    run_mode = mode.describe() + (" autoscale-plan" if args.autoscale_plan else "")
+    if args.update_current and run_mode != "plain":
+        print("--update-current takes plain snapshots only (no work-folder mode, no --autoscale-plan)",
+              file=sys.stderr)
+        return 2
+    try:
+        state = current_corpus.tree_state(REPO)
+    except (OSError, RuntimeError) as exc:
+        if args.update_current:
+            print(f"--update-current needs the git state of the checkout: {exc}", file=sys.stderr)
+            return 2
+        print(f"no provenance.json written: {exc}", file=sys.stderr)
+        state = None
+    current = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
+    if args.update_current:
+        print(f"current corpus: {current} (commit {state['commit'][:12]}"
+              f"{', DIRTY LP paths: ' + ', '.join(state['dirty_lp_paths']) if state['dirty_lp_paths'] else ''})",
+              flush=True)
     print(f"mode: {mode.describe()}", flush=True)
     t0 = time.monotonic()
     failed = []
@@ -519,7 +633,7 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
                             args.autoscale_plan)
                 for fx in fixtures]
         for fut in cf.as_completed(futs):
-            name, rc, dt, tail = fut.result()
+            name, rc, dt, tail, engine = fut.result()
             n_mps = len(list((out_root / name).glob("*.mps")))
             status = "ok" if rc == 0 else f"FAILED (exit {rc})"
             print(f"{name:45s} {status:16s} {n_mps:3d} mps  {dt:6.1f}s",
@@ -527,9 +641,19 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
             if rc != 0:
                 failed.append(name)
                 print(f"    {tail}", flush=True)
+            elif state is not None:
+                fx = by_name[name]
+                current_corpus.write_provenance(
+                    out_root / name, current_corpus.provenance(state, fx.json, fx.scenario, fx.patch, run_mode,
+                                                               input_sha256=fixture_input_hash(fx), engine=engine))
+                if args.update_current:
+                    current_corpus.install(out_root / name, current)
     total = sum(1 for _ in out_root.glob("*/*.mps"))
     print(f"\n{len(fixtures)} fixtures, {total} MPS files, "
           f"{time.monotonic() - t0:.1f}s wall")
+    if args.update_current:
+        print(f"{len(fixtures) - len(failed)} fixtures installed into {current}"
+              + (" (failed ones kept their old entry)" if failed else ""))
     if failed:
         print(f"FAILED: {', '.join(sorted(failed))}", file=sys.stderr)
         return 1
@@ -787,8 +911,50 @@ def renamed_model(m: MpsModel, renames: dict[str, str], dropped: set[tuple[str, 
         {rn(r): v for r, v in m.ranges.items()}, {rn(c): v for c, v in m.bounds.items() if c in keep})
 
 
+def _definition(fx: Fixture | None) -> tuple[tuple[str, str, str] | None, str | None]:
+    """``(definition, input hash)`` of a fixture of today's set for ``StalenessChecker.warnings`` (``(None, None)``:
+    not in the set)."""
+    if fx is None:
+        return None, None
+    return (fx.json, fx.scenario, fx.patch), fixture_input_hash(fx)
+
+
+def _print_staleness(current: Path, names: list[str]) -> None:
+    """One line per corpus entry of *names* that may not be the LP of HEAD, with the reasons."""
+    checker = current_corpus.StalenessChecker(REPO)
+    by_name = _fixture_by_name()
+    n_stale = 0
+    for name in names:
+        if not (current / name / "manifest.json").is_file():
+            continue
+        fx = by_name.get(name)
+        why = checker.warnings(current_corpus.read_provenance(current / name),
+                               *_definition(fx))
+        if why:
+            n_stale += 1
+            print(f"STALE BASE {name}: " + " | ".join(why))
+    print(f"current corpus {current}: {n_stale} of {len(names)} compared entries may be stale\n")
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
-    base, new = Path(args.base_dir), Path(args.new_dir)
+    if args.against_current:
+        if args.new_dir:
+            print("compare --against-current NEW takes one snapshot folder", file=sys.stderr)
+            return 2
+        base = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
+        new = Path(args.base_dir)
+        if not args.fixtures and new.is_dir():
+            # a partial NEW is compared with its own fixtures only
+            # (by its _run.log: a fixture that failed has no manifest.json and is reported MISSING)
+            args.fixtures = ",".join(sorted(p.parent.name for p in new.glob("*/_run.log")))
+        current_corpus.recover(base)
+        if base.is_dir():
+            _print_staleness(base, [n.strip() for n in args.fixtures.split(",") if n.strip()])
+    elif args.new_dir:
+        base, new = Path(args.base_dir), Path(args.new_dir)
+    else:
+        print("compare takes BASE NEW (or --against-current NEW)", file=sys.stderr)
+        return 2
     if args.name_map and not args.canonical:
         print("--name-map needs --canonical", file=sys.stderr)
         return 2
@@ -805,11 +971,14 @@ def cmd_compare(args: argparse.Namespace) -> int:
         wanted = {n.strip() for n in args.fixtures.split(",") if n.strip()}
         rel_a = {r for r in rel_a if r.parts[0] in wanted}
         rel_b = {r for r in rel_b if r.parts[0] in wanted}
-        for name in sorted(wanted):
-            for label, d in (("base", base), ("new", new)):
-                if not (d / name / "manifest.json").is_file():
-                    print(f"MISSING fixture in {label}: {name}")
-                    n_missing += 1
+    else:
+        # every fixture either side ran: a run that failed (in one snapshot or both) left no manifest.json
+        wanted = {p.parent.name for d in (base, new) for p in d.glob("*/_run.log")} | {r.parts[0] for r in rel_a | rel_b}
+    for name in sorted(wanted):
+        for label, d in (("base", base), ("new", new)):
+            if not (d / name / "manifest.json").is_file():
+                print(f"MISSING fixture in {label}: {name}")
+                n_missing += 1
     for rel in sorted(rel_a | rel_b):
         pa, pb = base / rel, new / rel
         if rel not in rel_b:
@@ -853,6 +1022,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
             print(f"equivalent  {rel}")
     label = "equivalent" if args.canonical else "identical"
     print(f"\n{n_same} {label}, {n_diff} different, {n_missing} missing")
+    if not wanted:
+        print("nothing compared: neither folder holds a fixture snapshot", file=sys.stderr)
+        return 1
     n_plan = _compare_autoscale_plans(base, new, args) if args.autoscale_plan else 0
     return 0 if (n_diff == 0 and n_missing == 0 and n_plan == 0) else 1
 
@@ -902,118 +1074,16 @@ def _compare_autoscale_plans(base: Path, new: Path, args: argparse.Namespace) ->
 # coverage
 # ---------------------------------------------------------------------------
 
-_ADD_CSTR_LITERAL = re.compile(r"add_cstr\(\s*[\"']([A-Za-z_][A-Za-z0-9_]*)[\"']")
-
-# Names passed to ``add_cstr`` through a variable or an f-string, resolved
-# by reading the call sites (source file -> names).
-# Keyed like COVERAGE_SOURCES (path relative to ENGINE_DIR).
-DYNAMIC_CSTR_NAMES: dict[str, tuple[str, ...]] = {
-    "model/core/_invest.py": (
-        # _eq_invest_period_caps / _eq_invest_total_caps loop tables
-        "maxInvest_entity_period_p", "maxInvest_entity_period_n",
-        "maxDivest_entity_period_p", "maxDivest_entity_period_n",
-        "maxInvest_entity_total", "maxInvest_entity_total_path",
-        "maxDivest_entity_total", "maxDivest_entity_total_path",
-        "maxInvest_entity_total_n", "maxInvest_entity_total_path_n",
-        "maxDivest_entity_total_n", "maxDivest_entity_total_path_n",
-    ),
-    "model/core/_ramp.py": (
-        # f"ramp_{side}_{dir_}_constraint"
-        "ramp_sink_up_constraint", "ramp_sink_down_constraint",
-        "ramp_source_up_constraint", "ramp_source_down_constraint",
-    ),
-    "model/core/_user_constraints.py": (
-        # user constraints (process_constraint_*)
-        "process_constraint_equal", "process_constraint_less_than",
-        "process_constraint_greater_than",
-    ),
-    "model/core/_storage_state.py": (
-        # _eq_state_profiles loop table
-        "profile_state_upper_limit", "profile_state_lower_limit",
-        "profile_state_fixed",
-    ),
-    "model/core/_profiles.py": (
-        # _eq_profiles loop table
-        "profile_flow_upper_limit", "profile_flow_lower_limit",
-        "profile_flow_fixed",
-    ),
-    "model/_online.py": (
-        # f"...{sfx}", sfx=_{kind}
-        *(f"{base}_{kind}"
-          for base in ("maxOnline", "maxStartup", "maxShutdown",
-                       "online_change",
-                       "maxFlow_online", "maxOutputSum_online",
-                       "maxInputFlow_online", "maxFlow_online_shutdown",
-                       "maxInputFlow_online_shutdown", "maxFlow_back_online",
-                       "maxFlow_online_shutdown_branch",
-                       "maxInputFlow_online_shutdown_branch",
-                       "minimum_uptime", "minimum_downtime",
-                       "online_fix_eq")
-          for kind in ("linear", "integer")),
-    ),
-    "model/_unit_floors.py": (
-        # f"...{sfx}", sfx=_{kind}
-        *(f"{base}_{kind}"
-          for base in ("minFlow_minload", "minFlow_output_floor")
-          for kind in ("linear", "integer")),
-    ),
-    "model/_non_anticipativity.py": (
-        # f"non_anticipativity_online_{kind}"
-        "non_anticipativity_online_integer", "non_anticipativity_online_linear",
-        # add_invest_constraints loop table
-        "non_anticipativity_invest_p", "non_anticipativity_invest_n",
-        "non_anticipativity_divest_p", "non_anticipativity_divest_n",
-    ),
-    "model/_reserve.py": (
-        "reserveBalance_up_n_1_eq", "reserveBalance_down_n_1_eq",
-        "reserve_process_upward", "reserve_process_downward",
-        # f"connection_reserve_{ud}[_online_{kind}|_exact]"
-        *(f"connection_reserve_{ud}{sfx}" for ud in ("up", "down")
-          for sfx in ("", "_online_linear", "_online_integer", "_exact")),
-    ),
-    "model/_cumulative_invest.py": (
-        # every family passes its names from a loop table
-        "minInvest_entity_period_p", "minInvest_entity_period_n",
-        "minDivest_entity_period_p", "minDivest_entity_period_n",
-        "minInvest_entity_total_p", "minInvest_entity_total_n",
-        "minDivest_entity_total_p", "minDivest_entity_total_n",
-        "maxCumulative_capacity_p", "maxCumulative_capacity_n",
-        "minCumulative_capacity_p", "minCumulative_capacity_n",
-        *(f"{pre}{kind}Group_entity_period_{s}"
-          for pre in ("max", "min") for kind in ("Invest", "Divest")
-          for s in ("p", "n")),
-        *(f"{pre}{kind}Group_entity_total_{s}"
-          for pre in ("max", "min") for kind in ("Invest", "Divest")
-          for s in ("p", "n")),
-        # the _path rows exist for the max divest cap only
-        "maxDivestGroup_entity_total_path_p",
-        "maxDivestGroup_entity_total_path_n",
-        *(f"{pre}{tail}"
-          for pre in ("max", "min")
-          for tail in ("InvestGroup_entity_cumulative",
-                       "Cumulative_flow_solve", "Cumulative_flow_period",
-                       "Instant_flow")),
-    ),
-}
-
-# Families no production build can emit, with the reason.  ``coverage``
-# reports them separately and does not count them as gaps.
-UNREACHABLE: dict[str, str] = {}
-
 def constraint_universe() -> dict[str, str]:
-    """family name -> source file, for every add_cstr in COVERAGE_SOURCES."""
-    unknown = set(DYNAMIC_CSTR_NAMES) - set(COVERAGE_SOURCES)
-    if unknown:
-        raise ValueError(
-            f"DYNAMIC_CSTR_NAMES keys not in COVERAGE_SOURCES: {sorted(unknown)}"
-        )
+    """Equation family name -> its source file, for every name of every ``EQ.`` header (the formulation page's
+    reader, ``flextool.docs_build.formulation``: every family the model declares, ``_coarse`` twins included)."""
+    from flextool.docs_build.formulation import all_headers
+
     out: dict[str, str] = {}
-    for fname in COVERAGE_SOURCES:
-        text = (ENGINE_DIR / fname).read_text()
-        for name in _ADD_CSTR_LITERAL.findall(text):
-            out.setdefault(name, fname)
-        for name in DYNAMIC_CSTR_NAMES.get(fname, ()):
-            out.setdefault(name, fname)
+    for header in all_headers():
+        if header.kind == "EQ":
+            for name in header.names:
+                out.setdefault(name, header.file.removeprefix("flextool/engine/"))
     return out
 
 
@@ -1035,38 +1105,83 @@ def _row_families(mps: Path) -> set[str]:
 
 
 def cmd_coverage(args: argparse.Namespace) -> int:
+    """Each equation family -> the fixtures of the snapshot that emit a row of it; exit 1 when a family has none
+    (a change to it would pass ``compare`` byte-identical by construction)."""
     root = Path(args.snapshot_dir)
     seen: dict[str, set[str]] = defaultdict(set)
     for mps in sorted(root.glob("*/*.mps")):
         for fam in _row_families(mps):
             seen[fam].add(mps.parent.name)
+    if not seen:
+        print(f"no MPS rows under {root}", file=sys.stderr)
+        return 2
     universe = constraint_universe()
     missing = []
-    print(f"{'family':48s} {'source':22s} fixtures")
+    print(f"{'family':56s} {'source':34s} fixtures")
     for fam in sorted(universe, key=lambda n: (universe[n], n)):
         fx = sorted(seen.get(fam, ()))
-        if not fx and fam not in UNREACHABLE:
+        if not fx:
             missing.append(fam)
         shown = ", ".join(fx[:6]) + (f", +{len(fx) - 6}" if len(fx) > 6 else "")
-        if not fx:
-            shown = ("-- unreachable --" if fam in UNREACHABLE
-                     else "-- NOT COVERED --")
-        print(f"{fam:48s} {universe[fam]:22s} {shown}")
+        print(f"{fam:56s} {universe[fam]:34s} {shown or '-- NOT COVERED --'}")
     extra = sorted(set(seen) - set(universe))
     if extra:
-        print("\nrow families not from the coverage sources:")
+        print("\nrow families without an EQ. header:")
         for fam in extra:
             print(f"  {fam}: {', '.join(sorted(seen[fam])[:6])}")
-    if UNREACHABLE:
-        print("\nunreachable families:")
-        for fam, why in UNREACHABLE.items():
-            print(f"  {fam}: {why}")
-    n_unr = sum(1 for f in universe if f in UNREACHABLE and not seen.get(f))
-    print(f"\n{len(universe) - len(missing) - n_unr}/{len(universe)} "
-          f"families covered, {n_unr} unreachable, {len(missing)} missing")
+    print(f"\n{len(universe) - len(missing)}/{len(universe)} families covered, {len(missing)} not covered")
     if missing:
-        print("NOT COVERED: " + ", ".join(missing))
+        by_file: dict[str, list[str]] = defaultdict(list)
+        for fam in missing:
+            by_file[universe[fam]].append(fam)
+        print("NOT COVERED:")
+        for fname, fams in sorted(by_file.items()):
+            print(f"  {fname} ({len(fams)}): {', '.join(fams)}")
         return 1
+    return 0
+
+
+def cmd_current(args: argparse.Namespace) -> int:
+    """The corpus state: each entry's commit and staleness reasons, and the fixtures it lacks."""
+    current = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
+    if args.install:
+        src = Path(args.install)
+        dirs = sorted(p.parent for p in src.glob("*/provenance.json"))
+        refused = [(d.name, why) for d in dirs if (why := current_corpus.installable(d))]
+        older = [d for d in dirs if current_corpus.is_older(d, current / d.name)]
+        for d in older:
+            print(f"kept the corpus entry of {d.name}: {src} holds an older snapshot of it")
+        dirs = [d for d in dirs if d not in older]
+        if refused or not (dirs or older):
+            for name, why in refused:
+                print(f"not installable: {name}: {why}", file=sys.stderr)
+            if not dirs:
+                print(f"no snapshot with provenance.json in {src}", file=sys.stderr)
+            return 2
+        for d in dirs:
+            current_corpus.install(d, current)
+        print(f"{len(dirs)} fixtures installed into {current}\n")
+    names = current_corpus.corpus_fixtures(current)
+    checker = current_corpus.StalenessChecker(REPO)
+    by_name = _fixture_by_name()
+    print(f"current corpus: {current}\nHEAD {checker.head[:12]}\n")
+    commits: dict[str, int] = defaultdict(int)
+    n_stale = 0
+    for name in names:
+        record = current_corpus.read_provenance(current / name)
+        fx = by_name.get(name)
+        why = checker.warnings(record, *_definition(fx))
+        commit = record["commit"][:12] if record else "?"
+        commits[commit] += 1
+        n_stale += bool(why)
+        if why or args.verbose:
+            print(f"{name:45s} {commit}  {'STALE: ' + ' | '.join(why) if why else 'current'}")
+    missing = sorted(set(by_name) - set(names))
+    print(f"\n{len(names)} entries, {n_stale} stale, {len(missing)} fixtures of the set missing")
+    for commit, n in sorted(commits.items(), key=lambda kv: -kv[1]):
+        print(f"  {n:4d} at {commit}")
+    if missing and (args.verbose or len(missing) <= 20):
+        print("missing: " + ", ".join(missing))
     return 0
 
 
@@ -1084,6 +1199,8 @@ def cmd_list(_args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    current_dir_help = (f"current corpus folder (default: ${current_corpus.CURRENT_ENV}, else "
+                        "<FlexTool user cache folder>/lpsnap/current)")
 
     sp = sub.add_parser("snapshot", help="write named MPS per fixture")
     sp.add_argument("out_dir")
@@ -1107,11 +1224,19 @@ def main(argv: list[str] | None = None) -> int:
                     help="convert the storages that qualify with "
                          "flextool-flatten-storages before the run "
                          "(<fixture>/flatten.json is its report)")
+    sp.add_argument("--update-current", action="store_true",
+                    help="also install each fixture that succeeded into the current corpus, "
+                         "replacing its old entry (plain mode only)")
+    sp.add_argument("--current-dir", default="", help=current_dir_help)
     sp.set_defaults(func=cmd_snapshot)
 
     sp = sub.add_parser("compare", help="compare two snapshots")
-    sp.add_argument("base_dir")
-    sp.add_argument("new_dir")
+    sp.add_argument("base_dir", metavar="BASE", help="BASE snapshot (NEW with --against-current)")
+    sp.add_argument("new_dir", metavar="NEW", nargs="?", default="", help="NEW snapshot")
+    sp.add_argument("--against-current", action="store_true",
+                    help="BASE is the current corpus; compare NEW's fixtures (or --fixtures) and "
+                         "warn per fixture whose stored entry may be stale")
+    sp.add_argument("--current-dir", default="", help=current_dir_help)
     sp.add_argument("--canonical", action="store_true",
                     help="compare up to row/column permutation, by name")
     sp.add_argument("--rtol", type=float, default=0.0,
@@ -1133,6 +1258,14 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("snapshot_dir")
     sp.set_defaults(func=cmd_coverage)
 
+    sp = sub.add_parser("current", help="state of the current corpus: commit and staleness per fixture")
+    sp.add_argument("--current-dir", default="", help=current_dir_help)
+    sp.add_argument("-v", "--verbose", action="store_true", help="also list the entries that are current")
+    sp.add_argument("--install", default="", metavar="OUT",
+                    help="first install the fixtures of snapshot OUT (plain, with provenance.json) into the "
+                         "corpus, replacing their old entries")
+    sp.set_defaults(func=cmd_current)
+
     sp = sub.add_parser("list", help="list the fixture set")
     sp.set_defaults(func=cmd_list)
 
@@ -1153,7 +1286,13 @@ def main(argv: list[str] | None = None) -> int:
         axis_enums=a.axis_enums, autoscale_plan=a.autoscale_plan,
         flatten=a.flatten))
 
-    args = ap.parse_args(argv)
+    args, extra = ap.parse_known_args(argv)
+    if args.cmd == "compare" and not args.new_dir and len(extra) == 1 and not extra[0].startswith("-"):
+        # NEW after an option (``compare BASE --canonical NEW``): argparse gives the optional second positional
+        # nothing once an option splits the positionals
+        args.new_dir = extra[0]
+    elif extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     return int(args.func(args) or 0)
 
 

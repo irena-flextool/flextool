@@ -9,8 +9,8 @@ that no other fixture combines with delays.  Without the matching
 multiplier in ``flextool/_delay.py::delayed_input_expr``, the LP
 solutions diverge.
 
-Phase 3d: scenario added to ``tests.json`` via
-``tests/fixtures/_augment_phase3d.py``; no derivative workdir / CSV
+The scenario is added to ``tests.json`` via
+``tests/fixtures/_augment_workdir_scenarios.py``; no derivative workdir / CSV
 patch required.
 """
 import polars as pl

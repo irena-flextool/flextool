@@ -1,12 +1,12 @@
-"""Γ.4 — Golden-objective oracle helpers.
+"""Golden-objective oracle helpers.
 
-The flextool-parity test pattern was::
+The earlier flextool-parity test pattern was::
 
     sol = pb.solve()
     flextool_obj = pl.read_parquet(work / "output_raw" / "v_obj_*.parquet")["objective"][0]
     assert abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj)) < 1e-6
 
-After Γ.4 the reference comes from a per-fixture
+The reference now comes from a per-fixture
 ``golden_obj.json`` pinned in the repository::
 
     {

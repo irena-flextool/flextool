@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 import contextlib
 import io
+import logging
 import os
 from spinedb_api import from_database, to_database, SpineDBAPIError, Asterisk
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from flextool.sqlite_url import sqlite_url_string
+
+logger = logging.getLogger(__name__)
 
 def _import_legacy_timeset_timeline(db, input_path: str) -> None:
     """Set the ``timeset.timeline`` parameter from a legacy Excel sheet.
@@ -23,10 +28,10 @@ def _import_legacy_timeset_timeline(db, input_path: str) -> None:
     ``timeset_duration`` value, set ``timeline`` in the same alternative.
     Without it the solve fails with "Failed to map timeset to timeline".
     """
-    import openpyxl
+    from flextool.process_inputs.cell_workbook import open_cell_workbook
 
     try:
-        wb = openpyxl.load_workbook(input_path, read_only=True, data_only=True)
+        wb = open_cell_workbook(input_path)
     except Exception:
         return
     try:
@@ -83,12 +88,22 @@ def _import_legacy_timeset_timeline(db, input_path: str) -> None:
             f"({added} (timeset, alternative) pairs) from 'timeblockSet_timeline'."
         )
 
-def _read_table(tabular_reader, input_path, table_name, input_type):
-    """Read one sheet/CSV table with its columns in the spec's layout (``None`` if absent)."""
+def _open_source(input_path, input_type):
+    """The source the tables are read from, as a context manager: the workbook opened once (Excel / ODS), or the
+    folder of CSV files."""
     if input_type == 'excel':
-        raw_df, column_types = tabular_reader.read_excel_sheet(input_path, table_name)
+        from flextool.process_inputs.read_tabular_with_specification import open_workbook
+        return open_workbook(input_path)
+    return contextlib.nullcontext(input_path)
+
+
+def _read_table(tabular_reader, source, table_name, input_type):
+    """Read one sheet/CSV table with its columns in the spec's layout (``None`` if absent).  *source*: the open
+    workbook (Excel / ODS) or the folder of CSV files (:func:`_open_source`)."""
+    if input_type == 'excel':
+        raw_df, column_types = tabular_reader.read_excel_sheet(source, table_name)
     elif input_type == 'csv':
-        csv_file = os.path.join(input_path, f"{table_name}.csv")
+        csv_file = os.path.join(source, f"{table_name}.csv")
         if not os.path.exists(csv_file):
             return None, {}
         raw_df, column_types = tabular_reader.read_csv_file(csv_file)
@@ -99,7 +114,7 @@ def _read_table(tabular_reader, input_path, table_name, input_type):
     return raw_df, column_types
 
 
-def _model_periods(tabular_reader, input_path, input_type) -> list:
+def _model_periods(tabular_reader, source, input_type) -> list:
     """Periods named in the solve_period table, in order of appearance."""
     layout = tabular_reader.get_table_layout('solve_period')
     columns = layout.get('columns', [])
@@ -109,7 +124,7 @@ def _model_periods(tabular_reader, input_path, input_type) -> list:
     saved_warnings = tabular_reader.warning_count
     try:
         with contextlib.redirect_stderr(io.StringIO()):
-            raw_df, _ = _read_table(tabular_reader, input_path, 'solve_period', input_type)
+            raw_df, _ = _read_table(tabular_reader, source, 'solve_period', input_type)
     except Exception:
         return []
     finally:
@@ -120,10 +135,12 @@ def _model_periods(tabular_reader, input_path, input_type) -> list:
     return list(dict.fromkeys(str(c).strip() for c in cells if str(c).strip()))
 
 
-def _report_unread_sheets(tabular_reader, input_path) -> None:
-    """Warn about workbook sheets with content that no import table reads."""
-    import openpyxl
+def _report_unread_sheets(tabular_reader, workbook) -> None:
+    """Print one line naming the sheets of the open *workbook* (:func:`_open_source`) with content that no import
+    table reads (a user's own sheets are allowed: a notice, not a warning)."""
+    import pandas as pd
 
+    from flextool.process_inputs.read_self_describing_excel import unread_sheets_notice
     from flextool.process_inputs.read_tabular_with_specification import (
         _NON_DATA_SHEETS, _SHEET_NAME_ALIASES,
     )
@@ -131,25 +148,17 @@ def _report_unread_sheets(tabular_reader, input_path) -> None:
     known |= {alias.lower() for aliases in _SHEET_NAME_ALIASES.values() for alias in aliases}
     known |= {"timeblockset_timeline"}  # read by _import_legacy_timeset_timeline
     known |= _NON_DATA_SHEETS
-    try:
-        wb = openpyxl.load_workbook(input_path, read_only=True, data_only=True)
-    except Exception:
-        return
-    try:
-        for name in wb.sheetnames:
-            if name.lower() in known:
-                continue
-            has_content = any(
-                cell is not None and str(cell).strip()
-                for row in wb[name].iter_rows(values_only=True) for cell in row
-            )
-            if has_content:
-                tabular_reader.warn(
-                    f"Sheet '{name}' is not part of the import specification; "
-                    f"its contents are not imported."
-                )
-    finally:
-        wb.close()
+    unread = []
+    for name in workbook.sheet_names:
+        if name.lower() in known:
+            continue
+        cells = workbook.parse(sheet_name=name, header=None).to_numpy().ravel()
+        # An empty cell reads as NaN (or None); a formula without a stored result (a workbook no spreadsheet
+        # program saved) too.
+        if any(pd.notna(cell) and str(cell).strip() for cell in cells):
+            unread.append(name)
+    if unread:
+        print(unread_sheets_notice(unread))
 
 
 _MODEL_ENTITY = "from_template"  # the model entity the specification import creates
@@ -219,6 +228,34 @@ def _add_periods_available(db, tabular_reader) -> None:
           f"({'/'.join(model)}, alternative '{alternative}'): {', '.join(map(str, added))}")
 
 
+class UnsupportedLayoutError(ValueError):
+    """A specification workbook whose template layout predates the importer."""
+
+
+class IncompleteImport(RuntimeError):
+    """An import that wrote what it could, but the database refused some of the input: the message lists it.  The
+    import commands exit with an error; a workbook import into its own database leaves the target unchanged
+    (:func:`~flextool.process_inputs.workbook_import.import_workbook`)."""
+
+    @classmethod
+    def listing(cls, problems: list[str]) -> IncompleteImport:
+        """The error listing every refused item of *problems*."""
+        return cls(f"{len(problems)} item(s) of the input could not be written to the database:\n"
+                   + "\n".join(f"  - {problem}" for problem in problems))
+
+
+def add_or_report(problems: list[str], add, exists, what: str, kept: str | None = None) -> None:
+    """Call *add*; when the database refuses it, append *what* with the reason to *problems*, unless *exists* (a
+    callable) finds the item already there: then it is used as it is (with the notice *kept* logged, if given)."""
+    try:
+        add()
+    except SpineDBAPIError as exc:
+        if not exists():
+            problems.append(f"{what}: {exc}")
+        elif kept:
+            logger.warning(kept)
+
+
 def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_type='excel'):
     """Write tabular data to FlexTool input database, reading one sheet/file at a time.
 
@@ -231,42 +268,38 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
     The database is one the caller prepared from the v25 template (FlexTool 3.x workbooks target it) and migrates
     after the import (:mod:`flextool.process_inputs.workbook_import`).  This function reads sheets/files one at a
     time to minimize memory usage.
-    """
-    # Refuse specification-format Excels whose template layout predates the
-    # importer.  Deferred import avoids a circular dependency with the package.
-    if input_type == 'excel':
-        from flextool.process_inputs import (
-            MIN_SUPPORTED_SPECIFICATION_VERSION,
-            read_specification_changelog_version,
-            unsupported_specification_message,
-        )
-        changelog_version = read_specification_changelog_version(input_path)
-        if (
-            changelog_version is not None
-            and changelog_version < MIN_SUPPORTED_SPECIFICATION_VERSION
-        ):
-            print(unsupported_specification_message(changelog_version))
-            exit(1)
 
+    Raises :class:`UnsupportedLayoutError` for a specification layout older than the importer reads,
+    :class:`~flextool.update_flextool.data_version.DataVersionError` for a target without a readable FlexTool data
+    version, ``FileNotFoundError`` when the target is not a sqlite file, ``ValueError`` when the source has none of
+    the specification's tables, and :class:`IncompleteImport` (after the commit of everything else) when any table,
+    mapping or item could not be imported.
+    """
     if target_db_url.startswith('sqlite://') or target_db_url.startswith('http://'):
         db_url = target_db_url
-    elif os.path.exists(target_db_url) and target_db_url.endswith(".sqlite"):
+    elif os.path.isfile(target_db_url) and target_db_url.lower().endswith(".sqlite"):
         db_url = sqlite_url_string(target_db_url)
     else:
-        print("No sqlite file at " + target_db_url)
-        exit(-1)
+        raise FileNotFoundError(f"No sqlite file at {target_db_url}")
 
-    with open_database_mapping(db_url, create = False, upgrade = True) as db:
-        sq = db.object_parameter_definition_sq
-        version_parameter = db.query(sq).filter(sq.c.object_class_name == "model").filter(sq.c.parameter_name == "version").one_or_none()
-        if version_parameter is None:
-            #if no version assume version 0
-            print("No FlexTool database version found: the target must be a FlexTool database (the v25 template).")
-            exit(-1)
-        else:
-            version = from_database(version_parameter.default_value, version_parameter.default_type)
-            print(f"Importing into a fresh FlexTool schema-v{int(version)} database "
-                  "(a migration to the current version follows this import).")
+    from flextool.update_flextool.data_version import db_data_version
+
+    with open_database_mapping(db_url, create = False, upgrade = True) as db, \
+            _open_source(input_path, input_type) as source:
+        if input_type == 'excel':
+            # Refuse specification-format Excels whose template layout predates the importer.  Deferred import
+            # avoids a circular dependency with the package.
+            from flextool.process_inputs import (
+                MIN_SUPPORTED_SPECIFICATION_VERSION,
+                read_specification_changelog_version,
+                unsupported_specification_message,
+            )
+            changelog_version = read_specification_changelog_version(source)
+            if changelog_version is not None and changelog_version < MIN_SUPPORTED_SPECIFICATION_VERSION:
+                raise UnsupportedLayoutError(unsupported_specification_message(changelog_version))
+        version = db_data_version(db, target_db_url)
+        print(f"Importing into a fresh FlexTool schema-v{version} database "
+              "(a migration to the current version follows this import).")
 
         # Get list of tables to process
         selected_tables = tabular_reader.get_selected_table_names()
@@ -283,13 +316,14 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
             raise RuntimeError(f"Failed to purge the input database before writing. {e}")
 
         if input_type == 'excel':
-            _report_unread_sheets(tabular_reader, input_path)
+            _report_unread_sheets(tabular_reader, source)
 
         # Periods of the model: a period sheet's blank cells are completed
         # against these (see TabularReader._add_parameters).
-        tabular_reader.model_periods = _model_periods(tabular_reader, input_path, input_type)
+        tabular_reader.model_periods = _model_periods(tabular_reader, source, input_type)
 
         # Process each table one at a time
+        tables_read = 0
         for table_name in selected_tables:
             print(f"\nProcessing table {table_name + ': ':<30}", end="")
 
@@ -300,10 +334,12 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                         os.path.join(input_path, f"{table_name}.csv")):
                     print("Skipping - no CSV file")
                     continue
-                raw_df, column_types = _read_table(tabular_reader, input_path, table_name, input_type)
+                tables_read += 1    # the source has it (taken back below when the workbook lacks the sheet)
+                raw_df, column_types = _read_table(tabular_reader, source, table_name, input_type)
 
                 # Skip if sheet not found in the file
                 if raw_df is None:
+                    tables_read -= 1
                     print(f"Skipping {table_name} - no sheet found")
                     continue
 
@@ -326,7 +362,7 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
             if 'row' in table_options:
                 raw_df = raw_df.iloc[table_options['row']:]
             if 'column' in table_options:
-                raw_df = raw_df.iloc[table_options['column']:]
+                raw_df = raw_df.iloc[:, table_options['column']:]
 
             # Process each mapping in the table
             for mapping_name in mappings.keys():
@@ -386,6 +422,12 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                 if scen_alt_df is not None:
                     tabular_reader._add_scenario_alternatives(scen_alt_df, db, table_name, mapping_name)
 
+        if not tables_read:
+            found_as = "CSV file" if input_type == 'csv' else "sheet"
+            raise ValueError(
+                f"{input_path} has none of the tables of a FlexTool 3.x input (no {found_as} named as one, such as "
+                f"'{selected_tables[0] if selected_tables else 'node'}'): nothing was imported.")
+
         # Backfill the timeset->timeline link from the legacy two-column sheet
         # if present (pre-v25 Excels); modern files set it via the spec.
         if input_type == 'excel':
@@ -395,17 +437,16 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
 
         # Commit the changes
         try:
-            db.commit_session(f"Imported data from mapping '{mapping_name}'")
-            tabular_reader.logger.info(f"Successfully committed data and items from mapping {mapping_name}")
+            db.commit_session(f"Imported the FlexTool 3.x input {os.path.basename(input_path)}")
         except NothingToCommit:
             pass
-        except Exception as e:
-            raise SpineDBAPIError(f"Could not commit data and items based on {mapping_name}: {e}")
 
     errors, warnings = tabular_reader.error_count, tabular_reader.warning_count
-    if errors or warnings:
-        print(f"\nImport finished with {errors} error(s) (values or mappings not imported) "
-              f"and {warnings} warning(s); see the messages above.    "
+    if errors:
+        raise IncompleteImport(f"Import finished with {errors} error(s) (values or mappings not imported) and "
+                               f"{warnings} warning(s); see the messages above.")
+    if warnings:
+        print(f"\nImport finished with {warnings} warning(s); see the messages above.    "
               f"(* = No data found for the mapping)")
     else:
         print("\nAll data processed successfully!    (* = No data found for the mapping)")

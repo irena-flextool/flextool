@@ -2,7 +2,7 @@ import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
 from flextool.process_outputs.out_fees import fee_cost_lines
-from flextool.process_outputs.out_market import fix_slack_cost_lines
+from flextool.process_outputs.out_market import fix_slack_cost_lines, fix_slack_process_costs
 from flextool.process_outputs.out_storage import by_storage, storage_flows
 
 
@@ -196,19 +196,20 @@ def cost_summaries(par, s, v, r, debug):
 
 
 def cost_breakdown_by_entity(par, s, v, r, debug):
-    """Per-entity cost break-down at the PERIOD level (unit / connection / node / storage).
+    """Per-entity cost break-down at the PERIOD level (unit / connection / node / storage / group).
 
     Purely additive over the existing per-entity intermediates in
-    ``calc_costs.py``.  Each table mirrors ``cost_summaries`` arithmetic
+    ``calc_costs.py`` / ``calc_slacks.py``.  Each table mirrors ``cost_summaries`` arithmetic
     EXACTLY, only collapsed per-entity instead of system-wide, so summing a
     per-entity table over its entities reconciles against the system summary
-    (``annualized_costs_d_p`` / ``costs_discounted_d_p``).  Eight tables: unit,
-    connection, node (its balance slack penalties), storage (its state node's
-    other costs, under the storage's name) — in annualized (M CUR/a) and
-    discounted (M CUR) flavours.
+    (``annualized_costs_d_p`` / ``costs_discounted_d_p``); the compliance fees
+    are the exception (their own per-constraint / per-group tables).  Ten tables: unit,
+    connection (each with its market fix slack penalties), node (its balance slack penalties), storage (its
+    state node's other costs, under the storage's name), group (its reserve, inertia, non-synchronous and
+    capacity margin penalties) — in annualized (M CUR/a) and discounted (M CUR) flavours.
 
     Index = (period, entity) MultiIndex with the entity level named
-    'unit'/'connection'/'node'/'storage'; columns = single level named 'category'.
+    'unit'/'connection'/'node'/'storage'/'group'; columns = single level named 'category'.
     PERIOD-LEVEL ONLY — no per-timestep tables (this deliberately avoids the
     CSV writer's positional solve-injection on dt-indexed frames).
 
@@ -236,7 +237,10 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
         ('connection', [c for c in s.process_connection if c not in internal], 'connection'),
         ('node', [], 'node'),
         ('storage', list(s.node_state) + storage_processes, 'storage'),
+        ('group', [], 'group'),
     )
+    # The last-resort slacks of the market stages' fixes, by the process whose fix the slack broke (out_market).
+    fix_slack = fix_slack_process_costs(v, s.dt_realize_dispatch)
 
     def _slice_cols(frame, entities):
         """Columns of ``frame`` restricted to ``entities`` (present only)."""
@@ -296,6 +300,7 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
             ('other operational', r.cost_process_other_operational_cost_dt, 1.0),
             ('starts', r.cost_startup_dt, 1.0),
             ('ramps', r.cost_ramp_dt, 1.0),
+            *((line, frame, 1.0) for line, frame in fix_slack.items()),
         ]
         for cat, frame, sign in op_specs:
             src = frame if sign == 1.0 else frame.mul(sign)
@@ -330,6 +335,32 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
                     ann_pieces[cat] = a
                 if d is not None:
                     dis_pieces[cat] = d
+
+        # --- Group-level penalties (group table only) ---
+        # The reserve, inertia and non-synchronous slack penalties per step like the system lines (costs_dt_p), a
+        # group's reserve slacks summed over its reserves; the capacity margin penalty per period, already
+        # discounted (its annualized value without the operations discount factor), as in the system path.
+        if kind == 'group':
+            group_dt = [('inertia slack penalty', r.costPenalty_inertia_dt),
+                        ('non-synchronous slack penalty', r.costPenalty_non_synchronous_dt)]
+            reserve = r.costPenalty_reserve_upDown_dt
+            for cat, ud in (('upward reserve slack penalty', 'up'), ('downward reserve slack penalty', 'down')):
+                if ud in reserve.columns.get_level_values('updown'):
+                    group_dt.append((cat, reserve.xs(ud, level='updown', axis=1).T.groupby(level='node_group').sum().T))
+            for cat, frame in group_dt:
+                a = _op_annualized(frame, list(frame.columns))
+                d = _op_discounted(frame, list(frame.columns))
+                if a is not None:
+                    ann_pieces[cat] = a
+                if d is not None:
+                    dis_pieces[cat] = d
+            margin = r.costPenalty_capacity_margin_dg
+            d = _inv_discounted(margin, list(margin.columns))
+            a = _inv_annualized(margin, list(margin.columns), discount=discount_ops)
+            if a is not None:
+                ann_pieces['capacity margin penalty'] = a
+            if d is not None:
+                dis_pieces['capacity margin penalty'] = d
 
         # --- Investment-type cost lines (already discounted, by event) ---
         # The lines of the class's entities (calc_costs.cost_lines), each in the period its event is reported in;

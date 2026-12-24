@@ -83,10 +83,10 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+from polar_high.autoscale._coef_walk import ArrayClassifier as _ArrayClassifier
 
 from ._config import ScalingConfig
 from ._layer2_types import (
-    VarFamily,
     lookup_var,
     resolve_cstr_rhs_type,
 )
@@ -94,30 +94,6 @@ from ._quantity_types import QuantityType
 
 
 _logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Capability gate for the bounded coefficient-walk (Phase D-5 step 3).
-#
-# ``bucket_coefficients`` prefers ``polar_high.autoscale._coef_walk`` to walk
-# the block-COO ``(rid/col_id, coef)`` stream in bounded slices instead of
-# materialising the full ``Var ⋈ P1 ⋈ P2 …`` product (see its docstring).
-# The walk ships in polar-high>=2.4.0 (pinned in pyproject), so the import
-# is guaranteed.  The capability detect below is retained as a defensive
-# no-op: if a user force-downgrades polar-high, ``bucket_coefficients``
-# falls back to the materialising ``_collect_term_agg`` collect for every
-# term (correct, just unbounded) rather than raising ``ImportError``.
-try:  # pragma: no cover - exercised by both-polar_high verification runs
-    from polar_high.autoscale._coef_walk import (  # noqa: F401
-        ArrayClassifier as _ArrayClassifier,
-        CoefWalkRecipe as _CoefWalkRecipe,
-        Log2HistogramReducer as _Log2HistogramReducer,
-        bounded_coefficient_walk as _bounded_coefficient_walk,
-    )
-
-    _HAVE_COEF_WALK = True
-except ImportError:
-    _HAVE_COEF_WALK = False
 
 
 # Clamp on the chosen per-type exponents.  ±20 keeps the scale factors
@@ -200,41 +176,6 @@ class Layer2Plan:
 # Bucketing
 
 
-def _effective_matrix_type(
-    var_family: VarFamily,
-    row_type: QuantityType | None,
-) -> QuantityType:
-    """Return the bucket key for a matrix entry sitting in ``row_type``'s
-    row and feeding ``var_family``'s column.
-
-    Layer 2 buckets by the matrix entry's effective physical type — the
-    product of the column type and the row's multiplier param's type —
-    so ``v_flow``-times-``p_unitsize`` rows land in POWER even though
-    the column itself is DIMENSIONLESS.
-
-    Heuristic:
-
-    * If the column carries a ``multiplier_param``, the matrix entry's
-      type is *whichever of POWER / ENERGY the row demands*.  We trust
-      the row's ``rhs_type`` for this — every flextool family
-      multiplies the dimensionless column by exactly the row's units.
-    * Otherwise the column's own type is the entry type.
-    * When ``row_type`` is ``None`` (skip-per-row family), we fall
-      back to the column's own type so the matrix entry still
-      contributes to its column-side bucket.
-    """
-    if var_family.multiplier_param is not None and row_type is not None:
-        # User constraints (rhs_type=None) hit the column-type branch
-        # below; for them we don't push a multiplied effective type
-        # because the multiplier param IS the user's coefficient.
-        return row_type
-    return var_family.column_type
-
-
-def _per_var_column_type(name: str) -> QuantityType:
-    return lookup_var(name).column_type
-
-
 # Per-type accumulator value: ``(log2_sum, count, abs_min, abs_max)``.
 #
 # Layer 2 only needs ``(log2_sum, count)`` to compute the geometric mean
@@ -313,9 +254,9 @@ def _build_col_id_classification(problem: Any) -> pl.DataFrame:
 
     Built once per :func:`bucket_coefficients` call and joined into
     every objective / constraint term's lazy plan.  ``has_multiplier_param``
-    drives :func:`_effective_matrix_type`'s branch — when set *and* the
-    constraint family has a ``rhs_type``, the matrix entry is bucketed
-    against the row's type rather than the column's.  Rows follow
+    drives the matrix-entry bucket (:func:`_matrix_classifier`) — when set
+    *and* the constraint family has a ``rhs_type``, the matrix entry is
+    bucketed against the row's type rather than the column's.  Rows follow
     ``problem._vars`` order, each Var's ``col_id`` in frame order.
     """
     per_var = _var_col_ids(problem)
@@ -477,7 +418,7 @@ def _merge_into_accumulator(
 
 
 # ---------------------------------------------------------------------------
-# Bounded coefficient-walk wiring (Phase D-5 step 3).
+# Bounded coefficient-walk wiring.
 #
 # ``_collect_term_agg`` above materialises the merged ``Var ⋈ P1 ⋈ P2 …``
 # (or RHS Param) chain per term to reduce it to a per-type
@@ -562,9 +503,12 @@ def _matrix_classifier(
 ) -> Any:
     """``ArrayClassifier`` for a matrix family with row type ``rhs_t``.
 
-    Reproduces :func:`_effective_matrix_type`'s branch per column: when the
-    column carries a multiplier param AND the family has an ``rhs_type`` the
-    entry buckets against the row's type, else against the column's own type.
+    Layer 2 buckets a matrix entry by its effective physical type — the column type times the row's multiplier
+    param — so ``v_flow``-times-``p_unitsize`` rows land in POWER although the column is DIMENSIONLESS.  Per
+    column: when the column carries a multiplier param AND the family has an ``rhs_type`` the entry buckets
+    against the row's type (every family multiplies the dimensionless column by exactly the row's units; user
+    constraints have no ``rhs_type``: their multiplier is the user's coefficient), else against the column's own
+    type.
     A ``col_id`` with no registered family has no bucket (the reducer drops
     it — same as the old inner-join missing the row).
     """
@@ -661,7 +605,7 @@ def bucket_coefficients(
       array into ``types`` (``-1`` = no Var owns the column); see
       :func:`_col_type_table`.
 
-    Implementation note (rewrite 2026-05-31, Phase D-5 step 3): per term
+    Implementation note: per term
     the per-type histogram is accumulated by walking the block-COO
     ``(rid/col_id, coef)`` stream in bounded ``_WALK_BATCH_ROWS`` slices via
     :func:`polar_high.autoscale._coef_walk.bounded_coefficient_walk` +
@@ -672,19 +616,11 @@ def bucket_coefficients(
     at all.  Terms with no recoverable recipe (fully-collapsed
     ``Sum(over=ALL)`` ⇒ ``over is None`` / ``dims == ()``) keep the bounded
     ``_collect_term_agg`` per-term collect as a backstop.
-
-    Capability gate: the bounded walk requires ``polar_high.autoscale.
-    _coef_walk`` (block-COO).  When that module is absent (older polar_high,
-    detected once at import as ``_HAVE_COEF_WALK``) this falls back to the
-    pre-step-3 behaviour — the materialising ``_collect_term_agg`` collect for
-    every term, including the >1M per-family size skip — so the solve still
-    autoscales correctly (just unbounded) instead of raising ``ImportError``.
     """
     classification = _build_col_id_classification(problem)
     classification_lazy = classification.lazy()
 
-    # ── col_id → column type as numpy arrays.  Built before the capability
-    # branch so both paths return it.
+    # ── col_id → column type as numpy arrays.
     type_idx, has_mp, col_types = _col_type_table(problem)
 
     matrix_acc: dict[QuantityType, _AccVal] = {}
@@ -695,8 +631,7 @@ def bucket_coefficients(
     # Python but match the (sum_log2, count, min, max) accumulator shape.
     # Per-element (array) bounds (polar_high ``add_var(upper=Param)``)
     # contribute every finite, non-zero entry — the same filter applied
-    # per value.  Bounds never went through the walk, so this is identical
-    # on both paths.
+    # per value.  Bounds never go through the walk.
     for name, var in problem._vars.items():
         fam = lookup_var(name)
         for b in (var.lower, var.upper):
@@ -727,58 +662,7 @@ def bucket_coefficients(
                 ps + lv, pn + 1, min(pmin, av), max(pmax, av),
             )
 
-    if not _HAVE_COEF_WALK:
-        # ── Capability fallback: this polar_high has no block-COO
-        # ``_coef_walk`` (e.g. released ``main``).  Reproduce the pre-step-3
-        # ``bucket_coefficients`` exactly — the materialising
-        # ``_collect_term_agg`` collect for every objective and matrix term,
-        # including the >1M per-family size skip (driven by the same
-        # ``POLAR_HIGH_RANGES_MAX_FAMILY_ROWS`` env var as Layer 1's skip).
-        _logger.debug(
-            "Layer 2: polar_high lacks _coef_walk; bucketing via the "
-            "pre-step-3 per-term collect (unbounded peak, but correct)."
-        )
-        for term in problem._obj_terms:
-            agg = _collect_term_agg(
-                term.lazy,
-                classification_lazy=classification_lazy,
-                rhs_t_id=None,
-            )
-            if agg is not None:
-                _merge_into_accumulator(cost_acc, agg)
-
-        try:
-            _max_family_rows = int(
-                os.environ.get("POLAR_HIGH_RANGES_MAX_FAMILY_ROWS", "1000000")
-            )
-        except (ValueError, TypeError):
-            _max_family_rows = 1_000_000
-
-        for cname, proto, over in problem._cstrs:
-            row_count = 0 if over is None else int(over.height)
-            if _max_family_rows > 0 and row_count > _max_family_rows:
-                continue
-            try:
-                rhs_t = resolve_cstr_rhs_type(cname)
-            except KeyError as exc:
-                raise KeyError(
-                    f"Layer 2: constraint {cname!r} not in CONSTRAINT_FAMILIES "
-                    "— register it in _layer2_types.py before solving."
-                ) from exc
-            rhs_t_id = _qty_to_id(rhs_t)
-            for term in proto.expr.terms:
-                agg = _collect_term_agg(
-                    term.lazy,
-                    classification_lazy=classification_lazy,
-                    rhs_t_id=rhs_t_id,
-                )
-                if agg is not None:
-                    _merge_into_accumulator(matrix_acc, agg)
-
-        return matrix_acc, cost_acc, bound_acc, (type_idx, col_types)
-
-    # ── Bounded coefficient-walk path (Phase D-5 step 3).  Reached only when
-    # this polar_high ships ``_coef_walk`` (gated above at import).
+    # ── Bounded coefficient-walk path.
     dense_axes = getattr(problem, "_dense_axes", None)
     profile = _layer2_bucket_profiler()
 
@@ -827,7 +711,7 @@ def bucket_coefficients(
 
     # ── Matrix: per-family walk of the expression terms.
     #
-    # NO blanket family-size skip (Phase D-5 step 3): the bounded
+    # NO blanket family-size skip: the bounded
     # coefficient walk below caps the per-term peak at one batch's product,
     # so the old >1M skip — which silently dropped the biggest families
     # (e.g. the DES LP's ``profile_flow_upper_limit``, 1.5M rows × multi-
@@ -902,43 +786,6 @@ def bucket_coefficients(
                     )
 
     return matrix_acc, cost_acc, bound_acc, (type_idx, col_types)
-
-
-# ---------------------------------------------------------------------------
-# Small helpers
-
-
-def _col_id_cache(problem: Any) -> dict[int, str]:
-    cache: dict[int, str] = {}
-    for name, var in problem._vars.items():
-        for cid in var.frame["col_id"].to_numpy().tolist():
-            cache[int(cid)] = name
-    return cache
-
-
-# Memoised per-problem; rebuilt by ``_col_id_to_var_name``'s first call.
-_COL_ID_CACHE_ATTR = "_autoscale_col_id_cache"
-
-
-def _col_id_to_var_name(problem: Any, col_id: int) -> str:
-    cache = getattr(problem, _COL_ID_CACHE_ATTR, None)
-    if cache is None:
-        cache = _col_id_cache(problem)
-        try:
-            setattr(problem, _COL_ID_CACHE_ATTR, cache)
-        except Exception:
-            # If the Problem doesn't permit dynamic attrs, fall back
-            # to per-call recomputation.  polar-high's Problem has a
-            # regular __dict__, so this branch should not fire.
-            pass
-    return cache[col_id]
-
-
-def _bucket_range(values: list[float]) -> tuple[float, float]:
-    if not values:
-        return (math.nan, math.nan)
-    arr = np.asarray(values)
-    return (float(arr.min()), float(arr.max()))
 
 
 # ---------------------------------------------------------------------------
@@ -1178,12 +1025,12 @@ def apply_layer2_with_exponents(
     # could trip future guards if they touch any locked code path.
     problem._layer2_locked = True
     # Invalidate any cached canonical matrix on the Problem (polar-high
-    # B1, commit a3dd35f).  The side vectors above are baked into
+    # commit a3dd35f).  The side vectors above are baked into
     # ``_matrix.val`` at ``canonicalise()`` time, so an existing cached
     # matrix built BEFORE this call is stale.  No current call path
     # triggers the stale-cache scenario (canonicalise is normally first
     # reached AFTER apply_layer2 via write_mps / _build_lp_arrays), but
-    # B2's _build_lp_arrays migration would route every non-streaming
+    # a _build_lp_arrays migration would route every non-streaming
     # solve through canonicalise(), making a sequence like
     # ``write_mps → apply_layer2 → solve`` produce silently wrong
     # results without this flag.
@@ -1304,16 +1151,13 @@ def _push_unscaled_to_highs(
     if h is None:
         return
 
-    try:
-        sv = h.getSolution()
-    except Exception:
-        sv = None
+    sv = h.getSolution()
 
     # Shim path: the ``_SolHighsShim._SolutionView`` is a tiny class
     # whose ``__slots__`` advertise ``col_value`` / ``col_dual`` /
     # ``row_dual``.  Direct assignment makes ``h.getSolution()`` return
     # the unscaled arrays on the next call.
-    sv_slots = getattr(sv, "__slots__", None) if sv is not None else None
+    sv_slots = getattr(sv, "__slots__", None)
     if sv_slots is not None and "col_value" in sv_slots:
         if new_col_value is not None:
             sv.col_value = new_col_value
@@ -1338,81 +1182,68 @@ def _push_unscaled_to_highs(
     # the three ``test_commodity_ladder_rolling`` failures in v56).  Stash
     # the pre-setSolution objective on the handle so the writer can
     # prefer it over the zeroed-out cache.
-    try:
-        import highspy
-    except ImportError:  # pragma: no cover — highspy is a hard dep
-        return
-    try:
-        # Capture HiGHS's post-run objective BEFORE setSolution wipes it.
-        # ``sol.obj`` may already be the unscaled-by-Layer-2 value
-        # (Layer 2 cost-side substitution is c -> c / cf, x -> cf · x,
-        # so c^T x is invariant; ``sol.obj`` is left untouched by
-        # ``unscale_solution``).  Read straight off the handle so the
-        # rescue path captures whatever the live HiGHS just reported,
-        # including HiGHS's own user_bound_scale unscale.
-        # Plus the objective constant the handle leaves out (polar-high
-        # >= 3.14.0 keeps it out of HiGHS; ``Solution.obj_offset``, absent
-        # on an older polar-high whose handle includes it).
-        pre_obj = float(h.getObjectiveValue()) + float(getattr(sol, "obj_offset", 0.0) or 0.0)
-        # ``setSolution`` also resets the model status to ``kNotset`` and the
-        # info counters (infeasibilities, primal-dual objective error) to "not
-        # computed".  Keep a snapshot of the solve's diagnostics on the
-        # Solution, so the accept/reject gate (``classify_acceptance``) judges
-        # the solve that ran, not the wiped handle.
-        _diag_fn = getattr(sol, "solve_diagnostics", None)
-        if callable(_diag_fn):
-            try:
-                sol.pre_unscale_diagnostics = _diag_fn()
-            except Exception:  # pragma: no cover — Solution may forbid setattr
-                pass
-        # And the HiGHS info + tolerances the solver-outcome note reads.
-        from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
+    import highspy
+    # Capture HiGHS's post-run objective BEFORE setSolution wipes it.
+    # ``sol.obj`` may already be the unscaled-by-Layer-2 value
+    # (Layer 2 cost-side substitution is c -> c / cf, x -> cf · x,
+    # so c^T x is invariant; ``sol.obj`` is left untouched by
+    # ``unscale_solution``).  Read straight off the handle so the
+    # rescue path captures whatever the live HiGHS just reported,
+    # including HiGHS's own user_bound_scale unscale.
+    # Plus the objective constant the handle leaves out (polar-high keeps
+    # it out of HiGHS; ``Solution.obj_offset``).
+    pre_obj = float(h.getObjectiveValue()) + float(getattr(sol, "obj_offset", 0.0) or 0.0)
+    # ``setSolution`` also resets the model status to ``kNotset`` and the
+    # info counters (infeasibilities, primal-dual objective error) to "not
+    # computed".  Keep a snapshot of the solve's diagnostics on the
+    # Solution, so the accept/reject gate (``classify_acceptance``) judges
+    # the solve that ran, not the wiped handle.
+    _diag_fn = getattr(sol, "solve_diagnostics", None)
+    if callable(_diag_fn):
         try:
-            sol.pre_unscale_highs_outcome = snapshot_highs_outcome(h)
+            sol.pre_unscale_diagnostics = _diag_fn()
         except Exception:  # pragma: no cover — Solution may forbid setattr
             pass
-        # The basis of the solve that ran (statuses of the scaled LP on the
-        # handle).  Only a valid one is restored: a crossover-off IPM solve
-        # has none worth keeping.
-        try:
-            basis = h.getBasis()
-            basis_valid = bool(basis.valid)
-        except Exception:  # pragma: no cover — handle without a basis API
-            basis, basis_valid = None, False
-        hs = highspy.HighsSolution()
-        cv_push = new_col_value if new_col_value is not None else sol.col_value
-        hs.col_value = np.asarray(cv_push, dtype=np.float64).tolist()
-        hs.value_valid = True
-        rd_push = new_row_dual if new_row_dual is not None else getattr(sol, "row_dual", None)
-        if rd_push is not None and np.asarray(rd_push).size > 0:
-            hs.row_dual = np.asarray(rd_push, dtype=np.float64).tolist()
-            hs.dual_valid = True
-        h.setSolution(hs)
-        if basis is not None and basis_valid:
-            try:
-                basis.valid = True
-                h.setBasis(basis)
-            except Exception as exc:  # pragma: no cover — version-specific
-                _logger.debug("Layer 2 unscale: basis not restored on the handle: %s", exc)
-        # The unscaled reduced costs, which HiGHS cannot hold (it recomputed
-        # ``col_dual`` in scaled coordinates inside ``setSolution``).
-        cd_push = new_col_dual if new_col_dual is not None else getattr(sol, "col_dual", None)
-        if cd_push is not None:
-            cd_arr = np.asarray(cd_push, dtype=np.float64)
-            if cd_arr.shape[0] == len(hs.col_value):
-                try:
-                    h._flextool_unscaled_col_dual = cd_arr  # type: ignore[attr-defined]
-                except Exception:  # pragma: no cover — handle may forbid setattr
-                    pass
-        # Re-attach the captured objective so writers (see
-        # ``process_outputs.read_highs_solution.write_v_obj``) can
-        # bypass the zeroed ``getObjectiveValue()`` cache.
-        try:
-            h._flextool_unscaled_objective = pre_obj  # type: ignore[attr-defined]
-        except Exception:  # pragma: no cover — handle may forbid setattr
-            pass
-    except Exception:  # pragma: no cover — version-specific highspy quirk
+    # And the HiGHS info + tolerances the solver-outcome note reads.
+    from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
+    try:
+        sol.pre_unscale_highs_outcome = snapshot_highs_outcome(h)
+    except Exception:  # pragma: no cover — Solution may forbid setattr
         pass
+    # The basis of the solve that ran (statuses of the scaled LP on the
+    # handle).  Only a valid one is restored: a crossover-off IPM solve
+    # has none worth keeping.
+    try:
+        basis = h.getBasis()
+        basis_valid = bool(basis.valid)
+    except Exception:  # pragma: no cover — handle without a basis API
+        basis, basis_valid = None, False
+    hs = highspy.HighsSolution()
+    cv_push = new_col_value if new_col_value is not None else sol.col_value
+    hs.col_value = np.asarray(cv_push, dtype=np.float64).tolist()
+    hs.value_valid = True
+    rd_push = new_row_dual if new_row_dual is not None else getattr(sol, "row_dual", None)
+    if rd_push is not None and np.asarray(rd_push).size > 0:
+        hs.row_dual = np.asarray(rd_push, dtype=np.float64).tolist()
+        hs.dual_valid = True
+    h.setSolution(hs)
+    if basis is not None and basis_valid:
+        try:
+            basis.valid = True
+            h.setBasis(basis)
+        except Exception as exc:  # pragma: no cover — version-specific
+            _logger.debug("Layer 2 unscale: basis not restored on the handle: %s", exc)
+    # The unscaled reduced costs, which HiGHS cannot hold (it recomputed
+    # ``col_dual`` in scaled coordinates inside ``setSolution``).
+    cd_push = new_col_dual if new_col_dual is not None else getattr(sol, "col_dual", None)
+    if cd_push is not None:
+        cd_arr = np.asarray(cd_push, dtype=np.float64)
+        if cd_arr.shape[0] == len(hs.col_value):
+            h._flextool_unscaled_col_dual = cd_arr  # type: ignore[attr-defined]
+    # Re-attach the captured objective so writers (see
+    # ``process_outputs.read_highs_solution.write_v_obj``) can
+    # bypass the zeroed ``getObjectiveValue()`` cache.
+    h._flextool_unscaled_objective = pre_obj  # type: ignore[attr-defined]
 
 
 __all__ = [

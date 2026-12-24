@@ -49,7 +49,7 @@ def coal_data(run):
 def test_coal_parity(coal_data, work):
     """polar_high obj matches the parity oracle for the coal scenario.
 
-    Γ.4: prefer ``golden_obj.json`` if present (DB-direct captured),
+    Prefer ``golden_obj.json`` if present (DB-direct captured),
     fall back to flextool's recorded ``v_obj_*.parquet`` otherwise.
     """
     sol = _solve(coal_data)

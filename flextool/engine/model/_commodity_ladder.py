@@ -22,6 +22,7 @@ from flextool.engine.model._common import (
     _has_rows, _period_branch_pairs, branch_periods_inherit, d_period_path, on_paths, path_rows,
 )
 from flextool.engine.input._axis_enums import align_join_dtypes
+from flextool.engine.preprocess._provider_io import _provider_column, _provider_get
 from flextool.engine.preprocess.params._branch import branch_anchor_pairs, inherit_anchor_period
 
 if TYPE_CHECKING:
@@ -46,27 +47,9 @@ def has_feature(d) -> bool:
 # Loader
 
 
-def _provider_get(provider, key: str) -> pl.DataFrame | None:
-    """The provider's frame for ``key``; None when the provider is missing, lacks it, or it is empty."""
-    if provider is None or not provider.has(key):
-        return None
-    df = provider.get(key)
-    return df if df is not None and df.height > 0 else None
-
-
-def _read_single_col(provider, key: str, col_in: str, col_out: str) -> pl.DataFrame | None:
-    """The one-column frame ``key`` with ``col_in`` renamed to ``col_out``; None when missing or empty."""
-    df = _provider_get(provider, key)
-    if df is None:
-        return None
-    if col_in in df.columns and col_in != col_out:
-        df = df.rename({col_in: col_out})
-    return df.select(col_out)
-
-
-def _read_long(provider, key: str, rename: dict[str, str]) -> pl.DataFrame | None:
+def _read_renamed(provider, key: str, rename: dict[str, str]) -> pl.DataFrame | None:
     """The frame ``key`` with the present columns of ``rename`` renamed; None when missing or empty."""
-    df = _provider_get(provider, key)
+    df = _provider_get(provider, key, nonempty=True)
     if df is None:
         return None
     cols_present = {c: r for c, r in rename.items() if c in df.columns}
@@ -106,19 +89,19 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
         p_ladder_cum_weight=None,
     )
 
-    cwl = _read_single_col(provider, "solve_data/commodity_with_ladder", "commodity", "c")
+    cwl = _provider_column(provider, "solve_data/commodity_with_ladder", "commodity", "c")
     if cwl is None:
         return blank
-    cwla = _read_single_col(provider, "solve_data/commodity_with_ladder_annual", "commodity", "c")
-    cwlc = _read_single_col(provider, "solve_data/commodity_with_ladder_cumulative", "commodity", "c")
+    cwla = _provider_column(provider, "solve_data/commodity_with_ladder_annual", "commodity", "c")
+    cwlc = _provider_column(provider, "solve_data/commodity_with_ladder_cumulative", "commodity", "c")
 
-    cnd = _read_long(provider, "solve_data/cnd_ladder_set.csv", {"commodity": "c", "node": "n", "period": "d"})
+    cnd = _read_renamed(provider, "solve_data/cnd_ladder_set.csv", {"commodity": "c", "node": "n", "period": "d"})
     if cnd is not None:
         cnd = cnd.select("c", "n", "d")
 
     def _read_cndi(key: str) -> pl.DataFrame | None:
         """(c, n, d, i) rows of ``key``; the integer tier read as Utf8 to match the Param tables."""
-        df = _read_long(provider, key, {"commodity": "c", "node": "n", "period": "d", "tier": "i"})
+        df = _read_renamed(provider, key, {"commodity": "c", "node": "n", "period": "d", "tier": "i"})
         if df is None:
             return None
         return df.with_columns(pl.col("i").cast(pl.Utf8)).select("c", "n", "d", "i")
@@ -127,16 +110,16 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     cndi_ann = _read_cndi("solve_data/cndi_ladder_ann_set.csv")
     cndi_cum = _read_cndi("solve_data/cndi_ladder_cum_set.csv")
 
-    ci_cum = _read_long(provider, "solve_data/ci_ladder_cumulative.csv", {"commodity": "c", "tier": "i"})
+    ci_cum = _read_renamed(provider, "solve_data/ci_ladder_cumulative.csv", {"commodity": "c", "tier": "i"})
     if ci_cum is not None:
         ci_cum = ci_cum.with_columns(pl.col("i").cast(pl.Utf8)).select("c", "i")
 
-    ct_ann = _read_long(provider, "solve_data/commodity__tier_ann.csv", {"commodity": "c", "tier": "i"})
+    ct_ann = _read_renamed(provider, "solve_data/commodity__tier_ann.csv", {"commodity": "c", "tier": "i"})
     if ct_ann is not None:
         ct_ann = ct_ann.with_columns(pl.col("i").cast(pl.Utf8)).select("c", "i")
     # commodity__tier_cum: the (commodity, tier) pairs of the cumulative ladder input.
     ct_cum = None
-    cum_inp = _provider_get(provider, "input/commodity_ladder_cumulative")
+    cum_inp = _provider_get(provider, "input/commodity_ladder_cumulative", nonempty=True)
     if cum_inp is not None:
         ct_cum = (cum_inp.rename({"commodity": "c", "tier": "i"})
                   .with_columns(pl.col("i").cast(pl.Utf8))
@@ -145,7 +128,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     # ── Annual price / quantity (c, i, d) ──
     p_ann_price = None
     p_ann_quantity = None
-    ann = _provider_get(provider, "input/commodity_ladder_annual")
+    ann = _provider_get(provider, "input/commodity_ladder_annual", nonempty=True)
     if ann is not None:
         ann = (ann.rename({"commodity": "c", "tier": "i", "period": "d"})
                .with_columns(pl.col("i").cast(pl.Utf8))
@@ -157,7 +140,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     # ── Cumulative price / quantity (c, i) ──
     p_cum_price = None
     p_cum_quantity = None
-    cum = _provider_get(provider, "input/commodity_ladder_cumulative")
+    cum = _provider_get(provider, "input/commodity_ladder_cumulative", nonempty=True)
     if cum is not None:
         cum = (cum.rename({"commodity": "c", "tier": "i"})
                .with_columns(pl.col("i").cast(pl.Utf8))
@@ -168,7 +151,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     # f_d_k[d]: share of period d simulated by the end of this solve (1 for a single solve).  The derived
     # pass also produces it; fixtures that skip that pass rely on this read.  The value column is Utf8.
     p_f_d_k = None
-    fdk = _provider_get(provider, "solve_data/f_d_k.csv")
+    fdk = _provider_get(provider, "solve_data/f_d_k.csv", nonempty=True)
     if fdk is not None and fdk.height > 0:
         fdk = (fdk.rename({"period": "d"})
                .with_columns(pl.col("value").cast(pl.Float64))
@@ -206,7 +189,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     # of earlier solves only, and every branch path (d_leaf) holds the label with its own branch periods, so a
     # path counts the realized history once and this solve's hours once.
     p_cum_weight = None
-    pyr_raw = _provider_get(provider, "solve_data/p_years_represented.csv")
+    pyr_raw = _provider_get(provider, "solve_data/p_years_represented.csv", nonempty=True)
     if pyr_raw is not None and {"period", "p_years_represented"}.issubset(pyr_raw.columns):
         years_by_d = (pyr_raw.select("period", "p_years_represented")
                       .rename({"period": "d"})
@@ -220,7 +203,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
             prior_hours = dict(zip(prior["period"].to_list(),
                                    prior[col].cast(pl.Float64).to_list()))
         this_roll_hours: dict[str, float] = {}
-        hip = _provider_get(provider, "solve_data/hours_in_period.csv")
+        hip = _provider_get(provider, "solve_data/hours_in_period.csv", nonempty=True)
         if hip is not None and {"period", "value"}.issubset(hip.columns):
             this_roll_hours = dict(zip(hip["period"].to_list(),
                                        hip["value"].cast(pl.Float64).to_list()))
@@ -638,7 +621,8 @@ def _branch_weight(d) -> Param | None:
     if per_d["d"].null_count() > 0:
         raise ValueError("_commodity_ladder: a period of pdt_branch_weight is not in the ladder's period "
                          "vocabulary.")
-    varying = per_d.filter(pl.col("lo") != pl.col("hi")).sort("d")["d"].to_list()
+    from flextool.engine.preprocess._step_relations import in_solve_order
+    varying = in_solve_order(per_d.filter(pl.col("lo") != pl.col("hi")), d.dt)["d"].cast(pl.Utf8).to_list()
     if varying:
         raise ValueError(f"_commodity_ladder: the stochastic branch weight varies within period(s) {varying}; "
                          "a ladder purchase is per period and needs one weight per period.")

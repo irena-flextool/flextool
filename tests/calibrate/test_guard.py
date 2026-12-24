@@ -202,11 +202,11 @@ def _cfg(stall_fraction: float):
         slack_threshold_mwh=1.0,
         damping_first=1.0,
         damping_remaining=1.0,
-        over_build_tightness=0.05,  # retained field, not consulted by the guard
         warm_start_cache_dir=Path("/nonexistent"),
         work_dir=Path("/nonexistent"),
         out_root=Path("/nonexistent"),
         stall_fraction=stall_fraction,
+        sizing="uniform",  # the guard tests size with W, no per-cell profile
     )
 
 
@@ -230,7 +230,7 @@ def test_first_correction_flags_nobody():
 
     W = 8760.0
     increments, newly = compute_step(
-        {"n": 1000.0}, {}, None, _cfg(STALL),
+        {"n": 1000.0}, None, _cfg(STALL),
         W=W, flagged=set(),
     )
     assert newly == set()
@@ -244,7 +244,7 @@ def test_second_correction_can_flag():
     W = 8760.0
     prev = _record(1, {"n": 1000.0}, {"n": 200.0})
     increments, newly = compute_step(
-        {"n": 990.0}, {}, prev, _cfg(STALL),
+        {"n": 990.0}, prev, _cfg(STALL),
         W=W, flagged=set(),
     )
     assert newly == {"n"}
@@ -261,7 +261,7 @@ def test_persistently_flagged_node_never_bumped_again():
     prev = _record(2, {"n": 900.0}, {"n": 300.0})
     increments, newly = compute_step(
         {"n": 500.0},                 # big ΔSlack → would look healthy…
-        {}, prev, _cfg(STALL),
+        prev, _cfg(STALL),
         W=W, flagged={"n"},
     )
     assert increments == {}          # …but it is frozen, so no bump
@@ -271,13 +271,13 @@ def test_persistently_flagged_node_never_bumped_again():
 def test_guard_no_op_at_zero_stall_fraction():
     # stall_fraction = 0.0 → the stall condition is ``ΔSlack < 0.0`` — a node
     # whose slack is IMPROVING (ΔSlack > 0) can never trip it, so the guard is
-    # a strict no-op (the role the old tightness=0.0 played).
+    # a strict no-op.
     from flextool.calibrate._loop import compute_step
 
     W = 8760.0
     prev = _record(1, {"n": 1000.0}, {"n": 200.0})
     increments, newly = compute_step(
-        {"n": 800.0}, {}, prev, _cfg(0.0),
+        {"n": 800.0}, prev, _cfg(0.0),
         W=W, flagged=set(),
     )
     assert newly == set()

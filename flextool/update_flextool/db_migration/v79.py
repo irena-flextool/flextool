@@ -3,7 +3,13 @@ import json
 
 from spinedb_api import from_database, Map, to_database
 
-from flextool.update_flextool.db_migration.common import _commit_step, _ensure_parameter_group, _pdef_or_none
+from flextool.update_flextool.db_migration.common import (
+    _append_list_members,
+    _commit_step,
+    _ensure_parameter_group,
+    _pdef_or_none,
+    numeric_leaves,
+)
 from flextool.update_flextool.db_migration.v50_v55 import _STORAGE_BINDING_METHOD_DESCRIPTION_V55
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker, _v77_union_types
 
@@ -122,15 +128,7 @@ def _v79_reduce_detail_methods(db) -> None:
                               ("reduce_system_detail_methods", REDUCE_SYSTEM_DETAIL_METHODS)):
         if not db.get_item("parameter_value_list", name=list_name):
             db.add_parameter_value_list(name=list_name)
-        items = db.get_items("list_value", parameter_value_list_name=list_name)
-        present = {x["parsed_value"] for x in items}
-        index = max((x["index"] for x in items), default=-1) + 1
-        for value in values:
-            if value in present:
-                continue
-            val, typ = to_database(value)
-            db.add_list_value(parameter_value_list_name=list_name, value=val, type=typ, index=index)
-            index += 1
+        _append_list_members(db, list_name, values)
     _ensure_parameter_group(db, "solve_advanced", "b56f6f", 87)
     default_val, default_type = to_database("none")
     for name, list_name in (("reduce_unit_detail_method", "reduce_unit_detail_methods"),
@@ -305,11 +303,7 @@ def _v79_capacity_margin(db) -> None:
     if not db.get_item("entity_class", name="group"):
         return
     if db.get_item("parameter_value_list", name="capacity_margin_methods"):
-        items = db.get_items("list_value", parameter_value_list_name="capacity_margin_methods")
-        if "share_of_peak" not in {x["parsed_value"] for x in items}:
-            val, typ = to_database("share_of_peak")
-            db.add_list_value(parameter_value_list_name="capacity_margin_methods", value=val, type=typ,
-                              index=max((x["index"] for x in items), default=-1) + 1)
+        _append_list_members(db, "capacity_margin_methods", ("share_of_peak",))
     for (cls, name), text in sorted(_V79_CAPACITY_MARGIN_DESCRIPTIONS.items()):
         pdef = _pdef_or_none(db, cls, name)
         if name == "capacity_margin_share":
@@ -354,15 +348,7 @@ def _v79_constraint_period_method(db) -> None:
     list_name = "constraint_period_methods"
     if not db.get_item("parameter_value_list", name=list_name):
         db.add_parameter_value_list(name=list_name)
-    items = db.get_items("list_value", parameter_value_list_name=list_name)
-    present = {x["parsed_value"] for x in items}
-    index = max((x["index"] for x in items), default=-1) + 1
-    for value in CONSTRAINT_PERIOD_METHODS:
-        if value in present:
-            continue
-        val, typ = to_database(value)
-        db.add_list_value(parameter_value_list_name=list_name, value=val, type=typ, index=index)
-        index += 1
+    _append_list_members(db, list_name, CONSTRAINT_PERIOD_METHODS)
     _ensure_parameter_group(db, "constraint", "a36784", 70)
     default_val, default_type = to_database("per_timestep")
     fields = {"default_value": default_val, "default_type": default_type, "parameter_value_list_name": list_name,
@@ -397,21 +383,6 @@ _V79_LIFETIME_DESCRIPTIONS: dict[str, str] = {
                            ("node", "storage capacity", "node"))}
 
 
-def _v79_numbers(value) -> list[float]:
-    """Every number of a parsed value (a constant, or the leaves of a map / time series)."""
-    if isinstance(value, bool) or value is None:
-        return []
-    if isinstance(value, (int, float)):
-        return [float(value)]
-    values = getattr(value, "values", None)
-    if values is None:
-        return []
-    out: list[float] = []
-    for v in values:
-        out.extend(_v79_numbers(v))
-    return out
-
-
 def _v79_discount_rate_zero(db) -> None:
     """``discount_rate`` 0 is 0 % (part of v79).
 
@@ -438,7 +409,7 @@ def _v79_discount_rate_zero(db) -> None:
             if from_database(pv["value"], pv["type"]) not in (None, "not_allowed")}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="discount_rate"):
             name = pv["entity_byname"][0]
-            if name in investing and any(v <= 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"]))):
+            if name in investing and any(v <= 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"]))):
                 entities.add(name)
     if entities:
         _v77_set_marker(db, "discount_rate_zero_is_zero", json.dumps({"since": 79, "entities": sorted(entities)}))
@@ -478,7 +449,7 @@ def _v79_invest_without_cost(db) -> None:
             for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=cost):
                 name = pv["entity_byname"][0]
                 costed.add(name)
-                if any(v == 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"]))):
+                if any(v == 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"]))):
                     zero.add(name)
             entities |= {e for e in allowed if e not in costed or e in zero}
     if entities:
@@ -517,15 +488,7 @@ def _v79_startup_input(db) -> None:
     list_name = "startup_input_methods"
     if not db.get_item("parameter_value_list", name=list_name):
         db.add_parameter_value_list(name=list_name)
-    items = db.get_items("list_value", parameter_value_list_name=list_name)
-    present = {x["parsed_value"] for x in items}
-    index = max((x["index"] for x in items), default=-1) + 1
-    for value in STARTUP_INPUT_METHODS:
-        if value in present:
-            continue
-        val, typ = to_database(value)
-        db.add_list_value(parameter_value_list_name=list_name, value=val, type=typ, index=index)
-        index += 1
+    _append_list_members(db, list_name, STARTUP_INPUT_METHODS)
     _ensure_parameter_group(db, "tech_advanced", "d9925c", 35)
     default_val, default_type = to_database("just_input")
     specs = (
@@ -739,7 +702,7 @@ def _v79_discount_from_run_start(db) -> None:
         return
     if not any(v != 0.0 for pv in db.find_parameter_values(entity_class_name="model",
                                                            parameter_definition_name="inflation_rate")
-               for v in _v79_numbers(from_database(pv["value"], pv["type"]))):
+               for v in numeric_leaves(from_database(pv["value"], pv["type"]))):
         return
     solves: set[str] = set()
     for pv in db.find_parameter_values(entity_class_name="model", parameter_definition_name="solves"):
@@ -764,7 +727,7 @@ def _v79_discount_from_run_start(db) -> None:
                     seen.append(d)
     for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name="years_represented"):
         value = from_database(pv["value"], pv["type"])
-        if any(v != int(v) for v in _v79_numbers(value)):
+        if any(v != int(v) for v in numeric_leaves(value)):
             solves.add(pv["entity_byname"][0])
         by_name = order.get(pv["entity_byname"][0], {})
         realized_invest = [*by_name.get("realized_periods", []), *by_name.get("invest_periods", [])]

@@ -11,6 +11,7 @@ from flextool.engine.model._common import _has_rows
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
+from flextool.engine.model.core import _rp_storage
 from flextool.engine.model.core._storage_state import _horizon_end_steps
 
 
@@ -48,19 +49,11 @@ def _obj_balance_slack(b: _Build) -> Expr:
 
     # ─── OBJ. ─── balance_slack_penalty ──────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{(n,d,t)} vq_state_up[n,d,t] · penalty_up[n,d,t] · ncs[n,d] · w_op[d,t]
-    #   + Σ_{(n,d,t)} vq_state_down[n,d,t] · penalty_down[n,d,t] · ncs[n,d] · w_op[d,t]
+    # Σ_{(n,d,t)} vq_state_up[n,d,t] · penalty_up[n,d,t] · w_op[d,t]
+    #   + Σ_{(n,d,t)} vq_state_down[n,d,t] · penalty_down[n,d,t] · w_op[d,t]
     #   ∀ (n,d,t) with balance slacks (nodeBalance ∪ nodeBalancePeriod, penalty_method ≠ off)
-    #   penalty is defined on every slack cell: the node's authored value, else the schema default
-    #   ncs = node_capacity_for_scaling, factor 1 when the parameter is absent;   currency
+    #   penalty is defined on every slack cell: the node's authored value, else the schema default;   currency
     # Prices the energy a node balance cannot supply (up) or absorb (down); penalty in currency/MWh.
-    # The slacks enter the balance without ncs, so with node_capacity_for_scaling ≠ 1 the effective
-    # penalty per MWh is penalty · ncs (unreachable today; known inconsistency).
-    if d.p_node_capacity_for_scaling is not None:
-        return (Sum(vq_up   * d.p_penalty_up
-                    * d.p_node_capacity_for_scaling * op_factor)
-                + Sum(vq_down * d.p_penalty_down
-                      * d.p_node_capacity_for_scaling * op_factor))
     return (Sum(vq_up   * d.p_penalty_up   * op_factor)
             + Sum(vq_down * d.p_penalty_down * op_factor))
 
@@ -242,8 +235,8 @@ def _obj_variable_cost(b: _Build) -> Expr | None:
     #     period × time, stochastic time).
     # O&M cost on the input side of units with an efficiency, priced on the input energy (flow times
     # slope, plus the section input of min_load_efficiency units).  Added like the other O&M terms
-    # (GMPL subtracted it).  The sink/source coefficient ratio of the input is not applied (refactor
-    # bug 10).
+    # (GMPL subtracted it).  On a direct unit slope and section carry the unit's sink/source
+    # conversion_flow_coeff ratio (k_sink/k_src, 1/k_src), as in nodeBalance_eq.
     if (_has_rows(d.pssdt_varCost_eff_unit_source)
             and d.p_pdt_varCost_source is not None):
         flow_term = Where(v_flow * d.p_unitsize * d.p_slope,
@@ -350,28 +343,41 @@ def _obj_storage_reference_price(b: _Build) -> Expr | None:
             .join(d.p_storage_state_reference_price.frame.select("n", "d"),
                   on=["n", "d"], how="inner")
             .select("n", "d", "t").unique())
-    if over.height == 0:
-        return None
+    if _has_rows(d.nodeState_rp):
+        # A representative-period node is valued on the end of its base-period chain (rp_chain_end_value), not on a
+        # state inside the last representative block, whose offset is free.
+        over = over.join(d.nodeState_rp.select(pl.col("n").cast(over.schema["n"], strict=False)), on="n", how="anti")
 
     # ─── OBJ. ─── storage_reference_price ────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # − Σ_{(n,d,t) ∈ horizon_end, (n,d) ∈ reference_price}
+    # − Σ_{(n,d,t) ∈ horizon_end, (n,d) ∈ reference_price, n ∉ nodeState_rp}
     #     v_state[n,d,t]·state_unitsize[n] · reference_price[n,d] · w_ev[d,t]
+    # − Σ_{n ∈ bind_forward_only_blended_weights ∩ nodeState_rp, (n,d) ∈ reference_price, (d,b) ∈ chain leaves}
+    #     v_state_inter[n,d,b]·state_unitsize[n] · reference_price[n,d] · w_end[d,t_last]
     #   horizon_end = nodeState_last_dt ∩ period_last  ∪  block_tail_end   (as storage_state_solve_horizon_
     #                 reference_value: the solve's last period and its branch siblings, and in a rolling solve the
     #                 end of a chained bind_intraperiod_blocks tail that a looping period follows)
+    #   chain leaves = the last base period of each last rp period (each terminal branch); t_last = the node's
+    #                  last step in d (nodeState_last_dt)
     #   w_ev = timestep_weight · inflation_op / period_share · branch_weight
+    #   w_end = inflation_op / period_share · branch_weight   (no timestep_weight: the chain end is one level of the
+    #           chronological year, not a representative step that stands for several base periods)
     # Values the energy left in storage at the end of the solve horizon (revenue, hence the minus),
     # reference_price in currency/MWh.  The price comes from use_reference_price nodes or from the
     # storage-price handoff of a previous solve.  An end-of-horizon valuation is a point event, so the
-    # weight has no step_duration.  Rows with a zero price are kept.
-    ref_price_factor = (d.p_timestep_weight * d.p_inflation_op
-                        / d.p_period_share)
-    if d.pdt_branch_weight is not None:
-        ref_price_factor = ref_price_factor * d.pdt_branch_weight
-    return -Sum(
-        Where(b.v_state, over) * d.p_state_unitsize
-        * d.p_storage_state_reference_price * ref_price_factor)
+    # weight has no step_duration.  Rows with a zero price are kept.  A representative-period node holds at the
+    # horizon end the level at the end of its base-period chain (v_state_inter), not a state inside the last block,
+    # whose offset is free; a cyclic blended node (bind_within_solve / bind_within_period_blended_weights) takes no
+    # term, its chain closes on itself.
+    price = d.p_storage_state_reference_price
+    terms = []
+    if over.height > 0:
+        terms.append(Sum(Where(b.v_state, over) * d.p_state_unitsize * price * b.ev_factor))
+    rp_end = _rp_storage.rp_chain_end_value(b, price)
+    if rp_end is not None:
+        terms.append(rp_end)
+    total = _sum_terms(terms)
+    return None if total is None else -total
 
 
 def _obj_storage_follow_shortfall(b: _Build) -> Expr | None:

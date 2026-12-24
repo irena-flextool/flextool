@@ -75,7 +75,7 @@ def tk_root():
 
 def test_dialog_populates_solve_checklist(tk_root, tmp_path: Path):
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False)
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)
     settings = ProjectSettings()
     saved = {"n": 0}
 
@@ -111,7 +111,7 @@ def test_dialog_populates_solve_checklist(tk_root, tmp_path: Path):
 def test_dialog_cli_previews_and_rp_naming(tk_root, tmp_path: Path):
     """Both CLI previews populate at open; the RP name encodes solve/n_rp/len."""
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False)
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)
     settings = ProjectSettings()
     settings.calib_rp_n_rp = 40
     settings.calib_rp_period_length = 54
@@ -168,7 +168,7 @@ def test_force_window_defaults_to_the_whole_period(tk_root, tmp_path: Path):
     representative-period command has no ``--force-window``; a typed number is passed, an empty field is the whole
     period again and text that is not a number keeps the last value."""
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False)
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)
     settings = ProjectSettings()
     settings.calib_rp_force_sustained = True
     dialog = CalibrateDialog(
@@ -234,8 +234,8 @@ def test_rp_plan_filters_solves_per_scenario(tk_root, tmp_path: Path):
     url_b = _build_db_with_solves(
         str(tmp_path / "b.sqlite"), "scenB", ["op"], invest=False
     )
-    sc_a = types.SimpleNamespace(name="scenA", is_xlsx=False)
-    sc_b = types.SimpleNamespace(name="scenB", is_xlsx=False)
+    sc_a = types.SimpleNamespace(name="scenA", is_xlsx=False, source_number=1)
+    sc_b = types.SimpleNamespace(name="scenB", is_xlsx=False, source_number=1)
     urls = {"scenA": url_a, "scenB": url_b}
     settings = ProjectSettings()
     # Union checklist is {lt, op}; select ONLY lt (which belongs to scenA).
@@ -271,7 +271,7 @@ def test_solve_checklist_bounded_and_scrollable(tk_root, tmp_path: Path):
     url = _build_db_with_solves(str(tmp_path / "many.sqlite"), "scenA", solves)
     dialog = CalibrateDialog(
         tk_root,
-        scenarios=[types.SimpleNamespace(name="scenA", is_xlsx=False)],
+        scenarios=[types.SimpleNamespace(name="scenA", is_xlsx=False, source_number=1)],
         project_path=tmp_path,
         settings=ProjectSettings(),
         execution_mgr=None,
@@ -302,7 +302,7 @@ def test_solve_checklist_bounded_and_scrollable(tk_root, tmp_path: Path):
 def test_dialog_preview_does_not_create_dirs(tk_root, tmp_path: Path):
     """Opening the dialog (which renders the calib preview) creates no work/ dir."""
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False)
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)
     dialog = CalibrateDialog(
         tk_root,
         scenarios=[scenario],
@@ -328,7 +328,7 @@ def test_launch_reveals_execution_window(tk_root, tmp_path: Path, monkeypatch):
     monkeypatch.setattr(cd, "launch_calibration_jobs", lambda *a, **k: None)
 
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False)
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False, source_number=1)
     settings = ProjectSettings()
     settings.calib_selected_solves = [INVEST_SOLVE]
     revealed = {"n": 0}
@@ -355,7 +355,7 @@ def test_launch_reveals_execution_window(tk_root, tmp_path: Path, monkeypatch):
 
 def test_dialog_disabled_for_xlsx_scenario(tk_root, tmp_path: Path):
     url = _build_db(str(tmp_path / "calib.sqlite"))
-    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=True)
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=True, source_number=1)
     settings = ProjectSettings()
 
     dialog = CalibrateDialog(

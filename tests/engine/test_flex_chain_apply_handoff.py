@@ -10,12 +10,9 @@ covered scenarios, then flextool's per-sub-solve snapshots are
 needed only for STRUCTURE (entity sets, methods, profiles, …) and
 all multi-solve STATE flows in-memory between polar_high invocations.
 
-Δ.12e — migrated from the legacy ``run_chain(work, use_handoff_overlay=True)``
-file-symlink driver to the native ``run_chain_from_db`` cascade.  The
-native path always wires the handoff in-memory through flextool's
-``preprocessing_solve_time`` consume hook, so the legacy
-``use_handoff_overlay`` knob is structurally unnecessary on native
-(it's the *only* mode now).
+The native ``run_chain_from_db`` cascade always wires the handoff
+in-memory through flextool's ``preprocessing_solve_time`` consume hook:
+that is the only mode.
 """
 from __future__ import annotations
 

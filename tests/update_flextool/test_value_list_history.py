@@ -47,11 +47,11 @@ def make(schema_db_url: str, tmp_path: Path):
     return _make
 
 
-CYPRUS = [("20", "2024-05-27"), ("21", "2024-07-17"), ("22", "2024-09-19")]
+AFFECTED_HISTORY = [("20", "2024-05-27"), ("21", "2024-07-17"), ("22", "2024-09-19")]
 
 
 @pytest.mark.parametrize("commits, expected", [
-    pytest.param(CYPRUS, [Finding(22, ("invest_methods",), 21, 22, "2024-09-19")], id="a_v21_to_v22"),
+    pytest.param(AFFECTED_HISTORY, [Finding(22, ("invest_methods",), 21, 22, "2024-09-19")], id="a_v21_to_v22"),
     pytest.param([("19", "2024-08-28"), ("22", "2024-08-28")], [], id="b_template_19_to_22"),
     pytest.param([("21", "2024-07-17"), ("22", "2025-08-01")], [], id="c_after_window"),
     pytest.param([], [], id="d_json_built"),
@@ -83,8 +83,7 @@ def test_an_unreadable_file_gives_no_finding(tmp_path: Path) -> None:
 
 
 def _step_blocks() -> dict[int, str]:
-    """``{N: source of step N}``, the helper functions it calls included (four levels deep: step 82 reaches
-    the member appends through ``_v81_refresh`` → ``_v81_value_lists`` → ``_append_list_members``)."""
+    """``{N: source of step N}``, the helper functions it calls included (four levels deep)."""
     parts = re.split(r"elif next_version == (\d+):", inspect.getsource(runner._apply_step))
 
     package = db_migration.__name__
@@ -103,20 +102,22 @@ def _step_blocks() -> dict[int, str]:
 
 def test_touch_and_append_match_the_migration_steps() -> None:
     """Every step whose code imports or looks up list values is in TOUCH (53 binds a list to a definition, the
-    design's survey); every APPEND list is named by its step."""
+    design's survey; 82 of FlexTool 4.6.x - 4.8.0 appended the v81 list members a development build of v81 had
+    left out, a repair since removed: TOUCH records what released code did); every APPEND list is named by its
+    step."""
     marks = ("add_value_list_manual(", "add_new_parameters(", "change_optional_output_type(", '"list_value"',
              "'list_value'", "update_timestructure(")
     blocks = _step_blocks()
     touching = {n for n, text in blocks.items() if any(m in text for m in marks)}
     assert touching - vlh.TOUCH == set()
-    assert vlh.TOUCH - touching - set(range(1, 12)) <= {53}
+    assert vlh.TOUCH - touching - set(range(1, 12)) <= {53, 82}
     for step, lists in vlh.APPEND.items():
         assert "add_value_list_manual(" in blocks[step]
         assert all(f'"{name}"' in blocks[step] for name in lists), step
 
 
 def test_warning_once_per_run(make) -> None:
-    path = make(CYPRUS)
+    path = make(AFFECTED_HISTORY)
     run_warnings.start_run()
     with capture_coded() as got:
         vlh.warn_at_run_start(f"sqlite:///{path}")
@@ -142,7 +143,7 @@ def test_a_run_warns_once_at_its_start(tmp_path_factory) -> None:
     from tests.engine._unit_db import make_db, run
 
     url, scenario = make_db(tmp_path_factory, alt="w0490", values=[], base_chain=["Base", "lossless_2way"])
-    _add_commits(Path(url.removeprefix("sqlite:///")), CYPRUS)
+    _add_commits(Path(url.removeprefix("sqlite:///")), AFFECTED_HISTORY)
     with capture_coded() as got:
         run(tmp_path_factory, url, scenario)
     assert [c.names for c in got.calls if c.code == "W-0490"] == [["invest_methods"]]
@@ -155,14 +156,14 @@ def test_gui_lists_the_flagged_file_at_every_check(make, tmp_path: Path) -> None
     from flextool.gui.input_sources import InputSourceManager
 
     project = tmp_path / "project"
-    cyprus = make(CYPRUS, "cyprus.sqlite", project / "input_sources")
+    affected = make(AFFECTED_HISTORY, "affected.sqlite", project / "input_sources")
     make([("19", "2024-08-28"), ("22", "2024-08-28")], "fine.sqlite", project / "input_sources")
     mgr = InputSourceManager(project, ProjectSettings())
     notes = mgr.plan_db_migrations()[3]
     assert not [n for n in notes if "W-0490" in n.text], "not with the migration notes (its own message)"
     for _ in range(2):
         assert [(path, [(f.step, f.date) for f in found]) for path, found in mgr.value_list_findings()] == [
-            (cyprus, [(22, "2024-09-19")])]
+            (affected, [(22, "2024-09-19")])]
 
 
 def test_gui_message_for_one_session() -> None:
@@ -192,7 +193,7 @@ def test_gui_planning_survives_an_unexpected_history_error(make, tmp_path: Path,
     from flextool.gui.input_sources import InputSourceManager
 
     project = tmp_path / "project"
-    make(CYPRUS, "cyprus.sqlite", project / "input_sources")
+    make(AFFECTED_HISTORY, "affected.sqlite", project / "input_sources")
 
     def boom(path, **_kw):
         raise OverflowError("cannot convert float infinity to integer")
@@ -200,7 +201,7 @@ def test_gui_planning_survives_an_unexpected_history_error(make, tmp_path: Path,
     monkeypatch.setattr(vlh, "possible_value_list_overwrite_ro", boom)
     mgr = InputSourceManager(project, ProjectSettings())
     assert len(mgr.plan_db_migrations()) == 4
-    assert mgr.value_list_findings() == [(project / "input_sources" / "cyprus.sqlite", None)]
+    assert mgr.value_list_findings() == [(project / "input_sources" / "affected.sqlite", None)]
 
 
 def test_guard_stops_an_import_that_rewrites_a_member(schema_db_url: str, tmp_path: Path, monkeypatch) -> None:

@@ -1,11 +1,11 @@
 """Result tools: which tables there are, what one holds, its values filtered and aggregated, and the same values
 side by side for several runs.
 
-Results are read only from a run whose latest run succeeded (``_runs.resolve_run``, O1).  Tables are read with
-the wide-first query of ``results._query``; every unit is worded by ``unit_wording`` (O2).
+Results are read only from a run whose latest run succeeded (``_runs.resolve_run``).  Tables are read with
+the wide-first query of ``results._query``; every unit is worded by ``unit_wording``.
 A comparison of the runs of the comparison files reads those files only while they were built from the current
 successful runs (``_runs.comparison_state``, and the file itself: its scenario level is the member set and it is
-not older than the comparison); otherwise every member's own folder (P0 §5.6).
+not older than the comparison); otherwise every member's own folder.
 """
 from __future__ import annotations
 
@@ -300,7 +300,7 @@ def query_result(ctx: AssistantContext, args: dict) -> Fit:
 
 
 def _comparison_source(ctx: AssistantContext, state: dict, stem: str) -> tuple[_query.Table | None, str | None]:
-    """The comparison file of *stem* when it may be used (P0 §5.6), else ``(None, why not)``: the metadata says
+    """The comparison file of *stem* when it may be used, else ``(None, why not)``: the metadata says
     every member is fresh, and the table has the members as its scenario level and the metadata's ``write_id``
     in its footer (it was written by the write the metadata describes)."""
     if not state["usable"]:
@@ -332,7 +332,7 @@ def _preloaded(table: _query.Table, q: _query.Query, write_id: str) -> _query.Ta
 
 
 #: Entity levels whose values are nodes (or carriers): power and energy are never added up over them in the
-#: overview, since the nodes of a model can hold different carriers (Cycle 1 review M3).
+#: overview, since the nodes of a model can hold different carriers.
 NODE_LEVELS = frozenset({"node", "sink", "source", "commodity"})
 #: The refusals of an aggregation the overview falls back from (the others, such as a filter that matches nothing,
 #: are the caller's to see).
@@ -351,8 +351,7 @@ def _overview(table: _query.Table, q: Query) -> tuple[Query, list[str]]:
     node level (:data:`NODE_LEVELS`): the nodes may hold different carriers; their units and connections are
     added up into each node, or into each group, and a table with neither keeps its units and connections too.
     agg: on a table with time steps the sum when every column's default statistic is the sum, else the mean (the
-    mean of the entities' total at each step); else the sum.  Returns the query and the notes (Cycle 1 design §3,
-    critique m6, review M3)."""
+    mean of the entities' total at each step); else the sum.  Returns the query and the notes."""
     import dataclasses
 
     stem = table.stem
@@ -393,7 +392,7 @@ def _overview(table: _query.Table, q: Query) -> tuple[Query, list[str]]:
 
 
 def _overview_note(stem: str, levels: list[str], keys: list[str], result: _query.Result) -> str:
-    """What the overview computed, in the words of the aggregation (Cycle 1 review M2): its ``how`` when entities
+    """What the overview computed, in the words of the aggregation: its ``how`` when entities
     were added up at each time step before the statistic over time, else the sum over the entity and category
     levels and the statistic over the others."""
     head = f"Totals per {', '.join(keys) or 'run'}"
@@ -417,7 +416,7 @@ _ROWS_NOTE_RESERVE = 200
 
 def _fit_totals(payload: dict, max_chars: int, redact, total: int) -> dict:
     """*payload* with as many leading ``totals`` rows as fit *max_chars* beside the header (the rows are fitted
-    after), and ``totals.shown`` when some of the *total* rows are left out (Cycle 1 review m4)."""
+    after), and ``totals.shown`` when some of the *total* rows are left out."""
     from flextool.assistant.caps import sent_payload
 
     totals = payload["totals"]
@@ -640,7 +639,7 @@ _QUERY_HEAD = (
     "{\"from\": …, \"to\": …} keeps time steps. group_by lists the levels to keep; the others are combined with agg "
     "(sum, mean, min, max, count, or time_of_max: the maximum and when it occurs); without group_by, agg combines "
     "over time only. ")
-#: query_result's own rule for a call without group_by and agg; compare_runs has its own (critique M2).
+#: query_result's own rule for a call without group_by and agg; compare_runs has its own.
 _QUERY_SUMMARY = ("Without group_by and agg, a table with time steps gives one summary per series and period "
                   "(mean, min, max, count, time of the maximum, and the sum where it is meaningful). ")
 _QUERY_TAIL = (

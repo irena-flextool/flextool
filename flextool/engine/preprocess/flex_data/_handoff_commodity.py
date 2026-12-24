@@ -53,6 +53,78 @@ def sim_hours_realized_increment(
     return pl.DataFrame(sorted(this_roll_hrs.items()), schema=["period", "p_ladder_cum_sim_hours"], orient="row")
 
 
+def ladder_realized_shares(sol, flex_data: "FlexData | None") -> dict[tuple[str, str, str], float]:
+    """``{(commodity, node, period): share}``: the part of the solve's ladder purchase of each period (``v_trade``, one
+    per period over the solve's steps) that its realized steps draw, for the purchases with a realized draw.  The run's
+    realized ladder total (:func:`commodity_realized_increment`) and the ladder purchase in the results
+    (``process_outputs``, ``VariableSpec.realized_part``) both count it so, every tier in this proportion::
+
+        share[c,n,d] = clamp(Σ_{t: (d,t) ∈ realized_dispatch} draw[c,n,d,t] / Σ_i v_trade[c,n,d,i] · unitsize[c], 0, 1)
+
+    ``draw`` is the step's net purchase, the right-hand side of ``commodity_ladder_balance`` per step
+    (:func:`~flextool.engine.preprocess.emit._commodity_node_draw.commodity_node_draw` with weight 1); a solve that
+    realizes all its steps of the period has share 1 exactly.  Clamped: a realized draw
+    above the purchase (the node sold to in the unrealized steps) would hand the next roll more than a tier's cap, and
+    a negative one (sold to in the realized steps) a negative purchase.  ``realized_dispatch`` holds no cell of a
+    stochastic fan (:func:`sim_hours_realized_increment`): a fan's purchases are counted by the realization solve.
+    """
+    from flextool.engine.input._axis_enums import alias_to_axis
+    from flextool.engine.preprocess.emit._commodity_node_draw import commodity_node_draw
+
+    if sol is None or flex_data is None or "v_trade" not in getattr(sol, "_vars", {}):
+        return {}
+    cnd = getattr(flex_data, "cnd_ladder", None)
+    realized = getattr(flex_data, "realized_dispatch", None)
+    if cnd is None or cnd.height == 0 or realized is None or realized.height == 0:
+        return {}
+    unitsize = _ladder_unitsize(flex_data)
+    bought: dict[tuple[str, str, str], float] = {}
+    for c, n, d, v in sol.value("v_trade").select(
+            pl.col("c").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
+            pl.col("value").cast(pl.Float64)).iter_rows():
+        bought[c, n, d] = bought.get((c, n, d), 0.0) + v * unitsize.get(c, 1.0)
+    cn = cnd.select("c", "n").unique()
+    weight = cn.select("c").unique().with_columns(content=pl.lit(1.0))
+    dt = realized.select(alias_to_axis("period", "d"), alias_to_axis("step", "t")).unique()
+    draw = commodity_node_draw(flex_data, sol, cn, weight, dt, measure="ladder_realized_shares")
+    # A period whose every step the solve realizes: all of the purchase, exactly (not a ratio of two sums).
+    steps = getattr(flex_data, "p_step_duration", None)
+    whole: set[str] = set()
+    if steps is not None:
+        solved = steps.frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique()
+        done = dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
+        open_d = set(solved.join(done, on=["d", "t"], how="anti")["d"].to_list())
+        whole = set(done["d"].to_list()) - open_d
+    shares: dict[tuple[str, str, str], float] = {
+        key: 1.0 for key, total in bought.items() if key[2] in whole and total > 0.0}
+    for c, n, d, mwh in (draw.group_by("c", "attr_node", "period")
+                         .agg(pl.col("contribution").sum())
+                         .select(pl.col("c").cast(pl.Utf8), pl.col("attr_node").cast(pl.Utf8),
+                                 pl.col("period").cast(pl.Utf8), "contribution").iter_rows()):
+        total = bought.get((c, n, d), 0.0)
+        if d not in whole and total > 0.0 and mwh > 0.0:
+            shares[c, n, d] = min(mwh / total, 1.0)
+    return shares
+
+
+def _ladder_unitsize(flex_data) -> dict[str, float]:
+    """``{commodity: unitsize}`` of the authored ``p_commodity_unitsize`` (1.0, the default, where absent)."""
+    unitsize: dict[str, float] = {}
+    cu = getattr(flex_data, "p_commodity_unitsize", None) if flex_data is not None else None
+    cu_df = cu.frame if cu is not None else None
+    if cu_df is not None and cu_df.height > 0:
+        c_col = "commodity" if "commodity" in cu_df.columns else (
+            "c" if "c" in cu_df.columns else "name")
+        v_col = "value" if "value" in cu_df.columns else "p_commodity_unitsize"
+        if c_col in cu_df.columns and v_col in cu_df.columns:
+            for r in cu_df.iter_rows(named=True):
+                try:
+                    unitsize[str(r[c_col])] = float(r[v_col])
+                except (TypeError, ValueError):
+                    continue
+    return unitsize
+
+
 def commodity_realized_increment(
     sol, sd: Path, *, flex_data: "FlexData | None" = None, provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
@@ -60,21 +132,18 @@ def commodity_realized_increment(
     p_ladder_cum_realized_mwh]``: its part of the run's realized ladder purchases (``solve._realized_timeline``,
     quantity ``commodity``); None without ``v_trade``, a finite tier or a realized purchase.
 
-      this_roll[c, i, d] = Σ_n v_trade[c, n, d, i] × unitsize[c] × (realized_hours[d] / horizon_hours[d])
+      this_roll[c, i, d] = Σ_n v_trade[c, n, d, i] × unitsize[c] × share[c, n, d]     (:func:`ladder_realized_shares`)
 
     Restricted to the finite tiers (``ci_ladder_cumulative`` and the annual ladder's tiers, without the infinity
-    sentinel): a non-finite tier's cap never binds.  ``realized_hours[d]`` comes from ``realized_dispatch``, which
-    holds no cell of a stochastic fan (:func:`sim_hours_realized_increment`): a fan's purchases are counted only by
-    the realization solve's own extraction.
+    sentinel): a non-finite tier's cap never binds.
     """
     if sol is None or "v_trade" not in getattr(sol, "_vars", {}):
         return None
 
-    # Finite ladder tiers — cumulative restriction set.  Phase 4 (Gap F):
-    # prefer in-memory ``flex_data.ci_ladder_cumulative`` over the workdir
+    # Finite ladder tiers — cumulative restriction set.  Prefer in-memory ``flex_data.ci_ladder_cumulative`` over the workdir
     # CSV when supplied.
     #
-    # B1 — also filter by quantity to mirror the legacy
+    # Also filter by quantity to mirror the legacy
     # ``_load_finite_ladder_tiers``:
     # tiers with the ``1e30`` infinity sentinel (quantity >= 1e29) are
     # dropped because their cap never binds and a 0-valued accumulator
@@ -83,7 +152,7 @@ def commodity_realized_increment(
     # 0.0 values and breach the test invariant in
     # ``tests/test_commodity_ladder_rolling.py``.
     #
-    # B1 — additionally union annual-ladder tiers from
+    # Additionally union annual-ladder tiers from
     # ``commodity__tier_ann``.  Annual fixtures may have an EMPTY
     # ``ci_ladder_cumulative`` (no cumulative ladder commodities) but
     # still need accumulator rows — the legacy
@@ -130,7 +199,7 @@ def commodity_realized_increment(
     if not finite_tiers:
         return None
 
-    # B1 — drop infinity-sentinel tiers (quantity >= 1e29).  The
+    # Drop infinity-sentinel tiers (quantity >= 1e29).  The
     # quantity column lives on ``input/commodity_ladder_cumulative`` and
     # ``input/commodity_ladder_annual``; a tier is "finite" if either
     # source carries a finite quantity for it (the annual cap evaluates
@@ -167,74 +236,24 @@ def commodity_realized_increment(
     if not finite_tiers:
         return None
 
-    # Per-period horizon vs realized hours (uniform-split fraction).
-    # Phase 4 (Gap F) — ``p_step_duration`` sourced from FlexData when
-    # supplied.  Gap F final — ``realized_dispatch`` also flows through
-    # ``flex_data.realized_dispatch`` via ``_realized_dispatch_frame``.
-    horizon_hrs: dict[str, float] = {}
-    realized_hrs: dict[str, float] = {}
-    sd_df = _step_duration_frame(sd, flex_data, provider=provider)
-    if sd_df is not None and sd_df.height > 0:
-        d_col = "period" if "period" in sd_df.columns else (
-            "d" if "d" in sd_df.columns else None)
-        t_col = "time" if "time" in sd_df.columns else (
-            "step" if "step" in sd_df.columns else (
-                "t" if "t" in sd_df.columns else None))
-        v_col = "value" if "value" in sd_df.columns else (
-            "p_step_duration" if "p_step_duration" in sd_df.columns else None
-        )
-        realized_set: set[tuple[str, str]] = set()
-        rd_df = _realized_dispatch_frame(sd, flex_data, provider=provider)
-        if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
-            for r in rd_df.iter_rows(named=True):
-                realized_set.add((str(r["period"]), str(r["step"])))
-        if d_col is not None and t_col is not None and v_col is not None:
-            for r in sd_df.iter_rows(named=True):
-                d_v = str(r[d_col])
-                try:
-                    dur = float(r[v_col])
-                except (TypeError, ValueError):
-                    continue
-                horizon_hrs[d_v] = horizon_hrs.get(d_v, 0.0) + dur
-                if (d_v, str(r[t_col])) in realized_set:
-                    realized_hrs[d_v] = realized_hrs.get(d_v, 0.0) + dur
-
-    # Commodity unitsize (defaults 1.0 when absent — flextool default).
-    # Phase 4 (Gap F) — in-memory ``flex_data.p_commodity_unitsize``.  The provider disk-fallback arm
-    # ("solve_data/p_commodity_unitsize") nothing ever writes was dropped, c24 S4-6: the exporter writes
-    # ``input/p_commodity_unitsize.csv`` (a different key, never checked here), and no producer puts
-    # the "solve_data/" key the fallback looked for.
-    unitsize: dict[str, float] = {}
-    cu_df = None
-    if flex_data is not None and getattr(flex_data, "p_commodity_unitsize", None) is not None:
-        cu_df = flex_data.p_commodity_unitsize.frame
-    if cu_df is not None and cu_df.height > 0:
-        c_col = "commodity" if "commodity" in cu_df.columns else (
-            "c" if "c" in cu_df.columns else "name")
-        v_col = "value" if "value" in cu_df.columns else "p_commodity_unitsize"
-        if c_col in cu_df.columns and v_col in cu_df.columns:
-            for r in cu_df.iter_rows(named=True):
-                try:
-                    unitsize[str(r[c_col])] = float(r[v_col])
-                except (TypeError, ValueError):
-                    continue
+    shares = ladder_realized_shares(sol, flex_data)
+    unitsize = _ladder_unitsize(flex_data)
 
     # v_trade extraction — schema from _commodity_ladder.add_variables.
     v_trade_df = sol.value("v_trade")
     this_roll: dict[tuple[str, str, str], float] = {}
     if v_trade_df is not None and v_trade_df.height > 0:
         for r in v_trade_df.iter_rows(named=True):
-            c, i, d = str(r["c"]), str(r["i"]), str(r["d"])
+            c, n, i, d = str(r["c"]), str(r["n"]), str(r["i"]), str(r["d"])
             v = float(r["value"])
             if (c, i) not in finite_tiers:
                 continue
-            hz = horizon_hrs.get(d, 0.0)
-            rz = realized_hrs.get(d, 0.0)
-            if hz <= 0.0 or rz <= 0.0:
+            share = shares.get((c, n, d))
+            if share is None:
                 continue
             us = unitsize.get(c, 1.0)
             key = (c, i, d)
-            this_roll[key] = this_roll.get(key, 0.0) + v * us * (rz / hz)
+            this_roll[key] = this_roll.get(key, 0.0) + v * us * share
 
     if not this_roll:
         return None

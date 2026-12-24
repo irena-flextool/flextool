@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from flextool.engine.preprocess.flex_data._handoff_co2 import _utf8
+from flextool.engine.input._axis_enums import keys_utf8
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data._container import FlexData
@@ -65,7 +65,7 @@ def _checked_nodes(fd: "FlexData") -> dict[str, float]:
     carried = roll_first(fd)
     carry = getattr(fd, "p_roll_continue_state", None)
     if carried is not None and carry is not None:
-        values = dict(_utf8(carry.frame.select("n", pl.col("value").cast(pl.Float64))).iter_rows())
+        values = dict(keys_utf8(carry.frame.select("n", pl.col("value").cast(pl.Float64))).iter_rows())
         start.update({n: values[n] for n in _names(carried) if n in values})
     fixed = fix_start_energy(fd, lambda _var, _dims: None)
     if fixed is not None:
@@ -75,13 +75,13 @@ def _checked_nodes(fd: "FlexData") -> dict[str, float]:
 
 def _chain(fd: "FlexData", node: str) -> list[tuple[str, str]]:
     """The steps of *node* in the roll, from its first step along the forward chain (``dtttdt_forward_only``)."""
-    first = _utf8(fd.nodeState_first_dt.select("n", "d", "t")).filter(pl.col("n") == node)
+    first = keys_utf8(fd.nodeState_first_dt.select("n", "d", "t")).filter(pl.col("n") == node)
     if first.height != 1:
         return []
     nxt: dict[tuple[str, str], tuple[str, str]] = {}
     lag = getattr(fd, "dtttdt_forward_only", None)
     if lag is not None and lag.height > 0:
-        for dd, tt, dp, tp in _utf8(lag.select("d", "t", "d_previous", "t_previous_within_solve")).iter_rows():
+        for dd, tt, dp, tp in keys_utf8(lag.select("d", "t", "d_previous", "t_previous_within_solve")).iter_rows():
             nxt[(dp, tp)] = (dd, tt)
     steps = [(first["d"][0], first["t"][0])]
     while steps[-1] in nxt and len(steps) <= len(nxt):
@@ -94,7 +94,7 @@ def _cell_map(frame, keys: list[str]) -> dict:
     frame = getattr(frame, "frame", frame)
     if frame is None or frame.height == 0:
         return {}
-    return {tuple(row[:-1]): float(row[-1]) for row in _utf8(frame.select(*keys, pl.col("value").cast(pl.Float64)))
+    return {tuple(row[:-1]): float(row[-1]) for row in keys_utf8(frame.select(*keys, pl.col("value").cast(pl.Float64)))
             .iter_rows()}
 
 
@@ -120,15 +120,15 @@ def _bounds(fd: "FlexData", nodes: set[str]) -> tuple[dict, dict]:
         idx = getattr(fd, f"node_profile_{kind}", None)
         if idx is None or idx.height == 0:
             continue
-        idx = _utf8(idx.select("n", "f")).filter(pl.col("n").is_in(sorted(nodes)))
+        idx = keys_utf8(idx.select("n", "f")).filter(pl.col("n").is_in(sorted(nodes)))
         if priced is not None and priced.height > 0:
-            idx = idx.join(_utf8(priced.select("n", "f")), on=["n", "f"], how="anti")
+            idx = idx.join(keys_utf8(priced.select("n", "f")), on=["n", "f"], how="anti")
         if idx.height == 0:
             continue
         cells = idx.join(pv, on="f", how="inner").join(existing, on=["n", "d", "t"], how="inner")
         avail = getattr(fd, "p_node_availability", None)
         if avail is not None:
-            av = _utf8(_availability_factor(fd, idx.select("n").unique(), axis="n", avail=avail).frame)
+            av = keys_utf8(_availability_factor(fd, idx.select("n").unique(), axis="n", avail=avail).frame)
             cells = (cells.join(av.select("n", "d", "t", pl.col("value").alias("av")), on=["n", "d", "t"], how="left")
                      .with_columns(pl.col("pv") * pl.col("av").fill_null(1.0)))
         for n, d, t, v in cells.select("n", "d", "t", pl.col("pv") * pl.col("cap")).iter_rows():
@@ -148,7 +148,7 @@ def _arcs_at(fd: "FlexData", nodes: set[str]) -> dict[str, list[tuple[tuple[str,
         frame = getattr(fd, field, None)
         if frame is None or frame.height == 0:
             continue
-        for p, s, k, n in _utf8(frame.select(*_ARC, "n")).filter(pl.col("n").is_in(sorted(nodes))).iter_rows():
+        for p, s, k, n in keys_utf8(frame.select(*_ARC, "n")).filter(pl.col("n").is_in(sorted(nodes))).iter_rows():
             out[n].append(((p, s, k), role))
     return out
 
@@ -169,12 +169,12 @@ class _Data:
         self.unitsize = _cell_map(fd.p_unitsize, ["p"])
         self.cap = {k: v * self.unitsize.get((k[0],), 1.0) for k, v in _cell_map(_max_flow_rhs(fd)[0], _FLOW).items()}
         two_way = _two_way_one_var_arcs(fd)
-        self.two_way = set() if two_way is None else set(map(tuple, _utf8(two_way.select(_ARC)).iter_rows()))
+        self.two_way = set() if two_way is None else set(map(tuple, keys_utf8(two_way.select(_ARC)).iter_rows()))
         self.mle = _names(getattr(fd, "process_min_load_eff", None), "p")
         self.startup_nodes = _names(getattr(fd, "startup_to_balance", None))
         loss = loss_coefficients(fd, compute_nodeState_dt(fd))
         self.ab = ({} if loss is None else {(n, d, t): (a, b) for n, d, t, a, b in
-                                            _utf8(loss.frame.select("n", "d", "t", "alpha", "beta")).iter_rows()})
+                                            keys_utf8(loss.frame.select("n", "d", "t", "alpha", "beta")).iter_rows()})
         self.lower, self.upper = _bounds(fd, nodes)
         self.value = {tuple(r[:5]): r[5] for r in flows.select(*_FLOW, "value").iter_rows()}
         self.before = {tuple(r[:5]): r[5] for r in flows.select(*_FLOW, "__before").iter_rows()}
@@ -244,7 +244,7 @@ def _derived_inputs(fd: "FlexData") -> dict[tuple, tuple[float, list]]:
     pss = getattr(fd, "process_source_sink", None)
     if not indirect or pss is None:
         return {}
-    arcs = _utf8(pss.select(_ARC)).filter(pl.col("p").is_in(sorted(indirect))).unique()
+    arcs = keys_utf8(pss.select(_ARC)).filter(pl.col("p").is_in(sorted(indirect))).unique()
     inputs = arcs.filter(pl.col("sink") == pl.col("p"))
     outputs = arcs.filter(pl.col("source") == pl.col("p"))
     conv_in = _cell_map(getattr(fd, "p_process_source_conversion_flow_coeff", None), ["p", "source"])

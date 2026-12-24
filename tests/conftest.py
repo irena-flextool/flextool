@@ -7,7 +7,7 @@ FlexToolRunner writes several files relative to CWD:
                          per-solve CSVs and timings.csv (the unified
                          phase-timing log; replaces the legacy
                          solve_progress.csv files)
-  output_raw/          — created by glpsol Phase 3; holds raw solver output CSVs
+  output_raw/          — created by the solve; holds raw solver output files
   HiGHS.log            — written by HiGHS
 
 Intermediate solver files go to root_dir (not CWD):
@@ -389,7 +389,7 @@ def lh2_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 @pytest.fixture(scope="session")
 def lh2_trade_invest_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Benders Phase-0 greenfield-trade LH2 fixture DB.
+    """Benders greenfield-trade LH2 fixture DB.
 
     Built from ``tests/fixtures/lh2_three_region_trade_invest.json`` — a
     2-day / 48h sibling of the LH2 fixture whose pipes are greenfield
@@ -594,7 +594,7 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 @pytest.fixture(scope="session")
 def lh2_rp_invest_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Benders Phase-3b representative-period invest LH2 fixture DB.
+    """Benders representative-period invest LH2 fixture DB.
 
     Built from ``tests/fixtures/lh2_three_region_rp_invest.json`` — a
     2-day / 48h sibling of the LH2 fixture with two representative

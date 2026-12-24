@@ -151,7 +151,7 @@ def test_profile_unit_reported_fuel_input(tmp_path_factory, test_db_url):
             write_methods=["parquet"], fallback_output_location=str(work),
             raw_output_dir=str(work / "output_raw"),
             solution=last.solution, solve_name=last.solve_name,
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+            flex_data=last.flex_data,
             flex_data_provider=last.flex_data_provider,
         )
     frame = pd.read_parquet(work / "output_parquet" / scenario / "unit_inputNode_dt_ee.parquet")

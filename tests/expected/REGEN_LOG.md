@@ -718,7 +718,7 @@ No golden CSV changed; this records two test pins re-captured in commit ed4927ed
 first period.  For a `bind_within_solve` node in a multi-period solve that is mid-horizon.  Since FA-3 the pin is on
 the step the node's first step starts from (its own state-change lag): for `bind_within_solve` the solve's last step.
 
-- `tests/engine/test_benders_phase3b_rp_loop.py` (`lh2_three_region_rp_invest`, RP Benders): `_M_RP_EXPECTED`
+- `tests/engine/test_benders_rp_loop.py` (`lh2_three_region_rp_invest`, RP Benders): `_M_RP_EXPECTED`
   9 026 550 085.3 → 9 437 466 952.7 (+4.6 %).  The "before" value is the pin as captured before FA-1 (f145c659);
   the actual parent commit of ed4927ed gives 9 026 593 938.7 (+4.9e-6 from FA-1's self-discharge, inside the
   pin's rtol 1e-4), so FA-3 alone moves the optimum 9 026 593 938.7 → 9 437 466 952.7 (+4.55 %) (oracle batch C).
@@ -1275,7 +1275,7 @@ regeneration rewrote (`costs__dt.csv`, `unit__outputNode__dt.csv`, header spelli
 ## 2026-11-10 — new goldens for the must-run and emission-trajectory how-to scenarios
 
 **Context.** Eleven new scenarios in `tests/fixtures/tests.json` (added by
-`tests/fixtures/_augment_phase3_examples.py`, append-only): `must_run_none`, `must_run_profile`,
+`tests/fixtures/_augment_how_to_examples.py`, append-only): `must_run_none`, `must_run_profile`,
 `must_run_constraint_one`, `must_run_fleet_output_floor`, `must_run_fleet_two_online`, `must_run_flowgroup`,
 `must_run_heat_demand`, `must_run_min_load_only` (`docs/how_to/thermal_chp.md`) and `co2_without_measures`,
 `co2_existing_measures`, `co2_additional_measures` (`docs/how_to/emissions.md`).  No existing golden changed: the
@@ -1317,7 +1317,7 @@ the regeneration rewrote (`costs__dt.csv` of both test_a_lot scenarios, `0` → 
 ## 2026-11-10 — new goldens for the desalination and CSP how-to scenarios
 
 **Context.** Nine new scenarios in `tests/fixtures/tests.json` (added by
-`tests/fixtures/_augment_phase3_examples.py`, append-only): `desal_backpressure`, `desal_extraction`,
+`tests/fixtures/_augment_how_to_examples.py`, append-only): `desal_backpressure`, `desal_extraction`,
 `desal_ro_invest`, `desal_water_storage` (`docs/how_to/thermal_chp.md`) and `csp_without`, `csp_existing`,
 `csp_fixed_design`, `csp_optimised_design`, `csp_gas_backup` (`docs/how_to/investment.md`).  No existing golden
 changed (only new directories under `tests/expected/`), and the LP of every `tools/lp_snapshot.py` fixture is
@@ -1699,7 +1699,7 @@ plain `bind_within_solve` in the three representative-period alternatives; `rege
 them `bind_within_timeblock` there (one representative day is one timeset block), and the JSON was regenerated
 (only these nine values added).
 
-- `tests/engine/test_benders_phase3b_rp_loop.py`: `_M_RP_EXPECTED` 9 437 466 952.7 → 9 034 135 956.5 (−4.3 %); the
+- `tests/engine/test_benders_rp_loop.py`: `_M_RP_EXPECTED` 9 437 466 952.7 → 9 034 135 956.5 (−4.3 %); the
   Benders loop's upper bound converges to the same value.
 - `tests/engine/test_rp_multi_period.py::test_variant_order_on_two_periods`, `bind_within_period_blended_weights`
   cost: 16 910 567 160 → 16 457 293 278 (−2.7 %).
@@ -1714,7 +1714,7 @@ in Phases 3 and 4. Phase 5 does not change them (identical failures on 00d145a1)
   `bind_within_period`) continues each roll from the realised level and closes each 72-h period at its start
   level; before, every roll cycled on itself from a free level, so the rolls could use energy never produced. The
   roll objectives of the rolls that close or anchor change (e.g. roll 5 483.17 → 493.03, roll 35 586.37 → 591.53);
-  the last roll's objective is the one `tests/engine/test_phase_e_g_multi_roll.py` pins (3.484427e8).
+  the last roll's objective is the one `tests/engine/test_multi_roll_golden_parity.py` pins (3.484427e8).
 - `multi_fullYear_battery_nested_{24h_invest_one_solve,multi_invest,sample_invest_one_solve}` (cost tables,
   `node_state__dt`, `unit__outputNode__dt`): the battery is fixed by the 6-h storage solve (`fix_quantity`) above
   the rolling dispatch (horizon 8 h, jump 4 h). A roll's horizon ends inside a 6-h upper step; it is now fixed at

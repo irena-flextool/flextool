@@ -1,6 +1,6 @@
 """A nested lower solve starts where its upper solve's plan starts.
 
-Toy (the SL-1 toy U / V shapes of ``test_storage_level_plan``): two periods of 96 h at 1 h, each on its own timeline
+Toy (the toy U / V shapes of ``test_storage_level_plan``): two periods of 96 h at 1 h, each on its own timeline
 (p1: steps t0001-t0096, p2: u0001-u0096).  Demand 10 MW, PV 15 MW, gas 20 MW at 100 CUR/MWh, a round_trip storage S
 of 120 MWh / 20 MW, efficiency 1, ``storage_nested_method`` fix_quantity, ``storage_start_end_method`` fix_nothing.
 p1 has data U (surplus days first: its plan starts and ends empty), p2 data V (deficit days first): PV 0.5 in hours

@@ -21,7 +21,7 @@ Today the emit seed masks items 167 and 169 (conditional writes), so those pairs
 whole LP (every MPS of the chain, canonical up to row/column order) plus the objective.  Item 168's
 unconditional-write field (``sd``) was wrong before the per-entity fallback and is now a guard.
 
-Rolling key choice (critique.md item 1): ``fullYear_roll``'s active solve visits all four of its periods (p2020,
+Rolling key choice: ``fullYear_roll``'s active solve visits all four of its periods (p2020,
 p2025, p2030, p2035) across its 72 rolls, so a silent key of ``p2030`` resolves in the rolls whose window holds
 it.  ``roll_p2030_guard`` checks, at the FlexData level, that sd_probe's resolved value is present only in those rolls
 (rolls 35-53 of 72).  The silent values sit on ``sd_probe``, a storage of its own on an isolated node (in the case and
@@ -202,7 +202,7 @@ def test_silent_map_keyed_by_no_period_stops_the_run(tmp_path_factory, patch, sc
 
 
 # ---------------------------------------------------------------------------
-# T168-2 guard: roll_p2030_guard -- critique.md item 1's explicit per-roll presence guard
+# T168-2 guard: roll_p2030_guard -- the explicit per-roll presence guard
 # ---------------------------------------------------------------------------
 
 
@@ -300,13 +300,13 @@ def test_silent_label_case_builds_the_twin_lp(tmp_path_factory, case_patch, case
 
 
 # ---------------------------------------------------------------------------
-# roll_p2030_guard's FlexData-level presence check (critique.md item 1)
+# roll_p2030_guard's FlexData-level presence check
 # ---------------------------------------------------------------------------
 
 
 def test_roll_p2030_present_only_in_the_rolls_holding_it(tmp_path_factory):
     """sd_probe's self_discharge_loss (keyed by p2030, silent) resolves to a value only in the rolls whose window
-    holds p2030, and to nothing in every other roll -- the per-roll re-evaluation (critique.md item 6) must
+    holds p2030, and to nothing in every other roll -- the per-roll re-evaluation must
     see a different drop set per roll, not a single answer memoised for the whole solve.  fullYear_roll runs
     here with a 48 h horizon and a 36 h jump (two rolls in each of its four 72-h periods instead of 72 rolls of
     8 h / 4 h): rolls that hold p2030 and rolls that don't, as before."""

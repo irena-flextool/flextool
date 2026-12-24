@@ -335,7 +335,7 @@ def _step_stats(table: _query.Table, columns: list[str]) -> dict[str, list[list]
     """``{physical column: [[period, mean, min, max], …]}`` over each period's time steps (every solve), empty
     cells left out; :class:`TooLarge` when the columns hold more values than query_result reads.
 
-    Read lazily (critique: a large project's ``_dt_`` tables): only the period and the entity's columns are
+    Read lazily (a large project's ``_dt_`` tables): only the period and the entity's columns are
     scanned and reduced to one row per period before anything is collected, so neither the table nor its other
     row levels (solve, time) are held in memory."""
     import polars as pl

@@ -40,16 +40,17 @@ class TestDemandMatchEnergyBalance:
     def test_investable_energy_equals_target(self):
         """Σ investable-VRE energy == target (demand) to machine precision.
 
-        One group, scalar demand 100, two investable VRE units with existing
-        capacity 0 and distinct mean availabilities. The demand-match default
-        must size them so their combined profiled energy equals the demand.
+        One group, scalar demand 100 MWh in each of 4 steps (400 MWh), two
+        investable VRE units with existing capacity 0 and distinct mean
+        availabilities. The demand-match default must size them so their
+        combined profiled energy equals the demand.
         """
         keys = _keys(4)
         step_durations = {k: 1.0 for k in keys}  # total_dur = 4
         inputs = NetloadInputs(
             units_by_group={"g": ["n1"]},
             demand_ts={},
-            demand_scalar={"n1": -100.0},  # |scalar| = 100 demand level
+            demand_scalar={"n1": -100.0},  # 100 MWh demand in each step: 400 MWh
             vre={
                 "u1": VreUnit("n1", "p_half", 0.0, 1.0, investable=True),
                 "u2": VreUnit("n1", "p_quarter", 0.0, 1.0, investable=True),
@@ -67,12 +68,12 @@ class TestDemandMatchEnergyBalance:
         e_u1 = caps["u1"] * 0.5 * total_dur
         e_u2 = caps["u2"] * 0.25 * total_dur
         # Existing caps are 0 here, so total cap == invested cap.
-        assert e_u1 == 100.0 / 2
-        assert e_u2 == 100.0 / 2
-        assert abs((e_u1 + e_u2) - 100.0) < 1e-12
-        # Per-unit inverse-availability sizing.
-        assert abs(caps["u1"] - (50.0 / (0.5 * total_dur))) < 1e-12
-        assert abs(caps["u2"] - (50.0 / (0.25 * total_dur))) < 1e-12
+        assert e_u1 == 400.0 / 2
+        assert e_u2 == 400.0 / 2
+        assert abs((e_u1 + e_u2) - 400.0) < 1e-12
+        # Per-unit inverse-availability sizing: 200 / (0.5·4) = 100 MW, 200 / (0.25·4) = 200 MW.
+        assert abs(caps["u1"] - 100.0) < 1e-12
+        assert abs(caps["u2"] - 200.0) < 1e-12
 
     def test_existing_vre_reduces_target(self):
         """Existing VRE energy is netted off before sizing the investable unit."""
@@ -91,8 +92,8 @@ class TestDemandMatchEnergyBalance:
         )
         caps = demand_match_default_caps(inputs, keys)
         assert "ex" not in caps  # existing-only units are absent
-        # target = 100 - 40 = 60; cap = 60 / (0.5 * 2) = 60.
-        assert abs(caps["inv"] - 60.0) < 1e-12
+        # demand 100·2 = 200; target = 200 - 40 = 160; cap = 160 / (0.5 * 2) = 160.
+        assert abs(caps["inv"] - 160.0) < 1e-12
 
     def test_target_zero_when_existing_covers_demand(self):
         keys = _keys(2)
@@ -107,7 +108,7 @@ class TestDemandMatchEnergyBalance:
             step_durations={k: 1.0 for k in keys},
         )
         caps = demand_match_default_caps(inputs, keys)
-        # Existing energy 100*0.5*2 = 100 >> demand 10 → target 0 → invest 0.
+        # Existing energy 100*0.5*2 = 100 >> demand 10*2 = 20 → target 0 → invest 0.
         assert caps["inv"] == 0.0
 
     def test_zero_availability_investable_gets_existing_only(self):
@@ -140,7 +141,7 @@ class TestDemandMatchEnergyBalance:
         avail_b = np.array([0.5, 0.0, 1.0])
         inputs = NetloadInputs(
             units_by_group={"g": ["n1"]},
-            demand_scalar={"n1": -100.0},  # E_demand = 100
+            demand_scalar={"n1": -100.0},  # E_demand = 100 · (1+2+3) = 600
             vre={
                 "ua": VreUnit("n1", "pa", 0.0, 1.0, investable=True),
                 "ub": VreUnit("n1", "pb", 0.0, 1.0, investable=True),
@@ -160,10 +161,10 @@ class TestDemandMatchEnergyBalance:
         assert w_a != avail_a.mean() * dur_arr.sum()
         e_a = caps["ua"] * w_a
         e_b = caps["ub"] * w_b
-        # Equal energy shares of the 100 demand.
-        assert abs(e_a - 50.0) < 1e-12
-        assert abs(e_b - 50.0) < 1e-12
-        assert abs((e_a + e_b) - 100.0) < 1e-12
+        # Equal energy shares of the 600 demand.
+        assert abs(e_a - 300.0) < 1e-9
+        assert abs(e_b - 300.0) < 1e-9
+        assert abs((e_a + e_b) - 600.0) < 1e-9
 
     def test_vre_penetration_scales_target(self):
         """vre_penetration=0.5 halves the sized investable energy (linear)."""
@@ -172,7 +173,7 @@ class TestDemandMatchEnergyBalance:
         avail = np.array([0.2, 0.4, 0.6])
         inputs = NetloadInputs(
             units_by_group={"g": ["n1"]},
-            demand_scalar={"n1": -100.0},  # E_demand = 100
+            demand_scalar={"n1": -100.0},  # E_demand = 100 · (1+2+3) = 600
             vre={"u": VreUnit("n1", "p", 0.0, 1.0, investable=True)},
             profiles={"p": list(zip(keys, avail))},
             step_durations=dur,
@@ -182,10 +183,42 @@ class TestDemandMatchEnergyBalance:
 
         full = demand_match_default_caps(inputs, keys)  # penetration 1.0 default
         half = demand_match_default_caps(inputs, keys, vre_penetration=0.5)
-        # target 1.0 → 100 energy; target 0.5 → 50 energy.
-        assert abs(full["u"] * w - 100.0) < 1e-12
-        assert abs(half["u"] * w - 50.0) < 1e-12
+        # target 1.0 → 600 energy; target 0.5 → 300 energy.
+        assert abs(full["u"] * w - 600.0) < 1e-9
+        assert abs(half["u"] * w - 300.0) < 1e-9
         assert abs(half["u"] - full["u"] * 0.5) < 1e-12
+
+    def test_scalar_demand_counts_in_every_step(self):
+        """48 hourly steps, a constant inflow of -100 MWh per step, one investable PV unit at availability 0.5:
+        E = 100·48 = 4800 MWh, w = 0.5·48 = 24 → 200 MW (the same as the demand given as a series).  With 10 MW of
+        existing VRE on the same profile: (4800 - 10·24) / 24 = 190 MW total."""
+        keys = _keys(48)
+        common = dict(units_by_group={"g": ["n1"]}, profiles={"pv": _flat_profile(0.5, keys)},
+                      step_durations={k: 1.0 for k in keys})
+        scalar = NetloadInputs(demand_scalar={"n1": -100.0},
+                               vre={"u": VreUnit("n1", "pv", 0.0, 1.0, investable=True)}, **common)
+        series = NetloadInputs(demand_ts={"n1": _flat_profile(-100.0, keys)},
+                               vre={"u": VreUnit("n1", "pv", 0.0, 1.0, investable=True)}, **common)
+        assert demand_match_default_caps(scalar, keys)["u"] == 200.0
+        assert demand_match_default_caps(series, keys)["u"] == 200.0
+        with_existing = NetloadInputs(
+            demand_scalar={"n1": -100.0},
+            vre={"ex": VreUnit("n1", "pv", 10.0, 1.0, investable=False),
+                 "u": VreUnit("n1", "pv", 0.0, 1.0, investable=True)}, **common)
+        assert demand_match_default_caps(with_existing, keys)["u"] == 190.0
+
+    def test_scalar_supply_is_no_demand(self):
+        """A positive constant inflow (supply) adds no demand: only the -30 MWh node counts, 30·4 = 120 MWh,
+        → 120 / (0.5·4) = 60 MW."""
+        keys = _keys(4)
+        inputs = NetloadInputs(
+            units_by_group={"g": ["n1", "n2"]},
+            demand_scalar={"n1": -30.0, "n2": 1000.0},
+            vre={"u": VreUnit("n1", "pv", 0.0, 1.0, investable=True)},
+            profiles={"pv": _flat_profile(0.5, keys)},
+            step_durations={k: 1.0 for k in keys},
+        )
+        assert demand_match_default_caps(inputs, keys)["u"] == 60.0
 
     def test_vre_penetration_default_is_full_match(self):
         keys = _keys(2)
@@ -279,7 +312,7 @@ class TestSignAndNormalization:
             assert abs(block.max() - 1.0) < 1e-12
 
     def test_scalar_demand_positive_convention(self):
-        """A scalar demand level enters as +|value| (positive demand)."""
+        """A scalar demand (negative inflow) enters as +|value| (positive demand)."""
         keys = _keys(4)
         # Time-varying supply (positive inflow) + a constant scalar demand.
         inflow = [5.0, 10.0, 15.0, 20.0]  # positive = supply → lowers net load
@@ -456,9 +489,9 @@ class TestPartialCoverageSkipped:
         caps = demand_match_default_caps(inputs, keys)
         out = capsys.readouterr().out
         assert "skipping VRE unit 'ex'" in out
-        # ex's energy is NOT subtracted → target stays the full 100 demand.
-        # cap = 100 / (0.5 · 4) = 50.
-        assert abs(caps["inv"] - 50.0) < 1e-12
+        # ex's energy is NOT subtracted → target stays the full 100·4 = 400 demand.
+        # cap = 400 / (0.5 · 4) = 200.
+        assert abs(caps["inv"] - 200.0) < 1e-12
 
 
 # ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@ clone of a finished run's provider, never into CSV files:
   dispatch-only) and a fresh :func:`clone_provider` of its last step's
   provider.  Change ``P``, then ``load_scenario(run, provider=P)``.
 * :func:`put_frame` replaces one provider key with an overlay, typed as
-  the loader saw that key before (critique item 11).
+  the loader saw that key before.
 * :func:`drop_frame` removes a key (the provider form of "the file is
   missing").
 
@@ -23,7 +23,7 @@ its overlay is consumed (the loaded value differs from the un-overlaid
 load).
 
 The reload-only loader tests and their fixtures (``tiny_workdir``,
-``write_csv``) are in ``tests/csv_reload/`` (c24 S1-8).
+``write_csv``) are in ``tests/csv_reload/``.
 """
 from __future__ import annotations
 
@@ -81,8 +81,7 @@ def put_frame(P: FlexDataProvider, name: str,
               rows: "list[dict] | pl.DataFrame | str") -> pl.DataFrame:
     """Replace provider key ``name`` (see :func:`provider_key`) with ``rows``.
 
-    The overlay gets the dtypes the loader saw for that key before
-    (critique item 11):
+    The overlay gets the dtypes the loader saw for that key before:
 
     * the key exists: every column it already had is cast to the key's
       existing dtype (the cascade's provider frames are String, so a value

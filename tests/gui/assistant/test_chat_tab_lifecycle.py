@@ -1,4 +1,4 @@
-"""A chat tab's life and its header (review G17: C7-M1, m1, m2, m3, m11, n1, n2, n3; G17-D1..D4).
+"""A chat tab's life and its header.
 
 The header shows what the chat's worker says it goes with (also when the settings are saved during the first answer
 or while the first question waits for the data notice); a chat that opens takes no question; a chat closed before
@@ -136,7 +136,7 @@ def _accept_notice(window) -> None:
     dialog.send_button.invoke()
 
 
-# --- the header: the worker owns it (C7-M1, G17-D1) ---------------------------------------------------------------
+# --- the header: the worker owns it ---------------------------------------------------------------
 def test_settings_saved_during_the_first_answer_keep_the_header_on_the_chats_model(windows, backends):
     save_provider(LOCAL)
     block = Block(then=say("One."))
@@ -182,7 +182,7 @@ def test_settings_saved_while_the_first_question_waits_for_the_notice(windows, b
 
 def test_a_failed_first_answer_after_a_settings_change_at_the_notice_goes_with_the_new_settings(
         windows, backends, monkeypatch):
-    """G17 critique B1: the change made while the question waited for the notice is not lost when the answer
+    """The change made while the question waited for the notice is not lost when the answer
     fails; the header and the next question's route agree, and the new route asks its own notice."""
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
@@ -213,7 +213,7 @@ def test_a_failed_first_answer_after_a_settings_change_at_the_notice_goes_with_t
 
 
 def test_an_unanswered_chat_shows_the_settings_it_will_use(windows, backends):
-    """A guard of G17-D1 (passes before the fix too): a chat without an answer shows the settings it goes with."""
+    """A guard (passes before the fix too): a chat without an answer shows the settings it goes with."""
     save_provider(LOCAL)
     refused = make_error(AuthFailed, "auth", ErrorContext(provider="Custom endpoint", key_source="the key file"))
     backends.add([refused], [say("Other.")])
@@ -232,7 +232,7 @@ def test_an_unanswered_chat_shows_the_settings_it_will_use(windows, backends):
 
 
 def test_a_bound_chat_whose_provider_is_unusable_never_shows_the_settings(windows, backends):
-    """G17 critique m2: the header says the chat's route can't be shown; it never shows the settings' route."""
+    """The header says the chat's route can't be shown; it never shows the settings' route."""
     (conversation_id,) = _saved_chats(windows, backends, 1)
     _set_origin(windows.project, conversation_id, ["gone", "http://127.0.0.1:9/v1", "fake-model"])
     window = windows.open(restore=False)
@@ -243,7 +243,7 @@ def test_a_bound_chat_whose_provider_is_unusable_never_shows_the_settings(window
 
 
 def test_a_reopened_chat_on_another_provider_names_it_in_the_footer(windows, backends):
-    """G17 critique m4: the worker's route changes the selected chat's provider, so the footer follows."""
+    """The worker's route changes the selected chat's provider, so the footer follows."""
     (conversation_id,) = _saved_chats(windows, backends, 1)
     _set_origin(windows.project, conversation_id, ["anthropic", "https://api.anthropic.com", "claude-opus-5-5"])
     window = windows.open(restore=False)
@@ -278,7 +278,7 @@ def test_the_footer_shows_today_and_this_month(windows, backends, user_config_in
     pump(window, lambda: str(window.footer_label.cget("text")) == expected, timeout=5)
 
 
-# --- a chat that opens (C7-m1) --------------------------------------------------------------------------------------
+# --- a chat that opens --------------------------------------------------------------------------------------
 def test_send_while_a_reopened_chat_opens_keeps_the_question(windows, backends, monkeypatch):
     (conversation_id,) = _saved_chats(windows, backends, 1)
     gate = _gate_open(monkeypatch)
@@ -306,7 +306,7 @@ def test_send_while_a_reopened_chat_opens_keeps_the_question(windows, backends, 
     assert contents.index("Saved 1.") < contents.index("second question") < contents.index("Answer two.")
 
 
-# --- closing (C7-m2, critique m3) -------------------------------------------------------------------------------------
+# --- closing -------------------------------------------------------------------------------------
 def test_closing_a_chat_before_its_worker_takes_the_question_sends_nothing(windows, backends):
     save_provider(LOCAL)
     backends.add([say("Never.")])
@@ -322,7 +322,7 @@ def test_closing_a_chat_before_its_worker_takes_the_question_sends_nothing(windo
 
 
 def test_a_stop_before_the_worker_takes_the_question_still_numbers_the_chat(windows, backends):
-    """G17 critique m3, decided in G17-D2 (passes before the fix too): a Stop is not a Close — the worker still
+    """A guard (passes before the fix too): a Stop is not a Close — the worker still
     gives the chat its number, the question is "Not sent." and comes back to the box."""
     save_provider(LOCAL)
     window = windows.open()
@@ -337,7 +337,7 @@ def test_a_stop_before_the_worker_takes_the_question_still_numbers_the_chat(wind
     assert backends.made == []
 
 
-# --- robustness (C7-m3, m11, critique M1, M2) -------------------------------------------------------------------------
+# --- robustness -------------------------------------------------------------------------
 def test_a_handler_error_does_not_stop_the_poll(windows, backends, monkeypatch):
     save_provider(LOCAL, parallel=2)
     backends.add([say("one")], [say("two")])
@@ -401,7 +401,7 @@ def test_closing_a_chat_while_it_is_restored_resolves_the_restore(windows, backe
 
 
 def test_a_history_that_does_not_render_still_opens_the_chat(windows, backends, monkeypatch):
-    """G17 critique M2: the tab is idle with Send back and the restore resolves, whatever the rendering does."""
+    """The tab is idle with Send back and the restore resolves, whatever the rendering does."""
     (conversation_id,) = _saved_chats(windows, backends, 1)
     original = Transcript.render_history
     raised = []
@@ -425,7 +425,7 @@ def test_a_history_that_does_not_render_still_opens_the_chat(windows, backends, 
     assert "Still answers." in tab.transcript.contents()
 
 
-# --- a stopped job's lines (C7-n1, n2, G17-D4) ------------------------------------------------------------------------
+# --- a stopped job's lines ------------------------------------------------------------------------
 def test_a_stopped_tool_call_line_resolves(windows, backends, tools):
     save_provider(LOCAL)
     backends.add([tool_call("slow"), say("after the tool")])
@@ -469,7 +469,7 @@ def test_stop_after_the_question_started_does_not_mark_it_not_sent(windows, back
 
 
 def test_a_question_the_worker_faulted_on_before_its_turn_is_not_sent(windows, backends, monkeypatch):
-    """G17-D4: at the worker's Idle, a question it never started is "Not sent." and back in the box."""
+    """At the worker's Idle, a question it never started is "Not sent." and back in the box."""
     def setup_fails(self, job):
         raise RuntimeError("a fault of FlexTool before the turn")
 
@@ -484,7 +484,7 @@ def test_a_question_the_worker_faulted_on_before_its_turn_is_not_sent(windows, b
     assert backends.made == []
 
 
-# --- the footer (C7-n3, critique m4, m5) ------------------------------------------------------------------------------
+# --- the footer ------------------------------------------------------------------------------
 def test_the_footer_names_the_selected_chats_provider(windows, backends, monkeypatch):
     first_id, second_id = _saved_chats(windows, backends, 2)
     _set_origin(windows.project, second_id, ["anthropic", "https://api.anthropic.com", "claude-opus-5-5"])
@@ -763,7 +763,7 @@ def test_an_edit_ends_when_its_question_goes_with_an_earlier_one_asked_again(win
 
 
 def test_the_r_key_always_asks_first_the_button_and_e_do_not(windows, backends):
-    """Review decision D8: R asks "Ask question N again? Its answer is removed." also with no later question (with
+    """R asks "Ask question N again? Its answer is removed." also with no later question (with
     one, both sentences); ↻ asks only when later questions go; E never (nothing goes until Enter)."""
     save_provider(LOCAL)
     backends.add([say("One."), say("One again."), say("Two."), say("Two again.")])

@@ -7,8 +7,7 @@ emit_* writers, cascade readers, and orchestration code.
 Why this module exists
 ----------------------
 
-Phase 0a of ``specs/provider_consolidation.md`` retired the dual-key
-registration in :func:`_provider_io._emit`.  Every frame lives
+Every frame lives
 under exactly one Provider key — the parent-qualified form.  Stringly-
 typed lookups (``provider.get("solve_data/active_timelines")``) are
 typo-prone: a rename in one site without the other becomes a silent
@@ -25,14 +24,13 @@ Naming convention
 -----------------
 
 * The canonical form is **``"<parent>/<basename>"``** — no ``.csv``
-  suffix.  Phase 3b retired the ``.csv`` suffix from key names: it
-  reinforced a misleading "this is a file" mental model, even though
-  the Provider stores frames in memory and strips ``.csv`` at lookup
-  time anyway.  ``snapshot_processed_inputs`` adds the ``.csv``
+  suffix.  A ``.csv`` suffix in key names would reinforce a misleading
+  "this is a file" mental model, even though the Provider stores frames
+  in memory and strips ``.csv`` at lookup time anyway.  ``snapshot_processed_inputs`` adds the ``.csv``
   suffix on disk dump.
 * Constant names are uppercased, underscore-separated, prefixed with
   the parent: ``SOLVE_DATA_ACTIVE_TIMELINES``, ``INPUT_TIMELINE``,
-  ``DERIVED_CT_METHOD_OVERRIDES``, ``HANDOFF_REALIZED_COHORT``.
+  ``HANDOFF_REALIZED_COHORT``.
 * Group constants by parent dir, then alphabetically within the group.
 * New keys: add the constant here first, then use it from the call sites.
 
@@ -40,7 +38,7 @@ Coverage scope
 --------------
 
 This module currently covers the **cross-solve carrier set**, the
-**handoff carriers** (Phase 2 translator), and other high-traffic keys
+**handoff carriers** (the handoff translator), and other high-traffic keys
 touched by orchestration and the ``_solve_context`` loaders.  The
 single-use ``solve_data/*`` emit-and-forget keys (most of
 ``tests/engine/_flex_data_accumulator.expected_basenames()``) still appear as
@@ -54,9 +52,6 @@ from __future__ import annotations
 # The complete (un-rolled) solve's step_previous rows of the first step of each period of the current
 # sub-solve (_run_model): the adjacency gate of the ramp carry-in.
 SOLVE_DATA_ROLL_FIRST_STEP_LINK = "solve_data/roll_first_step_link"
-SOLVE_DATA_FIX_STORAGE_QUANTITY = "solve_data/fix_storage_quantity"
-SOLVE_DATA_FIX_STORAGE_PRICE = "solve_data/fix_storage_price"
-SOLVE_DATA_FIX_STORAGE_USAGE = "solve_data/fix_storage_usage"
 SOLVE_DATA_P_ENTITY_PRE_EXISTING = "solve_data/p_entity_pre_existing"
 # The fixes a roll of a market stage holds, read from the fix ledger of its design (solve._fix_ledger):
 # units online [process, period, step, value] (p_fix_online) and flows in MW [process, source, sink, period, step,
@@ -73,8 +68,6 @@ SOLVE_DATA_MARKET_TIES = "solve_data/market_ties"
 # realization_release_method release is released (reserve_released_dt); empty for any other sub-solve.
 SOLVE_DATA_MARKET_RESERVE_RELEASE = "solve_data/market_reserve_release"
 SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
-SOLVE_DATA_P_ENTITY_DIVESTED = "solve_data/p_entity_divested"
-SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"
 # (period, whole) of a rolling_window sub-solve: whether the roll holds every step the complete solve has in the
 # period (_run_model); header-only for a sub-solve that is not a roll.  The bind_intraperiod_blocks blocks of a
 # period loop when the roll holds the whole period and chain forward otherwise.
@@ -131,7 +124,6 @@ SOLVE_DATA_INVEST_PERIODS_OF_CURRENT_SOLVE = (
     "solve_data/invest_periods_of_current_solve"
 )
 SOLVE_DATA_PROCESS_SOURCE_TOSINK = "solve_data/process_source_toSink"
-SOLVE_DATA_REGION_COUPLING = "solve_data/region_coupling"
 SOLVE_DATA_STOCHASTIC_INVEST_METHOD = "solve_data/stochastic_invest_method"
 
 
@@ -149,10 +141,8 @@ SOLVE_DATA_RP_BASE_LAST = "solve_data/rp_base_last"
 SOLVE_DATA_RP_BASE_PERIOD_SET = "solve_data/rp_base_period_set"
 SOLVE_DATA_RP_BASE_STEP = "solve_data/rp_base_step"
 SOLVE_DATA_RP_BLOCK_FIRST = "solve_data/rp_block_first"
-SOLVE_DATA_RP_BLOCK_LAST = "solve_data/rp_block_last"
 SOLVE_DATA_RP_BLOCK_START_LAST = "solve_data/rp_block_start_last"
 SOLVE_DATA_RP_PERIOD_PREVIOUS = "solve_data/rp_period_previous"
-SOLVE_DATA_RP_REP_PERIOD_SET = "solve_data/rp_rep_period_set"
 SOLVE_DATA_RP_WEIGHTS = "solve_data/rp_weights"
 
 
@@ -170,15 +160,6 @@ INPUT_NODE_REFERENCE_ANGLE = "input/node_reference_angle"
 INPUT_P_CONNECTION_SUSCEPTANCE = "input/p_connection_susceptance"
 INPUT_PERIODS_AVAILABLE = "input/periods_available"
 INPUT_PROCESS_METHOD = "input/process_method"
-
-
-# ---------------------------------------------------------------------------
-# derived/ keys — populated by input_derivation between Spine read and
-# cascade build.  Distinct from input/ so derivation intermediates don't
-# collide with raw user input.
-# ---------------------------------------------------------------------------
-
-DERIVED_CT_METHOD_OVERRIDES = "derived/ct_method_overrides"
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +219,7 @@ def produced_handoff_key(handoff_key: str) -> str:
 # ---------------------------------------------------------------------------
 # override/ keys — parallel to handoff/* and populated by
 # ``_provider_translators.translate_overrides_to_provider`` from an
-# external overrides dict (Phase 5 of specs/provider_consolidation.md).
+# external overrides dict.
 # When present, ``read_handoff_frame`` returns the override frame in
 # preference to the natural handoff carrier, so existing consumers pick
 # up overrides without code changes.  Each override key shadows the

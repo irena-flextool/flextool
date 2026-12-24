@@ -23,7 +23,7 @@ A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage_
 
 A built-in storage S on node X (``storage_method`` ``round_trip_combined_limit``, ``round_trip_simultaneous_allowed``,
 ``round_trip_exclusive_mip``, ``charge_only`` or ``discharge_only``; :data:`BUILT_IN_METHODS`) becomes internal
-entities with reserved names (:func:`state_node_name`, :func:`flow_connection_name`; D16):
+entities with reserved names (:func:`state_node_name`, :func:`flow_connection_name`):
 
 * node ``S|state`` (``node_type`` storage) takes S's parameters as above, its ``inflow`` and penalties, and a
   ``penalty_method`` from the sign of the inflow (a slack only on the side the inflow needs; the upward one also
@@ -40,7 +40,7 @@ entities with reserved names (:func:`state_node_name`, :func:`flow_connection_na
   max holding time acts on it (:data:`HOLDING_PARAMETERS`, its own or a group's: its rows count the charge and the
   discharge apart).
 
-A built-in storage's charge and discharge (measured into the storage and at the node, D46) take profiles and
+A built-in storage's charge and discharge (measured into the storage and at the node) take profiles and
 user constraint coefficients on its connection: a ``storage__profile`` link with ``profile_target`` charge or
 discharge becomes ``connection__profile`` kept to the arc into ``S|state`` or X by :data:`CONNECTION_PROFILE_SINK`
 (:attr:`StorageView.profile_links`), with the link's ``profile_method`` and compliance fees;
@@ -51,10 +51,10 @@ coefficients as the energy does (:data:`FLOW_CAPACITY_COEFFS`: in service, comin
 connection's ``constraint_capacity_coeff`` / ``_invested_`` / ``_retired_``.
 
 Energy and flow capacities are invested and retired together (``storage__tie``) as :func:`investment_tie` decides:
-``tie_energy_power_ratio_method`` when given, else the invest costs (D48).
+``tie_energy_power_ratio_method`` when given, else the invest costs.
 
 A built-in storage may be in its own ``unit_of_measure`` (e.g. kg on an electricity node in MWh) with
-``unit_conversion`` c (node units per storage unit, lossless, default 1; D26, D49): ``S|state`` is in the node's unit
+``unit_conversion`` c (node units per storage unit, lossless, default 1): ``S|state`` is in the node's unit
 (one connection has one efficiency for both directions, so it cannot convert): the storage's amounts are × c and its
 prices per storage unit ÷ c (:data:`ROUND_TRIP_CONVERTED`, :func:`to_state_unit`), on the state node and on the
 connection; the outputs divide them back, and a group's investment, retirement and cumulative limits count the state
@@ -69,7 +69,7 @@ For each ``group__node(g, X)``, ``group__follow_node(g, S|state)`` (:data:`GROUP
 is in X's stochastic branches, coarse step and decomposition region, and in no other role of g.
 
 A connection measures an arc at its receiving end, so the charge is measured into the storage and the discharge at
-the node (D46).  Internal classes carry what the node and connection vocabulary cannot: the energy / flow investment
+the node.  Internal classes carry what the node and connection vocabulary cannot: the energy / flow investment
 tie (``storage__tie``), the combined charge + discharge limit (``storage__combined_limit``) and the arcs of a
 connection that pay its variable cost (``connection__cost_sink``).
 
@@ -105,7 +105,7 @@ SEPARATOR = "|"
 #: ``{storage parameter: the node parameter the engine reads}`` for ``node_is_the_storage``.
 NODE_PARAMETERS: dict[str, str] = {name: name for name in (
     "age_at_model_start", "availability", "build_year", "constraint_state_coeff", "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity", "cumulative_min_capacity",
-    "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period", "invest_max_total", "invest_method",
+    "discount_rate", "end_of_life_method", "invest_max_period", "invest_max_total", "invest_method",
     "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
     "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
     "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_balance_window", "storage_binding_method",
@@ -198,7 +198,7 @@ BUILT_IN_PARAMETERS: tuple[str, ...] = (
 #: years, choices and efficiencies are unchanged.
 ROUND_TRIP_CONVERTED: dict[str, int] = {
     **{name: 1 for name in (
-        "unit_size_energy", "unit_size_flow", "inflow", "invest_forced", "invest_max_period", "invest_max_total",
+        "unit_size_energy", "unit_size_flow", "inflow", "invest_max_period", "invest_max_total",
         "invest_min_period", "invest_min_total", "retire_max_period", "retire_max_total", "retire_min_period",
         "retire_min_total", "cumulative_max_capacity", "cumulative_min_capacity")},
     **{name: -1 for name in (
@@ -292,7 +292,7 @@ class BuiltInStorage:
     def profile_link(self, target: str, profile: str) -> tuple[str, tuple[str, ...], str | None]:
         """``(engine class, its elements, the node the arcs end in or None)`` of a ``storage__profile`` link with
         *profile_target* *target* (a direction the storage has; the state otherwise): the charge measured into the
-        storage, the discharge at the node (D46), each on the connection's arc into that node only
+        storage, the discharge at the node, each on the connection's arc into that node only
         (:data:`CONNECTION_PROFILE_SINK`)."""
         if target == "state":
             return ("node__profile", (self.state, profile), None)
@@ -414,12 +414,12 @@ def fee_to_state_unit(value, conversion: float):
 
 def investment_tie(given: Mapping[str, Any]) -> tuple[bool, str]:
     """``(tied, why)``: whether the flow capacity of a built-in storage is invested and retired together with its
-    energy, from the parameters *given* (explicit values).  ``tie_energy_power_ratio_method`` decides when given
-    (D66): ``tie_by_unit_size`` ties them (each invest cost then applies to its part of the tied unit), ``not_tied``
-    does not.  Without it, D48 (= D24): an energy part without ``invest_cost_energy`` ties the flow (one plant,
+    energy, from the parameters *given* (explicit values).  ``tie_energy_power_ratio_method`` decides when given:
+    ``tie_by_unit_size`` ties them (each invest cost then applies to its part of the tied unit), ``not_tied``
+    does not.  Without it, an energy part without ``invest_cost_energy`` ties the flow (one plant,
     priced by ``invest_cost_flow``); with it, the flow is invested on its own only with its own
     ``invest_cost_flow``.  Fixed costs do not decide: each part pays its own on its own capacity.  Retirement follows
-    the tie (D21)."""
+    the tie."""
     method = given.get(TIE_METHOD)
     if method == TIE_BY_UNIT_SIZE:
         return True, f"{TIE_METHOD} {TIE_BY_UNIT_SIZE}: in the ratio of the unit sizes"
@@ -640,7 +640,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     ``node_is_the_storage`` storage without a ``unit_size_energy`` above 0 or with a built-in parameter, a built-in
     storage whose sizes, efficiency or availability are not valid (:func:`_built_in`) or whose internal name a
     user entity has, a ``unit_conversion`` not above 0, a
-    ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's (D56), a ``storage__profile`` link
+    ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's, a ``storage__profile`` link
     whose ``profile_target`` is unknown, is the charge or discharge of a ``node_is_the_storage`` storage or is a
     direction the storage does not have, a charge or discharge coefficient of a direction the storage does not have,
     a reserve or a flow-group membership of a ``node_is_the_storage`` storage,
@@ -735,7 +735,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 flow_profiles=storage in flow_profiles, holding=holding)
             if part is None:
                 continue
-            # The state node is in its node's unit (D49, D60); none written when the node has none (MWh).
+            # The state node is in its node's unit; none written when the node has none (MWh).
             state_unit = node_units.get(node)
             if state_unit is not None:
                 part = replace(part, node_values={**part.node_values, "unit_of_measure": state_unit})
@@ -829,7 +829,7 @@ def _reserve_links(reserve_links: Iterable[tuple[str, str, str]], node_of: Mappi
 
     The link is :data:`CONNECTION_RESERVE_CLASS` of the storage's connection at the storage's node (its
     ``storage__node``), with every parameter (the connection's net position: the free capacity towards the node plus
-    the flow it can stop, D22)."""
+    the flow it can stop)."""
     out: dict[tuple[str, str, str], tuple[str, str, str, str]] = {}
     for link in sorted(set(reserve_links)):
         reserve, ud, storage = link

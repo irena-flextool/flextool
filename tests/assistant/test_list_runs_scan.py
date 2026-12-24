@@ -1,4 +1,4 @@
-"""list_runs in Cycle 2 (agent feedback 2026-11-09 items 1 and 2, C1-OD4, C2-OD1 corrected, C2-OD3): the latest
+"""list_runs: the latest
 runs first, a scan of the costs across runs, and one run's overview — on ``latest_runs_project``
 (``conftest.build_latest_runs_project``: its times, costs, capacities and slacks are listed there).
 
@@ -6,7 +6,7 @@ The expected values are worked by hand from the fixture's numbers (the comments 
 runs from its times: the newest run ``<s19>_2`` (2026-10-09), the four failed ones (2026-10-08, f = 3 … 0), the
 succeeded ones (2026-10-01, j = 19 … 0, j = 10 and 11 at the same time: by folder name), then the 43 runs without
 a record by when their files were written, newest first, although those times are newer than every record (a
-copied project, critique M2).
+copied project).
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ ORDER_NOTE = ("43 runs without a readable run record or run time are listed afte
               "were last written (finished), which copying a project changes: their order is uncertain.")
 NO_RECORD_NOTE = ("43 runs have no run record (state no_record, verified false): the run's success is not known; "
                   "results may be from a failed or older run. Say so when you use them.")
-#: The no-record note of a page that lists none of those runs (Cycle 2 review m3).
+#: The no-record note of a page that lists none of those runs.
 NO_RECORD_COUNT = "43 runs have no run record (state no_record); none is on this page."
 COST_UNIT = ("M CUR, discounted, all periods (costs_discounted_p_); compare runs over the same "
              "periods; penalty_cost: slack penalties")
@@ -85,7 +85,7 @@ def _text(ctx, **args) -> str:
 
 def test_latest_runs_first(lctx) -> None:
     """Without filters: the newest 20 runs (medium caps), both runs of the scenario run from two sources, counts of
-    the older ones by state; recorded runs before the record-less ones whose files look newer.  Before Cycle 2:
+    the older ones by state; recorded runs before the record-less ones whose files look newer.  Before:
     every run by folder name, no ``finished``, ``all`` refused."""
     text = _text(lctx)
     out = json.loads(text)
@@ -99,7 +99,7 @@ def test_latest_runs_first(lctx) -> None:
     assert out["total"] == 68 and out["results_usable"] == 64
     assert out["counts"] == {"no_record": 43, "succeeded": 21, "failed": 3, "killed": 1}
     assert out["older"] == {"no_record": 43, "succeeded": 5}               # succ(4) … succ(0)
-    # Cycle 2 review m3: no record-less run on this page: one count line, no order note.  Before: both notes in full.
+    # No record-less run on this page: one count line, no order note.  Before: both notes in full.
     assert "scenarios" not in out and out["notes"] == [NO_RECORD_COUNT]
     assert out["shown"] == ("the latest 20 of 68 runs, newest first; pass offset 20 for the next (a run that starts "
                             "or finishes moves to the top), or all true for every run")
@@ -116,7 +116,7 @@ def test_latest_runs_first(lctx) -> None:
     ("medium", 65_536, False, 20), ("medium", 200_000, True, 20), ("large", 200_000, False, 20),
 ])
 def test_the_level_sets_how_many_latest_runs(lctx, level, window, free, rows) -> None:
-    """Critique M3: the number of latest runs survives every budget path (the fit below 32 768 tokens, the small
+    """The number of latest runs survives every budget path (the fit below 32 768 tokens, the small
     and medium window classes, the free plan).  Before: ``Caps`` had no ``max_runs``; with one defaulted to 20,
     ``_smaller`` and ``fit_caps`` gave 20 at basic."""
     caps = resolve_budget(level, window, "loaded", local=True, free_tier=free).result_caps
@@ -128,7 +128,7 @@ def test_the_level_sets_how_many_latest_runs(lctx, level, window, free, rows) ->
 
 def test_the_latest_runs_page_without_gaps(lctx) -> None:
     """Basic caps at 16 384 tokens: pages of 8 newest first; their offsets give every run once, in the order of
-    ``all``.  A page that fits fewer than 8 rows names its own next offset (critique m7)."""
+    ``all``.  A page that fits fewer than 8 rows names its own next offset."""
     caps = resolve_budget("small", 16_384, "loaded", local=True).result_caps
     small = _with_caps(lctx, caps)
     seen: list[str] = []
@@ -190,8 +190,8 @@ def test_scan_rows(lctx, cost_reads) -> None:
 
 
 def test_scan_of_every_run(lctx, cost_reads) -> None:
-    """``all: true``: the largest cost is the largest positive one, not a larger negative sale (critique m3); a run
-    made with another FlexTool is named (m6); a record-less run has no cost table here, so its numbers are null."""
+    """``all: true``: the largest cost is the largest positive one, not a larger negative sale; a run
+    made with another FlexTool is named; a record-less run has no cost table here, so its numbers are null."""
     out = _call(lctx, detail="scan", all=True)
     rows = {r[0]: r[4:] for r in out["runs"]}
     assert rows[succ(4)] == [-310.0, 0.0, ["commodity_cost", 140.0]]        # 140 − 500 + 50
@@ -202,7 +202,7 @@ def test_scan_of_every_run(lctx, cost_reads) -> None:
 
 
 def test_scan_reads_about_the_rows_it_sends(lctx, cost_reads) -> None:
-    """Critique m5: at 2 000 characters the scan reads the cost tables of about the rows it sends (not of every
+    """At 2 000 characters the scan reads the cost tables of about the rows it sends (not of every
     run from the offset on), and names in its header only folders it sends."""
     small = _with_caps(lctx, dataclasses.replace(lctx.caps, max_chars=2_000))
     text = _text(small, detail="scan", all=True)
@@ -215,7 +215,7 @@ def test_scan_reads_about_the_rows_it_sends(lctx, cost_reads) -> None:
 
 
 def test_a_given_detail_wins_over_the_full_rows_of_named_folders(lctx) -> None:
-    """Critique M6: named folders get full rows without a detail; ``detail: "scan"`` gives them the compact rows
+    """Named folders get full rows without a detail; ``detail: "scan"`` gives them the compact rows
     with the costs, ``detail: "full"`` the full rows."""
     names = [succ(7), succ(2)]
     assert "columns" not in _call(lctx, folders=names)
@@ -266,7 +266,7 @@ def test_overview(lctx, cost_reads) -> None:
                  ["battery_storage_east_02", 0.0, None, 0.0, 80.0]]}
     assert out["capacity_periods"].startswith("existing: p2020; total, in_construction: p2030; invested, divested: "
                                               "summed over periods")
-    # largest_scaled (B1 T6): 1 520.5 MWh/a rounded to three digits in GWh/a; 2.25 MWh/a gets no copy.
+    # largest_scaled: 1 520.5 MWh/a rounded to three digits in GWh/a; 2.25 MWh/a gets no copy.
     assert out["slacks"] == {"columns": ["slack", "table", "unit", "entries", "largest", "largest_scaled"], "rows": [
         ["vq_state_up", "node_slack_up_d_e", "MWh/a", 2, [["west_grid_node"], "p2025", 1520.5], "≈1.52 GWh/a"],
         ["vq_reserve", "nodeGroup_slack_reserve_d_eeg", "MWh/a", 1,
@@ -280,8 +280,8 @@ def test_overview(lctx, cost_reads) -> None:
 
 
 def test_the_overview_shortens_in_a_fixed_order(lctx) -> None:
-    """Critique M5: at 1 830 characters (basic, 16 384 tokens: 3 entities a class; its 2 000 characters fit the
-    step "categories to 3" since the overview gives ``finished`` short, Cycle 2 review n3; 1 950 until the units
+    """At 1 830 characters (basic, 16 384 tokens: 3 entities a class; its 2 000 characters fit the
+    step "categories to 3" since the overview gives ``finished`` short; 1 950 until the units
     lost their " (default convention)" ending, 2026-11-11, which let a third entity fit) the overview is cut by
     its steps — categories under 1 % of the costs, entities to 3, slacks to 3, categories to 3, entities to 2 —
     each cut saying what it shows, never the bare ``truncated`` text."""
@@ -311,7 +311,7 @@ def test_the_overview_needs_one_run(lctx) -> None:
     for args in ({}, {"folders": [NEWEST, succ(19)]}, {"folders": ["wind*"]}):
         out = call_tool(lctx, "list_runs", {"detail": "overview", **args})
         assert not out.ok and out.message == message, args
-    # scenario alone: its newest folder (critique m8: the scenario was run from both sources), the other named
+    # scenario alone: its newest folder (the scenario was run from both sources), the other named
     out = _call(lctx, detail="overview", scenario=SCENARIOS[MANY_NO_RECORD + 19])
     assert out["run"] == NEWEST
     assert out["notes"][0] == (f"The scenario also has the result folders {succ(19)}; this is the newest. Name one "
@@ -338,7 +338,7 @@ def test_sizes(lctx) -> None:
         assert len(text) <= chars and approx_tokens(text, "json") <= tokens, (args, len(text))
 
 
-# --- Cycle 2 review fixes ---------------------------------------------------------------------------------------
+# --- verdicts, cost categories, unmatched requests, record-less pages and run times -------------------------------
 
 @pytest.fixture
 def copied(latest_runs_project: Path, tmp_path: Path) -> Path:
@@ -347,7 +347,7 @@ def copied(latest_runs_project: Path, tmp_path: Path) -> Path:
 
 
 def test_the_scan_names_a_run_without_a_proven_optimum(copied) -> None:
-    """Review m1: a succeeded run whose verdict is not optimal (a time-limited or not converged solve) is named with
+    """A succeeded run whose verdict is not optimal (a time-limited or not converged solve) is named with
     its verdict next to the costs; the optimal ones are not.  Before: nothing in the scan said so."""
     set_record(copied / "output_parquet" / succ(19), verdict="not_converged")
     out = _call(make_context(copied), detail="scan")
@@ -361,7 +361,7 @@ def test_the_scan_of_optimal_runs_names_none(lctx) -> None:
 
 
 def test_the_overview_cut_never_brings_back_what_it_dropped(lctx, monkeypatch) -> None:
-    """Review m2: costs commodity_cost 1 000, co2 2, starts 1, other operational 0.5 (1 % of 1 003.5 is 10.035:
+    """Costs commodity_cost 1 000, co2 2, starts 1, other operational 0.5 (1 % of 1 003.5 is 10.035:
     only commodity_cost).  At every size the overview is cut, a smaller one never shows more categories, entities
     or slacks, and a cut cost split never holds a category under 1 %.  Before: the step "3 categories" after "1 %"
     brought co2 and starts back (3 categories at about 1 750 characters, 1 at about 1 800)."""
@@ -389,7 +389,7 @@ def test_the_overview_cut_never_brings_back_what_it_dropped(lctx, monkeypatch) -
 
 
 def test_the_overview_refusal_says_what_did_not_match(lctx) -> None:
-    """Review m4: one folder with a scenario it is not a run of, a scenario no run is of (with the closest
+    """One folder with a scenario it is not a run of, a scenario no run is of (with the closest
     scenarios, here none close: the first ten), and filters that leave nothing are each refused with their own
     reason.  Before: all three said "needs one result folder"."""
     own = SCENARIOS[MANY_NO_RECORD + 19]
@@ -415,7 +415,7 @@ def test_the_overview_refusal_says_what_did_not_match(lctx) -> None:
 
 
 def test_the_basic_default_view_spends_one_line_on_runs_it_does_not_list(lctx) -> None:
-    """Review m3: basic at 16 384 tokens lists 8 recorded runs; the 43 record-less ones get one count line (they
+    """Basic at 16 384 tokens lists 8 recorded runs; the 43 record-less ones get one count line (they
     are in ``older``), not the two notes in full; a page of record-less runs gets both.  Before: 345 characters of
     notes about runs not on the page."""
     basic = _with_caps(lctx, resolve_budget("small", 16_384, "loaded", local=True).result_caps)
@@ -427,7 +427,7 @@ def test_the_basic_default_view_spends_one_line_on_runs_it_does_not_list(lctx) -
 
 
 def test_a_record_without_times_is_named_in_the_order_note(copied) -> None:
-    """Review n1: a readable record without ``started_at`` and ``finished_at`` is listed with the record-less runs;
+    """A readable record without ``started_at`` and ``finished_at`` is listed with the record-less runs;
     the note says "without a readable run record or run time".  Before: "44 runs without a readable run record"."""
     set_record(copied / "output_parquet" / succ(19), started_at=None, finished_at=None)
     out = _call(make_context(copied), all=True)
@@ -435,7 +435,7 @@ def test_a_record_without_times_is_named_in_the_order_note(copied) -> None:
 
 
 def test_the_overview_gives_finished_as_the_rows_do(lctx) -> None:
-    """Review n3: the overview's ``finished`` is the local ``YYYY-MM-DD HH:MM`` of the list rows, also for a run
+    """The overview's ``finished`` is the local ``YYYY-MM-DD HH:MM`` of the list rows, also for a run
     whose results may not be used.  Before: the raw ``finished_at`` (and ``started_at``)."""
     out = _call(lctx, detail="overview", folders=[NEWEST])
     assert out["finished"] == _local("2026-10-09T00:00:00+00:00") and "finished_at" not in out
@@ -446,7 +446,7 @@ def test_the_overview_gives_finished_as_the_rows_do(lctx) -> None:
 
 
 def test_a_runs_file_times_are_read_once(lctx, monkeypatch) -> None:
-    """Review n4: a run's file time is computed once per scan of the project, not at each sort, row and page
+    """A run's file time is computed once per scan of the project, not at each sort, row and page
     trial.  Before: every read of ``files_time`` (or ``finished``) globbed the folder again."""
     from flextool.assistant.results import _runs
 

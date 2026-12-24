@@ -307,7 +307,7 @@ class _Reader:
         return tuple(out)
 
     def _default(self, def_id, cls, class_id, list_id, payload, commit) -> Suspect | None:
-        """A suspect only for a default that references R while R reads ``cumulative_limits`` (design §1a): what
+        """A suspect only for a default that references R while R reads ``cumulative_limits``: what
         the bug may have changed.  Another member is the user's choice; an empty default is part B's."""
         a = self.a
         if a.state not in (vr.HIT, vr.HIT_UNANCHORED) or list_id != a.list_id or payload is None or \

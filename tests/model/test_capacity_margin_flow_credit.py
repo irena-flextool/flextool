@@ -7,8 +7,8 @@
 Vehicle (``specs/capacity_margin_design.md`` §8): ``tests.json`` chain ``init, west, coal`` (+ the named
 alternatives), solve ``y2020_2day_dispatch`` (48 steps) with ``invest_periods [p2020]``, group ``cm`` with
 ``capacity_margin`` 100 MW and penalty 1000.  west's real demand peaks at 872 MW (t0043); ``coal_plant`` is 500 MW.
-The shortfall is ``vq_capacity_margin × group_capacity_for_scaling`` [MW].  The expected values are worked by hand
-in the design and its critique (a separate review), or computed here from the fixture JSON (E, E2), never read from
+The shortfall is ``vq_capacity_margin`` [MW].  The expected values are worked by hand
+in the design, or computed here from the fixture JSON (E, E2), never read from
 the model.  Databases are built from JSON (never a checked-in ``.sqlite``).
 """
 from __future__ import annotations
@@ -77,10 +77,9 @@ def _shortfall(tmp_path_factory, name: str, chain: list[str], values: list, enti
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"cmf_{name}_w"), keep_solutions=True)
     step = list(steps.values())[-1]
     vq = utf8(step.solution.value("vq_capacity_margin"))
-    gcs = utf8(step.flex_data.p_group_capacity_for_scaling.frame)
-    short = vq.join(gcs.rename({"value": "gcs"}), on=["g", "d"]).filter((pl.col("g") == "cm") & (pl.col("d") == "p2020"))
+    short = vq.filter((pl.col("g") == "cm") & (pl.col("d") == "p2020"))
     assert short.height == 1
-    _RUNS[name] = (float(short["value"][0] * short["gcs"][0]), step)
+    _RUNS[name] = (float(short["value"][0]), step)
     return _RUNS[name]
 
 

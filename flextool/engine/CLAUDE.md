@@ -26,5 +26,8 @@
 - **A standalone repro that imports `tests/` helpers** (`tests/db_utils` → spinedb_api) turns the polars string
   cache off, so joins fail with "enum … str" although production is fine.  Reproduce through `flextool.engine` /
   `run_chain_from_db` without `tests/` imports.
+- **LP snapshots** (`tools/lp_snapshot.py`) build the engine of the tool's own checkout (enforced: the worker checks
+  `flextool.__file__`, `provenance.json` records it).  From a worktree, run the worktree's tool; any other script
+  there needs `PYTHONPATH=<worktree>`, or it imports the main checkout through the editable install.
 - polar-high (`../polar-high-opt`) is ours: fix a generic problem there once rather than per site here; changes stay
   generic and leave FlexTool's equation calls unchanged.

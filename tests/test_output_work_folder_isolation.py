@@ -12,9 +12,9 @@ the sub-solve's :class:`FlexDataProvider` snapshot:
   which replaces a disk read of ``input/group_entity_invest.csv`` — a file only the retired GMPL
   model ever wrote).  Fixed in commit 163-2 (T3).
 
-A third item-163 defect, unrelated to the two above: a REUSED work folder (the CLI-in-cwd rerun
+A third item 163 defect, unrelated to the two above: a REUSED work folder (the CLI-in-cwd rerun
 case) used to corrupt outputs — ``_bootstrap_dirs`` didn't clear a prior run's ``output_raw/`` /
-``solve_data/`` leftovers (design_163.md F6). Fixed in commit 163-5 (T4, T9).
+``solve_data/`` leftovers. Fixed in commit 163-5 (T4, T9).
 
 Databases are built from JSON (CLAUDE.md invariant #3): ``tests/fixtures/tests.json``, via
 ``tests/db_utils.json_to_db`` + the standard migration, in a module-scoped ``tmp_path_factory`` dir.
@@ -289,8 +289,8 @@ def test_run_start_clears_output_raw(
 ) -> None:
     """``_bootstrap_dirs`` must clear a reused work folder's own stash before each run
     (design_163.md §4): a ghost per-roll parquet and manifest line from an earlier run must not
-    survive into THIS run's ``output_raw/``, and a ghost ``solve_data/period_capacity.csv`` row
-    must not survive either. The clearing is logged at INFO."""
+    survive into THIS run's ``output_raw/``, and a ghost handoff mirror (``solve_data/period_capacity.csv``, a
+    retired one) must not survive either. The clearing is logged at INFO."""
     import logging
 
     work = tmp_path_factory.mktemp("c24_163_t9")
@@ -314,8 +314,7 @@ def test_run_start_clears_output_raw(
     )
     manifest = (output_raw / "_solve_order.txt").read_text()
     assert "ghost" not in manifest, f"the ghost manifest line survived: {manifest!r}"
-    pc = (solve_data / "period_capacity.csv").read_text()
-    assert pc.strip() == "period", f"period_capacity.csv should be header-only, got {pc!r}"
+    assert not (solve_data / "period_capacity.csv").exists(), "the ghost period_capacity.csv survived"
     assert any(
         "Removed" in r.message and "output_raw" in r.message for r in caplog.records
     ), "expected an INFO log line about clearing a reused work folder's leftovers"

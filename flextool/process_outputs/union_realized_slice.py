@@ -4,40 +4,29 @@ Multi-sub-solve runs persist each roll's realized param/set slice to
 ``output_raw/<attr>__<solve>.parquet`` while the Solution is still live
 (:mod:`flextool.process_outputs.persist_realized_slice`, stage 2).  This
 module is the read side: it reconstructs the full ``par`` / ``s``
-namespaces by UNIONING those per-roll parquets, reproducing exactly what
-the proven-correct in-memory oracle
-(:func:`...read_parameters.read_parameters_multi` /
-:func:`...read_sets.read_sets_multi`) produces — but sourcing the
-per-roll frames from disk instead of holding every roll's
-``flex_data`` / ``solution`` in memory (which the default
+namespaces by UNIONING those per-roll parquets, instead of holding every
+roll's ``flex_data`` / ``solution`` in memory (which the default
 ``keep_solutions=False`` flow nulls on all but the last step).
 
-Contract (identical to the in-memory multi readers):
+Contract:
 
 * **Solve-keyed attrs** (carry a ``solve`` index level) — the union over
   rolls.  The persisted slices are ALREADY realized-filtered and
   post-hack (``persist_realized_slice`` applies the
   ``entity_all_existing`` / ``entity_annual_*`` hacks + the realized
   intersect at persist time),
-  so the union is a plain row concat — exactly the ``pd.concat`` in
-  ``read_parameters_multi`` / the per-level MultiIndex concat in
-  ``read_sets_multi``.  No fillna, no dedup (each roll carries a distinct
-  ``solve`` value); ``drop_levels`` does the realized-intersect + dedup +
-  solve-drop downstream, just as it does for the in-memory path.
+  so the union is a plain row concat (``pd.concat`` of the params, a
+  per-level MultiIndex concat of the sets).  No fillna, no dedup (each roll
+  carries a distinct ``solve`` value); ``drop_levels`` does the
+  realized-intersect + dedup + solve-drop downstream.
 * **Static (solve-invariant) attrs** — taken once from the last step's
   in-memory namespace (``read_parameters`` / ``read_sets`` on the last
   roll's ``flex_data`` / ``solution``).  These carry no ``solve`` level
   and are identical across rolls; they are NOT persisted per-roll.
-* **Output-dead solve-keyed params** (``flow_min``, ``flow_max``,
-  ``years_from_start_d``, ``entity_max_units``, ``node_annual_flow``,
-  ``group_capacity_margin``) are not persisted (``persist_realized_slice
-  ._DEAD_PARAMS``) and have no consumer; the last step's value is kept so
-  the namespace stays shape-complete.
 
 Per-roll parquets are unioned in solve CREATION order
-(:func:`...solve_order.load_solve_order`) — the same order the oracle's
-``solve_steps`` (``steps.items()``) carries and the same order the
-variable reader uses, so the assembled row order matches.
+(:func:`...solve_order.load_solve_order`) — the order the variable reader
+uses, so the assembled row order matches.
 """
 from __future__ import annotations
 
@@ -108,8 +97,7 @@ def _union_param_attr(parts: Sequence[Path], template) -> object:
 
     ``template`` is the last step's value for this attr (a ``pd.Series``
     or ``pd.DataFrame``) — used only to decide the output shape and to
-    restore the ``columns.name`` / Series name.  Mirrors the
-    ``read_parameters_multi`` per-attr concat: drop empty pieces, concat
+    restore the ``columns.name`` / Series name.  Drop empty pieces, concat
     rows, restore the column metadata; if every piece is empty fall back
     to the (empty) template so the namespace stays shape-complete.
     """
@@ -123,8 +111,7 @@ def _union_param_attr(parts: Sequence[Path], template) -> object:
         series = merged.iloc[:, 0]
         series.name = template.name
         return series
-    # DataFrame — restore the columns name (concat keeps it, but be
-    # explicit to match ``read_parameters_multi``).
+    # DataFrame — restore the columns name (concat keeps it; explicit).
     if hasattr(template, "columns"):
         merged.columns.name = template.columns.name
     return merged
@@ -138,8 +125,7 @@ def union_params(
     For every attr carrying a ``solve`` level in ``last_par`` whose
     per-roll parquets exist, replace it with the union; static attrs (and
     the output-dead solve-keyed params that are never persisted) keep the
-    last step's value.  Byte-equivalent to ``read_parameters_multi`` for
-    the consumed attrs.
+    last step's value.
     """
     output_dir = Path(output_dir)
     solve_order = load_solve_order(output_dir.parent)
@@ -165,8 +151,8 @@ def _union_set_multiindex(parts: Sequence[Path], template: pd.MultiIndex):
 
     Each set parquet stores the (Multi)Index as the row index of a
     one-column ``_SET_MARKER_COL`` frame.  Drop the marker column and
-    rebuild the MultiIndex via the same per-level concat
-    ``read_sets_multi`` uses (robust to empty-frame dtype quirks).  If
+    rebuild the MultiIndex via a per-level concat (robust to empty-frame
+    dtype quirks).  If
     every roll is empty, fall back to the template (empty) MultiIndex.
     """
     indices: list[pd.MultiIndex] = []
@@ -193,7 +179,7 @@ def union_sets(
     Solve-keyed sets (``period``, ``dt``, ``dtt``, ``dtttdt``, the
     ``ed_*`` invest sets, …) are unioned across rolls; static topology
     sets (``node``, ``process``, ``upDown``, …) keep the last step's
-    value.  Byte-equivalent to ``read_sets_multi``.
+    value.
     """
     output_dir = Path(output_dir)
     solve_order = load_solve_order(output_dir.parent)

@@ -62,6 +62,7 @@ continue the dispatch realized last, also across a storage or investment solve i
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -188,6 +189,84 @@ class _EndWrite:
     end: "TimePoint | None"             # where that step starts on the clock
     state: "pl.DataFrame | None"        # roll_end_state with rows, else None
     realized: RealizedEnd
+    levels: "dict[str, float] | None"   # node → level (MWh) of ``state`` (a null level is 0.0), else None
+
+
+def _seq_of(write) -> int:
+    return write.seq
+
+
+@dataclass
+class _Chain:
+    """The ends the readers of one nesting level continue from (:meth:`RealizedTimeline._end_sources`), shared while
+    each reader starts no earlier, in run order and in time, than the one before it: append-only, so a reader keeps
+    its length of it.  ``left_out``: the ends at the level or deeper written before ``cutoff`` that did not lie
+    before ``first`` (re-tested by the next reader)."""
+    writes: list                        # oldest first
+    pos: dict                           # seq → index in ``writes``
+    holders: dict                       # node → the latest of ``writes`` holding its level
+    stepped: "_EndWrite | None"         # the latest of ``writes`` with a realized step
+    left_out: list
+    cutoff: int
+    head: int                           # the ends ``_ends[:head]`` (those written before ``cutoff``) are taken in
+    first: "TimePoint | None"
+    version: int                        # ``RealizedTimeline._version`` it was built at
+
+    def add(self, write: "_EndWrite") -> None:
+        self.pos[write.seq] = len(self.writes)
+        self.writes.append(write)
+        for node in write.levels or ():
+            self.holders[node] = write
+        if write.end_step is not None:
+            self.stepped = write
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What a reader continues from: the first ``n`` ends of ``chain``, the end holding each node's level and the
+    latest end with a step among them."""
+    chain: _Chain
+    n: int
+    holders: dict
+    stepped: "_EndWrite | None"
+
+
+class SeqsRead:
+    """The write numbers of the ends a reader continues from (:meth:`RealizedTimeline.seqs_read`), plus ``also``,
+    from ``at_least`` on: a set view on the reader's chain (membership by position, no set built per read)."""
+    __slots__ = ("_writes", "_pos", "_n", "_also", "_lo")
+
+    def __init__(self, read: "_Read | None", also: "int | None" = None, lo: "int | None" = None) -> None:
+        self._writes = read.chain.writes if read is not None else []
+        self._pos = read.chain.pos if read is not None else {}
+        self._n = read.n if read is not None else 0
+        self._also, self._lo = also, lo
+
+    def _base(self, seq: int) -> bool:
+        i = self._pos.get(seq)
+        return i is not None and i < self._n
+
+    def __contains__(self, seq: object) -> bool:
+        if self._lo is not None and not seq >= self._lo:
+            return False
+        return self._base(seq) or (self._also is not None and seq == self._also)
+
+    def __iter__(self):
+        for i in range(self._n):
+            seq = self._writes[i].seq
+            if self._lo is None or seq >= self._lo:
+                yield seq
+        if self._also is not None and not self._base(self._also) and (self._lo is None or self._also >= self._lo):
+            yield self._also
+
+    def __bool__(self) -> bool:
+        return next(iter(self), None) is not None
+
+    def at_least(self, seq: int) -> "SeqsRead":
+        """The writes of these from ``seq`` on."""
+        out = SeqsRead(None, self._also, seq if self._lo is None else max(seq, self._lo))
+        out._writes, out._pos, out._n = self._writes, self._pos, self._n
+        return out
 
 
 #: How a series value maps onto other steps (:func:`resample`).
@@ -221,10 +300,19 @@ class RealizedTimeline:
         self._read: dict[str, RealizedEnd] = {}
         self._written: dict[str, RealizedEnd] = {}
         self._warned: set = set()
-        self._totals: dict[str, list[_Increment]] = {q: [] for q in TOTALS}
+        #: quantity → scope (None: an unscoped total) → increments in write order
+        self._totals: dict[str, dict[object, list[_Increment]]] = {q: {} for q in TOTALS}
+        #: (quantity, scope, whether the read is a sub-solve's) → (the number of its increments folded, the fold): a
+        #: read folds only what came after.  A sub-solve's reads and the reads of every increment (after a write) keep
+        #: separate folds: a realization sibling reads at its parent's start after the parent's write was read.
+        self._folds: dict[tuple, tuple[int, dict]] = {}
         #: quantity → keys → ``(seq, cell, value)`` in write order
         self._series: dict[str, dict[tuple, list[tuple[int, Cell, float]]]] = {}
-        self._sources: dict[str, list[_EndWrite]] = {}
+        #: sub-solve → the ends it continues from (:meth:`state_at`)
+        self._reads: dict[str, _Read] = {}
+        #: nesting level → the chain its last reader read; ``_version`` counts the ends replaced (it invalidates them)
+        self._chains: dict[int, _Chain] = {}
+        self._version = 0
         self._seq = 0
         self._cutoff: dict[str, int] = {}
         #: design → decision type → key → cell → fix (*Fixes*)
@@ -274,9 +362,6 @@ class RealizedTimeline:
                                else self._seq)
         self.current = solve
 
-    def _visible(self, inc_seq: int, solve: "str | None") -> bool:
-        return solve is None or inc_seq < self._cutoff.get(solve, self._seq)
-
     # -- totals --------------------------------------------------------------------------------------------------
 
     def write_total(self, quantity: str, frame: "pl.DataFrame | None", *, solve: "str | None" = None) -> None:
@@ -287,7 +372,7 @@ class RealizedTimeline:
         if frame is None or frame.height == 0:
             return
         scope = self.scope(solve) if spec.scoped else None
-        self._totals[quantity].append(_Increment(self._seq, solve, scope, _rows(spec, frame)))
+        self._totals[quantity].setdefault(scope, []).append(_Increment(self._seq, solve, scope, _rows(spec, frame)))
         self._seq += 1
 
     def total(self, quantity: str, *, solve: "str | None" = None, scope: object = None) -> "pl.DataFrame | None":
@@ -295,8 +380,18 @@ class RealizedTimeline:
         started (``solve`` None: every increment), of its solve instance ``scope`` for a scoped total.  Columns
         ``(*keys, period, *sums, *lasts)``, sorted by key; None when nothing is realized."""
         spec = TOTALS[quantity]
-        return _fold(spec, (inc.rows for inc in self._totals[quantity]
-                            if (not spec.scoped or inc.scope == scope) and self._visible(inc.seq, solve)))
+        scope = scope if spec.scoped else None
+        increments = self._totals[quantity].get(scope, [])
+        upto = (len(increments) if solve is None else
+                bisect_left(increments, self._cutoff.get(solve, self._seq), key=_seq_of))
+        key = (quantity, scope, solve is not None)
+        done, acc = self._folds.get(key, (0, {}))
+        if done <= upto:
+            _fold_into(spec, acc, (inc.rows for inc in increments[done:upto]))
+            self._folds[key] = (upto, acc)
+        else:   # a reader that started before the last one read: fold its increments anew
+            acc = _fold_into(spec, {}, (inc.rows for inc in increments[:upto]))
+        return _frame(spec, acc)
 
     # -- series --------------------------------------------------------------------------------------------------
 
@@ -312,20 +407,20 @@ class RealizedTimeline:
         for keys, cell, value in rows:
             by_keys.setdefault(tuple(keys), []).append((seq, cell, float(value)))
 
-    def _series_visible(self, seq: int, solve: "str | None", seqs: "frozenset | None") -> bool:
+    def _series_visible(self, seq: int, solve: "str | None", seqs: "frozenset | SeqsRead | None") -> bool:
         if seqs is not None:
             return seq in seqs
         return seq < (self._cutoff.get(solve, self._seq) if solve is not None else self._seq)
 
     def series_keys(self, quantity: str, *, solve: "str | None" = None,
-                    seqs: "frozenset | None" = None) -> list[tuple]:
+                    seqs: "frozenset | SeqsRead | None" = None) -> list[tuple]:
         """The keys of ``quantity`` with a value ``solve`` may read (written before it started; ``seqs``: only those
         writes), sorted."""
         return sorted(k for k, rows in self._series.get(quantity, {}).items()
                       if any(self._series_visible(seq, solve, seqs) for seq, _c, _v in rows))
 
     def cells(self, quantity: str, keys: tuple, kind: str, *, base: "str | None" = None, solve: "str | None" = None,
-              seqs: "frozenset | None" = None, since: "float | None" = None) -> list[tuple[float, float, float]]:
+              seqs: "frozenset | SeqsRead | None" = None, since: "float | None" = None) -> list[tuple[float, float, float]]:
         """The realized cells ``(start, duration, value)`` of ``quantity`` of ``keys`` (in base period ``base``; None:
         every base the keys are written in) that ``solve`` may read (written before it started; ``seqs``: only those
         writes), sorted by start: a later write replaces the hours it covers of the earlier ones, whatever their step
@@ -340,7 +435,7 @@ class RealizedTimeline:
         return sorted(held)
 
     def latest(self, quantity: str, keys: tuple, *, solve: "str | None" = None,
-               seqs: "frozenset | None" = None) -> "tuple[int, Cell, float] | None":
+               seqs: "frozenset | SeqsRead | None" = None) -> "tuple[int, Cell, float] | None":
         """The ``(seq, cell, value)`` of ``quantity`` of ``keys`` written last of what ``solve`` may read (a value that
         belongs to its keys, not to hours: a window's start state or limit; ``seq`` its write); None without one."""
         rows = [(seq, c, v) for seq, c, v in self._series.get(quantity, {}).get(tuple(keys), [])
@@ -348,7 +443,7 @@ class RealizedTimeline:
         return rows[-1] if rows else None
 
     def history(self, quantity: str, keys: tuple, base: "str | None", steps: list[tuple[float, float]], kind: str,
-                *, solve: "str | None" = None, seqs: "frozenset | None" = None) -> list["float | None"]:
+                *, solve: "str | None" = None, seqs: "frozenset | SeqsRead | None" = None) -> list["float | None"]:
         """The realized ``quantity`` of ``keys`` in base period ``base`` (None: keys that hold their period) mapped onto
         ``steps`` (``(start, duration)``
         hours, :func:`resample` of ``kind``), of what ``solve`` may read (written before it started; ``seqs``: only
@@ -569,9 +664,10 @@ class RealizedTimeline:
         self._written[solve] = end
         cutoff = self._cutoff.get(solve)
         if cutoff is not None:
-            replaced = {w.seq for w in self._ends if w.writer == solve and w.seq >= cutoff}
+            replaced = {w.seq for w in self._ends[bisect_left(self._ends, cutoff, key=_seq_of):] if w.writer == solve}
             if replaced:
                 self._ends = [w for w in self._ends if w.seq not in replaced]
+                self._version += 1
                 for by_keys in self._series.values():
                     for keys, rows in by_keys.items():
                         by_keys[keys] = [r for r in rows if r[0] not in replaced]
@@ -581,8 +677,12 @@ class RealizedTimeline:
         end_step = end.end_step()
         if state is None and end_step is None:
             return
+        levels = (None if state is None else
+                  {node: 0.0 if value is None else float(value)
+                   for node, value in zip(state["node"].cast(pl.Utf8).to_list(),
+                                          state["value"].cast(pl.Float64, strict=False).to_list())})
         self._ends.append(_EndWrite(self._seq, solve, self.nesting_level(solve), end_step,
-                                    self.point(*end_step) if end_step is not None else None, state, end))
+                                    self.point(*end_step) if end_step is not None else None, state, end, levels))
         for quantity, rows in (end.series or {}).items():
             placed = []
             for keys, period, step, duration, value in rows:
@@ -598,12 +698,11 @@ class RealizedTimeline:
         ``(period, step)`` (None: no time filter).  A frame is None where no end holds one.  ``quiet``: nodes the
         shallower-state warning does not name (they start from the upper solve's plan).  Kept as what ``solve`` read
         (:meth:`read`)."""
-        sources = self._end_sources(solve, first_step, quiet)
-        self._sources[solve] = sources
-        stepped = [w for w in sources if w.end_step is not None]
-        last = stepped[-1].realized if stepped else None
+        read = self._end_sources(solve, first_step, quiet)
+        self._reads[solve] = read
+        last = read.stepped.realized if read.stepped is not None else None
         out = RealizedEnd(
-            roll_end_state=_latest_state(sources),
+            roll_end_state=_state_frame(read.holders),
             **{f: (getattr(last, f) if last is not None else None) for f in STEP_GROUP},
             unit_detail=last.unit_detail if last is not None else "none",
             online_left_out=frozenset(last.online_left_out or ()) if last is not None else frozenset())
@@ -612,12 +711,27 @@ class RealizedTimeline:
 
     def end_write(self, solve: str) -> "_EndWrite | None":
         """The write of the realized end ``solve`` wrote last; None when it wrote none (or one without a state)."""
-        writes = [w for w in self._ends if w.writer == solve]
-        return writes[-1] if writes else None
+        return next((w for w in reversed(self._ends) if w.writer == solve), None)
 
     def ends_read(self, solve: str) -> list[_EndWrite]:
         """The ends ``solve`` continues from (:meth:`state_at`), oldest first; empty before it read its end state."""
-        return list(self._sources.get(solve, []))
+        read = self._reads.get(solve)
+        return [] if read is None else read.chain.writes[:read.n]
+
+    def seqs_read(self, solve: str, also: "int | None" = None) -> SeqsRead:
+        """The write numbers of :meth:`ends_read` (the ``seqs`` of the series reads), and ``also`` (a write of its own),
+        as a set view."""
+        return SeqsRead(self._reads.get(solve), also)
+
+    def levels_read(self, solve: str) -> "dict[str, _EndWrite]":
+        """Per node the latest end of :meth:`ends_read` holding its level (the one ``solve`` continues it from)."""
+        read = self._reads.get(solve)
+        return {} if read is None else dict(read.holders)
+
+    def level_end(self, solve: str, node: str) -> "_EndWrite | None":
+        """The end ``solve`` continues the level of ``node`` from (:meth:`levels_read`); None without one."""
+        read = self._reads.get(solve)
+        return None if read is None else read.holders.get(node)
 
     def read(self, solve: str) -> "RealizedEnd | None":
         """The end state ``solve`` read at its start (:meth:`state_at`); None before it read one."""
@@ -628,36 +742,51 @@ class RealizedTimeline:
         return self._written.get(solve)
 
     def _end_sources(self, solve: str, first_step: "tuple[str, str] | None",
-                     quiet: "set | frozenset") -> list[_EndWrite]:
+                     quiet: "set | frozenset") -> _Read:
         """The ends ``solve`` may continue from, oldest first: written before it started, at its nesting level or
-        deeper, and realized before its first step in time (when both points are known)."""
+        deeper, and realized before its first step in time (when both points are known).  A reader that starts no
+        earlier than the last reader of its level (in run order and in time) extends that reader's chain with the ends
+        written since; any other is read from every end."""
         level = self.nesting_level(solve)
         cutoff = self._cutoff.get(solve, self._seq)
         first = self.point(*first_step) if first_step is not None else None
+        head = bisect_left(self._ends, cutoff, key=_seq_of)
         # A sibling's parent realised its dispatch in the same window, so its end (written after the cutoff) is taken
         # only when it ends before the sibling's first step: the sibling starts after it.
         parent = self._siblings.get(solve)
-        later = ([w for w in self._ends if w.seq >= cutoff and w.writer == parent and w.end is not None
-                  and w.end < first]
-                 if parent is not None and parent != solve and first is not None else [])
-        out = []
-        for write in [w for w in self._ends if w.seq < cutoff] + later:
+        later = ([w for w in self._ends[head:] if w.writer == parent and w.end is not None and w.end < first]
+                 if parent is not None and parent != solve and first is not None else None)
+        chain = self._chains.get(level) if later is None else None
+        if (chain is None or chain.version != self._version or cutoff < chain.cutoff
+                or (first is not None and (chain.first is None or first < chain.first))
+                or any(_lies_before(w, first) for w in chain.left_out)):
+            chain = _Chain([], {}, {}, None, [], cutoff, head, first, self._version)
+            taken = self._ends[:head] + (later or [])
+            if later is None:
+                self._chains[level] = chain
+        else:   # every end the chain holds lies before ``first`` too; the ones it left out still do not
+            taken = chain.left_out + self._ends[chain.head:head]
+            chain.left_out = []
+            chain.cutoff, chain.head, chain.first = cutoff, head, first
+        for write in taken:
             if write.level < level:
                 continue
-            if first is not None and write.end is not None and not write.end < first:
-                key = (solve, write.writer)
-                if key not in self._warned:
-                    self._warned.add(key)
-                    from flextool import run_warnings
-                    run_warnings.warn_grouped(
-                        "W-0502", [write.writer], solve=solve,
-                        details={write.writer: f"its state ends at {write.end_step}; solve '{solve}' starts at "
-                                               f"{first_step}"})
+            if _lies_before(write, first):
+                chain.add(write)
                 continue
-            out.append(write)
-        if not out:
+            chain.left_out.append(write)
+            key = (solve, write.writer)
+            if key not in self._warned:
+                self._warned.add(key)
+                from flextool import run_warnings
+                run_warnings.warn_grouped(
+                    "W-0502", [write.writer], solve=solve,
+                    details={write.writer: f"its state ends at {write.end_step}; solve '{solve}' starts at "
+                                           f"{first_step}"})
+        read = _Read(chain, len(chain.writes), dict(chain.holders), chain.stepped)
+        if read.n == 0:
             self._warn_shallower(solve, level, cutoff, first, quiet)
-        return out
+        return read
 
     def _warn_shallower(self, solve: str, level: int, cutoff: int, first: "TimePoint | None",
                         quiet: "set | frozenset") -> None:
@@ -689,19 +818,17 @@ def _earlier(a: TimePoint, b: TimePoint) -> bool:
     return a.rank < b.rank or (a.rank == b.rank and a.hour < b.hour - _EPS)
 
 
-def _latest_state(sources: list[_EndWrite]) -> "pl.DataFrame | None":
-    """``[node, value]`` (MWh, sorted by node): per node the level of the latest end holding it."""
-    latest: dict[str, float] = {}
-    for write in sources:
-        if write.state is None:
-            continue
-        for node, value in zip(write.state["node"].cast(pl.Utf8).to_list(),
-                               write.state["value"].cast(pl.Float64, strict=False).to_list()):
-            latest[node] = 0.0 if value is None else float(value)
-    if not latest:
+def _lies_before(write: _EndWrite, first: "TimePoint | None") -> bool:
+    """Whether the end ``write`` lies before the first step ``first`` (either unknown: it does)."""
+    return first is None or write.end is None or write.end < first
+
+
+def _state_frame(holders: dict) -> "pl.DataFrame | None":
+    """``[node, value]`` (MWh, sorted by node): per node the level of the latest end holding it (``holders``)."""
+    if not holders:
         return None
-    nodes = sorted(latest)
-    return pl.DataFrame({"node": nodes, "value": [latest[n] for n in nodes]},
+    nodes = sorted(holders)
+    return pl.DataFrame({"node": nodes, "value": [holders[n].levels[n] for n in nodes]},
                         schema={"node": pl.Utf8, "value": pl.Float64})
 
 
@@ -748,15 +875,19 @@ def _fold_row(spec: TotalSpec, held: dict, values: dict) -> dict:
     return out
 
 
-def _fold(spec: TotalSpec, writes) -> "pl.DataFrame | None":
-    """The total of ``writes`` (an iterable of :func:`_rows` dicts, in write order), sorted by key; None without a
-    row.  A key's first value is 0.0 + v, the sum the chained carriers formed (no -0.0)."""
-    acc: dict[tuple, dict] = {}
+def _fold_into(spec: TotalSpec, acc: dict, writes) -> dict:
+    """``acc`` (``{key: values}``) plus ``writes`` (an iterable of :func:`_rows` dicts, in write order), in place.  A
+    key's first value is 0.0 + v, the sum the chained carriers formed (no -0.0)."""
     for rows in writes:
         for key, values in rows.items():
             held = acc.get(key)
             acc[key] = (_fold_row(spec, held, values) if held is not None else
                         {c: (None if values[c] is None else 0.0 + float(values[c])) for c in (*spec.sums, *spec.lasts)})
+    return acc
+
+
+def _frame(spec: TotalSpec, acc: dict) -> "pl.DataFrame | None":
+    """The total ``acc`` of :func:`_fold_into` as a frame sorted by key; None without a row."""
     if not acc:
         return None
     rows = [(*key, *(vals[c] for c in (*spec.sums, *spec.lasts))) for key, vals in sorted(acc.items())]
@@ -777,7 +908,7 @@ def add_totals(quantity: str, frames: list) -> "pl.DataFrame | None":
     outputs' "realized so far, this solve included": the consumed total plus the solve's own increment).  None
     frames are skipped; None without a row."""
     spec = TOTALS[quantity]
-    return _fold(spec, (_rows(spec, f) for f in frames if f is not None and f.height > 0))
+    return _frame(spec, _fold_into(spec, {}, (_rows(spec, f) for f in frames if f is not None and f.height > 0)))
 
 
 def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, float]],
@@ -855,5 +986,6 @@ def clock_from_time_index(time_index) -> Callable[[str, str, float], "Cell | Non
     return place
 
 
-__all__ = ["Cell", "FIXES", "RealizedEnd", "RealizedTimeline", "SERIES_KINDS", "STEP_GROUP", "TOTALS", "TimePoint", "TotalSpec", "add_totals", "empty_total",
+__all__ = ["Cell", "FIXES", "RealizedEnd", "RealizedTimeline", "SERIES_KINDS", "STEP_GROUP", "SeqsRead", "TOTALS",
+           "TimePoint", "TotalSpec", "add_totals", "empty_total",
            "clock_from_time_index", "resample"]

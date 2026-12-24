@@ -168,15 +168,17 @@ class TimeSeriesResults:
     discountFactors_d_p: pd.DataFrame | None = None      # debug runs only
     entity_annuity_d_p: pd.DataFrame | None = None       # debug runs only
 
-    # --- Per-entity cost break-down (unit/connection/node/storage, period level) ---
+    # --- Per-entity cost break-down (unit/connection/node/storage/group, period level) ---
     cost_unit_annualized_d_ec: pd.DataFrame | None = None
     cost_connection_annualized_d_ec: pd.DataFrame | None = None
     cost_node_annualized_d_ec: pd.DataFrame | None = None
     cost_storage_annualized_d_ec: pd.DataFrame | None = None
+    cost_group_annualized_d_ec: pd.DataFrame | None = None
     cost_unit_discounted_d_ec: pd.DataFrame | None = None
     cost_connection_discounted_d_ec: pd.DataFrame | None = None
     cost_node_discounted_d_ec: pd.DataFrame | None = None
     cost_storage_discounted_d_ec: pd.DataFrame | None = None
+    cost_group_discounted_d_ec: pd.DataFrame | None = None
 
     # --- CO2 and process outputs ---
     CO2__: pd.DataFrame | None = None

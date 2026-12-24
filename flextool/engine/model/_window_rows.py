@@ -20,18 +20,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
+
+from flextool.engine.input._axis_enums import keys_utf8
 from polar_high import Param, Sum, Where
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _windows
-from flextool.engine.model._common import _has_rows, _collected
+from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import in_solve_order
 
 FLOW_WHAT, CONSTRAINT_WHAT = "flow_window", "constraint_window"
 MAX_KIND, MIN_KIND, TOTAL_KIND = "max_window_flow", "min_window_flow", "window_total"
 #: The row step columns while a term is mapped from its own step to the window's last step.
 _WD, _WT = "__w_d", "__w_t"
-_utf8 = _windows._utf8
 
 
 def _lengths(d, param: "Param | None", key: str, entities: "list[str] | None") -> "pl.DataFrame | None":
@@ -39,8 +41,8 @@ def _lengths(d, param: "Param | None", key: str, entities: "list[str] | None") -
     solve; None without one."""
     if param is None or d.dt is None:
         return None
-    frame = (_utf8(_collected(param.frame), (key, "d"))
-             .join(_utf8(d.dt.select("d").unique(), ("d",)), on="d", how="semi"))
+    frame = (keys_utf8(param.frame, (key, "d"))
+             .join(keys_utf8(d.dt.select("d").unique(), ("d",)), on="d", how="semi"))
     if entities is not None:
         frame = frame.filter(pl.col(key).is_in(entities))
     return frame.select(key, "d", pl.col("value").cast(pl.Float64)) if frame.height > 0 else None
@@ -50,7 +52,7 @@ def _entities(param: "Param | None", key: str) -> list[str]:
     """The entities with a value of ``param`` (sorted, Utf8)."""
     if param is None:
         return []
-    return sorted(set(_collected(param.frame).get_column(key).cast(pl.Utf8).to_list()))
+    return sorted(set(param.frame.get_column(key).cast(pl.Utf8).to_list()))
 
 
 def flow_lengths(d, kind: "str | None" = None) -> "pl.DataFrame | None":
@@ -67,7 +69,7 @@ def constraint_lengths(d) -> "pl.DataFrame | None":
     cns = getattr(d, "constraint_window_total", None)
     if not _has_rows(cns):
         return None
-    written = set().union(*(set(_collected(f).get_column("cn").cast(pl.Utf8).to_list())
+    written = set().union(*(set(f.get_column("cn").cast(pl.Utf8).to_list())
                             for f in (getattr(d, k, None) for k in ("cdt_eq", "cdt_le", "cdt_ge")) if _has_rows(f)))
     kept = sorted(set(cns.get_column("cn").cast(pl.Utf8).to_list()) & written)
     return _lengths(d, getattr(d, "pc_constraint_window", None), "cn", kept) if kept else None
@@ -79,7 +81,7 @@ def first_step_values(d, param: "Param | None", key: str) -> pl.DataFrame:
     if param is None:
         return pl.DataFrame(schema={key: pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64})
     frame = promote_param_to_dt(param, d.dt).select(key, "d", "t", "value").collect()
-    return _utf8(frame, (key, "d", "t")).with_columns(pl.col("value").cast(pl.Float64))
+    return keys_utf8(frame, (key, "d", "t")).with_columns(pl.col("value").cast(pl.Float64))
 
 
 # ---------------------------------------------------------------------------
@@ -136,13 +138,13 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | Non
     coarse = getattr(d, f"{kind}_coarse_step", None)
     if not _has_rows(coarse) or not _has_rows(members):
         return
-    coarse = _utf8(coarse.select(col, "d", "b_first", "t"), (col, "d", "b_first", "t"))
-    split = (steps.join(_utf8(members.select(key, col), (key, col)).unique(), on=key, how="inner")
+    coarse = keys_utf8(coarse.select(col, "d", "b_first", "t"), (col, "d", "b_first", "t"))
+    split = (steps.join(keys_utf8(members.select(key, col), (key, col)).unique(), on=key, how="inner")
              .join(coarse, on=[col, "d", "t"], how="inner")
              .group_by(key, col, "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
              .filter(pl.col("_k") > 1))
     if split.height > 0:
-        row = split.sort(key, col, "d", "b_first").row(0, named=True)
+        row = in_solve_order(split, d.dt, by=(key, col), step="b_first").row(0, named=True)
         raise FlexToolConfigError(
             f"{entity} '{row[key]}': {what} puts a window boundary inside the coarse step starting at "
             f"'{row['b_first']}' of period '{row['d']}' of {kind} '{row[col]}' (the new_stepduration of its group); "
@@ -286,7 +288,7 @@ def _check_constraints(d, cns: list[str]) -> None:
     """A state coefficient or a compliance fee on a window_total constraint: error naming the constraints."""
     state = getattr(d, "p_node_constraint_state_coeff", None)
     if state is not None:
-        bad = sorted(set(_collected(state.frame).get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
+        bad = sorted(set(state.frame.get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
         if bad:
             raise FlexToolConfigError(
                 f"User constraints with constraint_period_method window_total cannot have a constraint_state_coeff: "
@@ -295,7 +297,7 @@ def _check_constraints(d, cns: list[str]) -> None:
         fee = getattr(d, f"p_constraint_fee_{side}", None)
         if fee is None:
             continue
-        bad = sorted(set(_collected(fee.frame).get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
+        bad = sorted(set(fee.frame.get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
         if bad:
             raise FlexToolConfigError(
                 f"User constraints {', '.join(bad)}: fee_{side} is not available with constraint_period_method "
@@ -318,7 +320,7 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
     nodes = (pl.concat([idx.select("cn", pl.col(end).cast(pl.Utf8).alias("n")) for end in ("source", "sink")])
              if _has_rows(idx) else None)
     online = getattr(d, "p_process_constraint_online_coeff", None)
-    processes = (_utf8(_collected(online.frame).select(pl.col("cn"), pl.col("p")), ("cn", "p"))
+    processes = (keys_utf8(online.frame.select(pl.col("cn"), pl.col("p")), ("cn", "p"))
                  if online is not None else None)
     windows = window_rows(d, lengths, "cn", what=CONSTRAINT_WHAT, entity="constraint", solve=b.solve_name,
                           nodes=nodes, processes=processes)
@@ -342,7 +344,7 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
                   .sort("cn", "d_end", "t_end", "d"))
     consts = pl.DataFrame(schema={"cn": pl.Utf8, "d_end": pl.Utf8, "t_end": pl.Utf8, "const": pl.Float64})
     for const in const_terms:
-        frame = _utf8(_collected(const.frame), ("cn", "d")).select("cn", "d", pl.col("value").cast(pl.Float64))
+        frame = keys_utf8(const.frame, ("cn", "d")).select("cn", "d", pl.col("value").cast(pl.Float64))
         consts = pl.concat([consts, per_period.join(frame, on=["cn", "d"], how="inner")
                             .select("cn", "d_end", "t_end", const=pl.col("weight") * pl.col("value"))])
     consts = consts.group_by("cn", "d_end", "t_end").agg(pl.col("const").sum())
@@ -412,7 +414,8 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
 
 
 def _check_empty(b, rows: pl.DataFrame, sense: str) -> None:
-    """The window rows without a variable in the solve (``0 sense value``): an error where they break, else W-0004."""
+    """The window rows without a variable in the solve (``0 sense value``): an error where they break, else W-0004
+    (for a constraint with a coefficient, ``warn_constraints_without_variables``)."""
     if rows.height == 0:
         return
     tol = 1e-9
@@ -430,6 +433,5 @@ def _check_empty(b, rows: pl.DataFrame, sense: str) -> None:
             f"User constraints without any variable in {where} cannot hold: {', '.join(failing)}. Their "
             "coefficients only refer to flows, units online, investments or retirements that this solve does not "
             "have. Remove the constraint from the solve, or give it a term that the solve has.")
-    from flextool import run_warnings
-    run_warnings.warn_grouped("W-0004", sorted(holding), solve=b.solve_name or "this solve", per_run=True,
-                              details={cn: "; ".join(cases) for cn, cases in sorted(holding.items())})
+    from flextool.engine.model.core._user_constraints import warn_constraints_without_variables
+    warn_constraints_without_variables(b, holding)

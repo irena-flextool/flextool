@@ -159,10 +159,11 @@ def test_the_plan_of_each_workbook_format() -> None:
     """The window and the command line share one plan (the module docstring of ``workbook_import``): a current
     self-describing workbook imports into the current schema; an older one into the v25 base migrated up to its
     version, then to the current one; a 3.x workbook into the v25 base, then migrated; a 2.x ``.xlsm`` into its frozen
-    template (its importer initialises and migrates); anything else is refused."""
+    template (its importer initialises and migrates); anything else is refused, and so is a self-describing workbook
+    whose data version cannot be read or is newer than this FlexTool's."""
     from flextool.process_inputs import ExcelFormat, ExcelFormatInfo
     from flextool.process_inputs.workbook_import import (
-        CURRENT_TEMPLATE, V25_TEMPLATE, UnknownWorkbook, plan_workbook_import,
+        CURRENT_TEMPLATE, V25_TEMPLATE, UnknownWorkbook, WorkbookVersionError, plan_workbook_import,
     )
 
     def plan(fmt, version=None):
@@ -171,7 +172,10 @@ def test_the_plan_of_each_workbook_format() -> None:
 
     sd = "cmd_read_self_describing_tabular_input"
     assert plan(ExcelFormat.SELF_DESCRIBING, FLEXTOOL_DB_VERSION) == (CURRENT_TEMPLATE, None, sd, False)
-    assert plan(ExcelFormat.SELF_DESCRIBING, None) == (CURRENT_TEMPLATE, None, sd, False)
+    with pytest.raises(WorkbookVersionError, match="cannot be read"):
+        plan(ExcelFormat.SELF_DESCRIBING, None)
+    with pytest.raises(WorkbookVersionError, match="newer than this FlexTool"):
+        plan(ExcelFormat.SELF_DESCRIBING, FLEXTOOL_DB_VERSION + 1)
     assert plan(ExcelFormat.SELF_DESCRIBING, 80) == (V25_TEMPLATE, 80, sd, True)
     assert plan(ExcelFormat.SELF_DESCRIBING, 25) == (V25_TEMPLATE, None, sd, True)
     assert plan(ExcelFormat.SPECIFICATION, 25) == (V25_TEMPLATE, None, "cmd_read_tabular_input", True)
@@ -190,3 +194,47 @@ def test_a_failed_import_leaves_the_database_alone(tmp_path, monkeypatch) -> Non
         _run(monkeypatch, url, "--tabular-file-path", str(tmp_path / "missing.xlsx"))
     assert _contents(url) == before
     assert not (tmp_path / "input_data.import.sqlite").exists()
+
+
+def _old_export_workbook(path: Path) -> Path:
+    """A workbook as the old-format export wrote it: the ``version`` sheet's A1 carries the stamp (here data version
+    80), and a ``node`` sheet holds one value."""
+    wb = openpyxl.Workbook()
+    wb.active.title = "version"
+    wb["version"]["A1"] = "Generated from FlexTool sqlite version: 80"
+    ws = wb.create_sheet("node")
+    ws.append(["node", "alternative", "inflow"])
+    ws.append(["n", "Base", -10])
+    wb.save(path)
+    wb.close()
+    return path
+
+
+def test_a_workbook_of_the_old_format_export_is_refused(tmp_path, monkeypatch) -> None:
+    """No FlexTool reads the old-format export's layout back: such a workbook was taken for a self-describing one and
+    imported nothing with exit 0.  It is now named as what it is and refused, with what to do, by the import plan
+    (the window), ``flextool-read-tabular-input`` (the target keeps its data, no work file is left) and the
+    self-describing importer."""
+    from flextool.cli import cmd_read_self_describing_tabular_input
+    from flextool.process_inputs import ExcelFormat, detect_excel_format
+    from flextool.process_inputs.workbook_import import OldExportWorkbook, plan_workbook_import
+
+    xlsx = _old_export_workbook(tmp_path / "old.xlsx")
+    info = detect_excel_format(xlsx)
+    assert (info.format, info.version) == (ExcelFormat.OLD_EXPORT, 80)
+    with pytest.raises(OldExportWorkbook, match="'old.xlsx' was written by the old-format Excel export.*Export the "
+                                                 "workbook again from the database"):
+        plan_workbook_import(xlsx)
+
+    target = tmp_path / "input_data.sqlite"
+    url = _current_db(target, "old")
+    before = _contents(url)
+    with pytest.raises(SystemExit, match="old-format Excel export"):
+        _run(monkeypatch, url, "--tabular-file-path", str(xlsx))
+    assert _contents(url) == before
+    assert not (tmp_path / "input_data.import.sqlite").exists()
+
+    monkeypatch.setattr(sys, "argv", ["cmd_read_self_describing_tabular_input", str(xlsx), url])
+    with pytest.raises(SystemExit, match="old-format Excel export"):
+        cmd_read_self_describing_tabular_input.main()
+    assert _contents(url) == before

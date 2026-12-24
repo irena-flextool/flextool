@@ -10,8 +10,7 @@ real Spine solve) crashed in ``build_flextool`` with::
 Cause: the synthetic-solve early-return in
 ``flextool/engine/preprocess/flex_data/_db_overrides.py::_apply_db_overrides`` skips the
 ``apply_derived_*`` passes, and ``apply_derived_c`` is the *sole*
-producer of ``flex_data.p_section`` after the Δ.12-drop deleted the
-``pdtProcess_section.csv`` loader seed.  ``process_min_load_eff`` (a
+producer of ``flex_data.p_section`` (no CSV loader seeds it).  ``process_min_load_eff`` (a
 solve-agnostic Projection Param) stays populated, so the ``MINLOAD_EFF``
 consistency check raised.  The fix wires ``p_section`` from the
 solve-agnostic ``p_section_from_source`` inside that early-return,

@@ -22,10 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from flextool.cli.cmd_run_flextool import (
-    _input_db_filesystem_path,
-    resolve_output_path,
-)
+from flextool.cli.cmd_run_flextool import resolve_output_path
 
 
 def _touch_db(path: Path) -> Path:
@@ -73,11 +70,11 @@ def _write_pff(path: Path, contents: str) -> Path:
 def test_pff_relative_line_anchored_at_repo_root(tmp_path):
     """A RELATIVE project-folder line resolves against the file's repo
     anchor (``file.resolve().parent.parent``), so a templates/-anchored
-    ``projects/Rivendell`` lands at ``<repo>/projects/Rivendell``."""
+    ``projects/demo`` lands at ``<repo>/projects/demo``."""
     repo = tmp_path / "FlexTool"
     pff = _write_pff(
         repo / "templates" / "project_folder.txt",
-        "# header comment\n\nprojects/Rivendell\n",
+        "# header comment\n\nprojects/demo\n",
     )
     out = resolve_output_path(
         input_db_url=None,
@@ -86,7 +83,7 @@ def test_pff_relative_line_anchored_at_repo_root(tmp_path):
         cwd=tmp_path / "cwd",
         project_folder_file=str(pff),
     )
-    assert out == repo.resolve() / "projects" / "Rivendell"
+    assert out == repo.resolve() / "projects" / "demo"
 
 
 def test_pff_absolute_line_used_verbatim(tmp_path):
@@ -176,7 +173,7 @@ def test_output_location_wins_over_project_folder_file(tmp_path):
     explicit = tmp_path / "explicit_out"
     pff = _write_pff(
         tmp_path / "FlexTool" / "templates" / "project_folder.txt",
-        "projects/Rivendell\n",
+        "projects/demo\n",
     )
     out = resolve_output_path(
         input_db_url=None,
@@ -349,24 +346,8 @@ def test_tier4_bare_path_input_db(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Helper: _input_db_filesystem_path edge cases.
+# A URL that is not SQLite never roots at a project.
 # ---------------------------------------------------------------------------
-
-
-def test_helper_non_sqlite_scheme_returns_none():
-    """A non-sqlite URL (e.g. mysql) is not a local file → None."""
-    assert _input_db_filesystem_path("mysql://user@host/db") is None
-
-
-def test_helper_empty_returns_none():
-    assert _input_db_filesystem_path("") is None
-    assert _input_db_filesystem_path(None) is None
-
-
-def test_helper_strips_query_config(tmp_path):
-    db = tmp_path / "a" / "b.sqlite"
-    got = _input_db_filesystem_path(f"sqlite:///{db}?spinedbfilter=xyz")
-    assert got == Path(str(db))
 
 
 def test_helper_non_sqlite_with_input_sources_does_not_fire_tier2(tmp_path):

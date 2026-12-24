@@ -153,23 +153,15 @@ def check_and_upgrade_database(
             return False
         return True
 
-    # A pre-migration copy left by an earlier migration may be the only intact original; the file itself may be half
-    # migrated or truncated (then even the frozen check cannot read it).  Name the copy first; a current file has
-    # nothing to migrate and is left alone.
-    kept = backup_path(Path(db_path))
-    if kept.exists() and not is_current_ro(db_path):
-        messages.append(str(kept_copy_error(Path(db_path), kept)))
-        return was_upgraded, True, messages
-
+    # A current database is never opened for writing and never waits for the lock.
+    if is_current_ro(db_path):
+        return was_upgraded, failed, messages
     try:
         frozen_guard(db_path, allow_frozen=allow_frozen)
     except FrozenCheckError:
-        pass
+        pass        # unreadable now (another migration is committing, or the file is half migrated): under the lock
     except FrozenDatabaseError:
         _guard()
-        return was_upgraded, failed, messages
-    # A current database is never opened for writing and never waits for the lock.
-    if is_current_ro(db_path):
         return was_upgraded, failed, messages
 
     # Every in-place migration of the file holds ``<db>.migrate.lock``
@@ -177,6 +169,15 @@ def check_and_upgrade_database(
     # state is read again under it, as another process may have migrated it.
     try:
         with migration_lock(Path(db_path)):
+            if is_current_ro(db_path):
+                return was_upgraded, failed, messages
+            # A pre-migration copy left by an earlier migration may be the only intact original; the file itself may
+            # be half migrated or truncated (then even the frozen check cannot read it).  Name the copy first.  Only
+            # with the lock held: a migration in progress has its own copy beside the file.
+            kept = backup_path(Path(db_path))
+            if kept.exists():
+                messages.append(str(kept_copy_error(Path(db_path), kept)))
+                return was_upgraded, True, messages
             if not _guard():
                 return was_upgraded, failed, messages
             return _upgrade_locked(db_path, messages, progress_callback, cancel_check, allow_frozen)
@@ -243,7 +244,14 @@ def _upgrade_locked(
 
         # ── Step 2: FlexTool data version upgrade ──────────────────
         version_before = _read_flextool_version(db_url)
-        if version_before is not None and version_before < FLEXTOOL_DB_VERSION:
+        if version_before is None:
+            from flextool.update_flextool.data_version import DataVersionError, read_data_version_ro
+
+            try:
+                read_data_version_ro(db_path)
+            except DataVersionError as exc:
+                messages.append(f"{db_path.name}: not migrated: {exc}")
+        elif version_before < FLEXTOOL_DB_VERSION:
             if not _ensure_backup():
                 messages.append(backup_error)
                 return was_upgraded, True, messages
@@ -290,7 +298,12 @@ def _upgrade_locked(
             )
         logger.info("FlexTool migration cancelled for %s", db_path)
 
-    except Exception as exc:
+    except BaseException as exc:
+        if not isinstance(exc, Exception):
+            # An interruption (Ctrl+C, SystemExit): put the original back, then let it go on.
+            if backup is not None and restore_from_backup(db_path, backup):
+                backup = None
+            raise
         import traceback as _tb
         tb_text = _tb.format_exc()
         was_upgraded = False

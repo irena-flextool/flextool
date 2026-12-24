@@ -222,9 +222,8 @@ def test_split_couples_the_reverse_direction(tmp_path_factory):
     a_arcs = _arcs(splits["region_A"].data.process_source_sink_2way_1var)
     b_arcs = _arcs(splits["region_B"].data.process_source_sink_2way_1var)
     assert a_arcs == {("link_in", "rA", "rA_aux"), (exp.virtual_p, exp.virtual_arc_source, exp.virtual_arc_sink)}
-    # link_in is not listed in a region group, so like its v_flow arc it is in region_B too, inert there: neither
-    # of its nodes has a balance in region_B.
-    assert b_arcs == {(imp.virtual_p, imp.virtual_arc_source, imp.virtual_arc_sink), ("link_in", "rA", "rA_aux")}
+    # link_in is not listed in a region group: it is in the region of its nodes only.
+    assert b_arcs == {(imp.virtual_p, imp.virtual_arc_source, imp.virtual_arc_sink)}
     assert not {"rA", "rA_aux"} & set(utf8(splits["region_B"].data.nodeBalance)["n"].to_list())
     reduced = _region_filter.master_network_data(data, regions, region_membership=membership)
     assert _arcs(reduced.process_source_sink_2way_1var) == {("link", "rA", "rB")}

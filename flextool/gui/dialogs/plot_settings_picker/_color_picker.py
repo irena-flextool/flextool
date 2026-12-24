@@ -13,7 +13,7 @@ from tkinter import ttk
 
 import numpy as np
 
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 
 
 def _to_rgb255(value) -> tuple[int, int, int]:
@@ -384,6 +384,7 @@ class ColorPickerDialog(tk.Toplevel):
         single: bool = False,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title(f"Color — {name}")
         self.transient(parent)
         self.resizable(False, False)

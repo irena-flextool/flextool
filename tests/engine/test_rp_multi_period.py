@@ -230,7 +230,7 @@ def test_mixed_rp_and_non_rp_periods_keep_both_weights(tmp_path_factory):
 def test_stochastic_solve_with_rp_timeset_solves(tmp_path_factory):
     """The forecast branch periods take the timeset of the period they branch from, so each gets its own rp data
     (item 125; before: a FlexToolConfigError).  The reservoir is bind_forward_only_blended_weights: plain
-    bind_forward_only (its default) is a configuration error in a solve on representative periods (Phase 5)."""
+    bind_forward_only (its default) is a configuration error in a solve on representative periods."""
     rpw = {"type": "map", "index_type": "str", "index_name": "base_period", "rank": 1,
            "data": [[b, {"type": "map", "index_type": "str", "index_name": "representative_period", "rank": 1,
                          "data": [["t0001", 1.0]]}] for b in ("t0001", "t0025")]}
@@ -251,7 +251,7 @@ def test_stochastic_solve_with_rp_timeset_solves(tmp_path_factory):
 
 
 def test_rolling_solve_on_representative_periods_is_an_error(tmp_path_factory):
-    """A rolling_window solve on representative periods stops with a configuration error (owner decision, Phase 4;
+    """A rolling_window solve on representative periods stops with a configuration error (before,
     item 126 had made its blended nodes bind forward only, with a warning)."""
     patch = _overlay([["solve", SOLVE, "solve_mode", "rolling_window"],
                       ["solve", SOLVE, "rolling_solve_horizon", 48.0],

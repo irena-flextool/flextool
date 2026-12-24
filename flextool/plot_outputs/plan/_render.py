@@ -19,6 +19,40 @@ if TYPE_CHECKING:
 #  build_figure_from_plan  (the fast path)
 # ---------------------------------------------------------------------------
 
+def subplot_frames(plan: PlotPlan, spec_indices: list[int], processed_df: pd.DataFrame | None = None,
+                   ) -> list[tuple[str | None, pd.DataFrame]]:
+    """``(title, frame)`` of the subplots *spec_indices* of *plan* (positions in ``effective_plot_specs``), cut from
+    *processed_df* (default: the plan's)."""
+    if processed_df is None:
+        processed_df = plan.processed_df
+    frames: list[tuple[str | None, pd.DataFrame]] = []
+    for idx in spec_indices:
+        title, selector = plan.effective_plot_specs[idx]
+        if plan.chart_type == 'bar':
+            # selector may be a dict with 'rows'/'cols' keys (new format)
+            # or a plain list of row labels (old format, backward compat)
+            if isinstance(selector, dict):
+                df_sub = _select_bar_rows(processed_df, selector.get('rows', []))
+                col_sel = selector.get('cols')
+                if col_sel:
+                    df_sub = _select_time_columns(df_sub, col_sel)
+            else:
+                df_sub = _select_bar_rows(processed_df, selector)
+        else:
+            df_sub = _select_time_columns(processed_df, selector)
+        if plan.joined_members:
+            df_sub = df_sub.droplevel(0, axis=1)
+        frames.append((title, df_sub))
+    return frames
+
+
+def bar_value_format(plan: PlotPlan) -> str | None:
+    """The value-label format of a bar plan (``None``: no value labels)."""
+    if plan.value_label is True or plan.value_label == 'true':
+        return 'dynamic'
+    return str(plan.value_label) if plan.value_label else None
+
+
 def build_figure_from_plan(
     plan: PlotPlan,
     file_index: int = 0,
@@ -64,27 +98,8 @@ def build_figure_from_plan(
         if plan.subplot_y_ranges:
             use_global_y_ranges = True
 
-    # Reconstruct effective_plots for the requested batch
     batch_indices = plan.file_batches[file_index]
-    effective_plots: list[tuple[str | None, pd.DataFrame]] = []
-    for idx in batch_indices:
-        title, selector = plan.effective_plot_specs[idx]
-        if plan.chart_type == 'bar':
-            # selector may be a dict with 'rows'/'cols' keys (new format)
-            # or a plain list of row labels (old format, backward compat)
-            if isinstance(selector, dict):
-                df_sub = _select_bar_rows(processed_df, selector.get('rows', []))
-                col_sel = selector.get('cols')
-                if col_sel:
-                    df_sub = _select_time_columns(df_sub, col_sel)
-            else:
-                df_sub = _select_bar_rows(processed_df, selector)
-        else:
-            df_sub = _select_time_columns(processed_df, selector)
-        if plan.joined_members:
-            df_sub = df_sub.droplevel(0, axis=1)
-        effective_plots.append((title, df_sub))
-
+    effective_plots = subplot_frames(plan, batch_indices, processed_df)
     if not effective_plots:
         return None
 
@@ -164,13 +179,7 @@ def build_figure_from_plan(
     elif plan.chart_type == 'bar':
         from flextool.plot_outputs.plot_bars import _build_bar_figure
 
-        # Resolve value_label
-        value_fmt = None
-        if plan.value_label is True or plan.value_label == 'true':
-            value_fmt = 'dynamic'
-        elif plan.value_label:
-            value_fmt = str(plan.value_label)
-
+        value_fmt = bar_value_format(plan)
         batch_title = (
             f"{plot_title} ({file_index + 1}/{plan.total_file_count})"
             if plan.total_file_count > 1 else plot_title
@@ -182,7 +191,7 @@ def build_figure_from_plan(
             plan.expand_axis_levels, plan.expand_axis_level_names,
             plan.sub_levels,
             plan.grouped_bar_levels, plan.grouped_bar_level_names,
-            plan.legend_position, plan.subplots_per_row,
+            plan.legend_position, subplots_per_row,
             xlabel, ylabel,
             plan.bar_orientation, plan.base_bar_length,
             value_fmt,

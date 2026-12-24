@@ -41,11 +41,13 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .github/constraints.txt
 
       - name: Install dependencies
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -c .github/constraints.txt
 
       - name: Lint
         # Rule set in pyproject.toml [tool.ruff.lint]; seconds.
@@ -68,12 +70,14 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .github/constraints.txt
 
       - name: Install dependencies
         # As the smoke job, plus the MkDocs toolchain of docs.yml.
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -c .github/constraints.txt
           pip install mkdocs mkdocs-material mkdocs-mermaid2-plugin pymdown-extensions
 
       - name: Header grammar, generated pages and output metadata
@@ -103,7 +107,9 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .github/constraints.txt
 
       - name: Install the display and the window manager
         run: |
@@ -112,7 +118,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -c .github/constraints.txt
 
       - name: Run the Tk tests
         run: >-
@@ -135,11 +141,13 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .github/constraints.txt
 
       - name: Install dependencies
         run: |
-          pip install -e ".[dev]"
+          pip install -e ".[dev]" -c .github/constraints.txt
 
       - name: Run axis-Enum mode LP parity
         env:

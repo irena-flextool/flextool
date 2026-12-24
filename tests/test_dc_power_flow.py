@@ -1,9 +1,6 @@
 """Tests for the DC power flow input-derivation pipeline.
 
-Post-Step-2.5-F Phase B the legacy
-``flextool.flextoolrunner.input_writer._write_dc_power_flow_data`` no
-longer exists — the BFS reference-node selection + susceptance
-computation lives in
+The BFS reference-node selection + susceptance computation lives in
 :mod:`flextool.input_derivation._dc_power_flow` and emits its four
 frames to a :class:`FlexDataProvider` (no disk writes).
 
@@ -16,7 +13,7 @@ These tests exercise the derivation through the Provider directly:
 - ``input/{node,connection}_dc_power_flow``,
   ``input/node_reference_angle``,
   ``input/p_connection_susceptance`` Provider frames
-- Process method override via ``derived/ct_method_overrides``
+- Process method override (the ct_method overrides passed to ``derive_process_method``)
 - Integration test: full FlexTool run on PGLib case14 IEEE (DC-OPF)
 """
 
@@ -28,6 +25,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import import_data
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
@@ -134,7 +132,7 @@ def _add_data(url: str, **kwargs) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Process-method helper (Phase C) — runs ``derive_process_method``
+# Process-method helper — runs ``derive_process_method``
 # against an opened DatabaseMapping and returns the Provider's
 # ``input/process_method`` frame as ``{process: method}``.
 # ---------------------------------------------------------------------------
@@ -413,65 +411,68 @@ class TestSusceptanceComputation:
         susc = _susceptance_map(provider)
         assert susc == pytest.approx({"line": 4000.0})  # 200/0.05
 
-    def test_zero_reactance_skipped(self, tmp_path: Path) -> None:
-        """Connection with zero reactance is skipped (no susceptance row)."""
-        db_path = str(tmp_path / "zero_react.sqlite")
-        url = _create_test_db(db_path)
-
-        _add_data(
-            url,
-            entities=[
-                ("node", "n1"), ("node", "n2"),
-                ("connection", "line"),
-                ("group", "g"),
-                ("group__node", ("g", "n1")),
-                ("group__node", ("g", "n2")),
-                ("connection__node__node", ("line", "n1", "n2")),
-            ],
-            parameter_values=[
-                ("connection", "line", "reactance", 0.0),
-                ("connection", "line", "existing", 100.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
-                ("group", "g", "base_MVA", 100.0),
-            ],
-        )
-
+    @pytest.mark.parametrize(("base_g2", "error"), [(200.0, True), (100.0, False)], ids=["different", "same"])
+    def test_line_in_groups_with_different_base_mva(self, tmp_path: Path, base_g2: float, error: bool) -> None:
+        """Chain n1 - n2 - n3 (c12, c23, reactance 0.1): g1 {n1, n2} base_MVA 100, g2 {n1, n2, n3} base_MVA
+        ``base_g2``.  c12 is in both groups: with different base_MVA its susceptance (base_MVA / reactance) is
+        undefined, an input error naming c12 and both groups (c23 is only in g2).  Before, the last group's value
+        was taken.  The same base_MVA gives c12 = 100 / 0.1 = 1000, c23 = 1000."""
+        url = _create_test_db(str(tmp_path / "base.sqlite"))
+        entities = [("node", "n1"), ("node", "n2"), ("node", "n3"), ("connection", "c12"), ("connection", "c23"),
+                    ("connection__node__node", ("c12", "n1", "n2")), ("connection__node__node", ("c23", "n2", "n3")),
+                    ("group", "g1"), ("group", "g2"), ("group__node", ("g1", "n1")), ("group__node", ("g1", "n2")),
+                    ("group__node", ("g2", "n1")), ("group__node", ("g2", "n2")), ("group__node", ("g2", "n3"))]
+        values = [("connection", c, p, v) for c in ("c12", "c23") for p, v in (("reactance", 0.1), ("existing", 100.0))]
+        values += [("group", g, "transfer_method", "dc_power_flow_with_angles") for g in ("g1", "g2")]
+        values += [("group", "g1", "base_MVA", 100.0), ("group", "g2", "base_MVA", base_g2)]
+        _add_data(url, entities=entities, parameter_values=values)
         with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
+            if not error:
+                provider, _ = _run_dc_pf(db)
+                assert _susceptance_map(provider) == pytest.approx({"c12": 1000.0, "c23": 1000.0})
+                return
+            with pytest.raises(FlexToolConfigError) as err:
+                _run_dc_pf(db)
+        msg = str(err.value)
+        assert "different base_MVA" in msg and "'c12' (g1: 100, g2: 200)" in msg and "c23" not in msg, msg
 
-        assert _susceptance_map(provider) == {}
-
-    def test_missing_reactance_skipped(self, tmp_path: Path) -> None:
-        """Connection without reactance parameter has no susceptance row."""
-        db_path = str(tmp_path / "no_react.sqlite")
-        url = _create_test_db(db_path)
-
+    @pytest.mark.parametrize("reactance", [0.0, -0.1, None], ids=["zero", "negative", "missing"])
+    def test_line_without_positive_reactance_is_an_error(self, tmp_path: Path, reactance) -> None:
+        """``groups.md``: dc_power_flow_with_angles requires each member line to have a reactance.  A line without a
+        positive one has no susceptance, so its power-flow row would hold its flow at 0: an input error naming it."""
+        url = _create_test_db(str(tmp_path / "react.sqlite"))
+        values = [
+            ("connection", "line", "existing", 100.0),
+            ("connection", "ok", "existing", 100.0),
+            ("connection", "ok", "reactance", 0.1),
+            ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+        ]
+        if reactance is not None:
+            values.append(("connection", "line", "reactance", reactance))
         _add_data(
             url,
             entities=[
-                ("node", "n1"), ("node", "n2"),
-                ("connection", "line"),
+                ("node", "n1"), ("node", "n2"), ("node", "n3"),
+                ("connection", "line"), ("connection", "ok"),
                 ("group", "g"),
                 ("group__node", ("g", "n1")),
                 ("group__node", ("g", "n2")),
+                ("group__node", ("g", "n3")),
                 ("connection__node__node", ("line", "n1", "n2")),
+                ("connection__node__node", ("ok", "n2", "n3")),
             ],
-            parameter_values=[
-                # No reactance set on 'line'
-                ("connection", "line", "existing", 100.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
-                ("group", "g", "base_MVA", 100.0),
-            ],
+            parameter_values=values,
         )
-
         with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
-
-        assert _susceptance_map(provider) == {}
+            with pytest.raises(FlexToolConfigError) as err:
+                _run_dc_pf(db)
+        msg = str(err.value)
+        assert "'line'" in msg and "'ok'" not in msg
+        assert "reactance" in msg
 
 
 # ===================================================================
@@ -560,6 +561,31 @@ class TestGroupTransferMethodOverride:
         assert _column(provider, "input/node_dc_power_flow", "node") == []
         assert _column(provider, "input/connection_dc_power_flow", "process") == []
 
+    @pytest.mark.parametrize("order", ["inside_first", "inside_last"])
+    def test_override_matches_any_node_pair(self, tmp_path: Path, order: str) -> None:
+        """A connection with two connection__node__node rows, one inside the group (n1, n2) and one leaving it
+        (n2, x): the group's override applies whatever the row order (groups.md: a connection with both
+        endpoints in the group).  Two pairs make it fork_yes, so regular + fork_yes is not_applicable."""
+        url = _create_test_db(str(tmp_path / f"pairs_{order}.sqlite"))
+        pairs = [("connection__node__node", ("c", "n1", "n2")), ("connection__node__node", ("c", "n2", "x"))]
+        if order == "inside_last":
+            pairs.reverse()
+        _add_data(
+            url,
+            entities=[("node", "n1"), ("node", "n2"), ("node", "x"), ("connection", "c"), ("group", "g"),
+                      ("group__node", ("g", "n1")), ("group__node", ("g", "n2")), *pairs],
+            parameter_values=[
+                ("connection", "c", "transfer_method", "variable_cost_only"),
+                ("group", "g", "transfer_method", "regular"),
+            ],
+        )
+        with open_database_mapping(url) as db:
+            db.fetch_all("entity")
+            db.fetch_all("parameter_value")
+            _provider, overrides = _run_dc_pf(db)
+            assert overrides == {"c": "regular"}
+            assert _run_process_method(db, overrides) == {"c": "not_applicable"}
+
     def test_use_connection_transfer_methods_no_override(self, tmp_path: Path) -> None:
         """Group with use_connection_transfer_methods does not override anything."""
         db_path = str(tmp_path / "no_override.sqlite")
@@ -596,7 +622,7 @@ class TestGroupTransferMethodOverride:
 
 
 class TestProcessMethodWithOverrides:
-    """Tests for :func:`derive_process_method` (Phase C)."""
+    """Tests for :func:`derive_process_method`."""
 
     def test_dc_pf_override_changes_method(self, tmp_path: Path) -> None:
         """DC PF override changes connection method to method_2way_1var_off.
@@ -869,6 +895,67 @@ class TestMultipleDCPFGroups:
             "line_a": "no_losses_no_variable_cost",
             "line_b": "no_losses_no_variable_cost",
         }
+
+
+class TestReferencePerNetwork:
+    """One reference angle per connected network over all DC power-flow lines (``groups.md`` ``reference_node``):
+    groups that share a node are one network.  Chain n1 - n2 - n3 (lines c12, c23, reactance 0.1)."""
+
+    @staticmethod
+    def _chain(tmp_path: Path, groups: dict[str, tuple[str, ...]], refs: dict[str, str],
+               existing: dict[str, float] | None = None, extra_nodes: tuple[str, ...] = (),
+               extra_lines: dict[str, tuple[str, str]] | None = None) -> str:
+        url = _create_test_db(str(tmp_path / "net.sqlite"))
+        lines = {"c12": ("n1", "n2"), "c23": ("n2", "n3"), **(extra_lines or {})}
+        entities = [("node", n) for n in ("n1", "n2", "n3", *extra_nodes)]
+        values = []
+        for c, (a, b) in lines.items():
+            entities += [("connection", c), ("connection__node__node", (c, a, b))]
+            values += [("connection", c, "reactance", 0.1), ("connection", c, "existing", 100.0)]
+        for g, members in groups.items():
+            entities += [("group", g)] + [("group__node", (g, n)) for n in members]
+            values.append(("group", g, "transfer_method", "dc_power_flow_with_angles"))
+        values += [("group", g, "reference_node", n) for g, n in refs.items()]
+        values += [("node", n, "existing", v) for n, v in (existing or {}).items()]
+        _add_data(url, entities=entities, parameter_values=values)
+        return url
+
+    @staticmethod
+    def _refs(url: str) -> list[str]:
+        with open_database_mapping(url) as db:
+            db.fetch_all("entity")
+            db.fetch_all("parameter_value")
+            provider, _ = _run_dc_pf(db)
+        return _column(provider, "input/node_reference_angle", "node")
+
+    def test_groups_sharing_a_node_get_one_reference(self, tmp_path: Path) -> None:
+        # g1 {n1, n2} and g2 {n2, n3} meet at n2: one network.  Largest existing capacity: n3 (300 > 200 > 0).
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n2", "n3")}, {},
+                          existing={"n2": 200.0, "n3": 300.0})
+        assert self._refs(url) == ["n3"]
+
+    def test_explicit_reference_of_one_group_serves_the_network(self, tmp_path: Path) -> None:
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n2", "n3")}, {"g1": "n1"},
+                          existing={"n3": 300.0})
+        assert self._refs(url) == ["n1"]
+
+    def test_same_explicit_reference_in_two_groups(self, tmp_path: Path) -> None:
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n1", "n2", "n3")}, {"g1": "n2", "g2": "n2"})
+        assert self._refs(url) == ["n2"]
+
+    def test_two_explicit_references_in_one_network_are_an_error(self, tmp_path: Path) -> None:
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n2", "n3")}, {"g1": "n1", "g2": "n3"})
+        with pytest.raises(FlexToolConfigError) as err:
+            self._refs(url)
+        msg = str(err.value)
+        assert "g1" in msg and "g2" in msg and "'n1'" in msg and "'n3'" in msg
+
+    def test_part_not_connected_to_the_explicit_reference_gets_its_own(self, tmp_path: Path) -> None:
+        # One group over two islands: n1 - n2 - n3 (reference n1) and m1 - m2 (no reference; m2 existing 50 > 10).
+        url = self._chain(tmp_path, {"g": ("n1", "n2", "n3", "m1", "m2")}, {"g": "n1"},
+                          existing={"m1": 10.0, "m2": 50.0}, extra_nodes=("m1", "m2"),
+                          extra_lines={"cm": ("m1", "m2")})
+        assert self._refs(url) == ["m2", "n1"]
 
 
 # ===================================================================

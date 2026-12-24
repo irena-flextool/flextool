@@ -12,42 +12,14 @@ import numpy as np
 import pytest
 
 from flextool.update_flextool.db_handle import open_database_mapping
+from tests._support.greedy_hull import uncached_greedy_hull
 from tests._support.solve_summary import summary_objectives
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
 from flextool.representative_periods.weights import (
     compute_weight_matrix,
+    distance_to_hull,
     fit_convex_weights,
-    project_onto_simplex,
 )
-
-
-# ---------------------------------------------------------------------------
-# Unit tests: simplex projection
-# ---------------------------------------------------------------------------
-
-class TestSimplexProjection:
-    def test_already_on_simplex(self):
-        v = np.array([0.3, 0.5, 0.2])
-        w = project_onto_simplex(v)
-        assert np.allclose(w.sum(), 1.0)
-        assert np.all(w >= 0)
-        assert np.allclose(w, v)
-
-    def test_negative_values(self):
-        v = np.array([-1.0, 2.0, 0.5])
-        w = project_onto_simplex(v)
-        assert np.allclose(w.sum(), 1.0)
-        assert np.all(w >= -1e-10)
-
-    def test_all_equal(self):
-        v = np.array([1.0, 1.0, 1.0])
-        w = project_onto_simplex(v)
-        assert np.allclose(w.sum(), 1.0)
-        assert np.allclose(w, [1/3, 1/3, 1/3])
-
-    def test_single_element(self):
-        w = project_onto_simplex(np.array([5.0]))
-        assert np.allclose(w, [1.0])
 
 
 # ---------------------------------------------------------------------------
@@ -80,6 +52,40 @@ class TestConvexWeights:
         assert np.all(w >= -1e-8)
 
 
+    def test_interior_point_is_reproduced_exactly(self):
+        """Points (0,0), (1,0), (0,1); c = (0.25, 0.25) = 0.5·(0,0) + 0.25·(1,0) + 0.25·(0,1): distance 0."""
+        R = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+        c = np.array([0.25, 0.25])
+        dist, w = distance_to_hull(R, c)
+        assert np.allclose(w, [0.5, 0.25, 0.25], atol=1e-12)
+        assert dist == pytest.approx(0.0, abs=1e-12)
+
+    def test_outside_point_projects_onto_the_nearest_edge(self):
+        """Same triangle, c = (1, 1): the nearest hull point is the midpoint (0.5, 0.5) of the edge
+        (1,0)-(0,1), so w = (0, 0.5, 0.5) and the distance is sqrt(0.5² + 0.5²) = sqrt(0.5)."""
+        R = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+        dist, w = distance_to_hull(R, np.array([1.0, 1.0]))
+        assert np.allclose(w, [0.0, 0.5, 0.5], atol=1e-12)
+        assert dist == pytest.approx(np.sqrt(0.5), abs=1e-12)
+
+    def test_weights_meet_the_optimality_conditions(self):
+        """On a random set (52 points, 9 representatives, 96 features) every fit satisfies the KKT conditions of
+        min ||Rw - c||² on the simplex: the gradient is equal on the used representatives and not smaller on
+        the others -- the converged optimum, not an iteration-capped approximation."""
+        rng = np.random.default_rng(7)
+        basis = rng.random((96, 6))
+        C = basis @ rng.random((6, 52))
+        C = (C - C.min()) / (C.max() - C.min())
+        R = C[:, :9]
+        for d in range(52):
+            w = fit_convex_weights(R, C[:, d])
+            grad = R.T @ (R @ w - C[:, d])
+            used = w > 1e-9
+            mu = grad[used].mean()
+            assert np.allclose(grad[used], mu, atol=1e-9)
+            assert np.all(grad[~used] >= mu - 1e-9)
+
+
 # ---------------------------------------------------------------------------
 # Unit tests: greedy clustering
 # ---------------------------------------------------------------------------
@@ -102,6 +108,22 @@ class TestGreedyClustering:
         C = np.random.default_rng(42).random((10, 5))
         r = greedy_convex_hull_clustering(C, 5)
         assert sorted(r) == [0, 1, 2, 3, 4]
+
+    def test_picks_the_point_furthest_from_the_hull(self):
+        """A=(0,0), B=(4,0), d=(1.5,1.2), e=(3,-1.6), three picks.  Mean (2.125,-0.1): A is furthest (2.127) → A;
+        then B is furthest from A (4.0) → B; then the distances to segment AB are d 1.2, e 1.6 → e (index 3).
+        The pick must not keep d at its distance to A (1.92) because B is further from d than that."""
+        C = np.array([[0.0, 4.0, 1.5, 3.0], [0.0, 0.0, 1.2, -1.6]])
+        assert greedy_convex_hull_clustering(C, 3) == [0, 1, 3]
+
+    def test_picks_equal_the_uncached_greedy(self):
+        """On random sets the picks equal a greedy that recomputes every hull distance at every step."""
+        rng = np.random.default_rng(3)
+        for _case in range(5):
+            C = rng.random((12, 30)) @ np.diag(rng.random(30))
+            n_rp = 7
+            picks = uncached_greedy_hull(C, n_rp)
+            assert greedy_convex_hull_clustering(C, n_rp) == picks
 
     def test_more_than_available(self):
         C = np.random.default_rng(42).random((10, 3))

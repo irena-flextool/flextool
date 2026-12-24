@@ -8,9 +8,9 @@ import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend; must precede any pyplot import
 import pandas as pd
 import polars as pl
-import yaml
 from flextool import project_paths
 from flextool import run_record
+from flextool._yaml_file import load_yaml_file
 from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOLVE_SUMMARY_START as SOLVE_SUMMARY_START
 
 from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
@@ -76,27 +76,28 @@ from flextool.process_outputs.out_storage import (
     storage_state_rp,
     storage_usage,
 )
+from flextool.process_outputs._solver_noise import without_negative_zero
+from flextool.process_outputs.drop_levels import in_period_order
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
-    read_parameters_multi,
     read_parameters_static,
     warn_if_run_fields_missing,
 )
-from flextool.process_outputs.read_sets import (
-    read_sets_multi,
-    read_sets_static,
-)
+from flextool.process_outputs.read_sets import read_sets_static
 from flextool.process_outputs.read_variables import read_variables
 from flextool.process_outputs.union_realized_slice import (
     has_persisted_slices,
     union_params,
     union_sets,
 )
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.process_outputs.write_spinedb import write_spinedb
 from flextool.sqlite_url import sqlite_url_string
 
 from flextool.process_outputs._output_settings import (
+    _parse_rename_entry as _parse_rename_entry,
     _resolve_settings,
+    check_rename_names,
     resolve_output_settings as resolve_output_settings,
 )
 from flextool.process_outputs._solve_summary import (
@@ -106,17 +107,6 @@ from flextool.process_outputs._solve_summary import (
     summary_solve_text,
     write_summary_csv,
 )
-
-
-def _parse_rename_entry(entry) -> tuple[str, bool]:
-    """Parse a rename map value: ``[display_name, export_to_excel]``.
-
-    Returns (display_name, export_to_excel).
-    """
-    if isinstance(entry, list) and len(entry) >= 2:
-        return str(entry[0]), bool(entry[1])
-    # Bare string (legacy) — treat as name with export=True
-    return str(entry), True
 
 
 def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> str:
@@ -172,24 +162,6 @@ def _frame_axes(df) -> tuple[list, list]:
     return index_names, list(df.columns)
 
 
-def _provider_lookup_df(provider, parent: str, stem: str):
-    """Return the polars frame for ``<parent>/<stem>`` from *provider*,
-    or ``None`` when the Provider doesn't carry it.
-
-    Provider key convention matches the emit_* writers' ``_emit(...)``
-    callsites — ``"<parent>/<basename-without-csv>"`` (see
-    :mod:`flextool.engine.preprocess._provider_io`).  The cascade keeps
-    these frames in memory only (no on-disk fallback), so a ``None``
-    *provider* yields ``None`` for every key.
-    """
-    if provider is None:
-        return None
-    name = f"{parent}/{stem}" if parent else stem
-    if provider.has(name):
-        return provider.get(name)
-    return None
-
-
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     """Populate ``nodeGroupDispatch`` / ``*Indicators`` from cascade outputs.
 
@@ -206,6 +178,8 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     Provider key ``input/flowGroup__process__node``.  ``read_sets`` leaves it
     empty (no FlexData field carries it), so without this backfill the
     flowGroup indicators sum nothing and emit all-zero rows in production.
+    And ``s.group_process`` (the units and connections of each group, the
+    ``group_process`` table) from ``input/group__process``.
 
     Also backfills the 12 ``nodeGroupDispatch__*`` arc-union MultiIndex
     sets emitted by ``flextool/engine/preprocess/emit/_arc_unions/_node_group_dispatch.py``.
@@ -219,7 +193,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     ``FlexDataProvider`` keyed under ``"input/<basename>"`` /
     ``"solve_data/<basename>"`` — the writer→emitter refactor no longer
     flushes these to disk on the default cascade path, so there is no
-    on-disk fallback (matching the B6 ``_arc_unions`` precedent).
+    on-disk fallback (as for ``_arc_unions``).
 
     ``provider`` contract (STRICT): on an in-memory output path a
     Provider MUST exist.  This function is only reached on the in-memory
@@ -237,6 +211,8 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     stay empty without any error, which is the correct tolerant
     behaviour for a genuinely group-less model.
     """
+    from flextool.engine.preprocess._provider_io import _provider_get
+
     if provider is None:
         raise ValueError(
             "_backfill_group_indicator_sets: no flex_data_provider was "
@@ -254,7 +230,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
         ('flowAggregator', 'flowAggregator.csv'),
     ):
         stem = fname[:-4]
-        df_pl = _provider_lookup_df(provider, "input", stem)
+        df_pl = _provider_get(provider, f"input/{stem}")
         if df_pl is None:
             continue
         if df_pl.is_empty() or df_pl.width == 0:
@@ -273,12 +249,21 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     # ``solve_data/group_process_node`` is ABSENT on the cascade path.  A
     # missing key yields ``None`` here → the set stays empty, which is the
     # correct tolerant behaviour for a group-less model.
-    gpn_pl = _provider_lookup_df(provider, "input", "flowGroup__process__node")
+    gpn_pl = _provider_get(provider, "input/flowGroup__process__node")
     if gpn_pl is not None and not gpn_pl.is_empty() and gpn_pl.width >= 3:
         gpn = gpn_pl.to_pandas()
         gpn.columns = ['group', 'process', 'node']
         s.group_process_node = pd.MultiIndex.from_frame(
             gpn[['group', 'process', 'node']], names=['group', 'process', 'node'])
+
+    # --- group membership of units and connections (group_process) ----------
+    # ``read_sets`` leaves ``s.group_process`` empty (no FlexData field carries it); the Provider key
+    # ``input/group__process`` (group__unit ∪ group__connection) is the membership the input_sets table reports.
+    gp_pl = _provider_get(provider, "input/group__process")
+    if gp_pl is not None and not gp_pl.is_empty() and gp_pl.width >= 2:
+        gp = gp_pl.select(pl.all().cast(pl.Utf8)).to_pandas().iloc[:, :2]
+        gp.columns = ['group', 'process']
+        s.group_process = pd.MultiIndex.from_frame(gp, names=['group', 'process'])
 
     # --- 12 nodeGroupDispatch__* arc-union sets (from solve_data/) -----------
     # Each entry: (attr-on-s, filename, csv→multi-index column map).
@@ -345,7 +330,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     )
     for attr, fname, col_map in dispatch_specs:
         stem = fname[:-4]
-        df_pl = _provider_lookup_df(provider, "solve_data", stem)
+        df_pl = _provider_get(provider, f"solve_data/{stem}")
         if df_pl is None or df_pl.is_empty():
             continue
         df = df_pl.to_pandas()
@@ -370,11 +355,12 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     (``group``) are the in-memory equivalents the cascade already builds every run. An absent key on
     either side gives an empty ``(group, entity)`` frame.
     """
+    from flextool.engine.preprocess._provider_io import _provider_get
     empty = pd.DataFrame(columns=["group", "entity"])
-    ge = _provider_lookup_df(provider, "solve_data", "group_entity")
+    ge = _provider_get(provider, "solve_data/group_entity")
     if ge is None or ge.is_empty() or ge.width < 2:
         return empty
-    gi = _provider_lookup_df(provider, "solve_data", "group_invest")
+    gi = _provider_get(provider, "solve_data/group_invest")
     if gi is None or gi.is_empty() or gi.width < 1:
         return empty
     ge = ge.rename({ge.columns[0]: "group", ge.columns[1]: "entity"}).with_columns(
@@ -387,13 +373,12 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     return joined.select(["group", "entity"]).to_pandas()
 
 
-def _rp_block_first(flex_data, solve_steps) -> "pd.MultiIndex | None":
-    """``(period, time)`` of the representative-block starts of the solves at hand (``None`` when unknown)."""
-    frames = [fd.rp_block_first for fd in ([st[1] for st in solve_steps] if solve_steps else [flex_data])
-              if fd is not None and getattr(fd, "rp_block_first", None) is not None]
-    if not frames:
+def _rp_block_first(flex_data) -> "pd.MultiIndex | None":
+    """``(period, time)`` of the representative-block starts of the solve at hand (``None`` when unknown)."""
+    frame = getattr(flex_data, "rp_block_first", None) if flex_data is not None else None
+    if frame is None:
         return None
-    rows = pl.concat([f.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)) for f in frames]).unique()
+    rows = frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique()
     return pd.MultiIndex.from_arrays([rows["d"].to_list(), rows["t"].to_list()], names=["period", "time"])
 
 
@@ -403,7 +388,6 @@ def _read_outputs(
     flex_data=None,
     solution=None,
     solve_name=None,
-    solve_steps=None,
     flex_data_provider=None,
     dispatch_required=True,
 ):
@@ -413,31 +397,23 @@ def _read_outputs(
     parameter / set reading.  Variables (parquets) are read from
     ``output_raw/`` where the polars-LP write path emits them.
 
-    ``solve_steps`` (multi-solve): an ordered list of
-    ``(solve_name, FlexData)`` pairs covering every sub-solve (roll)
-    of the orchestration cascade.  When supplied, ``par`` / ``s`` are
-    built as the union over every sub-solve's dt axis — matching the
-    ``solve``-axis union ``v`` carries from per-sub-solve parquet
-    aggregation.  Falls back to the single-``flex_data`` path when
-    not supplied (single-solve scenarios).
+    A multi-solve run (rolls, nested sub-solves) assembles ``par`` / ``s``
+    from the per-roll realized slices persisted to ``output_dir``; a
+    single solve reads ``flex_data`` directly.
     """
     # Multi-solve output union (stage 3) — when the per-roll realized
     # param/set slices have been persisted to ``output_dir`` (the
     # ``keep_solutions=False`` memory-flat normal flow,
     # ``persist_realized_slice``), assemble ``par`` / ``s`` by unioning
     # those parquets instead of holding every roll's flex_data/solution
-    # in memory.  This is byte-equivalent to the in-memory
-    # ``read_parameters_multi`` / ``read_sets_multi`` oracle (the persisted
-    # slices are already realized-filtered + post-hack), but works on the
-    # default flow where prior steps' flex_data/solution are nulled — so
-    # it replaces the broken single-flex_data last-roll fallback.  The
-    # last step's ``flex_data`` / ``solution`` supply the static
+    # in memory (the persisted slices are already realized-filtered +
+    # post-hack; prior steps' flex_data/solution are nulled on the default
+    # flow).  The last step's ``flex_data`` / ``solution`` supply the static
     # (solve-invariant) attrs + the per-attr shape template.
     # A CSV-dump reload carries no run-level fields of the reported costs: say so (once per output write).
-    warn_if_run_fields_missing([st[1] for st in solve_steps] if solve_steps is not None else [flex_data])
+    warn_if_run_fields_missing([flex_data])
     if (
-        solve_steps is None
-        and flex_data is not None
+        flex_data is not None
         and solution is not None
         and has_persisted_slices(output_dir)
     ):
@@ -449,17 +425,6 @@ def _read_outputs(
         )
         p = union_params(last_par, output_dir)
         s = union_sets(last_s, output_dir)
-        _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
-                       dispatch_required=dispatch_required)
-        return p, s, v
-    if solve_steps is not None:
-        if solution is None:
-            raise ValueError(
-                "_read_outputs requires solution alongside solve_steps."
-            )
-        p = read_parameters_multi(solve_steps, solution)
-        s = read_sets_multi(solve_steps, solution)
         _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
         v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
                        dispatch_required=dispatch_required)
@@ -496,47 +461,40 @@ def log_time(log_string, start, timing_recorder=None):
     return time.perf_counter()
 
 
-def print_namespace_structure(namespace, name='r', max_items=3, output_file='namespace_structure.txt'):
+def print_namespace_structure(namespaces, output_file):
+    """Write the structure of each ``(name, namespace)`` of *namespaces* (its frames, series and indexes: type, shape,
+    index, a few columns or values, dtypes) to *output_file* (the ``debug`` dump of :func:`write_outputs`)."""
     import pandas as pd
-    import sys
 
-    def format_list(items, max_n=max_items):
+    def format_list(items, max_n=3):
         items_list = list(items)
         if len(items_list) <= max_n:
             return items_list
         return items_list[:max_n] + [f'... ({len(items_list)} total)']
 
-    with open(output_file, 'a', encoding='utf-8') as f:
-        original_stdout = sys.stdout
-        sys.stdout = f
-
-        for attr_name in dir(namespace):
-            if attr_name.startswith('_'):
-                continue
-
-            obj = getattr(namespace, attr_name)
-            print(f"\n{name}.{attr_name}")
-
-            if isinstance(obj, pd.DataFrame):
-                print("Type: DataFrame")
-                print(f"Shape: {obj.shape}")
-                print(f"Index: {obj.index.names if hasattr(obj.index, 'names') else 'default'}")
-                print(f"Columns: {format_list(obj.columns)}")
-                print(f"Dtypes:\n{obj.dtypes}")
-
-            elif isinstance(obj, pd.Series):
-                print("Type: Series")
-                print(f"Shape: {obj.shape}")
-                print(f"Index: {obj.index.name or 'default'}")
-                print(f"Dtype: {obj.dtype}")
-
-            elif isinstance(obj, pd.Index):
-                print("Type: Index")
-                print(f"Name: {obj.name}")
-                print(f"Values: {format_list(obj)}")
-                print(f"Dtype: {obj.dtype}")
-
-        sys.stdout = original_stdout
+    with open(output_file, 'w', encoding='utf-8') as f:
+        for name, namespace in namespaces:
+            for attr_name in dir(namespace):
+                if attr_name.startswith('_'):
+                    continue
+                obj = getattr(namespace, attr_name)
+                print(f"\n{name}.{attr_name}", file=f)
+                if isinstance(obj, pd.DataFrame):
+                    print("Type: DataFrame", file=f)
+                    print(f"Shape: {obj.shape}", file=f)
+                    print(f"Index: {obj.index.names if hasattr(obj.index, 'names') else 'default'}", file=f)
+                    print(f"Columns: {format_list(obj.columns)}", file=f)
+                    print(f"Dtypes:\n{obj.dtypes}", file=f)
+                elif isinstance(obj, pd.Series):
+                    print("Type: Series", file=f)
+                    print(f"Shape: {obj.shape}", file=f)
+                    print(f"Index: {obj.index.name or 'default'}", file=f)
+                    print(f"Dtype: {obj.dtype}", file=f)
+                elif isinstance(obj, pd.Index):
+                    print("Type: Index", file=f)
+                    print(f"Name: {obj.name}", file=f)
+                    print(f"Values: {format_list(obj)}", file=f)
+                    print(f"Dtype: {obj.dtype}", file=f)
 
 
 # List of all output functions
@@ -657,7 +615,7 @@ def _note_parquet_written(parquet_dir: str) -> None:
     _note_parquet(parquet_dir, written=True)
 
 
-def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, solve_steps=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
+def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
     """
     Write FlexTool outputs to various formats.
 
@@ -686,14 +644,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         solve_name: complete solve identifier (e.g. ``"y2020_2day_dispatch"``)
             used as the leading ``solve`` index level on the wide-format
             params / sets.  Defaults to ``scenario_name``.
-        solve_steps: optional ordered list of ``(solve_name, FlexData)``
-            pairs covering every sub-solve (roll) of the orchestration
-            cascade.  Multi-solve / rolling scenarios MUST supply this
-            so ``par`` and ``s`` are unioned across every sub-solve's
-            dt axis — otherwise they would only carry the last roll's
-            (d, t) rows while ``v`` carries the union from per-sub-
-            solve parquet aggregation, and pandas joins/muls would
-            mismatch.  Single-solve scenarios can ignore.
         flex_data_provider: optional per-sub-solve
             :class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
             from the orchestration step (typically ``last_step.flex_data_provider``).
@@ -772,8 +722,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         }
     else:
         # Load output configuration from YAML
-        with open(output_config_path, 'r', encoding='utf-8') as f:
-            settings = yaml.safe_load(f)
+        settings = load_yaml_file(output_config_path)
+    # The display names become CSV file names and Excel sheet names: refuse one that cannot before anything is written.
+    if 'csv' in write_methods or 'excel' in write_methods:
+        check_rename_names(settings.get('rename'), None if single_result else output_config_path)
 
     parquet_root = str(project_paths.parquet_dir(output_location))
     csv_root = str(project_paths.csv_dir(output_location))
@@ -823,7 +775,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             flex_data=flex_data,
             solution=solution,
             solve_name=solve_name or scenario_name,
-            solve_steps=solve_steps,
             flex_data_provider=flex_data_provider,
             dispatch_required=not last_solve_investment_only,
         )
@@ -860,7 +811,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         from flextool.process_outputs._timeline_breaks import timeline_breaks
         break_index = timeline_breaks(
             s.dt_realize_dispatch, s.ramp_link,
-            block_first=_rp_block_first(flex_data, solve_steps), scenario=scenario_name)
+            block_first=_rp_block_first(flex_data), scenario=scenario_name)
 
         # Call the final processing functions for each category of outputs
         # and make a dict of dataframes to hold final results
@@ -878,8 +829,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 func_results = [func_results]
 
             for result_df, table_name in func_results:
-                # Use excel_sheet as the key to allow multiple outputs per function
-                all_results[table_name] = result_df
+                # Use excel_sheet as the key to allow multiple outputs per function.  Period rows in the run's
+                # order, not by name (``p5`` before ``p10``); a zero is written without a sign.
+                all_results[table_name] = without_negative_zero(in_period_order(result_df, s))
                 if func in INVESTMENT_ONLY_OUTPUTS:
                     investment_tables.add(table_name)
 
@@ -896,15 +848,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         results = all_results
         start = log_time("Formatted for output", start, timing_recorder)
 
-    # Write files for debugging purposes
-    if debug:
-        open('namespace_structure.txt', 'w', encoding='utf-8').close()
-        print_namespace_structure(r, 'r')
-        print_namespace_structure(s, 's')
-        print_namespace_structure(v, 'v')
-        print_namespace_structure(par, 'par')
-        start = log_time("Wrote debugging files", start, timing_recorder)
-
     # Write to parquet
     if 'parquet' in write_methods and not read_parquet_dir:
         os.makedirs(parquet_dir, exist_ok=True)
@@ -917,9 +860,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # TimeSeriesResults" warning).  Done here — as late as possible, after
         # the solve and post-processing have produced ``results`` — so a
         # failed solve/post-process leaves the previous run's outputs intact.
-        # Removes top-level files only; the ``plot_plans/`` subdir and the
-        # regenerated ``_dispatch_metadata.json`` are rewritten later in this
-        # same call.  Mirrors the csv-dir cleanup below, including the
+        # Removes top-level files only; the ``plot_plans/`` subdir is
+        # rewritten later in this same call.  Mirrors the csv-dir cleanup below, including the
         # single-result guard (partial runs must not wipe sibling outputs).
         # The run record (``_run_status.json``, ``_run.log``) stays.
         if not single_result:
@@ -979,16 +921,25 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # top-level cleanup above removes files only), under the same
     # single-result guard.  Not on the parquet-replay path (no raw parts).
     if not read_parquet_dir:
-        try:
-            from flextool.engine.output._horizon_dump import assemble_horizon_dump
-            assemble_horizon_dump(raw_output_dir or 'output_raw', parquet_dir,
-                                  clear_stale=not single_result)
-        except Exception as exc:  # noqa: BLE001
-            logging.error("Raw horizon dump assembly failed: %s", exc)
+        from flextool.engine.output._horizon_dump import assemble_horizon_dump
+        assemble_horizon_dump(raw_output_dir or 'output_raw', parquet_dir,
+                              clear_stale=not single_result)
 
+    # The debug dump: the structure of the result namespaces (not on the parquet replay path, which has none),
+    # beside the scenario's parquets (after their cleanup).
+    if debug and not read_parquet_dir:
+        os.makedirs(parquet_dir, exist_ok=True)
+        print_namespace_structure((('r', r), ('s', s), ('v', v), ('par', par)),
+                                  os.path.join(parquet_dir, 'namespace_structure.txt'))
+        start = log_time("Wrote debugging files", start, timing_recorder)
+
+    # The result viewer's files: a failure in one is collected, every other output is still written, and the
+    # collected failures fail the call at the end (ViewerFilesFailed).
+    viewer_failures = ViewerFailures(f"Scenario '{subdir or scenario_name}'")
     # Compute plot plans for the viewer (always, when parquets exist)
     if 'parquet' in write_methods or read_parquet_dir:
-        try:
+        # The per-result plans are collected one by one inside; this item collects a failure around them.
+        with viewer_failures.item("the plot plans"):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
             plan_results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
             single_plot_settings = settings.get('plots', {})
@@ -998,73 +949,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 break_times=break_index,
                 color_path=resolve_plot_settings_path(Path(output_location)),
                 unit_ctx=unit_ctx,
+                failures=viewer_failures,
             )
             start = log_time("Computed plot plans", start, timing_recorder)
-        except Exception as exc:
-            logging.warning("Plot plan computation failed (non-fatal): %s", exc)
-
-        # Phase D: write per-scenario dispatch metadata so the viewer can
-        # union ylims across scenarios on demand (without waiting for the
-        # cross-scenario combine).  Loads the just-written parquets back
-        # via the existing readers, restricted to this single scenario.
-        try:
-            import json as _json
-            from flextool.scenario_comparison.db_reader import (
-                build_scenario_folders_from_dir,
-                collect_parquet_files,
-                combine_parquet_files,
-            )
-            from flextool.scenario_comparison.dispatch_mappings import (
-                combine_dispatch_mappings,
-                resolve_data_scenario_tag,
-            )
-            from flextool.scenario_comparison.data_models import TimeSeriesResults
-            from flextool.scenario_comparison.dispatch_plots import (
-                compute_dispatch_metadata_for_scenario,
-            )
-
-            # parquet_dir == <output_location>/output_parquet/<scenario>/
-            # The folder name (subdir) drives folder discovery, but the
-            # dispatch data is tagged with the model scenario name, which
-            # may differ (GUI run-index suffix: folder S2_Dry_1 → tag
-            # S2_Dry).  Keep the two roles separate.
-            scenario_pq_dir = os.path.dirname(parquet_dir) if subdir else parquet_dir
-            scenario_folder_name = subdir or scenario_name
-
-            sc_folders = build_scenario_folders_from_dir(
-                scenario_pq_dir, [scenario_folder_name],
-            )
-            if sc_folders:
-                files_by_name = collect_parquet_files(sc_folders, output_subdir="")
-                combined = combine_parquet_files(files_by_name, num_scenarios=1)
-                ts_results = TimeSeriesResults.from_dict(combined)
-                dispatch_mappings = combine_dispatch_mappings(sc_folders, "")
-                # Slice by the in-data scenario tag, not the folder name.
-                data_scenario_tag = resolve_data_scenario_tag(
-                    dispatch_mappings, scenario_name,
-                )
-
-                if plot_rows and len(plot_rows) >= 2:
-                    meta_timeline = (int(plot_rows[0]), int(plot_rows[1]) + 1)
-                else:
-                    meta_timeline = (0, 168)
-
-                disp_meta = compute_dispatch_metadata_for_scenario(
-                    ts_results, dispatch_mappings,
-                    data_scenario_tag, meta_timeline,
-                )
-            else:
-                disp_meta = {"nodeGroups": {}}
-
-            meta_path = os.path.join(parquet_dir, "_dispatch_metadata.json")
-            with open(meta_path, "w", encoding="utf-8") as f:
-                _json.dump(disp_meta, f, indent=2)
-            start = log_time("Wrote dispatch metadata", start, timing_recorder)
-        except Exception as exc:
-            logging.warning(
-                "Per-scenario dispatch metadata computation failed (non-fatal): %s",
-                exc,
-            )
 
     # Plot results
     if 'plot' in write_methods:
@@ -1257,10 +1144,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                           unit_ctx=unit_ctx)
         start = log_time('Wrote to SpineDB', start, timing_recorder)
 
-    # Phase F — write manifest.json describing the output bundle.
+    # Write manifest.json describing the output bundle.
     # Idempotent (safe to call multiple times); rooted at the work
-    # folder (parent of output_raw/).  Failure is non-fatal so it can't
-    # block a successful cascade.
+    # folder (parent of output_raw/).
     #
     # Skip on the parquet-replay path: the manifest documents the raw
     # SOLVE bundle (output_raw/ LP-variable shards), which does not exist
@@ -1268,12 +1154,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # only emits a stray output_raw/ scaffold and warns about every
     # (legitimately absent) raw shard.
     if not read_parquet_dir:
-        try:
-            from flextool.engine.output._parquet_bundle import write_manifest
-            raw_dir = raw_output_dir or 'output_raw'
-            bundle_root = os.path.dirname(raw_dir) or '.'
-            write_manifest(bundle_root)
-            start = log_time('Wrote manifest.json', start, timing_recorder)
-        except Exception as exc:  # noqa: BLE001
-            logging.warning("Manifest write failed (non-fatal): %s", exc)
+        from flextool.engine.output._parquet_bundle import write_manifest
+        raw_dir = raw_output_dir or 'output_raw'
+        bundle_root = os.path.dirname(raw_dir) or '.'
+        write_manifest(bundle_root)
+        start = log_time('Wrote manifest.json', start, timing_recorder)
+    viewer_failures.raise_collected()
     return summary_text

@@ -1,9 +1,8 @@
 """A solve's active time and step structure: :func:`get_active_time` (periods to timeline entries),
-:func:`make_step_jump`, :func:`make_period_block`, :func:`make_steps`, :func:`make_timeset_timeline`, and
+:func:`make_step_jump`, :func:`make_period_block`, and
 :func:`separate_period_and_timeseries_data` (the ``pdt_*`` period / time shards).  Re-exported by ``_timeline``."""
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,7 +34,7 @@ def get_active_time(
 
     Returns a defaultdict mapping period IDs to lists of
     :class:`ActiveTimeEntry` records.  The recursive solve builder
-    (Γ.8.C) calls this at every node of its tree walk; the shape is
+    calls this at every node of its tree walk; the shape is
     load-bearing for downstream :func:`make_step_jump` and
     :func:`make_period_block` callers.
 
@@ -289,7 +288,7 @@ def make_step_jump(
                         )
                     else:
                         # No earlier same-time-branch period exists.  Two
-                        # sub-cases (Slice E design §5.2):
+                        # sub-cases:
                         #   * MID-HORIZON reveal — this branch copy's own
                         #     anchor period is NOT the first period, so a
                         #     shared pre-reveal trunk period precedes it.
@@ -399,27 +398,22 @@ def make_step_jump(
 
 def make_period_block(
     active_time_list: dict,
-) -> tuple[list[tuple], list[tuple]]:
-    """Build period_block_time and period_block_succ data.
+) -> list[tuple]:
+    """Build the period_block_time data.
 
     Blocks are maximal contiguous runs of active steps in the timeline
     — same detection rule as :func:`make_step_jump` (jump > 1 starts a
     new block).  Used by the ``bind_intraperiod_blocks`` storage
     binding method.
 
-    Returns:
-        period_block_time: ``[(period, block_first, step), ...]``,
-            one row per active step.
-        period_block_succ: ``[(period, block_first, block_first_next),
-            ...]``, cyclic within period.
+    Returns ``period_block_time``: ``[(period, block_first, step), ...]``, one row per active step.  The block
+    successors (``period_block_succ``) come from ``params._derived._dtttdt.period_block_family_from_source``.
     """
     period_block_time: list[tuple] = []
-    period_block_succ: list[tuple] = []
 
     for period, active_time in active_time_list.items():
         if not active_time:
             continue
-        block_firsts_in_order: list[str] = [active_time[0].timestep]
         cur_block_first = active_time[0].timestep
         for j, step in enumerate(active_time):
             if (
@@ -427,42 +421,11 @@ def make_period_block(
                 and active_time[j].index - active_time[j - 1].index > 1
             ):
                 cur_block_first = step.timestep
-                block_firsts_in_order.append(cur_block_first)
             period_block_time.append(
                 (period, cur_block_first, step.timestep)
             )
 
-        n_blocks = len(block_firsts_in_order)
-        for i, b_first in enumerate(block_firsts_in_order):
-            b_next = block_firsts_in_order[(i + 1) % n_blocks]
-            period_block_succ.append((period, b_first, b_next))
-
-    return period_block_time, period_block_succ
-
-
-def make_steps(steplist: list, start: int, stop: int) -> list:
-    """Return a slice of *steplist* from *start* to *stop* (inclusive)."""
-    active_step = start
-    steps: list = []
-    while active_step <= stop:
-        steps.append(steplist[active_step])
-        active_step += 1
-    return steps
-
-
-def make_timeset_timeline(
-    steplist: list, start: str, length: float
-) -> list:
-    """Build a timeset timeline from a steplist.
-
-    Returns a slice of *steplist* starting at *start* and continuing
-    for ``ceil(length)`` steps.
-    """
-    result: list = []
-    startnum = steplist.index(start)
-    for i in range(startnum, math.ceil(startnum + float(length))):
-        result.append(steplist[i])
-    return result
+    return period_block_time
 
 
 def separate_period_and_timeseries_data(
@@ -511,7 +474,7 @@ def separate_period_and_timeseries_data(
 
         if not provider.has(in_key):
             # No source — skip the split.  Downstream consumers tolerate
-            # missing keys.  Step 2.5: Provider-only — no disk fallback.
+            # missing keys.  Provider-only — no disk fallback.
             continue
         df = provider.get(in_key)
         key_col = df.columns[2]

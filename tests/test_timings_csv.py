@@ -43,11 +43,8 @@ def _run_one(scenario: str, test_db_url: str, test_solver_config_dir: Path,
              workdir: Path) -> Path:
     """Run the native cascade end-to-end and emit outputs for ``scenario``.
 
-    Δ.22 migration: ``SolverRunner.run`` was deleted, so the legacy
-    ``runner.run_model()`` path raises :class:`NotImplementedError`.
-    ``run_chain_from_db`` is the cascade-native replacement.  The
-    cascade's internal ``TimingRecorder`` writes ``solve_data/
-    timings.csv`` directly, so we don't need to thread the recorder
+    Runs ``run_chain_from_db``.  The cascade's internal ``TimingRecorder``
+    writes ``solve_data/timings.csv`` directly, so we don't need to thread the recorder
     through ``write_outputs`` (which still gets called for symmetry with
     the legacy harness, but its rows aren't asserted on here).
     """

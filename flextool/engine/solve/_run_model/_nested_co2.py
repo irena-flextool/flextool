@@ -131,7 +131,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
     provider.put("solve_data/co2_plan", plan)
     if ("co2_follows", complete_solve_name) not in warned:
         warned.add(("co2_follows", complete_solve_name))
-        state.logger.info(f"CO2 limits of {', '.join(following)} in solve '{complete_solve_name}' follow the plan "
+        state.logger.debug(f"CO2 limits of {', '.join(following)} in solve '{complete_solve_name}' follow the plan "
                           f"of solve '{parent_complete}'.")
 
     unused_per: dict[tuple[str, str], float] = {}

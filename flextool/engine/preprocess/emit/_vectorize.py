@@ -11,11 +11,10 @@ This module provides the reusable polars pieces that let a family
 replace ONLY that inner compute with vectorized left-joins +
 ``coalesce`` (cascade-priority order) + group-by-sum (the folds), still
 **per roll, over the roll's own window** — no cache, no full-domain
-frame, no slice.  See ``specs/vectorize_per_roll.md`` for the full
-design + the adversarial-critique corrections folded into the fold here.
+frame, no slice.
 
-Engine / rendering decoupling (design §3)
------------------------------------------
+Engine / rendering decoupling
+-----------------------------
 The join/coalesce/group-by graph collects to a **Float64** value column
 under either engine (eager ``df.collect()`` default, or
 ``df.collect(engine="streaming")`` as a later per-family speed upgrade).
@@ -283,7 +282,7 @@ def lift_dict_to_lookup(
 
 # ---------------------------------------------------------------------------
 # The fold — stochastic (branch 1) + parent-period (branch 2).
-# Critique-corrected: multi-parent multiplicity + stoch fall-through.
+# Handles multi-parent multiplicity + stoch fall-through.
 # ---------------------------------------------------------------------------
 
 def build_fold_frame(
@@ -310,19 +309,19 @@ def build_fold_frame(
     * **Branch 2 (parent-period):** sum ``pbt`` over
       ``pe ∈ pe_for_d[d], tb ∈ tb_for_d[pe], ts ∈ ts_for_d[d]``.
 
-    Critique corrections vs the template (design §4):
+    Where this differs from a naive join:
 
-    * **Multi-parent multiplicity (S2):** the parent expansion KEEPS
+    * **Multi-parent multiplicity:** the parent expansion KEEPS
       ``pe`` in its key ``(period, pe, tb, ts)`` and is NOT
       ``.unique()``-d, so a pbt value shared by two parents is added
       once per parent — then the join output is group-by-summed on the
       OUTPUT key.
-    * **Stoch fall-through (S2/§12.6):** the parent fold is NOT filtered
+    * **Stoch fall-through:** the parent fold is NOT filtered
       to non-stoch entities.  ``v_stoch`` and ``v_parent`` are computed
       as separate frames and coalesced ``coalesce(v_stoch, v_parent)``
       (stoch-first preserves branch priority), so a stoch entity that
       misses branch 1 can still hit branch 2.
-    * **Duplicate-row invariant (S3):** the expansion is NOT
+    * **Duplicate-row invariant:** the expansion is NOT
       ``.unique()``-d — production (``_read_pairs_to_dict``) does not
       dedup, so it sums once per duplicate ``(tb)``/``(ts)``/``(pe)``
       occurrence; matching that requires preserving duplicates here.

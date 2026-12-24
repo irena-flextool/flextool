@@ -20,6 +20,7 @@ from polar_high.engine import Expr, Var
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned, rename_to_axis
 from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.model import (
+    _capacity,
     _coarse_flows,
     _dc_power_flow,
     _extend,
@@ -45,7 +46,6 @@ from flextool.engine.model._common import (
     on_paths,
     path_rows,
     path_values,
-    _collected,
 )
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ _GATE_FIELDS: tuple[str, ...] = (
     "e_invest_min_total", "e_divest_min_total",
     "ed_invest_min_period", "ed_divest_min_period",
     "ed_invest_cumulative", "ed_cumulative_max_capacity", "ed_cumulative_min_capacity",
-    "gd_invest_period", "gd_divest_period",
+    "g_invest_period", "g_divest_period",
     "g_invest_total", "g_divest_total", "g_invest_cumulative",
     "group_entity",
     "p_group_max_cumulative_flow", "p_group_min_cumulative_flow",
@@ -97,7 +97,7 @@ def _unitsize(d, axis: str) -> Param | None:
 
 def _group_unitsize(d, axis: str) -> Param | None:
     """:func:`_unitsize` as a group's investment, retirement and cumulative limits count it: a built-in
-    storage's state node in the storage's own unit (``group_scaled``, D60)."""
+    storage's state node in the storage's own unit (``group_scaled``)."""
     unitsize = _unitsize(d, axis)
     if unitsize is None or axis == "p" or not group_scale(d):
         return unitsize
@@ -117,6 +117,20 @@ def _on_var_axis(frame: pl.DataFrame, axis: str, var: "Var | pl.DataFrame") -> p
     if out.schema[axis] != dtype:
         out = out.with_columns(pl.col(axis).cast(dtype, strict=False))
     return out.filter(pl.col(axis).is_in(cells[axis].unique()))
+
+
+def _group_member_cells(group_entity: pl.DataFrame, groups: pl.DataFrame, axis: str,
+                        cells: "Var | pl.DataFrame") -> pl.DataFrame:
+    """``[g, axis, d]``: the members (processes ``axis="p"`` or storage nodes ``"n"``) of the groups ``groups``
+    (``[g]``) with a cell of ``cells`` (a variable, or ``[axis, d]`` cells) in d.  The domain of the group capacity
+    rows: a (group, period) gets a row where some member has a term — the variable's own cells for the per-period
+    limits, the cells whose capacity carries a decision (``_capacity.decision_cells``) for the cumulative limits —
+    whatever the members' own methods (an investment variable is not needed)."""
+    frame = cells if isinstance(cells, pl.DataFrame) else cells.frame.select(axis, "d")
+    members = _on_var_axis(group_entity, axis, frame)
+    members, grp = align_join_dtypes(members, groups.select("g").unique(), ["g"])
+    return members.join(grp, on="g", how="semi").join(frame.select(axis, "d").unique(maintain_order=True), on=axis,
+                                                          how="inner")
 
 
 def _group_flow(b: _Build) -> Expr | None:
@@ -326,8 +340,8 @@ def _eq_min_invest_total(b: _Build) -> None:
     #   ∀ p ∈ e_invest_total ∩ P(v_invest_p) with invest_min_total (, leaf)
     #   prior_inv[p] = p_entity_invested[p]  (capacity realized by all earlier solves of the chain)
     #   _n: the node analogue with v_invest_n and state_unitsize[n]
-    # The part of the minimum not met by earlier solves of the chain must be met in this solve
-    # (Q3).  One row per entity over the chain horizon, replacing the old per-period "invested and
+    # The part of the minimum not met by earlier solves of the chain must be met in this solve.
+    # One row per entity over the chain horizon, replacing the old per-period "invested and
     # still alive" row; the capacity in service is not read.  Always named _path, even with one
     # scenario leaf: a single row summed over alternative branches would let one branch meet the
     # minimum for all, so the per-leaf row shape is load-bearing, not cosmetic.
@@ -372,7 +386,7 @@ def _eq_min_divest_total(b: _Build) -> None:
     #     realized non-branch periods only)
     #   _n: the node analogue with v_divest_n and state_unitsize[n]
     # Forces the part of the minimum not retired by earlier solves of the chain to be retired in
-    # this solve (Q3).  Always named _path, for the same reason as minInvest.
+    # this solve.  Always named _path, for the same reason as minInvest.
     for name, var, axis in (("minDivest_entity_total_path_p", b.v_divest_p, "p"),
                             ("minDivest_entity_total_path_n", b.v_divest_n, "n")):
         unitsize = _unitsize(d, axis)
@@ -511,10 +525,12 @@ def _eq_group_entity_period(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{p : (g,p) ∈ group_entity} v_invest_p[p,d] · unitsize[p]  ≤ group_invest_max_period[g,d]   (max…_p)
     #                                                             ≥ group_invest_min_period[g,d]   (min…_p)
-    #   ∀ (g,d) ∈ gd_invest_period, restricted to the (g,d) some member actually has the variable for; a max row
-    #   is left out where the group's limit is inf (no limit in that period)
+    #   ∀ g ∈ g_invest_period (an invest …_period group method), d where some member of g has the variable (the
+    #   members' own methods decide only which variables exist); a max row is left out where the group's limit is
+    #   inf (no limit in that period)
     #   Divest: R_p[p,d] = v_divest_p[p,d] + Σ_c v_divest_built_p[p,c,d] (existing and model-built capacity retired
-    #   in d) with group_retire_{max,min}_period over gd_divest_period (same restriction)
+    #   in d) with group_retire_{max,min}_period, ∀ g ∈ g_divest_period (a retire …_period group method), d where
+    #   some member of g has a retirement column (a retire-only group too)
     #   _n: the node analogues with v_invest_n / v_divest_n and state_unitsize[n] · σ[n] (σ: see _eq_group_invest_cumulative)
     # With a construction lead time the invest rows count capacity coming online in d:
     #   Σ_{p : (g,p) ∈ group_entity} (Σ_{(p,o,d) ∈ edd_invest_commission} v_invest_p[p,o] · unitsize[p]
@@ -522,26 +538,25 @@ def _eq_group_entity_period(b: _Build) -> None:
     #   over the (g,d) where a member's decision comes online, g with a per-period limit (c(o) = o without a lead
     #   time: the form above).
     # Bounds the capacity a group of entities builds or retires in one period, MW (MWh for storage
-    # nodes); processes and storage nodes of a group get separate rows.  Group retire_{max,min}_period is
-    # not a schema parameter, so the divest rows are reachable only with off-schema data.  Under recourse
-    # ``gd_invest_period`` / ``gd_divest_period`` list a group's own invest/divest period's branch periods
-    # too (#67); a branch period with no member actually invest/divest-eligible there (e.g. a branch's own
-    # 0 beating the anchor's cost, #82) gets no row, not a vacuous 0 ≥ a positive floor.
-    for kind, sense, gd_idx, cap, sides in (
-        ("invest", "<=", d.gd_invest_period, d.p_group_invest_max_period,
+    # nodes); processes and storage nodes of a group get separate rows.  The row periods are the members'
+    # variable cells, so under recourse a branch period gets its row where a member has the variable there
+    # (#67), and a branch period with no member eligible there (e.g. a branch's own 0 beating the anchor's
+    # cost, #82) gets no row, not a vacuous 0 ≥ a positive floor.
+    for kind, sense, groups, cap, sides in (
+        ("invest", "<=", d.g_invest_period, d.p_group_invest_max_period,
          (("maxInvestGroup_entity_period_p", b.v_invest_p, "p"),
           ("maxInvestGroup_entity_period_n", b.v_invest_n, "n"))),
-        ("invest", ">=", d.gd_invest_period, d.p_group_invest_min_period,
+        ("invest", ">=", d.g_invest_period, d.p_group_invest_min_period,
          (("minInvestGroup_entity_period_p", b.v_invest_p, "p"),
           ("minInvestGroup_entity_period_n", b.v_invest_n, "n"))),
-        ("divest", "<=", d.gd_divest_period, d.p_group_retire_max_period,
+        ("divest", "<=", d.g_divest_period, d.p_group_retire_max_period,
          (("maxDivestGroup_entity_period_p", b.v_divest_p, "p"),
           ("maxDivestGroup_entity_period_n", b.v_divest_n, "n"))),
-        ("divest", ">=", d.gd_divest_period, d.p_group_retire_min_period,
+        ("divest", ">=", d.g_divest_period, d.p_group_retire_min_period,
          (("minDivestGroup_entity_period_p", b.v_divest_p, "p"),
           ("minDivestGroup_entity_period_n", b.v_divest_n, "n"))),
     ):
-        if not _has_rows(gd_idx) or cap is None:
+        if not _has_rows(groups) or cap is None:
             continue
         for name, var, axis in sides:
             unitsize = _group_unitsize(d, axis)
@@ -550,22 +565,16 @@ def _eq_group_entity_period(b: _Build) -> None:
             if (var is None and built is None) or unitsize is None:
                 continue
             cells = var.frame.select(axis, "d") if built is None else _retire_built.retirement_cells(b, axis, var)
-            members = _on_var_axis(group_entity, axis, cells)
-            if members.height == 0:
-                continue
-            # #82-adjacent: row domain is TERMS' (g, d), not the full gd_idx -- gd_idx may list a
-            # branch period of a group's invest period (#67) that no member actually has the
-            # variable for (e.g. a member whose no_reinvestment lifetime window has ended; before #218 also a
-            # branch-native 0 beating the anchor's invest_cost, #82). A row
-            # there would be vacuous on the LHS (empty sum) while the RHS min/max still carries
-            # the branch's (inherited-or-own) cap, turning an unconstrained branch into an
-            # infeasible one for the ">=" (min) sense.
-            if kind == "invest" and _lead_time.active(d):
-                _group_period_limit_online(b, name, axis, var, unitsize, members, gd_idx, cap, sense)
-                continue
-            terms = (members.join(cells, on=axis, how="inner")
-                     .join(gd_idx, on=["g", "d"], how="inner"))
+            # The row domain is the (g, d) of the members' cells: a (g, d) without a member cell would be vacuous
+            # on the LHS (empty sum) while the RHS min still carries the cap, turning an unconstrained period
+            # into an infeasible one for the ">=" (min) sense (e.g. a member whose no_reinvestment lifetime window
+            # has ended).
+            terms = _group_member_cells(group_entity, groups, axis, cells)
             if terms.height == 0:
+                continue
+            if kind == "invest" and _lead_time.active(d):
+                _group_period_limit_online(b, name, axis, var, unitsize, terms.select("g", axis).unique(), cap,
+                                           sense)
                 continue
             if sense == "<=":
                 # A period with the group limit inf has no row (no limit there).
@@ -586,18 +595,15 @@ def _eq_group_entity_period(b: _Build) -> None:
 
 
 def _group_period_limit_online(b: _Build, name: str, axis: str, var, unitsize, members: pl.DataFrame,
-                               gd_idx: pl.DataFrame, cap: Param, sense: str) -> None:
+                               cap: Param, sense: str) -> None:
     """The group per-period invest row with a construction lead time: the members' capacity coming online in d
     (decisions of this solve and capacity carried from earlier solves) against the group limit, over the (g, d)
-    where a member's decision comes online, for the groups of ``gd_idx``."""
+    where a member's decision comes online; ``members`` (``[g, axis]``) are those of the groups with a per-period
+    limit.  The row period is where the capacity comes online, which need not be an investment period."""
     d = b.d
     rows = _lead_time.commission_rows(d, var, axis)
     rows, mem = align_join_dtypes(rows, members.select("g", axis), [axis])
     rows = rows.join(mem, on=axis, how="inner")
-    # The groups with a per-period limit; the row period is where the capacity comes online, which need not be an
-    # investment period of the group.
-    rows, gd = align_join_dtypes(rows, gd_idx.select("g").unique(), ["g"])
-    rows = rows.join(gd, on="g", how="semi")
     if rows.height == 0:
         return
     over = rows.select("g", "d").unique().sort("g", "d")
@@ -650,7 +656,7 @@ def _eq_group_invest_total(b: _Build) -> None:
     #   _n: storage-node members, state_unitsize[n] · σ[n], prior_inv[n] · σ[n]
     #   max: _path (one row per (g, leaf)) only under recourse, like the entity max side.
     #   min: always _path — a plain per-group row, summed across alternative branches, would let
-    #     one branch meet the floor for every branch (Q3, same reason as the entity min side)
+    #     one branch meet the floor for every branch (same reason as the entity min side)
     # Changed from per-(g,d) "invested and still alive" rows to one row per group (per leaf);
     # processes and storage nodes of a group get separate rows.
     for sense, cap, var, axis, legacy_name, path_name, always_path in (
@@ -707,12 +713,11 @@ def _eq_group_divest_total(b: _Build) -> None:
     #   _n: storage-node members, state_unitsize[n] · σ[n], prior_div[n] · σ[n]
     #   max: _path (one row per (g, leaf)) only under recourse, as before — the cap applies to
     #     each scenario path instead of adding up divestments of alternative branches.
-    #   min: always _path (new — Q3, same reason as every other min-total family: a plain
+    #   min: always _path (same reason as every other min-total family: a plain
     #     per-group row, summed across alternative branches, would let one branch meet the floor
     #     for every branch)
     # Bounds the capacity a group retires over the chain; processes and storage nodes of a group
-    # get separate rows.  Group retire_{max,min}_total is not a schema parameter, so these rows
-    # are reachable only with off-schema data.
+    # get separate rows.
     for sense, cap, var, axis, legacy_name, path_name, always_path in (
         ("<=", d.p_group_retire_max_total, b.v_divest_p, "p",
          "maxDivestGroup_entity_total_p", "maxDivestGroup_entity_total_path_p", False),
@@ -754,13 +759,22 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     """{max,min}InvestGroup_entity_cumulative: existing plus invested capacity of a group per period."""
     d = b.d
     group_entity, g_set, edd = d.group_entity, d.g_invest_cumulative, b.cap.alive
-    if not _has_rows(group_entity) or not _has_rows(g_set) or not _has_rows(edd):
+    if not _has_rows(group_entity) or not _has_rows(g_set):
         return
     in_groups = pl.col("g").is_in(g_set["g"].unique())
-    # (g, d): the periods in which some member of the group has investments alive.
-    base_over = (group_entity.rename({"e": "_e"}).filter(in_groups)
-                 .join(edd.rename({"e": "_e"}), on="_e", how="inner")
-                 .select("g", "d").unique())
+    # (g, d): the periods in which the capacity of some member of the group carries a decision of the solve (an
+    # investment alive, a retirement counted, an extension) — a retire-only group too.
+    parts = [_group_member_cells(group_entity, g_set, axis, _capacity.decision_cells(b, axis)).select("g", "d")
+             for axis in ("p", "n")]
+    parts[0], parts[1] = align_join_dtypes(parts[0], parts[1], ["g", "d"])
+    base_over = pl.concat(parts).unique()
+    # Investment periods only (D20): a later period, where an investment or retirement is still in service but
+    # nothing is decided, has no row.  ``period_invest`` holds the branch periods of a stochastic fan too.
+    invest_periods = d.period_invest
+    if invest_periods is None or invest_periods.height == 0:
+        return
+    base_over, invest_periods = align_join_dtypes(base_over, invest_periods.select("d").unique(), ["d"])
+    base_over = base_over.join(invest_periods, on="d", how="semi")
     if base_over.height == 0:
         return
 
@@ -774,57 +788,54 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     #   ≥ cumulative_min_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d] · σ[e]   (min…)
     #   σ[e] = 1 / unit_conversion for the state node of a built-in storage in its own unit of measure
     #     (storage_group_scale: its state node is in its node's unit, a group counts each storage in its own
-    #     unit, D60), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
+    #     unit), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
     #     and carried capacity take it
-    #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits, #5/B-Q3), d with a cap value
-    #   and some member alive (invest) or retirable (divest) in d; a max row is left out where
-    #   cumulative_max_capacity is inf (no limit in that period)
+    #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits), d ∈ period_invest with a cap value
+    #   and some member whose capacity in d carries a decision (_capacity.decision_cells: an investment alive, a
+    #   retirement counted, an extension; a retire-only group too); a max row is left out where
+    #   cumulative_max_capacity is inf (no limit in that period).  A period with only fixed existing capacity
+    #   has no row (the row would be a constant).
     # Keeps the capacity of a group in a period (existing + invested and still alive − every
-    # retirement up to and including d, #30b) within its cumulative limits (schema
-    # "[MW or MWh]"); processes and storage nodes share one row.  Max rows: groups that author
-    # the cap at all (any period), restricted to periods the group actually has a candidate
-    # (g, d) row for; FA-12 (check_max_cap) then catches a period that same group's own map
-    # leaves out — mirrors the entity-level cumulative row (previously this
-    # family had no FA-12 check at all, unlike the entity-level row).  Min rows: the periods
-    # with a value other than 0 (a min of 0 is no floor).  A period map that leaves out an
-    # investment period of the solve cannot reach here: pass 1b refuses it
-    # (``require_period_coverage``).  Capacity invested by earlier solves of a chain is not
-    # counted (pre-existing, separate item).
+    # retirement up to and including d) within its cumulative limits (schema
+    # "[MW or MWh]"); processes and storage nodes share one row.  The limits apply in the investment periods
+    # of the solve only (period_invest, with the branch periods of a stochastic fan; the periods in which the
+    # members' investments and retirements are decided): a later period, where capacity decided earlier is
+    # still in service, has no row, as for the entity rows.  "A cap value": a period map must cover the
+    # investment periods (pass 1b refuses it otherwise, ``require_period_coverage``).  A min of 0 has no row
+    # (no floor; the reader drops it).  Capacity invested by earlier solves of a chain is not counted
+    # (pre-existing, separate item).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
-    for name, sense, cap, param_name in (
-        ("maxInvestGroup_entity_cumulative", "<=", d.pd_group_cumulative_max_capacity,
-         "cumulative_max_capacity"),
-        ("minInvestGroup_entity_cumulative", ">=", d.pd_group_cumulative_min_capacity, None),
+    for name, sense, cap in (
+        ("maxInvestGroup_entity_cumulative", "<=", d.pd_group_cumulative_max_capacity),
+        ("minInvestGroup_entity_cumulative", ">=", d.pd_group_cumulative_min_capacity),
     ):
         if cap is None:
             continue
         cap_frame, over = align_join_dtypes(cap.frame, base_over, ("g",))
+        # The periods with a value: a period map gives every investment period one (pass 1b,
+        # ``require_period_coverage``); a group without this side's parameter (or with a min of 0) has none.
+        over = over.join(cap_frame.select("g", "d").unique(), on=["g", "d"], how="semi")
+        if over.height == 0:
+            continue
         if sense == "<=":
-            over = over.join(cap_frame.select("g").unique(), on="g", how="semi")
-            if over.height == 0:
-                continue
-            check_max_cap(over, cap_frame, "g", param_name=param_name)
             # A period with cumulative_max_capacity = inf has no row (no limit there).
             over = without_no_limit_rows(over, cap, "upper")
             if over.height == 0:
                 continue
             cap = drop_no_limit_rows(cap, "upper")
-        else:
-            over = over.join(cap_frame.select("g", "d").unique(), on=["g", "d"], how="semi")
-            if over.height == 0:
-                continue
         lhs: dict = {}
         for key, var, divest, axis in (("invest_p", b.v_invest_p, b.v_divest_p, "p"),
                                         ("invest_n", b.v_invest_n, b.v_divest_n, "n")):
             unitsize = _group_unitsize(d, axis)
-            if var is None or unitsize is None:
+            if unitsize is None:
                 continue
-            terms = (_on_var_axis(group_entity, axis, var).filter(in_groups)
-                     .join(_on_var_axis(edd, axis, var), on=axis, how="inner"))
-            if terms.height > 0:
-                invest = _var_view(var, "__grp_cum_at", {"d": "d_invest"})
-                lhs[key] = Sum(Where(invest * unitsize, terms), over=(axis, "d_invest"))
+            if var is not None:
+                terms = (_on_var_axis(group_entity, axis, var).filter(in_groups)
+                         .join(_on_var_axis(edd, axis, var), on=axis, how="inner"))
+                if terms.height > 0:
+                    invest = _var_view(var, "__grp_cum_at", {"d": "d_invest"})
+                    lhs[key] = Sum(Where(invest * unitsize, terms), over=(axis, "d_invest"))
             active_frame = b.cap.retired_frame(axis)
             if divest is not None:
                 div_members = _on_var_axis(group_entity, axis, divest).filter(in_groups)
@@ -968,7 +979,7 @@ def _fee_deviation(b: _Build, family: str, rows: pl.DataFrame, fee, *, steps: "p
 
 def _solve_carry(d, cap: Param, ratio: pl.DataFrame, r_max: float) -> pl.DataFrame | None:
     """``[g, value]`` = Σ_d w_d·(limit[g]·H[g,d] − R[g,d]) / r_max for the groups of *cap* with a realized history
-    (the {max,min}Cumulative_flow_solve carry, D19; ``flowgroup_realized`` columns ``flow``, ``hours`` and
+    (the {max,min}Cumulative_flow_solve carry; ``flowgroup_realized`` columns ``flow``, ``hours`` and
     ``weight``); None without one.  w_d = this solve's years_represented / period_share of d (*ratio*) for a period it
     holds, else the carried weight of the solve that last realized d: one weight per period, so the row is the
     weighted sum of the period rows also when the solves of a chain hold unequal parts of a period.  The history of
@@ -1059,7 +1070,7 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
     # per (g, leaf), leaf_rows): a plain per-group row, summed across branches, would let one
     # branch's surplus cover another's deficit.  Constraints carry no stochastic branch weight —
     # each branch must respect the limit on its own, unlike the objective (owner decision).
-    # The carry (D19) makes the limit one over the run: limit × (the hours realized so far + this solve's own) −
+    # The carry makes the limit one over the run: limit × (the hours realized so far + this solve's own) −
     # the flow realized so far, in the raw years_represented/period_share weight, so the realized flow stays within
     # the limit across rolls and solves.  Every path of a stochastic solve continues from the same realized history.
     # A compliance fee prices each period's row; the solve row, the weighted sum of the period rows, is left out on
@@ -1136,7 +1147,7 @@ def _eq_cumulative_flow_period(b: _Build) -> None:
     # realization roll is the one solve that splits a period: its base period p holds the jump and each
     # branch period p_f the tail, so the row of p_f sums the path p + p_f (flow and hours, d_period_path) and
     # p has no row.  In every other solve a fan starts at the solve's first step: each period is its own path.
-    # The carry (D19): a roll may use the limit times the hours of d realized so far plus its own, minus the flow
+    # The carry: a roll may use the limit times the hours of d realized so far plus its own, minus the flow
     # realized so far in d, so the realized flow of a period stays within the limit across the rolls and solves
     # that split it; every forecast continues from its period's realized history.  It assumes that the realized
     # steps of one period come from solves with the same time weighting (a rolling solve, a sequence, or the
@@ -1262,7 +1273,7 @@ def objective_terms(b: _Build) -> "Expr | None":
     for family, var in b.flowgroup_fee_slacks.items():
         fee = _fee_of(b, family)[0]
         if family in b.flowgroup_fee_hours:
-            cells = _collected(var.frame).select("g", "d").unique(maintain_order=True)
+            cells = var.frame.select("g", "d").unique(maintain_order=True)
             pieces.append(_priced_limits.fee_cost(var, fee, _cumulative_fee_weight(b, cells,
                                                                                    b.flowgroup_fee_hours[family])))
         else:
@@ -1279,9 +1290,9 @@ def _cumulative_fee_weight(b: _Build, cells: pl.DataFrame, h_row: Param) -> Para
     from flextool.engine.model.core._context import _check_covers_dt
 
     _check_covers_dt(b.d, "p_period_share", "flow-group compliance fees", positive=True)
-    per = _collected(_priced_limits.period_weight(b, cells.select("d")).frame)
-    share = _collected(b.d.p_period_share.frame)
-    frame = join_aligned(cells, _collected(h_row.frame).select("g", "d", H="value"), on=["g", "d"], how="left")
+    per = _priced_limits.period_weight(b, cells.select("d")).frame
+    share = b.d.p_period_share.frame
+    frame = join_aligned(cells, h_row.frame.select("g", "d", H="value"), on=["g", "d"], how="left")
     frame = join_aligned(frame, per.select("d", w="value"), on="d", how="left")
     frame = join_aligned(frame, share.select("d", ps="value"), on="d", how="left")
     return Param(("g", "d"), frame.select("g", "d", value=pl.col("H") * pl.col("w") / pl.col("ps")))

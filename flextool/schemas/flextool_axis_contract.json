@@ -1,12 +1,12 @@
 {
-  "_comment": "Canonical axis contract for FlexTool's pl.Enum dtype activation. Migrates hand-in-hand with schemas/spinedb_schema.json. See specs/enum_dtype_refactor_plan.md and schemas/AXIS_CONTRACT.md.",
+  "_comment": "Canonical axis contract for FlexTool's pl.Enum dtype activation. Migrates hand-in-hand with schemas/spinedb_schema.json. See schemas/AXIS_CONTRACT.md.",
   "_doc": "schemas/AXIS_CONTRACT.md",
   "_schema_version": "1.0.0",
   "_template_master_version_compat": {
     "path": "schemas/spinedb_schema.json",
     "git_commit": "52df156c631443814246918051f68f8ae4d36571",
     "git_commit_date": "2026-05-12 20:40:54 +0300",
-    "note": "Verified during Phase 0. Bump these fields when schemas/spinedb_schema.json changes in a way that affects axes (new/renamed/removed entity classes or parameter definitions referenced below)."
+    "note": "Bump these fields when schemas/spinedb_schema.json changes in a way that affects axes (new/renamed/removed entity classes or parameter definitions referenced below)."
   },
   "axes": [
     {
@@ -34,7 +34,7 @@
       "source": "commodity",
       "filter": "scenario_filter",
       "column_synonyms": ["commodity"],
-      "note": "Commodity entities. WARNING: the cascade letter 'c' is overloaded — _direct._node_constraint_coef and _process_constraint_coef rename constraint→c (see review_notes.c_collision). Phase 1 build_axis_enums must decide whether to (a) rename the constraint column to 'cn' in those helpers or (b) split into two enums under different column names. The contract here documents the commodity vocabulary; the constraint axis is registered separately below."
+      "note": "Commodity entities. WARNING: the cascade letter 'c' is overloaded — _direct._node_constraint_coef and _process_constraint_coef rename constraint→c (see review_notes.c_collision; resolved by renaming the constraint column to 'cn'). The contract here documents the commodity vocabulary; the constraint axis is registered separately below."
     },
     {
       "name": "g",
@@ -103,7 +103,7 @@
         "depth": "discover"
       },
       "filter": null,
-      "note": "Integer tier indices serialised as strings ('1', '2', …, 'N'). N discovered from max map depth across commodity.price_ladder_* parameters. Phase 1 build_axis_enums must inspect the runtime depth and emit a fixed-N enum."
+      "note": "Integer tier indices serialised as strings ('1', '2', …, 'N'). N discovered from max map depth across commodity.price_ladder_* parameters. build_axis_enums inspects the runtime depth and emits a fixed-N enum."
     },
     {
       "name": "seg",
@@ -128,7 +128,7 @@
       },
       "filter": "gated by solve.include_stochastics",
       "column_synonyms": ["b"],
-      "note": "Stochastic branch labels. The cascade column is 'b' (renamed from 'branch' in _branch/_readers.py). WARNING: 'b' is overloaded — _block.py / _block_layout.py also use 'b' for the BLOCK axis (see 'block' axis below). The two never appear in the same frame, but Phase 1 must decide on a disambiguation (e.g. rename block→bk in block helpers, or rename branch→br). See review_notes.b_collision. Vocabulary = the stochastic branch labels + the allowlist tokens + every 'd' token: the period__branch carrier holds period labels in 'b' (the trunk self-rows (d, d) in every run, the '{period}_{branch}' sibling periods in stochastic runs)."
+      "note": "Stochastic branch labels. The cascade column is 'b' (renamed from 'branch' in _branch/_readers.py). WARNING: 'b' is overloaded — _block.py / _block_layout.py also use 'b' for the BLOCK axis (see 'block' axis below). The two never appear in the same frame; the block column is renamed to 'bk' (see review_notes.b_collision). Vocabulary = the stochastic branch labels + the allowlist tokens + every 'd' token: the period__branch carrier holds period labels in 'b' (the trunk self-rows (d, d) in every run, the '{period}_{branch}' sibling periods in stochastic runs)."
     },
     {
       "name": "block",
@@ -143,7 +143,7 @@
       "filter": "active blocks for the solve (includes synthetic DEFAULT_BLOCK)",
       "column_synonyms": ["bk"],
       "tokens_default_extension": ["default"],
-      "note": "Block names are derived in _block_layout.py from 'group' entities that carry a new_stepduration parameter, plus a synthetic DEFAULT_BLOCK fallback. Vocabulary = group names participating as resolution blocks ∪ {DEFAULT_BLOCK}. Phase 1 resolved the b_collision review note by renaming the cascade column from 'b' to 'bk' in _block.py / _block_layout.py / flex_data.py block-aware filters. The companion 'b_f' (block-fine) column also carries block vocabulary but is a distinct column name and does not collide."
+      "note": "Block names are derived in _block_layout.py from 'group' entities that carry a new_stepduration parameter, plus a synthetic DEFAULT_BLOCK fallback. Vocabulary = group names participating as resolution blocks ∪ {DEFAULT_BLOCK}. The b_collision review note is resolved by renaming the cascade column from 'b' to 'bk' in _block.py / _block_layout.py / flex_data.py block-aware filters. The companion 'b_f' (block-fine) column also carries block vocabulary but is a distinct column name and does not collide."
     },
     {
       "name": "r",
@@ -169,7 +169,7 @@
       "source": "constraint",
       "filter": "scenario_filter",
       "column_synonyms": ["cn"],
-      "note": "User-defined constraints. Phase 1 resolved the c-collision review note by renaming the constraint column from 'c' to 'cn' across _direct, _projection, flex_data.py (_load_user_constraints), _derived (p_flow_constraint_coef_from_source) and model/core.py. The constraint axis now lives under the 'cn' column name and never collides with the commodity 'c' column."
+      "note": "User-defined constraints. The c-collision review note is resolved by renaming the constraint column from 'c' to 'cn' across _direct, _projection, flex_data.py (_load_user_constraints), _derived (p_flow_constraint_coef_from_source) and model/core.py. The constraint axis now lives under the 'cn' column name and never collides with the commodity 'c' column."
     },
     {
       "name": "d_anchor",
@@ -246,15 +246,15 @@
       ],
       "options": [
         "(a) Rename the constraint-axis column to 'cn' in those helpers (lowest-risk; localised).",
-        "(b) Keep 'c' as a polymorphic column letter and rely on join siblings to disambiguate — requires Phase 2 cast_against_contract to inspect frame schema and pick the right enum per Param/frame.",
+        "(b) Keep 'c' as a polymorphic column letter and rely on join siblings to disambiguate — requires cast_against_contract to inspect frame schema and pick the right enum per Param/frame.",
         "(c) Promote 'cn' as the canonical constraint column and update the rename helpers."
       ],
       "recommendation_for_phase_1": "Pick option (a). The two helpers are the only sites; renaming there keeps build_axis_enums simple (one enum per column name).",
-      "resolution": "Phase 1 landed option (a): the constraint column is now 'cn' across the cascade (_direct, _projection.cdt_filter, flex_data.py:_load_user_constraints, _derived.p_flow_constraint_coef_from_source, model/core.py user-constraint emission). The constraint axis 'column_synonyms' field reflects the new name."
+      "resolution": "Option (a): the constraint column is now 'cn' across the cascade (_direct, _projection.cdt_filter, flex_data.py:_load_user_constraints, _derived.p_flow_constraint_coef_from_source, model/core.py user-constraint emission). The constraint axis 'column_synonyms' field reflects the new name."
     },
     {
       "id": "b_collision",
-      "summary": "The cascade letter 'b' is used both for stochastic branch (in the _branch package) and for block (in _block.py / _block_layout.py). Both are derived axes with distinct vocabularies. No frame holds both at once, but Phase 1 must disambiguate to keep one enum-per-column-name in build_axis_enums.",
+      "summary": "The cascade letter 'b' is used both for stochastic branch (in the _branch package) and for block (in _block.py / _block_layout.py). Both are derived axes with distinct vocabularies. No frame holds both at once, but they must be disambiguated to keep one enum-per-column-name in build_axis_enums.",
       "code_sites": [
         "flextool/engine/preprocess/params/_branch/",
         "flextool/engine/preprocess/params/_block.py:140, 165, 176",
@@ -266,7 +266,7 @@
         "(c) Schema-aware cast helper that picks the right enum based on the surrounding columns ((d, b, w) → branch, (n, b) → block)."
       ],
       "recommendation_for_phase_1": "Pick option (a) (rename block→'bk'). branch is far more pervasive in stochastic-aware code; block is contained to ~4 modules and easier to rename.",
-      "resolution": "Phase 1 landed option (a). The block-axis column is now 'bk' in BlockBundle properties (entity_block_lf, block_period_time_first_lf, block_period_time_last_lf). (The block-aware flow_to_n / flow_from_n filters and block_compat() that also used it were removed in c15b: every arc enters both its nodes' balances.) The branch column remains 'b'."
+      "resolution": "Option (a). The block-axis column is now 'bk' in BlockBundle properties (entity_block_lf, block_period_time_last_lf). (The block-aware flow_to_n / flow_from_n filters and block_compat() that also used it were removed: every arc enters both its nodes' balances.) The branch column remains 'b'."
     },
     {
       "id": "i_axis_depth",
@@ -279,7 +279,7 @@
         "(b) Hard-cap N at some safe upper bound (e.g. 16) and pad — easier but wastes a little memory."
       ],
       "recommendation_for_phase_1": "Option (a). build_axis_enums runs after the Backend has read the ladder parameters so the max depth is known.",
-      "resolution": "Phase 1 landed option (a) — see flextool/spinedb_backend/_axis_enums.py::_discover_tier_vocabulary. build_axis_enums walks the level-2 keys of every commodity.price_ladder_* map at runtime and unions the tier labels (sorted numerically); no hard-coded N."
+      "resolution": "Option (a) — see flextool/spinedb_backend/_axis_enums.py::_discover_tier_vocabulary. build_axis_enums walks the level-2 keys of every commodity.price_ladder_* map at runtime and unions the tier labels (sorted numerically); no hard-coded N."
     },
     {
       "id": "d_axis_source",
@@ -305,11 +305,11 @@
         "(a) source_type=synthetic with fixed tokens (current choice).",
         "(b) source_type=entity_class, source=upDown — requires the Backend to enumerate the class."
       ],
-      "recommendation_for_phase_1": "Phase 1 may switch to (b) for consistency if build_axis_enums prefers entity_class lookups over synthetic tokens. Either is fine; the tokens are identical."
+      "recommendation_for_phase_1": "build_axis_enums may switch to (b) for consistency if build_axis_enums prefers entity_class lookups over synthetic tokens. Either is fine; the tokens are identical."
     },
     {
       "id": "block_source_classification",
-      "summary": "The 'block' axis is derived from 'group' entities that carry a new_stepduration parameter, plus a DEFAULT_BLOCK fallback. Strictly it could be classified as source_type=entity_class_subset (groups filtered by parameter presence) — modelled here as parameter_keys with key_kind=values_plus_default to keep the contract schema simple. Phase 1 build_axis_enums must traverse group entities and check for new_stepduration. Note: the internal field on BlockBundle is called block_step_duration but the SOURCE schema parameter is named new_stepduration."
+      "summary": "The 'block' axis is derived from 'group' entities that carry a new_stepduration parameter, plus a DEFAULT_BLOCK fallback. Strictly it could be classified as source_type=entity_class_subset (groups filtered by parameter presence) — modelled here as parameter_keys with key_kind=values_plus_default to keep the contract schema simple. build_axis_enums traverses group entities and check for new_stepduration. Note: the internal field on BlockBundle is called block_step_duration but the SOURCE schema parameter is named new_stepduration."
     }
   ]
 }

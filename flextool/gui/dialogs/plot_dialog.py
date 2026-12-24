@@ -8,10 +8,11 @@ from tkinter import ttk
 
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.config_parser import parse_plot_configs
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.data_models import PlotSettings, ProjectSettings
+from flextool.gui.execution_manager._commands import plot_config_path
 from flextool.gui.settings_io import save_project_settings
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ class _PlotSection:
         # ── Config file selector ───────────────────────────────────
         row = 2
         config_file = settings.config_file or default_config_file
-        self._config_path = _resolve_config_path(config_file)
+        self._config_path = plot_config_path(config_file)
 
         config_row = ttk.Frame(self.frame)
         config_row.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(4, 4))
@@ -304,6 +305,7 @@ class PlotDialog(tk.Toplevel):
         settings: ProjectSettings,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Plot settings")
         self._project_path = project_path
         self._settings = settings
@@ -440,24 +442,6 @@ class PlotDialog(tk.Toplevel):
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
-
-
-def _resolve_config_path(config_file: str) -> Path:
-    """Resolve a config file string to an absolute ``Path``.
-
-    Absolute paths are returned as-is.  A bare name like
-    ``default_plots.yaml`` or the legacy
-    ``templates/default_plots.yaml`` is resolved against the bundled
-    ``schemas/`` package data.  Any other relative path is
-    resolved against the user's CWD.
-    """
-    p = Path(config_file)
-    if p.is_absolute():
-        return p
-    if p.name in {"default_plots.yaml", "default_plot_settings.yaml"}:
-        from flextool._resources import package_data_path
-        return package_data_path(f"schemas/{p.name}")
-    return Path.cwd() / p
 
 
 def _parse_int(text: str, fallback: int) -> int:

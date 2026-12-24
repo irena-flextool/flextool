@@ -19,9 +19,6 @@ def _has_rows(frame) -> bool:
     return frame is not None and frame.height > 0
 
 
-def _collected(frame) -> pl.DataFrame:
-    """``frame`` collected when it is a LazyFrame, else as it is."""
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def dispatch_periods(d) -> pl.DataFrame:
@@ -130,7 +127,7 @@ def minus_prior(cap: pl.DataFrame, key: str, prior: "pl.DataFrame | None") -> pl
 def group_scale(d) -> dict[str, float]:
     """``{state node: factor}`` of the capacity a group's investment, retirement and cumulative limits count for a
     built-in storage in its own unit of measure: 1 / its ``unit_conversion`` (its state node is in its node's
-    unit, the limit in the storage's; D60).  Empty without one (every other member counts as it is)."""
+    unit, the limit in the storage's).  Empty without one (every other member counts as it is)."""
     frame = getattr(d, "storage_group_scale", None)
     if not _has_rows(frame):
         return {}
@@ -266,7 +263,7 @@ def path_values(frame: pl.DataFrame, keys: "tuple[str, ...]", path: pl.DataFrame
 
 def check_max_cap(over: pl.DataFrame, cap: "pl.DataFrame | None", key: str, *, param_name: str) -> None:
     """Raise ``FlexToolConfigError`` (FA-12) when some ``(key, d)`` row of ``over`` — the cumulative-capacity rows of
-    the entities / groups that author ``cumulative_max_capacity``, restricted to those with the variable — has no
+    the entities that author ``cumulative_max_capacity``, restricted to those with the variable — has no
     matching value in ``cap`` (the sparse Param supplying the RHS): a period the author's own map leaves out on the
     investment axis would otherwise read as 0.  (A missing parameter is an input error, ``validate_basic_sanity``;
     ``cumulative_limits`` with only a minimum has no maximum rows.)"""

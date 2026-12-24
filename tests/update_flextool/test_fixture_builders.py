@@ -23,6 +23,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 # builder module (in tests/fixtures) -> committed fixture it writes
 SPEC_BUILDERS: dict[str, str] = {
+    "build_excel_round_trip_order": "excel_round_trip_order.json",
     "build_stoch_two_period": "stoch_two_period.json",
     "build_stoch_two_period_invest": "stoch_two_period_invest.json",
     "build_stoch_two_period_invest_na": "stoch_two_period_invest_na.json",

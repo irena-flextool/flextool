@@ -13,7 +13,6 @@ from sqlalchemy.engine import URL
 
 from flextool.sqlite_url import (
     read_only_uri_of_posix,
-    read_only_sqlite_url,
     read_only_sqlite_url_string,
     sqlite_file_path,
     sqlite_url,
@@ -57,7 +56,6 @@ def test_read_only_url_keeps_its_encoding_and_query():
     assert dict(parsed.query) == {"mode": "ro", "uri": "true"}
     # A path object is made absolute on this system first (on Windows a drive is put in front).
     assert read_only_sqlite_url_string(HOSTILE_ABSOLUTE) == read_only_uri_of_posix(HOSTILE_ABSOLUTE.as_posix())
-    assert read_only_sqlite_url(HOSTILE_ABSOLUTE) == to_sqlalchemy_url(read_only_sqlite_url_string(HOSTILE_ABSOLUTE))
 
 
 @pytest.mark.parametrize(("windows_path", "uri_path"), [
@@ -139,15 +137,12 @@ def test_file_path_of_other_databases_is_none():
 
 
 def test_path_extractors_use_the_shared_helper():
-    """The six URL -> path readers of review 262 give the whole path of a filtered ``#`` folder."""
-    from flextool._solver_config_source import input_db_filesystem_path
-    from flextool.run_record._status import db_path_from_url
+    """The URL -> path readers give the whole path of a filtered ``#`` folder."""
     from flextool.update_flextool.frozen import sqlite_path_from
 
     url = append_filter_config(sqlite_url_string(HOSTILE_ABSOLUTE), scenario_filter_config("S"))
     expected = HOSTILE_ABSOLUTE
-    assert db_path_from_url(url) == expected
-    assert input_db_filesystem_path(url) == expected
+    assert sqlite_file_path(url) == expected
     assert sqlite_path_from(url) == expected
 
 
@@ -190,7 +185,7 @@ def test_every_url_form_opens_a_hostile_path(hostile_dbs):
         assert _alternatives(path) == everything, path
         assert _alternatives(sqlite_url(path)) == everything, path
         assert _alternatives(read_only_sqlite_url_string(path)) == everything, path
-        assert _alternatives(read_only_sqlite_url(path)) == everything, path
+        assert _alternatives(to_sqlalchemy_url(read_only_sqlite_url_string(path))) == everything, path
 
 
 def test_filtered_string_url_applies_its_filters(hostile_dbs):

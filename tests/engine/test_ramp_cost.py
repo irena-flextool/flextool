@@ -7,8 +7,7 @@ at a representative-block start; a continuation roll's first step ramps from the
 
 Fixtures: ``tests.json`` (coal_plant 500 MW, direct, coal_market -> west; west penalty_up 900 / penalty_down 800
 CUR/MWh, so serving the demand is always cheaper than 600 CUR of ramp cost and the coal flow follows the demand)
-plus override alternatives, built from JSON under the pytest tmp dir.  The expected values are hand-derived (design
-c3_ramp_cost_design.md §7, recomputed independently in its critique).
+plus override alternatives, built from JSON under the pytest tmp dir.  The expected values are hand-derived.
 """
 from __future__ import annotations
 
@@ -89,7 +88,7 @@ def _csv_outputs(tmp_path_factory, alt: str, values: list, chain=("init", "west"
     write_outputs(scenario_name=scen, output_location=str(work), subdir=scen, write_methods=["csv"],
                   fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
                   solution=last.solution, solve_name=last.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                  flex_data=last.flex_data,
                   flex_data_provider=last.flex_data_provider)
     return steps, work / "output_csv" / scen
 

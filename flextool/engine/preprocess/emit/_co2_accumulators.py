@@ -1,30 +1,17 @@
 """The CO2 a solve realized: its part of the run's realized CO2 total (``solve._realized_timeline``).
 
-For each realized ``(d, t)`` (``flex_data.realized_dispatch``), per ``v_flow[p, source, sink, d, t]``
-whose ``source`` is a CO2 commodity node — add ``content * value * us * dur * rpw`` (noEff) or that ×
-``slope`` (eff — ``slope`` already carries a direct unit's conversion_flow_coeff ratio, #10 / Q12); per
-row whose ``sink`` is a CO2 node — subtract the same flow piece (no slope).  No further unit conversion:
+For each realized ``(d, t)`` (``flex_data.realized_dispatch``): the draw from the CO2 commodity nodes weighted by
+``co2_content`` (:func:`~flextool.engine.preprocess.emit._commodity_node_draw.commodity_node_draw`: flow × slope on eff
+arcs, min-load section fuel, start-up draws, minus the flow delivered to the node).  No further unit conversion:
 ``co2_content`` is already CO2 tons per MWh (``docs/reference/commodities.md``), the same measure core/'s
 ``co2_max_period`` / ``co2_max_total`` / ``co2_price_eff`` rows use directly — an extra ``/1000`` here
 would silently undercount the carried realized total a thousandfold against what the LP itself counts.
 Attribute to groups via ``group_node``.  The run's realized timeline adds the solves' parts up; a later solve
 reads the total realized before it under ``K.HANDOFF_CUMULATIVE_CO2``.
-
-``min_load_efficiency``'s section term (v_online × section × unitsize, mirroring core/'s
-``_eff_fuel_input``) is included on the source-side branch when ``flex_data.p_section`` is available;
-otherwise it is omitted and a warning logged (under-reports, LP cap binds slightly tighter than the
-carried figure says).
-
-The start-up input draw (``startup_input_method``: v_startup × startup_energy × unitsize, mirroring core/'s
-``_startup_draw``) adds ``content × v_startup × startup_energy × us × rpw`` at its start-up node: an event, so
-no step duration (:func:`_startup_contribution`).
 """
 from __future__ import annotations
 
-import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
-
 import polars as pl
 
 from flextool.engine.input._axis_enums import (
@@ -34,12 +21,11 @@ from flextool.engine.input._axis_enums import (
     rename_to_axis,
     schema_dtype,
 )
-
-if TYPE_CHECKING:
-    pass
-
-_logger = logging.getLogger(__name__)
-
+from flextool.engine.preprocess.emit._commodity_node_draw import (
+    commodity_node_draw,
+    param_frame as _param_frame,
+    set_frame as _set_frame,
+)
 
 # ---------------------------------------------------------------------------
 # Structural inputs not yet on FlexData (read once per call).
@@ -63,7 +49,7 @@ def _read_co2_capped_groups(
     with nothing subtracted (#38 regression caught by
     ``test_co2_max_period_rolling.py::test_rolling_without_lookahead_equals_single_solve``).
 
-    Provider-only after Step 2.5 Phase C — returns an empty set if
+    Provider-only — returns an empty set if
     the Provider doesn't carry the frame.  Cascade callers always
     populate the Provider with the SpineDBBackend spec output.
     """
@@ -87,10 +73,7 @@ def _read_commodity_node_co2(
     work_folder: Path,
     *, provider: "object | None" = None,
 ) -> pl.DataFrame:
-    """``(c, n)`` pairs from ``solve_data/commodity_node_co2.csv``.
-
-    Provider-only after Step 2.5 Phase C.
-    """
+    """``(c, n)`` pairs from ``solve_data/commodity_node_co2.csv`` (Provider-only)."""
     if provider is None or not provider.has("solve_data/commodity_node_co2"):
         return pl.DataFrame(schema={
             "c": schema_dtype(None, "c"),
@@ -104,21 +87,6 @@ def _read_commodity_node_co2(
         })
     return (df.pipe(rename_to_axis, {"commodity": "c", "node": "n"})
             .select("c", "n").unique())
-
-
-def _param_frame(param, *cols: str) -> pl.DataFrame:
-    """Return ``param.frame`` or an empty frame with the given dim columns."""
-    if param is None or not hasattr(param, "frame"):
-        schema = {c: schema_dtype(None, c) for c in cols}
-        schema["value"] = pl.Float64
-        return pl.DataFrame(schema=schema)
-    return param.frame
-
-
-def _set_frame(df, *cols: str) -> pl.DataFrame:
-    if df is None or df.height == 0:
-        return pl.DataFrame(schema={c: schema_dtype(None, c) for c in cols})
-    return df
 
 
 # ---------------------------------------------------------------------------
@@ -190,62 +158,9 @@ def co2_contributions(flex_data, sol, *, work_folder: Path, provider: "object | 
 def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
                    dt: "pl.DataFrame | None") -> pl.DataFrame:
     """The body of :func:`co2_contributions` (groups and CO2 nodes read); empty frame when nothing is emitted."""
-    from flextool.engine.output._coarse_flows import var_values
-
-    # Every fine step, also of coarse processes (one LP column per coarse step).
-    v_flow = var_values(sol, flex_data, "v_flow")
-    if v_flow is None or v_flow.height == 0:
-        return _empty_contributions()
-
-    p_step_duration = _param_frame(
-        getattr(flex_data, "p_step_duration", None), "d", "t",
-    ).select("d", "t", pl.col("value").alias("dur"))
-    if p_step_duration.height == 0:
-        return _empty_contributions()
-
-    p_rp_weight = _param_frame(
-        getattr(flex_data, "p_timestep_weight", None), "d", "t",
-    ).select("d", "t", pl.col("value").alias("rpw"))
-
-    pss_eff = _set_frame(
-        getattr(flex_data, "process_source_sink_eff", None),
-        "p", "source", "sink",
-    ).with_columns(branch=lit_axis("eff", "branch"))
-    pss_noeff = _set_frame(
-        getattr(flex_data, "process_source_sink_noEff", None),
-        "p", "source", "sink",
-    ).with_columns(branch=lit_axis("noEff", "branch"))
-    pss = pl.concat([pss_eff, pss_noeff], how="diagonal")
-
     co2_content = _param_frame(
         getattr(flex_data, "p_co2_content", None), "c",
     ).select("c", pl.col("value").alias("content"))
-    if co2_content.height == 0:
-        return _empty_contributions()
-
-    us_param = (getattr(flex_data, "p_all_entity_unitsize", None)
-                or getattr(flex_data, "p_unitsize", None))
-    # ``p_all_entity_unitsize`` is keyed on the entity-union axis ``e``
-    # (unit ∪ node ∪ connection); ``p_unitsize`` is keyed on the process
-    # axis ``p``.  Either carries the per-process unitsize we join against
-    # ``v_flow.p`` below, but under a different column name — read whichever
-    # entity column is present.  (``_param_frame``'s empty fallback uses the
-    # requested name, so default to ``p``.)
-    us_frame = _param_frame(us_param, "p")
-    us_entity_col = "e" if "e" in us_frame.columns else "p"
-    # Cast the unitsize entity column to ``v_flow.p``'s dtype so the
-    # ``left_on="p", right_on="p_us"`` join below never mixes Enum + Utf8
-    # (the entity-union ``e`` enum and the process ``p`` enum are distinct
-    # dtypes even when their values overlap).
-    _p_dtype = v_flow.schema.get("p", pl.Utf8)
-    unitsize = us_frame.select(
-        pl.col(us_entity_col).cast(_p_dtype, strict=False).alias("p_us"),
-        pl.col("value").alias("us"))
-
-    slope = _param_frame(
-        getattr(flex_data, "p_slope", None), "p", "d", "t",
-    ).select("p", "d", "t", pl.col("value").alias("slope"))
-
     gn_full = _set_frame(
         getattr(flex_data, "group_node", None), "g", "n",
     )
@@ -255,144 +170,8 @@ def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
               "g": schema_dtype(None, "g"),
               "n": schema_dtype(None, "n"),
           }))
-
-    pmle = _set_frame(getattr(flex_data, "process_min_load_eff", None), "p")
-    if pmle.height > 0 and getattr(flex_data, "p_section", None) is None:
-        _logger.warning(
-            "co2_realized_increment: model uses min_load_efficiency "
-            "on %d process(es) but p_section is unavailable; native compute "
-            "under-reports their section term (LP cap binds slightly "
-            "tighter). Affected: %s",
-            pmle.height,
-            sorted(pmle["p"].cast(pl.Utf8).to_list())[:10],
-        )
-
-    startup = _startup_contribution(flex_data, sol, dt, cn_co2, co2_content, unitsize, p_rp_weight)
-
-    # Filter v_flow: the steps asked for (all without ``dt``) × incident to a CO2 node × non-zero.
-    nodes_with_co2 = list(cn_co2["n"].cast(pl.Utf8).unique().to_list())
-    vf = (v_flow
-        .filter((pl.col("source").is_in(nodes_with_co2))
-                | (pl.col("sink").is_in(nodes_with_co2)))
-        .filter(pl.col("value").abs() > 0.0))
-    if dt is not None:
-        vf = vf.join(dt, on=["d", "t"], how="inner")
-    if vf.height == 0 and startup.height == 0:
-        return _empty_contributions()
-
-    # Annotate every row (left joins with default fills).
-    def _ljoin(frame, payload, fill, **kw):
-        if payload.height == 0:
-            return frame.with_columns(
-                **{k: pl.lit(v) for k, v in fill.items()})
-        return (frame.join(payload, how="left", **kw)
-                     .with_columns(*[pl.col(k).fill_null(v)
-                                     for k, v in fill.items()]))
-
-    vf = vf.join(pss, on=["p", "source", "sink"], how="left") \
-           .join(p_step_duration, on=["d", "t"], how="left") \
-           .with_columns(pl.col("dur").fill_null(0.0))
-    vf = _ljoin(vf, p_rp_weight, {"rpw": 1.0}, on=["d", "t"])
-    vf = _ljoin(vf, unitsize, {"us": 1.0}, left_on="p", right_on="p_us")
-    vf = _ljoin(vf, slope, {"slope": 1.0}, on=["p", "d", "t"])
-
-    # Emission branch (source ∈ CO2 nodes).  Skip rows whose pss isn't
-    # categorised (branch null) — mirrors the legacy "skip uncategorised".
-    cn_emis = cn_co2.pipe(rename_to_axis, {"n": "source", "c": "c_emis"})
-    co2_emis = co2_content.rename({"c": "c_emis", "content": "content_emis"})
-    emis = (vf
-        .join(cn_emis, on="source", how="inner")
-        .join(co2_emis, on="c_emis", how="left")
-        .with_columns(pl.col("content_emis").fill_null(0.0))
-        .filter(pl.col("content_emis") != 0.0)
-        .filter(pl.col("branch").is_not_null())
-        .with_columns(
-            # ``slope`` already carries a direct unit's conversion_flow_coeff ratio (#10 / Q12),
-            # so no separate fc_sink/fc_source coefficient is applied on top of it.
-            slope_used=pl.when(pl.col("branch") == "eff")
-                         .then(pl.col("slope")).otherwise(1.0),
-        )
-        .with_columns(
-            contribution=(
-                pl.col("content_emis")
-                * pl.col("value") * pl.col("us") * pl.col("dur")
-                * pl.col("rpw") * pl.col("slope_used")),
-            attr_node=pl.col("source"),
-        )
-        .select("attr_node", alias_to_axis("d", "period"), "t", "contribution"))
-
-    # Removal branch (sink ∈ CO2 nodes).
-    cn_rem = cn_co2.pipe(rename_to_axis, {"n": "sink", "c": "c_rem"})
-    co2_rem = co2_content.rename({"c": "c_rem", "content": "content_rem"})
-    rem = (vf
-        .join(cn_rem, on="sink", how="inner")
-        .join(co2_rem, on="c_rem", how="left")
-        .with_columns(pl.col("content_rem").fill_null(0.0))
-        .filter(pl.col("content_rem") != 0.0)
-        .with_columns(
-            contribution=(
-                -pl.col("content_rem")
-                * pl.col("value") * pl.col("us") * pl.col("dur")
-                * pl.col("rpw")),
-            attr_node=pl.col("sink"),
-        )
-        .select("attr_node", alias_to_axis("d", "period"), "t", "contribution"))
-
-    # Min-load efficiency section fuel (v_online_linear / v_online_integer × section × unitsize),
-    # mirroring core/_conversion.py's _eff_fuel_input section_lin / section_int terms: the LP's CO2 cap rows
-    # (co2_price_eff, co2_max_period, co2_max_total) count this on top of the eff slope term above, so
-    # the carried realized-so-far figure (#38, Q22) must too, or it would understate what the LP
-    # actually counted and loosen the next roll's carried budget.  Only the source-side (emission)
-    # branch has a section term -- the removal branch has none in the LP either.  Restricted to eff
-    # arcs via ``pss``'s own branch tag, same as the slope term.
-    # attr_node is an arc endpoint (source / sink) in every producer: the entity-union axis.
-    minload = pl.DataFrame(schema={
-        "attr_node": schema_dtype(None, "e"), "period": schema_dtype(None, "d"),
-        "t": schema_dtype(None, "t"), "contribution": pl.Float64,
-    })
-    if pmle.height > 0 and getattr(flex_data, "p_section", None) is not None:
-        section_arcs = (pss.filter(pl.col("branch") == "eff").select("p", "source", "sink")
-                        .join(pmle, on="p", how="inner")
-                        .join(cn_emis, on="source", how="inner"))
-        if section_arcs.height > 0:
-            online_long = None
-            sol_vars = getattr(sol, "_vars", {}) or {}
-            for var_name in ("v_online_linear", "v_online_integer"):
-                if var_name in sol_vars:
-                    vd = var_values(sol, flex_data, var_name)
-                    if vd is not None and vd.height > 0:
-                        online_long = (vd.select("p", "d", "t", "value") if online_long is None
-                                       else pl.concat([online_long, vd.select("p", "d", "t", "value")],
-                                                       how="vertical"))
-            if online_long is not None and online_long.height > 0:
-                if dt is not None:
-                    online_long = online_long.join(dt, on=["d", "t"], how="inner")
-                online = online_long.join(section_arcs, on="p", how="inner")
-                if online.height > 0:
-                    p_section = _param_frame(flex_data.p_section, "p", "d", "t").select(
-                        "p", "d", "t", pl.col("value").alias("section"))
-                    online = (online.join(p_section, on=["p", "d", "t"], how="left")
-                              .with_columns(pl.col("section").fill_null(0.0))
-                              .join(p_step_duration, on=["d", "t"], how="left")
-                              .with_columns(pl.col("dur").fill_null(0.0)))
-                    online = _ljoin(online, p_rp_weight, {"rpw": 1.0}, on=["d", "t"])
-                    online = _ljoin(online, unitsize, {"us": 1.0}, left_on="p", right_on="p_us")
-                    online = (online.join(co2_emis, on="c_emis", how="left")
-                        .with_columns(pl.col("content_emis").fill_null(0.0))
-                        .filter(pl.col("content_emis") != 0.0)
-                        .with_columns(
-                            contribution=(
-                                pl.col("content_emis")
-                                * pl.col("value") * pl.col("section")
-                                * pl.col("us") * pl.col("dur") * pl.col("rpw")),
-                            attr_node=pl.col("source"))
-                        .select("attr_node", alias_to_axis("d", "period"), "t", "contribution"))
-                    if online.height > 0:
-                        minload = online
-
-    if startup.height > 0:
-        startup = startup.cast({"attr_node": emis.schema["attr_node"], "period": emis.schema["period"]})
-    contrib = pl.concat([emis, rem, minload, startup], how="vertical")
+    contrib = commodity_node_draw(flex_data, sol, cn_co2, co2_content, dt,
+                                  measure="co2_realized_increment").drop("c")
     if contrib.height == 0:
         return _empty_contributions()
 
@@ -421,57 +200,6 @@ def reweigh_split_periods(carrier: pl.DataFrame, flex_data) -> pl.DataFrame:
     redone = _co2_split_represented(frame.select("g", "d", value="represented"),
                                     frame.select("g", "d", "value"), split, flex_data)
     return carrier.with_columns(represented=redone["value"])
-
-
-def _startup_contribution(flex_data, sol, dt: "pl.DataFrame | None", cn_co2: pl.DataFrame,
-                          co2_content: pl.DataFrame, unitsize: pl.DataFrame, p_rp_weight: pl.DataFrame
-                          ) -> pl.DataFrame:
-    """``[attr_node, period, t, contribution]``: the CO2 of the start-up input draws of the steps ``dt`` (all without),
-    ``co2_content[c] · v_startup[p,d,t] · startup_energy[p,n,d] · unitsize[p] · timestep_weight[d,t]`` at the
-    start-up node n of a CO2-bearing commodity c (the core._conversion._startup_draw term of the CO2 caps: an event, no step
-    duration).  A coarse process's start-up stays at the first fine step of its coarse step (``var_values``
-    mode ``first``).  Empty without start-up draws."""
-    from flextool.engine.input._axis_enums import cast_dim
-    from flextool.engine.output._coarse_flows import var_values
-
-    empty = pl.DataFrame(schema={"attr_node": schema_dtype(None, "e"), "period": schema_dtype(None, "d"),
-                                 "t": schema_dtype(None, "t"), "contribution": pl.Float64})
-    pn = getattr(flex_data, "process_startup_node", None)
-    se = getattr(flex_data, "p_startup_energy", None)
-    if pn is None or pn.height == 0 or se is None:
-        return empty
-    starts = [vd.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
-                        pl.col("value").cast(pl.Float64))
-              for name in ("v_startup_linear", "v_startup_integer")
-              if (vd := var_values(sol, flex_data, name)) is not None and vd.height > 0]
-    if not starts:
-        return empty
-    cn = cn_co2.select(pl.col("c").cast(pl.Utf8), pl.col("n").cast(pl.Utf8))
-    content = co2_content.select(pl.col("c").cast(pl.Utf8), pl.col("content").cast(pl.Float64))
-    rpw = p_rp_weight.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8), pl.col("rpw").cast(pl.Float64))
-    us = unitsize.select(pl.col("p_us").cast(pl.Utf8).alias("p"), pl.col("us").cast(pl.Float64))
-    se_f = se.frame.collect() if isinstance(se.frame, pl.LazyFrame) else se.frame
-    se_f = se_f.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
-                       pl.col("value").cast(pl.Float64).alias("se"))
-    out = pl.concat(starts)
-    if dt is not None:
-        out = out.join(dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)), on=["d", "t"], how="inner")
-    out = (out
-           .join(pn.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)), on="p", how="inner")
-           .join(se_f, on=["p", "n", "d"], how="inner")
-           .join(cn, on="n", how="inner")
-           .join(content, on="c", how="inner")
-           .join(us, on="p", how="left")
-           .join(rpw, on=["d", "t"], how="left")
-           .with_columns(pl.col("us").fill_null(1.0), pl.col("rpw").fill_null(1.0))
-           .filter((pl.col("content") != 0.0) & (pl.col("value").abs() > 0.0)))
-    if out.height == 0:
-        return empty
-    return out.select(
-        cast_dim(pl.col("n"), None, "e").alias("attr_node"),
-        pl.col("d").cast(empty.schema["period"]).alias("period"),
-        cast_dim(pl.col("t"), None, "t").alias("t"),
-        (pl.col("content") * pl.col("value") * pl.col("se") * pl.col("us") * pl.col("rpw")).alias("contribution"))
 
 
 def _with_represented(attributed: pl.DataFrame, flex_data) -> pl.DataFrame:

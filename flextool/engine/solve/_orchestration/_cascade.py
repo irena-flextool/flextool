@@ -35,11 +35,9 @@ from flextool.engine.autoscale import (
     enforce_scaling_guard as _autoscale_enforce_guard,
     resolve_guard_mode as _autoscale_resolve_guard_mode,
     resolve_scaling_config as _autoscale_resolve_config,
-    resolve_user_bound_scale_override as _resolve_user_bound_scale_override,
 )
 
 if TYPE_CHECKING:
-    import polars as pl
     from polar_high.autoscale import ScalingConfig
 
 from flextool.engine.solve._orchestration._highs_options import (
@@ -161,9 +159,7 @@ def _drive_cascade(
     )
 
     results: dict[str, OrchestrationStep] = {}
-    # Δ.1: adapter that reuses flextool's process_outputs writers.  The
-    # state carrier collects ``periods_already_emitted`` across the
-    # cascade so we don't have to round-trip through SolveHandoff.
+    # The output writers' cross-solve scratch (``OutputWriterState``).
     writer_state = OutputWriterState()
 
     # The runner_factory hook lets tests inject a mock; the default uses
@@ -187,6 +183,12 @@ def _drive_cascade(
     _drive_rec = get_phase_recorder()
     _drive_logger = state.logger
     runner = runner_factory()
+    # One SolveConfig / TimelineConfig per run: the solves FlexTool adds or renames during the run (realization
+    # solves, nested renames) are registered on the runner's, and the ``run()`` closure reads ``state.solve``.
+    if runner.state.solve is not state.solve or runner.state.timeline is not state.timeline:
+        raise FlexToolConfigError(
+            "run_orchestration: the runner's state must hold the cascade state's SolveConfig and TimelineConfig "
+            "(the same objects); run_chain_from_db builds both from one FlexToolRunner.")
     if _drive_rec is not None:
         _drive_rec.checkpoint(
             "flextool_runner_constructed", _drive_logger,
@@ -205,7 +207,7 @@ def _drive_cascade(
     # entry point (cascade + fast_load) instead of relying on hasattr
     # probes downstream.
     runner.state._level_providers = {}
-    # Step 2.5 — forward the cascade-input Provider seeded in
+    # Forward the cascade-input Provider seeded in
     # ``run_chain_from_db`` onto runner.state so the per-sub-solve hook
     # at :func:`flextool.engine.solve._run_model._native_run_model.native_run_model`
     # picks it up.  ``None`` is allowed for entry points that bypass
@@ -213,9 +215,9 @@ def _drive_cascade(
     _cip = getattr(state, "cascade_input_provider", None)
     if _cip is not None:
         runner.state.cascade_input_provider = _cip
-    # Phase 5c — forward the engine-side ``override_provider``
+    # Forward the engine-side ``override_provider``
     # callable onto ``runner.state`` so the per-sub-solve hook in
-    # :mod:`flextool.engine.solve._run_model` (Phase 5b) picks
+    # :mod:`flextool.engine.solve._run_model` picks
     # it up.  ``None`` keeps the no-override default.
     _op = getattr(state, "override_provider", None)
     if _op is not None:
@@ -236,12 +238,12 @@ def _drive_cascade(
         state, "_memory_recorder", _NoopMemoryRecorder()
     )
 
-    # Δ.12c — build a SpineDbReader once and reuse it across the cascade.
+    # Build a SpineDbReader once and reuse it across the cascade.
     # The override chain fires for every per-solve load through it.  A
     # reader that cannot be built stops the run: without it every load
     # would silently run without the DB overrides and build a wrong LP.
     from flextool.engine.input._spinedb_reader import SpineDbReader
-    # Phase 4.6 — thread axis_enums + contract from the cascade
+    # Thread axis_enums + contract from the cascade
     # provider if available so the reader casts on emit.
     _cip_for_reader = getattr(state, "cascade_input_provider", None)
     _cascade_axis_enums = getattr(_cip_for_reader, "axis_enums", None) \
@@ -316,13 +318,12 @@ def _drive_cascade(
 
     # W4b — register the realization solve of every top-level stochastic
     # solve that needs one, BEFORE ``native_run_model`` expands the solve
-    # tree.  Dual in-memory registration onto the DRIVING config
-    # (``runner.state.solve``) and the cascade reader so an engine-added
-    # sibling takes the full override path.  No-op (and byte-parity) when
-    # no solve needs one.
+    # tree: on the run's SolveConfig and on the cascade reader, so an
+    # engine-added sibling takes the full override path.  No-op when no
+    # solve needs one.
     _spawn_realized_dispatch_siblings(
         runner.state.solve, cascade_db_reader, _drive_logger,
-        timeline_cfg=runner.state.timeline, cascade_solve_cfg=state.solve,
+        timeline_cfg=runner.state.timeline,
     )
 
     class _PolarHighCascadeSolver(SolverRunner):
@@ -356,7 +357,7 @@ def _drive_cascade(
             # :func:`_run_model`, which on multi-roll runs is too
             # late (storage→dispatch OOMs).
             self._prev_step_key: "str | None" = None
-            # Phase 2 — per-step level_key sidecar.  Populated when
+            # Per-step level_key sidecar.  Populated when
             # parking each step so the warm-path "keep one
             # ``Solution.highs`` + one ``flex_data_provider`` per level"
             # slim can iterate prior steps and resolve their level.
@@ -366,10 +367,8 @@ def _drive_cascade(
             # (effective_obj_scale) is invariant across rolls of the same
             # base solve, so we track which base solve names already have
             # ``scale_the_objective.csv`` written and skip subsequent
-            # rolls.  Phase 2b dropped the legacy diagnostic TXT report
-            # (``FLEXTOOL_SCALING_REPORT=1``); the autoscaler's per-solve
-            # YAML report (``solve_data/autoscale_<solve>.yaml``) is the
-            # replacement and is gated inside
+            # rolls.  The autoscaler's per-solve YAML report
+            # (``solve_data/autoscale_<solve>.yaml``) is gated inside
             # :func:`_autoscale_emit_layer1`.
             self._scale_csv_written: set[str] = set()
             # Autoscale console summary dedup: one line per base solve.
@@ -418,7 +417,7 @@ def _drive_cascade(
             self._autoscale_shape_cache: (
                 "dict[tuple, _AutoscaleShapeCacheEntry]"
             ) = {}
-            # Phase 4 Step 4b — in-process warm-start basis cache.  Keyed
+            # In-process warm-start basis cache.  Keyed
             # by the built LP's name-set fingerprint
             # (``Problem.basis_name_fingerprint``); each value is a
             # :class:`polar_high.NamedBasis` captured off a fresh build's
@@ -515,7 +514,7 @@ def _drive_cascade(
 
             Selected per solve from ``solve.decomposition = benders``.
             Decomposes over the groups whose
-            ``group.decomposition_method`` is ``benders_regional`` (the
+            ``group.decomposition_method`` is ``benders_regional`` in the scenario (the
             ``decomp_<REG>`` groups the PLEXOS-to-FlexTool writer emits),
             using the per-solve knobs resolved by
             :meth:`SolveConfig.benders_config_for`.
@@ -539,11 +538,9 @@ def _drive_cascade(
             (``--csv-dump``) once.  The :class:`BendersResult` is kept on ``self._benders_result`` for it.
             """
             from flextool.engine.solve._benders import solve_benders
-            from flextool.decomposition.region_filter import (
-                discover_decomposition_regions_from_db,
-            )
+            from flextool.engine.solve._region_filter import benders_regions
 
-            # Slice C Guard 2 (primary): Benders x genuine stochastics is
+            # Guard (primary): Benders x genuine stochastics is
             # not yet supported (the master's C_by_conn sum over all invest
             # periods would double-count exclusive branch futures — recourse
             # plan §4).  Flag-independent: it closes the today-untested
@@ -562,24 +559,12 @@ def _drive_cascade(
                     f"stochastic branches."
                 )
 
-            # Regions are discovered from the DB (the same source the
-            # group-level decomposition_method lives in).  The DB-driven
-            # run path (run_chain_from_db) always supplies ``db_url``; a
-            # caller that bypasses it cannot resolve the region groups, so
-            # fail with an actionable message rather than guess.
-            if db_url is None:
-                raise FlexToolConfigError(
-                    f"Solve '{base_solve_name}' requests "
-                    f"decomposition=benders but the run was started "
-                    f"without a database URL (db_url is None). Benders "
-                    f"region decomposition is only available on the "
-                    f"DB-driven run path (run_chain_from_db)."
-                )
-            regions = discover_decomposition_regions_from_db(db_url)
+            # The scenario's regions, from the input frames (alternatives layered as for any parameter).
+            regions = benders_regions(getattr(self.state, "current_provider", None))
             if len(regions) < 2:
                 raise FlexToolConfigError(
                     f"Solve '{base_solve_name}' requests "
-                    f"decomposition=benders but the model declares "
+                    f"decomposition=benders but the scenario declares "
                     f"{len(regions)} group(s) with "
                     f"decomposition_method='benders_regional' "
                     f"({regions or '(none)'}); at least two region groups "
@@ -726,6 +711,13 @@ def _drive_cascade(
                 tol=result.tol,
                 iterations=result.iterations,
             )
+            if result.master_near_optimal is not None:
+                # A master solve accepted near-optimal (the final solve's rule): W-0542 once for the solve, shared
+                # with the final solve's note.
+                note_solver_outcome(
+                    None, result.master_near_optimal, solve_name=complete_solve_name, solver="highs",
+                    noted=self.state.__dict__.setdefault("_solver_outcome_noted", set()),
+                )
 
             # Final summary — convergence + the valid LB/UB sandwich that
             # is the headline benefit of Benders over the subgradient path
@@ -737,7 +729,13 @@ def _drive_cascade(
                 f"{_tag} {_status} after {result.iterations}/{max_iter} "
                 f"iterations"
             )
-            _emit(f"{_tag}   lower bound (valid) = {_lb:.6g}")
+            _master_near = result.master_near_optimal
+            if _master_near is None:
+                _emit(f"{_tag}   lower bound (valid) = {_lb:.6g}")
+            else:   # the bound is the objective of a master solve that HiGHS did not certify optimal (W-0542)
+                _off = ("" if _master_near.pd_error is None
+                        else f" by up to {_master_near.pd_error:.2g} of the master objective")
+                _emit(f"{_tag}   lower bound (from a near-optimal master, can be off{_off}) = {_lb:.6g}")
             _emit(f"{_tag}   upper bound (best)  = {_ub:.6g}")
             _emit(
                 f"{_tag}   optimality gap      = {result.gap:.4g} "
@@ -863,7 +861,7 @@ def _drive_cascade(
                                         recorded: bool, bres, data) -> int:
             """The final solve of Benders solve *complete_solve_name* gave no accepted solution: W-0572, and the
             Benders step, its handoff and its run-record verdict stay (``benders.final_solve`` says it failed).
-            The run goes on (owner answer 287-Q6): the Benders result itself is valid.  The Benders solve writes
+            The run goes on (owner decision, item 287): the Benders result itself is valid.  The Benders solve writes
             its investment-only results (:meth:`_write_benders_invest_slice`): a later solve gives the dispatch; as
             the last solve, the run's tables are the investment-only ones (``write_outputs(investment_only=True)``)."""
             if not recorded:
@@ -894,23 +892,18 @@ def _drive_cascade(
             """The investment-only results of Benders solve *complete_solve_name* (no final solve result):
             its investment decisions, their costs and its objective (the upper bound) go to ``output_raw/``
             (:func:`~flextool.engine.output._benders_slice.write_benders_invest_slice`); its step gets
-            ``benders_results = "invest_slice"``.  A failed write is logged and leaves the step at ``"none"``."""
+            ``benders_results = "invest_slice"``.  A failed write stops the run."""
             from flextool.engine.output._benders_slice import write_benders_invest_slice
 
             _user = (state.solve.scale_the_objective.get(complete_solve_name)
                      or state.solve.scale_the_objective.get(re.sub(r"_roll_\d+$", "", complete_solve_name)))
-            try:
-                write_benders_invest_slice(
-                    bres.invest_solution_vars, bres.total_objective,
-                    work_folder=self.state.paths.work_folder, solve_name=complete_solve_name,
-                    flex_data=data, provider=getattr(self.state, "current_provider", None),
-                    scale_the_objective=_resolve_effective_obj_scale(_user),
-                    noise_floors=bres.invest_noise_floors,
-                )
-            except Exception as exc:  # noqa: BLE001 - as the monolithic writer: the run goes on, loudly
-                self.state.logger.error(
-                    f"writing the investment results of Benders solve {complete_solve_name} failed: {exc!r}")
-                return
+            write_benders_invest_slice(
+                bres.invest_solution_vars, bres.total_objective,
+                work_folder=self.state.paths.work_folder, solve_name=complete_solve_name,
+                flex_data=data, provider=getattr(self.state, "current_provider", None),
+                scale_the_objective=_resolve_effective_obj_scale(_user),
+                noise_floors=bres.invest_noise_floors,
+            )
             step = self._all_steps.get(complete_solve_name)
             if step is not None:
                 step.benders_results = "invest_slice"
@@ -1049,22 +1042,10 @@ def _drive_cascade(
             if _roll_idx is None:
                 _roll_idx = ""
             _t_build_start = time.perf_counter() if _phase_timing else 0.0
-            # Δ.12 — wire ``handoff=`` through ``load_flextool`` so the
-            # in-memory carriers from the prior solve flow into this
-            # solve's FlexData directly.  Replaces the previous
-            # implicit dependency on flextool's per-solve preprocessing
-            # rewriting ``solve_data/p_entity_*.csv`` between solves.
-            # After Δ.12 the cascade reads these four carrier-derived
-            # fields from the in-memory ``SolveHandoff`` rather than the
-            # workdir CSVs:
-            #
-            #   * ``p_entity_invested``
-            #   * ``p_entity_divested``
-            #   * ``p_entity_previously_invested_capacity``
-            #   * ``p_fix_storage_quantity``
-            #
-            # (``p_roll_continue_state`` comes from the carried
-            # ``handoff/roll_end_state`` key, ``RealizedTimeline.state_at``.)
+            # ``handoff=`` tells ``load_flextool`` that this sub-solve continues a handoff: it then reads the
+            # investment-chain carriers (``p_entity_invested`` / ``_divested`` / ``_previously_invested_capacity``)
+            # from the ``handoff/`` Provider keys the run model put for it (an ``override/`` value first), and
+            # applies the chain-carried constants of the handoff (``apply_existing_chain``).
             prior_for_load = (
                 self.state.handoffs.get(self.state.last_captured_solve)
                 if self.state.last_captured_solve is not None else None
@@ -1239,10 +1220,7 @@ def _drive_cascade(
                 check_committed_window_realized(data, *_window_check)
 
             # --- LP scaling -------------------------------------------------
-            # Phase 2b — the legacy ``scaling.analyze_solve`` /
-            # ``ScaleTable`` / ``resolve_effective_scaling`` pipeline has
-            # been retired in favour of the autoscale package; the
-            # cascade now resolves the per-solve effective objective
+            # The cascade resolves the per-solve effective objective
             # scale directly from the user's DB override (defaulting to
             # the legacy 1e-6 when absent) and lets autoscale Layer 3
             # handle residual cost / bound magnitudes inside HiGHS.
@@ -1330,17 +1308,9 @@ def _drive_cascade(
             user_obj_scale = state.solve.scale_the_objective.get(complete_solve_name)
             effective_obj_scale = _resolve_effective_obj_scale(user_obj_scale)
             _emit_provider_obj_scale(self.state, effective_obj_scale)
-            # ``user_bound_scale`` resolution priority:
-            # ``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` (the
-            # run's options) > autoscale Layer 3's automatic recommendation
-            # > HiGHS' own internal scaling.  The database has no
-            # ``user_bound_scale`` parameter.  HiGHS' "Consider setting the
-            # user_bound_scale option to <N>" warning still prints a
-            # value if any case slips through Layer 3; pass it via
-            # ``--user-bound-scale``.
-            user_bound_scale_override = _resolve_user_bound_scale_override(
-                run_options.value("user_bound_scale")
-            )
+            # ``user_bound_scale``: ``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` (an operator HiGHS
+            # option, ``_operator_highs_overrides``) > ``user_bound_scale`` in the solver options > autoscale
+            # Layer 3's automatic recommendation > HiGHS' default 0.
             _scaling_mode = _scaling_cfg.mode
 
             # Per-solve ``solver_arguments`` 1d-map (Batch C.1), listed first
@@ -1361,7 +1331,7 @@ def _drive_cascade(
             # LP.  Every other iteration — the first, any rolling roll
             # (``dt`` shifts), any changed field — builds a new LP.
             #
-            # Phase 3 — warm-LP is a HiGHS-only design (polar-high's
+            # Warm-LP is a HiGHS-only design (polar-high's
             # WarmProblem wraps a single live HiGHS instance).  When the
             # active solve picks a commercial solver we disable warm
             # reuse for this iteration, log a one-time warning, and
@@ -1413,11 +1383,6 @@ def _drive_cascade(
                     run_warnings.note("W-0553")
                     self._warm_disabled_softpromote_warned = True
                 _save_memory = True
-            if _bfinal is not None and _active_solver_cfg.name == "highs":
-                # The final solve of a Benders solve runs in the HiGHS child process (``cmd_solve_mps``): a model
-                # too big for the memory left after the Benders loop then fails that solve, which the run
-                # survives, instead of killing the run.
-                _save_memory = True
             warm_used = False
             warm_active = (
                 warm
@@ -1435,18 +1400,14 @@ def _drive_cascade(
                 # also what the fresh-build branch below applies.
                 highs_options = _solve_highs_options(
                     state, complete_solve_name,
-                    baseline=_baseline_highs_options(
-                        user_bound_scale_override=user_bound_scale_override,
-                        scaling_mode=_scaling_mode,
-                    ),
+                    baseline=_baseline_highs_options(scaling_mode=_scaling_mode),
                 )
                 solver_key = (
                     repr(effective_obj_scale),
                     repr(_scaling_mode),
-                    repr(user_bound_scale_override),
                     tuple(sorted((str(k), repr(v)) for k, v in highs_options.items())),
                 )
-                # Phase 4 Step 4b bookkeeping — ``did_fresh_build`` gates
+                # Warm-start basis bookkeeping — ``did_fresh_build`` gates
                 # the post-solve basis CAPTURE to fresh builds only (a warm
                 # reuse re-solves the identical LP, whose basis was already
                 # captured at its build); ``fresh_fp`` carries the name-set
@@ -1461,7 +1422,7 @@ def _drive_cascade(
                 )
                 if tried_warm and self._prior_solver_key != solver_key:
                     tried_warm = False
-                    state.logger.info(
+                    state.logger.debug(
                         "warm reuse fell back to COLD REBUILD for %s: the "
                         "solver configuration differs from the previous "
                         "sub-solve (solver options / scaling / "
@@ -1475,7 +1436,7 @@ def _drive_cascade(
                         warm_used = True
                     except _IncompatibleUpdate as _warm_exc:
                         # The normal outcome for every roll (``dt`` shifts),
-                        # so INFO, not WARNING.  The message names the first
+                        # so a debug line.  The message names the first
                         # differing FlexData field.
                         _log_cold_rebuild(
                             state.logger, self.__dict__.setdefault("_cold_rebuild_logged", set()),
@@ -1702,7 +1663,7 @@ def _drive_cascade(
                     # before HiGHS runs.
                     _autoscale_enforce_guard(_autoscale_guard, base_solve=base_solve_name)
                     _phase_prof("autoscale_done")
-                    # Phase 4 Step 4b — in-process warm-start basis
+                    # In-process warm-start basis
                     # INJECT (fresh build only).  Keyed on the LP name-set
                     # fingerprint, which is Layer-2-invariant, so it is
                     # computed HERE — after Layer 2 — to reuse the memoized
@@ -1746,7 +1707,7 @@ def _drive_cascade(
                                     self._warm_problem.set_named_basis(
                                         nb, policy="exact",
                                     )
-                                    self.state.logger.info(
+                                    self.state.logger.debug(
                                         "in-process warm-basis cache hit "
                                         "%s", fresh_fp,
                                     )
@@ -1790,7 +1751,7 @@ def _drive_cascade(
                 _sa_line = _format_solver_args_line(
                     _eff_touched, prefer_first=list(_solver_args_map or {}),
                     translated=_highs_echo_translations(
-                        self._warm_problem.problem, _eff_touched, complete_solve_name,
+                        self._warm_problem.problem, _eff_touched,
                     ),
                 )
                 _print_solver_args(_sa_line)
@@ -1871,7 +1832,7 @@ def _drive_cascade(
                     flex_data=data,
                 )
                 _phase_prof("unscale_done")
-                # Phase 4 Step 4b — in-process warm-start basis CAPTURE
+                # In-process warm-start basis CAPTURE
                 # (fresh build only).  ``sol.highs`` is the live retained
                 # handle (``WarmProblem.solve`` always keeps the solver),
                 # so ``get_named_basis`` succeeds.  Persist atomically to
@@ -1915,7 +1876,7 @@ def _drive_cascade(
                         os.replace(
                             _tmp, _bc_dir / f"{fresh_fp}.nbasis",
                         )
-                        self.state.logger.info(
+                        self.state.logger.debug(
                             "in-process warm-basis cache captured %s",
                             fresh_fp,
                         )
@@ -1962,10 +1923,7 @@ def _drive_cascade(
                     )
                 highs_options = _solve_highs_options(
                     state, complete_solve_name,
-                    baseline=_baseline_highs_options(
-                        user_bound_scale_override=user_bound_scale_override,
-                        scaling_mode=_scaling_mode,
-                    ),
+                    baseline=_baseline_highs_options(scaling_mode=_scaling_mode),
                 )
                 pb.set_solver_options(highs_options)
                 # ── DIAGNOSTIC: per-substep RSS in the pre-write_mps gap ──
@@ -2170,7 +2128,6 @@ def _drive_cascade(
                         # (``solve_via_subprocess``); the echo shows both.
                         _, _commercial_translated = _objective_options.translate_for_solver(
                             pb, _active_solver_cfg.name, "mps", _commercial_opts,
-                            solve_name=complete_solve_name,
                         )
                         _sa_line = _format_solver_args_line(
                             {o.name: o.value for o in _commercial_opts},
@@ -2183,7 +2140,7 @@ def _drive_cascade(
                     _eff_touched = _solve_highs_options(state, complete_solve_name, baseline=None)
                     _sa_line = _format_solver_args_line(
                         _eff_touched, prefer_first=list(_solver_args_map or {}),
-                        translated=_highs_echo_translations(pb, _eff_touched, complete_solve_name),
+                        translated=_highs_echo_translations(pb, _eff_touched),
                     )
                 # Scaling guard (before any solver runs; the raise is outside
                 # every ``except``).  First solve of a shape: judged from the
@@ -2242,9 +2199,9 @@ def _drive_cascade(
                 _phase_prof("autoscale_done")
                 if _autoscale_profile:
                     _ap("console_summary_done")
-                # Phase 3 — multi-solver dispatch.  ``run_one_solve`` calls
-                # ``pb.solve(keep_solver=True)`` for the default HiGHS path
-                # (byte-identical to the pre-Phase-3 behaviour); routes to
+                # Multi-solver dispatch.  ``run_one_solve`` calls
+                # ``pb.solve(keep_solver=True)`` for the default HiGHS path;
+                # routes to
                 # ``solve_via_subprocess`` (HiGHS CLI / commercial CLI) on
                 # every cold path, which always returns a real
                 # ``polar_high.Solution`` with the HiGHS instance read back
@@ -2257,8 +2214,8 @@ def _drive_cascade(
                 _t_solve_start = (
                     time.perf_counter() if _phase_timing else 0.0
                 )
-                # Pre-solve range capture: every cold path now goes
-                # subprocess, and the subprocess Solution carries no
+                # Pre-solve range capture: a subprocess (cold) solve's
+                # Solution carries no
                 # ``streamed_lp_ranges`` (polar-high populates that
                 # during its in-process streaming solve, which the
                 # subprocess child doesn't share with us).  Re-use the
@@ -2321,7 +2278,8 @@ def _drive_cascade(
                     from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError
                     from flextool.engine.solve._subprocess_solve import SolveOutcomeError
                     if isinstance(_solve_exc, MemoryError):
-                        # Writing the MPS of the whole model ran out of memory.
+                        # The whole model ran out of memory on its way to the solver (the in-process
+                        # HiGHS model or, with --save-memory, the MPS file).
                         pb = None
                         return self._benders_final_out_of_memory(complete_solve_name, _solve_exc,
                                                                  bres=_bfinal, data=data)
@@ -2380,8 +2338,7 @@ def _drive_cascade(
                 _phase_prof("unscale_done")
             # autoscale Layer 1 (detect) — log the four LP coefficient
             # ranges + trigger flag now that ``streamed_lp_ranges`` is
-            # populated.  Detection-only in Phase 1b; Layer 2 / Layer 3
-            # actions land in later phases.
+            # populated.  Detection only; Layer 2 / Layer 3 act elsewhere.
             _phase_prof("layer1emit_start")
             _autoscale_emit_layer1(
                 sol,
@@ -2446,10 +2403,8 @@ def _drive_cascade(
             #
             # Per-base-solve gating: the CSV value is invariant across
             # rolls of the same base solve, so emit it only on the first
-            # roll.  The legacy ``scaling_report.txt`` diagnostic (and
-            # its ``FLEXTOOL_SCALING_REPORT=1`` gate) was retired in
-            # Phase 2b — the autoscaler's per-solve YAML report (written
-            # from ``_autoscale_emit_layer1``) is the replacement.
+            # roll.  The autoscaler's per-solve YAML report is written
+            # from ``_autoscale_emit_layer1``.
             _t_scale_start = time.perf_counter() if _phase_timing else 0.0
             _write_csv = base_solve_name not in self._scale_csv_written
             if _write_csv:
@@ -2499,7 +2454,11 @@ def _drive_cascade(
                 if sol.obj is not None:
                     from flextool.engine.solve._benders_final import check_final_objective
                     _fobj = sol.obj / effective_obj_scale
-                    if not check_final_objective(_fobj, _bfinal.lower_bound, _bfinal.upper_bound):
+                    # A near-optimal final solve or master is off its optimum by up to its primal-dual error.
+                    _near = [a.pd_error or 0.0 for a in (_acc, _bfinal.master_near_optimal)
+                             if a is not None and a.near_optimal]
+                    if not check_final_objective(_fobj, _bfinal.lower_bound, _bfinal.upper_bound,
+                                                 solver_tolerance=sum(_near)):
                         run_warnings.warn(
                             "W-0572", solve=complete_solve_name,
                             problem=(f"objective {_fobj:.4g} outside "
@@ -2538,7 +2497,8 @@ def _drive_cascade(
                     _acc.message, extra={run_record.IN_SOLVE_RECORD: True},
                 )
             elif _acc.near_optimal:
-                self.state.logger.info(_acc.message)
+                # The user-visible note is W-0542 (note_solver_outcome below).
+                self.state.logger.debug(_acc.message)
             # One ``Note:`` on what a not-clean HiGHS outcome means for the
             # results (W-0540..W-0542), once per complete solve.  Diagnostic
             # only: a failure in it must not fail a run that has solved.
@@ -2591,48 +2551,36 @@ def _drive_cascade(
                 )
             # Emit TIER A ``output_raw`` artefacts BEFORE the in-memory
             # handoff is built.  ``write_all_handoffs`` (called by the
-            # adapter) refreshes ``solve_data/period_capacity.csv`` and
-            # other handoff CSVs; ``build_handoff_from_solution`` then
+            # adapter) refreshes the handoff CSVs; ``build_handoff_from_solution`` then
             # reads those refreshed files for the in-memory handoff.
             _t_wofs_start = time.perf_counter() if _phase_timing else 0.0
             _phase_prof("write_outputs_start")
-            try:
-                # Phase G — pass in-memory FlexData and the cascade-known
-                # ``is_first_solve`` boolean so handoff writers + extractors
-                # can short-circuit ~12 + ~10 per-iter CSV reads (audit:
-                # specs/in_memory_carriers_audit.md).  CSV fallback paths
-                # remain in place for callers that synthesize a Solution
-                # without a FlexData (e.g. unit tests).
-                _is_first = (
-                    self.state.last_captured_solve is None
-                    or len(self.state.handoffs or {}) == 0
-                )
-                # A roll of a planning stage of a market design writes no outputs: the result tables are the
-                # realization's (_run_model._market_clock).
-                if not is_planning_stage(self.state.solve, complete_solve_name):
-                    write_outputs_for_solve(
-                        sol,
-                        work_folder=self.state.paths.work_folder,
-                        solve_name=complete_solve_name,
-                        prior_handoff=prior,
-                        writer_state=writer_state,
-                        flex_data=data,
-                        is_first_solve=_is_first,
-                        scale_the_objective=effective_obj_scale,
-                        provider=getattr(
-                            self.state, "current_provider", None,
-                        ),
-                        csv_dump=getattr(self.state, "csv_dump", False),
-                        horizon_cstr_keys=_horizon_keys,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                # item 163 §3.5 / owner Q3: ERROR, not WARNING — the runner
-                # logger is pinned at ERROR (see RunnerState construction),
-                # so a WARNING here was invisible and a partial/missing
-                # output set went unnoticed. The run still continues.
-                self.state.logger.error(
-                    f"write_outputs_for_solve failed for "
-                    f"{complete_solve_name}: {exc}"
+            # Pass in-memory FlexData and the cascade-known
+            # ``is_first_solve`` boolean so handoff writers + extractors
+            # can short-circuit ~12 + ~10 per-iter CSV reads.  CSV fallback paths
+            # remain in place for callers that synthesize a Solution
+            # without a FlexData (e.g. unit tests).
+            _is_first = (
+                self.state.last_captured_solve is None
+                or len(self.state.handoffs or {}) == 0
+            )
+            # A roll of a planning stage of a market design writes no outputs: the result tables are the
+            # realization's (_run_model._market_clock).
+            if not is_planning_stage(self.state.solve, complete_solve_name):
+                write_outputs_for_solve(
+                    sol,
+                    work_folder=self.state.paths.work_folder,
+                    solve_name=complete_solve_name,
+                    prior_handoff=prior,
+                    writer_state=writer_state,
+                    flex_data=data,
+                    is_first_solve=_is_first,
+                    scale_the_objective=effective_obj_scale,
+                    provider=getattr(
+                        self.state, "current_provider", None,
+                    ),
+                    csv_dump=getattr(self.state, "csv_dump", False),
+                    horizon_cstr_keys=_horizon_keys,
                 )
             if _phase_timing:
                 _tr.record(
@@ -2645,7 +2593,7 @@ def _drive_cascade(
                 )
             _phase_prof("write_outputs_done")
 
-            # Phase 4 (Gap F) — thread the in-memory FlexData + the
+            # Thread the in-memory FlexData + the
             # upper-level parent handoff so the extractors / fix_storage
             # parent overlay skip their workdir CSV reads where the same
             # data is already in scope.  ``parent_handoff`` is the upper
@@ -2745,7 +2693,7 @@ def _drive_cascade(
             # the start of iter N" block has been retired.  Both paths
             # now do their slim AFTER ``Outputs written`` below:
             #
-            # * Warm path: per-level retention slim (Phase 2) — keeps
+            # * Warm path: per-level retention slim — keeps
             #   one ``Solution.highs`` + one ``flex_data_provider`` per
             #   live level, drops everything else.
             # * Cold path (``_save_memory``): eager prior-iter slim —
@@ -2753,40 +2701,6 @@ def _drive_cascade(
             #
             # Both blocks live at the bottom of this method, just after
             # the ``outputs_written_end`` memory checkpoint.
-            # Capture per-sub-solve decision-variable frames before the
-            # step is deposited.  Polar-high may release ``sol._vars``
-            # internally between sub-solves (a memory optimisation on
-            # the ``polar-high-opt`` branch), so the LAST iter is the
-            # only one whose live ``solution._vars`` survives to
-            # end-of-cascade.  End-of-cascade writers
-            # (``_entity_all_capacity`` and friends) need EACH sub-
-            # solve's own ``v_invest_p`` / ``v_invest_n`` /
-            # ``v_divest_p`` / ``v_divest_n`` and the built capacity
-            # retired so far ``v_divested_built_p`` / ``v_divested_built_n`` and
-            # the extended capacity ``v_extended_p`` / ``v_extended_n``;
-            # snapshot those long-form polars frames here so they survive
-            # the between-solve release.  Cost: 6 small DataFrames per
-            # sub-solve (typically a few hundred rows each).  See
-            # :class:`SnapshotSolution` for the wrapper consumers read.
-            captured_vars: "dict[str, pl.DataFrame]" = {}
-            _phase_prof("captured_vars_start")
-            if sol is not None and getattr(sol, "_vars", None):
-                for _vname in (
-                    "v_invest_p", "v_invest_n",
-                    "v_divest_p", "v_divest_n",
-                    "v_divested_built_p", "v_divested_built_n",
-                    "v_extended_p", "v_extended_n",
-                ):
-                    if _vname in sol._vars:
-                        try:
-                            captured_vars[_vname] = sol.value(_vname)
-                        except Exception:  # noqa: BLE001
-                            # Best-effort: if a variable can't be
-                            # materialised here, the end-of-cascade
-                            # writer's empty-fallback branch handles
-                            # it (see ``_entity_all_capacity._try_value``).
-                            pass
-            _phase_prof("captured_vars_done")
             # The final solve of a Benders solve overwrites the Benders step of the same name; it keeps the
             # Benders verdict (``optimal`` = converged, no near-optimal) for the CLI exit-code scan.
             _benders_fields = {} if _bfinal is None else {
@@ -2818,12 +2732,11 @@ def _drive_cascade(
                 flex_data_provider=getattr(
                     self.state, "current_provider", None,
                 ),
-                captured_vars=captured_vars,
             )
             # Track the just-parked step_key so the next iter can slim
             # THIS iter's Solution (see block above).
             self._prev_step_key = step_key
-            # Phase 2 — record this step's level_key for the warm-path
+            # Record this step's level_key for the warm-path
             # per-level slim below.  ``state._current_level_key`` was
             # set by ``_run_model`` immediately before this call.
             _this_level_key = getattr(
@@ -2852,7 +2765,7 @@ def _drive_cascade(
                     "outputs_written_end", self.state.logger,
                     user_label="Outputs written",
                 )
-            # Phase 2 — warm-path per-level retention slim.  Per the
+            # Warm-path per-level retention slim.  Per the
             # user's design:
             #
             # * Keep ONE ``Solution.highs`` (the live ``polar_high.Solution``
@@ -2877,11 +2790,9 @@ def _drive_cascade(
             # future concern, explicitly out of scope per the user.
             #
             # ``keep_solutions=True`` opts out of per-iter slimming
-            # entirely — callers like ``tests/_scenario_cases.py`` and
-            # any other ``solve_steps``-style end-of-cascade walker
-            # union per-step ``flex_data`` + ``solution`` after the
-            # cascade returns and would crash on the nulled fields
-            # otherwise.
+            # entirely — for callers (tests, tools) that read every
+            # step's ``flex_data`` + ``solution`` after the cascade
+            # returns and would crash on the nulled fields otherwise.
             if not _save_memory and not keep_solutions:
                 _all_level_keys = getattr(
                     self.state, "_all_level_keys", ()
@@ -2965,10 +2876,9 @@ def _drive_cascade(
                                 # per-roll floor-ratchet release.  Warm
                                 # reuse is unaffected — it runs off
                                 # ``self._warm_problem``, never off parked
-                                # step solutions; and ``handoff`` /
-                                # ``captured_vars`` (the only per-step state
-                                # later consumers need) live on the step,
-                                # not inside ``solution``.
+                                # step solutions; and ``handoff`` (the only
+                                # per-step state later consumers need) lives
+                                # on the step, not inside ``solution``.
                                 _step.solution = None
                             except Exception:  # noqa: BLE001
                                 pass
@@ -2994,8 +2904,6 @@ def _drive_cascade(
             #   / ``getLp().row_names_``) — done.
             # * ``build_handoff_from_solution`` — done; carrier stored
             #   in ``step.handoff`` survives this slim.
-            # * ``captured_vars`` snapshot — done; lives on
-            #   ``step.captured_vars`` independently of ``sol._vars``.
             #
             # On cold the cascade rebuilds the LP from scratch every
             # sub-solve (warm reuse is disabled via the
@@ -3045,7 +2953,7 @@ def _drive_cascade(
     # callers want to inspect it.
     state.handoffs = runner.state.handoffs
 
-    # Phase C.5 — slim every step except the LAST, releasing the heaviest
+    # Slim every step except the LAST, releasing the heaviest
     # per-step state (Solution + FlexData + FlexDataProvider) once
     # downstream consumers (handoff extraction, raw-output write) have
     # run for that sub-solve.  ``keep_solutions=True`` opts out — used

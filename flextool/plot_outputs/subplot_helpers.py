@@ -6,6 +6,12 @@ Functions
 _calculate_grid_layout  Grid dimensions (n_rows, n_cols) from n_subs and subplots_per_row.
 _get_unique_levels      Unique subplot values from DataFrame column index (integer indices).
 _extract_subplot_data   Unified .xs() extraction returning always a DataFrame, never a Series.
+split_bar_subplot       A bar subplot split into chunks of at most ``max_items_per_plot`` bars.
+bar_visual_items        The bars of a bar subplot (labels × grouped bars).
+batch_bar_subplots      Bar subplots batched into files (``max_subplots_per_file``, ``max_items_per_subplot_column``).
+
+The bar planning helpers serve both the viewer's plan (``plan/_bar_plan.py``) and the PNG writer
+(``plot_bars.build_bar_figures``), so both split and batch alike.
 """
 
 import pandas as pd
@@ -65,26 +71,33 @@ def _calculate_grid_layout(n_subs: int, subplots_per_row: int) -> tuple[int, int
     return n_rows, n_cols
 
 
-def _sort_subs(subs: list) -> list:
-    """Return subplot identifiers sorted alphabetically (case-insensitive).
+def _sort_subs(subs: list, order: list | None = None) -> list:
+    """Return subplot identifiers in display order: the values listed in *order* (a plot's ``subplot_order``) first,
+    in that order, then the others alphabetically (case-insensitive).
 
     Handles the three shapes :func:`_get_unique_levels` may return:
 
     * ``[None]`` — a single un-split subplot; returned as-is.
-    * list of scalars — sorted by lowercased string form.
-    * list of tuples — sorted element-wise by lowercased string form so
-      multi-level subplot titles order like "a | x", "a | y", "b | x".
+    * list of scalars — ordered by the value.
+    * list of tuples — ordered level by level, so multi-level subplot titles order like "a | x", "a | y", "b | x"
+      (*order* applies to the values of every level).
 
     Used wherever subplot identifiers drive the final display order (both
     the viewer's PlotPlan and the PNG builders) so the two render paths
     agree.
     """
+    rank = {str(v): i for i, v in enumerate(order or [])}
+
+    def value_key(v):
+        text = str(v)
+        return (0, rank[text], '') if text in rank else (1, 0, text.lower())
+
     def key(sub):
         if sub is None:
-            return ("",)
+            return ((1, 0, ''),)
         if isinstance(sub, tuple):
-            return tuple(str(v).lower() for v in sub)
-        return (str(sub).lower(),)
+            return tuple(value_key(v) for v in sub)
+        return (value_key(sub),)
     return sorted(subs, key=key)
 
 
@@ -135,3 +148,105 @@ def _extract_subplot_data(df: pd.DataFrame, sub, sub_levels: list) -> pd.DataFra
     if isinstance(result, pd.Series):
         result = result.to_frame()
     return result
+
+
+def _count_grouped_bars(df_check: pd.DataFrame, grouped_bar_levels, grouped_bar_level_names) -> int:
+    """Count grouped bar members in a DataFrame (the bars drawn at each label of a grouped-bar subplot)."""
+    if not grouped_bar_levels:
+        return 1
+    if isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_level_names:
+        if len(grouped_bar_level_names) == 1:
+            return len(df_check.columns.get_level_values(
+                grouped_bar_level_names[0]).unique())
+        gf = df_check.columns.to_frame()[grouped_bar_level_names].drop_duplicates()
+        return len(gf)
+    elif not isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_levels:
+        return len(df_check.columns.unique())
+    return 1
+
+
+def split_bar_subplot(
+    df_sub: pd.DataFrame, title: str | None, max_items: int, n_expand_groups: int, expand_level_name,
+    has_expand: bool, n_grouped: int,
+) -> list[tuple[str | None, pd.DataFrame]]:
+    """``(title, frame)`` chunks of bar subplot *df_sub* holding at most *max_items* bars each (``max_items_per_plot``;
+    falsy: no split).  A subplot draws its rows × *n_expand_groups* labels, *n_grouped* bars at each label (grouped
+    bars; 1 otherwise).  A subplot over the limit is split by expand groups first (titles ``<title>_<i>``), then by
+    rows (``<title>_<i>`` without expand groups, ``<title>_<i>.<j>`` within one); a label's grouped bars stay together.
+    """
+    n_rows = len(df_sub)
+    n_grouped = max(n_grouped, 1)
+    if not max_items or n_rows * max(n_expand_groups, 1) * n_grouped <= max_items:
+        return [(title, df_sub)]
+    rows_per_chunk = max(1, max_items // n_grouped)
+    chunks: list[tuple[str | None, pd.DataFrame]] = []
+    if has_expand and n_expand_groups > 1:
+        max_groups = max(1, max_items // max(n_rows * n_grouped, 1))
+        multi = isinstance(df_sub.columns, pd.MultiIndex)
+        all_groups = (df_sub.columns.get_level_values(expand_level_name) if multi else df_sub.columns).unique().tolist()
+        for gi, grp_start in enumerate(range(0, len(all_groups), max_groups)):
+            grp_chunk = all_groups[grp_start:grp_start + max_groups]
+            mask = (df_sub.columns.get_level_values(expand_level_name) if multi else df_sub.columns).isin(grp_chunk)
+            chunk = df_sub.loc[:, mask]
+            if n_rows > rows_per_chunk:
+                for ri in range(0, n_rows, rows_per_chunk):
+                    part = f"{gi + 1}.{ri // rows_per_chunk + 1}"
+                    chunks.append((f"{title}_{part}" if title else part, chunk.iloc[ri:ri + rows_per_chunk]))
+            else:
+                chunks.append((f"{title}_{gi + 1}" if title else None, chunk))
+    elif n_rows > rows_per_chunk:
+        for i in range(0, n_rows, rows_per_chunk):
+            chunks.append((f"{title}_{i // rows_per_chunk + 1}" if title else None, df_sub.iloc[i:i + rows_per_chunk]))
+    else:
+        chunks.append((title, df_sub))
+    return chunks
+
+
+def bar_visual_items(df_sub: pd.DataFrame, expand_axis_level_names: list, n_grouped: int) -> int:
+    """The bars of bar subplot *df_sub*: its labels (rows, per expand group) × *n_grouped* bars at each label."""
+    n_grouped = max(n_grouped, 1)
+    if not expand_axis_level_names:
+        return max(len(df_sub), 1) * n_grouped
+    if not isinstance(df_sub.columns, pd.MultiIndex):
+        # Single-level columns: each unique value is its own expand group, each contributing one row-set of labels.
+        return max(len(df_sub) * len(df_sub.columns.unique()), 1) * n_grouped
+    count = 0
+    if len(expand_axis_level_names) == 1:
+        groups = df_sub.columns.get_level_values(expand_axis_level_names[0]).unique()
+    else:
+        gf = df_sub.columns.to_frame()[expand_axis_level_names].drop_duplicates()
+        groups = [tuple(r) for r in gf.values]
+    level = expand_axis_level_names[0] if len(expand_axis_level_names) == 1 else expand_axis_level_names
+    for grp in groups:
+        try:
+            df_g = df_sub.xs(grp, level=level, axis=1)
+        except KeyError:
+            continue
+        count += len(df_g)
+    return max(count, 1) * n_grouped
+
+
+def batch_bar_subplots(
+    visual_items: list[int], subplots_per_row: int, max_per_file: int, col_limit: int,
+) -> list[list[int]]:
+    """Positions of the bar subplots (with *visual_items* bars each) in each file: whole grid rows of
+    *subplots_per_row*, a new file when a row would exceed *max_per_file* subplots or put more than *col_limit*
+    bars (falsy: no limit) in a grid column of the file."""
+    spr = max(subplots_per_row, 1)
+    batches: list[list[int]] = []
+    current: list[int] = []
+    col_counts = [0] * spr
+    for start in range(0, len(visual_items), spr):
+        row = list(range(start, min(start + spr, len(visual_items))))
+        exceeds = len(current) + len(row) > max_per_file or (
+            col_limit and current and any(col_counts[j] + visual_items[i] > col_limit for j, i in enumerate(row)))
+        if exceeds and current:
+            batches.append(current)
+            current = []
+            col_counts = [0] * spr
+        current.extend(row)
+        for j, i in enumerate(row):
+            col_counts[j] += visual_items[i]
+    if current:
+        batches.append(current)
+    return batches

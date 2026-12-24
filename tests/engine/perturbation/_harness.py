@@ -6,8 +6,8 @@ Pattern:
      needed for the closed-form delta.
   3. Build a perturbed ``FlexData`` by scaling exactly one parameter.
   4. Solve perturbed.
-  5. Predict ``expected_delta`` analytically (see
-     ``audit/objective_audit.md`` for the term-by-term factor lists).
+  5. Predict ``expected_delta`` analytically (the term-by-term
+     factors are in ``decomposition/_components.py``).
   6. Assert actual delta == expected delta within ``1e-6`` rel.
 
 A failing test names the exact missing/wrong factor.

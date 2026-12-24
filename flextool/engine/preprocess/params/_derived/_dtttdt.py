@@ -13,8 +13,9 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read, _try_param
+from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._derived._active_steps import _dt_period_active_steps
+from flextool.engine.preprocess.params._per_solve_sets import timeline_steps_lf
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +31,7 @@ def _roll_first_step_link(workdir: "Path | None", provider: "object | None") -> 
     path = Path(workdir) / "solve_data" / "roll_first_step_link.csv"
     if not _provider_has_key(provider, path):
         return None
-    return _provider_read(provider, path)
+    return _provider_frame(provider, path)
 
 
 def _rp_block_first_utf8(workdir: "Path | None", provider: "object | None") -> "pl.DataFrame | None":
@@ -40,41 +41,23 @@ def _rp_block_first_utf8(workdir: "Path | None", provider: "object | None") -> "
     path = Path(workdir) / "solve_data" / "rp_block_first.csv"
     if not _provider_has_key(provider, path):
         return None
-    try:
-        df = _provider_read(provider, path)
-    except Exception:
-        return None
+    df = _provider_frame(provider, path)
     if df.height == 0:
         return None
     return df.select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
 
 
-def dtttdt_from_source(source: "InputSource",
-                          active_solve: str | None,
-                          workdir: Path | None = None,
-                          *,
-                          ctx: "SolveContext | None" = None,
-                          provider: "object | None" = None,
-                          ) -> pl.DataFrame | None:
-    """The ``dtttdt`` lag frame of :func:`dtttdt_with_jump_from_source` without its ``jump`` column."""
-    df = dtttdt_with_jump_from_source(source, active_solve, workdir, ctx=ctx, provider=provider)
-    return None if df is None else df.drop("jump")
-
-
 def _timeline_start_hours(source: "InputSource") -> "dict[tuple[str, str], float]":
-    """``{(timeline, t): start hour}`` of every raw timeline step (cumulative ``timestep_duration`` in the rank
-    order of :func:`_dt_period_active_steps`, i.e. sorted by step name within the timeline)."""
-    tl_dur = _try_param(source, "timeline", "timestep_duration")
-    if tl_dur is None:
+    """``{(timeline, t): start hour}`` of every raw timeline step (cumulative ``timestep_duration`` along the
+    timeline's list, :func:`._per_solve_sets.timeline_steps_lf`)."""
+    tl = timeline_steps_lf(source)
+    if tl is None:
         return {}
-    step_col = next((c for c in ("t", "step", "timestep", "x") if c in tl_dur.columns and c not in ("name", "value")),
-                    None)
-    if step_col is None:
-        return {}
-    df = (tl_dur.select(pl.col("name").cast(pl.Utf8).alias("tl"), pl.col(step_col).cast(pl.Utf8).alias("t"),
-                        pl.col("value").cast(pl.Float64).alias("dur"))
-          .sort("tl", "t")
-          .with_columns(start=(pl.col("dur").cum_sum().over("tl") - pl.col("dur"))))
+    df = (tl.select(pl.col("timeline").cast(pl.Utf8).alias("tl"), pl.col("t").cast(pl.Utf8),
+                    pl.col("step_duration").alias("dur"), "rank")
+          .sort("tl", "rank")
+          .with_columns(start=(pl.col("dur").cum_sum().over("tl") - pl.col("dur")))
+          .collect())
     return {(tl, t): h for tl, t, h in df.select("tl", "t", "start").iter_rows()}
 
 
@@ -146,7 +129,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
     anchor_order: list[str] = []
     pbf: pl.DataFrame | None = None
     period_col, branch_col = "period", "branch"
-    # Path B Cat B: prefer ctx.period_branch (schema [d_anchor, b]); it is
+    # Prefer ctx.period_branch (schema [d_anchor, b]); it is
     # null-free (under axis Enums its loader raises on a label outside the
     # ``d_anchor`` / ``branch`` vocabulary).  Without a ctx frame, read the
     # provider/workdir CSV.
@@ -157,11 +140,8 @@ def dtttdt_with_jump_from_source(source: "InputSource",
             period_col, branch_col = "d_anchor", "b"
     if pbf is None and workdir is not None:
         pb_path = Path(workdir) / "solve_data" / "period__branch.csv"
-        if _provider_has_key(provider, pb_path):  # Phase E-j — seed-aware
-            try:
-                pbf = _provider_read(provider, pb_path)
-            except Exception:
-                pbf = None
+        if _provider_has_key(provider, pb_path):  # seed-aware
+            pbf = _provider_frame(provider, pb_path)
     if pbf is not None and pbf.height > 0:
         pb_rows = list(zip(pbf[period_col].to_list(),
                               pbf[branch_col].to_list()))
@@ -186,12 +166,9 @@ def dtttdt_with_jump_from_source(source: "InputSource",
     if not time_branch_of and workdir is not None:
         sbtb_path = (Path(workdir) / "solve_data"
                      / "solve_branch__time_branch.csv")
-        if _provider_has_key(provider, sbtb_path):  # Phase E-j — seed-aware
-            try:
-                sbtb_df = _provider_read(provider, sbtb_path)
-            except Exception:
-                sbtb_df = None
-            if (sbtb_df is not None and sbtb_df.height > 0
+        if _provider_has_key(provider, sbtb_path):  # seed-aware
+            sbtb_df = _provider_frame(provider, sbtb_path)
+            if (sbtb_df.height > 0
                     and "period" in sbtb_df.columns
                     and "branch" in sbtb_df.columns):
                 time_branch_of = dict(zip(sbtb_df["period"].to_list(),
@@ -204,7 +181,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
         # periods from their own branch chain — the exact silent
         # truncation bug this walk repairs — so raise instead.
         raise ValueError(
-            "dtttdt_from_source: period__branch declares branch periods "
+            "dtttdt_with_jump_from_source: period__branch declares branch periods "
             f"({sorted(branch_anchor)}) but solve_branch__time_branch is "
             "missing or empty — cannot resolve cross-period wrap "
             "predecessors for branch periods.  The per-solve emitter "
@@ -248,12 +225,11 @@ def dtttdt_with_jump_from_source(source: "InputSource",
                 # first period, so link its first step to the nearest
                 # anchor STRICTLY BEFORE the copy's own anchor — the copy
                 # inherits the shared pre-reveal trunk end-state (two-stage
-                # storage-state non-anticipativity, Slice E design §5.2).
+                # storage-state non-anticipativity).
                 # FIRST-PERIOD fan: the copy's anchor IS the first period
                 # → empty range → wrap_period stays == period (self-wrap,
-                # byte-parity with the pre-Slice-E behaviour).  This mirror
-                # of ``make_step_jump`` is pinned by the Step-0.5 parity
-                # guard.
+                # as without a mid-horizon reveal).  This mirrors
+                # ``make_step_jump``.
                 p_anchor = branch_anchor.get(period)
                 anchor_steps = per_period.get(p_anchor) or [] if p_anchor is not None else []
                 if p_anchor in period_order and anchor_steps and anchor_steps[-1][1] < steps[0][1]:
@@ -441,11 +417,12 @@ def period_block_family_from_source(source: "InputSource",
 
 
 def dtttdt_forward_only_from_dtttdt(dtttdt: pl.DataFrame | None,
+                                    dt: pl.DataFrame,
                                     first_periods: "list[str] | None" = None,
                                     ) -> pl.DataFrame | None:
-    """``dtttdt`` sorted by (d, t), .slice(1) — drops the first wrap row
-    so bind_forward_only nodes don't carry a state-change term across
-    the very first step of the first period (mod:2188).
+    """``dtttdt`` without the row of the solve's first step (the first step of ``dt``, solve order), so
+    bind_forward_only nodes don't carry a state-change term across the very first step of the first period
+    (mod:2188).
 
     *first_periods* are the periods of ``period_first_of_solve``.  When a
     stochastic fan opens in the solve's first period there are several
@@ -454,15 +431,20 @@ def dtttdt_forward_only_from_dtttdt(dtttdt: pl.DataFrame | None,
     """
     if dtttdt is None or dtttdt.height == 0:
         return None
-    out = dtttdt.sort("d", "t").slice(1)
+    from flextool.engine.preprocess._step_relations import first_steps, step_position
+    keys = step_position(dt)
+    drop = keys.head(1).select("d", "t")
     if first_periods is not None and len(first_periods) > 1:
-        firsts = (dtttdt.filter(pl.col("d").cast(pl.Utf8).is_in([str(p) for p in first_periods]))
-                  .group_by("d").agg(pl.col("t").min()))
-        out = out.join(firsts, on=["d", "t"], how="anti")
+        fan = keys.filter(pl.col("d").is_in([str(p) for p in first_periods])).select("d", "t")
+        drop = pl.concat([drop, first_steps(fan, dt)]).unique()
+    out = (dtttdt.with_columns(__d=pl.col("d").cast(pl.Utf8), __t=pl.col("t").cast(pl.Utf8))
+           .join(drop.rename({"d": "__d", "t": "__t"}), on=["__d", "__t"], how="anti")
+           .select(dtttdt.columns))
     return out if out.height > 0 else None
 
 
 def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
+                                    dt: pl.DataFrame,
                                     first_periods: "list[str] | None" = None,
                                     ) -> pl.DataFrame | None:
     """``dtttdt`` with the bind_within_solve wrap of a stochastic fan in the solve's first period; None when the
@@ -472,20 +454,22 @@ def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
     forecast branch periods (the roots; the period label has no steps).  ``dtttdt`` (``make_step_jump``) wraps the
     first step of each root to the root's own last step.  bind_within_solve closes one loop per path instead: the
     first step of each root continues from the last step of the last period on its own path (the leaf the root's
-    continuation branch periods lead to; with several, the last in name order).  A root that is its own leaf (a
+    continuation branch periods lead to; with several, the last in solve order).  A root that is its own leaf (a
     single-period solve) keeps its wrap, so only a fan in the first period of a multi-period solve gives a frame.
     The tree is read from the first-step rows of ``dtttdt``: a period whose first step continues from another
-    period is its child.  A period's first and last steps are its smallest and largest time steps (as
-    :func:`dtttdt_forward_only_from_dtttdt` takes the first).
+    period is its child.  A period's first and last steps are its first and last steps in ``dt`` (solve order).
     """
     if dtttdt is None or dtttdt.height == 0 or first_periods is None or len(first_periods) < 2:
         return None
+    from flextool.engine.preprocess._step_relations import first_steps, last_steps, period_position
     roots = [str(p) for p in first_periods]
+    order = {p: i for i, p in enumerate(period_position(dt)["d"].to_list())}
     u = dtttdt.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
                       _dp=pl.col("d_previous").cast(pl.Utf8))
-    span = u.group_by("_d").agg(_first=pl.col("_t").min(), _last=pl.col("_t").max())
-    last = dict(span.select("_d", "_last").iter_rows())
-    first = dict(span.select("_d", "_first").iter_rows())
+    own = u.select(d="_d", t="_t")
+    first = dict(first_steps(own, dt).iter_rows())
+    last = dict(last_steps(own, dt).iter_rows())
+    span = pl.DataFrame({"_d": list(first), "_first": list(first.values())}, schema={"_d": pl.Utf8, "_first": pl.Utf8})
     children: dict[str, list[str]] = {}
     for d_name, d_prev in (u.join(span.select("_d", _t=pl.col("_first")), on=["_d", "_t"], how="semi")
                            .select("_d", "_dp").unique().iter_rows()):
@@ -504,9 +488,9 @@ def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
                 stack.extend(kids)
             else:
                 leaves.append(node)
-        # Convention: with several leaves, the last in sorted name order (as core._storage_state._eq_storage_within_solve_path_end
+        # Convention: with several leaves, the last in solve order (as core._storage_state._eq_storage_within_solve_path_end
         # picks d*).
-        return max(leaves)
+        return max(leaves, key=lambda p: (order.get(p, len(order)), p))
 
     relink = {r: leaf_of(r) for r in roots if r in last}
     relink = {r: leaf for r, leaf in relink.items() if leaf != r}
@@ -530,22 +514,24 @@ def read_period_first_of_solve(sd: Path, *, provider: "object | None" = None) ->
     p = Path(sd) / "period_first_of_solve.csv"
     if not _provider_has_key(provider, p):
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0 or "period" not in df.columns:
         return None
     return [str(x) for x in df["period"].to_list()]
 
 
 def dtttdt_block_interior_from_dtttdt(dtttdt: pl.DataFrame | None,
-                                          period_block_time: pl.DataFrame
-                                              | None = None,
-                                          ) -> pl.DataFrame | None:
+                                      dt: pl.DataFrame,
+                                      period_block_time: pl.DataFrame | None = None,
+                                      ) -> pl.DataFrame | None:
     """Interior-of-block dtttdt rows of the ``bind_intraperiod_blocks`` timeset blocks.
 
       1. **One block per period** (or no *period_block_time*): keep dtttdt rows where
          ``t_previous_within_timeset == t_previous`` (jump=1 interior, not a boundary).
-      2. **Several timeset blocks per period**: for each (d, b_first) of *period_block_time*, consecutive
-         sorted t's give (d, t, t_previous) — the same set as branch 1, built from the blocks.
+      2. **Several timeset blocks per period**: for each (d, b_first) of *period_block_time*, its consecutive
+         steps (in ``dt``, solve order) give (d, t, t_previous) — the same set as branch 1, built from the blocks.
+         Every step of *period_block_time* is a step of ``dt`` (both from the solve's active steps); one that is
+         not is an internal error.
     """
     if dtttdt is None or dtttdt.height == 0:
         return None
@@ -559,8 +545,15 @@ def dtttdt_block_interior_from_dtttdt(dtttdt: pl.DataFrame | None,
         if nb is not None and nb > 1:
             multi_res = True
     if multi_res and period_block_time is not None:
+        from flextool.engine.preprocess._step_relations import step_position
         rows: list[tuple[str, str, str]] = []
-        pbt_sorted = period_block_time.sort("d", "b_first", "t")
+        pbt_sorted = (period_block_time
+                      .with_columns(__d=pl.col("d").cast(pl.Utf8), __t=pl.col("t").cast(pl.Utf8))
+                      .join(step_position(dt).rename({"d": "__d", "t": "__t", "pos": "__pos"}),
+                            on=["__d", "__t"], how="left")
+                      .sort("__pos"))
+        if pbt_sorted["__pos"].null_count() > 0:
+            raise ValueError("dtttdt_block_interior_from_dtttdt: period_block_time has steps that are not in dt")
         for (dval, bf), grp in pbt_sorted.group_by(
                 ["d", "b_first"], maintain_order=True):
             ts = grp["t"].to_list()
@@ -580,6 +573,7 @@ def dtttdt_block_interior_from_dtttdt(dtttdt: pl.DataFrame | None,
 
 
 def dtttdt_block_lag_from_dtttdt(dtttdt: pl.DataFrame | None,
+                                 dt: pl.DataFrame,
                                  period_block_time: pl.DataFrame | None,
                                  chained: pl.DataFrame | None = None,
                                  period_branch: pl.DataFrame | None = None,
@@ -600,14 +594,14 @@ def dtttdt_block_lag_from_dtttdt(dtttdt: pl.DataFrame | None,
         return None
     from flextool.engine.preprocess.flex_data._readers import _within_period_lag
 
-    lag = _within_period_lag(dtttdt, period_branch)
+    lag = _within_period_lag(dtttdt, period_branch, dt)
     if lag is None:
         return None
     loop = lag.select("d", "t", "d_previous", pl.col("t_previous_within_period").alias("t_previous_within_solve"))
     if chained is not None and chained.height > 0:
         names = [str(x) for x in chained["d"].to_list()]
         loop = loop.filter(~pl.col("d").cast(pl.Utf8).is_in(names))
-        fwd = dtttdt_forward_only_from_dtttdt(dtttdt)
+        fwd = dtttdt_forward_only_from_dtttdt(dtttdt, dt)
         if fwd is not None:
             chain = (fwd.filter(pl.col("d").cast(pl.Utf8).is_in(names))
                      .select([pl.col(c).cast(loop.schema[c], strict=False) for c in loop.columns]))

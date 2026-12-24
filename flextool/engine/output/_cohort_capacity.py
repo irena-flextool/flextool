@@ -83,7 +83,8 @@ def cohort_capacity(cohort: pl.DataFrame,
     capacity is reported under the plant in service then (``y_on[g] ≤ y[d] < y_eol[g]``), the first plant with the
     root's kind, a later one as ``replacement``; other cohorts under their own row.  ``kind``: existing /
     invested / replacement / extension; ``built`` false for the existing capacity and its chain; ``d_on`` the period
-    the cohort (plant) comes online in, ``d_eol`` the period its life ends at (null at or past the horizon end)."""
+    the cohort (plant) comes online in, ``d_eol`` the period its life ends at (null at or past the horizon end).
+    Rows by entity, period (in the order of ``periods``), start of operation (run year) and cohort."""
     periods = [str(d) for d in periods]
     out_empty = pl.DataFrame(schema=COHORT_CAPACITY_SCHEMA)
     if not periods:
@@ -169,8 +170,10 @@ def cohort_capacity(cohort: pl.DataFrame,
     out = pl.concat([single, plants], how="vertical_relaxed").select(
         *(pl.col(c).cast(t) for c, t in COHORT_CAPACITY_SCHEMA.items()))
     order = {d: i for i, d in enumerate(periods)}
-    return (out.with_columns(_o=pl.col("d").replace_strict(order, default=len(order), return_dtype=pl.Int64))
-               .sort("e", "_o", "d_on", "cohort").drop("_o"))
+    return (out.with_columns(_o=pl.col("d").replace_strict(order, default=len(order), return_dtype=pl.Int64),
+                             _o_on=pl.col("d_on").replace_strict({d: float(y) for d, y in years.items()},
+                                                                 default=float("inf"), return_dtype=pl.Float64))
+               .sort("e", "_o", "_o_on", "d_on", "cohort").drop("_o", "_o_on"))
 
 
 def _decision_mw(sol: "Solution", flex_data, name: str, keys: tuple[str, ...]) -> pl.DataFrame:
@@ -227,7 +230,9 @@ def solve_cohort_capacity(sol: "Solution", flex_data, provider) -> "pl.DataFrame
     if sol is None or provider is None or pre_param is None:
         return None
     years = solve_run_years(provider)
-    periods = as_names(flex_data.p_period_share.frame.select("d"), ("d",))["d"].to_list()
+    from flextool.engine.preprocess._step_relations import in_solve_order
+
+    periods = in_solve_order(as_names(flex_data.p_period_share.frame.select("d"), ("d",)), flex_data.dt)["d"].to_list()
     cohort, alive = getattr(flex_data, "cohort", None), getattr(flex_data, "cohort_alive", None)
     if cohort is None or alive is None:
         # A solve without investment or retirement (a dispatch solve): the run's existing cohorts and the carried

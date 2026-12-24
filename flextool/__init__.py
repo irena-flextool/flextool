@@ -37,7 +37,7 @@ def _ensure_polars_runtime() -> str:
 # not imported then.
 if _ensure_polars_runtime() != "diagnostics":
     # jemalloc decay config for polars, applied BEFORE the first ``import polars``
-    # (which happens transitively in the imports below).  polars statically links
+    # (below).  polars statically links
     # jemalloc and reads ``_RJEM_MALLOC_CONF`` once, when its runtime library
     # loads; polars 1.x's own values are ``dirty_decay_ms:500,muzzy_decay_ms:-1``,
     # and muzzy -1 leaves freed pages resident (MADV_FREE) for good (polars 2.x
@@ -85,16 +85,29 @@ if _ensure_polars_runtime() != "diagnostics":
     )
     try:
         import polars as _pl  # noqa: E402,F811  (the pool size is fixed here)
-        from flextool.process_outputs import write_outputs  # noqa: E402  (after env/warning config above)
-        from flextool.update_flextool import migrate_database, initialize_database, update_flextool  # noqa: E402
     finally:
         from flextool._thread_budget import restore_env as _restore_thread_env  # noqa: E402
         _restore_thread_env(_polars_threads_before)
 
-__all__ = [
-    'write_outputs',
-    'migrate_database',
-    'initialize_database',
-    'update_flextool',
-]
+# The package-level names are imported on first use: importing ``flextool`` (as every ``flextool.*`` module does)
+# then costs the checks above and polars, not the output writer and the database tools (about 0.75 s and 150 MB
+# that a GUI window, a comparison or an engine child that never calls them would pay).  ``update_flextool`` is not
+# among them: ``flextool.update_flextool`` is the package (its function is
+# ``flextool.update_flextool.update_flextool``), which Python binds as this attribute once it is imported.
+_LAZY = {
+    'write_outputs': 'flextool.process_outputs.write_outputs',
+    'migrate_database': 'flextool.update_flextool',
+    'initialize_database': 'flextool.update_flextool',
+}
+__all__ = list(_LAZY)
 name = "flextool"
+
+
+def __getattr__(attr: str):
+    module = _LAZY.get(attr)
+    if module is None:
+        raise AttributeError(f"module 'flextool' has no attribute {attr!r}")
+    import importlib
+    value = getattr(importlib.import_module(module), attr)
+    globals()[attr] = value
+    return value

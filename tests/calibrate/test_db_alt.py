@@ -25,6 +25,7 @@ from db_utils import json_to_db  # noqa: E402
 from flextool.calibrate._db_alt import (  # noqa: E402
     calib_alt_name,
     calib_alt_node_values,
+    own_energy_margins,
     restore_calib_alt,
     write_calib_alt,
 )
@@ -347,3 +348,32 @@ def test_restore_puts_back_the_earlier_calibration(db_url: str):
     assert _alt_values(db_url, alt) == before
     assert _materialized_map(db_url, SCENARIO, NODE) == pytest.approx(cells)
     assert _materialized(db_url, SCENARIO, "north", "energy_margin_adder") is None
+
+
+def _set_user_margin(url: str, values: list[tuple]) -> None:
+    """Write node *values* ``(node, parameter, value)`` into the scenario's own top alternative (below the
+    calibration alternative)."""
+    from spinedb_api import import_data
+
+    with open_database_mapping(url) as db:
+        stack = sorted(db.get_scenario_alternative_items(scenario_name=SCENARIO), key=lambda sa: sa["rank"])
+        alt = stack[-1]["alternative_name"]
+        _count, errors = import_data(db, parameter_values=[("node", n, p, v, alt) for n, p, v in values])
+        assert not errors, errors
+        db.commit_session("user margin")
+
+
+def test_own_energy_margins_lists_the_users_margins(db_url: str):
+    """west: inflow_multiplier 1.1 (a margin); coal_market: inflow_adder 0 (no margin); battery: inflow_adder 2.5
+    (a margin) — the scenario's three nodes.  The calibration alternative's adder on top (cleared at a calibration's
+    start) is not the user's: after the clear only the user's two are listed."""
+    _set_user_margin(db_url, [
+        (NODE, "energy_margin_method", "inflow_multiplier"), (NODE, "energy_margin_multiplier", 1.1),
+        ("coal_market", "energy_margin_method", "inflow_adder"), ("coal_market", "energy_margin_adder", 0.0),
+        ("battery", "energy_margin_method", "inflow_adder"), ("battery", "energy_margin_adder", 2.5),
+    ])
+    write_calib_alt(db_url, SCENARIO, {"coal_market": 4.0})
+    assert own_energy_margins(db_url, SCENARIO) == {
+        NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5", "coal_market": "inflow_adder 4"}
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    assert own_energy_margins(db_url, SCENARIO) == {NODE: "inflow_multiplier 1.1", "battery": "inflow_adder 2.5"}

@@ -333,10 +333,7 @@ def _run(
 ) -> None:
     """Run *scenario* end-to-end via the native cascade.
 
-    Δ.22 migration: ``SolverRunner.run`` was deleted, so the legacy
-    ``runner.run_model()`` path raises :class:`NotImplementedError`.
-    The cascade replacement is :func:`run_chain_from_db`.  ``csv_dump=
-    True`` enables the per-solve snapshot to ``solve_data/`` (writes
+    Runs :func:`run_chain_from_db`.  ``csv_dump=True`` enables the per-solve snapshot to ``solve_data/`` (writes
     ``ladder_cum_realized_mwh.csv`` / ``ladder_cum_sim_hours.csv``);
     ``keep_solutions=True`` retains ``flex_data_provider`` on every step
     so the snapshot-to-disk call below can materialise the cascade's
@@ -748,7 +745,7 @@ class TestCumulativeLadderBindingCap:
         ``cumulative_db_url_overspend``'s ``price_ladder_cumulative`` ends up with 3 tiers, not the 2
         ``_add_cumulative_ladder_scenarios`` authors directly: tiers are a Map keyed by tier index, and
         importing it under the same (commodity, alternative) as ``tests.json``'s pre-existing
-        ``_augment_phase3d`` ladder (price=30, quantity=inf at tier "3") merges per-key instead of
+        ``_augment_workdir_scenarios`` ladder (price=30, quantity=inf at tier "3") merges per-key instead of
         replacing, so tier "3" survives alongside the test's own tiers "1" (price 20, quantity-capped)
         and "2" (price 50, quantity=inf).  Tier "2" is unconstrained but strictly costlier than tier
         "3" (also unconstrained), so the LP never touches it — the overflow lands entirely in tier 3.

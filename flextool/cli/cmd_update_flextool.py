@@ -9,7 +9,7 @@ def main():
     arg_parser.add_argument(
         "--skip-git",
         action="store_true",
-        help="skip 'git restore' and 'git pull' steps",
+        help="skip the git steps (putting back the shipped Toolbox project file and git pull --ff-only)",
     )
     args = arg_parser.parse_args()
     return update_flextool(args.skip_git)

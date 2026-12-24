@@ -88,21 +88,19 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
 
 # §1.16 — pdGroup_* (1d_map period) — dropping zeros and nulls
 #
-# Δ.17c-Tier1 — silent-default index migration.  These helpers were
-# previously routed through a per-period scalar reader, which keyed the
-# scalar/explicit branch off ``"period" not in cols``.  When the source
-# DB authored the Map without ``index_name`` (spinedb_api's silent
-# default ``"x"``), the helper fell into the scalar branch and
-# cross-joined the Map's rows against the period filter — producing
-# ``N_map_rows × N_periods`` duplicate (g, d) keys per entity and
-# destroying the period → value association.
+# Silent-default index: a reader that keys the scalar/explicit branch off
+# ``"period" not in cols`` breaks when the source DB authored the Map
+# without ``index_name`` (spinedb_api's silent default ``"x"``): it falls
+# into the scalar branch and cross-joins the Map's rows against the period
+# filter — producing ``N_map_rows × N_periods`` duplicate (g, d) keys per
+# entity and destroying the period → value association.
 #
-# Migration template: ``resolve_param_shape`` reads the DB-side shape
+# These helpers instead use ``resolve_param_shape``, which reads the DB-side shape
 # (with silent-default disambiguation via ``_infer_silent_default_labels``
 # — the {SCALAR, MAP_PERIOD} allow-list resolves the silent default
 # structurally at depth 1) and ``broadcast_to_period`` produces the
 # (entity, d) Param.  ``filter_zero=True`` is supported natively by
-# ``broadcast_to_period``, mirroring the legacy
+# ``broadcast_to_period``, mirroring the CSV path's
 # ``filter_null=True, filter_zero=True`` semantic.
 def _only_groups(param: "Param | None", groups: set[str], *, keep: bool = True) -> "Param | None":
     """``param`` (g, d) restricted to the groups ``groups`` (``keep=False``: without them); None when no row is
@@ -110,8 +108,6 @@ def _only_groups(param: "Param | None", groups: set[str], *, keep: bool = True) 
     if param is None:
         return None
     frame = param.frame
-    if isinstance(frame, pl.LazyFrame):
-        frame = frame.collect()
     member = pl.col("g").cast(pl.Utf8).is_in(sorted(groups))
     frame = frame.filter(member if keep else ~member)
     return Param(param.dims, frame) if frame.height > 0 else None
@@ -125,7 +121,7 @@ def pdGroup_capacity_margin_from_source(source: "InputSource",
     """``group.capacity_margin_absolute`` → ``Param(("g","d"))`` [MW]: the margin of the groups with
     ``capacity_margin_method = absolute``.
 
-    Δ.17c-Tier1 — uses :func:`._param_shapes.resolve_param_shape`.
+    Uses :func:`._param_shapes.resolve_param_shape`.
     Allowed shapes: scalar / 1d_map[period].  CSV path drops zero
     rows; we mirror via ``filter_zero=True``.  A period map of an absolute group must cover ``need_periods`` (the
     solve's investment periods; :func:`require_period_coverage`).  The value of a group with another method is
@@ -450,7 +446,7 @@ def pd_max_cumulative_flow_from_source(source: "InputSource",
                                          need_periods: "PeriodNeed | None" = None,
                                          ) -> Param | None:
     """``flowGroup.max_cumulative_flow`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept: the net flow into a flowGroup is signed, so an explicit 0
     is a limit (no net import / export), not "no limit".  A period map must cover
@@ -470,7 +466,7 @@ def pd_min_cumulative_flow_from_source(source: "InputSource",
                                          need_periods: "PeriodNeed | None" = None,
                                          ) -> Param | None:
     """``flowGroup.min_cumulative_flow`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept: the net flow into a flowGroup is signed, so an explicit 0
     is a limit (no net import / export), not "no limit".  A period map must cover
@@ -505,7 +501,7 @@ def pdt_max_instant_flow_from_source(source: "InputSource",
                                       ) -> Param | None:
     """``flowGroup.max_instant_flow`` → ``Param(("g", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
+    Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period] / 1d_map[time] / 2d_map[period,time].
     Zero rows are kept: an explicit 0 (also one time step of a time map) is a
     limit of 0.  A period map, or the period level of a period + time map, must
@@ -525,7 +521,7 @@ def pdt_min_instant_flow_from_source(source: "InputSource",
                                       ) -> Param | None:
     """``flowGroup.min_instant_flow`` → ``Param(("g", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
+    Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period] / 1d_map[time] / 2d_map[period,time].
     Zero rows are kept: an explicit 0 (also one time step of a time map) is a
     limit of 0.  A period map, or the period level of a period + time map, must

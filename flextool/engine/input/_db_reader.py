@@ -13,40 +13,32 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 
 
 class DictMode(Enum):
+    """Output container shape for :func:`params_to_dict`."""
+
     DICT = "dict"
     DEFAULTDICT = "defaultdict"
     LIST = "list"
 
 
 def check_version(db: api.DatabaseMapping, logger: logging.Logger) -> None:
-    """Verify that the input database version is compatible with this tool (:class:`FlexToolConfigError` if not)."""
-    db_version_item = db.get_parameter_definition_item(entity_class_name="model", name="version")
-    if not db_version_item:
-        raise FlexToolConfigError(
-            "No version information found in the FlexTool input database, check you have a correct database."
-        )
-    database_version = api.from_database(db_version_item["default_value"], db_version_item["default_type"])
-    try:
-        _version = float(database_version)
-        run_record.active().note_input(db_version=int(_version) if _version.is_integer() else _version)
-    except (TypeError, ValueError):
-        run_record.active().note_input(db_version=str(database_version))
+    """Verify that the input database is at this FlexTool's data version (:class:`FlexToolConfigError` if not).
+
+    The version is read by :func:`~flextool.update_flextool.data_version.db_data_version` (a missing or unreadable
+    stamp is refused with its message)."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.data_version import DataVersionError, db_data_version, newer_version_message
 
     try:
-        found = float(database_version)
-    except (TypeError, ValueError):
-        raise FlexToolConfigError(
-            f"The FlexTool version of the input database ({database_version!r}) is not a number; "
-            "check you have a correct database."
-        ) from None
+        found = db_data_version(db, "The input database")
+    except DataVersionError as exc:
+        raise FlexToolConfigError(str(exc)) from None
+    run_record.active().note_input(db_version=found)
     if found == FLEXTOOL_DB_VERSION:
         return
-    location = _database_location(db)
-    shown = int(found) if found.is_integer() else found
     if found < FLEXTOOL_DB_VERSION:
+        location = _database_location(db)
         raise FlexToolConfigError(
-            f"The input database is at FlexTool data version {shown}; this FlexTool needs version "
+            f"The input database is at FlexTool data version {found}; this FlexTool needs version "
             f"{FLEXTOOL_DB_VERSION}. FlexTool does not run a database that has not been migrated.\n"
             f"Migrate it first:  flextool-migrate-database {location}\n"
             "or add --migrate to the flextool-run command to migrate it before the run.\n"
@@ -55,17 +47,6 @@ def check_version(db: api.DatabaseMapping, logger: logging.Logger) -> None:
             "'Migrate database' tool before FlexTool.)"
         )
     raise FlexToolConfigError(newer_version_message(found))
-
-
-def newer_version_message(found: float, subject: str = "The input database") -> str:
-    """The sentence for a database at data version *found*, newer than this FlexTool (the run error, the GUI box)."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-
-    shown = int(found) if float(found).is_integer() else found
-    return (
-        f"{subject} is at FlexTool data version {shown}, newer than this FlexTool (version {FLEXTOOL_DB_VERSION}). "
-        "Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."
-    )
 
 
 def schema_version_message(db_url: str, exc: Exception) -> str:
@@ -124,31 +105,6 @@ def get_single_entities(db: api.DatabaseMapping, entity_class_name: str) -> list
     return [entity["entity_byname"][0] for entity in db.find_entities(entity_class_name=entity_class_name)]
 
 
-def entities_to_dict(
-    db: api.DatabaseMapping, cl: str, mode: DictMode
-) -> dict | defaultdict:
-    """
-    Read multi-dimension entities of class *cl* and return as a dict.
-
-    mode="defaultdict" → defaultdict(list)
-    mode="dict"        → plain dict
-    Each entity maps entity_byname[0] → list of remaining byname elements.
-    """
-    entities = db.find_entities(entity_class_name=cl)
-    if mode == DictMode.DEFAULTDICT:
-        result: dict | defaultdict = defaultdict(list)
-    else:
-        result = dict()
-    for entity in entities:
-        if len(entity["entity_byname"]) > 1:
-            result[entity["entity_byname"][0]] = list(entity["entity_byname"][1:])
-        else:
-            raise ValueError(
-                "Only one dimension in the entity, cannot make into a dict in entities_to_dict"
-            )
-    return result
-
-
 def params_to_dict(
     db: api.DatabaseMapping,
     cl: str,
@@ -164,6 +120,10 @@ def params_to_dict(
     mode="dict"        → plain dict
     mode="list"        → list of [entity_name, value] pairs
     str_to_list        → wrap string values in a list (only for dict/defaultdict modes)
+
+    Value-type dispatch (dict modes): Map of float / str → list of (index, value) tuples; Map of Map →
+    :func:`spinedb_api.convert_map_to_table`; Array → ``values``; float scalar → its ``str``; str scalar → the
+    string (or ``[string]`` with *str_to_list*).
     """
     all_params = db.find_parameter_values(
         entity_class_name=cl, parameter_definition_name=par

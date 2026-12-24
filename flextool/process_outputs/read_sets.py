@@ -1,4 +1,4 @@
-"""Δ.31 — In-memory replacement for the CSV-based ``read_sets``.
+"""In-memory replacement for the CSV-based ``read_sets``.
 
 Translates the polars ``FlexData`` set-frames into the pandas
 :class:`pd.Index` / :class:`pd.MultiIndex` shapes the downstream
@@ -313,37 +313,43 @@ def _process_commodity_node_from_flex(
 
 
 def _node_types(flex_data: "FlexData") -> dict[str, str]:
-    r"""Return ``{node: p_node_type}`` for every node, defaulting to
-    ``balance``.
-
-    FlexData carries the type-discrimination through dedicated set
-    frames (``nodeBalance``, ``nodeState``).  We synthesize the
-    ``p_node_type`` semantics from those:
+    r"""Return ``{node: p_node_type}`` of every node with a balance, from the FlexData node sets:
 
     * ``storage``               — node in nodeState
     * ``balance``               — node in nodeBalance \ nodeState
-    * ``balance_within_period`` — node in nodeBalance with the
-      ``balance_within_period`` flag (no FlexData field carries this
-      flag standalone; treat as default for now)
-    * ``commodity``             — node attached to a commodity (via
-      ``commodity_node``)
-    """
-    nodes = []
-    if (flex_data.nodeBalance is not None
-            and flex_data.nodeBalance.height > 0):
-        nodes = flex_data.nodeBalance["n"].to_list()
-    state_nodes = set()
-    if (flex_data.nodeState is not None
-            and flex_data.nodeState.height > 0):
-        state_nodes = set(flex_data.nodeState["n"].to_list())
+    * ``balance_within_period`` — node in nodeBalancePeriod
 
-    types: dict[str, str] = {}
-    for n in nodes:
-        if n in state_nodes:
-            types[n] = "storage"
-        else:
-            types[n] = "balance"
-    return types
+    nodeBalance nodes first, in their order, then the nodeBalancePeriod ones.  Commodity nodes have no balance and
+    are not listed."""
+    state_nodes = set(_nodes_of(flex_data.nodeState))
+    period_nodes = set(_nodes_of(getattr(flex_data, "nodeBalancePeriod", None)))
+    return {n: ("balance_within_period" if n in period_nodes else "storage" if n in state_nodes else "balance")
+            for n in balance_nodes(flex_data)}
+
+
+def _solve_period_order(flex_data: "FlexData", branch_of: dict[str, str]) -> list[str]:
+    """The periods of the solve in solve order: those of ``dt`` in its row order (periods in solve order, A1), a
+    stochastic fan's label without steps of its own placed before its first branch period (``branch_of``:
+    ``{branch period: label}``)."""
+    dt = flex_data.dt
+    periods = [str(d) for d in dt["d"].unique(maintain_order=True).to_list()] if dt is not None and dt.height else []
+    order: list[str] = []
+    for d in periods:
+        label = branch_of.get(d)
+        if label is not None and label not in periods and label not in order:
+            order.append(label)
+        order.append(d)
+    return order
+
+
+def _nodes_of(frame: "pl.DataFrame | None") -> list:
+    return frame["n"].to_list() if frame is not None and frame.height > 0 else []
+
+
+def balance_nodes(flex_data: "FlexData") -> list:
+    """The nodes with a balance (and the balance slack variables): nodeBalance (balance, storage) in its order, then
+    nodeBalancePeriod (balance_within_period); the two sets are disjoint."""
+    return _nodes_of(flex_data.nodeBalance) + _nodes_of(getattr(flex_data, "nodeBalancePeriod", None))
 
 
 # ---------------------------------------------------------------------------
@@ -410,10 +416,8 @@ def read_sets(
 
     # ─── Process / entity sets ────────────────────────────────────────────
     # entity = nodes ∪ processes
-    nodes = []
-    if (flex_data.nodeBalance is not None
-            and flex_data.nodeBalance.height > 0):
-        nodes = flex_data.nodeBalance["n"].to_list()
+    # The nodes with a balance: nodeBalance (balance, storage) and nodeBalancePeriod (balance_within_period).
+    nodes = balance_nodes(flex_data)
 
     processes = []
     if (flex_data.process_source_sink is not None
@@ -424,21 +428,6 @@ def read_sets(
     s.entity = pd.Index(nodes + processes, name="entity")
     s.node = pd.Index(nodes, name="node")
     s.process = pd.Index(processes, name="process")
-
-    # entityInvest / entityDivest — entities with a non-empty invest/divest set.
-    invest_entities = []
-    if (flex_data.ed_invest_set is not None
-            and flex_data.ed_invest_set.height > 0):
-        invest_entities = (flex_data.ed_invest_set.select("e")
-                           .unique().to_pandas()["e"].tolist())
-    s.entityInvest = pd.Index(invest_entities, name="entity")
-
-    divest_entities = []
-    if (flex_data.ed_divest_set is not None
-            and flex_data.ed_divest_set.height > 0):
-        divest_entities = (flex_data.ed_divest_set.select("e")
-                           .unique().to_pandas()["e"].tolist())
-    s.entityDivest = pd.Index(divest_entities, name="entity")
 
     # process_unit / process_connection — partition of processes.
     unit_set = set()
@@ -607,25 +596,18 @@ def read_sets(
     else:
         s.process__ct_method = empty_multi_index(["process", "method"])
 
-    # method_1var_per_way / method_nvar — flextool's known-method names.
+    # method_1var_per_way — flextool's 1var-per-way method names.
     s.method_1var_per_way = pd.Index(
         ["method_1way_1var_off", "method_1way_1var_LP",
          "method_1way_1var_MIP", "method_2way_1var_off",
          "method_2way_1var_LP", "method_2way_1var_MIP"],
         name="method",
     )
-    s.method_nvar = pd.Index(
-        ["method_1way_nvar_off", "method_1way_nvar_LP",
-         "method_1way_nvar_MIP", "method_2way_nvar_off",
-         "method_2way_nvar_LP", "method_2way_nvar_MIP"],
-        name="method",
-    )
 
     # ─── Time-related sets (per-solve) ────────────────────────────────────
     # period — (solve, period).  Derived from dt's distinct d values.
     if flex_data.dt is not None and flex_data.dt.height > 0:
-        periods_pl = flex_data.dt.select("d").unique()
-        period_list = periods_pl.to_pandas()["d"].tolist()
+        period_list = flex_data.dt["d"].unique(maintain_order=True).to_list()   # solve order
         s.period = pd.MultiIndex.from_arrays(
             [[solve_name] * len(period_list), period_list],
             names=["solve", "period"],
@@ -674,8 +656,8 @@ def read_sets(
     else:
         # Without explicit ``realized_dispatch`` we cannot tell which
         # rows of ``dt`` are realized vs foresight.  Emit empty sets so
-        # this solve contributes no realized rows to ``read_sets_multi``
-        # unions.  Single-solve modern fixtures always populate
+        # this solve contributes no realized rows to the per-roll
+        # union.  Single-solve modern fixtures always populate
         # ``flex_data.realized_dispatch``; legacy/empty cases will
         # surface as empty output which is still cleaner than leaking
         # the full per-solve ``dt`` (including foresight horizons).
@@ -769,14 +751,17 @@ def read_sets(
     no_dispatch_invest: list = (
         list(flex_data.realized_invest_periods)
         if not realized_periods and flex_data.realized_invest_periods else [])
-    union_periods = list(dict.fromkeys(realized_periods + invest_periods + no_dispatch_invest))
+    # In the solve's period order (:func:`_solve_period_order`): the capacity, retirement and cost tables take their
+    # rows and "the period before" from this order (``drop_levels.run_periods``).
+    rank = {d: i for i, d in enumerate(_solve_period_order(flex_data, fan_branch_of))}
+    union_periods = sorted(dict.fromkeys(realized_periods + invest_periods + no_dispatch_invest),
+                           key=lambda d: rank.get(str(d), len(rank)))
     s.d_realize_dispatch_or_invest = pd.MultiIndex.from_arrays(
         [[solve_name] * len(union_periods), union_periods],
         names=["solve", "period"],
     )
 
-    # ed_invest / ed_divest / edd_invest — (entity, period) /
-    # (entity, period_invest, period).
+    # ed_invest / ed_divest — (entity, period).
     s.ed_invest = _multi_index_with_solve(
         ed_invest_rows, solve_name=solve_name,
         dims=("e", "d"), names=["entity", "period"],
@@ -785,21 +770,6 @@ def read_sets(
         ed_divest_rows, solve_name=solve_name,
         dims=("e", "d"), names=["entity", "period"],
     )
-
-    # edd_invest — (e, d_invest, d): the periods each investment is in service (the cohort table's view).
-    from flextool.engine.preprocess.params._cohorts import invest_alive
-    edd_invest = invest_alive(getattr(flex_data, "cohort_alive", None))
-    if edd_invest.height > 0:
-        pdf = edd_invest.with_columns(
-            pl.lit(solve_name).alias("solve")
-        ).select("solve", "e", "d_invest", "d").to_pandas()
-        s.edd_invest = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "entity", "period_invest", "period"],
-        )
-    else:
-        s.edd_invest = empty_multi_index(
-            ["solve", "entity", "period_invest", "period"]
-        )
 
     # edd_invest_commission / edd_invest_in_construction — (entity,
     # period_invest, period): the period in which the capacity of an
@@ -1038,19 +1008,6 @@ def read_sets(
         [n for n, t in node_types.items() if t == "balance_within_period"],
         name="node",
     )
-    s.node_commodity = pd.Index([], name="node", dtype="object")
-    if (flex_data.flow_to_commodity is not None
-            and flex_data.flow_to_commodity.height > 0):
-        # flow_to_commodity rows imply the sink node is a commodity node
-        cols = flex_data.flow_to_commodity.columns
-        sink_col = "sink" if "sink" in cols else None
-        if sink_col is not None:
-            s.node_commodity = pd.Index(
-                flex_data.flow_to_commodity.select(sink_col).unique()
-                    .to_pandas()[sink_col].tolist(),
-                name="node",
-            )
-
     # node_self_discharge — nodes with non-zero self-discharge.
     if (flex_data.p_state_self_discharge is not None
             and flex_data.p_state_self_discharge.frame.height > 0):
@@ -1082,10 +1039,9 @@ def read_sets(
         ("storage_bind_within_timeblock", "bind_within_timeblock"),
         ("storage_bind_within_period", "bind_within_period"),
         ("storage_bind_within_solve_blended_weights", "bind_within_solve_blended_weights"),
-        # Phase D — added with the constraint wiring.
         ("storage_bind_forward_only_blended_weights",
          "bind_forward_only_blended_weights"),
-        # Phase E — per-period cyclic-closure variant.
+        # Per-period cyclic-closure variant.
         ("storage_bind_within_period_blended_weights",
          "bind_within_period_blended_weights"),
     )
@@ -1101,7 +1057,6 @@ def read_sets(
     else:
         s.node__storage_binding_method = empty_multi_index(["node", "method"])
 
-    s.node__storage_start_end_method = empty_multi_index(["node", "method"])
     s.node__inflow_method = empty_multi_index(["node", "method"])
     # The node parameter storage_nested_method (the same in every solve; the storage usage output).
     nsm = getattr(flex_data, "node__storage_nested_method", None)
@@ -1133,7 +1088,8 @@ def read_sets(
         )
     elif (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        pss_pl = flex_data.process_source_sink
+        from flextool.engine.input._axis_enums import keys_utf8
+        pss_pl = keys_utf8(flex_data.process_source_sink, ["p", "source", "sink"])
         src_df = (pss_pl.filter(pl.col("source") != pl.col("p"))
                   .select("p", "source").unique().to_pandas())
         s.process_source = pd.MultiIndex.from_frame(src_df, names=["process", "source"])
@@ -1148,17 +1104,13 @@ def read_sets(
         )
     elif (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        pss_pl = flex_data.process_source_sink
+        from flextool.engine.input._axis_enums import keys_utf8
+        pss_pl = keys_utf8(flex_data.process_source_sink, ["p", "source", "sink"])
         snk_df = (pss_pl.filter(pl.col("sink") != pl.col("p"))
                   .select("p", "sink").unique().to_pandas())
         s.process_sink = pd.MultiIndex.from_frame(snk_df, names=["process", "sink"])
     else:
         s.process_sink = empty_multi_index(["process", "sink"])
-
-    # process__source__sink__profile__profile_method — DataFrame for VRE etc.
-    s.process__source__sink__profile__profile_method = pd.DataFrame(
-        columns=["process", "source", "sink", "profile", "profile_method"],
-    )
 
     # ─── Commodity-related sets ───────────────────────────────────────────
     # Recover the four sets that the legacy CSV path obtained from
@@ -1170,7 +1122,6 @@ def read_sets(
     # (g, c, n) projection, so the union of source/sink-side commodity
     # nodes across the frames covers exactly the (c, n) pairs the LP
     # objective and downstream cost calculation reference.
-    # Regression introduced by e89bf53e (Δ.31 piece 2, in-memory readers).
     s.commodity_node = _commodity_node_from_flex(
         flex_data,
         attrs=(
@@ -1353,13 +1304,6 @@ def read_sets(
     s.connection_dc_power_flow = _index_or_empty(
         flex_data.connection_dc_power_flow, dim="p", name="connection",
     )
-    if (flex_data.p_connection_susceptance is not None
-            and flex_data.p_connection_susceptance.frame.height > 0):
-        df = flex_data.p_connection_susceptance.frame.to_pandas()
-        s.connection_susceptance = df.set_index("p")["value"].astype(float)
-        s.connection_susceptance.index.name = "connection"
-    else:
-        s.connection_susceptance = pd.Series(dtype=float)
 
     return s
 
@@ -1412,80 +1356,3 @@ def read_sets_static(flex_data: "FlexData", solution, *, solve_name: str = "solv
     return with_static_attrs(ns, read_sets(view, solution, solve_name=solve_name), _set_is_solve_keyed)
 
 
-def read_sets_multi(
-    steps: "list[tuple[str, FlexData, Solution]] | list[tuple[str, FlexData]]",
-    solution: "Solution | None" = None,
-) -> SimpleNamespace:
-    """Multi-solve variant of :func:`read_sets`.
-
-    See :func:`flextool.process_outputs.read_parameters.read_parameters_multi`
-    for the rationale.  Per-sub-solve ``(solve, period, …)``-keyed sets
-    (``period``, ``dt``, ``d_realized_period``, ``dt_realize_dispatch``,
-    ``d_realize_invest``, ``ed_invest``, ``dtttdt``, etc.) are unioned
-    across sub-solves; static set attributes (``node``, ``process``,
-    ``upDown``, …) are taken from the last step (invariant), from its
-    pre-transform data when its detail was reduced (:func:`read_sets_static`).
-    """
-    if not steps:
-        raise ValueError("read_sets_multi: steps must be non-empty")
-
-    def _step_solution(s):
-        if len(s) >= 3:
-            return s[2]
-        if solution is None:
-            raise ValueError(
-                "read_sets_multi: step is a 2-tuple but no fallback "
-                "solution was supplied"
-            )
-        return solution
-
-    per_step = [
-        (s[0], read_sets(s[1], _step_solution(s), solve_name=s[0]))
-        for s in steps[:-1]
-    ]
-    per_step.append((steps[-1][0], read_sets_static(steps[-1][1], _step_solution(steps[-1]),
-                                                    solve_name=steps[-1][0])))
-    last_ns = per_step[-1][1]
-    if len(per_step) == 1:
-        return last_ns
-
-    out = SimpleNamespace()
-    attr_names = list(vars(last_ns).keys())
-    for attr in attr_names:
-        pieces = [getattr(ns, attr) for _, ns in per_step]
-        first = pieces[0]
-        if isinstance(first, pd.MultiIndex):
-            if _multi_index_has_solve(first):
-                # Concat MultiIndex rows from each sub-solve.  Non-empty
-                # pieces only — empty MultiIndex with mismatching dtypes
-                # can perturb the result's dtype.
-                non_empty = [p for p in pieces if len(p) > 0]
-                if not non_empty:
-                    setattr(out, attr, first)
-                    continue
-                # Build per-level Python lists and reassemble (works
-                # regardless of dtype quirks at the empty-frame
-                # boundary).
-                names = non_empty[0].names
-                # All pieces share the same names by construction.
-                level_lists = [[] for _ in names]
-                for p in non_empty:
-                    for i in range(len(names)):
-                        level_lists[i].extend(list(p.get_level_values(i)))
-                setattr(out, attr, pd.MultiIndex.from_arrays(
-                    level_lists, names=names,
-                ))
-            else:
-                setattr(out, attr, getattr(last_ns, attr))
-        elif _series_or_df_has_solve(first):
-            non_empty = [p for p in pieces if len(p) > 0]
-            if not non_empty:
-                setattr(out, attr, pieces[-1])
-                continue
-            merged = pd.concat(non_empty, axis=0)
-            if hasattr(pieces[-1], "columns") and hasattr(merged, "columns"):
-                merged.columns.name = pieces[-1].columns.name
-            setattr(out, attr, merged)
-        else:
-            setattr(out, attr, getattr(last_ns, attr))
-    return out

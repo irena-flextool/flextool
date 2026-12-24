@@ -66,13 +66,12 @@ def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
 
 
 def _has_time_level(parsed, timesteps: set[str]) -> bool:
-    """A parsed ``efficiency`` value with a time level: a time series, a map of two or more levels (period+time,
-    stochastic time), a map whose level is named ``time`` / ``t``, or an unnamed one keyed by timesteps."""
-    if isinstance(parsed, api.TimeSeries):
-        return True
+    """A parsed ``efficiency`` value with a time level: a map of two or more levels (period+time, stochastic time),
+    a map whose level is named ``time`` / ``t``, or an unnamed one keyed by timesteps (a Spine time series is read
+    as a map named ``time``)."""
     if not isinstance(parsed, api.Map):
         return False
-    if any(isinstance(v, (api.Map, api.TimeSeries)) for v in parsed.values):
+    if any(isinstance(v, api.Map) for v in parsed.values):
         return True
     label = (parsed.index_name or "").strip().lower()
     if label in ("time", "t"):

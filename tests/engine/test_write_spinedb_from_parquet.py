@@ -27,7 +27,6 @@ Reuses the same harness as ``tests/_scenario_cases.py`` (``run_chain_from_db``
 """
 from __future__ import annotations
 
-import logging
 import sys
 from pathlib import Path
 
@@ -52,20 +51,10 @@ pytestmark = pytest.mark.solver
 # so the connection-triple (source, sink) ordering and the unit/connection
 # partition are both exercised.  Small enough for a unit test (~1-2 s solve).
 #
-# UNIDIRECTIONAL connections are used deliberately: for a 1-way arc the
-# native ``s.process_source_sink`` has a single row whose (source, sink)
-# equals (node_1, node_2) = (leftward_node, rightward_node) — exactly what
-# the replay reconstructs from the ``connection_leftward_*`` /
-# ``connection_rightward_*`` parquet columns, so the triple round-trips
-# byte-identically.
-#
-# NOTE — 2-way connections are a KNOWN, UNRECOVERABLE limitation of the
-# parquet-replay path (see module docstring of ``spinedb_replay`` and the
-# scoping doc's G3 caveat): native ``process_source_sink`` carries BOTH arcs
-# ``(a, b)`` and ``(b, a)`` sorted, and ``_connection_triple_lookup`` keeps
-# the lexicographically-first; the processed parquet retains only the
-# (node_1, node_2) geometry and no signal for the arc direction / 2-way-ness,
-# so the (source, sink) ORDER cannot be reproduced for 2-way connections.
+# The native writer names a connection by its first and second node (the input's
+# ``connection__node__node`` order); the replay takes them from the
+# ``connection_leftward_*`` / ``connection_rightward_*`` columns, so one-way and
+# two-way connections both round-trip exactly.
 SCENARIO = "unidirectional_connection"  # uses test_db_url (tests.json)
 
 # MULTI-SOLVE round-trip scenario: a nested cascade combining the
@@ -78,8 +67,9 @@ SCENARIO = "unidirectional_connection"  # uses test_db_url (tests.json)
 #     dedup (``solve_period_time``) are BOTH exercised with real duplicates
 #     (the realized timeline has 100+ overlapping (period,time) across rolls);
 #   * carries a connection — and that connection (``battery_inverter``,
-#     ``transfer_method = regular``) is BIDIRECTIONAL (2-way), so it also
-#     exercises the replay-path 2-way detection / warning.
+#     ``transfer_method = regular``) is BIDIRECTIONAL (2-way), with its nodes
+#     ``(west, battery)`` in the input not in text order, so it checks the
+#     results-DB byname orientation.
 #
 # Single-solve scenarios (e.g. ``unidirectional_connection`` above) leave the
 # rolling logic with ZERO duplicates, so the dedup / winner code is never
@@ -109,11 +99,9 @@ def _scenario_chain(scenario: str) -> list[str]:
     return chain
 
 
-# The bidirectional connection in the multi-solve scenario.  Its (source, sink)
-# node ordering is the KNOWN-UNRECOVERABLE 2-way limitation of the parquet
-# replay path, so the multi-solve test asserts the WARNING fires for it rather
-# than triple equality (covered exactly for 1-way by the single-solve test).
-_MULTISOLVE_TWO_WAY_CONN = "battery_inverter"
+# The bidirectional connection of the multi-solve scenario, as the input names it (first node ``west``, second
+# ``battery``): the results DB keeps this orientation (``flow_to_first_node_t`` is the flow to ``west``).
+_MULTISOLVE_TWO_WAY_CONN = ("battery_inverter", "west", "battery")
 
 # Discount-factor params recoverable ONLY from ``par`` (debug-only on disk):
 # intentionally dropped on the replay path.
@@ -199,10 +187,7 @@ def test_spinedb_parquet_replay_matches_native(
         results_db_url=native_db,
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         flex_data_provider=last_step.flex_data_provider,
     )
 
@@ -280,7 +265,6 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
     tmp_path_factory: pytest.TempPathFactory,
     test_solver_config_dir: Path,
     tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """MULTI-SOLVE round-trip: validate that the per-solve ``solve`` Map keys,
     the per-period last-solve winner, and the per-(period,time) ``keep='last'``
@@ -297,10 +281,8 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
           INCLUDING the full Map key structure — i.e. the per-solve ``solve``
           keys, which only appear once the run is genuinely multi-solve;
       (b) discount params (#33/#34) are absent on the replay path;
-      (c) for the BIDIRECTIONAL connection the replay path emits a 2-way
-          warning naming it (its (source, sink) order is unrecoverable from
-          processed parquet); the 1-way exact-ordering case is covered by the
-          single-solve test.
+      (c) the BIDIRECTIONAL connection keeps the input's node order in the
+          native results DB and the replay rebuilds the same byname.
     """
     # --- 1. run the (multi-solve) cascade ----------------------------------
     url, scenario = make_db(tmp_path_factory, alt="spinedb_multisolve", values=_MULTISOLVE_DISPATCH_36_24,
@@ -341,23 +323,17 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
         results_db_url=native_db,
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         flex_data_provider=last_step.flex_data_provider,
     )
 
-    # --- 3. replay: spinedb from the processed parquet (capture breadcrumb) ---
-    with caplog.at_level(
-        logging.DEBUG, logger="flextool.process_outputs.spinedb_replay"
-    ):
-        write_outputs(
-            **common,
-            read_parquet_dir=True,
-            write_methods=["spinedb"],
-            results_db_url=replay_db,
-        )
+    # --- 3. replay: spinedb from the processed parquet ---------------------
+    write_outputs(
+        **common,
+        read_parquet_dir=True,
+        write_methods=["spinedb"],
+        results_db_url=replay_db,
+    )
 
     alternative = scenario  # derive_alternative_name == scenario
 
@@ -389,25 +365,9 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
     )
 
     # (a) every non-discount native param value matches replay exactly — same
-    # keys, same per-solve/period/time Map structure & numbers.  The 2-way
-    # connection's triple-ordering is the one documented exception: its
-    # ``connection__node__node`` byname (source/sink) may be swapped, so we
-    # exclude only that entity class from the value diff and check it
-    # separately via the warning below.
-    def _is_two_way_conn(key) -> bool:
-        ec, byname, _param = key
-        return ec == "connection__node__node" and (
-            _MULTISOLVE_TWO_WAY_CONN in tuple(byname)
-        )
-
-    native_cmp = {
-        k: v for k, v in native_vals.items()
-        if k[2] not in _DISCOUNT_PARAMS and not _is_two_way_conn(k)
-    }
-    replay_cmp = {
-        k: v for k, v in replay_vals.items()
-        if k[2] not in _DISCOUNT_PARAMS and not _is_two_way_conn(k)
-    }
+    # keys, same per-solve/period/time Map structure & numbers.
+    native_cmp = {k: v for k, v in native_vals.items() if k[2] not in _DISCOUNT_PARAMS}
+    replay_cmp = {k: v for k, v in replay_vals.items() if k[2] not in _DISCOUNT_PARAMS}
     assert native_cmp, "native run produced no comparable params"
 
     missing = sorted(set(native_cmp) - set(replay_cmp))
@@ -427,38 +387,12 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
         f"keys) differ between native and replay: {mismatches[:10]}"
     )
 
-    # (c) the bidirectional connection emits the 2-way replay debug breadcrumb,
-    # naming it.  (For a 1-way connection no such breadcrumb fires — verified by
-    # the single-solve test, whose connection is unidirectional and exact.)
-    two_way_warnings = [
-        r.getMessage() for r in caplog.records
-        if r.levelno >= logging.DEBUG
-        and "bidirectional" in r.getMessage()
-    ]
-    assert two_way_warnings, (
-        "expected a 2-way connection breadcrumb on the replay path for "
-        f"{_MULTISOLVE_TWO_WAY_CONN!r}, got none"
-    )
-    assert any(
-        _MULTISOLVE_TWO_WAY_CONN in m for m in two_way_warnings
-    ), (
-        f"2-way warning did not name {_MULTISOLVE_TWO_WAY_CONN!r}: "
-        f"{two_way_warnings}"
-    )
+    # (c) the bidirectional connection keeps the input's orientation (first node west) in both DBs.
+    def _conns(db_url):
+        return {tuple(byname) for ec, byname in _entities(db_url) if ec == "connection__node__node"}
 
-    # The 2-way connection IS present in both DBs (only its node ORDER may
-    # differ) — confirm the connection itself round-tripped, byname order
-    # aside.
-    def _two_way_conns(db_url):
-        return {
-            tuple(byname)[0]
-            for ec, byname in _entities(db_url)
-            if ec == "connection__node__node"
-            and _MULTISOLVE_TWO_WAY_CONN in tuple(byname)
-        }
-    assert _two_way_conns(native_db) == _two_way_conns(replay_db) == {
-        _MULTISOLVE_TWO_WAY_CONN
-    }
+    assert _MULTISOLVE_TWO_WAY_CONN in _conns(native_db)
+    assert _conns(native_db) == _conns(replay_db)
 
 
 # Parameters whose OUTERMOST Map key is the reconstructed ``solve`` axis

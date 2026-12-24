@@ -1,4 +1,4 @@
-"""Which periods a solve instance sees for the ``co2_max_total`` check (D54, ``engine/solve/_co2_total_scope``).
+"""Which periods a solve instance sees for the ``co2_max_total`` check (``engine/solve/_co2_total_scope``).
 
 Hand-built solve trees, no solve: the rolls of one rolling solve see its periods together; nested lower solves are an
 instance per parent roll; a realized-dispatch sibling sees its parent's periods; a period without years is not a

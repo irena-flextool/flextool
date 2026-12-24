@@ -319,17 +319,6 @@ def split_solver_config_dirs(value: str | os.PathLike | Sequence[str | os.PathLi
     return out
 
 
-def input_db_filesystem_path(input_db_url: str | os.PathLike | None) -> Path | None:
-    """The file of a SQLite input database URL or bare path, else ``None`` (a server database, empty value).
-
-    Strips the ``sqlite:///`` scheme and an appended Spine filter query (``?spinedbfilter=...``, which Spine
-    Toolbox adds).  Pure string -> path; does not touch the filesystem.
-    """
-    from flextool.sqlite_url import sqlite_file_path
-
-    return sqlite_file_path(input_db_url)
-
-
 def _has_option_file(folder: Path) -> bool:
     try:
         return any((folder / f"{name}.opt").is_file() for name in SOLVER_NAMES)
@@ -344,11 +333,8 @@ def _normalised_sha256(data: bytes) -> str:
 def _template_hashes(solver: str) -> frozenset[str]:
     """The shipped versions of *solver*'s template, plus the installed one."""
     known = SHIPPED_TEMPLATE_SHA256.get(solver, frozenset())
-    current = _template_path(solver)
-    if current is None:
-        return known
     try:
-        return known | {_normalised_sha256(current.read_bytes())}
+        return known | {_normalised_sha256(_template_path(solver).read_bytes())}
     except OSError:
         return known
 
@@ -411,9 +397,7 @@ def holds_only_flextool_defaults(folder: Path) -> bool:
 #: How :meth:`SolverConfigSource.describe` marks a folder that is not trusted (a GUI project's: :data:`UNTRUSTED_SHORT_PROJECT`).
 UNTRUSTED_SHORT = "not a workspace this computer set up: its files get the input database's rules"
 UNTRUSTED_SHORT_PROJECT = "not a project this computer set up: its files get the input database's rules"
-#: The folder in which FlexTool 4.4 development builds unpacked a package's solver options (never read by a run).
-IMPORTED_SOLVER_CONFIG_FOLDER = "imported_solver_config"
-#: The suffix of a shipped option file that project import or the first open holds back (never read by a run).
+#: The suffix of a shipped option file that project import holds back (never read by a run).
 HELD_SUFFIX = ".review"
 
 
@@ -465,11 +449,9 @@ def untrusted_note(folder: Path, reason: str, problem: str | None = None, *, cha
 
 
 def awaits_review(project: Path) -> bool:
-    """Whether the GUI project *project* holds received solver option files that are not in use yet: an
-    ``imported_solver_config/`` (a 4.4 development build's import) or a held ``<solver>.opt.review``."""
+    """Whether the GUI project *project* holds received solver option files that are not in use yet: a held
+    ``<solver>.opt.review``."""
     try:
-        if (project / IMPORTED_SOLVER_CONFIG_FOLDER).exists():
-            return True
         own = project / SOLVER_CONFIG_FOLDER
         return own.is_dir() and any(entry.name.casefold().endswith(".opt" + HELD_SUFFIX) for entry in own.iterdir())
     except OSError:
@@ -499,7 +481,7 @@ def note_project_set_up_here(project: str | os.PathLike) -> bool:
 
 def forget_trusted_folder(folder: str | os.PathLike) -> None:
     """Take *folder* (a project or workspace) off this computer's trusted list, when it is on it: before received
-    files arrive at that path (a project import, the first open's rename of ``imported_solver_config/``) or after
+    files arrive at that path (a project import) or after
     the folder is deleted, so a later folder at the same path does not inherit the trust.  A settings file that
     cannot be read or written is logged."""
     from flextool._local_solver_settings import LocalSolverSettingsError, remove_trusted_workspace, trust_status
@@ -556,7 +538,9 @@ def is_flextool_workspace(folder: Path) -> bool:
 def _database_candidates(input_db_url: str | os.PathLike | None) -> list[list[tuple[Path, str]]]:
     """The bounded database-layout ladders of tier 2, in order: the folder next to the database, then (a GUI
     project's database) the project's and the workspace's folder."""
-    db_path = input_db_filesystem_path(input_db_url)
+    from flextool.sqlite_url import sqlite_file_path
+
+    db_path = sqlite_file_path(input_db_url)
     if db_path is None:
         return []
     try:
@@ -615,9 +599,11 @@ def resolve_solver_config_source(
         seen_keys: set[Path] = set()
         for folder, reason, named in layers:
             key = _folder_key(folder)
-            if key not in seen_keys:  # a folder both found and named keeps its first (higher) place
+            if key not in seen_keys:  # a folder both found and named keeps its first (higher) place ...
                 seen_keys.add(key)
                 kept.append((folder, reason, named))
+            elif named:  # ... and the trust its naming gives (named folders are trusted always)
+                kept = [(f, r, True) if _folder_key(f) == key else (f, r, n) for f, r, n in kept]
         return _found_ladder(kept)
 
     groups = _database_candidates(input_db_url)
@@ -752,14 +738,11 @@ def solver_config_dir_flags(folders: Sequence[str | os.PathLike]) -> list[str]:
     return out
 
 
-def _template_path(solver: str) -> Path | None:
+def _template_path(solver: str) -> Path:
+    """FlexTool's packaged option template of *solver* (package data; missing only in a broken installation)."""
     from flextool._resources import package_data_path
 
-    try:
-        path = Path(package_data_path(f"{SOLVER_CONFIG_FOLDER}/{solver}.opt.template"))
-    except Exception:  # noqa: BLE001 - a broken install must not stop the run
-        return None
-    return path if path.is_file() else None
+    return Path(package_data_path(f"{SOLVER_CONFIG_FOLDER}/{solver}.opt.template"))
 
 
 @dataclass(frozen=True)
@@ -913,11 +896,13 @@ def read_solver_option_files(source: SolverConfigSource, names: tuple[str, ...] 
             break
         else:
             template = _template_path(solver)
-            if template is None:
-                continue
             try:
                 texts[solver] = template.read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, UnicodeDecodeError) as exc:
+                _logger.warning(
+                    "FlexTool's default %s options (%s) cannot be read (%s): %s runs on its own defaults. "
+                    "The FlexTool installation is incomplete: reinstall FlexTool "
+                    "(pip install --force-reinstall flextool).", solver, template, exc, solver)
                 continue
             origins[solver] = f"FlexTool default ({solver}.opt.template)"
             defaults.add(solver)
@@ -1023,6 +1008,8 @@ def _warn_stale_work_folder_copy(
         try:
             if path.read_text(encoding="utf-8") != files.texts.get(solver):
                 differing.append(path.name)
+        except UnicodeDecodeError:  # not UTF-8, so not the text the run uses (which is UTF-8)
+            differing.append(path.name)
         except OSError:
             continue
     if differing:
@@ -1046,7 +1033,6 @@ __all__ = [
     "forget_trusted_folder",
     "holds_only_flextool_defaults",
     "note_project_set_up_here",
-    "input_db_filesystem_path",
     "is_flextool_workspace",
     "is_project_solver_config",
     "is_template_copy",

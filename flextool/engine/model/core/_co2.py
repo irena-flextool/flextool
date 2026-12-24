@@ -3,6 +3,7 @@
 import polars as pl
 from polar_high import Sum, Where, Param
 from flextool.engine.input._axis_enums import join_aligned
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model._common import (
     _has_rows,
     _period_branch_pairs,
@@ -12,7 +13,6 @@ from flextool.engine.model._common import (
     on_paths,
     path_rows,
     with_share_reached,
-    _collected,
 )
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
@@ -40,8 +40,7 @@ def _co2_period_cap_with_carry(d) -> Param:
     f_d_k[d] -- ``p_co2_f_d_k``, the raw ``solve_data/f_d_k.csv`` Param, 1.0 when it has no row for
     ``d`` or is absent entirely (the old, full-cap-every-roll behaviour) -- is the per-period "share of
     d's hours reached by the end of this roll's horizon": CUMULATIVE across rolls (folds a finished
-    period in at 1.0, #143), unlike ``p_window_fraction`` (still validated for dt-completeness, no
-    longer used here), which only measures this roll's OWN window and is not safe to subtract a
+    period in at 1.0, #143), unlike ``p_window_fraction`` (not used here), which only measures this roll's OWN window and is not safe to subtract a
     cross-roll realized carrier against (it can shrink roll-to-roll independent of what was realized,
     driving the remainder negative). Dividing the realized carrier by period_share clears the same
     /period_share the EQ's own LHS carries, so the row is, after that cancels, "this roll's own raw
@@ -460,7 +459,7 @@ def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
     """``(g, d)`` weight of a period row's fee: f_d_k[d] · inflation_op[d] · bw[d] (``rows``: g, d, fdk)."""
     from flextool.engine.model import _priced_limits
 
-    per = _collected(_priced_limits.period_weight(b, rows.select("d")).frame)
+    per = _priced_limits.period_weight(b, rows.select("d")).frame
     frame = join_aligned(rows, per.select("d", w="value"), on="d", how="left")
     return Param(("g", "d"), frame.select("g", "d", value=pl.col("fdk") * pl.col("w")))
 
@@ -474,7 +473,7 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | N
     d = b.d
     lead = list(rows.columns)
     # The periods with time steps in the solve (a stochastic fan's period label has none: no emissions, weight 0).
-    stepped = _collected(d.p_step_duration.frame).select("d").unique()
+    stepped = d.p_step_duration.frame.select("d").unique()
     if mask is not None:
         periods = join_aligned(rows, mask.select(*lead, "d").unique(), on=lead, how="inner")
         periods = join_aligned(periods, stepped, on="d", how="semi")
@@ -482,32 +481,34 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | N
         periods = rows.join(stepped, how="cross")
     if d.p_inflation_op is None:
         raise ValueError("priced limits: a CO2 total cap fee needs p_inflation_op")
-    frame = join_aligned(periods, _collected(d.p_inflation_op.frame).select("d", infl="value"), on="d", how="left")
+    frame = join_aligned(periods, d.p_inflation_op.frame.select("d", infl="value"), on="d", how="left")
     missing = frame.filter(pl.col("infl").is_null())
     if missing.height > 0:
         raise ValueError("priced limits: no inflation_op for period(s) "
                          f"{sorted(missing.get_column('d').cast(pl.Utf8).unique().to_list())} of a CO2 total cap fee")
     bw = getattr(d, "pd_branch_weight", None)
     if bw is not None:
-        frame = join_aligned(frame, _collected(bw.frame).select("d", bw="value"), on="d", how="left")
+        frame = join_aligned(frame, bw.frame.select("d", bw="value"), on="d", how="left")
         frame = frame.with_columns(pl.col("bw").fill_null(1.0))
     else:
         frame = frame.with_columns(bw=pl.lit(1.0))
     years = getattr(d, "p_years_represented_d", None)
     if years is not None:
-        frame = join_aligned(frame, _collected(years.frame).select("d", y="value"), on="d", how="left")
+        frame = join_aligned(frame, years.frame.select("d", y="value"), on="d", how="left")
         frame = frame.with_columns(pl.col("y").fill_null(1.0))
     else:
         frame = frame.with_columns(y=pl.lit(1.0))
     # Each calendar period once: a split realization roll's base period (the jump) and its branch period (the tail)
-    # are one period of the leaf, whose LHS counts its represented years once.
+    # are one period of the leaf, whose LHS counts its represented years once.  The first of them in solve order
+    # (the base period) gives infl and y; a branch period reads its anchor's years and factors, so they are equal.
     pairs = _period_branch_pairs(d)
     label = pl.col("d").cast(pl.Utf8)
     if pairs is not None:
         label = label.replace_strict(dict(zip(pairs["br"].to_list(), pairs["anchor"].to_list())), default=label)
     frame = frame.with_columns(label.alias("__label"))
     prob = frame.group_by(*lead).agg(pl.col("bw").min().alias("p"))
-    per_row = (frame.sort(*lead, "__label", "d").unique(subset=[*lead, "__label"], keep="first", maintain_order=True)
+    per_row = (in_solve_order(frame, d.dt, by=(*lead, "__label"))
+               .unique(subset=[*lead, "__label"], keep="first", maintain_order=True)
                .group_by(*lead, maintain_order=True).agg(pl.col("infl").sum(), pl.col("y").sum()))
     per_row = join_aligned(per_row, prob, on=lead, how="left")
     return Param(tuple(lead), per_row.select(*lead, value=scale * pl.col("p") * pl.col("infl") / pl.col("y")))

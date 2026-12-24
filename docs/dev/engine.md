@@ -203,7 +203,7 @@ writes it into the reader, `StorageViewMapping` into the input derivation) becom
 (node_type storage, S's parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` /
 `regular` / `off` from the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for
 `discharge_only`): efficiency √`efficiency` for the `round_trip_*` methods and `efficiency` for the one-way ones,
-`virtual_unitsize` `unit_size_flow` (measured at the output of each arc, D46), the storage's `availability` (the
+`virtual_unitsize` `unit_size_flow` (measured at the output of each arc), the storage's `availability` (the
 same share as the state node's), `transfer_method` from the method (`_storage_view.TRANSFER_METHOD`;
 `no_losses_no_variable_cost`, one signed flow, for a `round_trip_simultaneous_allowed` storage with `efficiency` 1
 and no variable cost: `_signed_flow`), the `*_flow` costs, the lifecycle and an `invest_method` without limits.  The
@@ -213,7 +213,7 @@ part of `cost_storage_*`, *From / To storages* in `node_dt_ep`, `from_storage` /
 `BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so both
 input routes write every method the same way.  Three more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
-and the tied flow connection, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
+and the tied flow connection), `storage__combined_limit` (`storage_combined_limit`:
 `combinedFlowLimit` in `core/_flows.py`, over the connection's two arcs) and
 `connection__cost_sink` (`connection_cost_sink`: the arcs `apply_varcost_params` keeps for
 `other_operational_cost_method`).  A `round_trip_exclusive_mip` storage's connection has `transfer_method`
@@ -222,12 +222,12 @@ and the tied flow connection, D24 / D48), `storage__combined_limit` (`storage_co
 puts a built-in storage's state node in every group of its node; only the structural group roles read it, through
 `flex_data.structural_group_node` (stochastic nodes: `_non_anticipativity`, `coarse_tie_straddles`; region nodes:
 `_region_filter.load_region_membership`) and, on the emit route, `STRUCTURAL_GROUP_NODE_CLASSES` (the coarse blocks
-in `emit/_blocks` / `params/_block_layout`, the stochastic members of `_pdt_lookup.stochastic_members`, the
+in `emit/_blocks`, the stochastic members of `_pdt_lookup.stochastic_members`, the
 directory region filter).  Every other role reads `group_node` and sees only the storage's node.
-A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is converted in the view only
+A storage in its own `unit_of_measure` with `unit_conversion` c is converted in the view only
 (`to_state_unit`, `ROUND_TRIP_CONVERTED`), and its state node takes
 the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a built-in storage's state node)
-scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`, D60).  The outputs
+scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`).  The outputs
 divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
 A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
 parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
@@ -446,8 +446,8 @@ For a unit, connection or storage node `e` in period `d`:
 - `existing_count[e,d] = capacity[e,d] / unitsize[e]`: equal to `existing`
   when `virtual_unitsize` is set; otherwise 1 (less in a period whose
   `existing` is below the largest, 0 without existing capacity).
-- `invest_*`, `retire_*`, `cumulative_*`, `invest_forced` and the capacity a
-  construction lead time carries are MW (MWh) in every case. `v_invest` and
+- `invest_*`, `retire_*`, `cumulative_*` and the capacity a construction
+  lead time carries are MW (MWh) in every case. `v_invest` and
   `v_divest` are continuous, in units of `unitsize`.
 - The capacity in service (`model/_capacity.py`, built once per solve from
   the cohort table `preprocess/params/_cohorts.py`), in units of `unitsize`
@@ -582,8 +582,8 @@ User docs: units.md "Part-load efficiency curve". A unit with `conversion_method
 fuel use per unit of capacity is `F(ℓ) = ℓ/η(ℓ)`, linear between the points; convexity (non-falling incremental
 heat rate) is checked before the solve, so the curve is the upper envelope of its segment lines.
 
-- **Curve → lines** (`engine/input/_piecewise_curve.py`, no FlexData dependency, shared by both classifiers and the
-  load boundary so they cannot drift): segment `k` has intercept `β_k = ℓ_{k−1}ℓ_k(1/η_{k−1} − 1/η_k)/(ℓ_k −
+- **Curve → lines** (`engine/input/_piecewise_curve.py`, no FlexData dependency, shared by the input derivation's
+  classifier, the engine's piecewise flags and the load boundary so they cannot drift): segment `k` has intercept `β_k = ℓ_{k−1}ℓ_k(1/η_{k−1} − 1/η_k)/(ℓ_k −
   ℓ_{k−1})` (input per unit of capacity at zero output) and slope `α_k = 1/η_k − β_k/ℓ_k`; collinear points
   merge. *Online form* (the unit has online variables): the segments, plus an origin line `(1/η₀, 0)` when the
   efficiency falls from the first point. *Capacity form* (no online variables): the origin line through the best
@@ -592,7 +592,8 @@ heat rate) is checked before the solve, so the curve is the upper envelope of it
 - **Classes** (whole authored curve): one flat line → constant efficiency (`p_slope = 1/η`); one rising line →
   a `process_min_load_eff` member (`p_slope = α`, `p_section = β`; byte-identical to *min_load_efficiency*);
   two or more lines in some period → `process_piecewise` (fork forced, so the input has its own `v_flow`).
-  A rising first segment gives automatic *linear* start-ups in both classifiers.
+  A rising first segment gives automatic *linear* start-ups (in the input derivation's classification, which the
+  engine reads from `input/process_method`).
 - **Load boundary** (`preprocess/params/_piecewise.apply_piecewise_curves`, in `load_flextool` after the DB
   overrides, on every path: single, rolling, synthetic, nested, stochastic): reads the points through
   `_param_shapes` (`MAP_LOAD` / `MAP_PERIOD_LOAD`; branch periods inherit the anchor's curve; a solve period without
@@ -632,7 +633,6 @@ adds:
 |---|---|---|
 | `v_state_inter[n, d, b]` | `model._declare_variables` | Long-run state at the end of base period `b` of period `d`, free per `(n, d, b)`. Every period has its own base periods, also when two periods share a timeset or a timeline (the same base-period names). |
 | `v_state_rp_start[n, d, t]` | `model._declare_variables` | Free starting state at the first step of each RP block. |
-| `nodeState_rp_dt` | `_pdt_join.compute_nodeState_rp_dt` | The `(n, d, t)` join used to project `v_state` rows onto the RP cohort. |
 | `nodeState_rp_block_first_dt` | `_pdt_join.compute_nodeState_rp_block_first_dt` | Index set for `v_state_rp_start` — RP-block-first `(d, t)` tuples per RP node. |
 | `state_change_rp_interior` / `state_change_rp_start` | `model._state_change_terms` (`nodeBalance_eq` terms) | Intra-period state-change. Interior steps use the ordinary within-timeset lag; the first step of each RP block replaces the lag with `v_state_rp_start` so each block starts free. |
 | `rp_inter_period_balance` | `model._eq_rp_storage_chain` | Inter-period balance over `(n, d, b, d′, b′)`: the within-period edges `(d, b, b′) ∈ rp_base_chain` (`d′ = d`) for every `nodeState_rp` node, and for the within-solve / forward-only variants the period-to-period edges `(d, d′) ∈ rp_period_previous` from the last base period of `d′` to the first of `d` (solve order, the predecessor the `bind_within_solve` state lag uses). The drift sums the per-RP-block state change weighted by `rp_base__rep[d, b, r]`. |
@@ -701,7 +701,7 @@ Representative entries:
 
 | Module | Produces |
 |---|---|
-| `_block.py` | `BlockLayout` fan-out — per-entity blocks, overlap sets, block step durations. |
+| `_block.py` | `BlockBundle` over the loaded `BlockLayout` (`_block_layout.py`): the node → block frame, the arc frames, `nodeState_last_dt`. |
 | `_branch/` | Stochastic branches: `_readers` (the solve's branch inputs, `fan_period_labels`), `_weights` (`pdt_branch_weight`, `pd_branch_weight`, `dt_non_anticipativity`, `period_branch_full`), `_anchors` (branch periods inherit their anchor period's values), `_lineage` (scenario-lineage frames, `pd_non_anticipativity`), `_recourse` (recourse NPV preconditions), `_apply`. |
 | `_cohorts.py` | The cohort table (`cohort`, `cohort_alive`, `dd_forward`): the start of operation and end of life of the existing capacity and of each investment, the periods each is in service, the reach of a retirement; the `generation` rows of a `reinvest_automatic` chain (`chain_rows`: each plant that holds the root's capacity in turn, from its start of operation to its rounded end of life, at least one period each, to the end of the horizon; no capacity of their own); its views are the only lifetime gate (end of life, expired periods, investment alive / pre-built, retirement reach); `in_service` gives the model (`model/_capacity.py`) and the output readers the periods each investment and retirement counts in. |
 | `_cohort_handoff.py` | The cohorts carried between the solves of a run: `realized_cohorts` writes the handoff `realized_cohort` / `realized_retire` (the realized investments, their chains and life extensions, and the retirements per cohort, chain-cumulative); `existing_capacity` sums the existing and the carried cohorts into the capacity a solve starts from. |
@@ -721,10 +721,11 @@ Representative entries:
 | `emit/_arc_unions/` | The process-arc sets and parameters (`_arcs`), the param-in-use sets (`_param_in_use`) and the `nodeGroupDispatch` sets (`_node_group_dispatch`). |
 | `_calc_params.py` | The `pdtX` / `pdX` per-step parameter cascade. |
 | `_co2_accumulators.py` | Cumulative-CO2 ladder feeding the CO2-cap constraint. |
+| `_commodity_node_draw.py` | `commodity_node_draw`: the net draw of each solved step from commodity nodes (the `commodity_ladder_balance` right-hand side per step), weighted per commodity; the realized CO2 (weight: CO2 content) and the realized ladder purchase share (weight 1) read it. |
 | `_pdt_params.py` | The full `pdt_*` family (online indices, varCost frames, …). |
 | `_period_calc.py` | `p_period_share`, `complete_period_share_of_year`, `p_timeline_duration_in_years`. |
 | `_reserve_sets.py` | Reserve-up / reserve-down set machinery for `_reserve.py`. |
-| `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_get` / `_provider_has_key` / `_provider_read` (provider-only frame reads), `_provider_lookup_positional` (provider-only read with positional column rename), the frame-cell helper `_cell_str`, `_read_csv` (positional frame, empty all-Utf8 on a miss), `_drop_blank_rows`, the readers that keep the frame's cells as they are (`_read_raw_singles`, `_read_raw_pairs`) and the native-frame row readers (`_read_singles`, `_read_pairs`, `_read_triples`, `_read_n_col`, `_read_pairs_to_dict`, `_read_keyed_float` … `_read_keyed5_float`).  An emitter imports these; it does not keep a private copy. |
+| `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_get` (frame or None; `nonempty=True` also treats an empty frame as missing) / `_provider_has_key` / `_provider_frame` (provider-only frame reads), `_provider_column` (one renamed column, None when missing or empty), `_provider_lookup_positional` (provider-only read with positional column rename), the frame-cell helper `_cell_str`, `_read_csv` (positional frame, empty all-Utf8 on a miss), `_drop_blank_rows`, the readers that keep the frame's cells as they are (`_read_raw_singles`, `_read_raw_pairs`) and the native-frame row readers (`_read_singles`, `_read_pairs`, `_read_triples`, `_read_n_col`, `_read_pairs_to_dict`, `_read_keyed_float` … `_read_keyed5_float`).  An emitter imports these; it does not keep a private copy. |
 | `_vectorize.py` | Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying `__eo` / `__to` / `__po` order keys), the dict→lookup lift, the stochastic / parent-period fold, the `repr()`-based value rendering and the all-Utf8 output frames (`_to_utf8_frame`, `_rows_to_frame`, `_empty_value_frame`, `_ordered_value_frame`). |
 
 ### Vectorized per-roll emit
@@ -751,7 +752,7 @@ the result in as one more candidate column. Then `coalesce_value`
 picks the first non-null candidate across the cascade branches in
 priority order, and `collect_value_frame` collects the graph to a
 single Float64 value column, sorts by the order keys, and renders each
-value to a string. `derive_pdtProcess_vectorized` in
+value to a string. `derive_pdtProcess` in
 `_pdt_params.py` is a representative example, and `emit_pdtProcess`
 simply publishes its output to the Provider.
 
@@ -769,10 +770,11 @@ Rules that keep the rendered output exact:
   many lookup rows). Always lift from the dict.
 - **Preserve order.** Keep the domain / period order of the source lists
   (don't `.unique()` them) and sort on the `__eo` / `__to` keys.
-- **Parity gate.** Every heavy derive has a
-  `tests/engine/test_vectorize_<family>_parity.py` against a reference
-  implementation: Tier A `.equals` for pure lookup / coalesce families,
-  Tier B `rtol≈1e-12` (both sides parsed back to float) for many-term sums.
+- **Guards.** Each derive has one implementation.  A refactor proves a
+  byte-identical LP with `tools/lp_snapshot.py`; behaviour is pinned by
+  the scenario goldens (`tests/expected/`) and by the hand-derived tests
+  of each family (`tests/engine/test_emit_<family>.py`: small in-memory
+  Providers, expected values written in the test).
 
 The time-series sources of the folds (`pt_*`, `pbt_*`, `pdt_process`,
 `pdt_node`, `pdt_energy_margin_adder`, and `pd_energy_margin_adder`, passed
@@ -780,8 +782,7 @@ through verbatim) are read from `solve_data/`, never from `input/`:
 `create_averaged_timeseries` writes them there, combined to the solve's
 steps when the solve has `new_stepduration` (architecture.md
 [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve))
-and verbatim otherwise. A derive and its `_vectorized` twin switch a
-source in the same commit, and their parity fixtures seed the
+and verbatim otherwise; the hand-derived tests of a family seed the
 `solve_data/` key. The `input/pt_node_inflow` reads of the peak scaling
 stay on `input/`: `peak_inflow` is per original step; so does the
 `input/pbt_node_inflow` read of the inflow-scaling checks, which takes
@@ -873,8 +874,9 @@ warning once; tests switch it on per load with
 carry the `pl.Enum` dtype rather than `pl.Utf8`. The vocabulary is
 built by `spinedb_backend._axis_enums.build_scenario_axis_enums`
 (lexically sorted categories, so an Enum run builds the byte-identical
-LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`), attached at
-the `SpineDBBackend` and `SpineDbReader` emit boundaries, inherited by
+LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`; it reads
+the storages through the storage view, as the input derivation does), attached at
+the `SpineDbReader` emit boundary, inherited by
 every sub-solve provider, and propagated through the cascade by
 `_axis_enums.cast_flexdata_axes` / `cast_value_axes`. The guard is the
 LP parity of the two modes: the opt-in
@@ -889,15 +891,14 @@ Known gaps (not exercised, or not Enum, in this mode):
   come out as `Categorical` instead of `String`; a manual `base` check
   found the output values equal to the Utf8 run's.
 - Providers built without a vocabulary stay Utf8 even with the switch
-  on: region decomposition (`decomposition/region_decomposition.py`)
-  and the CLI region export (`decomposition/region_filter.py`), the staged input
-  loader (`engine/input/_db_loader.py`), the CSV reload
+  on: the staged input loader (`engine/input/_db_loader.py`), the CSV reload
   (`engine/_csv_reload/load.py`), and the sub-solve provider that
   `_run_model.native_run_model` builds when the run state carries none.
 - Engine Benders inherits the vocabulary through `FlexData`
-  (`_region_filter.split` widens it per region), but no lp_snapshot
-  fixture runs it; only the Benders / master-hosted region tests that
-  load with `axis_enums=True` cover it.
+  (`_region_filter.split` widens it per region); the lp_snapshot fixture
+  `lh2_three_region_invest` captures its region and master builds, but
+  only the Benders / master-hosted region tests that load with
+  `axis_enums=True` run it in axis-Enum mode.
 - Intended narrowing casts null labels outside the scenario's
   vocabulary: `d` casts of periods outside the solve (`_retire_settlement.py`,
   `params/_derived/`) and the `constraint` cast in `_spinedb_reader/_unroll.py`. No
@@ -926,6 +927,9 @@ drop back to `Utf8`:
 - `schema_dtype(enums, axis)` — for empty-frame fallbacks: the Enum dtype
   when a live vocabulary is set, `pl.Utf8` otherwise. Never hard-code
   `schema={"e": pl.Utf8, ...}`.
+- `frame_of(x, nonempty=False)` — the rows of a Param or of a frame (None
+  stays None; with `nonempty` an empty frame is None too).  The Utf8 key
+  helpers beside it: `keys_utf8`, `non_value_utf8`, `utf8_select`.
 
 ### Entity-union axis
 
@@ -1104,8 +1108,7 @@ investment decisions pinned to the Benders incumbent
 a chained Benders solve writes only its investment slice
 (`output/_benders_slice.py`). See [decomposition.md](decomposition.md)
 (§2.9 for the outputs) for the user-facing story and the parameters that
-gate this path. `flextool/decomposition/` holds the CLI-side region
-filter (architecture.md [decomposition](architecture.md#flextooldecomposition-benders-region-helpers)).
+gate this path.
 
 ## Solve-to-solve handoff
 
@@ -1165,7 +1168,7 @@ The running totals are held there (`TOTALS`):
 | Total | Columns | Read as | Meaning |
 |---|---|---|---|
 | `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
-| `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier. |
+| `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`). |
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew. |
@@ -1349,6 +1352,14 @@ on the child solve:
   operating costs) = Σ over the years of `d` of the years' length ·
   `(1 + social_discount_rate)^−(years from the run start + discount_offset_operations)`.
 
+  A representative-period node is valued on the end of its base-period
+  chain instead (`_rp_storage.rp_chain_end_value`): `v_state_inter[n, d, b]`
+  at each chain leaf `(d, b)`, weighted by `inflation_op[d] / period_share[d]`
+  and the branch weight at the node's last step of `d` (no
+  `rp_cost_weight`: the chain end is one chronological level), for a
+  `bind_forward_only_blended_weights` node; a cyclic blended node takes
+  no term (its chain closes on itself).
+
   The same parameter is also populated for any node whose
   `storage_binding_method` is `use_reference_price`, so the routing is
   unified and the dual carrier merely supplies values for the existing
@@ -1381,6 +1392,13 @@ plan restarts — the first step of a period for `bind_within_period`
 `bind_within_solve` in a rolling solve (`cycle_start_state`); the nodes go
 to `_RollingStorage.restarted`, so `_rolling_storage._scope_rows` gives
 the roll `scope_carry`, and a step in the level is noted (W-0651).
+A period that begins later in a roll (not its first period) and whose
+last step the roll does not hold starts from the same restart level:
+`_nested_storage._later_period_starts` writes `storage_roll_end` kind
+`period_start` (node, MWh, period), and the model drops that period's
+wrap (`_self_discharge.period_start_first` / `state_links`) and adds the
+start term (`_node_balance._period_start_terms`); its end is the horizon
+end the upper solve fixes.
 `SolveConfig.hands_plans(upper, period, lower)` says
 whether a solve hands its plans for a period to a solve it contains.
 `_run_model._rp_methods._check_nested_storage_plan` checks a solve that
@@ -1388,7 +1406,7 @@ hands plans before it is solved: from representative periods, the storages
 the plan cannot carry (`_rp_hand_off_problems`: fix_usage / fix_price, a
 plan method without `*_blended_weights`) and a contained solve on another
 base timeline; from any solve, a follow_quantity node without an upward
-balance slack (D17).
+balance slack.
 A `follow_quantity` node (plan or `storage_level`) gets `follow_quantity`
 (the horizon-end target), `follow_floor` (with its period: the model end,
 and each period end of a storage bound over periods) and `follow_price`
@@ -1657,7 +1675,7 @@ A top-level rolling solve (or the realization stage of a market design) with `st
 author-declared realization solve or nested solves) is
 solved as realization rolls R_k (`roll_tail_plan` → `RollTail`, keyed on the
 sub-solve). R_k dispatches its jump once with the `realized: yes` branch's
-data, read as one timeline (`realized_analysis_times`), under the period's
+data, read as one timeline (`RealizedTimes`), under the period's
 own name (the label), and after the jump looks ahead with every forecast
 made at the end of the jump (`roll_branch_rows`): each forecast copy `p_f`
 holds the steps after the jump, so the path of forecast f is the jump plus
@@ -1728,8 +1746,9 @@ committed-window check and the online carry of a predecessor) and the stage's `f
 lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
 (`_realization_tail.realization_roll_method` counts it as top level).  The fixes are kept on the realized timeline:
 a forecast copy's step is placed on its fan's period (`Cell.base`), so a stochastic roll reads each fix at every period
-with the step (the fan's period and each forecast copy); a planning roll writes its reference forecast
-(`_fix_ledger.reference_schedule`), which the store places on the fan's period; lowerings and releases at a
+with the step (the fan's period and each forecast copy); a planning roll writes the values of one forecast (the
+first by name; the forecasts hold the same values over the delivery window: `_fix_ledger.reference_schedule`),
+which the store places on the fan's period; lowerings and releases at a
 forecast copy's step are not written back (`RealizedTimeline.lower` / `release` skip a row whose period is not its
 cell's base).  The realized-switch check and W-0508 skip planning stages (they realize nothing and decide
 with the forecasts made at their decision times).
@@ -1819,7 +1838,6 @@ API of the other packages is in architecture.md
 | `run_chain_from_db(input_db_url, scenario_name, work_folder, ...)` | The usual entry point: a DB scenario end to end. Fills the Provider and the `RunnerState` from the DB, then calls `run_orchestration`. |
 | `run_orchestration(state, work_folder, ...)` | One layer below: takes a pre-built `RunnerState` (with `SolveConfig` and `TimelineConfig` resolved), drives the rolling / nested / stochastic cascade and returns one `OrchestrationStep` per solve. |
 | `OrchestrationStep` | Per-solve result: `solve_name`, `solution`, `handoff`, `warm_used`, `obj`, `optimal`. |
-| `run_chain(steps, ...)` / `ChainStep` | Compat wrapper around `run_chain_from_db` for callers that hand-construct `ChainStep` lists (`solve/chain.py`); `ChainStep` has the shape of `OrchestrationStep`. |
 | `SolveHandoff` | The cross-solve carrier ([Solve-to-solve handoff](#solve-to-solve-handoff)); `is_empty()` is True when no carrier is set. |
 | `FlexInputSource` / `CsvSource` | The work-folder source protocol family ([Data sources](#data-sources)). |
 | `InputSource` / `SpineDbReader` / `InMemoryReader` | The per-parameter-frame source protocol family. |
@@ -1833,7 +1851,7 @@ API of the other packages is in architecture.md
 | You want to… | Start at | Then read |
 |---|---|---|
 | Add a constraint that uses only existing parameters | `model/core/_build.py` table of contents in `build_flextool` | Write an `_eq_<family>(b)` function: an early-return guard on its flag (`if not b.has_<x>: return`), then an `EQ. ─── <name>` header (formula, one to three lines on what it does) above the `m.add_cstr` call. Add it to the table of contents next to related families. A constraint of an optional feature goes into that feature's module (`add_constraints(b)`). Placement sets the LP row order: check the effect with `tools/lp_snapshot.py`. Register the constraint name in autoscale `CONSTRAINT_FAMILIES` (architecture.md [Layers](architecture.md#layers-bottom-up)), a period-level family also in `PERIOD_ROW_KINDS` / `REVIEWED_STEP_LEVEL` ([Realization rolls](#realization-rolls)), and list it in the `model/core/_build.py` module docstring. |
-| Add a new input parameter | `_param_shapes/_table.py` `PARAM_ALLOWED_SHAPES` | Add the parameter's entry, then populate it in the `_direct/` submodule of its topic (trivial DB read) or a new module in `preprocess/params/` (computed). Add the field to `FlexData` and to the relevant feature's required-field tuple in `model/core/`. Register it in autoscale `PARAMETER_TYPES`; a time series also needs its `TIME_AGGREGATION` kind (architecture.md [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve)). A parameter that takes several shapes needs a constant-vs-equivalent-map test (CONTRIBUTING.md "Shape-equivalence tests"). |
+| Add a new input parameter | `_param_shapes/_table.py` `PARAM_ALLOWED_SHAPES` | Add the parameter's entry, then populate it in the `_direct/` submodule of its topic (trivial DB read) or a new module in `preprocess/params/` (computed). Add the field to `FlexData` and to the relevant feature's required-field tuple in `model/core/`. Register it in `PARAMETER_TYPES` (the docs build and the assistant read it; `test_parameter_registry_covers_schema`); a time series also needs its `TIME_AGGREGATION` kind (architecture.md [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve)). A parameter that takes several shapes needs a constant-vs-equivalent-map test (CONTRIBUTING.md "Shape-equivalence tests"). |
 | Add a new pre-solve set / index | `_per_solve_sets.py` if it's per-active-solve; a new module in `preprocess/emit/` otherwise | Wire the new function into `_apply_db_overrides` in `flex_data/_db_overrides.py`. A frame that links two steps goes in `STEP_RELATIONS`. |
 | Add a new optional feature | A new module next to `_reserve.py` / `_group_slack.py` | Give it `add_variables(b)` (variables with `VAR.` headers, set on `b`), `add_constraints(b)` and `objective_terms(b) -> Expr \| None`, each with an early-return guard on the feature's flag. Add the flag (and any variable fields) to `_Build`; set the flag in `_prepare`, with a `MY_FEATURE = (...)` required-field tuple and a `_check(d, MY_FEATURE, "my_feature")` call if it needs one. Call `add_variables` from `_declare_variables` and put `add_constraints` / `objective_terms` in the `build_flextool` table of contents. Register every new variable and constraint in autoscale `VARIABLE_FAMILIES` / `CONSTRAINT_FAMILIES`, add them to the `model/core/` module docstring, and check the LP with `tools/lp_snapshot.py`. |
 | Trace a numerical issue | `solve_data/autoscale_<solve>.yaml` | The Layer 1 ranges + Layer 2/3 plans show which families are wide and which scalers fired. [scaling.md](scaling.md), architecture.md [Numerical scaling](architecture.md#numerical-scaling). |

@@ -1,7 +1,9 @@
-"""The helpers the migration steps share: commits, bounded removals, definitions, value lists, texts."""
+"""The helpers the migration steps share: commits, bounded removals, definitions, value lists, texts, per-scenario
+resolution."""
 import json
 import logging
 import math
+from dataclasses import dataclass
 
 from spinedb_api import Map, from_database, import_data, SpineDBAPIError, to_database
 from spinedb_api.exception import NothingToCommit
@@ -146,10 +148,9 @@ def _remove_items_bounded(db, item_type: str, ids, message: str) -> None:
 
 def _staged_version(db) -> int:
     """The ``model.version`` of the session (the stamp :func:`runner._stage_version` staged after the last step)."""
-    pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
-    if not pdef or pdef["default_value"] is None:
-        return 0
-    return int(from_database(pdef["default_value"], pdef["default_type"]))
+    from flextool.update_flextool.data_version import db_data_version
+
+    return db_data_version(db)
 
 
 def uninstalled_now(db):
@@ -302,15 +303,6 @@ def _attach_list_defaults(db, pending: list[tuple[object, str]]) -> None:
         db.update_parameter_definition(id=pdef_id, default_value=val, default_type=typ)
 
 
-def add_version(db):
-    # this function adds the version information to the database if there is none
-
-    version_up = [["model", "version", 1, None, "Contains database version information."]]
-    (num,log) = import_data(db, object_parameters = version_up)
-    _commit_step(db,"Added version parameter")
-
-    return 0
-
 def remove_parameters_manual(db,obj_param_names):
     sq_def = db.object_parameter_definition_sq
     id_list = []
@@ -321,27 +313,18 @@ def remove_parameters_manual(db,obj_param_names):
         if param is not None:
             id_list.append(param.id)
 
-    try:
-        _remove_items_bounded(db, 'parameter_definition', id_list, "Removed parameters")
-        _commit_step(db,"Removed parameters")
-    except SpineDBAPIError:
-        print("This removal has been done before, continuing")
+    _remove_items_bounded(db, 'parameter_definition', id_list, "Removed parameters")
+    _commit_step(db,"Removed parameters")
     return 0
 
 def add_parameters_manual(db,new_parameters):
     (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, new_parameters))
-    try:
-        _commit_step(db,"Added new parameters")
-    except SpineDBAPIError:
-        print("These parameters have been added before, continuing") 
+    _commit_step(db,"Added new parameters")
     return 0
 
 def add_relationships_manual(db, new_relationships):
     (num,log) = import_data(db, relationship_parameters = _installed_definition_rows(db, new_relationships))
-    try:
-        _commit_step(db,"Added new parameters")
-    except SpineDBAPIError:
-        print("These parameters have been added before, continuing") 
+    _commit_step(db,"Added new parameters")
     return 0
 
 def _list_members(db, names) -> dict:
@@ -405,10 +388,7 @@ def _import_value_lists_checked(db, lists):
 
 def add_value_list_manual(db, new_value_lists):
     _import_value_lists_checked(db, new_value_lists)
-    try:
-        _commit_step(db,"Added new parameter value lists")
-    except SpineDBAPIError:
-        print("These value lists have been added before, continuing")
+    _commit_step(db,"Added new parameter value lists")
     return 0
 
 def add_new_parameters(db, filepath):
@@ -424,10 +404,7 @@ def add_new_parameters(db, filepath):
     #With objective parameters, no duplicates are created. These will replace the old ones or create new. There will always be imports.
     (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, template["object_parameters"]))
 
-    try:
-        _commit_step(db,"Added new parameters")
-    except SpineDBAPIError:
-        print("These parameters have been added before, continuing") 
+    _commit_step(db,"Added new parameters")
     return 0
 
 
@@ -583,20 +560,11 @@ class FlexToolMigrationError(RuntimeError):
 
 
 class MigrationCancelled(RuntimeError):
-    """Raised when :func:`migrate_database` is interrupted via its
-    ``cancel_check`` callback.
-
-    Carries the last successfully completed version number so the caller
-    can report partial progress.  Cancellation is checked at the top of
-    each step, never inside a commit, so an in-flight step always
-    finishes before the exception is raised.
-    """
-
-    def __init__(self, last_completed_version: int):
-        super().__init__(
-            f"Migration cancelled after version {last_completed_version}"
-        )
-        self.last_completed_version = last_completed_version
+    """Raised when :func:`migrate_database` is interrupted via its ``cancel_check`` callback.  Cancellation is
+    checked at the top of each step, never inside a commit, so an in-flight step always finishes before the
+    exception is raised.  With ``backup`` (a local file) the migration's copy then restores the file
+    (``migration_backup.restored_on_failure``); a caller that migrates without it restores or removes the file
+    itself."""
 
 
 # Behaviour changes recorded on every database migrated from below v77; a
@@ -619,6 +587,22 @@ def _pdef_or_none(db, entity_class_name: str, name: str):
                        entity_class_name=entity_class_name, name=name)
     except SpineDBAPIError:
         return None
+
+
+def numeric_leaves(value) -> list[float]:
+    """Every number of a parsed value: a constant, or the leaves of a map / time series, recursively; ``[]`` for
+    text, a boolean or no value."""
+    if value is None or isinstance(value, (str, bool)):
+        return []
+    if isinstance(value, (int, float)):
+        return [float(value)]
+    values = getattr(value, "values", None)
+    if values is None:
+        return []
+    out: list[float] = []
+    for v in values:
+        out.extend(numeric_leaves(v))
+    return out
 
 
 def _append_list_members(db, name: str, members) -> None:
@@ -644,8 +628,7 @@ def _append_list_members(db, name: str, members) -> None:
 
 def _replace_superseded_texts(db, superseded: dict[tuple[str, str], str], texts: dict[tuple[str, str], str]) -> None:
     """Replace the description of each definition ``(class, name)`` of *superseded* that is exactly the old shipped
-    text with the text of *texts*, whatever its default (a description-only update; :func:`_replace_superseded_pairs`
-    is for a default and description pair).  A description the user edited is kept.  Idempotent."""
+    text with the text of *texts*, whatever its default (a description-only update).  A description the user edited is kept.  Idempotent."""
     for key, old in superseded.items():
         pdef = _pdef_or_none(db, *key)
         if pdef is not None and (pdef["description"] or "") == old:
@@ -692,32 +675,6 @@ def _apply_text_edits(db, edits: dict[tuple[str, str], tuple[tuple[str, str], ..
             db.update_parameter_definition(id=pdef["id"], description=new)
 
 
-def _pair_is(old: tuple[object, str] | None, default, description: str | None) -> bool:
-    """Whether a parsed default and a description are exactly the shipped pair *old* (``None``: no pair)."""
-    return old is not None and (default, description or "") == old
-
-
-def _replace_superseded_pairs(db, superseded: dict[tuple[str, str], tuple[str | None, str]],
-                              current: dict[tuple[str, str], dict], texts: dict[tuple[str, str], str]) -> None:
-    """Replace each definition that has exactly a *superseded* shipped ``(default, description)`` pair: with the
-    default and description of *current* where the step defines the whole definition, else with the description
-    of *texts* (the default stays).  An edited description or default is kept.  Idempotent."""
-    for (cls, name), old in superseded.items():
-        pdef = _pdef_or_none(db, cls, name)
-        if pdef is None:
-            continue
-        default = (from_database(pdef["default_value"], pdef["default_type"])
-                   if pdef["default_value"] is not None else None)
-        if not _pair_is(old, default, pdef["description"]):
-            continue
-        fields = current.get((cls, name))
-        if fields is None:  # a definition the step does not add: only its description was superseded
-            db.update_parameter_definition(id=pdef["id"], description=texts[(cls, name)])
-        else:
-            db.update_parameter_definition(id=pdef["id"], default_value=fields["default_value"],
-                                           default_type=fields["default_type"], description=fields["description"])
-
-
 # --- unit sizes and counts (v85, the storage flattening tool) -----------------------------------------------------
 
 def _values(v) -> list[float]:
@@ -748,3 +705,141 @@ def _same(a, b) -> bool:
     if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
         return float(a) == float(b)
     return a == b
+
+
+# --- per-scenario resolution (a step whose old meaning came from the scenario ranking) ------------------------------
+
+#: The pseudo-scenario of a database without scenarios: all its alternatives (see :func:`scenario_alternatives`).
+NO_SCENARIO = "(all alternatives)"
+#: What a scenario resolves when no alternative of it has a row (the definition default applies).
+_UNSET = object()
+
+
+def scenario_alternatives(db) -> dict[str, list[str]]:
+    """``{scenario: [alternative, ...]}``, lowest rank first (the last one wins).  A database without scenarios is
+    read as one pseudo-scenario of all alternatives (:data:`NO_SCENARIO`)."""
+    scenarios: dict[str, list[tuple[int, str]]] = {s["name"]: [] for s in db.get_items("scenario")}
+    for sa in db.get_items("scenario_alternative"):
+        scenarios.setdefault(sa["scenario_name"], []).append((sa["rank"], sa["alternative_name"]))
+    if not scenarios:
+        return {NO_SCENARIO: [a["name"] for a in db.get_items("alternative")]}
+    return {s: [alt for _rank, alt in sorted(rows)] for s, rows in scenarios.items()}
+
+
+def winning_alternative(alternatives, by_alt):
+    """The highest-ranked alternative of *alternatives* (lowest rank first) that *by_alt* holds, else ``None``."""
+    for alternative in reversed(alternatives):
+        if alternative in by_alt:
+            return alternative
+    return None
+
+
+def winning_value(alternatives, by_alt: dict, default=None):
+    """The value of :func:`winning_alternative` in *by_alt* ``{alternative: value}``, else *default*."""
+    alternative = winning_alternative(alternatives, by_alt)
+    return by_alt[alternative] if alternative is not None else default
+
+
+def keyed_winner(alternatives, table, key):
+    """:func:`winning_alternative` of *key* in a table keyed ``(key, alternative)``."""
+    for alternative in reversed(alternatives):
+        if (key, alternative) in table:
+            return alternative
+    return None
+
+
+def entity_activity(db, entity_class: str) -> tuple[bool, dict[tuple, dict[str, bool]]]:
+    """``(active_by_default, {entity_byname: {alternative: active}})`` of *entity_class*, read once (an absent class:
+    active by default, no rows)."""
+    klass = db.get_item("entity_class", name=entity_class)
+    by_default = bool(klass["active_by_default"]) if klass else True
+    rows: dict[tuple, dict[str, bool]] = {}
+    for ea in db.get_items("entity_alternative", entity_class_name=entity_class):
+        rows.setdefault(tuple(ea["entity_byname"]), {})[ea["alternative_name"]] = bool(ea["active"])
+    return by_default, rows
+
+
+def inactive_in_scenarios(db, entity_class: str, entities, scenarios) -> frozenset:
+    """``{(scenario, entity)}``: the *entities* of *entity_class* switched off in a scenario (the ``entity_alternative``
+    of the highest alternative that has one, else the class's ``active_by_default``).  An entity is its byname, or its
+    name in a one-dimensional class."""
+    by_default, rows = entity_activity(db, entity_class)
+    return frozenset((s, entity) for s, alts in scenarios.items() for entity in entities
+                     if not winning_value(alts, rows.get(entity if isinstance(entity, tuple) else (entity,), {}),
+                                          by_default))
+
+
+def scenarios_text(names) -> str:
+    """``scenario S`` / ``scenarios S1, S2`` / ``the database`` (it has no scenarios: :data:`NO_SCENARIO`)."""
+    names = list(names)
+    if names == [NO_SCENARIO]:
+        return "the database"
+    return f"scenario{'s' if len(names) > 1 else ''} {', '.join(names)}"
+
+
+@dataclass(frozen=True)
+class ScenarioWritePlan:
+    """What :func:`plan_scenario_writes` decided: *writes* ``{alternative: value}`` (rows that differ from the current
+    ones), *unmet* ``{scenario: (alternative, value)}``: the wanted scenarios the writes do not give their value."""
+    writes: dict
+    unmet: dict
+
+
+def plan_scenario_writes(scenarios, wanted, *, current=None, fallback=None, ignored=()) -> ScenarioWritePlan:
+    """Where to write one target (an entity's parameter) so that each scenario reads what it read before.  Pure.
+
+    *scenarios* ``{scenario: [alternative, ...]}`` lowest rank first; *wanted* ``{scenario: (alternative, value)}``:
+    the value the target must resolve to in the scenario, written in that alternative of it (the highest-ranked of
+    the alternatives that decided the old value there); *current* ``{alternative: value}``: the target's rows that
+    stay; *fallback* ``{alternative: value}``: written where no scenario asks for a write, or where the asks disagree;
+    a scenario neither wanted nor in *ignored* must resolve as it does on *current*.
+
+    Every agreed ask and every fallback is a write; a write that becomes the winner of a scenario that must keep its
+    value and changes it is dropped, until no write does (a write that was asked for and dropped leaves its scenarios
+    unmet).  *unmet* names the wanted scenarios that do not resolve to their value: the caller reports them."""
+    current = dict(current or {})
+    asks: dict[str, list] = {}
+    for alternative, value in wanted.values():
+        asks.setdefault(alternative, []).append(value)
+    writes = {alternative: values[0] for alternative, values in asks.items()
+              if all(_same(v, values[0]) for v in values)}
+    for alternative, value in (fallback or {}).items():
+        writes.setdefault(alternative, value)
+
+    def resolved(alternatives, table):
+        return winning_value(alternatives, table, _UNSET)
+
+    keep = {s: resolved(alts, current) for s, alts in scenarios.items() if s not in wanted and s not in ignored}
+    while True:
+        table = {**current, **writes}
+        dropped = set()
+        for s, before in keep.items():
+            winner = winning_alternative(scenarios[s], table)
+            if winner in writes and not _same(table[winner], before):
+                dropped.add(winner)
+        if not dropped:
+            break
+        for alternative in dropped:
+            del writes[alternative]
+    table = {**current, **writes}
+    unmet = {s: ask for s, ask in sorted(wanted.items()) if not _same(resolved(scenarios[s], table), ask[1])}
+    return ScenarioWritePlan(
+        writes={a: v for a, v in sorted(writes.items()) if not (a in current and _same(current[a], v))},
+        unmet=unmet)
+
+
+def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: bool = False) -> None:
+    """The alternative *name* at one rank below the lowest of every scenario that has alternatives (a scenario that
+    already has it is left as it is): values written there are what a scenario reads where none of its own
+    alternatives has a value, in every scenario.  *empty_scenarios*: a scenario without alternatives gets it at rank
+    1 too (it read the definition defaults that the floor keeps).  No commit."""
+    db.add_update_item("alternative", name=name, description=description)
+    lowest: dict[str, int] = {s["name"]: 2 for s in db.find_scenarios()} if empty_scenarios else {}
+    holding = set()
+    for sa in db.find_scenario_alternatives():
+        lowest[sa["scenario_name"]] = min(lowest.get(sa["scenario_name"], sa["rank"]), sa["rank"])
+        if sa["alternative_name"] == name:
+            holding.add(sa["scenario_name"])
+    for scenario, rank in sorted(lowest.items()):
+        if scenario not in holding:
+            db.add_update_item("scenario_alternative", scenario_name=scenario, alternative_name=name, rank=rank - 1)

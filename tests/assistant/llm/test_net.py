@@ -1,4 +1,4 @@
-"""FlexTool's own HTTP client (P1 §3.0): the environment variables the provider libraries read add nothing to a
+"""FlexTool's own HTTP client: the environment variables the provider libraries read add nothing to a
 request and change none of its headers, proxies apply to remote endpoints only, redirects are not followed, odd base
 URLs are refused, and a remote plain ``http://`` address is warned about (or refused, :data:`net.REMOTE_HTTP`)."""
 from __future__ import annotations
@@ -85,7 +85,7 @@ def test_only_allow_listed_headers_and_our_key_and_address(preset_id, sdk_enviro
     assert "leaked" not in str(sent.headers.values())
 
 
-#: Custom-header lines that try to change every header FlexTool sets itself (C4-m2): the address, the framing,
+#: Custom-header lines that try to change every header FlexTool sets itself: the address, the framing,
 #: the types, the connection and Anthropic's API version.  The second set has a chunked transfer encoding and no
 #: length, which made ``httpx2`` leave the length out while the hook dropped the encoding (no framing at all).
 OVERRIDES = {
@@ -282,7 +282,7 @@ def net_loggers():
     return SDK_LOGGERS
 
 
-# --- a remote plain http:// address (C4-m6, owner decision D2 pending: "warn" is the default) -------------------
+# --- a remote plain http:// address ("warn" is the default) ----------------------------------------------------
 #: The notice hash before the plain-http sentence existed: the acknowledgements users already hold carry it.
 NOTICE_HASH_BEFORE = "7dedb880c96c"
 PLAIN = "http://gpu.example.org:11434/v1"
@@ -348,7 +348,7 @@ def test_only_plain_http_routes_are_asked_again(monkeypatch, no_proxy_variables,
 
 
 def test_switching_scheme_asks_again(no_proxy_variables, user_config_in_tmp):
-    """A pin (it held before C4-m6): http and https are two endpoints of the acknowledgement."""
+    """A pin (it held before the plain-http warning): http and https are two endpoints of the acknowledgement."""
     https_url = "https://gpu.example.org:11434/v1"
     https = endpoint.consent_key("openai_compatible", https_url, net.route_for(https_url, "Custom endpoint"))
     http = endpoint.consent_key("openai_compatible", PLAIN, net.route_for(PLAIN, "Custom endpoint"))
@@ -372,7 +372,7 @@ def test_refuse_mode_refuses_remote_http_only(monkeypatch, no_proxy_variables):
         net.build_http_client(connection("openai_compatible", url=PLAIN), backend="openai", api_key=KEY)
 
 
-# --- the sockets a Stop shuts (C4-M1, C4-m7) ----------------------------------------------------------------------
+# --- the sockets a Stop shuts ----------------------------------------------------------------------
 class _FakeStream:
     def __init__(self) -> None:
         self.shut = 0

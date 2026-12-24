@@ -51,7 +51,9 @@ class ExecutionJob:
     output_subdir: str = ""  # on-disk folder under output_parquet/
     input_db_url: str = ""   # sqlite:///path/to/input.sqlite
     is_xlsx_source: bool = False
-    xlsx_path: Path | None = None
+    # The input source's file (ScenarioInfo.source_path): its identity, since two sources may share a name.  Also
+    # set on an auxiliary job of a source (its pre-run conversion), so that deleting the source removes it.
+    source_path: Path | None = None
     # --- Common fields ---
     status: JobStatus = JobStatus.PENDING
     stdout_lines: list[str] = field(default_factory=list)
@@ -91,7 +93,6 @@ class ExecutionJob:
     # (``FLEXTOOL_RUN_STOP_FILE``), and whether a stop through it has started (its stop thread then owns the file).
     stop_file: Path | None = None
     stop_started: bool = False
-    # Opaque per-platform handle returned by `_wrap_for_memory_cap` post_spawn
-    # (e.g. Windows Job Object). Must outlive the Popen, else the cap is
-    # released when the last handle closes. None on platforms that don't need it.
-    memory_cap_handle: object | None = None
+    # The job's own process reads ``stop_file`` too and ends cleanly on it (a calibration puts the earlier
+    # calibration back): a stop waits for it (``_aux_stop.AUX_RESTORE_GRACE_S``) before killing it.
+    graceful_stop: bool = False

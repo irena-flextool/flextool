@@ -1,4 +1,4 @@
-"""Δ.10 — Cluster F (scalar arithmetic) parity tests.
+"""Cluster F (scalar arithmetic) parity tests.
 
 Per-fixture parity sweep + targeted tests for the cluster F helpers in
 :mod:`flextool.engine.preprocess.params._arithmetic` and the existing
@@ -38,8 +38,7 @@ from tests._support.fields import field_diff
 from tests._support.load import load_scenario
 
 
-# Phase 3d: curated parity sweep — replaces the legacy disk-discovery
-# function.  See ``tests/engine/conftest.py::PARITY_SWEEP_CASES``.
+# Curated parity sweep.  See ``tests/engine/conftest.py::PARITY_SWEEP_CASES``.
 from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
 
 PARITY_CASES = [(legacy, scen, dbf) for legacy, scen, dbf in PARITY_SWEEP_CASES]

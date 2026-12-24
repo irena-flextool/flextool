@@ -1,13 +1,12 @@
 """Tier-6 perturbation: ``p_penalty_up`` is the per-(node, period,
-time) coefficient on the upward state-slack obj term — see
-``audit/objective_audit.md`` §1.1.
+time) coefficient on the upward state-slack obj term — §1.1 of
+``decomposition/_components.py``.
 
 The §1.1 term is::
 
     + Σ_{(n, d, t) ∈ nodeBalance_dt}
           vq_state_up[n, d, t]
               * p_penalty_up[n, d, t]
-              * p_node_capacity_for_scaling[n, d]   (when present)
               * p_step_duration * p_timestep_weight
               * p_inflation_op / p_period_share
 
@@ -21,7 +20,7 @@ obj delta equals the baseline §1.1 term.
 
 A failure here narrows the bug to: a missing ``p_penalty_up``
 factor on §1.1, or a misapplied factor in the joined chain
-(node_capacity_for_scaling, op_factor).
+(op_factor).
 
 flextool counterpart:
 ``flextool/tests/perturbation/test_perturb_penalty_up_scales_slack.py``
@@ -69,22 +68,11 @@ def _slack_up_term(d, sol) -> float:
         .join(d.p_inflation_op.frame.rename({"value": "infl"}), on="d")
         .join(d.p_period_share.frame.rename({"value": "psh"}), on="d")
     )
-    if d.p_node_capacity_for_scaling is not None:
-        df = df.join(
-            d.p_node_capacity_for_scaling.frame.rename({"value": "ncs"}),
-            on=["n", "d"],
-        )
-        df = df.with_columns(
-            contrib=pl.col("vq_up") * pl.col("pen") * pl.col("ncs")
-                    * pl.col("dur") * pl.col("rpcw")
-                    * pl.col("infl") / pl.col("psh")
-        )
-    else:
-        df = df.with_columns(
-            contrib=pl.col("vq_up") * pl.col("pen")
-                    * pl.col("dur") * pl.col("rpcw")
-                    * pl.col("infl") / pl.col("psh")
-        )
+    df = df.with_columns(
+        contrib=pl.col("vq_up") * pl.col("pen")
+                * pl.col("dur") * pl.col("rpcw")
+                * pl.col("infl") / pl.col("psh")
+    )
     return float(df["contrib"].sum())
 
 

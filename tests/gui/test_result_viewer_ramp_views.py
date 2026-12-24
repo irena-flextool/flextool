@@ -67,7 +67,7 @@ class _FakeViewer:
         res.timestep_hours_dt = _param("timestep_hours", [100.0, 100.0, 50.0, 50.0])
         res.transition_hours_dt = _param("transition_hours", [1.0, math.nan, 1.0, math.nan])
         self._dispatch_results = res
-        self._dispatch_data_tag = SCEN
+        self._dispatch_scenario = SCEN
         self._project_path = project_path
         self._start_var = tk.IntVar(root, value=0)
         self._duration_var = tk.IntVar(root, value=10)
@@ -77,14 +77,17 @@ class _FakeViewer:
         self._dispatch_node_iids = {f"{_DISPATCH_NODE_PREFIX}0_0_n": "n", f"{_DISPATCH_NODE_PREFIX}0_1_st": "st"}
         self._last_dispatch_iid = None
         self._plot_canvas = _Canvas()
+        self._file_index = 0
+        self._file_count = 1
+        self._fit_state = None
         self.time_range = None
         self.dispatch_calls = []
 
     def _dispatch_view_name(self):
         return ResultViewer._dispatch_view_name(self)
 
-    def _display_ramp(self, scenario, kind, entity, view):
-        return ResultViewer._display_ramp(self, scenario, kind, entity, view)
+    def _display_ramp(self, scenario, kind, entity, view, page=0):
+        return ResultViewer._display_ramp(self, scenario, kind, entity, view, page)
 
     def _offer_dispatch_views(self, scenario, kind, entity):
         return ResultViewer._offer_dispatch_views(self, scenario, kind, entity)
@@ -92,8 +95,8 @@ class _FakeViewer:
     def _ramp_envelope_status(self, scenario, kind, entity):
         return ResultViewer._ramp_envelope_status(self, scenario, kind, entity)
 
-    def _fit_step_plot(self):
-        return ResultViewer._fit_step_plot(self)
+    def _show_step_figure(self, fig, area):
+        return ResultViewer._show_step_figure(self, fig, area)
 
     def _display_dispatch(self, scenario, group):
         self.dispatch_calls.append(("group", group))
@@ -111,6 +114,9 @@ class _FakeViewer:
         return None
 
     def _update_file_nav(self):
+        pass
+
+    def _supersede_render(self):
         pass
 
 
@@ -244,3 +250,15 @@ def test_colors_button_and_view_selector_do_not_overlap(tk_root):
         assert button.winfo_parent() == combo.winfo_parent() == str(row)
         assert button.winfo_x() + button.winfo_reqwidth() <= combo.winfo_x()
         outer.destroy()
+
+
+def test_a_ramp_view_without_a_figure_leaves_one_page(tk_root, tmp_path):
+    """After a ramp frequency page (File 3/3), an item that shows only a message has no pages to step through."""
+    fake = _FakeViewer(tk_root, tmp_path, _DISPATCH_VIEWS[1])
+    fake._file_count, fake._file_index = 3, 2
+    fake._start_var.set(1)
+    fake._duration_var.set(0)               # an empty window: no envelope figure
+    ResultViewer._display_dispatch_iid(fake, SCEN, IIDS["group"])
+    assert fake._plot_canvas.figure is None and fake._plot_canvas.message
+    assert (fake._file_count, fake._file_index) == (1, 0)
+

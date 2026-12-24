@@ -14,7 +14,7 @@ from flextool import project_paths
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
-from flextool.gui.result_viewer._helpers import _scenario_unit_context, logger
+from flextool.gui.result_viewer._helpers import _scenario_unit_context, logger, merge_order
 
 
 class ComparisonMixin:
@@ -226,7 +226,7 @@ class ComparisonMixin:
             return
 
         checked_from_settings = [
-            s for s in self._settings.comp_viewer_scenarios if s in scenarios
+            s for s in self._key_folders(list(self._settings.comp_viewer_scenarios)) if s in scenarios
         ]
         if checked_from_settings:
             checked_set: set[str] = set(checked_from_settings)
@@ -255,24 +255,17 @@ class ComparisonMixin:
         its own lifecycle events — we save here so the state survives a
         viewer crash or mode switch.
         """
-        self._settings.comp_viewer_scenarios = self._get_comparison_scenarios()
+        self._settings.comp_viewer_scenarios = self._folder_keys(self._get_comparison_scenarios())
         try:
             from flextool.gui.settings_io import save_project_settings
             save_project_settings(self._project_path, self._settings)
         except Exception:
             logger.warning("Could not persist comp_viewer_scenarios", exc_info=True)
 
-    def _set_comp_check(self, name: str, checked: bool) -> None:
-        """Flip the check glyph on one row."""
-        if not self._comp_tree.exists(name):
-            return
-        glyph = self._COMP_CHECK_ON if checked else self._COMP_CHECK_OFF
-        self._comp_tree.set(name, "check", glyph)
-
     def _on_comp_tree_toggled(self, _changed: list[str]) -> None:
         """CheckTreeController callback: filter-only replot after a toggle.
 
-        Phase B: persisting the tick set + replotting is delegated to
+        Persisting the tick set + replotting is delegated to
         :meth:`_on_comp_check_state_changed` (which saves once).  We no
         longer regenerate the combined parquets from this path — that's
         the main-window button's job.
@@ -288,13 +281,18 @@ class ComparisonMixin:
         return "break"
 
     def _on_comp_tree_reordered(self, new_order: list[str]) -> None:
-        """Persist a new tree order and refresh comparison figures."""
-        self._settings.executed_scenario_order = list(new_order)
+        """Persist a new tree order (the rows shown take their new places; a folder not shown keeps its place,
+        ``merge_order``) and refresh comparison figures."""
+        saved = self._key_folders(list(self._settings.executed_scenario_order))
+        parquet_dir = project_paths.parquet_dir(self._project_path)
+        existing = {f for f in saved if (parquet_dir / f).is_dir()} | set(new_order)
+        merged = merge_order(saved, list(new_order), existing)
+        self._settings.executed_scenario_order = self._folder_keys(merged)
         self._schedule_settings_save()
         # Re-render so the figures reflect the new order. The comparison
         # combine itself doesn't need to re-run (data is unchanged); the
         # figure-side ordering is driven by ``_get_comparison_scenarios``.
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
 
     def _on_comp_tree_alt_up(self, _event: tk.Event) -> str:
@@ -334,10 +332,10 @@ class ComparisonMixin:
     def _on_comp_check_state_changed(self) -> None:
         """Handle a user-driven comparison check-state change.
 
-        Phase B contract: toggling a row in the viewer's Scenarios tree
+        Contract: toggling a row in the viewer's Scenarios tree
         is purely a *current scenarios* filter — it never triggers a
         rebuild of the combined parquets and never widens or narrows the
-        axis-bounds set (the latter is frozen by Phase A's manifest
+        axis-bounds set (the latter is frozen by the axis manifest's
         scoping).  The figure simply hides or reveals the toggled
         scenario's lines/bars/area and the persisted state is saved so
         the next session reopens with the same ticks.
@@ -349,20 +347,20 @@ class ComparisonMixin:
         self._save_comparison_check_state()
         # The cached plan is keyed on the checked tuple; clear so the
         # next replot rebuilds against the filtered DataFrame.
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
 
     def _regenerate_comparison(self, scenario_names: list[str]) -> None:
         """Update the comparison-mode metadata and refresh the viewer.
 
-        Phase E (lazy plan-parquet union) collapses this from a multi-GB
-        cross-scenario raw-data combine to a metadata-only operation:
+        The lazy plan-parquet union makes this a metadata-only operation
+        instead of a multi-GB cross-scenario raw-data combine:
 
         1. Write ``output_parquet_comparison/_metadata.json`` with the
            viewer scenarios.
         2. Drop in-memory caches that depend on the viewer-scenarios
-           set (figure cache, axis manifest, dispatch metadata, the
-           unioned plan-parquet cache).
+           set (figure cache, axis manifest, the unioned
+           plan-parquet cache).
         3. Hand off to :meth:`_on_comparison_ready` to repopulate the
            comparison tree and the plot tree.
 
@@ -370,17 +368,7 @@ class ComparisonMixin:
         opens a plot, :meth:`_display_comparison_from_single` reads each
         viewer scenario's raw parquet, derives a comparison config from
         the single-mode rules + ``scenario_rule``, and renders.
-
-        ``_comp_request_gen`` is still bumped so any in-flight async
-        work from earlier rebuilds doesn't clobber the current state
-        on completion — kept for forward-compatibility if async work
-        is reintroduced here.
         """
-        # Bump the generation counter — current state-change supersedes
-        # any earlier in-flight async render that hasn't completed yet.
-        self._comp_request_gen += 1
-        gen = self._comp_request_gen
-
         self._plot_canvas.show_message("Updating comparison data...")
 
         try:
@@ -389,17 +377,17 @@ class ComparisonMixin:
             logger.warning(
                 "Failed to write comparison metadata: %s", exc, exc_info=True,
             )
-            self._on_comparison_failed(gen, exc)
+            self._on_comparison_failed(exc)
             return
 
-        self._on_comparison_ready(gen)
+        self._on_comparison_ready()
 
     def _write_comparison_metadata(self, scenario_names: list[str]) -> None:
         """Atomically write ``output_parquet_comparison/_metadata.json``.
 
         The metadata file is the canonical record of the viewer-scenarios
-        set; downstream callers (Phase A axis manifest filtering,
-        Phase D dispatch metadata, and Phase E's union path) read it to
+        set; downstream callers (axis manifest filtering, the dispatch
+        metadata and the lazy plan-parquet union) read it to
         decide which per-scenario subdirs to consult.
         """
         import json
@@ -422,36 +410,23 @@ class ComparisonMixin:
             tmp_path.unlink(missing_ok=True)
             raise
 
-    def _on_comparison_ready(self, gen: int) -> None:
-        """Called on main thread when comparison parquets are ready.
-
-        Drops the result if a newer state-change has been queued since
-        this combine was submitted; otherwise refreshes caches, refreshes
-        the comparison tree (to reflect the new viewer scenarios), and
-        triggers a replot.
-        """
-        if gen != self._comp_request_gen:
-            # A newer request has superseded this one; ignore the stale
-            # result so the plot keeps the latest selection in flight.
-            return
-        self._comp_needs_regen = False
-        self._scheduled_viewer_scenarios = None
+    def _on_comparison_ready(self) -> None:
+        """After the viewer-scenarios set was written: refreshes caches, refreshes the comparison tree (to reflect
+        the new viewer scenarios), and triggers a replot."""
         self._break_times_cache.clear()
         self._unit_ctx_cache.clear()
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._current_availability = set()
-        # Phase E: drop the unioned plan-parquet cache; the viewer
+        # Drop the unioned plan-parquet cache; the viewer
         # scenarios set just changed so the cached union no longer
         # matches.
         self._parquet_cache_key = ("", "")
         self._parquet_cache_df = None
-        # Phase A axis manifest is keyed on disk; ``_get_axis_manifest``
+        # The axis manifest is keyed on disk; ``_get_axis_manifest``
         # picks up file rewrites by mtime, but invalidating the cached
         # view here forces a fresh read on the next render.
         self._axis_manifest = None
         self._axis_manifest_mtime = 0.0
-        if hasattr(self, '_dispatch_metadata_cache'):
-            del self._dispatch_metadata_cache
         # The viewer scenarios set just changed on disk — re-render the
         # comparison tree so its rows match ``_metadata.json`` again.
         if self._mode.get() == "comparison":
@@ -460,14 +435,6 @@ class ComparisonMixin:
         # Try to display current selection
         self._trigger_replot()
 
-    def _on_comparison_failed(self, gen: int, exc: BaseException) -> None:
-        """Called on main thread when a comparison combine raised.
-
-        Suppresses the error message if a newer request has superseded
-        this one — the in-flight render shouldn't be clobbered by a
-        stale failure.
-        """
-        if gen != self._comp_request_gen:
-            return
-        self._scheduled_viewer_scenarios = None
+    def _on_comparison_failed(self, exc: BaseException) -> None:
+        """When the viewer-scenarios set could not be written: says so in the plot area."""
         self._plot_canvas.show_message(f"Comparison update failed:\n{exc}")

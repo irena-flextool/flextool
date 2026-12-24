@@ -2,7 +2,7 @@
 the result tables write them, with the inputs that decide them and, for a node, the units and connections that
 feed it.
 
-Each slack has its period table (written in absolute units, the row scaling undone): the node balance slacks
+Each slack has its period table (in absolute units): the node balance slacks
 ``vq_state_up`` / ``vq_state_down`` (``node_slack_up_d_e`` / ``node_slack_down_d_e``), the group slacks of the
 non-synchronous limit, the inertia limit, the reserve requirement and the capacity margin.  Their costs are the
 penalty categories of ``annualized_costs_d_p``.

@@ -288,7 +288,7 @@ def test_nodeBalancePeriod_excludes_nodeState_nodes():
 # That gap let a real bug ship: the cascade producer
 # (``_derived.apply_derived_b``) seeded ``flow_from_nodeBalance_eff``
 # from ``nodeBalance`` ALONE, dropping every ``balance_within_period`` node,
-# so a period node that is the SOURCE on an arc (e.g. Rivendell GAS → gas
+# so a period node that is the SOURCE on an arc (e.g. a gas node feeding a gas
 # plant) had NO source term in its period row → the constraint was VACUOUS
 # and the source drew for free.  The model/core/ assembly was correct; the
 # fixtures simply never reached it.
@@ -537,7 +537,7 @@ def test_nodeBalancePeriod_source_term_slope_scaled():
 # balance integrates each timeslice into its annual contribution).  Without
 # the weight the LP balances UNWEIGHTED timeslice sums and games it by
 # importing in low-weight timeslices while drawing in high-weight ones — the
-# real Rivendell S16 symptom (import/draw ratio ≈ 0.838 in annual terms,
+# symptom seen in a user model (import/draw ratio ≈ 0.838 in annual terms,
 # zero slack).  This builder reuses the SOURCE-drain topology of section (4)
 # but assigns DISTINCT weights ``w = [1.0, 3.0]`` to the two timesteps so the
 # weighted and unweighted draws differ, and asserts the binding period slack

@@ -10,7 +10,11 @@ from flextool.update_flextool.db_migration.common import (
     _rename_or_drop_parameter_definition,
     _unless_renamed,
     add_value_list_manual,
+    plan_scenario_writes,
     remove_parameters_manual,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
 )
 
 
@@ -204,7 +208,7 @@ def _migrate_v60_solve_decomposition(db) -> None:
     # Attach all four to the solve_advanced parameter_group when it
     # exists (v44+) — same heading as other experimental opt-in solve
     # controls.
-    if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
+    if db.get_item("parameter_group", name="solve_advanced"):
         for _pname in (
             "decomposition",
             "lagrangian_alpha",
@@ -218,14 +222,11 @@ def _migrate_v60_solve_decomposition(db) -> None:
                 parameter_group_name="solve_advanced",
             )
 
-    try:
-        _commit_step(db,
-            "v60: added solve.decomposition (decomposition_schemes value "
-            "list) + solve.lagrangian_alpha/max_iter/tolerance for "
-            "per-solve Lagrangian decomposition."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v60: added solve.decomposition (decomposition_schemes value "
+        "list) + solve.lagrangian_alpha/max_iter/tolerance for "
+        "per-solve Lagrangian decomposition."
+    )
 
 
 def _migrate_v62_benders_rename(db) -> None:
@@ -330,13 +331,10 @@ def _migrate_v62_benders_rename(db) -> None:
             break
     _attach_list_defaults(db, pending)
 
-    try:
-        _commit_step(db,
-            "v62: renamed decomposition value lagrangian -> benders and "
-            "group method lagrangian_region -> benders_regional."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v62: renamed decomposition value lagrangian -> benders and "
+        "group method lagrangian_region -> benders_regional."
+    )
 
     # --- 3. Drop the three subgradient knobs ------------------------------
     # remove_parameters_manual commits internally (cascades the values).
@@ -346,10 +344,7 @@ def _migrate_v62_benders_rename(db) -> None:
         ["solve", "lagrangian_tolerance"],
     ])
 
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
 
     # --- 4. Add the Benders knobs -----------------------------------------
     default_val, default_type = to_database(50.0)
@@ -419,15 +414,12 @@ def _migrate_v62_benders_rename(db) -> None:
         ),
     )
 
-    try:
-        _commit_step(db,
-            "v62: dropped solve.lagrangian_alpha/max_iter/tolerance; added "
-            "solve.benders_max_iter (50) + benders_tolerance (1e-3); "
-            "refreshed decomposition/decomposition_method descriptions for "
-            "Benders."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v62: dropped solve.lagrangian_alpha/max_iter/tolerance; added "
+        "solve.benders_max_iter (50) + benders_tolerance (1e-3); "
+        "refreshed decomposition/decomposition_method descriptions for "
+        "Benders."
+    )
 
 
 def _migrate_v63_add_in_out_weight(db) -> None:
@@ -448,10 +440,7 @@ def _migrate_v63_add_in_out_weight(db) -> None:
     (an upsert, so re-run-safe) plus the ``solve_advanced`` group
     assignment when that group exists.
     """
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
 
     default_val, default_type = to_database(0.0)
     db.add_update_item(
@@ -529,10 +518,7 @@ def _migrate_v64_add_solve_scaling(db) -> None:
             "/ FLEXTOOL_SCALING env override this per-solve value."
         ),
     )
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
     if has_solve_advanced:
         db.add_update_item(
             "parameter_definition",
@@ -567,9 +553,11 @@ def _migrate_v65_energy_and_capacity_margin_methods(db) -> None:
     2. **``group.capacity_margin_method`` replaces ``has_capacity_margin``.**
        The former yes/no flag becomes a method enum for consistency with
        (1) and to leave room for a future ``automatic`` peak-margin sizing.
-       ``has_capacity_margin = yes`` -> ``capacity_margin_method = manual``;
-       ``no``/absent -> ``none`` (the default, so no row needed).  The old
-       flag definition is then removed.
+       ``has_capacity_margin = yes`` -> ``capacity_margin_method = manual``,
+       any other value -> ``none``, each in its own alternative (an explicit
+       ``no`` overrides a ``yes`` of a lower alternative, so it must stay a
+       row); absent -> the default ``none``.  The old flag definition is then
+       removed.
     """
     # --- 1. energy_margin_method value list + node params -------------
     add_value_list_manual(db, [
@@ -661,10 +649,9 @@ def _migrate_v65_energy_and_capacity_margin_methods(db) -> None:
         parameter_definition_name="has_capacity_margin",
     )):
         parsed = pv.get("parsed_value")
-        if parsed is None or str(parsed).strip().lower() != "yes":
-            # 'no'/absent maps to the default 'none' — no row needed.
+        if parsed is None:
             continue
-        new_val, new_type = to_database("manual")
+        new_val, new_type = to_database("manual" if str(parsed).strip().lower() == "yes" else "none")
         db.add_update_item(
             "parameter_value",
             entity_class_name="group",
@@ -970,6 +957,30 @@ _V58_ENUM_FROM_BOOLS = {
 }
 
 
+def _v58_flow_aggregator_plan(aggregator: dict, indicators: dict, scenarios: dict):
+    """Where ``flowGroup.flow_aggregator`` goes for one group whose flags ``flow_aggregator`` / ``output_flowGroup_
+    indicators`` are *aggregator* / *indicators* ``{alternative: "yes" | "no"}``.  Pure.
+
+    In each scenario the two flags resolve along the ranking (no row: ``no``) and give the enum, written in the
+    higher-ranked of the two winning alternatives; ``none`` too (an explicit ``no`` overrides a lower ``yes``).  An
+    alternative that decides no scenario gets the enum of its own flags; where scenarios need different values in one
+    alternative it keeps its own and those scenarios are unmet (:func:`~.common.plan_scenario_writes`).  A database
+    without scenarios is read as one scenario of all its alternatives (:func:`~.common.scenario_alternatives`)."""
+    def enum(agg, ind) -> str:
+        return _V58_ENUM_FROM_BOOLS.get((agg, ind), "none")
+
+    wanted = {}
+    for scenario, alts in scenarios.items():
+        a_win, i_win = winning_alternative(alts, aggregator), winning_alternative(alts, indicators)
+        if a_win is None and i_win is None:
+            continue
+        where = max((w for w in (a_win, i_win) if w is not None), key=alts.index)
+        wanted[scenario] = (where, enum(aggregator.get(a_win, "no"), indicators.get(i_win, "no")))
+    own = {alt: enum(aggregator.get(alt, "no"), indicators.get(alt, "no"))
+           for alt in sorted(set(aggregator) | set(indicators))}
+    return plan_scenario_writes(scenarios, wanted, fallback=own)
+
+
 def _v58_find_one(db, table_name, **keys):
     try:
         return db.item(db.mapped_table(table_name), **keys)
@@ -1068,6 +1079,8 @@ def _migrate_v58_carve_flowgroup_out_of_group(db) -> None:
     split = []
     dropped_vacuous = []
     removed_entities = []
+    scenarios = scenario_alternatives(db)
+    unreproduced = []
     for g in group_names:
         # A flowGroup of the same name was made by an earlier run of this step (before v58 there is no flowGroup)
         # that stopped before it removed every flow membership of the group: the group is still being re-homed.
@@ -1100,17 +1113,19 @@ def _migrate_v58_carve_flowgroup_out_of_group(db) -> None:
                     parameter_definition_name=pv["parameter_definition_name"], alternative_name=pv["alternative_name"],
                     value=pv["value"], type=pv["type"],
                 )
-        # bool flags -> method enum, per alternative (data-faithful; no collapse)
-        agg_by_alt = {}
-        ind_by_alt = {}
-        for pv in db.find_parameter_values(entity_class_name="group", entity_byname=(g,), parameter_definition_name="flow_aggregator"):
-            agg_by_alt[pv["alternative_name"]] = from_database(pv["value"], pv["type"])
-        for pv in db.find_parameter_values(entity_class_name="group", entity_byname=(g,), parameter_definition_name="output_flowGroup_indicators"):
-            ind_by_alt[pv["alternative_name"]] = from_database(pv["value"], pv["type"])
-        for alt in set(agg_by_alt) | set(ind_by_alt):
-            enum_val = _V58_ENUM_FROM_BOOLS.get((agg_by_alt.get(alt, "no"), ind_by_alt.get(alt, "no")), "none")
-            if enum_val == "none":
-                continue
+        # bool flags -> method enum, resolved per scenario (_v58_flow_aggregator_plan)
+        flags = {}
+        for name in ("flow_aggregator", "output_flowGroup_indicators"):
+            flags[name] = {}
+            for pv in db.find_parameter_values(entity_class_name="group", entity_byname=(g,),
+                                               parameter_definition_name=name):
+                value = from_database(pv["value"], pv["type"])
+                if value is not None:
+                    flags[name][pv["alternative_name"]] = value
+        plan = _v58_flow_aggregator_plan(flags["flow_aggregator"], flags["output_flowGroup_indicators"], scenarios)
+        if plan.unmet:
+            unreproduced.append(f"  flowGroup {g} in {scenarios_text(sorted(plan.unmet))}")
+        for alt, enum_val in plan.writes.items():
             ev, et = to_database(enum_val)
             if not db.find_parameter_values(
                 entity_class_name="flowGroup", entity_byname=(g,),
@@ -1138,6 +1153,12 @@ def _migrate_v58_carve_flowgroup_out_of_group(db) -> None:
             if ge is not None:
                 removed_entities.append(ge["id"])
             migrated.append(g)
+    if unreproduced:
+        print("v58: flow_aggregator and output_flowGroup_indicators are now one flowGroup flow_aggregator per "
+              "alternative; these scenarios combined the two flags from alternatives that other scenarios use "
+              "differently, so they read another flow_aggregator now; set it in a higher alternative of theirs:")
+        for line in unreproduced:
+            print(line)
     # A group removes its flow memberships, their values and entity_alternatives with it: many rows in a large
     # database, so the removal is bounded.
     _remove_items_bounded(db, "entity", removed_entities, "v58: removed the flow memberships of group")

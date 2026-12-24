@@ -3,7 +3,6 @@
 Exports:
     load_dispatch_mappings  — load all mapping files from one scenario folder
     combine_dispatch_mappings — combine across scenarios → DispatchMappings
-    get_group_node_multiindex — build (group, node) MultiIndex for a scenario
 """
 
 from __future__ import annotations
@@ -159,47 +158,3 @@ def data_scenario_tags(mappings: DispatchMappings) -> list[str]:
     return []
 
 
-def resolve_data_scenario_tag(mappings: DispatchMappings, fallback: str) -> str:
-    """Return the single scenario identity present in the dispatch data.
-
-    Convenience wrapper over :func:`data_scenario_tags` for the
-    single-scenario case (post re-tag this is the folder identity).
-    Returns *fallback* when the identity is absent or not unambiguously
-    single-valued (e.g. combined multi-scenario mappings — use
-    :func:`data_scenario_tags` there instead).
-    """
-    tags = data_scenario_tags(mappings)
-    if len(tags) == 1:
-        return tags[0]
-    return fallback
-
-
-def get_group_node_multiindex(
-    group_node_df: pd.DataFrame | None,
-    scenario: str | None = None,
-) -> pd.MultiIndex | None:
-    """
-    Create a MultiIndex from group_node dataframe for a specific scenario.
-
-    Parameters:
-    -----------
-    group_node_df : pd.DataFrame
-        DataFrame with columns [scenario, group, node]
-    scenario : str, optional
-        Scenario name to filter by. If None, uses all rows.
-
-    Returns:
-    --------
-    pd.MultiIndex : MultiIndex with levels [group, node]
-    """
-    if group_node_df is None:
-        return None
-    if scenario is None:
-        df = group_node_df
-    elif 'scenario' in group_node_df.columns:
-        df = group_node_df[group_node_df['scenario'] == scenario]
-    elif group_node_df.index.name == 'scenario':
-        df = group_node_df.xs(scenario)
-    else:
-        df = group_node_df
-    return pd.MultiIndex.from_frame(df[['group', 'node']])

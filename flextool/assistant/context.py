@@ -4,7 +4,7 @@ puts in its context block.
 
 The FlexTool window's snapshot (:class:`GuiState`, taken on the Tk thread at each Send and every second for the
 runtime context file) becomes one payload with :func:`snapshot_payload`: the same dictionary goes into the runtime
-file, answers ``get_gui_context`` and is what the context block shows (P2-D4).  Standard library only.
+file, answers ``get_gui_context`` and is what the context block shows.  Standard library only.
 
 :data:`TOOL_LOCK` is the one lock every context of this process uses by default, so tools never run at once
 (the input-data cache is shared by the whole process; several chats, and a closing chat's worker, may call tools).
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 FrontEnd = Literal["agent", "terminal", "gui"]
 
-#: The lock every tool call of this process runs under (P2 §5.5).
+#: The lock every tool call of this process runs under.
 TOOL_LOCK = threading.Lock()
 #: The shown state of a result folder without a run record (list_runs and get_gui_context use the same name).
 NO_RECORD_STATE = "no_record"
@@ -183,7 +183,7 @@ def snapshot_payload(s: ContextSnapshot | None, *, gui_running: str,
     *gui_running* is ``"running"`` or ``"not running"``.  Every string is redacted (*redact*) and cut to
     :data:`~flextool.assistant.caps.NAME_MAX` characters; each list keeps :data:`PAYLOAD_LIST_MAX` entries and
     counts the rest in ``<list>_more``.  The result rows carry what their run record says (``results_usable``,
-    ``unusable_code``, ``reason``), never a rule of their own (D5).
+    ``unusable_code``, ``reason``), never a rule of their own.
     """
     out: dict[str, Any] = {"gui": gui_running}
     if s is None:

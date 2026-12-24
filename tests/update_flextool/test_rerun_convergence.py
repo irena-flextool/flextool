@@ -63,11 +63,12 @@ def v25_one_shot(tmp_path_factory) -> dict:
 
 
 #: The v56 backfills of the seed data in a database without ``Base`` (V5): the entities of :func:`seed_data` that
-#: have no value of the parameter in any alternative (no reserve provision: no ``is_enabled``).
-V56_BASE_VALUES = {
+#: have no value of the parameter in any alternative (no reserve provision: no ``is_enabled``); D.2's
+#: ``unit__node__profile`` value goes into the v56 floor alternative, for every entity.
+V56_BACKFILL_VALUES = {
     ("node__profile", ("n_in", "p1"), "profile_method", "Base"): "'none'",
     ("connection__profile", ("c1", "p1"), "profile_method", "Base"): "'none'",
-    ("unit__node__profile", ("u1", "n_out", "p1"), "profile_method", "Base"): "'none'",
+    ("unit__node__profile", ("u1", "n_out", "p1"), "profile_method", "former_defaults_from_v56_migration"): "'none'",
     ("unit__inputNode", ("u1", "n_in"), "ramp_method", "Base"): "'none'",
     ("unit__outputNode", ("u1", "n_out"), "ramp_method", "Base"): "'none'",
 }
@@ -89,9 +90,11 @@ def test_a_clean_migration_finds_nothing_already_applied(v2_chain, v75_chain, on
     after = snapshot(path)
     assert "Base" in after["alternatives"]
     # v85 removes node__profile; n_in is no storage node, so its state profile is dropped, not moved.
-    assert {key: value for key, value in after["values"].items() if key[3] == "Base"} == {
-        key: value for key, value in V56_BASE_VALUES.items() if key[0] != "node__profile"}
-    assert [row for row in after["scenario_alternatives"] if row[1] == "Base"] == []
+    assert {key: value for key, value in after["values"].items()
+            if key[3] in ("Base", "former_defaults_from_v56_migration")} == {
+        key: value for key, value in V56_BACKFILL_VALUES.items() if key[0] != "node__profile"}
+    assert [row for row in after["scenario_alternatives"]
+            if row[1] in ("Base", "former_defaults_from_v56_migration")] == []
 
 
 #: The v83 lists every chain ends with (the members the parts append, ``binary`` removed by part 2), without the
@@ -325,7 +328,7 @@ def test_template_steps_skip_on_later_content(v2_chain, tmp_path, s: int) -> Non
 
 def test_v56_backfills_a_user_set_upper_limit_default(v2_chain, tmp_path) -> None:
     """A ``unit__node__profile.profile_method`` default set to ``upper_limit`` by hand before v56 (no ``none`` member
-    yet) is not taken for v56's own: the entity still gets its explicit ``none``."""
+    yet) is not taken for v56's own: the entity still gets its explicit ``none`` (in the v56 floor)."""
     path = copy_db(v2_chain[55], tmp_path / "db.sqlite")
     with open_database_mapping(url_of(path)) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="unit__node__profile", name="profile_method")
@@ -338,4 +341,4 @@ def test_v56_backfills_a_user_set_upper_limit_default(v2_chain, tmp_path) -> Non
     with open_database_mapping(url_of(path)) as db:
         values = [(v["alternative_name"], v["parsed_value"]) for v in db.find_parameter_values(
             entity_class_name="unit__node__profile", parameter_definition_name="profile_method")]
-    assert values == [("Base", "none")]
+    assert values == [("former_defaults_from_v56_migration", "none")]

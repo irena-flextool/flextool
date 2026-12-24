@@ -2,8 +2,7 @@
 
 Wraps :class:`spinedb_api.DatabaseMapping`, applies a scenario filter
 once at construction, and exposes per-(entity_class, parameter_name)
-polars frames on demand.  See ``audit/db_direct_param_map.md §5`` for
-the binding spec.
+polars frames on demand.
 
 Lazy-evaluation pattern
 -----------------------
@@ -22,6 +21,7 @@ The value unrolling (parsed value -> rows, period / time placement, the axis cas
 from __future__ import annotations
 
 import copy
+import weakref
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -84,14 +84,13 @@ class SpineDbReader(_ValueUnroll):
             url = sqlite_url_string(url)
         self._db_url = url
         self._scenario = scenario
-        # Phase 2 cast-on-emit: when ``axis_enums`` is supplied, every
+        # Cast-on-emit: when ``axis_enums`` is supplied, every
         # frame returned by entities / parameter / parameter_explicit is
-        # cast against the contract before return.  ``None`` keeps the
-        # pre-Phase-2 behaviour (Utf8 dim columns) so callers that
-        # haven't opted in yet see no change.
+        # cast against the contract before return.  ``None`` keeps
+        # Utf8 dim columns.
         self._axis_enums = axis_enums
         # The contract is needed unconditionally now: even when callers
-        # don't opt into the Phase-2 axis-enum cast on dim columns, the
+        # don't opt into the axis-enum cast on dim columns, the
         # value-column dtype contract (parameter_value_dtypes) still
         # applies so Map leaves can be normalised to Float64 / Utf8 /
         # Boolean regardless of how the cells were authored in Spine.
@@ -101,26 +100,30 @@ class SpineDbReader(_ValueUnroll):
         # Dedupe the "keys hit neither vocabulary" classification WARNING
         # to one per (entity_class, parameter_name) (spec §3.1).
         self._pt_classify_warned: set[tuple[str, str]] = set()
-        # Memo of :meth:`parameter_for_entities` frames requested with
-        # ``cache=True``, keyed by (class, parameter, entity names).  The
-        # caches below are immutable after construction for every class
-        # but ``solve`` (``register_derived_solve``), which never asks for
-        # a cached frame, so a memoised frame stays valid for the reader's
-        # lifetime (one reader serves every roll of a run).
-        self._entity_subset_memo: dict[
-            tuple[str, str, frozenset[str]], pl.DataFrame
-        ] = {}
+        # Memo of the parameter frames (:meth:`parameter`, :meth:`parameter_in_map_order`,
+        # :meth:`parameter_explicit`, :meth:`parameter_for_entities`), keyed by (kind, class id, parameter
+        # definition id, entity names or None).  A frame is a pure function of the caches below, the axis enums,
+        # the contract and the scenario; the caches change after construction only for the ``solve`` class
+        # (:meth:`register_derived_solve`, :meth:`remove_solve_values`), which drop that class's frames, so a
+        # memoised frame stays valid for the reader's lifetime (one reader serves every roll of a run).  Callers
+        # share the frame: never mutate it in place.
+        self._frame_memo: dict[tuple, pl.DataFrame] = {}
+        # The :meth:`without_entities` views of this reader: they share its row and entity caches, so a change
+        # of those drops the affected frames of every view too (:meth:`_forget_class_frames`).
+        self._views: "weakref.WeakSet[SpineDbReader]" = weakref.WeakSet()
         # Memo of :meth:`run_memo` (solve-agnostic derived values, same lifetime argument).
         self._run_memo: dict[tuple, Any] = {}
 
         # Build caches once.
         from spinedb_api import from_database
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import open_database_mapping
         from spinedb_api.filters.scenario_filter import (
             apply_scenario_filter_to_subqueries,
         )
 
         with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)   # Spine time series are read as time maps
             apply_scenario_filter_to_subqueries(db, scenario)
 
             # Class id ↔ name map.
@@ -379,6 +382,7 @@ class SpineDbReader(_ValueUnroll):
                 f"register_derived_solve: parent solve {parent_name!r} "
                 f"not found in the 'solve' entity class."
             )
+        self._forget_class_frames(solve_cls)
         # Fresh, deterministic entity id (never collides with an existing).
         new_eid = max(self._entity_by_id) + 1
         self._entities_by_class[solve_cls].append((new_eid, new_name, None))
@@ -405,6 +409,7 @@ class SpineDbReader(_ValueUnroll):
         solve_cls = self._class_name_to_id.get("solve")
         if solve_cls is None:
             return
+        self._forget_class_frames(solve_cls)
         eids = {eid for eid, name, _elems in self._entities_by_class.get(solve_cls, []) if name == solve_name}
         for pname in parameters:
             pdef = self._pdef_by_class_name.get((solve_cls, pname))
@@ -501,7 +506,7 @@ class SpineDbReader(_ValueUnroll):
         return pdef["default_value"]
 
     # ------------------------------------------------------------------
-    # Δ.17c — raw per-level index_name labels for a parameter.
+    # Raw per-level index_name labels for a parameter.
     #
     # Used by :func:`flextool.engine.input._param_shapes.resolve_param_shape`
     # to validate the parameter's shape against an explicit allow-list
@@ -677,13 +682,20 @@ class SpineDbReader(_ValueUnroll):
             f"{entity_class}.{parameter_name}: internal error -- fee ladders and period / time values read in one "
             "frame; read the parameter through resolve_ladder_param.")
 
+    def _forget_class_frames(self, cls_id: int) -> None:
+        """Drop the memoised parameter frames of class *cls_id* (its entities or values are about to change)."""
+        for key in [k for k in self._frame_memo if k[1] == cls_id]:
+            del self._frame_memo[key]
+        for view in list(self._views):
+            view._forget_class_frames(cls_id)
+
     def without_entities(self, entity_class: str, parameter_name: str,
                          entities: "Iterable[tuple[str, ...]]") -> "SpineDbReader":
         """A view of this reader in which ``entities`` (class-dim value tuples) have no value of
         ``entity_class.parameter_name``: a shallow copy whose value rows lack theirs for that one parameter.
 
         Every other cache is shared (they are not keyed on parameter rows); the two memos are fresh, as their
-        frames were built from the full rows.  The resolver reads a parameter whose stochastic-time entities
+        values were built from the full rows.  The resolver reads a parameter whose stochastic-time entities
         come from the solve's emit through such a view (:func:`._param_shapes.resolve_param_shape`).
         """
         cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
@@ -695,7 +707,9 @@ class SpineDbReader(_ValueUnroll):
         view._param_rows[key] = [(eid, v) for eid, v in self._param_rows.get(key, [])
                                  if dims_of.get(eid) not in drop]
         view._run_memo = {}
-        view._entity_subset_memo = {}
+        view._frame_memo = {}
+        view._views = weakref.WeakSet()
+        self._views.add(view)
         return view
 
     def run_memo(self, key: tuple, factory: Callable[[], Any]) -> Any:
@@ -717,7 +731,7 @@ class SpineDbReader(_ValueUnroll):
 
         Differs from :meth:`_discover_index_cols` in that it returns
         the raw DB labels (``None`` / empty when unset) instead of the
-        canonical defaults — that's the whole point of the Δ.17c
+        canonical defaults — that's the whole point of the shape
         resolver path.
         """
         from spinedb_api.parameter_value import (
@@ -753,14 +767,15 @@ class SpineDbReader(_ValueUnroll):
         ``p_unit.get(name, None)`` semantic, where "absent" must remain
         distinguishable from "present with the default value".
         """
-        cls_id = self._class_name_to_id.get(entity_class)
-        if cls_id is None:
-            raise KeyError(f"unknown entity_class {entity_class!r}")
-        pdef = self._pdef_by_class_name.get((cls_id, parameter_name))
-        if pdef is None:
-            raise KeyError(
-                f"unknown parameter ({entity_class!r}, {parameter_name!r})"
-            )
+        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
+        key = ("explicit", cls_id, pdef["id"], None)
+        hit = self._frame_memo.get(key)
+        if hit is None:
+            hit = self._frame_memo[key] = self._explicit_frame(cls_id, pdef, entity_class, parameter_name)
+        return hit
+
+    def _explicit_frame(self, cls_id: int, pdef: dict, entity_class: str, parameter_name: str) -> pl.DataFrame:
+        """The :meth:`parameter_explicit` frame (not memoised)."""
         ent_cols = self._entity_columns(cls_id)
         rows = self._param_rows.get((cls_id, pdef["id"]), [])
         columns, index_cols, leaf_dtype = self._unroll_rows(
@@ -792,14 +807,16 @@ class SpineDbReader(_ValueUnroll):
         )
 
     def parameter(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
-        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
-        rows = self._param_rows.get((cls_id, pdef["id"]), [])
-        return self._parameter_frame(cls_id, pdef, rows, entity_class,
-                                     parameter_name)
+        return self._memo_frame("parameter", entity_class, parameter_name)
+
+    def parameter_in_map_order(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
+        """:meth:`parameter` with each entity's rows in the order of its own value (the keys of a Map, the items of
+        an Array) instead of sorted by the index columns.  An ordered index (the steps of a timeline, the periods
+        of a solve's map) is a list: its labels need not sort as text in that order (``t9`` before ``t10``)."""
+        return self._memo_frame("map_order", entity_class, parameter_name)
 
     def parameter_for_entities(self, entity_class: str, parameter_name: str,
-                               entity_names: Iterable[str], *,
-                               cache: bool = False) -> pl.DataFrame:
+                               entity_names: Iterable[str]) -> pl.DataFrame:
         """:meth:`parameter` restricted to the entities named in
         *entity_names*: only their values are unrolled, so a few small
         values of a parameter whose other entities hold long time series
@@ -807,24 +824,26 @@ class SpineDbReader(_ValueUnroll):
 
         The frame is built from the named entities' rows alone, so its
         index columns are discovered from those rows only (the same frame
-        :meth:`parameter` returns when no other entity has a value).  With
-        ``cache=True`` the frame is memoised on the reader for its
-        lifetime: callers that ask for the same subset in every roll of a
-        run (the profile cascade on the synthetic path) unroll it once.
+        :meth:`parameter` returns when no other entity has a value).
         """
-        names = frozenset(entity_names)
-        key = (entity_class, parameter_name, names)
-        if cache:
-            hit = self._entity_subset_memo.get(key)
-            if hit is not None:
-                return hit
+        return self._memo_frame("entities", entity_class, parameter_name, frozenset(entity_names))
+
+    def _memo_frame(self, kind: str, entity_class: str, parameter_name: str,
+                    names: "frozenset[str] | None" = None) -> pl.DataFrame:
+        """The frame of :meth:`parameter` (*kind* ``"parameter"``), :meth:`parameter_in_map_order`
+        (``"map_order"``) or :meth:`parameter_for_entities` (``"entities"``, *names*), memoised in
+        ``_frame_memo`` (see ``__init__``)."""
         cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
-        rows = [r for r in self._param_rows.get((cls_id, pdef["id"]), [])
-                if self._entity_by_id[r[0]][1] in names]
-        frame = self._parameter_frame(cls_id, pdef, rows, entity_class,
-                                      parameter_name, entity_names=names)
-        if cache:
-            self._entity_subset_memo[key] = frame
+        key = (kind, cls_id, pdef["id"], names)
+        hit = self._frame_memo.get(key)
+        if hit is not None:
+            return hit
+        rows = self._param_rows.get((cls_id, pdef["id"]), [])
+        if names is not None:
+            rows = [r for r in rows if self._entity_by_id[r[0]][1] in names]
+        frame = self._parameter_frame(cls_id, pdef, rows, entity_class, parameter_name,
+                                      entity_names=names, map_order=kind == "map_order")
+        self._frame_memo[key] = frame
         return frame
 
     def _class_and_pdef(self, entity_class: str,
@@ -843,10 +862,12 @@ class SpineDbReader(_ValueUnroll):
                          rows: list[tuple[int, Any]], entity_class: str,
                          parameter_name: str, *,
                          entity_names: "frozenset[str] | None" = None,
+                         map_order: bool = False,
                          ) -> pl.DataFrame:
         """Assemble the :meth:`parameter` frame from *rows*; a scalar
         default is broadcast over the class's entities, or over
-        *entity_names* only when given."""
+        *entity_names* only when given.  With *map_order* an indexed
+        value keeps its own order (:meth:`parameter_in_map_order`)."""
         ent_cols = self._entity_columns(cls_id)
         default = pdef["default_value"]
 
@@ -875,9 +896,10 @@ class SpineDbReader(_ValueUnroll):
             ).lazy()
 
         # Step 3 — apply the §4.5 default policy lazily.
+        index_sort = ent_cols if map_order else ent_cols + index_cols
         if default is None:
             # None-skip: return rows as-is.
-            frame = self._finalize(v_lf, ent_cols + index_cols)
+            frame = self._finalize(v_lf, index_sort, maintain_order=map_order)
             return self._maybe_cast_frame(
                 frame,
                 entity_class=entity_class,
@@ -902,7 +924,7 @@ class SpineDbReader(_ValueUnroll):
 
         # Scalar-default + indexed-parameter → return overrides only;
         # the default is consumed via parameter_default() upstream.
-        frame = self._finalize(v_lf, ent_cols + index_cols)
+        frame = self._finalize(v_lf, index_sort, maintain_order=map_order)
         return self._maybe_cast_frame(
             frame,
             entity_class=entity_class,

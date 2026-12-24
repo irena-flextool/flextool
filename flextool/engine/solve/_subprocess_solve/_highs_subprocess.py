@@ -378,9 +378,10 @@ def _parse_highs_sol(
     return col_value, col_dual, row_dual
 
 
-#: The model-status line of a HiGHS style=0 solution file (HiGHS 1.15) for a solve stopped by a limit or at an
-#: objective target or bound, as FlexTool's status names.  ``Solution limit reached`` is HiGHS's one status for
-#: its node, leaf, stall-node and improving-solution limits.
+#: The model-status line of a HiGHS style=0 solution file (HiGHS 1.15, ``Highs.modelStatusToString``) of a solve that
+#: did not end optimal, as FlexTool's status names (``_acceptance._SHIM_MODEL_STATUS`` maps each to its HiGHS model
+#: status).  ``Solution limit reached`` is HiGHS's one status for its node, leaf, stall-node and improving-solution
+#: limits.
 _HIGHS_SOL_STATUSES = {
     "Time limit reached": "TIME_LIMIT",
     "Solution limit reached": "SOLUTION_LIMIT",
@@ -388,6 +389,19 @@ _HIGHS_SOL_STATUSES = {
     "Target for objective reached": "OBJECTIVE_TARGET",
     "Bound on objective reached": "OBJECTIVE_BOUND",
     "Memory limit reached": "MEM_LIMIT",
+    "Infeasible": "INFEASIBLE",
+    "Unbounded": "UNBOUNDED",
+    "Primal infeasible or unbounded": "INF_OR_UNBD",
+    "Interrupted by user": "INTERRUPTED",
+    "Interrupted by HiGHS": "HIGHS_INTERRUPT",
+    "Unknown": "UNKNOWN",
+    "Not Set": "NOT_SET",
+    "Load error": "LOAD_ERROR",
+    "Model error": "MODEL_ERROR",
+    "Presolve error": "PRESOLVE_ERROR",
+    "Solve error": "SOLVE_ERROR",
+    "Postsolve error": "POSTSOLVE_ERROR",
+    "Empty": "MODEL_EMPTY",
 }
 
 
@@ -426,6 +440,41 @@ def _read_highs_primal_feasible(path: Path) -> bool | None:
     except OSError:
         return None
     return {"1": True, "0": False}.get(text)
+
+
+def _read_highs_diagnostics(path: Path, obj_offset: float) -> "tuple[Any, float] | None":
+    """The ``SolveDiagnostics`` and the primal feasibility tolerance of a HiGHS child solve that ended ``Unknown``
+    (``cmd_solve_mps --diagnostics``), else ``None`` when the child wrote none or the file is not readable.  The
+    objective gets the MPS's objective constant back, as the in-process diagnostics have it."""
+    import math
+
+    import highspy
+    from polar_high.engine import SolveDiagnostics
+
+    try:
+        facts = json.loads(path.read_text(encoding="utf-8"))
+        status = getattr(highspy.HighsModelStatus, facts["model_status_name"])
+        diag = SolveDiagnostics(
+            model_status=status,
+            model_status_name=facts["model_status_name"],
+            primal_feasible=bool(facts["primal_feasible"]),
+            dual_feasible=bool(facts["dual_feasible"]),
+            num_primal_infeasibilities=int(facts["num_primal_infeasibilities"]),
+            num_dual_infeasibilities=int(facts["num_dual_infeasibilities"]),
+            max_primal_infeasibility=float(facts["max_primal_infeasibility"]),
+            max_relative_primal_infeasibility=float(facts["max_relative_primal_infeasibility"]),
+            max_dual_infeasibility=float(facts["max_dual_infeasibility"]),
+            primal_dual_objective_error=float(facts["primal_dual_objective_error"]),
+            objective_value=float(facts["objective_value"]) + obj_offset,
+            mip_gap=math.inf if facts.get("mip_gap") is None else float(facts["mip_gap"]),
+            user_bound_scale=int(facts.get("user_bound_scale", 0)),
+            user_objective_scale=int(facts.get("user_objective_scale", 0)),
+            user_scaled_num_primal_infeasibilities=facts.get("user_scaled_num_primal_infeasibilities"),
+            user_scaled_max_primal_infeasibility=facts.get("user_scaled_max_primal_infeasibility"),
+        )
+        return diag, float(facts["primal_feasibility_tolerance"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def resolve_basis_cache_dir(work_folder: Path | str | None, run_options: "RunOptions | None" = None) -> Path:
@@ -535,6 +584,7 @@ def _solve_highs_subprocess(
     options_json = out_dir / f"{safe_name}.options.json"
     gap_path = out_dir / f"{safe_name}.mipgap"
     feasible_path = out_dir / f"{safe_name}.primalfeasible"
+    diagnostics_path = out_dir / f"{safe_name}.diagnostics.json"
 
     # Warm-start basis-cache slots (populated only with warm start on;
     # declared here so the ``finally`` cleanup can reference them safely).
@@ -593,6 +643,7 @@ def _solve_highs_subprocess(
             "--options-json", str(options_json),
             "--mip-gap", str(gap_path),
             "--primal-feasible", str(feasible_path),
+            "--diagnostics", str(diagnostics_path),
             # The run's thread budget sizes the child's polars pool (read before polars is imported); the
             # child's HiGHS threads come from the options.
             "--threads", str(child_threads),
@@ -694,7 +745,7 @@ def _solve_highs_subprocess(
         # The work folder persists across runs and same-named solves: a solution, gap or stats file left by an
         # earlier one must not be read as this solve's when the child writes none (killed, crashed; the gap
         # write is best-effort).
-        _remove_old_results([sol_path, gap_path, feasible_path, warm_stats_path])
+        _remove_old_results([sol_path, gap_path, feasible_path, diagnostics_path, warm_stats_path])
         cp = subprocess.run(cmd, env=child_env())
         # Exit 0 is optimal and 1 not optimal (``cmd_solve_mps``); any other code is a crash or a signal
         # (POSIX: negative).  Exit 1 is also an uncaught exception in the child, and on Windows a
@@ -887,6 +938,12 @@ def _solve_highs_subprocess(
                 solved_space = _read_highs_primal_feasible(feasible_path)
                 if solved_space is not None:
                     sol.shim_primal_feasible = solved_space
+            elif sol.shim_status == "UNKNOWN":
+                # Judged on the child's counters as the in-process check judges the live handle's (near-optimal
+                # acceptance of an interior-point solve without crossover).
+                read = _read_highs_diagnostics(diagnostics_path, obj_offset)
+                if read is not None:
+                    sol.shim_diagnostics, sol.shim_primal_feasibility_tolerance = read
         sol.shim_solver = "highs"
         # Whether the solve ended at a vertex (a valid basis) or inside (interior point without crossover).
         sol.shim_basis_valid = sol_facts.get("basis_valid")
@@ -897,7 +954,7 @@ def _solve_highs_subprocess(
         return sol
     finally:
         if cleanup:
-            paths = [mps_path, sol_path, opts_path, options_json, gap_path, feasible_path]
+            paths = [mps_path, sol_path, opts_path, options_json, gap_path, feasible_path, diagnostics_path]
             # The warm-start stats sidecar and A/B probe throwaways live
             # inside ``out_dir`` — sweep them too so the ``rmdir`` below
             # succeeds.  The cache itself (``warm_cached`` / ``warm_tmp_bas``)

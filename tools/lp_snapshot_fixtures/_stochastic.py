@@ -390,3 +390,74 @@ def _patch_negcap_indirect(data: dict) -> dict:
         values=[["unit__outputNode", ["anti_energy_plant", node],
                  "capacity_max_coeff", 0.5]
                 for node in ("anti_energy_market", "heat")])
+
+
+def _patch_flowgroup_min_stochastic_path(data: dict) -> dict:
+    """flowgroup_stochastic_path with a floor too (min_cumulative_flow 1 MWh): the per-leaf minimum rows."""
+    data = _patch_flowgroup_stochastic_path(data)
+    return _overlay(data, name="flowgroup_min_stochastic_path", base="flowgroup_stochastic_path",
+                    values=[["flowGroup", "base_flow", "min_cumulative_flow", 1.0]])
+
+
+def _patch_extension_stochastic(data: dict) -> dict:
+    """stoch_two_period_hedge (fan in p2040, investments_after_reveal_period): unit ``base`` (50 MW existing,
+    lifetime 1, reinvest_choice) and a built-in storage ``S`` on elec (one existing unit, lifetime 1) may extend
+    their existing cohort by a year; each branch's copy of p2040 shares the decision
+    (tests/engine/test_life_extension_chain.py, the shared window)."""
+    extension = {"lifetime_method": "reinvest_choice", "lifetime_technical": 1.0, "discount_rate": 0.05,
+                 "life_extension_cost": 0.5, "life_extension_years": 1.0}
+    storage = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
+               "unit_size_flow": 5.0, "number_of_existing_storages": 1.0, **extension}
+    return _overlay(data, name="extension_stochastic", base=["init", "base", "stoch", "rp"],
+                    entities=[["storage", "S"], ["storage__node", ["S", "elec"]]],
+                    values=[["model", "flextool", "social_discount_rate", 0.05],
+                            ["model", "flextool", "discount_offset_investment", 1.0],
+                            ["unit", "base", "invest_method", "not_allowed"], ["unit", "base", "existing", 50.0],
+                            *(["unit", "base", k, v] for k, v in extension.items()),
+                            *(["storage", "S", k, v] for k, v in storage.items()),
+                            ["solve", "stoch_2p_hedge", "invest_solve_branching_method",
+                             "investments_after_reveal_period"]])
+
+
+def _patch_rsd_flow_fix(data: dict) -> dict:
+    """rolling_separate_dispatch's stochastic unit-commitment stage fixes the flows of group fix_in_uc too: they
+    are the same in every forecast over the fixing window (non_anticipativity_flow)."""
+    return _overlay(data, name="rsd_flow_fix", base="rolling_separate_dispatch", values=[
+        ["solve", "1week_rolling_uc", "fixes", {"index_type": "str", "index_name": "decision_type",
+                                                "data": [["online", "fix_in_uc"], ["flow", "fix_in_uc"]]}]])
+
+
+def _patch_stoch_within_solve_storage(data: dict) -> dict:
+    """2_day_stochastic_dispatch with hydro_reservoir bound within the solve: every forecast path ends at the level
+    the solve starts from (storage_within_solve_path_end)."""
+    return _overlay(data, name="stoch_within_solve_storage", base="2_day_stochastic_dispatch", values=[
+        ["storage", "hydro_reservoir", "storage_binding_method", "bind_within_solve"],
+        ["storage", "hydro_reservoir", "storage_start_end_method", "fix_nothing"]])
+
+
+def _patch_stoch_rolling_realization_solve(data: dict) -> dict:
+    """1_week_rolling_wind with a forecasts-only fan (the ``realized`` branch dropped; the wind profile plain, as a
+    forecasts-only fan has no series of its own) and the author-declared realization solve ``rlz`` after it (rolling,
+    the same horizon and jump, realizes period1): each roll commits its 24-h jump inside the fan, so the forecasts are
+    tied over the jump only and hydro_reservoir's level is tied at the first tied step
+    (non_anticipativity_storage_state_first, the tied steps fewer than the horizon's)."""
+    data = _overlay(data, name="stoch_rolling_realization_solve", base="1_week_rolling_wind",
+                    entities=[["solve", "rlz"]],
+                    values=[["model", "flextool", "solves",
+                             {"type": "array", "value_type": "str", "data": ["1week_rolling", "rlz"]}],
+                            ["solve", "rlz", "solve_mode", "rolling_window"],
+                            ["solve", "rlz", "rolling_solve_horizon", 96.0],
+                            ["solve", "rlz", "rolling_solve_jump", 24.0],
+                            ["solve", "rlz", "period_timeset", _pmap({"period1": "1week"})],
+                            ["solve", "rlz", "realized_periods",
+                             {"type": "array", "value_type": "str", "data": ["period1"]}],
+                            ["profile", "wind", "profile", 0.3]])
+    for r in list(data["parameter_values"]):
+        if r[:3] == ["solve", "1week_rolling", "stochastic_branches"]:
+            fan = json.loads(base64.b64decode(r[3][0]).decode())
+            for _period, branches in fan["data"]:
+                branches["data"] = [[b, m] for b, m in branches["data"] if b != "realized"]
+            data["parameter_values"].append(
+                ["solve", "1week_rolling", "stochastic_branches",
+                 [base64.b64encode(json.dumps(fan).encode()).decode(), r[3][1]], "stoch_rolling_realization_solve"])
+    return data

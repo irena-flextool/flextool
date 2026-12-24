@@ -1,9 +1,9 @@
-"""The entity description in ``get_entity`` and ``list_entities`` (P3 §8 test 10, description part; §2.4).
+"""The entity description in ``get_entity`` and ``list_entities``.
 
 The database is ``tests/fixtures/tests.json`` with three entity descriptions set before it is built: unit
 ``coal_plant`` names a file under the home folder (redacted to its last part), node ``west`` has 1 500 characters
 (cut to 1 000: 999 characters and an ellipsis), node ``heat`` only spaces (no description); every other entity has
-none.  Expected values follow from those strings and P0 §6's rules, not from a tool run.
+none.  Expected values follow from those strings and the redaction and cut rules, not from a tool run.
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def _call(project: Path, tool: str, **args) -> dict:
 
 def test_get_entity_returns_the_description_redacted(described_project):
     match = _call(described_project, "get_entity", name=["coal_plant"], scenario="coal")["matches"][0]
-    # A path under the home folder shrinks to its last part (P0 §6, D3); unquoted, a part ends at a space.
+    # A path under the home folder shrinks to its last part; unquoted, a part ends at a space.
     assert match["description"] == "Hard coal plant, see coal notes.txt for the retirement plan."
 
 

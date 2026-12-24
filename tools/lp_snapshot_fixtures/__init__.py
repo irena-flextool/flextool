@@ -2,7 +2,9 @@
 
 A patched fixture appends an override alternative to a fixture scenario's alternative chain; the patch functions
 live in the family modules (``_invest_reserve``, ``_stochastic``, ``_ramp_aggregation``, ``_coarse_storage``,
-``_network_misc``) on the helpers of ``_common``.  ``tools/lp_snapshot.py`` puts this folder's parent on
+``_network_misc``, ``_limits_fees``, ``_storage_rows``) on the helpers of ``_common``; ``_coarse_twins`` makes the
+coarse-step twin of a fixture (``COARSE_TWINS``).  ``lp_snapshot.py coverage`` says which equation families the
+set reaches.  ``tools/lp_snapshot.py`` puts this folder's parent on
 ``sys.path`` and imports the package; no module here imports ``lp_snapshot`` (it runs as ``__main__``).
 """
 from __future__ import annotations
@@ -34,6 +36,11 @@ from ._invest_reserve import (
     _patch_stoch_na_reserve,
 )
 from ._stochastic import (
+    _patch_extension_stochastic,
+    _patch_flowgroup_min_stochastic_path,
+    _patch_rsd_flow_fix,
+    _patch_stoch_rolling_realization_solve,
+    _patch_stoch_within_solve_storage,
     _patch_capacity_margin_stoch,
     _patch_chp_misc,
     _patch_co2_cap_minload,
@@ -67,6 +74,7 @@ from ._ramp_aggregation import (
     _patch_nested_fix_price,
     _patch_nested_fix_quantity,
     _patch_nested_fix_usage,
+    _patch_nested_follow_quantity,
     _patch_ramp_6h,
     _patch_ramp_avail_section,
     _patch_ramp_blocks,
@@ -85,6 +93,7 @@ from ._ramp_aggregation import (
     _patch_rp_multi_base_period,
     _patch_rp_multi_base_solve,
     _patch_uc_midhorizon,
+    _patch_uc_midhorizon_input,
     _patch_uc_ramp_free_start,
     _patch_uc_two_periods,
 )
@@ -104,10 +113,14 @@ from ._coarse_storage import (
     _patch_coarse_uc,
     _patch_lp_mapex,
     _patch_lp_vu_alt,
+    _patch_nested_anchor_share,
+    _patch_nested_close_share,
     _patch_nested_fix_quantity_reference,
     _patch_nested_rolling_storage_uc,
+    _patch_rolling_blocks_fix_start,
     _patch_rolling_intraperiod_blocks,
     _patch_rp_downgrade_within_solve,
+    _patch_rp_stoch_dispatch,
     _patch_rp_stoch_first_period,
     _patch_rp_stoch_midhorizon,
     _patch_rsd_storage_reserve,
@@ -118,6 +131,23 @@ from ._coarse_storage import (
     _patch_storage_fix_start_end_blocks,
     _patch_storage_fix_start_end_within_solve,
     _patch_storage_sequence_start_end,
+)
+from ._limits_fees import (
+    _patch_market_fixes,
+    _patch_profile_fees_hard,
+    _patch_profile_fees_soft,
+    _patch_user_constraint_capacity_fees,
+    _patch_user_constraint_senses,
+)
+from ._coarse_twins import COARSE_PATCHES, COARSE_TWINS
+from ._storage_rows import (
+    _patch_rp_chain_ends,
+    _patch_rp_sequence,
+    _patch_roll_free_start,
+    _patch_storage_profile_reserve,
+    _patch_rp_stoch_free_start,
+    _patch_storage_holding_windows,
+    _patch_storage_ties,
 )
 from ._network_misc import (
     _patch_avail_silent,
@@ -257,6 +287,11 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "rolling_intraperiod_blocks": _patch_rolling_intraperiod_blocks,
     "rp_stoch_midhorizon": _patch_rp_stoch_midhorizon,
     "rp_stoch_first_period": _patch_rp_stoch_first_period,
+    "rp_stoch_dispatch": _patch_rp_stoch_dispatch,
+    "rolling_blocks_fix_start": _patch_rolling_blocks_fix_start,
+    "nested_close_share": _patch_nested_close_share,
+    "nested_anchor_share": _patch_nested_anchor_share,
+    "stoch_rolling_realization_solve": _patch_stoch_rolling_realization_solve,
     "rsd_storage_reserve": _patch_rsd_storage_reserve,
     "nested_rolling_storage_uc": _patch_nested_rolling_storage_uc,
     "storage_sequence_start_end": _patch_storage_sequence_start_end,
@@ -287,6 +322,25 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "st_round_trip_exclusive_tv": _patch_st_round_trip_exclusive_tv,
     "st_round_trip_kg_avail": _patch_st_round_trip_kg_avail,
     "st_flatten_battery": _patch_st_flatten_battery,
+    "profile_fees_hard": _patch_profile_fees_hard,
+    "profile_fees_soft": _patch_profile_fees_soft,
+    "user_constraint_senses": _patch_user_constraint_senses,
+    "user_constraint_capacity_fees": _patch_user_constraint_capacity_fees,
+    "storage_holding_windows": _patch_storage_holding_windows,
+    "storage_ties": _patch_storage_ties,
+    "market_fixes": _patch_market_fixes,
+    "uc_midhorizon_input": _patch_uc_midhorizon_input,
+    "rp_chain_ends": _patch_rp_chain_ends,
+    "rp_stoch_free_start": _patch_rp_stoch_free_start,
+    "rp_sequence": _patch_rp_sequence,
+    "storage_profile_reserve": _patch_storage_profile_reserve,
+    "nested_follow_quantity": _patch_nested_follow_quantity,
+    "roll_free_start": _patch_roll_free_start,
+    "extension_stochastic": _patch_extension_stochastic,
+    "flowgroup_min_stochastic_path": _patch_flowgroup_min_stochastic_path,
+    "rsd_flow_fix": _patch_rsd_flow_fix,
+    "stoch_within_solve_storage": _patch_stoch_within_solve_storage,
+    **COARSE_PATCHES,
 }
 
 
@@ -522,11 +576,35 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("st_round_trip_exclusive_tv", _T),
     ("st_round_trip_kg_avail", _T),
     ("st_flatten_battery", _T),
+    ("profile_fees_hard", _T),
+    ("profile_fees_soft", _T),
+    ("user_constraint_senses", _T),
+    ("user_constraint_capacity_fees", _T),
+    ("storage_holding_windows", _T),
+    ("storage_ties", _T),
+    ("market_fixes", _T),
+    ("uc_midhorizon_input", _F + "stoch_two_period_midhorizon_nreal0.json"),
+    ("rp_chain_ends", _F + "lh2_three_region_rp_invest.json"),
+    ("rp_stoch_free_start", _F + "lh2_three_region_rp_invest.json"),
+    ("rp_sequence", _F + "lh2_three_region_rp_invest.json"),
+    ("storage_profile_reserve", _T),
+    ("nested_follow_quantity", _T),
+    ("roll_free_start", _T),
+    ("extension_stochastic", _F + "stoch_two_period_hedge.json"),
+    ("flowgroup_min_stochastic_path", _F + "stoch_two_period_hedge.json"),
+    ("rsd_flow_fix", _F + "rolling_separate_dispatch.json"),
+    ("stoch_within_solve_storage", _F + "stochastics.json"),
+    ("rp_stoch_dispatch", _F + "lh2_three_region_rp_invest.json"),
+    ("rolling_blocks_fix_start", _T),
+    ("nested_close_share", _T),
+    ("nested_anchor_share", _T),
+    ("stoch_rolling_realization_solve", _F + "stochastics.json"),
 )
 
 FIXTURES: tuple[Fixture, ...] = (
     *(Fixture(n, j, sc) for n, j, sc in _PLAIN),
     *(Fixture(n, j, n, patch=n) for n, j in _PATCHED),
+    *(Fixture(n, j, n, patch=n) for n, (j, _base, _patch) in COARSE_TWINS.items()),
 )
 
 

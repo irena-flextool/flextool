@@ -43,7 +43,7 @@ row collapses to the same 0-default the on-disk format produces.
 
 The test asserts the extracted carrier matches the hand-derived
 total within machine precision — which is the parity contract for
-the Δ.11 in-memory carrier path.
+the in-memory carrier path.
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ from tests._support.load import clone_provider, load_scenario
 pytestmark = pytest.mark.solver
 
 
-# Phase 3d: scenario added to ``tests.json`` via _augment_phase3d.py.
+# Scenario in ``tests.json``.
 SCENARIO = "coal_ladder_cumulative"
 
 

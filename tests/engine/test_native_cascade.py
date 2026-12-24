@@ -61,9 +61,8 @@ pytestmark = pytest.mark.solver
 # once the seed CSV has been refreshed (or once we've established the
 # cascade override is correct for an a-priori reason).
 #
-# Phase 3d: ``commodity_ladder_*`` map to the ``coal_ladder_*`` scenarios
-# that were added to ``tests.json`` by ``_augment_phase3d.py``.  The
-# alias is preserved here so the v_obj parquet path stays unchanged.
+# ``commodity_ladder_*`` map to the ``coal_ladder_*`` scenarios of
+# ``tests.json``.  The alias is preserved here so the v_obj parquet path stays unchanged.
 _FIXTURES: list[tuple[str, str, str, bool]] = [
     # fixture                                scenario                  solve                       seed_stale
     ("commodity_ladder_cumulative",  "coal_ladder_cumulative",  "y2020_2day_dispatch",       False),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,7 +10,9 @@ from typing import Any
 import numpy as np
 from spinedb_api import DatabaseMapping, from_database
 
+from flextool.update_flextool.data_version import db_data_version
 from flextool.update_flextool.db_handle import database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 
 
 @dataclass
@@ -20,7 +23,7 @@ class DatabaseContents:
     """Each has 'name', 'dimension_name_list'."""
 
     entities: dict[str, list[dict]] = field(default_factory=dict)
-    """Keyed by entity_class_name -> list of entity dicts."""
+    """Keyed by entity_class_name -> list of entity dicts ('name', 'entity_byname', 'description')."""
 
     parameter_definitions: dict[str, list] = field(default_factory=dict)
     """Keyed by entity_class_name -> list of param def dicts."""
@@ -35,7 +38,7 @@ class DatabaseContents:
     """Alternative name -> description (only the alternatives that have one)."""
 
     scenarios: list[dict] = field(default_factory=list)
-    """Each: {'name': str, 'alternatives': [(alt_name, rank), ...]}."""
+    """Each: {'name': str, 'description': str | None, 'alternatives': [(alt_name, rank), ...]}."""
 
     entity_alternatives: dict[tuple, bool] = field(default_factory=dict)
     """(class_name, entity_byname, alt_name) -> active (bool)."""
@@ -46,8 +49,9 @@ class DatabaseContents:
     param_to_group: dict[tuple, str] = field(default_factory=dict)
     """(class_name, param_name) -> group_name."""
 
-    version: float | None = None
-    """FlexTool DB version from model.version default."""
+    version: int | None = None
+    """FlexTool data version (:func:`~flextool.update_flextool.data_version.db_data_version`; ``None`` only for
+    contents not read from a database)."""
 
     list_values: dict[str, list] = field(default_factory=dict)
     """value_list_name -> [allowed_values]."""
@@ -82,10 +86,14 @@ def read_database(db_url: str) -> DatabaseContents:
 
     Returns:
         A fully populated :class:`DatabaseContents` instance.
+
+    Raises :class:`~flextool.update_flextool.data_version.DataVersionError` for a database without a readable
+    FlexTool data version: a workbook needs one to be read back.
     """
     dc = DatabaseContents()
     db = database_mapping(db_url, create=False)
     try:
+        read_time_series_as_maps(db)   # a Spine time series is written as the time map FlexTool reads
         db.fetch_all()
         _read_entity_classes(db, dc)
         _read_entities(db, dc)
@@ -96,7 +104,7 @@ def read_database(db_url: str) -> DatabaseContents:
         _read_entity_alternatives(db, dc)
         _read_parameter_groups(db, dc)
         _read_param_to_group(dc)
-        _read_version(dc)
+        dc.version = db_data_version(db, db_url)
         _read_list_values(db, dc)
         _read_metadata_rows(db, dc)
     finally:
@@ -124,6 +132,7 @@ def _read_entities(db: DatabaseMapping, dc: DatabaseContents) -> None:
             {
                 "name": item["name"],
                 "entity_byname": entity_byname,
+                "description": item["description"] or None,
             }
         )
     dc.entities = dict(groups)
@@ -152,9 +161,20 @@ def _read_parameter_definitions(db: DatabaseMapping, dc: DatabaseContents) -> No
     dc.parameter_definitions = dict(groups)
 
 
+#: A time series inside a map's database JSON.
+_NESTED_SERIES = re.compile(rb'"type"\s*:\s*"time_series"')
+
+
 def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read parameter values keyed by (class, entity_byname, param, alt)."""
+    """Read parameter values keyed by (class, entity_byname, param, alt).  A time series left as one (it repeats or
+    ignores the year: no FlexTool parameter takes it, :mod:`flextool.spinedb_backend._time_series_maps`) has no sheet
+    form: it is left out, and one warning line names such values."""
+    left_out: list[str] = []
     for pv in db.get_parameter_value_items():
+        if pv["type"] == "time_series" or pv["type"] == "map" and _NESTED_SERIES.search(pv["value"]):
+            left_out.append(f"{pv['entity_class_name']} {'/'.join(pv['entity_byname'])} {pv['parameter_name']} "
+                            f"(alternative {pv['alternative_name']!r})")
+            continue
         value = from_database(pv["value"], pv["type"])
         value = _convert_numpy(value)
         key = (
@@ -164,6 +184,10 @@ def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
             pv["alternative_name"],
         )
         dc.parameter_values[key] = value
+    if left_out:
+        print(f"Warning: {len(left_out)} value(s) stored as a Spine time series that repeats or ignores the year are "
+              f"not exported (FlexTool cannot read them): {', '.join(left_out[:5])}"
+              f"{' and more' if len(left_out) > 5 else ''}.")
 
 
 def _read_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:
@@ -184,7 +208,7 @@ def _read_scenarios(db: DatabaseMapping, dc: DatabaseContents) -> None:
     for sc in db.get_scenario_items():
         name = sc["name"]
         alts = sorted(scenario_alts.get(name, []), key=lambda x: x[1])
-        dc.scenarios.append({"name": name, "alternatives": alts})
+        dc.scenarios.append({"name": name, "description": sc["description"] or None, "alternatives": alts})
 
 
 def _read_entity_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:
@@ -215,17 +239,6 @@ def _read_param_to_group(dc: DatabaseContents) -> None:
             group_name = pdef.get("parameter_group_name")
             if group_name:
                 dc.param_to_group[(class_name, pdef["name"])] = group_name
-
-
-def _read_version(dc: DatabaseContents) -> None:
-    """Extract FlexTool DB version from model.version default_value."""
-    model_defs = dc.parameter_definitions.get("model", [])
-    for pdef in model_defs:
-        if pdef["name"] == "version":
-            dv = pdef["default_value"]
-            if dv is not None:
-                dc.version = float(dv)
-            return
 
 
 def _read_metadata_rows(db: DatabaseMapping, dc: DatabaseContents) -> None:

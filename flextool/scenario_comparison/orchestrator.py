@@ -7,17 +7,16 @@ import os
 from pathlib import Path
 
 import pandas as pd
-import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.lean_parquet import write_lean_parquet
+from flextool.process_outputs._output_settings import _parse_rename_entry, check_rename_names
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
 
-from flextool.scenario_comparison.config_builder import (
-    assign_palette_colors,
-    discover_dispatch_entities,
-)
+from flextool.scenario_comparison.config_builder import discover_dispatch_entities
 from flextool.scenario_comparison.data_models import DispatchMappings
 from flextool.scenario_comparison.db_reader import (
     comparison_members,
@@ -51,9 +50,9 @@ def _seed_dispatch_colors_into_plot_settings(
 
     Relocates ``config_builder``'s color-seeding intent from ``config.yaml``
     to the project ``plot_settings.yaml``: discover the run's group / unit /
-    connection / scenario names, assign each a default palette color, and
-    splice the genuinely-new ones into the project settings file without
-    disturbing existing content.
+    connection / scenario names and splice the genuinely-new ones into the
+    project settings file, each with the first palette color unused in its
+    section, without disturbing existing content.
 
     When *color_path* is the bundled fallback (the project has no own
     ``plot_settings.yaml`` yet), seed the project copy first via
@@ -71,15 +70,9 @@ def _seed_dispatch_colors_into_plot_settings(
 
     try:
         discovered = discover_dispatch_entities(mappings, dispatch_scenarios)
-        entity_colors: dict[str, dict[str, str]] = {}
-        for cls in ("nodeGroup", "flowGroup", "unit", "connection"):
-            names = discovered.get(cls) or []
-            if names:
-                entity_colors[cls] = assign_palette_colors(names, entity_class=cls)
-        scenario_colors = assign_palette_colors(
-            discovered.get("scenarios") or [], use_tab10=True
-        )
-        if not any(entity_colors.values()) and not scenario_colors:
+        entity_names = {cls: discovered.get(cls) or [] for cls in ("nodeGroup", "flowGroup", "unit", "connection")}
+        scenario_names = discovered.get("scenarios") or []
+        if not any(entity_names.values()) and not scenario_names:
             return
 
         # Resolve to the project's own file; if the resolver handed back the
@@ -90,9 +83,7 @@ def _seed_dispatch_colors_into_plot_settings(
             from flextool.gui.project_utils import seed_plot_settings
             target = seed_plot_settings(project_path)
 
-        changed = seed_colors_into_plot_settings(
-            target, entity_colors, scenario_colors
-        )
+        changed = seed_colors_into_plot_settings(target, entity_names, scenario_names)
         if changed:
             # The settings file changed on disk — drop the mtime-keyed cache
             # so downstream readers in this same process see the new colors.
@@ -112,13 +103,39 @@ def _member_dirs(scenario_folders: dict[str, str], parquet_subdir: str) -> dict[
             for name, folder in scenario_folders.items()}
 
 
-def derive_project_root(scenario_folders: dict[str, str] | None) -> Path | None:
+class NothingToCompare(RuntimeError):
+    """None of the scenarios given to a comparison has results it can compare (each was left out with its reason)."""
+
+
+def usable_members(scenario_folders: dict[str, str], parquet_subdir: str) -> dict[str, str]:
+    """*scenario_folders* without the members whose latest run's results are not usable
+    (``run_record.results_usable``: a run still running, failed, killed or that wrote no parquet of its own; a
+    folder from before run records stays in): each one left out is printed with its reason, as the window's
+    comparison does.  Raises :class:`NothingToCompare` when none is left."""
+    from flextool.run_record import describe_unusable, read_status_settled, results_usable
+
+    kept: dict[str, str] = {}
+    for name, member in _member_dirs(scenario_folders, parquet_subdir).items():
+        status = read_status_settled(member)
+        if results_usable(status):
+            kept[name] = scenario_folders[name]
+        else:
+            print(f"Left out {name}: {describe_unusable(status) or 'its results are not usable'}")
+    if not kept:
+        raise NothingToCompare("No scenario to compare: every one given was left out (reasons above).")
+    return kept
+
+
+def derive_project_root(scenario_folders: dict[str, str] | None, parquet_subdir: str = "") -> Path | None:
     """Derive the common project root from the scenarios' ``output_location``s.
 
     Each scenario's folder (the per-scenario ``output_location`` read from the
     DB, or the parquet base dir in ``--parquet-base-dir`` mode) is, under the
     project-rooted output layout, the project folder itself.  The comparison
     run's project root is therefore the common ancestor of those folders.
+    In ``--parquet-base-dir`` mode (*parquet_subdir* empty) a shared base dir that is a project's
+    ``output_parquet`` stands for its project: the root is its parent, where the project's
+    ``plot_settings.yaml`` and ``output_plot_comparisons`` are.
 
     "Sensible common project root" predicate
     ----------------------------------------
@@ -155,7 +172,10 @@ def derive_project_root(scenario_folders: dict[str, str] | None) -> Path | None:
 
     unique = set(folders)
     if len(unique) == 1:
-        return Path(next(iter(unique)))
+        root = Path(next(iter(unique)))
+        if not parquet_subdir and root.name == project_paths.name(project_paths.PARQUET):
+            return root.parent
+        return root
 
     # Divergent folders: no folder is shared by all scenarios, so any common
     # ancestor would be a far-up directory belonging to no single project.
@@ -223,25 +243,6 @@ def comparison_column_units(name: str, df, unit_ctx) -> "tuple[dict | None, dict
     return meta, row_units(name, df.index, df.columns, unit_ctx)
 
 
-def dispatch_unit_context(unit_ctx, tags) -> dict:
-    """``{dispatch scenario tag: UnitContext}``: the dispatch data is tagged with the scenario name, which a
-    folder with the run-index suffix (``S2_Dry_1``) does not equal; such a tag takes its folder's context (the
-    folders of one tag merged, see :func:`~flextool.plot_outputs.unit_labels.merged_context`)."""
-    import re
-
-    from flextool.plot_outputs.unit_labels import merged_context
-
-    out = {}
-    for tag in tags:
-        if tag in unit_ctx:
-            out[tag] = unit_ctx[tag]
-            continue
-        folders = {f: c for f, c in unit_ctx.items() if re.fullmatch(re.escape(str(tag)) + r"_\d+", str(f))}
-        if folders:
-            out[tag] = merged_context(folders)
-    return out
-
-
 def unit_differences(sheets, unit_ctx) -> list[str]:
     """One note per comparison table whose same column has different units in different scenarios (the units are
     shown per scenario, never summed): ``[]`` without node units."""
@@ -284,8 +285,6 @@ def run(
     plot_rows: list[int],
     write_to_xlsx: bool,
     write_dispatch_xlsx: bool,
-    write_to_ods: bool,
-    show_plots: bool,
     dispatch_plots: bool,
     plot_file_format: str = 'png',
     scenario_folders: dict[str, str] | None = None,
@@ -314,8 +313,20 @@ def run(
     *write_plot_data* (or ``write_plot_data: true`` in the project's
     ``plot_settings.yaml``) writes each plot's drawn data as a CSV next to it.
     """
-    with open(output_config_path, 'r', encoding='utf-8') as f:
-        settings = yaml.safe_load(f)
+    settings = load_yaml_file(output_config_path)
+    rename_raw: dict = {}
+    if write_to_xlsx:
+        # The sheet names: the comparison YAML's rename section if present, otherwise default_plots.yaml's;
+        # checked before anything is read or drawn (a display name is an Excel sheet name).
+        rename_raw = settings.get('rename')
+        rename_path = output_config_path
+        if not rename_raw:
+            rename_path = os.path.join(os.path.dirname(output_config_path), 'default_plots.yaml')
+            try:
+                rename_raw = load_yaml_file(rename_path).get('rename', {})
+            except Exception:
+                rename_raw = {}
+        check_rename_names(rename_raw, rename_path)
 
     # The member folders first (from the database when not given), then the runs they hold before any of their
     # files is read (see settled_members).
@@ -331,6 +342,7 @@ def run(
         later = check_results_format(member)
         if later is not None:
             logging.warning("%s", later)
+    scenario_folders = usable_members(scenario_folders, parquet_subdir)
     members_before = (comparison_members(_member_dirs(scenario_folders, parquet_subdir))
                       if comparison_parquet_dir else [])
     scenario_folders, results = get_scenario_results(
@@ -345,7 +357,7 @@ def run(
     # default — the comparison plot output dir, giving Toolbox/GUI parity with
     # the per-project ``plot_settings.yaml``.  ``None`` means no sensible common
     # root → fall back to the CWD-relative behaviour unchanged.
-    project_root = derive_project_root(scenario_folders)
+    project_root = derive_project_root(scenario_folders, parquet_subdir)
 
     # Re-root the default plot dir at ``<project_root>/output_plot_comparisons``
     # only when the user did not pass an explicit ``--plot-dir`` and a sensible
@@ -374,17 +386,9 @@ def run(
         mappings = DispatchMappings()
         combined_mapping_dfs = {}
 
-    # Folder names (``scenarios``) drive paths, _metadata.json and the
-    # viewer-set match, but dispatch slicing keys off the scenario tag
-    # embedded in the data — which differs when a folder carries the GUI
-    # run-index suffix (folder S2_Dry_1 → tag S2_Dry).  Resolve the tags
-    # from the data and use them for every dispatch slice.
+    # The dispatch data and mappings are tagged with the folder names (``combine_dispatch_mappings`` /
+    # ``combine_parquet_files`` re-tag them), in the order the data holds them.
     dispatch_scenarios = data_scenario_tags(mappings) or scenarios
-
-    # Derive group_node_df for summary plots (needs 'scenario' as column)
-    group_node_combined = combined_mapping_dfs.get('group_node')
-    if group_node_combined is not None and not group_node_combined.empty:
-        group_node_combined.reset_index()
 
     # Additively seed discovered entity / scenario colors into the project
     # ``plot_settings.yaml`` (the durable, comment-preserving colors file the
@@ -463,30 +467,13 @@ def run(
         write_timeline_breaks(comparison_parquet_dir, break_times)
         print(f"Wrote comparison parquets to: {comparison_parquet_dir}")
 
-    # Compute and save dispatch metadata (cross-scenario ylims) for the viewer
-    if combined_mapping_dfs and comparison_parquet_dir:
-        try:
-            from flextool.scenario_comparison.dispatch_plots import compute_dispatch_metadata
-            # Use same timeline as dispatch plots
-            if plot_rows and len(plot_rows) >= 2:
-                meta_timeline = (int(plot_rows[0]), int(plot_rows[1]) + 1)
-            else:
-                meta_timeline = (0, 168)
-            dispatch_meta = compute_dispatch_metadata(
-                results, mappings, dispatch_scenarios, meta_timeline,
-            )
-            import json as _json
-            meta_path = os.path.join(comparison_parquet_dir, "_dispatch_metadata.json")
-            with open(meta_path, "w", encoding="utf-8") as f:
-                _json.dump(dispatch_meta, f, indent=2)
-            print(f"Wrote dispatch metadata to: {meta_path}")
-        except Exception as exc:
-            import logging as _logging
-            _logging.warning("Dispatch metadata computation failed (non-fatal): %s", exc)
-
+    # The result viewer's files: a failure in one is collected, every other output of the comparison is still
+    # written, and the collected failures fail the comparison at the end (ViewerFilesFailed).
+    viewer_failures = ViewerFailures("Scenario comparison")
     # Compute plot plans for the viewer (always in comparison parquet dir)
     if comparison_parquet_dir:
-        try:
+        # The per-result plans are collected one by one inside; this item collects a failure around them.
+        with viewer_failures.item("the plot plans"):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
             compute_all_plot_plans(
                 combined_dfs, settings.get('plots', {}), comparison_parquet_dir,
@@ -495,11 +482,9 @@ def run(
                 strip_scenario_level=False,
                 color_path=color_path,
                 unit_ctx=unit_ctx,
+                failures=viewer_failures,
             )
             print("Computed plot plans for viewer")
-        except Exception as exc:
-            import logging as _logging
-            _logging.warning("Plot plan computation failed (non-fatal): %s", exc)
 
     # Generate comparison plots from the merged settings derived above.
     # Plotted data as CSV: the flag, or ``write_plot_data: true`` in plot_settings.yaml.
@@ -523,46 +508,27 @@ def run(
             create_dispatch_plots(
                 results, mappings, plot_dir,
                 scenarios=dispatch_scenarios,
-                show_plot=show_plots,
                 write_xlsx=write_dispatch_xlsx,
                 break_times=scenario_break_times,
                 plot_rows=plot_rows,
                 debug=debug,
                 settings_path=color_path,
                 write_plot_data=write_plot_data,
-                unit_ctx=dispatch_unit_context(unit_ctx, dispatch_scenarios),
+                unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
             )
         else:
             print("Warning: Cannot generate dispatch plots - missing dispatch mappings")
 
     # Write to Excel (combined results)
     if write_to_xlsx:
-        # Load rename/export config: use the comparison YAML's rename section
-        # if present, otherwise fall back to default_plots.yaml.
-        rename_raw = settings.get('rename')
-        if not rename_raw:
-            try:
-                default_plots_path = os.path.join(
-                    os.path.dirname(output_config_path), 'default_plots.yaml',
-                )
-                with open(default_plots_path, 'r', encoding='utf-8') as f_dp:
-                    rename_raw = yaml.safe_load(f_dp).get('rename', {})
-            except Exception:
-                rename_raw = {}
-
-        def _parse_rename(entry):
-            if isinstance(entry, list) and len(entry) >= 2:
-                return str(entry[0]), bool(entry[1])
-            return str(entry), True
-
-        filename = 'compare_' + str(len(scenario_folders)) + '_scens.xlsx'
+        filename = project_paths.comparison_workbook(len(scenario_folders))
         target_dir = excel_dir if excel_dir is not None else plot_dir
         excel_path = os.path.join(target_dir, filename)
         # Build list of (sheet_name, raw_key, df) sorted alphabetically; the raw key gives the units.
         sheets: list[tuple[str, str, pd.DataFrame]] = []
         used_names: set[str] = reserved_sheet_names()
         for name, df in combined_dfs.items():
-            display_name, export = _parse_rename(rename_raw.get(name, name))
+            display_name, export = _parse_rename_entry(rename_raw.get(name, name))
             if not export:
                 continue
             if (not df.empty) & (len(df) > 0):
@@ -576,4 +542,5 @@ def run(
             print(note)
         print(f'\nWrote comparison of {len(scenario_folders)} scenarios to xlsx file: {excel_path}')
 
+    viewer_failures.raise_collected()
     print('\nDone!')

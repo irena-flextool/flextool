@@ -53,6 +53,9 @@ def test_golden_single_shape_unchanged(request, db_fixture_name, scenario):
     # the new placement path against the legacy positional path, isolating
     # the _unroll_rows change from the cast-on-emit layer.
     reader = SpineDbReader(url, scenario)
+    # The legacy positional path reads through a reader of its own: a reader memoises its frames, so one reader
+    # would hand the first path's frame to the second.
+    legacy_reader = SpineDbReader(url, scenario)
 
     compared = 0
     skipped_mixed: list[tuple[str, str]] = []
@@ -72,7 +75,7 @@ def test_golden_single_shape_unchanged(request, db_fixture_name, scenario):
             sr._PERIOD_TIME_PLACEMENT_ENABLED = True
             new_p, new_pe = _capture(reader, cls_name, pname)
             sr._PERIOD_TIME_PLACEMENT_ENABLED = False
-            old_p, old_pe = _capture(reader, cls_name, pname)
+            old_p, old_pe = _capture(legacy_reader, cls_name, pname)
 
             assert new_p.equals(old_p), (
                 f"parameter({cls_name!r}, {pname!r}) changed by per-row "

@@ -1,90 +1,30 @@
-"""Resilient solve-success detection for the energy-margin calibrator.
+"""Solve-success detection for the energy-margin calibrator and the net-load iteration.
 
-The calibrator runs an investment+dispatch solve each iteration by
-*shelling out* to :mod:`flextool.cli.cmd_run_flextool` and then reads the
-per-node unserved-energy slack from the produced outputs.  Before it can
-trust those numbers it must answer one question: **did this solve actually
-succeed?**  This module is that answer.
+Each iteration runs a solve through the ``flextool-run`` supervisor (:mod:`flextool.calibrate._solve`) and then
+reads the per-node unserved-energy slack from the produced outputs.  Before it can trust those numbers it must
+answer one question: **did this solve succeed and write its results?**
 
-Why the subprocess exit code is not enough
-------------------------------------------
-Success is ``f(solve-status signals, output completeness)`` with the exit
-code as only *one weak input*, because the exit code lies in both
-directions:
+The run says so itself: its run record ``_run_status.json`` in the result folder holds the run's state and the
+state of its parquet (:mod:`flextool.run_record`), and the exit code follows the same verdict (0 for a run whose
+solves were accepted and whose outputs were written; 3 when writing the results failed, its parquet ``partial``;
+1 for a failed solve).  :func:`assess_solve` requires all three:
 
-* **False failure (nonzero exit, good solve).**  A known *model-specific*
-  post-solve writer bug — ``Shared-alternative write failed: '<REG>'``
-  ``KeyError`` in the separate PLEXOS→FlexTool writer, **not** in this
-  engine — can raise *after* the cascade has solved and written every
-  output, bubbling to a nonzero exit.  The results on disk are complete
-  and usable; the run must be treated as a success.
+* exit code 0 (``None``: not given, then the record decides alone);
+* a run record whose results are usable (:func:`flextool.run_record.results_usable`: state ``succeeded``, parquet
+  ``written``) — a folder without a record fails, every calibrator solve writes one;
+* every required output parquet present, readable and with at least one row.
 
-* **False success (zero exit, missing results).**  A run that never
-  reached, or aborted inside, output writing can still exit cleanly in
-  some paths; if the calibrator's required result files are absent it must
-  be treated as a failure regardless of the exit code.
-
-What FlexTool actually leaves on disk
--------------------------------------
-FlexTool does **not** persist a per-sub-solve optimality/acceptance status
-file.  The authoritative "was this solve acceptable" decision
-(:func:`flextool.engine.solve._acceptance.classify_acceptance`, run
-at the solve site, and the cascade exit-scan
-``flextool.cli.cmd_run_flextool._scan_cascade_optimality`` that consumes
-it) lives *in memory* and is surfaced only via:
-
-* the process **exit code** (0 iff every sub-solve was ``kOptimal``,
-  accepted near-optimal, or a Benders solve with a feasible incumbent;
-  1 on a genuine failure), and
-* **log lines** on stdout/stderr.
-
-Crucially, ``cmd_run_flextool`` calls ``write_outputs`` **only when the
-cascade returned success** — a genuinely failed / infeasible / unaccepted
-solve short-circuits with ``return_code == 1`` and writes *no* output
-files at all.  Therefore, on a fresh output directory, the **presence and
-non-emptiness of the required result parquets is itself the on-disk
-signal that every sub-solve was accepted**: a failed sub-solve manifests
-as *missing outputs*, not as a status flag.
-
-The detector's rule
--------------------
-``outputs_complete`` = every required output parquet is present, is a
-readable parquet with at least one row, and (when ``started_at`` is given)
-was written by *this* run rather than left over from a previous one:
-
-* not complete                      → **failed** (name the offending files);
-* complete + exit 0/``None``        → **succeeded** (``started_at`` optional);
-* complete + nonzero exit + fresh   → **succeeded**, the nonzero exit is
-  recorded as *overridden* (the post-solve-writer-crash case);
-* complete + nonzero exit + freshness UNVERIFIABLE (no ``started_at``)
-  → **failed** — the override is refused because it cannot be made safely.
-
-Stale-output caveat (why ``started_at`` matters)
-------------------------------------------------
-When a solve genuinely fails, ``write_outputs`` is skipped and the parquet
-directory is **not** emptied, so a *previous* successful run's files can
-linger.  "outputs complete + nonzero exit" would then wrongly look like
-the writer-crash case.  So the nonzero-exit → success override is allowed
-ONLY when ``started_at`` (the wall-clock time the calibrator launched the
-subprocess) was supplied AND every required output is at least that new; a
-stale file fails the completeness check, and a nonzero exit with no
-``started_at`` at all is treated as a **failure** (freshness unverifiable —
-the override cannot be made safely).  **C1 must always pass ``started_at``.**
-The exit-0 / no-exit path does not need it: a successful ``write_outputs``
-empties then rewrites the parquet dir, so its files are this run's product
-by construction.
-
-This module never solves and never touches the network: it is a pure
-post-hoc reader of a solve's output directory.
+This module never solves and never touches the network: it is a pure post-hoc reader of a solve's output folder.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Sequence
+
+from flextool.run_record import read_status_file, results_usable, unusable_reason
 
 logger = logging.getLogger(__name__)
 
@@ -164,67 +104,30 @@ def _normalise_required(
     return resolved
 
 
-def _as_epoch(started_at: float | int | datetime | None) -> float | None:
-    """Coerce a ``started_at`` marker to a POSIX timestamp, or ``None``.
-
-    The recommended input (what C1 passes) is a plain epoch ``float`` from
-    :func:`time.time`, which compares directly against ``st_mtime``.  A
-    tz-aware :class:`datetime` also compares correctly.  A *naive* datetime
-    is interpreted as LOCAL time via :meth:`datetime.timestamp` — the same
-    convention ``st_mtime`` follows on POSIX — so it is safe (not silently
-    skewed); prefer the epoch float to avoid any ambiguity.
-    """
-    if started_at is None:
-        return None
-    if isinstance(started_at, datetime):
-        # ``.timestamp()`` assumes LOCAL time for a naive datetime, matching
-        # how ``st_mtime`` (also epoch) relates to local wall-clock; a
-        # tz-aware datetime converts exactly.  No skew either way.
-        return started_at.timestamp()
-    return float(started_at)
-
-
 @dataclass
 class OutputCheck:
-    """Per-required-output evidence gathered from the output directory.
-
-    FlexTool persists no per-*sub-solve* status to disk (see the module
-    docstring), so this per-*output* record is the finest-grained on-disk
-    success evidence available.  It is what :attr:`SolveOutcome.per_solve`
-    carries.
-    """
+    """One required output file of a solve's result folder: whether it is there and how many rows it has."""
 
     filename: str
     present: bool
     num_rows: int | None
-    fresh: bool
     detail: str
 
     @property
     def ok(self) -> bool:
-        """Whether this output counts toward completeness.
-
-        Requires the file to be present, a readable parquet with at least
-        one row, and (subject to ``started_at``) fresh.
-        """
-        return self.present and (self.num_rows or 0) > 0 and self.fresh
+        """Whether this output counts toward completeness: present, a readable parquet, at least one row."""
+        return self.present and (self.num_rows or 0) > 0
 
 
 @dataclass
 class SolveOutcome:
     """Verdict on a completed (or crashed) FlexTool solve run.
 
-    ``succeeded``        — whether the calibrator may consume this run's
-                           results.
+    ``succeeded``        — whether the caller may consume this run's results.
     ``reason``           — human-readable justification for the verdict.
-    ``exit_code``        — the subprocess exit code, if the caller supplied
-                           it (a weak input only).
-    ``per_solve``        — per-required-output evidence (:class:`OutputCheck`
-                           list).  FlexTool exposes no on-disk per-sub-solve
-                           optimality status, so this is per-output, not
-                           per-LP-subsolve.
-    ``outputs_complete`` — whether every required output was present,
-                           non-empty and (if checked) fresh.
+    ``exit_code``        — the subprocess exit code, if the caller supplied it.
+    ``per_solve``        — the required outputs' evidence (:class:`OutputCheck` list).
+    ``outputs_complete`` — whether every required output was present and non-empty.
     """
 
     succeeded: bool
@@ -251,76 +154,18 @@ def _parquet_num_rows(path: Path) -> int | None:
         return None
 
 
-def _check_output(
-    output_dir: Path, filename: str, started_epoch: float | None,
-) -> OutputCheck:
+def _check_output(output_dir: Path, filename: str) -> OutputCheck:
     """Assess a single required output file inside *output_dir*."""
     path = output_dir / filename
     if not path.is_file():
-        return OutputCheck(
-            filename=filename,
-            present=False,
-            num_rows=None,
-            fresh=False,
-            detail="missing",
-        )
-
+        return OutputCheck(filename=filename, present=False, num_rows=None, detail="missing")
     num_rows = _parquet_num_rows(path)
     if num_rows is None:
-        return OutputCheck(
-            filename=filename,
-            present=True,
-            num_rows=None,
-            fresh=False,
-            detail="present but unreadable/corrupt as parquet",
-        )
+        return OutputCheck(filename=filename, present=True, num_rows=None,
+                           detail="present but unreadable/corrupt as parquet")
     if num_rows == 0:
-        # An empty table fails on the row count regardless of freshness;
-        # report ``fresh`` honestly (mtime vs started_at) rather than
-        # conflating "empty" with "stale".
-        empty_fresh = True
-        if started_epoch is not None:
-            try:
-                empty_fresh = path.stat().st_mtime + 1.0 >= started_epoch
-            except OSError:
-                empty_fresh = False
-        return OutputCheck(
-            filename=filename,
-            present=True,
-            num_rows=0,
-            fresh=empty_fresh,
-            detail="present but empty (0 rows)",
-        )
-
-    fresh = True
-    detail = "present, non-empty"
-    if started_epoch is not None:
-        try:
-            mtime = path.stat().st_mtime
-        except OSError as exc:
-            fresh = False
-            detail = f"present, non-empty, but mtime unavailable ({exc})"
-        else:
-            # 1s slack absorbs coarse filesystem mtime granularity so a file
-            # written in the same second the subprocess launched is not
-            # wrongly judged stale.
-            if mtime + 1.0 < started_epoch:
-                fresh = False
-                detail = (
-                    "present, non-empty, but STALE "
-                    "(older than this run's start — left over from a "
-                    "previous run)"
-                )
-            else:
-                detail = "present, non-empty, fresh"
-
-    return OutputCheck(
-        filename=filename,
-        present=True,
-        num_rows=num_rows,
-        fresh=fresh,
-        detail=detail,
-    )
+        return OutputCheck(filename=filename, present=True, num_rows=0, detail="present but empty (0 rows)")
+    return OutputCheck(filename=filename, present=True, num_rows=num_rows, detail="present, non-empty")
 
 
 def assess_solve(
@@ -328,159 +173,45 @@ def assess_solve(
     *,
     exit_code: int | None = None,
     required_outputs: Sequence[str] | None = None,
-    started_at: float | int | datetime | None = None,
 ) -> SolveOutcome:
-    """Decide whether a FlexTool solve run succeeded, from its outputs.
+    """Decide whether a FlexTool solve run succeeded and wrote usable results (see the module docstring).
 
     Parameters
     ----------
     output_dir:
-        The directory that directly holds the run's ``*.parquet`` result
-        files — i.e. ``<output_location>/output_parquet/<subdir>/``.
+        The run's result folder, ``<output_location>/output_parquet/<subdir>/``: its ``_run_status.json`` and
+        ``*.parquet`` files.
     exit_code:
-        The subprocess exit code, if known.  A *weak* input: it is a
-        warning that can be overridden (see the success rule below), never
-        the sole determinant.  ``None`` means "not supplied".
+        The subprocess exit code; anything but 0 fails (3: writing the results failed).  ``None``: not supplied.
     required_outputs:
-        Output keys or ``*.parquet`` filenames that must be present and
-        non-empty for the run to count as successful.  Defaults to the
-        calibrator's robust success gate, ``node_slack_up_d_e``
-        (:func:`default_required_outputs`); pass more if a caller wants
-        stricter completeness.
-    started_at:
-        POSIX timestamp (recommended: ``time.time()``) / :class:`datetime`
-        of when the subprocess was launched.  A required output older than
-        this is treated as a stale leftover (not this run's product) and
-        fails completeness.  **Required to make the nonzero-exit override
-        safe** — see the success rule.  C1 must always pass it.
-
-    Returns
-    -------
-    SolveOutcome
-        The verdict, its reason, the exit code echoed back, the per-output
-        evidence, and the ``outputs_complete`` flag.
-
-    Success rule
-    ------------
-    Let ``complete`` = every required output present, a readable parquet
-    with ≥1 row, and (if ``started_at`` given) fresh.
-
-    * ``not complete``                   → **failed**.
-    * ``complete`` and exit 0 / ``None`` → **succeeded** (``started_at``
-      optional: a successful run empties + rewrites the dir, so files are
-      fresh by construction).
-    * ``complete`` and nonzero exit and ``started_at`` given and fresh
-      → **succeeded**; the nonzero exit is *overridden* (post-solve writer
-      crash with complete, fresh results).
-    * ``complete`` and nonzero exit and NO ``started_at``
-      → **failed**; freshness is unverifiable, so a genuine failure that
-      left a prior run's outputs in place cannot be ruled out — the
-      override is refused.
+        Output keys or ``*.parquet`` filenames that must be present and non-empty.  Defaults to
+        ``node_slack_up_d_e`` (:func:`default_required_outputs`).
     """
     out_dir = Path(output_dir)
-    started_epoch = _as_epoch(started_at)
     required = _normalise_required(required_outputs)
-
-    checks = [_check_output(out_dir, fn, started_epoch) for fn in required]
+    checks = [_check_output(out_dir, fn) for fn in required]
     outputs_complete = bool(checks) and all(c.ok for c in checks)
 
+    def failed(reason: str) -> SolveOutcome:
+        return SolveOutcome(succeeded=False, reason=reason, exit_code=exit_code, per_solve=checks,
+                            outputs_complete=outputs_complete)
+
+    if exit_code not in (None, 0):
+        what = "writing the results failed" if exit_code == 3 else "the run failed"
+        return failed(f"exit code {exit_code}: {what} (see the run log in {out_dir}).")
     if not out_dir.is_dir():
-        return SolveOutcome(
-            succeeded=False,
-            reason=(
-                f"output directory {out_dir} does not exist; the solve wrote "
-                "no results (a genuinely failed / infeasible / unaccepted "
-                "solve skips output writing entirely)."
-            ),
-            exit_code=exit_code,
-            per_solve=checks,
-            outputs_complete=False,
-        )
-
+        return failed(f"output folder {out_dir} does not exist: the solve wrote no results.")
+    status = read_status_file(out_dir, strict=True)
+    if status is None:
+        return failed(f"no run record (_run_status.json) in {out_dir}: the run did not record its results.")
+    if not results_usable(status):
+        return failed(f"the run record says its results are not usable: {unusable_reason(status)}.")
     if not outputs_complete:
-        bad = [c for c in checks if not c.ok]
-        detail = "; ".join(f"{c.filename}: {c.detail}" for c in bad)
-        return SolveOutcome(
-            succeeded=False,
-            reason=(
-                "required output(s) missing, empty or stale — the solve did "
-                f"not produce usable results [{detail}]. A genuinely failed "
-                "sub-solve is surfaced this way: FlexTool skips output "
-                "writing on a non-accepted cascade, so absent outputs ARE "
-                "the failure signal."
-            ),
-            exit_code=exit_code,
-            per_solve=checks,
-            outputs_complete=False,
-        )
-
-    # Every required output is present, non-empty and (subject to
-    # started_at) fresh.  Because FlexTool writes outputs only for an
-    # accepted cascade, this state means no failed/unaccepted sub-solve is
-    # detectable.
-    #
-    # Exit 0 / None: succeed.  On success write_outputs empties then
-    # rewrites the parquet dir, so the files are this run's product by
-    # construction — no stale-masking hole, and started_at is optional here.
-    if exit_code in (None, 0):
-        fresh_note = (
-            " (verified fresh against this run's start time)"
-            if started_epoch is not None
-            else ""
-        )
-        return SolveOutcome(
-            succeeded=True,
-            reason=(
-                "all required outputs present and non-empty"
-                f"{fresh_note}; "
-                + ("exit code 0." if exit_code == 0 else "no exit code "
-                   "supplied.")
-            ),
-            exit_code=exit_code,
-            per_solve=checks,
-            outputs_complete=True,
-        )
-
-    # Nonzero exit but complete outputs.  This is EITHER the known
-    # post-solve writer-crash case (the cascade solved and wrote complete
-    # results; the nonzero exit is a writer failure) OR a genuinely failed
-    # solve that skipped write_outputs — which does NOT empty the parquet
-    # dir — leaving a PRIOR iteration's complete outputs lingering.  The
-    # only thing that tells these apart is freshness.  So the override to
-    # success is allowed ONLY when started_at was supplied AND every output
-    # verified fresh; otherwise we must NOT override.
-    if started_epoch is None:
-        return SolveOutcome(
-            succeeded=False,
-            reason=(
-                f"nonzero exit code {exit_code} and freshness is unverifiable "
-                "(no started_at supplied) — the required outputs are complete "
-                "but we CANNOT distinguish a post-solve writer crash (which "
-                "leaves this run's fresh results) from a genuinely failed "
-                "solve that skipped output writing and left a PRIOR run's "
-                "outputs in place. Pass started_at (the subprocess launch "
-                "time) so the override can be made safely."
-            ),
-            exit_code=exit_code,
-            per_solve=checks,
-            outputs_complete=True,
-        )
-
-    # started_at supplied and all outputs are fresh → safe to override the
-    # nonzero exit to success (the post-solve writer-crash case, e.g. the
-    # PLEXOS→FlexTool writer's "Shared-alternative write failed" KeyError,
-    # which lives outside this engine).
+        detail = "; ".join(f"{c.filename}: {c.detail}" for c in checks if not c.ok)
+        return failed(f"required output(s) missing or empty [{detail}].")
     return SolveOutcome(
         succeeded=True,
-        reason=(
-            "all required outputs present, non-empty and verified fresh "
-            f"against this run's start time; the nonzero exit code {exit_code} "
-            "is OVERRIDDEN to success — the cascade solved and wrote complete, "
-            "fresh results, and the nonzero exit reflects a post-solve writer "
-            "failure (e.g. the model-specific 'Shared-alternative write "
-            "failed' KeyError in the PLEXOS→FlexTool writer, which is outside "
-            "the solve engine), not a solve failure."
-        ),
+        reason="the run succeeded, wrote its parquet and every required output has rows.",
         exit_code=exit_code,
         per_solve=checks,
         outputs_complete=True,

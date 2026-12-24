@@ -1,7 +1,7 @@
-"""The AI services FlexTool's chat can use (P1 §7): one :class:`Preset` each.  The level of a model is
+"""The AI services FlexTool's chat can use: one :class:`Preset` each.  The level of a model is
 :mod:`flextool.assistant.tiers`.
 
-A preset names no models (P1-O1): the model is chosen from the service's live model list.  It says which request
+A preset names no models: the model is chosen from the service's live model list.  It says which request
 fields the service accepts (``allowed_params``; a field outside it is never sent), which privacy switches FlexTool
 sends with every request (``request_knobs``), and which ones only the user's account can set (``account_knobs``,
 shown as "set in your provider console").  ``last_checked`` is the date the preset's facts were last checked.
@@ -56,7 +56,7 @@ class Preset:
     last_checked: str
     require_parameters_with_tools: bool = False     # OpenRouter: provider.require_parameters whenever tools go
     #: Seconds between request starts while the free plan is on, from the provider's documented free-plan limit
-    #: (a rate hint for the pacing, P1 §5.1; not a model name), and where and when it was checked.
+    #: (a rate hint for the pacing; not a model name), and where and when it was checked.
     free_plan_interval: float | None = None
     free_plan_interval_source: str = ""
     #: Seconds between request starts always, free plan or not (owner decision 2026-11-08), and its source.
@@ -182,7 +182,7 @@ def schemas_sent(preset: Preset, tool_choice: Literal["auto", "none"]) -> bool:
     """Whether a request with tools carries their schemas to *preset*'s endpoint: always, except the tool-less
     request (``tool_choice="none"``) to an OpenAI-style endpoint that takes no ``tool_choice``, which the backend
     sends without the tools.  The Anthropic API needs the tools whenever the history holds tool calls, so it
-    always gets them.  The pre-send fit estimates the request the same way (review FU-1)."""
+    always gets them.  The pre-send fit estimates the request the same way."""
     return not (tool_choice == "none" and preset.backend != "anthropic" and "tool_choice" not in preset.allowed_params)
 
 
@@ -247,8 +247,8 @@ Tier = Literal["small", "medium", "large"]
 
 def tier_from_model(preset_id: str, model: str) -> Tier:
     """The level the name of *model* gives (internal name), before any probe: :func:`flextool.assistant.tiers.
-    resolve_tier` without facts, an unrecognised name guessed from where the preset's models run.  P1's callers
-    keep this name; the level in use comes from ``resolve_tier`` with the probe's facts."""
+    resolve_tier` without facts, an unrecognised name guessed from where the preset's models run.  The chat's
+    callers keep this name; the level in use comes from ``resolve_tier`` with the probe's facts."""
     from flextool.assistant import tiers
 
     preset = PRESETS.get(preset_id)
@@ -275,7 +275,7 @@ def model_id(preset_id: str, name: str) -> str:
 def model_entries(preset_id: str, items: Iterable[Mapping[str, Any]]) -> list[ModelEntry]:
     """The usable models of a service's model list (the raw items of its list endpoint), sorted by id.  Every id
     is kept, whatever kind of model it names: :func:`shown_models` hides the models for something other than a chat
-    when the list is shown (RF-D12).  Anthropic's retired models (``lifecycle``) are left out and its deprecated
+    when the list is shown.  Anthropic's retired models (``lifecycle``) are left out and its deprecated
     ones noted: they are closed to new accounts; OpenRouter's models without tool calls are left out."""
     out: dict[str, ModelEntry] = {}
     for item in items:
@@ -300,7 +300,7 @@ def model_entries(preset_id: str, items: Iterable[Mapping[str, Any]]) -> list[Mo
 
 #: Whole words of a model id that only a model for something other than a chat has (owner decisions 2026-11-08):
 #: speech, sound, images, video, music, embeddings, moderation and ranking — the kinds of model, not names of
-#: models (P1-O1).  A word is matched against the id's words (split at ``-``, ``_``, ``.``, ``/`` and ``:``), never
+#: models.  A word is matched against the id's words (split at ``-``, ``_``, ``.``, ``/`` and ``:``), never
 #: as part of a word.  Only words that never name a chat model are here: a non-chat model the list keeps is better
 #: than a chat model it drops.  ``live`` and ``realtime`` are the realtime voice models (Gemini's Live API, OpenAI's
 #: Realtime API, Mistral's realtime transcription), which no chat request reaches.  ``audio`` is not a word here:

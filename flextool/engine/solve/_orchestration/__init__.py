@@ -34,13 +34,11 @@ Design choices
 * **Roll-counter reset semantics**: every top-level
   :func:`run_orchestration` call invokes
   ``state.solve.roll_counter = state.solve.make_roll_counter()`` first
-  so test re-use of the same SolveConfig doesn't desync (R-O5).
+  so test re-use of the same SolveConfig doesn't desync.
 
 * **``model_solve`` validation**: enforced loud-and-early.  Empty
   ``model_solve`` or more-than-one model raises
   :class:`FlexToolConfigError`.
-
-* **``run_chain``** is a thin compat shim that always delegates here.
 
 Modules
 -------

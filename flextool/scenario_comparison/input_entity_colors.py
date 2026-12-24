@@ -37,7 +37,9 @@ import logging
 from pathlib import Path
 
 from spinedb_api import from_database
+from spinedb_api.exception import SpineDBAPIError
 
+from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import database_mapping
 
 logger = logging.getLogger(__name__)
@@ -150,7 +152,7 @@ def _decode_flow_aggregator_value(item) -> str | None:
     if value is None:
         try:
             value = from_database(item["value"], item["type"])
-        except Exception:
+        except (SpineDBAPIError, KeyError, TypeError):  # no value, or one that does not parse
             return None
     # Defensively unwrap a dict / bytes payload down to a plain string.
     if isinstance(value, dict):
@@ -158,7 +160,7 @@ def _decode_flow_aggregator_value(item) -> str | None:
     if isinstance(value, bytes):
         try:
             value = value.decode("utf-8")
-        except Exception:
+        except UnicodeDecodeError:
             return None
     return value if isinstance(value, str) else None
 
@@ -175,27 +177,22 @@ def fetch_flow_aggregator_flowgroups(db_url: str) -> set[str]:
     aggregators.  Non-aggregators (``none`` / ``standalone_aggregator_only`` /
     absent) are excluded.
 
-    Robust by construction: a missing class / parameter, an unparseable value,
-    an un-openable or already-closed DB all contribute nothing and NEVER raise —
-    the caller gets whatever could be read (possibly an empty set).
+    A missing class / parameter and an unparseable value contribute nothing; a
+    database that cannot be opened gives an empty set with a warning.  Any other
+    error is raised.
     """
     result: set[str] = set()
     try:
         db = database_mapping(db_url, create=False)
-    except Exception as exc:  # un-openable / missing DB
+    except SpineDBAPIError as exc:  # un-openable / missing DB: the picker lists every flowGroup
         logger.warning("Cannot open %s for flow_aggregator read: %s", db_url, exc)
         return result
     try:
-        try:
-            items = db.find_parameter_values(
-                entity_class_name="flowGroup",
-                parameter_definition_name="flow_aggregator",
-            )
-        except Exception as exc:  # missing class / parameter
-            logger.warning(
-                "Cannot read flow_aggregator from %s: %s", db_url, exc,
-            )
-            items = []
+        # A database without the class or the parameter gives no rows.
+        items = db.find_parameter_values(
+            entity_class_name="flowGroup",
+            parameter_definition_name="flow_aggregator",
+        )
         for pv in items:
             if _decode_flow_aggregator_value(pv) not in _DISPATCH_AGGREGATOR_VALUES:
                 continue
@@ -206,42 +203,28 @@ def fetch_flow_aggregator_flowgroups(db_url: str) -> set[str]:
             if byname:
                 result.add(byname[0])  # flowGroup is the single dimension
     finally:
-        try:
-            db.close()
-        except Exception:
-            pass
+        db.close()
     return result
-
-
-def _url_to_path(db_url: str) -> Path | None:
-    """Return the on-disk path for a ``sqlite:///`` URL, else ``None``.
-
-    Non-sqlite URLs (which FlexTool does not currently use for input DBs)
-    return ``None`` and are skipped by the existence check.
-    """
-    prefix = "sqlite:///"
-    if db_url.startswith(prefix):
-        return Path(db_url[len(prefix):])
-    return None
 
 
 def seed_input_entity_colors(
     project_path: Path,
     input_db_urls: list[str],
 ) -> bool:
-    """Fetch input-DB entities and seed (add + prune) their colors in settings.
+    """Fetch input-DB entities and seed (add, and prune when every source is read) their colors in settings.
 
-    For each DISTINCT *input_db_url* whose backing sqlite file exists on disk,
-    fetch all entities in the relevant classes (one DB open each), union the
-    results across DBs, assign default palette colors with the same logic the
-    dispatch seeding uses
-    (:func:`flextool.scenario_comparison.config_builder.assign_palette_colors`),
-    and write them into the project ``plot_settings.yaml`` via the structured
-    writer
-    (:func:`flextool.scenario_comparison.plot_settings_seed.seed_colors_into_plot_settings`).
-    Because the input DB is the AUTHORITATIVE full entity set, this seed passes
-    ``prune_entities`` (the full per-class DB name set) so entities no longer
-    in the DB are REMOVED as well as new ones added.
+    *input_db_urls* are the databases of ALL the project's input sources.  For
+    each DISTINCT one whose backing sqlite file exists on disk, fetch all
+    entities in the relevant classes (one DB open each), union the results
+    across DBs, and write the new names into the project ``plot_settings.yaml``
+    via the structured writer
+    (:func:`flextool.scenario_comparison.plot_settings_seed.seed_colors_into_plot_settings`),
+    each with the first palette color unused in its class.  When every source
+    was read, the union is the AUTHORITATIVE full entity set: the seed passes
+    ``prune_entities`` (the full per-class name set) so entities no longer in
+    any source are REMOVED as well.  When a source could not be read (a
+    workbook not converted yet, a missing external file), nothing is pruned:
+    its entities and their colors stay.
 
     The project file is resolved via
     :func:`flextool.plot_outputs.color_template.resolve_plot_settings_path`;
@@ -255,31 +238,30 @@ def seed_input_entity_colors(
     (no new entities / nothing to seed — the idempotent case).
 
     URLs whose backing file does not exist are skipped (e.g. xlsx sources that
-    point at a not-yet-created ``intermediate/<stem>.sqlite``).  This is a
-    known limitation: such sources are seeded later, on their next batch, once
-    the intermediate DB has been built.
+    point at a not-yet-created ``project_paths.intermediate_db``): such sources
+    are seeded later, on a batch after the intermediate DB has been built.
     """
     from flextool.plot_outputs.color_template import (
         _clear_cache,
         _default_path,
         resolve_plot_settings_path,
     )
-    from flextool.scenario_comparison.config_builder import assign_palette_colors
     from flextool.scenario_comparison.plot_settings_seed import (
         seed_colors_into_plot_settings,
     )
 
-    # Distinct, existing-on-disk input DBs only.
+    # Distinct, existing-on-disk input DBs only; pruning needs every source.
     seen: set[str] = set()
     distinct_urls: list[str] = []
+    every_source_read = True
     for url in input_db_urls:
         if not url or url in seen:
             continue
         seen.add(url)
-        path = _url_to_path(url)
+        path = sqlite_file_path(url)
         if path is None or not path.is_file():
-            # xlsx source -> intermediate/<stem>.sqlite not yet created; skip
-            # (known limitation, see docstring).
+            # xlsx source -> its intermediate database not yet created; skip it and prune nothing.
+            every_source_read = False
             continue
         distinct_urls.append(url)
 
@@ -293,19 +275,14 @@ def seed_input_entity_colors(
         for cls, names in per_db.items():
             union[cls].update(names)
 
-    entity_colors: dict[str, dict[str, str]] = {}
-    prune_entities: dict[str, set[str]] = {}
-    for cls in RELEVANT_ENTITY_CLASSES:
-        names = sorted(union[cls])
-        if names:
-            entity_colors[cls] = assign_palette_colors(names, entity_class=cls)
-        # The input DB is the AUTHORITATIVE full entity set per class: prune
-        # any entity in the file that the DB no longer has.  Pass the full
-        # (possibly empty) lowercased name set for every relevant class so a
-        # class that lost all its entities is fully cleared.
-        prune_entities[cls] = {n.lower() for n in names}
+    entity_names: dict[str, list[str]] = {cls: sorted(union[cls]) for cls in RELEVANT_ENTITY_CLASSES}
+    # Every source read: the union is the AUTHORITATIVE full entity set per class, so prune any entity in the file
+    # that no source has.  Pass the full (possibly empty) lowercased name set for every relevant class so a class
+    # that lost all its entities is fully cleared.
+    prune_entities = ({cls: {n.lower() for n in names} for cls, names in entity_names.items()}
+                      if every_source_read else None)
 
-    if not any(entity_colors.values()):
+    if not any(entity_names.values()):
         return False
 
     # Resolve to the project's own file; if the resolver handed back the
@@ -317,7 +294,7 @@ def seed_input_entity_colors(
         target = seed_plot_settings(project_path)
 
     changed = seed_colors_into_plot_settings(
-        target, entity_colors, {}, prune_entities=prune_entities
+        target, entity_names, [], prune_entities=prune_entities
     )
     if changed:
         _clear_cache()

@@ -19,7 +19,7 @@ RESULTS_SCHEMA = package_data_path("schemas") / "spinedb_results_schema.json"
 # Post-trim ground truth (measured from the legacy results template after the
 # .1/.2/.3 reserve-class trim).
 EXPECTED_ENTITY_CLASSES = 14  # 12 + storage (data version 85) + storage__reserve__upDown
-EXPECTED_PARAMETER_DEFINITIONS = 84  # 52 base + 6 per-entity cost break-down + 3 connection online
+EXPECTED_PARAMETER_DEFINITIONS = 86  # 52 base + 6 per-entity cost break-down + 3 connection online
 #   (unit/connection/node × cost_annualized/cost_discounted)
 #   + 2 capacity margin (capacity_margin, capacity_margin_contribution)
 #   + 2 reserve requirement (group__reserve__upDown requirement_t, requirement)
@@ -33,6 +33,7 @@ EXPECTED_PARAMETER_DEFINITIONS = 84  # 52 base + 6 per-entity cost break-down + 
 #   + 1 node price_period (the price of a balance_within_period node per solve and period)
 #   + 1 group__reserve__upDown price_t (the reserve price)
 #   + 1 model CO2_annualized (the whole model's CO2 per period)
+#   + 2 group cost_annualized / cost_discounted (the group-level penalties)
 
 TRIMMED_CLASSES = {
     "unit__reserve__upDown__node.1",

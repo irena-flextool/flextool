@@ -10,6 +10,11 @@ WarmProblem and on every region WarmProblem (via
 orchestrator's concise per-iteration LB/UB/gap log for visible progress.
 ``FLEXTOOL_BENDERS_VERBOSE`` restores the full native HiGHS output.
 
+The final solve of the whole model runs like the run's other solves and
+prints the HiGHS log as they do, so the tests switch it off
+(``FLEXTOOL_BENDERS_FINAL_SOLVE=off``): what they check is the master and
+region solves.
+
 This module drives the production orchestrator path
 (``run_chain_from_db`` on ``lh2_three_region_trade_invest``, the same small
 prototype the invest-handoff chain test uses) and asserts:
@@ -94,6 +99,7 @@ def _highs_log_lines(out: str) -> list[str]:
 def test_benders_silences_highs_log_by_default(tmp_path, monkeypatch) -> None:
     """(a) DEFAULT: no native HiGHS solve log, clean Benders log present."""
     monkeypatch.delenv("FLEXTOOL_BENDERS_VERBOSE", raising=False)
+    monkeypatch.setenv("FLEXTOOL_BENDERS_FINAL_SOLVE", "off")
     url = _build_trade_invest_db(tmp_path)
 
     out, obj = _run_chain(url, tmp_path / "work_quiet")
@@ -116,6 +122,7 @@ def test_benders_verbose_env_restores_highs_log(tmp_path, monkeypatch) -> None:
     and (c) the converged objective is IDENTICAL to the silenced run."""
     # Silenced (default) baseline objective.
     monkeypatch.delenv("FLEXTOOL_BENDERS_VERBOSE", raising=False)
+    monkeypatch.setenv("FLEXTOOL_BENDERS_FINAL_SOLVE", "off")
     url_quiet = _build_trade_invest_db(tmp_path / "quiet")
     out_quiet, obj_quiet = _run_chain(url_quiet, tmp_path / "work_quiet")
     assert not _highs_log_lines(out_quiet), "quiet baseline unexpectedly noisy"

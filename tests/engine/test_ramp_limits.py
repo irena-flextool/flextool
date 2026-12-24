@@ -201,7 +201,7 @@ def test_cross_period_row_kept_when_capacity_drops(tmp_path_factory) -> None:
 
 def test_online_unit_at_cross_period_link(tmp_path_factory) -> None:
     """The cross-period up row of a unit with linear online variables carries its startups of that step, now
-    with THAT step's own physical coefficients (c14c part C), not a flat +-1.
+    with THAT step's own physical coefficients, not a flat +-1.
 
     ml = min_load 0.2, ramp 0.002/min, 1-h steps: rho-bar = 0.002*60*1 = 0.12, SU = min(1, 0.2 + 0.5*0.12) =
     0.26.  canonical coefficient = -(RHS-formula value): v_online_linear[p2025,t0025] carries -(c*rho-bar) =
@@ -235,14 +235,14 @@ def test_midhorizon_branches_ramp_from_trunk(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# online predecessor (part A, #98 / N1 — c14c)
+# online predecessor (#98)
 
 
 def test_online_continues_across_period_boundary(tmp_path_factory) -> None:
-    """A1.  TWO_PERIODS (p2020 t0001-24, p2025 t0025-48 of one timeline) + coal_plant linear online
+    """TWO_PERIODS (p2020 t0001-24, p2025 t0025-48 of one timeline) + coal_plant linear online
     (min_load 0.2, startup_cost 100), flat demand that keeps the unit online throughout: p2025's first step's
-    online_change row has coal_plant's v_online_linear[p2020,t0024] as its only predecessor column (part A
-    rule 1, #98), coefficient -1 (on − on_prev − su + sd = 0: on_prev moved to the LHS with its sign flipped).
+    online_change row has coal_plant's v_online_linear[p2020,t0024] as its only predecessor column (#98),
+    coefficient -1 (on − on_prev − su + sd = 0: on_prev moved to the LHS with its sign flipped).
     Oracle: the unit stays online across the boundary (flat demand, no shutdown anywhere), so the equality
     forces v_startup there to exactly max(0, on_now - on_prev) = 0.  Before: the row had no predecessor at
     p2025 t0025 (Lag only matches within the same period), so v_startup there was forced to equal v_online
@@ -265,9 +265,9 @@ def test_online_continues_across_period_boundary(tmp_path_factory) -> None:
 
 
 def test_online_roll_carry_lands_on_the_rolls_first_step(tmp_path_factory) -> None:
-    """A2.  The roll-carriers-take-the-last-realized-step fixture (review F3 / item 100: periods p2020 then
+    """The roll-carriers-take-the-last-realized-step fixture (item 100: periods p2020 then
     a2025 — a name that sorts BEFORE p2020 — coal linear online with a ramp, rolls of 16 h / jump 10), with
-    startup_cost 20 (> 0 — critique item 4: with cost 0 a zero-gain start/stop pair could inflate the relation
+    startup_cost 20 (> 0 — with cost 0 a zero-gain start/stop pair could inflate the relation
     below past equality): on every continuation roll the online carry lands on the roll's own real first step
     (that step's online_change row has no OTHER v_online_linear predecessor column — only roll_continue_online
     — and its (d, t) is exactly ``dt_online_carry``), never the (d, t)-name-sorted first row.  Relational
@@ -313,22 +313,22 @@ def test_online_roll_carry_lands_on_the_rolls_first_step(tmp_path_factory) -> No
 
 
 def test_shutdown_reduction_across_continuing_periods(tmp_path_factory) -> None:
-    """A4.  TWO_PERIODS + coal linear online (min_load 0.2) + a ramp slow enough that the pre-shutdown limit
+    """TWO_PERIODS + coal linear online (min_load 0.2) + a ramp slow enough that the pre-shutdown limit
     SD < 1 (speed 0.002/min, 1-h steps: rho = 0.12, SD = min(1, 0.2 + 0.5*0.12) = 0.26), demand forcing a
     shutdown at p2025 t0025 (step high then dropped to 0): maxFlow_online_shutdown_linear[ARC,p2020,t0024]
     exists with v_shutdown_linear[coal_plant,p2025,t0025] coefficient kappa*(1 - SD) = 0.74 (kappa = 1,
     capacity_max_coeff unauthored).  Before: #98's ``d_previous == d`` filter in _successor_steps kept this a
     same-period-only row, so no row existed across the period boundary.  This row is ``_online.py``'s
-    cross-period pre-shutdown REDUCTION of ``maxFlow_online`` -- unrelated to part C's ramp-row split, so its
-    coefficient is unaffected by part C landing.
+    cross-period pre-shutdown REDUCTION of ``maxFlow_online`` -- unrelated to the split of online ramp rows by
+    state, so its coefficient is unaffected by that split.
 
-    Part C DOES move WHEN the real full stop happens: part C's own ramp_sink_down_constraint now correctly
+    The split DOES move WHEN the real full stop happens: ramp_sink_down_constraint correctly
     limits each step's decline to rho-bar = 0.12 (continuing) once online, so with demand forced to 0 the
     globally cheapest path is a GRADUAL decline of 0.12/step from p2020 on, reaching 0 only once flow is
     already <= SD = 0.26 (verified by re-solving: flow declines 0.12/step from t0020 through p2025 t0026,
     landing at 0.26 there, so the one-step full stop to 0 at t0027 is exactly feasible via this row's SD
-    bound) -- the single-shot full stop AT t0025 the old code picked (free of any real ramp cost under the
-    pre-part-C flat row) is no longer cheapest.  So the only invariant this test can still assert about the
+    bound) -- the single-shot full stop AT t0025 the old code picked (free of any real ramp cost under a
+    flat ramp row) is no longer cheapest.  So the only invariant this test can still assert about the
     SOLVED schedule is that a real full stop happens somewhere in p2025 (this row, and the whole pre-shutdown
     mechanism, is not vestigial): sum(v_shutdown_linear) over p2025 is exactly 1 (one unit, started at most
     once, stops at most once under a flat-then-zero demand profile)."""
@@ -347,7 +347,7 @@ def test_shutdown_reduction_across_continuing_periods(tmp_path_factory) -> None:
 
 
 def test_midhorizon_online_branches_from_trunk(tmp_path_factory) -> None:
-    """A5.  Mid-horizon stochastic fixture (p2035 t0001-3, p2040 branches from t0004) with unit ``base`` online
+    """Mid-horizon stochastic fixture (p2035 t0001-3, p2040 branches from t0004) with unit ``base`` online
     (linear, min_load 0.2, startup_cost 50): every p2040 branch's online_change row at its first step has
     v_online_linear[base,p2035,t0003] as its only predecessor (coefficient -1); no row links FROM p2035 t0001.
     Before: no predecessor at any branch's first step (Lag only matches within the same period)."""
@@ -372,13 +372,13 @@ def test_midhorizon_online_branches_from_trunk(tmp_path_factory) -> None:
 
 
 def test_shutdown_reduction_branch_point_per_successor(tmp_path_factory) -> None:
-    """A6 (critique item 1).  Mid-horizon stochastic fixture with unit ``base`` online (linear, min_load 0.2)
+    """Mid-horizon stochastic fixture with unit ``base`` online (linear, min_load 0.2)
     and a ramp slow enough that the pre-shutdown limit binds (speed 0.002/min): several p2040 branches continue
     from the same p2035 t0003 trunk step, so maxFlow_online_shutdown_linear[base,base,elec,p2035,t0003] (the
     UNIQUE-successor row) is absent there and maxFlow_online_shutdown_branch_linear emits one row per branch
     instead, each with ONLY its own branch's v_shutdown_linear column (never a sum of several branches'
     shutdowns on one row — that would let several mutually-exclusive branches each buy back ramp room from the
-    shared trunk step, critique item 1)."""
+    shared trunk step)."""
     from tests.engine._unit_db import FLEXTOOL_ROOT
 
     url, scen = make_db(tmp_path_factory, alt="uc_mid_branch",
@@ -405,7 +405,7 @@ def test_shutdown_reduction_branch_point_per_successor(tmp_path_factory) -> None
 
 def test_derived_link_equals_step_previous(tmp_path_factory) -> None:
     """dt_ramp_link built from the source timeline equals the jump == 1 rows of solve_data/step_previous
-    (make_step_jump) on gaps, continuing periods, solve-level new_stepduration (review F1), aggregated blocks
+    (make_step_jump) on gaps, continuing periods, solve-level new_stepduration, aggregated blocks
     with gaps (the solve's timeline keeps them, #101) and the representative-block rule."""
     from flextool.engine.preprocess.flex_data._load_ramp_online import _read_ramp_link
 
@@ -582,7 +582,7 @@ def test_roll_carry_needs_adjacency() -> None:
     assert ramp_roll_carry(dt, step, link("t0004", 5), None) == (None, None)        # gap before t0005
     assert ramp_roll_carry(dt, step, link("t0003", 1), None) == (None, None)        # not the carried step
     assert ramp_roll_carry(dt, None, link("t0004", 1), None) == (None, None)        # first roll
-    # a representative-block start never takes the carry (review F5)
+    # a representative-block start never takes the carry
     rp = pl.DataFrame({"d": ["p1", "b1"], "t": ["t0005", "t0005"]})
     assert ramp_roll_carry(dt, step, link("t0004", 1), pb, flows=carry, rp_block_first=rp) == (None, None)
 
@@ -646,7 +646,7 @@ def _write_csv(tmp_path_factory, alt, values, chain, entities=None) -> tuple[dic
     write_outputs(scenario_name=scen, output_location=str(work), subdir=scen, write_methods=["csv"],
                   fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
                   solution=last.solution, solve_name=last.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                  flex_data=last.flex_data,
                   flex_data_provider=last.flex_data_provider)
     out_dir = work / "output_csv" / scen
     frames = []
@@ -728,7 +728,7 @@ def test_stochastic_roll_branches_take_the_carry(tmp_path_factory) -> None:
     from the previous roll's realized flow at its first step t(24k+1), without a predecessor column, and the
     carried flow is on the RHS: ub = 0.12 + f̂; each forecast's first step t(24k+25) ramps from ``period1``'s last
     jump step instead (a predecessor column, no carry).  A lower-limit profile keeps coal at ≥ 0.1 of capacity
-    everywhere, so f̂ > 0 (review F7)."""
+    everywhere, so f̂ > 0."""
     from tests.engine._unit_db import FLEXTOOL_ROOT
 
     url, scen = make_db(tmp_path_factory, alt="ramp_stroll",
@@ -769,7 +769,7 @@ def test_stochastic_roll_branches_take_the_carry(tmp_path_factory) -> None:
 
 def test_ramp_output_at_roll_boundary_without_ramp_limits(tmp_path_factory) -> None:
     """Rolling with horizon == jump (24 h) and no ramp limit anywhere: the reported ramp at a roll's first step
-    is the realized change from the previous roll's last step (review F4: the boundary link came only with a ramp
+    is the realized change from the previous roll's last step (before, the boundary link came only with a ramp
     carry, so the cell was empty)."""
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(24.0, "float")],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]]

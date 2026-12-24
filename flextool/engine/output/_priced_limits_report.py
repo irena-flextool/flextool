@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
+from flextool.engine.input._axis_enums import non_value_utf8
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -70,7 +71,6 @@ def _frame(param) -> "pl.DataFrame | None":
     if param is None:
         return None
     frame = param.frame
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
 
 
@@ -151,7 +151,7 @@ def _share_reached(flex_data) -> pl.DataFrame:
     fdk = getattr(flex_data, "p_co2_f_d_k", None)
     if fdk is None:
         return pl.DataFrame(schema={"d": pl.Utf8, "__f": pl.Float64})
-    frame = fdk.frame.collect() if isinstance(fdk.frame, pl.LazyFrame) else fdk.frame
+    frame = fdk.frame
     return (branch_periods_inherit(flex_data, frame.select("d", "value"), ())
             .select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("__f")))
 
@@ -359,17 +359,17 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     from flextool.engine.input._param_shapes import promote_param_to_dt
     from flextool.engine.output._capacity_margin import with_units_in_service
     from flextool.engine.output._coarse_flows import var_values
-    dt = _frame_utf8(flex_data.dt.select("d", "t"))
-    tiers = _frame_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
-    rows = (_frame_utf8(cells.select("p", "source", "sink", "f", "d"))
+    dt = non_value_utf8(flex_data.dt.select("d", "t"))
+    tiers = non_value_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
+    rows = (non_value_utf8(cells.select("p", "source", "sink", "f", "d"))
             .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
     flows = var_values(sol, flex_data, "v_flow")
     flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
     rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
-    profile = _frame_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
+    profile = non_value_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
     rows = rows.join(profile.rename({"value": "__profile"}), on=["f", "d", "t"], how="left")
     if flex_data.p_process_availability is not None:
-        avail = _frame_utf8(promote_param_to_dt(flex_data.p_process_availability, flex_data.dt).collect())
+        avail = non_value_utf8(promote_param_to_dt(flex_data.p_process_availability, flex_data.dt).collect())
         rows = rows.join(avail.rename({"value": "__av"}), on=["p", "d", "t"], how="left")
     else:
         rows = rows.with_columns(pl.lit(None, dtype=pl.Float64).alias("__av"))
@@ -380,10 +380,6 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     return (rows.join(size, on="p", how="inner")
             .select("p", "source", "sink", "f", "tier", "d", "t",
                     (gap * pl.col("__us")).alias("deviation")))
-
-
-def _frame_utf8(frame: pl.DataFrame) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
 
 
 def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_folder: "Path | None" = None
@@ -412,8 +408,13 @@ def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data) -> pl.Da
 
     sd = _frame(flex_data.p_step_duration).rename({"d": "period", "t": "time", "value": "__sd"})
     share = _frame(flex_data.p_period_share).rename({"d": "period", "value": "__ps"})
+    from flextool.engine.preprocess._step_relations import first_steps
+
+    first = (first_steps(steps.select(d="period", t="time"), flex_data.dt)
+             .select(period="d", __first="t"))
     realized = (steps.join(sd, on=["period", "time"], how="inner")
-                .group_by("period").agg(pl.col("__sd").sum(), pl.col("time").min().alias("__first"))
+                .group_by("period").agg(pl.col("__sd").sum())
+                .join(first, on="period", how="inner")
                 .join(share, on="period", how="inner")
                 .with_columns((pl.col("__sd") / HOURS_PER_YEAR / pl.col("__ps")).alias("__r")))
     return (rows.join(realized.select("period", "__first", "__r"), on="period", how="inner")

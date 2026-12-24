@@ -1,4 +1,4 @@
-"""The storage plots (ST-2b, D10, D11, D38): the Storages group of the result viewer, "Cost by storage" in Costs,
+"""The storage plots: the Storages group of the result viewer, "Cost by storage" in Costs,
 W-0407 for a plot-settings file that names a removed node storage table, and the storage colour class.
 
 Expected values come from the spec (``specs/release_4.8.0/st2/spec.md``) and the shipped files, not from the
@@ -47,7 +47,7 @@ def _entries() -> dict:
 def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     from flextool.gui.plot_config_reader import parse_plot_config
 
-    groups = parse_plot_config(_DEFAULT_PLOTS)
+    groups = parse_plot_config(_DEFAULT_PLOTS).groups
     assert [g.number for g in groups] == ["0", "1", "2", "3", "4", "5", "6", "7", "10", "8", "9"]
     storages = groups[8]
     assert storages.name == "Storages"
@@ -65,7 +65,7 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
 def test_the_storage_flows_are_with_the_flows_and_the_capacities_with_the_capacities() -> None:
     from flextool.gui.plot_config_reader import parse_plot_config
 
-    by_name = {g.name: g for g in parse_plot_config(_DEFAULT_PLOTS)}
+    by_name = {g.name: g for g in parse_plot_config(_DEFAULT_PLOTS).groups}
     flows = [(e.full_name, {v.result_key for v in e.variants}) for e in by_name["Flows"].entries]
     assert [name for name, _ in flows][2:4] == ["Flows connection", "Storage flows"]
     assert flows[3][1] == {"storage_node_flow_dt_ee", "storage_node_flow_d_eep"}
@@ -78,7 +78,7 @@ def test_the_storage_flows_are_with_the_flows_and_the_capacities_with_the_capaci
 def test_cost_by_storage_is_in_costs_after_cost_by_node() -> None:
     from flextool.gui.plot_config_reader import parse_plot_config
 
-    costs = next(g for g in parse_plot_config(_DEFAULT_PLOTS) if g.name == "Costs")
+    costs = next(g for g in parse_plot_config(_DEFAULT_PLOTS).groups if g.name == "Costs")
     names = [e.full_name for e in costs.entries]
     assert names[names.index("Cost by node") + 1] == "Cost by storage"
     entry = _entries()["Cost by storage"]
@@ -149,7 +149,7 @@ def test_a_removed_table_gets_one_w0407_naming_its_new_table(records) -> None:
 
     flat = flatten_new_format(_user_plots())
     flatten_new_format(_user_plots())
-    assert set(flat) == {"node_state_dt_e", "unit_capacity_ed_p"}   # the config itself is not rewritten (D11)
+    assert set(flat) == {"node_state_dt_e", "unit_capacity_ed_p"}   # the config itself is not rewritten
     lines = [m for m in records() if "W-0407" in m]
     assert len(lines) == 1, records()
     assert "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]
@@ -199,7 +199,7 @@ def test_the_result_viewer_reads_its_plot_settings_through_the_w0407_check(recor
 
     from flextool.gui.result_viewer import ResultViewer
 
-    viewer = SimpleNamespace(_yaml_cache={})
+    viewer = SimpleNamespace()
     config = ResultViewer._load_plot_config_from(viewer, _user_plots_file(tmp_path), "unit_capacity_ed_p", "default")
     assert config is not None and config.plot_name == "Unit capacity"
     lines = [m for m in records() if "W-0407" in m]
@@ -222,7 +222,6 @@ def test_the_scenario_comparison_reads_its_plot_settings_through_the_w0407_check
     folders = build_scenario_folders_from_dir(base, ["A", "B"])
     run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"),
         output_config_path=str(_user_plots_file(tmp_path)), active_configs=["default"], plot_rows=[0, 167],
-        write_to_xlsx=False, write_dispatch_xlsx=False, write_to_ods=False, show_plots=False,
-        dispatch_plots=False, scenario_folders=folders)
+        write_to_xlsx=False, write_dispatch_xlsx=False, dispatch_plots=False, scenario_folders=folders)
     lines = [m for m in records() if "W-0407" in m]
     assert len(lines) == 1 and "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]

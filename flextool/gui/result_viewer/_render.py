@@ -1,5 +1,5 @@
-"""Rendering: the time range controls and their saved durations, colors and the plot settings template, the figure
-cache, building figures (async, prefetch, placeholder), fitting to the plot area, replot and the network graph.
+"""Rendering: the time range controls and their saved durations, colors and the plot settings template, the live
+plan, building figures (async, placeholder), fitting to the plot area, replot and the network graph.
 
 A mixin of :class:`flextool.gui.result_viewer.ResultViewer`.
 """
@@ -7,16 +7,18 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from flextool import project_paths
-from flextool.gui.network_graph import build_network_figure
+from flextool.gui.network_graph import NetworkGraphUnavailable, build_network_figure
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.settings_io import save_project_settings
-from flextool.plot_outputs.orchestrator import prepare_plot_data
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 from flextool.sqlite_url import sqlite_url_string
-from flextool.gui.result_viewer._helpers import _is_dispatch_iid, _scenario_unit_context, logger
+from flextool.gui.result_viewer._helpers import (
+    _DISPATCH_VIEWS, _is_dispatch_iid, _scenario_unit_context, logger,
+)
 
 if TYPE_CHECKING:
     from flextool.gui.data_models import PlotSettings
@@ -245,8 +247,8 @@ class RenderMixin:
         # render (``_display_*_dispatch``), so a freshly derived template
         # order would be overridden by the stale cached order — colors would
         # update on Apply but the ORDER would not, until the viewer is
-        # reopened.  Drop the order/ylim caches (kept in lockstep — both are
-        # keyed by nodeGroup and set together) so the next dispatch render
+        # reopened.  Drop the order/ylim caches (set together by
+        # ``_stable_dispatch_axes``) so the next dispatch render
         # re-derives its order from the edited ``plot_settings.yaml``.
         self._dispatch_ylims.clear()
         self._dispatch_columns.clear()
@@ -287,16 +289,15 @@ class RenderMixin:
                     exc_info=True,
                 )
                 self._force_plan_recompute = True
-                self._clear_figure_cache()
+                self._clear_live_plan()
                 self._trigger_replot()
                 return
-            self._clear_prefetched_figures()
             self._trigger_replot()
         else:
             # No usable hints (legacy disk plan / no live plan) → recompute
             # from scratch so the edited template is actually honored.
             self._force_plan_recompute = True
-            self._clear_figure_cache()
+            self._clear_live_plan()
             self._trigger_replot()
 
     def _on_time_range_changed(self, *_args) -> None:
@@ -309,6 +310,12 @@ class RenderMixin:
         """
         if self._updating_time_range:
             return
+        try:  # an emptied box (typing a new number) or 0 steps: keep the plot until the window is readable again
+            readable = int(self._start_var.get()) >= 0 and int(self._duration_var.get()) > 0
+        except (tk.TclError, ValueError):
+            readable = False
+        if not readable:
+            return
         if not self._suppress_duration_save:
             letter = self._active_variant or self._last_slider_variant
             if letter:
@@ -320,8 +327,9 @@ class RenderMixin:
                     plot_settings = self._active_plot_settings()
                     plot_settings.variant_durations[letter] = intent
                     self._schedule_settings_save()
-        self._file_index = 0
-        self._clear_prefetched_figures()
+        # The ramp frequency view shows every period whatever the window: it keeps its page.
+        if not (self._mode.get() == "dispatch" and self._dispatch_view_name() == _DISPATCH_VIEWS[2]):
+            self._file_index = 0
         self._trigger_replot()
 
     def _schedule_settings_save(self, delay_ms: int = 500) -> None:
@@ -353,39 +361,21 @@ class RenderMixin:
             logger.warning("Failed to persist variant durations", exc_info=True)
 
     # ------------------------------------------------------------------
-    # Figure cache management
+    # Live plan
     # ------------------------------------------------------------------
 
-    def _clear_figure_cache(self) -> None:
-        """Discard all prefetched figures AND the live plan.
-
-        Called on structural changes (entry/variant/scenario).  For slider
-        changes use :meth:`_clear_prefetched_figures` instead so the live
-        plan (which is slider-independent) is preserved.
-        """
-        with self._figure_cache_lock:
-            self._figure_cache.clear()
+    def _clear_live_plan(self) -> None:
+        """Forget the live plan (structural changes: entry, variant, scenario, recolour from scratch); a slider
+        change keeps it (it is slider-independent)."""
         self._live_plan = None
         self._live_plan_key = ("", "", "")
-
-    def _clear_prefetched_figures(self) -> None:
-        """Discard prefetched figures only, keep the live plan."""
-        with self._figure_cache_lock:
-            self._figure_cache.clear()
-
-    def _make_figure_cache_key(
-        self, scenario: str, result_key: str, sub_config: str,
-        file_index: int, start: int, duration: int,
-    ) -> tuple:
-        return (scenario, result_key, sub_config, file_index, start, duration)
 
     def _display_from_parquet(self, scenario: str, entry: PlotEntry, variant: PlotVariant) -> None:
         """Load parquet, build PlotConfig, render Figure, display it.
 
-        If a pre-computed PlotPlan exists, use it for instant rendering.
-        If the figure is already cached (from prefetch), display instantly.
-        Otherwise submit building to a background thread and display on
-        completion.
+        The figure is built from a PlotPlan: the live plan, else the saved plan, else one computed from the parquet
+        (:func:`compute_live_plan`), on a background thread, displayed on completion.  A plan that cannot be built
+        shows the error (with the traceback in the log); a plan without data shows "No plottable data".
         """
         # 1. Load parquet (cached) and config (cached) — synchronous, fast
         df = self._load_parquet(scenario, variant.result_key)
@@ -484,49 +474,24 @@ class RenderMixin:
                     gen, paged, self._file_index, plot_rows, variant, area,
                 )
                 return
-        except Exception:
-            logger.warning("Plan path failed for %s", variant.result_key, exc_info=True)
-
-        # Fallback: use raw data length for slider range
-        self._update_time_range(len(df))
-        start = self._start_var.get()
-        duration = self._duration_var.get()
-        plot_rows = (start, start + duration)
-
-        # 2. Check prefetch cache for instant display
-        cache_key = self._make_figure_cache_key(
-            scenario, variant.result_key, variant.sub_config,
-            self._file_index, start, duration,
-        )
-        with self._figure_cache_lock:
-            cached_fig = self._figure_cache.pop(cache_key, None)
-
-        if cached_fig is not None:
-            self._cancel_placeholder()
-            self._plot_canvas.display_figure(cached_fig)
-            logger.info("Plot %s: CACHED [file %d]", variant.result_key, self._file_index)
-            self._prefetch_adjacent(scenario, variant, df, config, plot_name, break_times, start, duration)
-            return
-
-        # 3. Invalidate stale in-flight builds
-        self._render_gen += 1
-        gen = self._render_gen
-        self._schedule_placeholder(gen, f"Rendering {variant.full_name}…")
-
-        # 4. Submit build to background thread
-        self._executor.submit(
-            self._build_figure_async, gen, df, config, plot_name,
-            plot_rows, break_times, self._file_index,
-            scenario, variant, start, duration,
-        )
+        except Exception as exc:
+            logger.error("Plot %s: the plot could not be built", variant.result_key, exc_info=True)
+            message = f"Plot error: {exc}"
+        else:
+            message = f"No plottable data for {variant.full_name}"
+        self._render_gen += 1           # an earlier build still running must not replace the message
+        self._cancel_placeholder()
+        self._file_count = 1
+        self._file_index = 0
+        self._update_file_nav()
+        self._plot_canvas.show_message(message)
 
     def _build_figure_from_plan_async(
         self, generation: int, plan, file_index, plot_rows, variant, area=None,
     ) -> None:
         """Run plan-based figure building on the background executor.
 
-        Mirrors :meth:`_build_figure_async` but for the precomputed-plan
-        path. The plan-path is "instant" for most plots, but bar plots
+        The plan path is "instant" for most plots, but bar plots
         with hundreds of items per file (matplotlib's barh + per-tick
         formatter loop) can take tens of seconds — long enough for the
         UI to freeze if we run it on the Tk main thread.
@@ -536,7 +501,8 @@ class RenderMixin:
         try:
             fig = build_figure_from_plan(plan, file_index, plot_rows, area)
         except Exception as exc:
-            self.after(0, self._on_figure_error, generation, str(exc), variant.result_key)
+            logger.error("Plot %s: the plot could not be built", variant.result_key, exc_info=True)
+            self._post_to_main(self._on_figure_error, generation, str(exc))
             return
         t1 = time.perf_counter()
         logger.info(
@@ -544,7 +510,7 @@ class RenderMixin:
             variant.result_key, (t1 - t0) * 1000,
             file_index, plan.total_file_count,
         )
-        self.after(0, self._on_plan_figure_ready, generation, fig, variant)
+        self._post_to_main(self._on_plan_figure_ready, generation, fig, variant)
 
     def _on_plan_figure_ready(self, generation: int, fig, variant) -> None:
         """Main-thread display callback for a plan-path build."""
@@ -556,67 +522,11 @@ class RenderMixin:
         else:
             self._plot_canvas.show_message(f"No plottable data for {variant.full_name}")
 
-    def _build_figure_async(
-        self, generation: int, df, config, plot_name, plot_rows,
-        break_times, file_index, scenario, variant, start, duration,
-    ) -> None:
-        """Run in background thread: build figure, then schedule display on main thread."""
-        t0 = time.perf_counter()
-        try:
-            figures, total_count = prepare_plot_data(
-                df, config, plot_name, plot_rows, break_times,
-                only_file_index=file_index,
-                color_path=resolve_plot_settings_path(self._project_path),
-                result_key=variant.result_key,
-                unit_ctx=_scenario_unit_context(self, scenario),
-            )
-        except Exception as exc:
-            self.after(0, self._on_figure_error, generation, str(exc), variant.result_key)
-            return
-        t1 = time.perf_counter()
-
-        fig = figures[0][1] if figures else None
-        logger.info(
-            "Plot %s: build=%.0fms [file %d/%d, bg thread]",
-            variant.result_key, (t1 - t0) * 1000, file_index, total_count,
-        )
-
-        self.after(0, self._on_figure_ready, generation, fig, total_count,
-                   scenario, variant, start, duration)
-
-    def _on_figure_ready(
-        self, generation: int, fig, total_count: int,
-        scenario, variant, start, duration,
-    ) -> None:
-        """Main-thread callback: display figure if still current."""
-        if generation != self._render_gen:
-            return  # stale result — figure will be garbage-collected
-
-        self._cancel_placeholder()
-        self._file_count = max(total_count, 1)
-        self._file_index = min(self._file_index, max(0, self._file_count - 1))
-        self._update_file_nav()
-
-        if fig is not None:
-            t0 = time.perf_counter()
-            self._plot_canvas.display_figure(fig)
-            logger.info("Plot %s: display=%.0fms", variant.result_key, (time.perf_counter() - t0) * 1000)
-            # Prefetch adjacent pages
-            df = self._load_parquet(scenario, variant.result_key)
-            config = self._load_plot_config(variant.result_key, variant.sub_config)
-            if df is not None and config is not None:
-                break_times = self._load_break_times(scenario)
-                plot_name = config.plot_name or variant.full_name
-                self._prefetch_adjacent(scenario, variant, df, config, plot_name, break_times, start, duration)
-        else:
-            self._plot_canvas.show_message(f"No plottable data for {variant.full_name}")
-
-    def _on_figure_error(self, generation: int, error_msg: str, result_key: str) -> None:
-        """Main-thread callback: show error if still current."""
+    def _on_figure_error(self, generation: int, error_msg: str) -> None:
+        """Main-thread callback: show the error (logged with its traceback by the build) if still current."""
         if generation != self._render_gen:
             return
         self._cancel_placeholder()
-        logger.error("prepare_plot_data failed for '%s': %s", result_key, error_msg)
         self._plot_canvas.show_message(f"Plot error: {error_msg}")
 
     # ── Deferred "Rendering…" placeholder ────────────────────────────────
@@ -654,42 +564,16 @@ class RenderMixin:
                 pass
             self._placeholder_after_id = None
 
-    def _prefetch_adjacent(
-        self, scenario, variant, df, config, plot_name, break_times, start, duration,
-    ) -> None:
-        """Submit background builds for adjacent file pages."""
-        plot_rows = (start, start + duration)
-        for adj_offset in (1, -1):
-            adj_index = self._file_index + adj_offset
-            if adj_index < 0 or adj_index >= self._file_count:
-                continue
-            cache_key = self._make_figure_cache_key(
-                scenario, variant.result_key, variant.sub_config,
-                adj_index, start, duration,
-            )
-            with self._figure_cache_lock:
-                if cache_key in self._figure_cache:
-                    continue
-            self._executor.submit(
-                self._prefetch_build, cache_key, df, config, plot_name,
-                plot_rows, break_times, adj_index, variant.result_key,
-            )
+    def _supersede_render(self) -> None:
+        """A new display starts: a figure still being built on the executor, and its pending placeholder, must not
+        replace what this display shows (each display path calls this first)."""
+        self._render_gen += 1
+        self._cancel_placeholder()
 
-    def _prefetch_build(self, cache_key, df, config, plot_name, plot_rows, break_times, file_index, result_key) -> None:
-        """Background thread: build and cache a figure for prefetch."""
-        try:
-            figures, _ = prepare_plot_data(
-                df, config, plot_name, plot_rows, break_times,
-                only_file_index=file_index,
-                result_key=result_key,
-                unit_ctx=_scenario_unit_context(self, cache_key[0]),
-            )
-            if figures:
-                with self._figure_cache_lock:
-                    self._figure_cache[cache_key] = figures[0][1]
-                logger.info("Prefetch %s: file %d ready", result_key, file_index)
-        except Exception:
-            pass  # prefetch failure is not critical
+    def _post_to_main(self, fn, *args) -> None:
+        """Run ``fn(*args)`` on the Tk thread (from the executor's threads): the viewer's master is the main
+        window, whose queue is the only thread-safe way in (``MainWindow.post_to_main``)."""
+        self.master.post_to_main(fn, *args)
 
     def _fit_plan(self, plan) -> tuple:
         """``(paged plan, area)``: *plan* paged to the plot area (fit_area.page_to_area) and the area's ``(width,
@@ -704,22 +588,13 @@ class RenderMixin:
         self._fit_state = (plan, paged, self._file_index, fit_to_area(paged, self._file_index, *area))
         return paged, area
 
-    def _fit_step_plot(self) -> float | None:
-        """The plot area's height in inches for a dispatch or ramp-envelope figure, remembering the figure height
-        that fits it (:attr:`_fit_state`)."""
-        from flextool.scenario_comparison.dispatch_plots import step_plot_height
-
-        size = self._plot_canvas.available_size_in()
-        height = size[1] if size else None
-        self._fit_state = ("step", step_plot_height(height))
-        return height
-
     def _on_plot_size_changed(self) -> None:
         """Replot when the plot area's new size fits a different figure: other pages, subplot columns, drawing
         width or free vertical length (the configured sizes are maximums).  A new paging keeps the first subplot
         of the page on screen."""
         from flextool.plot_outputs.fit_area import fit_to_area, page_holding, page_to_area
-        from flextool.scenario_comparison.dispatch_plots import step_plot_height
+        from flextool.scenario_comparison.dispatch_plots import step_plot_layout
+        from flextool.scenario_comparison.ramp_plots import ramp_histogram_pages, ramp_histogram_size
 
         if self._fit_state is None:
             return
@@ -727,7 +602,18 @@ class RenderMixin:
         size = self._plot_canvas.available_size_in()
         area = size or (None, None)
         if self._fit_state[0] == "step":
-            if mode == "dispatch" and step_plot_height(area[1]) != self._fit_state[1]:
+            _, configured, layout = self._fit_state
+            if mode == "dispatch" and step_plot_layout(area, *configured) != layout:
+                self._trigger_replot()
+            return
+        if self._fit_state[0] == "histogram":
+            _, n_periods, pages, page, fig_size = self._fit_state
+            if mode != "dispatch" or page != self._file_index:
+                return
+            new_pages = ramp_histogram_pages(n_periods, area[1])
+            new_page = next(i for i, periods in enumerate(new_pages) if pages[page][0] in periods)
+            if new_pages != pages or ramp_histogram_size(len(new_pages[new_page]), area) != fig_size:
+                self._file_index = new_page
                 self._trigger_replot()
             return
         if mode not in ("single", "comparison"):
@@ -743,6 +629,7 @@ class RenderMixin:
 
     def _trigger_replot(self) -> None:
         """Called when scenario, entry, or variant changes."""
+        self._supersede_render()
         self._fit_state = None
         scenarios = self._get_selected_scenarios()
         if not scenarios:
@@ -792,6 +679,7 @@ class RenderMixin:
 
     def _render_network(self) -> None:
         """Render the network graph for the selected scenario."""
+        self._supersede_render()
         scenarios = self._get_selected_scenarios()
         if not scenarios:
             self._plot_canvas.show_message("Select a scenario to display the network graph")
@@ -805,13 +693,10 @@ class RenderMixin:
             )
             return
 
-        db_url = sqlite_url_string(db_path)
-        fig = build_network_figure(db_url)
-        if fig is None:
-            self._plot_canvas.show_message(
-                "No latitude/longitude data found for nodes in this database.\n"
-                "Geographic coordinates (lat, lon) must be defined as node parameters."
-            )
+        try:
+            fig = build_network_figure(sqlite_url_string(db_path), Path(db_path).name)
+        except NetworkGraphUnavailable as why:
+            self._plot_canvas.show_message(str(why))
             return
 
         self._plot_canvas.display_figure(fig)

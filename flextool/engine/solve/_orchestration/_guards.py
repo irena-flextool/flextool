@@ -65,7 +65,7 @@ def _dispatch_realization_raw_guard(solve_cfg, base_name: str) -> None:
 
 
 def _spawn_realized_dispatch_siblings(
-    solve_cfg, cascade_db_reader, logger, timeline_cfg=None, cascade_solve_cfg=None,
+    solve_cfg, cascade_db_reader, logger, timeline_cfg=None,
 ) -> None:
     """Register the realization solve of every stochastic top-level solve
     that needs one (``solve._realization``).
@@ -124,7 +124,7 @@ def _spawn_realized_dispatch_siblings(
 
     Called ONCE from :func:`_drive_cascade` (after ``cascade_db_reader``
     is built, BEFORE ``native_run_model``).  For each eligible parent it
-    performs a DUAL in-memory registration so the sibling takes the FULL
+    performs a two-part in-memory registration so the sibling takes the FULL
     override path — indistinguishable from W8.1's author-declared
     dispatch solve:
 
@@ -141,15 +141,11 @@ def _spawn_realized_dispatch_siblings(
        window) and populate its per-solve config as a deterministic,
        fixed-capacity, monolithic single_solve.
 
-    *solve_cfg* MUST be ``runner.state.solve`` — the config
-    ``native_run_model`` actually drives.  *cascade_solve_cfg* is the outer
-    cascade ``state.solve``, where the ``run()`` closure looks up each
-    solve's solver: the sibling gets its parent's solver and solver
-    settings and scaling there too (``SolveConfig.derive_realization_solve``), so a sibling
-    of a Gurobi solve runs on Gurobi, not on HiGHS.  (The run()-site guard reads the
-    SEPARATE outer cascade ``state.solve``, where the sibling is never
-    injected, so it correctly no-ops for the sibling, which authors no
-    ``dispatch_realization_method`` — no infinite re-spawn.)
+    *solve_cfg* is the run's one SolveConfig (``runner.state.solve``, also the cascade's ``state.solve``, where
+    the ``run()`` closure looks up each solve's solver): the sibling gets its parent's solver, solver settings
+    and scaling (``SolveConfig.derive_realization_solve``), so a sibling of a Gurobi solve runs on Gurobi, not
+    on HiGHS.  It authors no ``dispatch_realization_method`` (``REALIZATION_SOLVE_DROPS``), so the run()-site
+    guards pass it and it spawns no sibling of its own.
 
     The sibling name is ``f"{parent}__realized_dispatch"`` — the DOUBLE
     underscore keeps it NON-period-like so the synthetic resolver's
@@ -221,7 +217,7 @@ def _spawn_realized_dispatch_siblings(
                 )
             solve_cfg.register_realization_solve(configured, p)
             if logger is not None:
-                logger.info(
+                logger.debug(
                     "registered author-declared realization solve '%s' for "
                     "stochastic solve '%s'", configured, p,
                 )
@@ -324,8 +320,6 @@ def _spawn_realized_dispatch_siblings(
             parent, sibling, drop=SpineDbReader.REALIZATION_SOLVE_DROPPED_PARAMS,
             replace=solve_cfg.realization_reader_values(parent))
         solve_cfg.spawn_realized_dispatch_sibling(parent, sibling)
-        if cascade_solve_cfg is not None and cascade_solve_cfg is not solve_cfg:
-            cascade_solve_cfg.derive_realization_solve(parent, sibling)
         # The sibling reuses the parent's timesets, which a solve-level
         # new_stepduration has re-pointed to the aggregated timeline: it must
         # run at the same step (aggregated data, step lengths), not on the
@@ -338,7 +332,7 @@ def _spawn_realized_dispatch_siblings(
         reader_solves.add(sibling)
         top_level.add(sibling)
         if logger is not None:
-            logger.info(
+            logger.debug(
                 "registered engine-automatic realization solve '%s' for "
                 "solve '%s' (%s)", sibling, parent, why,
             )
@@ -346,8 +340,6 @@ def _spawn_realized_dispatch_siblings(
         from flextool.engine.input._solve_config import SolveConfig
         siblings = [f"{parent}__realized_dispatch" for parent, _why in eligible]
         SolveConfig.check_derived_solves(solve_cfg, siblings)
-        if cascade_solve_cfg is not None and cascade_solve_cfg is not solve_cfg:
-            SolveConfig.check_derived_solves(cascade_solve_cfg, siblings)
 
 
 def _benders_consume_guard_message(

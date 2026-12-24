@@ -84,7 +84,7 @@ def export_database(database_path: str, json_path: str) -> None:
     """
     if database_path.startswith("sqlite://"):
         url = database_path
-    elif database_path.endswith(".sqlite"):
+    elif database_path.lower().endswith(".sqlite"):
         url = sqlite_url_string(database_path)
     else:
         raise ValueError(

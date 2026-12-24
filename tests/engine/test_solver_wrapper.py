@@ -137,7 +137,8 @@ def test_a_program_with_arguments_passes(tmp_path) -> None:
 def test_the_environment_wins_over_the_settings_file(tmp_path, monkeypatch) -> None:
     from_file = _program(tmp_path / "file bin", "hold_file")
     from_env = _program(tmp_path / "env bin", "hold env")  # a space: one program path, never split
-    settings.set_solver_wrapper("cplex", [str(from_file), "--queue", "opt"])
+    settings.update_settings_file(
+        lambda data: settings.apply_settings(data, wrappers={"cplex": [str(from_file), "--queue", "opt"]}))
     got = solver_wrapper("cplex")
     assert (got.argv, got.source) == ((str(from_file), "--queue", "opt"), str(settings.settings_path()))
     assert solver_wrapper("gurobi") is None

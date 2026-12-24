@@ -167,41 +167,52 @@ _TIMED_TW = {
     ("p", "t0"): 0.8, ("p", "t1"): 0.8, ("p", "t2"): 0.8,
     ("p", "t3"): 1.2, ("p", "t4"): 1.2, ("p", "t5"): 1.2,
 }
+# A full-year period (share 1): the annualiser divides by 1, so the injected
+# annual energy is Σ adder·tw.  The tests that are not about the share use it.
+_FULL_YEAR = {"p": 1.0}
 
 
 def test_size_timed_energy_conservation():
-    # The load-bearing property: the fold gives only the per-cell SHAPE, and
-    # ``size_timed`` NORMALISES it to the TRUE annual residual — so the injected
-    # energy equals λ·annual_residual REGARDLESS of the raw dt-slack total.
+    # The load-bearing property: the injected ANNUAL energy equals λ·residual,
+    # the same as the uniform sizer's a·W.  The annualiser divides a period's
+    # Σ_t value·tw by the period's share of the year, so the identity is
+    # Σ_cell adder·tw / share(d) == λ·res — not Σ adder·tw == λ·res, which on a
+    # sampled timeline (share < 1) injects λ·res / share.
     #
-    # Here annual_residual (30) ≠ Σ dt_slack (15): the dt table is on the
-    # representative grid (its total is a fraction of the annual residual), so a
-    # sizer that merely conserved the raw dt total would inject 15 and
-    # under-provision 2×.  The old tautological test set residual == Σ dt_slack
-    # so this gap could never surface.
+    # The fold gives only the per-cell SHAPE: annual_residual (30) ≠ Σ dt_slack
+    # (15), so a sizer that conserved the raw dt total would inject 15.
     dt_slack = {"n": {("p", "t1"): 10.0, ("p", "t4"): 5.0}}  # Σ = 15
     annual_residual = 30.0                                    # ≠ Σ dt_slack
     residual = {"n": annual_residual}
+    share = {"p": 0.5}  # the toy period is half a year
     lam = 1.0
-    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, lam=lam)
+    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, share, lam=lam)
 
     adder = out["n"]
-    injected = sum(a * _TIMED_TW[cell] for cell, a in adder.items())
-    # Normalisation target: Σ adder·tw_rep == λ·annual_residual (== 30), NOT
-    # λ·Σ(dt_slack) (== 15) that the un-normalised fold would give.
+    injected = sum(a * _TIMED_TW[cell] / share["p"] for cell, a in adder.items())
     assert injected == pytest.approx(lam * annual_residual, rel=1e-12)
-    assert injected != pytest.approx(lam * 15.0, rel=1e-3)
 
-    # Shape preserved: slack_rep(t1)=0.6·10+0.2·5=7; (t4)=0.4·10+0.8·5=8; the
-    # shape is scaled by annual_residual/Σshape = 30/15 = 2 then /tw_rep.
-    shape_total = 7.0 + 8.0
-    scale = lam * annual_residual / shape_total
-    assert adder[("p", "t1")] == pytest.approx(scale * 7.0 / 0.8, rel=1e-12)
-    assert adder[("p", "t4")] == pytest.approx(scale * 8.0 / 1.2, rel=1e-12)
-    # The per-cell ENERGY split still follows the stress shape (7:8).
-    e_t1 = adder[("p", "t1")] * 0.8
-    e_t4 = adder[("p", "t4")] * 1.2
-    assert e_t1 / e_t4 == pytest.approx(7.0 / 8.0, rel=1e-12)
+    # By hand: slack_rep(t1) = 0.6·10 + 0.2·5 = 7, slack_rep(t4) = 0.4·10 + 0.8·5
+    # = 8, S = 15.  adder(t1) = 30 · 7/15 · 0.5 / 0.8 = 8.75;
+    # adder(t4) = 30 · 8/15 · 0.5 / 1.2 = 6.666…  (Σ adder·tw = 7 + 8 = 15 = 30·0.5.)
+    assert adder[("p", "t1")] == pytest.approx(8.75, rel=1e-12)
+    assert adder[("p", "t4")] == pytest.approx(20.0 / 3.0, rel=1e-12)
+    # The per-cell ENERGY split follows the stress shape (7:8).
+    assert (adder[("p", "t1")] * 0.8) / (adder[("p", "t4")] * 1.2) == pytest.approx(7.0 / 8.0, rel=1e-12)
+
+
+def test_size_timed_annual_energy_across_periods_of_different_share():
+    # Two periods with different shares: each cell's adder carries its own
+    # period's share, so the annual injection is λ·res whatever the split.
+    # Shape: q/t0 = 2, r/t0 = 6 (S = 8), tw 1 everywhere, share q 0.25, r 0.5,
+    # res 80, λ 0.5 → energy 40 split 10 : 30.  adder q = 10 · 0.25 = 2.5;
+    # adder r = 30 · 0.5 = 15.  Annual: 2.5/0.25 + 15/0.5 = 10 + 30 = 40.
+    edges = [("q", "t0", "t0", 1.0), ("r", "t0", "t0", 1.0)]
+    tw = {("q", "t0"): 1.0, ("r", "t0"): 1.0}
+    dt_slack = {"n": {("q", "t0"): 2.0, ("r", "t0"): 6.0}}
+    out = size_timed(dt_slack, {"n": 80.0}, edges, tw, {"q": 0.25, "r": 0.5}, lam=0.5)
+    assert out["n"][("q", "t0")] == pytest.approx(2.5, rel=1e-12)
+    assert out["n"][("r", "t0")] == pytest.approx(15.0, rel=1e-12)
 
 
 def test_size_timed_unfolded_dt_is_unchanged_by_normalisation():
@@ -211,7 +222,7 @@ def test_size_timed_unfolded_dt_is_unchanged_by_normalisation():
     dt_slack = {"n": {("p", "t1"): 10.0, ("p", "t4"): 5.0}}
     residual = {"n": 15.0}  # == Σ dt_slack (unfolded onto the base timeline)
     lam = 0.5
-    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, lam=lam)
+    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, _FULL_YEAR, lam=lam)
     adder = out["n"]
     assert adder[("p", "t1")] == pytest.approx(lam * 7.0 / 0.8, rel=1e-12)
     assert adder[("p", "t4")] == pytest.approx(lam * 8.0 / 1.2, rel=1e-12)
@@ -225,9 +236,9 @@ def test_size_timed_overshoot_scales_injected_energy():
     dt_slack = {"n": {("p", "t1"): 10.0, ("p", "t4"): 5.0}}
     residual = {"n": 30.0}
     lam = 1.0
-    base = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, lam=lam)["n"]
+    base = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, _FULL_YEAR, lam=lam)["n"]
     over = size_timed(
-        dt_slack, residual, _TIMED_EDGES, _TIMED_TW, lam=lam, overshoot=1.2,
+        dt_slack, residual, _TIMED_EDGES, _TIMED_TW, _FULL_YEAR, lam=lam, overshoot=1.2,
     )["n"]
     inj_over = sum(a * _TIMED_TW[c] for c, a in over.items())
     assert inj_over == pytest.approx(1.2 * lam * 30.0, rel=1e-12)
@@ -242,7 +253,7 @@ def test_size_timed_mass_lands_at_stressed_cells():
     # offset (t1, t4); the unstressed rep cells get NO adder.
     dt_slack = {"n": {("p", "t1"): 10.0, ("p", "t4"): 5.0}}
     residual = {"n": 15.0}
-    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, lam=1.0)
+    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, _FULL_YEAR, lam=1.0)
     assert set(out["n"]) == {("p", "t1"), ("p", "t4")}
     for cell in (("p", "t0"), ("p", "t2"), ("p", "t3"), ("p", "t5")):
         assert cell not in out["n"]
@@ -255,7 +266,7 @@ def test_size_timed_skips_nonshedding_and_absent():
         "noprofile": {},               # shedding but no dt rows → skipped
     }
     residual = {"shed": 20.0, "dust": 1e-9, "noprofile": 50.0}
-    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, lam=1.0)
+    out = size_timed(dt_slack, residual, _TIMED_EDGES, _TIMED_TW, _FULL_YEAR, lam=1.0)
     assert set(out) == {"shed"}
 
 
@@ -266,7 +277,7 @@ def test_size_timed_degenerate_single_rep_is_identity():
     tw = {("p", "t0"): 1.0, ("p", "t1"): 1.0}
     dt_slack = {"n": {("p", "t0"): 3.0, ("p", "t1"): 7.0}}
     residual = {"n": 10.0}
-    out = size_timed(dt_slack, residual, edges, tw, lam=0.5)
+    out = size_timed(dt_slack, residual, edges, tw, _FULL_YEAR, lam=0.5)
     assert out["n"][("p", "t0")] == pytest.approx(0.5 * 3.0)
     assert out["n"][("p", "t1")] == pytest.approx(0.5 * 7.0)
     injected = sum(a * tw[c] for c, a in out["n"].items())
@@ -326,6 +337,65 @@ def test_invest_weight_W_representative_periods(tmp_path):
     # and W = 2 × 8760 from the folded representative_period_weights.
     url = json_to_db(RP_FIXTURE_JSON, tmp_path / "c.sqlite")
     assert invest_weight_W(url, RP_SCENARIO) == pytest.approx(RP_W)
+
+
+# The energy margin applies in the solves that invest, and the residual is
+# read on the periods a solve realises.  A dispatch solve (no invest periods)
+# and a look-ahead period (invested in, realised by a later solve or not at
+# all) are not part of W.  The `5weeks` timeset is five blocks of four 1-h
+# steps: Σ tw = 20, share 20/8760 → 8760 per realised invest period.
+
+def test_invest_weight_W_leaves_out_look_ahead_period(tmp_path):
+    # wind_battery_invest: one solve invests in p2020 and p2025, realises p2020
+    # only → W = 8760 (it counted p2025 too: 17 520).
+    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    assert invest_weight_W(url, "wind_battery_invest") == pytest.approx(8760.0)
+
+
+def test_invest_weight_W_leaves_out_dispatch_solve(tmp_path):
+    # invest_1year_5weeks invests in and realises the investments of p2020;
+    # y2020_fullYear_dispatch has no invest periods → W = 8760 (was 17 520).
+    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    W = invest_weight_W(url, "5weeks_invest_fullYear_dispatch_coal_wind")
+    assert W == pytest.approx(8760.0)
+
+
+def test_invest_weight_W_counts_each_realised_period_once(tmp_path):
+    # Myopic chain of four solves, each investing in its period and the next:
+    # four realised periods → 4 × 8760 = 35 040 (was 7 × 8760 = 61 320).
+    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    W = invest_weight_W(url, "wind_battery_invest_lifetime_renew_4solve")
+    assert W == pytest.approx(35040.0)
+
+
+def test_timed_increments_sampled_timeline_injects_residual(tmp_path):
+    # wind_battery_invest: the `5weeks` timeset, 20 steps of 1 h, share
+    # 20/8760, tw 1.  Slack of 2 and 6 on two realised p2020 steps, 100 on a
+    # look-ahead p2025 step (not part of the fold).  res 1000, λ 1 → energy
+    # split 250 : 750 over the two p2020 cells; adder = energy · share / tw =
+    # 250·20/8760 = 0.570776 and 750·20/8760 = 1.712329.  Annual injection
+    # Σ adder / share = 1000 (the bug wrote 250 and 750: 1000 / share =
+    # 438 000 annual).
+    from flextool.calibrate._sizing import timed_increments
+    from flextool.engine.input._spinedb_reader import SpineDbReader
+    from flextool.engine.preprocess.params._per_solve_sets import (
+        derive_per_solve_aggregates,
+    )
+
+    url = json_to_db(FIXTURE_JSON, tmp_path / "c.sqlite")
+    scenario = "wind_battery_invest"
+    agg = derive_per_solve_aggregates(SpineDbReader(url, scenario), "y2020_5week")
+    grid = agg.dt_complete
+    t2020 = [str(t) for t in grid.filter(grid["d"] == "p2020")["t"].to_list()]
+    t2025 = [str(t) for t in grid.filter(grid["d"] == "p2025")["t"].to_list()]
+    dt_slack = {"n": {
+        ("p2020", t2020[0]): 2.0, ("p2020", t2020[5]): 6.0, ("p2025", t2025[0]): 100.0,
+    }}
+    out = timed_increments({"n": 1000.0}, dt_slack, url, scenario, lam=1.0)["n"]
+    share = 20.0 / 8760.0
+    assert set(out) == {("p2020", t2020[0]), ("p2020", t2020[5])}
+    assert out[("p2020", t2020[0])] == pytest.approx(250.0 * share, rel=1e-12)
+    assert out[("p2020", t2020[5])] == pytest.approx(750.0 * share, rel=1e-12)
 
 
 def test_rp_weight_sum_uses_actual_nonuniform_weights(tmp_path):
@@ -512,6 +582,43 @@ def test_empirical_a_times_W_representative_periods(tmp_path_factory):
 
 @pytest.mark.solver
 @pytest.mark.slow
+def test_timed_calibration_injects_the_residual_representative_periods(tmp_path):
+    """A timed calibration step injects λ·residual annual MWh, through a solve.
+
+    RP fixture, λ = 1, one correction.  Baseline (k = 0): lh2_C sheds
+    R = 7 156.368 MWh, all of it at the representative cell (y2040, t0049),
+    whose engine weight is 1.1; each period's share is 48/8760.  The timed
+    adder at that cell is R · (48/8760) / 1.1 = 35.6482 MWh/step (the uniform
+    adder is R / W = 0.408469), which annualises to R.  lh2_C cannot serve
+    more at that cell (with the uniform step, the y2040 half of the
+    injection, R/2, all became slack: k = 1 residual 1.5R = 10 734.552), so
+    the whole timed injection sheds there: the k = 1 residual is
+    2R = 14 312.736.  The bug
+    injected R / share = 182.5 R (adder 6 505.79, k = 1 residual 1 313 193.6).
+    """
+    from flextool.calibrate._loop import CalibConfig, run_calibration
+    from flextool.update_flextool.db_migration import migrate_database
+
+    url = json_to_db(RP_FIXTURE_JSON, tmp_path / "c.sqlite")
+    migrate_database(url)
+    cfg = CalibConfig(
+        iterations=1, slack_threshold_mwh=1.0, damping_first=1.0,
+        damping_remaining=0.5,
+        warm_start_cache_dir=tmp_path / "cache", work_dir=tmp_path / "w",
+        out_root=tmp_path / "o", sizing="timed",
+    )
+    result = run_calibration(url, RP_SCENARIO, cfg)
+    k0, k1 = result.trajectory[0], result.trajectory[1]
+    R = 7156.368
+    assert k0.residual["lh2_C"] == pytest.approx(R, abs=1e-3)
+    adder = result.final_adders["lh2_C"]
+    assert set(adder) == {("y2040", "t0049")}
+    assert adder[("y2040", "t0049")] == pytest.approx(R * 48.0 / 8760.0 / 1.1, rel=1e-6)
+    assert k1.residual["lh2_C"] == pytest.approx(2.0 * R, rel=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.slow
 @pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
 def test_run_calibration_drives_slack_down(tmp_path_factory):
     """On the nested under-build fixture, real sizing (undamped) must raise
@@ -534,16 +641,16 @@ def test_run_calibration_drives_slack_down(tmp_path_factory):
         slack_threshold_mwh=1.0,
         damping_first=1.0,
         damping_remaining=1.0,
-        over_build_tightness=0.0,
         # stall_fraction=0.0 makes the guard a strict no-op: freezing needs
         # ΔSlack < 0 (residual GREW), which never happens while slack is
         # monotone improving — so the guard cannot flag on this converging
-        # fixture (the role tightness=0.0 played under the old η gate).
+        # fixture.
         stall_fraction=0.0,
         warm_start_cache_dir=root / "cache",
         work_dir=root / "work",
         out_root=root / "out",
         debug=False,
+        sizing="uniform",  # the uniform adder this test's W reasoning is about
     )
     result = run_calibration(url, NESTED_SCENARIO, cfg)
 

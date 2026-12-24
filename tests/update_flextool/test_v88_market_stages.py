@@ -14,6 +14,7 @@ import sqlite3
 from pathlib import Path
 
 from flextool._resources import package_data_path
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration import runner
@@ -77,16 +78,16 @@ def test_an_edited_solve_mode_description_is_kept(v86_schema_db_url, tmp_path) -
     assert _market_items(path)[2] == "my own text"
 
 
-def test_a_core_only_database_at_88_gets_nothing(tmp_path) -> None:
+def test_a_core_only_database_gets_nothing_from_the_market_part(tmp_path) -> None:
     """The market part of step 88 (everything after the extensions are marked installed) leaves a core-only
-    database at 88 core-only: every item of it is in complex solves or reserves.  Step 88 itself never runs on a
-    database at 88; this is its guard for the head rerun and for later steps."""
+    database at the current version core-only: every item of it is in complex solves or reserves.  Step 88 itself
+    never runs on a database at 88 or later; this is its guard for later steps."""
     from flextool.update_flextool.db_migration.common import _commit_step
     from flextool.update_flextool.db_migration.v88 import _v88_market_stages
 
     path = tmp_path / "core.sqlite"
     _quiet(initialize_database, str(package_data_path("schemas/spinedb_schema.json")), str(path), extensions=())
-    assert runner._current_version_ro(path, None) == 88  # a new database is at the current version
+    assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION  # a new database is at the current version
     before = _market_items(path)
     assert before == (set(), {"single_solve", "rolling_window"}, OLD_TEXT)
     with open_database_mapping(f"sqlite:///{path}") as db:

@@ -266,7 +266,7 @@ def test_no_diagnostics_rejected_honestly() -> None:
 
 
 def test_missing_solve_diagnostics_method_degrades_not_crashes() -> None:
-    """A polar-high too old to expose ``solve_diagnostics`` must degrade to the
+    """A result object without ``solve_diagnostics`` (a solver shim's stand-in) must degrade to the
     honest 'cannot diagnose → reject' path, never AttributeError the cascade."""
 
     class _OldSolution:
@@ -398,7 +398,7 @@ def test_relative_ceiling_follows_the_tolerance(monkeypatch, tolerance, ceiling)
     assert primal_rel_ceiling(tolerance) == pytest.approx(ceiling, rel=1e-12)
 
 
-def _cyprus_like(tolerance: float) -> _StubSolution:
+def _reported_unknown_status(tolerance: float) -> _StubSolution:
     """The reported dual-simplex solve: status Unknown with 124 dual
     infeasibilities, 0 primal infeasibilities, max primal infeasibility
     9.93e-4 (relative 5.82e-5), primal-dual objective error 7.4e-13."""
@@ -419,7 +419,7 @@ def test_loose_tolerance_solve_accepted_near_optimal(monkeypatch) -> None:
     gap 7.4e-13 <= 1e-2 -> accepted.  5.82e-5 > 1e-6, so it passes only
     because of the tolerance-derived ceiling (the notice flag is set)."""
     monkeypatch.delenv("FLEXTOOL_ACCEPT_PRIMAL_REL", raising=False)
-    acc = classify_acceptance(_cyprus_like(1e-3), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-3), ranges_post=None, solve_name="s")
     assert acc.accepted and acc.near_optimal, acc.message
     assert acc.above_fixed_ceiling
 
@@ -427,7 +427,7 @@ def test_loose_tolerance_solve_accepted_near_optimal(monkeypatch) -> None:
 def test_default_tolerance_rejects_the_same_residual(monkeypatch) -> None:
     """tol 1e-7: ceiling 1e-6 < 5.82e-5 -> rejected as primal infeasible."""
     monkeypatch.delenv("FLEXTOOL_ACCEPT_PRIMAL_REL", raising=False)
-    acc = classify_acceptance(_cyprus_like(1e-7), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-7), ranges_post=None, solve_name="s")
     assert not acc.accepted
     assert "NOT feasible" in acc.message
     assert "5.82e-05 > 1.0e-06" in acc.message
@@ -454,13 +454,13 @@ def test_explicit_primal_rel_knob_wins_over_the_derived_ceiling(monkeypatch) -> 
 
     monkeypatch.setenv("FLEXTOOL_ACCEPT_PRIMAL_REL", "1e-6")
     assert primal_rel_ceiling(1e-3) == 1e-6
-    acc = classify_acceptance(_cyprus_like(1e-3), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-3), ranges_post=None, solve_name="s")
     assert not acc.accepted
     assert "5.82e-05 > 1.0e-06" in acc.message
 
     monkeypatch.setenv("FLEXTOOL_ACCEPT_PRIMAL_REL", "1e-4")
     monkeypatch.setenv("FLEXTOOL_ACCEPT_PRIMAL_ABS_MARGIN", "1e5")
-    acc = classify_acceptance(_cyprus_like(1e-7), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-7), ranges_post=None, solve_name="s")
     assert acc.accepted and acc.near_optimal
     assert not acc.above_fixed_ceiling  # the user's own limit, not the new rule
 
@@ -551,7 +551,7 @@ def test_model_empty_without_a_readable_lp_keeps_the_plain_message() -> None:
     assert acc.message == "solve for s has no variables or constraints"
 
 
-# --- time limit: a MIP keeps its incumbent with a warning, an LP stops (owner decision D2, every solver) -------
+# --- time limit: a MIP keeps its incumbent with a warning, an LP stops (every solver) ------------------------
 
 
 class _Var:
@@ -651,7 +651,7 @@ def test_time_limited_mip_without_a_solution_stops_the_run() -> None:
     assert not acc.accepted and acc.model_status == "kTimeLimit"
 
 
-# --- every search limit and the objective target / bound: the D2 rule extended (item 246) ------------------
+# --- every search limit and the objective target / bound: the time-limit rule extended (item 246) ----------
 
 
 def _limit_diag(status_name: str, *, primal_feasible: bool, **mip_gap: float) -> types.SimpleNamespace:
@@ -718,7 +718,7 @@ _WHERE = "in the solver's option file or the solve's solver_arguments"
      False, "kMemoryLimit", "solve for invest_2030 hit the memory limit before proving optimality"),
 ])
 def test_limit_verdict_oracle(name, sol, accepted, model_status, message) -> None:
-    """Oracle cases A-H (hand-written from the rule, critique_246): exact verdict and message."""
+    """Oracle cases A-H (hand-written from the rule, item 246): exact verdict and message."""
     acc = classify_acceptance(sol(), ranges_post=None, solve_name="invest_2030")
     assert (acc.accepted, acc.model_status, acc.message) == (accepted, model_status, message), name
     assert acc.limit_stopped is accepted and acc.near_optimal is accepted
@@ -860,8 +860,8 @@ def test_highs_mip_with_an_objective_bound_warns_that_optimal_may_not_be_optimal
 # --- user scaling: count and absolute check in the space HiGHS solved ----------------------------------------
 #
 # HiGHS reports its counters after removing ``user_bound_scale = N`` without rescaling its tolerance; polar-high
-# >= 3.15.0 adds the solved-space counters (``user_scaled_*``).  Built as a namespace so the tests run against an
-# older polar-high whose SolveDiagnostics lacks those fields.  Synthetic numbers.
+# adds the solved-space counters (``user_scaled_*``).  Built as a namespace so a test can leave a field out.
+# Synthetic numbers.
 
 
 def _user_scaled_diag(status_name: str = "kUnknown", **fields) -> types.SimpleNamespace:
@@ -1049,3 +1049,94 @@ def test_parent_reads_the_child_verdict(tmp_path) -> None:
     assert _read_highs_primal_feasible(path) is False
     path.write_text("garbled")
     assert _read_highs_primal_feasible(path) is None
+
+
+# ---------------------------------------------------------------------------
+# The --save-memory HiGHS child that ends Unknown sends its diagnostics: judged as in process
+
+
+def test_child_diagnostics_equal_the_in_process_ones() -> None:
+    """The child's ``solve_diagnostics`` of a handle hold the values polar-high's ``Solution.solve_diagnostics``
+    reads from the same handle (an interior-point solve without crossover of a two-column LP)."""
+    import numpy as np
+    from polar_high.engine import Solution
+
+    from flextool.cli.cmd_solve_mps import solve_diagnostics
+
+    h, highspy = _child_highs([0.0, 0.0], 0)
+    for name, value in (("solver", "ipm"), ("run_crossover", "off"), ("output_flag", False)):
+        h.setOptionValue(name, value)
+    h.run()
+    facts = solve_diagnostics(h, highspy)
+    sol = Solution(optimal=False, obj=0.0, col_value=np.zeros(2), row_dual=np.zeros(1), col_dual=np.zeros(2),
+                   col_names=["x0", "x1"], row_names=["r"],
+                   vars={}, highs=h)
+    expected = dataclasses.asdict(sol.solve_diagnostics())
+    expected.pop("model_status")
+    expected["mip_gap"] = None if math.isinf(expected["mip_gap"]) else expected["mip_gap"]
+    for field in ("user_scaled_num_primal_infeasibilities", "user_scaled_max_primal_infeasibility",
+                  "user_scaled_num_dual_infeasibilities", "user_scaled_max_dual_infeasibility"):
+        expected.pop(field)
+    tolerance = facts.pop("primal_feasibility_tolerance")
+    assert facts == expected
+    assert tolerance == 1e-7
+
+
+@pytest.mark.parametrize(("col_value", "count", "largest"), [
+    # x0 10.5 > 10 by 0.5: 0.125 in the solved problem (x 1/4); the row 10.5 > 5 by 5.5: 1.375.
+    ([10.5, 0.0], 2, 1.375),
+    # The row 5 + 2e-7: 5e-8 outside in the solved problem, within the tolerance; nothing counted.
+    ([5.0 + 2e-7, 0.0], 0, 5e-8),
+])
+def test_child_counts_the_solved_space_primal_infeasibilities(col_value, count, largest) -> None:
+    from flextool.cli.cmd_solve_mps import solved_space_primal_infeasibilities
+
+    h, highspy = _child_highs(col_value, -2)
+    got = solved_space_primal_infeasibilities(h, highspy)
+    assert got[0] == count and got[1] == pytest.approx(largest, rel=1e-6)
+
+
+def _child_unknown_facts(**changes) -> dict:
+    """An interior-point solve without crossover that HiGHS left Unknown: feasible primal, P-D error 2.07e-5."""
+    facts = {
+        "model_status_name": "kUnknown", "primal_feasible": True, "dual_feasible": True,
+        "num_primal_infeasibilities": 0, "num_dual_infeasibilities": 0, "max_primal_infeasibility": 0.0,
+        "max_relative_primal_infeasibility": 0.0, "max_dual_infeasibility": 0.0,
+        "primal_dual_objective_error": 2.07e-5, "objective_value": 100.0, "mip_gap": None,
+        "user_bound_scale": 0, "user_objective_scale": 0, "primal_feasibility_tolerance": 1e-7,
+    }
+    facts.update(changes)
+    return facts
+
+
+@pytest.mark.parametrize(("changes", "accepted"), [
+    ({}, True),
+    # The primal-dual objective error above the accepted gap (1 %): refused, as in process.
+    ({"primal_dual_objective_error": 0.02}, False),
+    # An infeasible primal: refused.
+    ({"primal_feasible": False, "num_primal_infeasibilities": 3, "max_primal_infeasibility": 1e-3}, False),
+])
+def test_parent_judges_a_child_unknown_on_its_diagnostics(tmp_path, changes, accepted) -> None:
+    import json
+
+    from flextool.engine.solve._subprocess_solve._highs_subprocess import _read_highs_diagnostics
+
+    path = tmp_path / "s.diagnostics.json"
+    path.write_text(json.dumps(_child_unknown_facts(**changes)), encoding="utf-8")
+    diag, tolerance = _read_highs_diagnostics(path, 5.0)
+    assert diag.objective_value == 105.0 and math.isinf(diag.mip_gap) and tolerance == 1e-7
+    sol = _stopped(mip=False, shim_status="UNKNOWN", shim_solver="highs")
+    acc = classify_acceptance(sol, ranges_post=None, solve_name="s")
+    assert not acc.accepted and "no solver diagnostics are available" in acc.message   # without the file
+    sol.shim_diagnostics, sol.shim_primal_feasibility_tolerance = diag, tolerance
+    acc = classify_acceptance(sol, ranges_post=None, solve_name="s")
+    assert acc.accepted is accepted and acc.near_optimal is accepted and acc.model_status == "kUnknown"
+
+
+def test_parent_reads_no_diagnostics_from_a_missing_or_garbled_file(tmp_path) -> None:
+    from flextool.engine.solve._subprocess_solve._highs_subprocess import _read_highs_diagnostics
+
+    path = tmp_path / "s.diagnostics.json"
+    assert _read_highs_diagnostics(path, 0.0) is None
+    path.write_text("{garbled", encoding="utf-8")
+    assert _read_highs_diagnostics(path, 0.0) is None

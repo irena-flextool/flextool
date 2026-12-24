@@ -44,7 +44,7 @@ from spinedb_api import import_data
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from spinedb_api.parameter_value import Map
-from flextool.sqlite_url import _normalise_url
+from flextool.sqlite_url import as_db_url
 
 # Suffix appended to a scenario name to form its calibration alternative.
 _CALIB_ALT_SUFFIX = "_adeq_calib"
@@ -138,7 +138,7 @@ def write_calib_alt(
         value = _adder_map(adder) if isinstance(adder, dict) else float(adder)
         pvs.append(("node", node, "energy_margin_adder", value, alt))
 
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         # 0. A new calibration replaces an earlier one: its node values go, in the same commit as the write below.
         if clear:
             stale = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
@@ -184,7 +184,7 @@ def calib_alt_node_values(url: str, scenario: str) -> list[tuple]:
     from spinedb_api import from_database
 
     alt = calib_alt_name(scenario)
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         return [
             ("node", v["entity_byname"][0], v["parameter_definition_name"],
              from_database(v["value"], v["type"]), alt)
@@ -197,7 +197,7 @@ def restore_calib_alt(url: str, scenario: str, values: list[tuple]) -> None:
     *scenario*'s calibration alternative, in one commit: the node values a failed
     calibration wrote go, the earlier calibration's come back."""
     alt = calib_alt_name(scenario)
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         written = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
         if written:
             db.remove_items("parameter_value", *written)
@@ -210,4 +210,46 @@ def restore_calib_alt(url: str, scenario: str, values: list[tuple]) -> None:
             pass
 
 
-__all__ = ["calib_alt_name", "calib_alt_node_values", "restore_calib_alt", "write_calib_alt"]
+def own_energy_margins(url: str, scenario: str) -> dict[str, str]:
+    """The nodes that have an energy margin of their own under *scenario*: ``{node: what it is}``, e.g.
+    ``"inflow_multiplier 1.1"``.
+
+    A margin of its own is ``energy_margin_method = inflow_multiplier`` with a multiplier other than 1, or
+    ``inflow_adder`` with an adder other than 0 (a per-period or per-time-step adder with any value other than 0).
+    The calibrator reads this after clearing its own alternative, so what it finds is the user's.
+    """
+    from spinedb_api import from_database
+    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
+
+    wanted = ("energy_margin_method", "energy_margin_multiplier", "energy_margin_adder")
+    values: dict[str, dict[str, object]] = defaultdict(dict)
+    with open_database_mapping(as_db_url(url)) as db:
+        scenario_filter_from_dict(db, scenario_filter_config(scenario))
+        for name in wanted:
+            for v in db.find_parameter_values(entity_class_name="node", parameter_definition_name=name):
+                values[v["entity_byname"][0]][name] = from_database(v["value"], v["type"])
+    own: dict[str, str] = {}
+    for node in sorted(values):
+        method = values[node].get("energy_margin_method")
+        if method == "inflow_multiplier":
+            multiplier = values[node].get("energy_margin_multiplier", 1.0)
+            if isinstance(multiplier, (int, float)) and multiplier != 1.0:
+                own[node] = f"inflow_multiplier {multiplier:g}"
+        elif method == "inflow_adder":
+            adder = values[node].get("energy_margin_adder", 0.0)
+            if isinstance(adder, (int, float)):
+                if adder != 0.0:
+                    own[node] = f"inflow_adder {adder:g}"
+            elif _any_nonzero(adder):
+                own[node] = "inflow_adder (per period or time step)"
+    return own
+
+
+def _any_nonzero(value: object) -> bool:
+    """Whether a (nested) Map holds a number other than 0."""
+    if isinstance(value, Map):
+        return any(_any_nonzero(v) for v in value.values)
+    return isinstance(value, (int, float)) and value != 0.0
+
+
+__all__ = ["calib_alt_name", "calib_alt_node_values", "own_energy_margins", "restore_calib_alt", "write_calib_alt"]

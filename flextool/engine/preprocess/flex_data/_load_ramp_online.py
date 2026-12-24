@@ -105,10 +105,6 @@ def _load_ramp(inp: Path, sd: Path, pss: pl.DataFrame | None,
         process_source_sink_ramp_limit_sink_down=None,
         process_source_sink_ramp_limit_source_up=None,
         process_source_sink_ramp_limit_source_down=None,
-        p_ramp_speed_up_sink=None,
-        p_ramp_speed_down_sink=None,
-        p_ramp_speed_up_source=None,
-        p_ramp_speed_down_source=None,
         **ramp_link_fields(dt, _read_ramp_link(sd, provider=provider), _split_period_branch(sd, provider),
                            _read_rp_block_first_utf8(sd, provider=provider), solve=_active_solve_name(sd, provider)),
         dt_ramp_carry=None,
@@ -142,18 +138,10 @@ def _load_ramp(inp: Path, sd: Path, pss: pl.DataFrame | None,
     if not any(s is not None for s in sets.values()):
         return blank
 
-    # Δ.12-drop: ``p_ramp_speed_*_{sink,source}`` Params produced
-    # authoritatively by ``params._direct`` via
-    # ``p_ramp_speed_up_sink_from_source`` etc.; ``p_process_sink.csv`` /
-    # ``p_process_source.csv`` are not read here.  The four ramp-limit set
-    # frames above remain CSV-loaded — apply_projection_params doesn't
-    # cover those set partitions today.
+    # The ramp speeds (``p_ramp_speed_*_{sink,source}``) come from ``params._direct``; the four ramp-limit set
+    # frames above are CSV-loaded.
     return dict(
         **sets,
-        p_ramp_speed_up_sink   = None,
-        p_ramp_speed_down_sink = None,
-        p_ramp_speed_up_source = None,
-        p_ramp_speed_down_source = None,
         dt_ramp_link = blank["dt_ramp_link"],
         dt_online_wrap = blank["dt_online_wrap"],
         dt_ramp_carry = dt_ramp_carry,
@@ -200,17 +188,13 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
     no process is online."""
     blank = dict(
         process_online=None, process_online_linear=None,
-        process_online_integer=None, process_minload=None,
+        process_online_integer=None,
         process_min_load_eff=None,
         p_online_dt=None, pdt_online_linear=None, pdt_online_integer=None,
-        p_min_load=None, p_startup_cost=None, p_section=None,
-        pdt_uptime_set=None, pdt_downtime_set=None,
-        uptime_lookback=None, downtime_lookback=None,
+        p_startup_cost=None,
         p_roll_continue_online=None,
-        dt_online_carry=None,
         p_fix_online=None,
         online_startup_history=None, online_min_time=None,
-        uptime_carry=None, downtime_carry=None,
     )
     if pss is None:
         return blank
@@ -254,16 +238,13 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
                               sd / "p_online_dt_set.csv").pipe(rename_to_axis, {"process": "p", "step": "t"})
     p_odt = p_odt.select("p", "period", "t").pipe(rename_to_axis, {"period": "d"})
 
-    # Δ.12-drop: ``p_min_load`` produced authoritatively as a shape-correct
-    # (p, d, t) Param by ``_derived.apply_derived_b`` (via
-    # ``p_min_load_pdt_from_source``); the synthetic-solve early return
-    # in ``_apply_db_overrides`` re-wires it.  CSV seed dropped.  See
-    # ``specs/fix_map_reading.md`` §5.
-    p_min_load = None
+    # ``p_min_load`` comes from ``_derived.apply_derived_b`` (``p_min_load_pdt_from_source``), ``p_section`` from
+    # ``apply_derived_c``, the minimum up / down time sets and look-backs from ``apply_derived_c`` and their carries
+    # from ``_derived.apply_mintime_lookbacks``.
 
     # startup_cost is per (p, d) — produced by ``params._direct``
     # via ``p_startup_cost_from_source`` with full scalar / 1d_map(period)
-    # broadcast cascade.  Δ.17b Gap C: local seed dropped.
+    # broadcast cascade.
     # However the LOCAL pdt_online_lin / pdt_online_int sets DEPEND on
     # the same (p, d) keying.  We reconstruct sc_long from the override
     # if it has fired by reading flex_data.p_startup_cost — but
@@ -285,17 +266,6 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
                 if p_online_int.height > 0:
                     pdt_online_int = (p_odt.join(p_online_int, on="p", how="inner")
                                             .join(sc_p, on=["p", "d"], how="inner"))
-
-    # Δ.12-drop: ``p_section`` produced authoritatively by
-    # ``apply_derived_c.p_section_from_source`` when dt and classified
-    # processes are non-empty.  Seed dropped.
-    p_section = None
-
-    # Δ.12-drop: ``pdt_uptime_set`` / ``pdt_downtime_set`` /
-    # ``uptime_lookback`` / ``downtime_lookback`` produced authoritatively
-    # by ``apply_derived_c`` (helpers ``uptime_lookback_from_source`` /
-    # ``downtime_lookback_from_source`` + ``pdt_uptime_set_from_lookback``
-    # / ``pdt_downtime_set_from_lookback``).  Seeds dropped.
 
     # OC1 — rolling online-commitment carry.  Read the committed-jump-end
     # ``v_online`` handed off by the prior roll from the canonical handoff
@@ -333,7 +303,6 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
     # previous solve only where the timeline continues, and stops at a gap, a representative-period start and a
     # new year, as ramp limits and the minimum up / down look-back do.  The roots are keyed on the carried step,
     # so a carried commitment without it cannot be placed: raise instead of dropping it.
-    dt_online_carry = None
     if p_roll_continue_online is not None:
         _rco_step = read_handoff_frame(provider, K.HANDOFF_ROLL_END_STEP)
         if _rco_step is None or _rco_step.height == 0:
@@ -415,25 +384,15 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
         process_online=p_online,
         process_online_linear=p_online_lin,
         process_online_integer=p_online_int,
-        process_minload=None,  # load_flextool sets it from the solve's p_min_load
         process_min_load_eff=p_min_load_eff,
         p_online_dt=p_odt,
         pdt_online_linear=pdt_online_lin,
         pdt_online_integer=pdt_online_int,
-        p_min_load=p_min_load,
         p_startup_cost=p_startup_cost,
-        p_section=p_section,
-        pdt_uptime_set=None,
-        pdt_downtime_set=None,
-        uptime_lookback=None,
-        downtime_lookback=None,
         p_roll_continue_online=p_roll_continue_online,
-        dt_online_carry=dt_online_carry,
         p_fix_online=p_fix_online,
         online_startup_history=online_startup_history,
         online_min_time=online_min_time,
-        uptime_carry=None,
-        downtime_carry=None,
     )
 
 

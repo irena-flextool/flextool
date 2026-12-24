@@ -183,9 +183,8 @@ def write_ladder_sheet_v2(
                         # skip rather than invent semantics.
                         continue
 
-    # Sort for stable output.
-    rows.sort(key=lambda r: (r[0], tuple(str(x) for x in r[1]),
-                              r[2] or "", r[3]))
+    # Sorted by alternative and entity (stable: a ladder's rows keep its period and tier order).
+    rows.sort(key=lambda r: (r[0], tuple(str(x) for x in r[1])))
 
     # ── Build header columns ───────────────────────────────────────
     n_entity_cols = len(spec.entity_columns)

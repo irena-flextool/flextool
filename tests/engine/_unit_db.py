@@ -188,7 +188,7 @@ def write_run_outputs(steps: dict, work_folder: Path, scenario: str, out: Path, 
                       write_methods=list(write_methods), fallback_output_location=str(out),
                       raw_output_dir=str(work_folder / "output_raw"), solution=last.solution,
                       solve_name=last.solve_name, flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-                      solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                      flex_data=last.flex_data,
                       results_db_url=results_db_url)
     finally:
         os.chdir(cwd)

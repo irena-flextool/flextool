@@ -23,7 +23,7 @@ polar_high's posture
 polar_high reads ``solve_data/pdtProfile.csv`` directly via its CSV path
 (stochastic 3d_map detection in the former derived-params ``p_profile_value``
 explicitly defers to CSV when the source returns generic ``x`` / ``i``
-keys — see progress.md §3.6.1).  So polar_high is immune to the bug at the
+keys).  So polar_high is immune to the bug at the
 helper level — but inherits a buggy ``pdtProfile.csv`` if a fixture
 were generated from a buggy flextool.
 
@@ -47,7 +47,7 @@ import polars as pl
 import pytest
 
 
-# Phase 3d: rebuilt via ``scenario_workdir(..., db_fixture='stochastic')``.
+# Built via ``scenario_workdir(..., db_fixture='stochastic')``.
 # ``full_storage`` is the canonical scenario; ``no_storage`` adds the
 # ``no_storage_override`` alternative.
 STOCHASTIC_SCENARIOS = [

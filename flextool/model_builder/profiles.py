@@ -20,10 +20,7 @@ def pert_sample(rng: Generator, min_val: float, mode_val: float, max_val: float,
     # Avoid degenerate cases
     if mu <= min_val or mu >= max_val:
         mu = np.clip(mu, min_val + 1e-10, max_val - 1e-10)
-    alpha = (mu - min_val) / (max_val - min_val) * (
-        (mu - min_val) * (max_val - mu) / ((max_val - min_val) ** 2 / (lam + 2 + 1)) - 1
-    )
-    # Simplified PERT alpha/beta calculation
+    # PERT alpha / beta
     range_val = max_val - min_val
     alpha = 1 + lam * (mu - min_val) / range_val
     beta = 1 + lam * (max_val - mu) / range_val

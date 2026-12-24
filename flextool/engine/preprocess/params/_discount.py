@@ -42,8 +42,14 @@ def _solve_inflation_scalars(source: "InputSource"
     """Read ``model.social_discount_rate`` / ``model.discount_offset_investment`` /
     ``model.discount_offset_operations`` scalars, falling back to
     flextool's CSV-side defaults when the Spine reader returned
-    only-default rows.
+    only-default rows.  Read once per run (``model`` values only).
     """
+    from flextool.engine.input._param_shapes import _run_memo
+    return _run_memo(source, ("solve_inflation_scalars",), lambda: _read_inflation_scalars(source))
+
+
+def _read_inflation_scalars(source: "InputSource") -> tuple[float, float, float]:
+    """:func:`_solve_inflation_scalars`, read."""
     def _explicit_max(par: str, default: float) -> float:
         try:
             df = source.parameter("model", par)
@@ -86,14 +92,14 @@ def _years_for_period_lf(source: "InputSource",
                               ) -> pl.LazyFrame:
     """Build the per-(d, year_label, width) frame from
     ``solve.years_represented`` mirroring
-    :func:`._derived._inflation._years_for_period_from_source` in lazy form.
+    :func:`._derived._periods._years_for_period_from_source` in lazy form.
 
     Returns columns ``[d, y, width]`` where ``y`` is a string label.
     Empty if no rows.  ``provider`` (Slice D α-1) revives the canonical
     ``p_years_represented.csv`` arm carrying fan-member year rows.
     """
     # Materialise scalars eagerly — they're solve-level, tiny.
-    from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
     yfp = _years_for_period_from_source(
         source, active_solve, period_universe, provider=provider)
     rows: list[tuple[str, str, float]] = []
@@ -173,13 +179,8 @@ def _inflation_year_rows_lf(source: "InputSource",
     period_lf = pl.LazyFrame({"d": period_universe}).with_columns(
         alias_to_axis("d", "d"))
 
-    # Build the global year set with numerical sort when possible.
-    try:
-        global_years = sorted(
-            yfp_eager["y"].unique().to_list(), key=lambda y: float(y)
-        )
-    except ValueError:
-        global_years = sorted(yfp_eager["y"].unique().to_list())
+    # The global year set in year order (a year label is the year count from the solve start, a number).
+    global_years = sorted(yfp_eager["y"].unique().to_list(), key=float)
 
     # Cross-join (d, y_global) so missing rows default to width=1.0
     # (mirrors flextool's default of p_years_represented).
@@ -358,7 +359,7 @@ def _payment_rows(source: "InputSource",
 
 def _walk_ops_factor(source: "InputSource", active_solve: str | None, period_universe: list[str],
                      year_rows: pl.DataFrame | None) -> pl.LazyFrame:
-    """``[d_all, factor]``: the operations factor the walks of :func:`._lifetime_inputs.period_walk_iterator` sum (the
+    """``[d_all, factor]``: the operations factor the walks of :func:`._walks.period_walk_iterator` sum (the
     same factors, with the boundary's walker Provider of a solve with branch periods)."""
     from flextool.engine.preprocess.params._derived._invest_apply import _fan_walk_provider
     return (_inflation_factors_lf(source, active_solve, period_universe, provider=_fan_walk_provider(),
@@ -425,13 +426,13 @@ def p_inflation_op_from_source(source: "InputSource",
 def _period_history_years(workdir: Path | None, provider: "object | None") -> dict[str, float] | None:
     """``{period: years from the start of the run}`` of the solve's ``period_with_history`` (history first, then the
     solve's own periods; a branch period carries its anchor's year); ``None`` when the solve has none."""
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
     if workdir is None:
         return None
     path = Path(workdir) / "solve_data" / "period_with_history.csv"
     if not _provider_has_key(provider, path):
         return None
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df.height == 0 or "period" not in df.columns:
         return None
     col = "param" if "param" in df.columns else df.columns[-1]
@@ -445,7 +446,7 @@ def _period_history_years(workdir: Path | None, provider: "object | None") -> di
 
 def _split_years(represented: float) -> list[float]:
     """Year widths of a period that represents ``represented`` years: ⌈R⌉ years of min(1, remaining), as the
-    solve's own ``years_represented`` is split (:func:`._derived._inflation._years_for_period_from_source`)."""
+    solve's own ``years_represented`` is split (:func:`._derived._periods._years_for_period_from_source`)."""
     import math
     out: list[float] = []
     remaining = float(represented)
@@ -470,7 +471,7 @@ def run_years(source: "InputSource",
 
     ``None`` when the solve's own fields are the run fields: no run calendar or no period history, or every run
     period is in use by the solve and the solve starts the run."""
-    from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
     from flextool.engine.preprocess.params._run_calendar import YEAR_TOL, read_run_calendar
     calendar = read_run_calendar(provider)
     history = _period_history_years(workdir, provider)
@@ -549,10 +550,7 @@ def _years_by_label_bases(years: dict[str, list[tuple[str, float]]]) -> dict[str
     for rows in years.values():
         for y, _ in rows:
             labels.setdefault(y, None)
-    try:
-        ordered = sorted(labels, key=float)
-    except ValueError:
-        ordered = sorted(labels)
+    ordered = sorted(labels, key=float)   # a year label is the year count from the solve start, a number
     out: dict[str, list[float]] = {}
     for d, rows in years.items():
         width = dict(rows)
@@ -566,10 +564,7 @@ def _years_by_label_bases(years: dict[str, list[tuple[str, float]]]) -> dict[str
 
 
 def _sorted_years(rows: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    try:
-        return sorted(rows, key=lambda r: float(r[0]))
-    except ValueError:
-        return sorted(rows, key=lambda r: r[0])
+    return sorted(rows, key=lambda r: float(r[0]))
 
 
 def year_rows_from_history(history: dict[str, float] | None,
@@ -640,11 +635,11 @@ def notice_discount_from_run_start(solve: str | None, rate: float) -> None:
 
 def _represented_years(provider: "object | None") -> dict[str, list[tuple[str, float]]]:
     """``{d: [(year label, width)]}`` of the solve's ``solve_data/p_years_represented.csv`` (``{}`` without)."""
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
     path = Path("solve_data") / "p_years_represented.csv"
     if provider is None or not _provider_has_key(provider, path):
         return {}
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df.height == 0 or not {"period", "years_from_solve", "p_years_represented"} <= set(df.columns):
         return {}
     out: dict[str, list[tuple[str, float]]] = {}
@@ -670,7 +665,7 @@ def solve_year_rows(workdir: Path | None,
         return None
     also = None
     if source is not None and period_universe:
-        from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+        from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
         also = _years_for_period_from_source(source, active_solve, list(period_universe))
     return year_rows_from_history(history, years, solve=active_solve, also_counted=also)
 

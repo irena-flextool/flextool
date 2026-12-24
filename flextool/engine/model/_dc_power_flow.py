@@ -24,6 +24,7 @@ from polar_high.engine import Var
 from flextool.engine.input._axis_enums import cast_dim, join_aligned
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._provider_io import _provider_column, _provider_get
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -68,28 +69,11 @@ def load_data(inp_dir: str | Path, *, provider=None) -> dict:
         process_source_toSink_dc = None,
     )
 
-    def _frame_for(key: str) -> pl.DataFrame | None:
-        """The provider's frame for ``key``; None when missing or empty."""
-        if provider is None or not provider.has(key):
-            return None
-        df = provider.get(key)
-        if df is None or df.height == 0:
-            return None
-        return df
+    nd = _provider_column(provider, "input/node_dc_power_flow", "node", "n")
+    cd = _provider_column(provider, "input/connection_dc_power_flow", "process", "p")
+    rd = _provider_column(provider, "input/node_reference_angle", "node", "n")
 
-    def _project_single(df: pl.DataFrame | None, col_in: str, col_out: str) -> pl.DataFrame | None:
-        """``df`` reduced to ``col_in`` renamed to ``col_out``."""
-        if df is None:
-            return None
-        if col_in in df.columns and col_in != col_out:
-            df = df.rename({col_in: col_out})
-        return df.select(col_out)
-
-    nd = _project_single(_frame_for("input/node_dc_power_flow"), "node", "n")
-    cd = _project_single(_frame_for("input/connection_dc_power_flow"), "process", "p")
-    rd = _project_single(_frame_for("input/node_reference_angle"), "node", "n")
-
-    pcs_raw = _frame_for("input/p_connection_susceptance")
+    pcs_raw = _provider_get(provider, "input/p_connection_susceptance", nonempty=True)
     pcs_param = None
     if pcs_raw is not None:
         df = pcs_raw.rename(

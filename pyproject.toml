@@ -1,4 +1,4 @@
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -6,7 +6,8 @@ name = "flextool"
 version = "4.8.0"
 description = "IRENA FlexTool is an energy and power systems model for understanding the role of variable power generation in future energy systems."
 readme = "README.md"
-license = { file = "LICENSE.txt" }
+license = "LGPL-3.0-or-later"
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.11"
 authors = [
     { name = "IRENA FlexTool contributors" },
@@ -24,7 +25,6 @@ keywords = [
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -127,7 +127,6 @@ dependencies = [
     # parameter_group table that FlexTool's databases and Excel export use.
     "spinedb-api>=0.36.5,<0.37",
     "openpyxl",
-    "odfpy",
     "python-calamine",
     "xlsxwriter",
     "pyyaml",
@@ -205,9 +204,14 @@ dev = [
     "pytest>=9.2,<10",
     "pytest-timeout>=2.3",
     # Parallel test execution.  The default ``addopts`` runs the suite with
-    # ``-n 8`` (see ``[tool.pytest.ini_options]`` below), so xdist is a hard
-    # dev/CI requirement, not optional.
+    # ``-n auto`` (see ``[tool.pytest.ini_options]`` below), so xdist is a hard
+    # dev/CI requirement, not optional.  Locally the Bash hook
+    # (tools/agent_bash_guard.py) asks agents for an explicit ``-n 8`` or fewer.
     "pytest-xdist>=3.0",
+    # The network view's tests (tests/gui/test_network_graph.py) draw with the
+    # viewer extra's networkx; build_network_figure asks for it before it reads
+    # the database, so without it CI would not test the view.
+    "networkx>=3.0",
     "ruff>=0.5",
     "setuptools>=61",
 ]

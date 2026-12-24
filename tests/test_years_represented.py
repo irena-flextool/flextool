@@ -43,10 +43,7 @@ def _run_scenario(
 ) -> Path:
     """Run a scenario via the native cascade and return the workdir.
 
-    Δ.22 migration: ``SolverRunner.run`` was deleted, so the legacy
-    ``runner.run_model()`` path raises :class:`NotImplementedError`.
-    The cascade replacement is :func:`run_chain_from_db`.  ``csv_dump=
-    True`` emits the inflation factor / years_represented CSVs to
+    Runs :func:`run_chain_from_db`.  ``csv_dump=True`` emits the inflation factor / years_represented CSVs to
     ``solve_data/``; ``keep_solutions=True`` retains the
     flex_data_provider on every step so its derived input/ frames can
     be snapshotted alongside.
@@ -488,8 +485,8 @@ class TestYearsRepresented2_5:
     """Verify inflation factor = 2.5 when years_represented = 2.5.
 
     Exercises the fix to ``write_years_represented`` that carries the
-    fractional tail of a non-integer multi-year period.  Rivendell
-    scenarios don't use fractional multi-year periods, but the runner
+    fractional tail of a non-integer multi-year period.  Fractional
+    multi-year periods are rare in practice, but the runner
     must produce correct factors whenever the user does.
     """
 

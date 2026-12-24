@@ -149,9 +149,9 @@ class QuestionSet:
 
 
 def _yaml(path: Path) -> Any:
-    import yaml
+    from flextool._yaml_file import load_yaml_file
 
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return load_yaml_file(path)
 
 
 def parse_set(data: Any) -> QuestionSet:

@@ -1,5 +1,5 @@
 """The active solve's periods: its period lists, ``period_first``, the run start period, ``p_years_d``,
-``period_in_use`` and the branch periods of a stochastic fan."""
+``period_in_use``, the branch periods of a stochastic fan, the per-period represented years and ``periodAll``."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,6 +10,7 @@ import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis, schema_dtype
 from flextool.engine.preprocess.params._branch import period_branch_pairs_lf
 from flextool.engine.input._param_shapes import solve_years_represented
+from flextool.engine.preprocess._provider_io import _provider_key
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -19,25 +20,25 @@ from flextool.engine.preprocess.params._derived._scope import (
     _enums,
     _labels_of_pairs,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _recourse_invest_active,
     _try_param,
 )
 
 
 # ===========================================================================
-# Γ.3.C — invest/divest + online/UC + group slack + existing fixed cost
+# Invest/divest + online/UC + group slack + existing fixed cost
 # ===========================================================================
 #
-# Per the audit doc §3.7 / §3.8 / §3.11 / §3.12.  Each helper composes a
+# Each helper composes a
 # lazy chain over ``InputSource`` reads and ``.collect()``s once at the
 # boundary.
 #
-# Integration: ``apply_derived_c`` runs after Γ.3.A + Γ.3.B; see
+# Integration: ``apply_derived_c`` runs after ``apply_derived_a`` + ``apply_derived_b``; see
 # ``flex_data/_load.py::load_flextool``.
 
 # ---------------------------------------------------------------------------
-# §3.7.0 — Helpers (active-solve scope, period_invest, p_years_d, etc.)
+# Helpers (active-solve scope, period_invest, p_years_d, etc.)
 # ---------------------------------------------------------------------------
 
 
@@ -47,7 +48,7 @@ def _resolve_synthetic_solve(source: "InputSource",
     """Recognise a synthetic per-sub-solve name of the form
     ``<base>_<anchor>`` and return ``(base, anchor)``.
 
-    Δ.19 — flextool's orchestrator synthesises per-period sub-solve
+    Flextool's orchestrator synthesises per-period sub-solve
     names at runtime by joining a Spine ``solve`` name with one of its
     2-D period map's outer keys (``SolveConfig._split_2d_period_maps``
     makes ``<base>_<anchor>`` with ``derive_solve(<base>, ...)``).  These synthetic
@@ -100,7 +101,7 @@ def _solve_periods(source: "InputSource", active_solve: str,
     column as ``df.columns[-2]`` (the last non-value column) instead
     of hardcoding ``"i"``.
 
-    Δ.19 — when ``active_solve`` doesn't appear in the param table,
+    When ``active_solve`` doesn't appear in the param table,
     fall back to the synthetic ``<base>_<anchor>`` recognition: for
     Map-shaped params filter ``name==base AND x==anchor`` and return
     the inner-period values; for Array-shaped params return
@@ -161,7 +162,7 @@ def _read_period_first(source: "InputSource",
                           *,
                           provider: "object | None" = None,
                           ) -> list[str]:
-    """Return ``period_first`` for the active solve (Γ.6.D).
+    """Return ``period_first`` for the active solve.
 
     The first period of the first timeset on the active solve, plus any
     stochastic-branch siblings (matching the legacy ``write_periods``
@@ -176,9 +177,9 @@ def _read_period_first(source: "InputSource",
     """
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period_first.csv"
-        if _provider_has_key(provider, p):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p):  # seed-aware
             try:
-                df = _provider_read(provider, p)
+                df = _provider_frame(provider, p)
                 if df.height > 0 and "period" in df.columns:
                     return df["period"].cast(pl.Utf8, strict=False).to_list()
             except Exception:
@@ -220,27 +221,25 @@ def _p_years_d_lf(source: "InputSource",
                     ) -> pl.LazyFrame | None:
     """Build per-period ``p_years_d`` for the active solve.
 
-    Resolution order (Γ.6.D):
+    Resolution order:
       1. ``solve_data/p_years_d.csv`` from workdir, if present — the
          canonical post-preprocessing CSV that already encodes the
          cumulative year offset.
       2. ``solve_data/period_with_history.csv`` (column ``param`` holds
          the cumulative year value).
-      3. ``solve.years_from_start`` 1d_map(period) on the active solve
-         (rare; not in current SpineDB schema but kept as a safety net).
-      4. ``solve.years_represented`` — cumulative-sum the per-period
+      3. ``solve.years_represented`` — cumulative-sum the per-period
          year-count to derive the offset (matches
          ``emit_period_years``).
-      5. Integer-indexed fallback ``[0, 1, 2, ...]`` over period_in_use.
+      4. Integer-indexed fallback ``[0, 1, 2, ...]`` over period_in_use.
 
     Returns lazy frame ``[d, yr]`` or None when nothing usable exists.
     """
     # 1 — workdir CSV (authoritative).
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "p_years_d.csv"
-        if _provider_has_key(provider, p):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p):  # seed-aware
             try:
-                df = _provider_read(provider, p)
+                df = _provider_frame(provider, p)
                 if df.height > 0 and "period" in df.columns:
                     val_col = ("value" if "value" in df.columns
                                 else df.columns[-1])
@@ -252,9 +251,9 @@ def _p_years_d_lf(source: "InputSource",
             except Exception:
                 pass
         p2 = Path(workdir) / "solve_data" / "period_with_history.csv"
-        if _provider_has_key(provider, p2):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p2):  # seed-aware
             try:
-                df = _provider_read(provider, p2)
+                df = _provider_frame(provider, p2)
                 if df.height > 0 and "period" in df.columns:
                     val_col = ("param" if "param" in df.columns
                                 else df.columns[-1])
@@ -265,31 +264,19 @@ def _p_years_d_lf(source: "InputSource",
                     )
             except Exception:
                 pass
-    # 2 — explicit years_from_start (rare; not present in current schema).
-    yfs = _try_param(source, "solve", "years_from_start")
-    if yfs is not None and "period" in yfs.columns:
-        sub = yfs.filter(pl.col("name") == active_solve)
-        if sub.height > 0:
-            return sub.lazy().select(
-                alias_to_axis("period", "d"),
-                pl.col("value").cast(pl.Float64).alias("yr"),
-            )
     # 3 — cumulative-sum from years_represented.
     yrp = solve_years_represented(source)
     if yrp is not None and active_solve is not None:
         sub = yrp.filter(pl.col("name") == active_solve)
         if sub.height > 0:
-            # Map iteration order — the SpineDbReader returns rows in DB
-            # storage order which mirrors the canonical Map index order.
+            # Map order: ``solve_years_represented`` gives each solve's
+            # periods in the order of its map (the solve's period order).
             cum = 0.0
             rows: list[tuple[str, float]] = []
             for r in sub.iter_rows(named=True):
                 d = str(r["period"])
                 rows.append((d, cum))
-                try:
-                    cum += float(r["value"])
-                except Exception:
-                    pass
+                cum += float(r["value"])
             if rows:
                 return pl.LazyFrame({
                     "d": [r[0] for r in rows],
@@ -336,8 +323,8 @@ def _period_in_use_set(source: "InputSource",
             return piu["d"].cast(pl.Utf8, strict=False).to_list()
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period_in_use_set.csv"
-        if _provider_has_key(provider, p):  # Phase E-j — seed-aware
-            df = _provider_read(provider, p)
+        if _provider_has_key(provider, p):  # seed-aware
+            df = _provider_frame(provider, p)
             if df.height > 0 and "period" in df.columns:
                 return df["period"].cast(pl.Utf8, strict=False).to_list()
     if active_solve is None:
@@ -365,7 +352,7 @@ def _expand_branch_periods(period_order: list[str],
     For each anchor in period_order, append all unique in-use branches
     whose anchor is the anchor — preserving anchor's relative position.
 
-    Path B Cat B: when ``ctx`` is provided, the in-memory
+    When ``ctx`` is provided, the in-memory
     :pyattr:`SolveContext.period_branch` and
     :pyattr:`SolveContext.period_in_use` frames are preferred over the
     workdir CSVs.  Falls back to reading the CSVs when ``ctx`` is None
@@ -387,23 +374,17 @@ def _expand_branch_periods(period_order: list[str],
         if workdir is None:
             return list(period_order)
         p = Path(workdir) / "solve_data" / "period__branch.csv"
-        if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+        if not _provider_has_key(provider, p):  # seed-aware
             return list(period_order)
-        try:
-            df = _provider_read(provider, p)
-        except Exception:
-            return list(period_order)
+        df = _provider_frame(provider, p)
         if df.height == 0:
             return list(period_order)
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
-            if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-                try:
-                    piu = _provider_read(provider, piu_path)
-                    if piu.height > 0:
-                        in_use = set(piu["period"].to_list())
-                except Exception:
-                    in_use = set()
+            if _provider_has_key(provider, piu_path):  # seed-aware
+                piu = _provider_frame(provider, piu_path)
+                if piu.height > 0:
+                    in_use = set(piu["period"].to_list())
         pb_df = df.rename({"period": "anchor", "branch": "br"})
     anchor_to_branches: dict[str, list[str]] = {}
     for row in pb_df.iter_rows(named=True):
@@ -430,7 +411,7 @@ def _expand_invest_branch_periods(period_invest: "list[str] | None",
                                      ctx: "SolveContext | None" = None,
                                      provider: "object | None" = None,
                                      ) -> "list[str] | None":
-    """Slice D (A, §3.1) — invest-side mirror of
+    """Invest-side mirror of
     :func:`_expand_branch_periods`.
 
     When the recourse flag is active, append each real invest period's
@@ -455,3 +436,144 @@ def _expand_invest_branch_periods(period_invest: "list[str] | None",
     pb = period_branch_pairs_lf(workdir, ctx=ctx, provider=provider).collect()
     labels = _labels_of_pairs(pb["d"].to_list(), pb["b"].to_list())
     return [d for d in expanded if str(d) not in labels]
+
+
+def _years_for_period_from_source(source: "InputSource",
+                                    active_solve: str | None,
+                                    period_set: list[str],
+                                    *,
+                                    provider: "object | None" = None,
+                                    ) -> dict[str, list[tuple[str, float]]]:
+    """Derive the per-period ``(year_label, width)`` list emitted into
+    ``solve_data/p_years_represented.csv`` (matches the
+    ``emit_years_represented`` output line-for-line).
+
+    Algorithm:
+      For each (period, R) in solve.years_represented[active_solve],
+      with R > 0:
+        rows = ceil(R), remaining = R, year_count starts at solve-global 0.
+        For i in range(rows):
+          width = min(1.0, remaining)
+          emit (period, str(year_count), width)
+          year_count += width; remaining -= width
+
+    Two arms.  With ``provider`` (canonical): read
+    ``solve_data/p_years_represented.csv``, which also copies the
+    anchor period's rows to its stochastic branch periods
+    (``period__branch``).  Without it (or when the CSV is absent): the
+    source arm below, which does NOT expand to branch periods (a branch
+    period gets no rows).  ``p_years_represented_d`` and the recourse
+    walker pass ``provider``; the discounting callers still use the
+    source arm, so a branch period gets no years there.
+
+    Returns a dict ``{period: [(year_label, width), ...]}``.  When the
+    parameter is absent or active_solve has no rows, default to one row
+    per period in the order supplied (width=1, year_label = "0", "1", …).
+    """
+    # The emitted ``p_years_represented.csv`` already byte-copies
+    # fan-member year rows (``derive_years_represented`` branch loop), so
+    # read it directly to give branch periods their anchor's
+    # (year_label, width) rows.  Callers that pass ``provider=None`` get
+    # the source path below.
+    if provider is not None:
+        p = Path("solve_data") / "p_years_represented.csv"
+        if _provider_has_key(provider, p):
+            df = _provider_frame(provider, p)
+            need = {"period", "years_from_solve", "p_years_represented"}
+            if df.height > 0 and need.issubset(df.columns):
+                canon: dict[str, list[tuple[str, float]]] = {}
+                for r in df.iter_rows(named=True):
+                    canon.setdefault(str(r["period"]), []).append(
+                        (str(r["years_from_solve"]),
+                         float(r["p_years_represented"])))
+                if canon:
+                    return canon
+
+    yr_p = solve_years_represented(source)
+    out: dict[str, list[tuple[str, float]]] = {}
+    if active_solve is None or yr_p is None:
+        # Default fallback — one year per period, width 1, integer-indexed.
+        for i, d in enumerate(period_set):
+            out[d] = [(str(int(i)), 1.0)]
+        return out
+
+    # Rolling solves: ``active_solve`` is the per-roll name
+    # (``<parent>_roll_<N>``) but the DB has the parameter on the parent
+    # solve.  flextool's preprocessing copies the parent value down to
+    # each roll.  Try the active_solve first, then the parent name.
+    sub = yr_p.filter(pl.col("name") == active_solve)
+    if sub.height == 0:
+        import re
+        parent = re.sub(r"_roll_\d+$", "", active_solve)
+        if parent != active_solve:
+            sub = yr_p.filter(pl.col("name") == parent)
+    if sub.height == 0:
+        for i, d in enumerate(period_set):
+            out[d] = [(str(int(i)), 1.0)]
+        return out
+
+    # Iterate in CSV order — flextool walks the Spine Map order, which
+    # the Spine reader presents row-by-row.  We sort by period to match
+    # the canonical ordering when periods aren't already sorted in the
+    # source — flextool's solve_writers iterates the dict in insertion
+    # order, which mirrors the periodAll set ordering.  For our purposes
+    # the period_set arg gives the canonical order.
+    rows_by_d: dict[str, float] = {}
+    for r in sub.iter_rows(named=True):
+        rows_by_d[str(r["period"])] = float(r["value"])
+
+    import math
+    year_count = 0.0
+    for d in period_set:
+        R = rows_by_d.get(d, 0.0)
+        if R <= 0:
+            out[d] = []
+            continue
+        rows = int(math.ceil(R))
+        remaining = R
+        emitted: list[tuple[str, float]] = []
+        for _i in range(rows):
+            width = min(1.0, remaining)
+            # Mirror solve_writers' int-cast path: when year_count is an
+            # integer (R = whole numbers) we emit ``str(int(yc))``
+            # literals; with fractional widths flextool writes the
+            # float-stringified value.  Emulate the same:
+            if year_count == float(int(year_count)):
+                lbl = str(int(year_count))
+            else:
+                lbl = str(year_count)
+            emitted.append((lbl, width))
+            year_count += width
+            remaining -= width
+        out[d] = emitted
+    return out
+
+
+def _periodAll_from_source(source: "InputSource",
+                              active_solve: str | None,
+                              *,
+                              provider: "object | None" = None,
+                              workdir: Path | None = None) -> list[str]:
+    """Compute the periodAll set for the active solve.
+
+    Mirrors flextool's ``periodAll_set.csv`` shape.  When ``workdir``
+    is provided AND the per-solve preprocessing has already written
+    the file, prefer that (it's the authoritative cumulative-history
+    union for chained solves).  Falls back to the simple
+    realized ∪ invest union from the source when the file is absent.
+    """
+    if workdir is not None:
+        p = Path(workdir) / "solve_data" / "periodAll_set.csv"
+        df = None
+        if provider is not None and provider.has(_provider_key(p)):
+            df = provider.get(_provider_key(p))
+        if df is not None and df.height > 0 and "period" in df.columns:
+            return df["period"].cast(pl.Utf8, strict=False).to_list()
+    seen: dict[str, None] = {}
+    if active_solve is None:
+        return []
+    for par in ("realized_periods", "invest_periods"):
+        ps = _solve_periods(source, active_solve, par) or []
+        for d in ps:
+            seen.setdefault(d, None)
+    return list(seen.keys())

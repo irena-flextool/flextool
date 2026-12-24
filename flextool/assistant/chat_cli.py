@@ -1,4 +1,4 @@
-"""The assistant's chat in the terminal (P1 §11): ``flextool-assistant --project-path P`` and ``-q QUESTION``.
+"""The assistant's chat in the terminal: ``flextool-assistant --project-path P`` and ``-q QUESTION``.
 
 ``flextool-assistant`` without ``--mcp`` or ``--call`` comes here (:func:`run`, from :func:`flextool.assistant.cli.main`;
 :func:`main` parses the command line itself, for tests).  Besides the chat it runs the small commands
@@ -21,7 +21,7 @@ or a model a local server forwards, such as an Ollama cloud model), the data not
 (:mod:`flextool.assistant.endpoint`): in the REPL the user types yes; ``--accept-data-notice`` records a lasting
 acceptance.  Then the model is probed (:func:`flextool.assistant.probes.probe`), which may show that a local model
 is forwarded elsewhere, so the notice is checked again for that route; then the session (:mod:`.session`) answers.
-The flags fill the context snapshot (input source, scenario); none has an environment twin (P1-D8).
+The flags fill the context snapshot (input source, scenario); none has an environment twin.
 """
 from __future__ import annotations
 
@@ -283,7 +283,7 @@ class Chat:
         return None
 
     def _refuse_tier(self, tier: TierChoice) -> int | None:
-        """2 when ``-q`` asks with ``--tier`` for a level above the ones the model allows (P3 §5), after saying
+        """2 when ``-q`` asks with ``--tier`` for a level above the ones the model allows, after saying
         why; ``None`` otherwise (the interactive chat lowers the level with a notice instead)."""
         if not (self.quiet and self.args.tier and tier.notice):
             return None
@@ -294,7 +294,7 @@ class Chat:
         return 2
 
     def _budget(self, link: Link):
-        """The session's budget (P3 §4): the level fitted to the model's window, the free plan, the settings'
+        """The session's budget: the level fitted to the model's window, the free plan, the settings'
         compaction overrides and ``--result-cap``; the result caps go into the context."""
         from flextool.assistant import budget
 

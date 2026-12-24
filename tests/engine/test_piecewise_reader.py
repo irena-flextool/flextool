@@ -1,12 +1,13 @@
-"""The engine reader of ``unit.piecewise_linear_efficiency`` and the engine classifier (T3 / T7 reader side).
+"""The engine reader of ``unit.piecewise_linear_efficiency`` and the process classification (T3 / T7 reader side).
 
 * :func:`_param_shapes.piecewise_curve_frame` reads a curve (1 level: load share -> efficiency, float or string
   keys, any index name but period / time) and a curve per period (2 levels) into ``(p, d, load, eff)``, the load
   keys bit-equal to the authored floats, with the axis enums on (a key is never cast or trimmed against the
   period vocabulary); a constant or a deeper value is the shape resolver's error.
 * A constant curve and the equivalent period map classify the same and give the same lines in every period.
-* The engine classifier (``params/_derived._process_method._classify_process_method``) and the input derivation's
-  (``derive_process_method``) give every unit the same flags and the same method.
+* The engine's piecewise flags (``params/_derived._process_method._piecewise_flags``) equal the input derivation's,
+  and the input derivation (``derive_process_method``, whose ``input/process_method`` the engine reads) gives
+  every unit its method and classification columns.
 * The ``seg`` axis vocabulary is ``"0"`` .. the most points of a curve.
 
 The database is built from ``schemas/spinedb_schema.json`` (the session ``schema_db_url``, copied).
@@ -117,9 +118,10 @@ def test_constant_curve_equals_its_period_map(built) -> None:
             assert c.filter(pl.col("d") == d).drop("p", "d").equals(by_unit["A"])
 
 
-def test_both_classifiers_agree(built) -> None:
-    """Flags and methods: engine (SpineDbReader) = input derivation (DatabaseMapping)."""
-    from flextool.engine.preprocess.params._derived._process_method import _classify_process_method, _piecewise_flags
+def test_flags_and_methods(built) -> None:
+    """Flags: engine (SpineDbReader) = input derivation (DatabaseMapping); the methods of the run's process
+    classification (``input/process_method``, which the engine reads)."""
+    from flextool.engine.preprocess.params._derived._process_method import _piecewise_flags
     from flextool.input_derivation._piecewise import parse_piecewise_curves
     from flextool.input_derivation._process_method import derive_process_method
 
@@ -141,23 +143,28 @@ def test_both_classifiers_agree(built) -> None:
         derive_process_method(db, _Provider(), logging.getLogger("test_piecewise_reader"), ct_method_overrides={})
     assert parsed.errors == {}
     assert _piecewise_flags(reader).equals(unit_flags_frame(parsed.frame))
-    engine = _classify_process_method(reader)
-    engine_methods = dict(zip(engine["p"].cast(pl.Utf8).to_list(), engine["method"].to_list()))
     pm = frames["input/process_method"]
-    assert engine_methods == dict(zip(pm["process"].to_list(), pm["method"].to_list()))
-    assert {u: engine_methods[u] for u in CURVES} == {
+    methods = dict(zip(pm["process"].to_list(), pm["method"].to_list()))
+    assert {u: methods[u] for u in CURVES} == {
         "A": "method_1way_nvar_LP", "B": "method_1way_nvar_LP", "C": "method_1way_nvar_LP",
         "D": "method_1way_nvar_off", "E": "method_1way_nvar_LP", "F": "method_1way_1var_LP"}
+    # The classification columns the engine reads: nvar = a forked unit (two or more lines), LP = start-ups
+    # (the automatic linear ones of a curve that rises from its first point).
+    rows = {p: (ct, st, fk, kl) for p, ct, st, fk, kl in pm.select("process", "ct", "startup", "fork", "klass").rows()}
+    assert {u: rows[u] for u in CURVES} == {
+        u: ("piecewise_linear", "linear" if methods[u].endswith("_LP") else "no_startup",
+            "fork_yes" if "_nvar_" in methods[u] else "fork_no", "unit") for u in CURVES}
 
 
 def test_seg_axis_vocabulary(built) -> None:
     assert built[2]["seg"].categories.to_list() == ["0", "1", "2", "3"]
 
 
-def test_reader_refuses_a_constant(tmp_path_factory) -> None:
-    from flextool.engine.input._param_shapes import piecewise_curve_frame
-
-    reader, _ = _reader(_db(tmp_path_factory, {"A": 0.4}))
-    with pytest.raises(FlexToolConfigError, match="unit 'A', parameter 'piecewise_linear_efficiency': the value is "
-                                                  "a constant. This parameter takes a curve"):
-        piecewise_curve_frame(reader)
+def test_a_constant_curve_is_refused_before_the_reader(tmp_path_factory) -> None:
+    """A constant ``piecewise_linear_efficiency`` (the schema allows only maps of 1 or 2 levels) stops the scenario's
+    build at the value-type check, before a reader is made."""
+    url = _db(tmp_path_factory, {"A": 0.4})
+    with pytest.raises(FlexToolConfigError, match="unit 'A', parameter 'piecewise_linear_efficiency' \\(alternative "
+                                                  "'base'\\): a number; piecewise_linear_efficiency takes a map with 1 "
+                                                  "or 2 index levels"):
+        _reader(url)

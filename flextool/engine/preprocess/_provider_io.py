@@ -8,9 +8,7 @@ Disk reads are forbidden in cascade modules — the meta-test
 These helpers therefore consult the Provider only.  When the Provider
 does not carry the requested key they return ``None`` (or the caller's
 sentinel) — callers tolerate the miss by returning their own empty
-result.  The disk-fallback arm that used to exist for the (deleted)
-``test_writer_port_phase1`` byte-parity tests was removed in Step 2.5
-Phase B.
+result.  There is no disk fallback.
 
 The *path* argument is retained at every helper signature so call
 sites can keep using the canonical ``input/<stem>.csv`` /
@@ -59,29 +57,41 @@ def _provider_key(path: "Path | str") -> str:
     return stem
 
 
-def _provider_get(provider, path: "Path | str") -> "pl.DataFrame | None":
-    """The provider's frame for ``path``, or None when the provider is missing or lacks it."""
-    if provider is None:
-        return None
+def _provider_get(provider, path: "Path | str", *, nonempty: bool = False) -> "pl.DataFrame | None":
+    """The provider's frame for ``path``, or None when the provider is missing or lacks it — and, with
+    ``nonempty``, when the frame has no rows."""
     key = _provider_key(path)
-    if not provider.has(key):
+    if provider is None or not provider.has(key):
         return None
-    return provider.get(key)
+    df = provider.get(key)
+    if df is None or (nonempty and df.height == 0):
+        return None
+    return df
+
+
+def _provider_column(provider, path: "Path | str", col_in: str, col_out: str) -> "pl.DataFrame | None":
+    """The one-column frame of ``path``'s ``col_in`` renamed to ``col_out``; None when missing or empty."""
+    df = _provider_get(provider, path, nonempty=True)
+    if df is None:
+        return None
+    if col_in in df.columns and col_in != col_out:
+        df = df.rename({col_in: col_out})
+    return df.select(col_out)
 
 
 def _provider_has_key(provider, path: "Path | str") -> bool:
     """Provider-only existence check.  Returns ``True`` iff the live
     :class:`FlexDataProvider` carries the artefact for *path* (under
     its canonical name); ``False`` when *provider* is ``None`` or the
-    key is missing.  The disk-fallback arm was removed in Step 2.5 —
-    cascade modules consume frames exclusively from the Provider.
+    key is missing.  There is no disk fallback — cascade modules
+    consume frames exclusively from the Provider.
     """
     if provider is None:
         return False
     return provider.has(_provider_key(path))
 
 
-def _provider_read(provider, path: "Path | str") -> "pl.DataFrame":
+def _provider_frame(provider, path: "Path | str") -> "pl.DataFrame":
     """Provider-only read.  Returns the frame for *path* (under its
     canonical key) from the Provider.  Caller must guard with
     :func:`_provider_has_key` first; calling with ``provider=None``
@@ -89,7 +99,7 @@ def _provider_read(provider, path: "Path | str") -> "pl.DataFrame":
     """
     if provider is None:
         raise ValueError(
-            "_provider_read requires a FlexDataProvider; guard with "
+            "_provider_frame requires a FlexDataProvider; guard with "
             "_provider_has_key first."
         )
     return provider.get(_provider_key(path))
@@ -122,8 +132,8 @@ def _provider_lookup_positional(
     """
     if provider is None:
         raise ValueError(
-            "_provider_lookup_positional requires a FlexDataProvider; the "
-            "disk-fallback arm was removed in Step 2.5.  Plumb a provider "
+            "_provider_lookup_positional requires a FlexDataProvider; there "
+            "is no disk fallback.  Plumb a provider "
             "through to the caller."
         )
     if not provider.has(name):
@@ -141,8 +151,7 @@ def _read_csv(path: Path, columns: list[str],
     """The first ``len(columns)`` columns of *path*'s Provider frame, renamed by position to *columns*; an empty
     all-Utf8 frame on a Provider miss.
 
-    Step 2.5 Phase C dropped the disk-fallback arm.  The
-    canonical-schema empty frame is the documented behaviour when an
+    There is no disk fallback.  The canonical-schema empty frame is the documented behaviour when an
     upstream writer hasn't populated *path*'s key (legacy behaviour
     for a missing on-disk CSV).
     """

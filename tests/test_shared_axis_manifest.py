@@ -514,7 +514,7 @@ class TestIntegrationWithComputeAllPlotPlans:
         results = {"node_balance__dt": df}
         plot_settings = {
             "node_balance__dt": {
-                "map_dimensions_for_plots": ["t_u", "l"],
+                "map_dimensions_for_plots": ["t_e", "t_l"],
                 "max_items_per_plot": 10,
                 "subplots_per_row": 1,
                 "legend": "right",
@@ -526,15 +526,16 @@ class TestIntegrationWithComputeAllPlotPlans:
             plot_rows=(0, 4),
         )
 
+        # A time-line plan (one row-index level 't', one column level 'node'): its y-range lands in the manifest.
         manifest_path = tmp_path / "output_parquet" / "_axis_bounds.json"
-        if manifest_path.exists():
-            data = json.loads(manifest_path.read_text())
-            # The scenario key should be the folder name.
-            assert "node_balance__dt" in data
-            sub_map = data["node_balance__dt"]
-            for subplot_map in sub_map.values():
-                for scen_map in subplot_map.values():
-                    assert "scen_a" in scen_map
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        # The scenario key should be the folder name.
+        assert "node_balance__dt" in data
+        sub_map = data["node_balance__dt"]
+        assert sub_map
+        for subplot_map in sub_map.values():
+            for scen_map in subplot_map.values():
+                assert "scen_a" in scen_map
 
     def test_no_manifest_written_for_non_output_parquet_dir(self, tmp_path: Path):
         from flextool.plot_outputs.orchestrator import compute_all_plot_plans
@@ -959,6 +960,8 @@ class TestViewerActiveScenarioWiring:
         # Bind the unbound methods from the class onto our shim so
         # ``self`` resolves to ``shim``.
         shim._scan_scenarios = ResultViewer._scan_scenarios.__get__(shim)
+        shim._folder_keys = ResultViewer._folder_keys.__get__(shim)
+        shim._key_folders = ResultViewer._key_folders.__get__(shim)
         shim._get_axis_manifest = (
             ResultViewer._get_axis_manifest.__get__(shim)
         )
@@ -1134,7 +1137,7 @@ class TestViewerActiveScenarioWiring:
         """The viewer-scenarios set drives axis aggregation, not the
         currently-ticked subset.  Toggling individual scenarios in the
         comparison tree therefore must NOT change the manifest filter —
-        that's the freeze-on-toggle contract Phase A is delivering.
+        that's the freeze-on-toggle contract.
         """
         import json as _json
         for name in ("s1", "s2", "s3"):

@@ -12,8 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from flextool._yaml_file import load_yaml_file
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 
@@ -22,7 +21,7 @@ class SheetSpec:
     """Description of a single Excel sheet to generate."""
 
     sheet_name: str
-    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'alternative', 'navigate', 'version'
+    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'alternative', 'navigate'
     entity_classes: list[str]  # DB entity classes that contribute data
     entity_columns: list[str]  # Column header names for entity dimensions
     parameter_names: list[str] = field(default_factory=list)
@@ -48,13 +47,15 @@ class SheetSpec:
     period_time: bool | None = None
     # Parameters left off the sheet by --omit-empty-columns: still listed in the reference block.
     omitted_params: list[str] = field(default_factory=list)
+    # (class, parameter) pairs whose null or empty values this sheet writes as markers: it is their home sheet
+    # (assign_marker_homes).
+    marker_params: set[tuple[str, str]] = field(default_factory=set)
 
 
 def load_settings() -> dict:
     """Load export_settings.yaml from the same directory as this module."""
     settings_path = Path(__file__).parent / "export_settings.yaml"
-    with open(settings_path, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return load_yaml_file(settings_path)
 
 
 def _ladder_kind(entity_class: str, param_name: str) -> str | None:
@@ -239,58 +240,17 @@ def order_parameters(
     param_names: list[str],
     entity_class: str,
     db_contents: DatabaseContents,
-    group_first: bool = False,
 ) -> list[str]:
-    """Sort parameters: string-typed first, then numeric, each by group priority and name.
+    """Sort parameters by parameter group priority (ungrouped last), then string-typed first, then name.
 
-    This ensures the string/float column-type boundary in the import spec
-    lines up correctly for roundtrip xlsx compatibility (v1 format).
-
-    With *group_first* (the v2 format, whose reader takes any column order) the parameters of one group stay
-    together, so each group can be one outline group: by group priority (ungrouped last), then string-typed
-    first, then name.
+    The parameters of one group stay together, so each group can be one outline group.
     """
-    if group_first:
-        def group_key(pname: str) -> tuple[int, bool, str]:
-            group_name = db_contents.param_to_group.get((entity_class, pname))
-            group = db_contents.parameter_groups.get(group_name) if group_name else None
-            priority = (group or {}).get("priority") or 999
-            return (priority, not _is_string_param(pname, entity_class, db_contents), pname)
-        return sorted(param_names, key=group_key)
-    {
-        p["name"]: p for p in db_contents.parameter_definitions.get(entity_class, [])
-    }
-
-    string_grouped: list[tuple[int, str]] = []
-    string_ungrouped: list[str] = []
-    float_grouped: list[tuple[int, str]] = []
-    float_ungrouped: list[str] = []
-
-    for pname in param_names:
-        is_str = _is_string_param(pname, entity_class, db_contents)
-
+    def group_key(pname: str) -> tuple[int, bool, str]:
         group_name = db_contents.param_to_group.get((entity_class, pname))
-        if group_name and group_name in db_contents.parameter_groups:
-            priority = db_contents.parameter_groups[group_name].get("priority") or 999
-            if is_str:
-                string_grouped.append((priority, pname))
-            else:
-                float_grouped.append((priority, pname))
-        else:
-            if is_str:
-                string_ungrouped.append(pname)
-            else:
-                float_ungrouped.append(pname)
-
-    string_grouped.sort(key=lambda x: (x[0], x[1]))
-    string_ungrouped.sort()
-    float_grouped.sort(key=lambda x: (x[0], x[1]))
-    float_ungrouped.sort()
-
-    return (
-        [p[1] for p in string_grouped] + string_ungrouped
-        + [p[1] for p in float_grouped] + float_ungrouped
-    )
+        group = db_contents.parameter_groups.get(group_name) if group_name else None
+        priority = (group or {}).get("priority") or 999
+        return (priority, not _is_string_param(pname, entity_class, db_contents), pname)
+    return sorted(param_names, key=group_key)
 
 
 def _get_param_defs_dict(
@@ -319,11 +279,6 @@ def _make_base_name(class_name: str, drop_dims: list[str]) -> str:
     parts = class_name.split("__")
     filtered = [p for p in parts if p not in drop_dims]
     return "_".join(filtered)
-
-
-def _sheet_name_in_order(name: str, sheet_order: list[str]) -> bool:
-    """Check if a sheet name is present in the YAML sheet_order list."""
-    return name in sheet_order
 
 
 def _add_multi_index_params(layout_params: dict[str, list[str]], types: set[str], db_contents: DatabaseContents,
@@ -360,7 +315,7 @@ def _multi_index_specs(display_name: str, layout_params: dict[str, list[str]], c
 def _multi_index_spec(display_name: str, kind: str, pname: str, only: bool, classes: list[str],
                       entity_cols: list[str], param_defs: dict[str, dict], sheet_order: list[str],
                       direction_col: str | None, direction_map: dict[str, str] | None) -> SheetSpec:
-    one = only and not _sheet_name_in_order(f"{display_name}_{kind}_{pname}", sheet_order)
+    one = only and f"{display_name}_{kind}_{pname}" not in sheet_order
     spec = SheetSpec(
         sheet_name=f"{display_name}_{kind}" if one else f"{display_name}_{kind}_{pname}",
         layout="stochastic",
@@ -380,7 +335,6 @@ def build_sheet_specs(
     db_contents: DatabaseContents,
     settings: dict | None = None,
     include_groups: set[str] | None = None,
-    group_first: bool = False,
 ) -> list[SheetSpec]:
     """Build the ordered list of SheetSpec objects for all Excel sheets.
 
@@ -392,8 +346,6 @@ def build_sheet_specs(
             group are dropped.  Sheets whose column set goes empty are
             dropped, unless listed under a selected group in
             ``always_include_with_groups``.
-        group_first: Order each sheet's parameters by parameter group first (v2 format), see
-            :func:`order_parameters`.
 
     Returns:
         Ordered list of :class:`SheetSpec` objects.
@@ -508,7 +460,7 @@ def build_sheet_specs(
 
             suffix = layout_to_suffix[layout_key] if use_suffix else ""
             if not use_suffix and layout_key == "constant":
-                if _sheet_name_in_order(f"{group_name}_c", sheet_order):
+                if f"{group_name}_c" in sheet_order:
                     suffix = "_c"
 
             sheet_nm = f"{group_name}{suffix}"
@@ -754,7 +706,7 @@ def build_sheet_specs(
             # When only one layout, check sheet_order for suffix convention
             if not use_suffix:
                 candidate = f"{display_name}{layout_to_suffix[layout_key]}"
-                if _sheet_name_in_order(candidate, sheet_order):
+                if candidate in sheet_order:
                     suffix = layout_to_suffix[layout_key]
 
             sheet_nm = f"{display_name}{suffix}"
@@ -809,6 +761,14 @@ def build_sheet_specs(
             ladder_spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
             specs.append(ladder_spec)
 
+    # ---- 4b. A class without a constant sheet (timeline) has its entity existence on its first periodic sheet ----
+    with_existence = {cls for spec in specs if spec.has_entity_alternative for cls in spec.entity_classes}
+    for spec in specs:
+        if (spec.layout == "periodic" and len(spec.entity_classes) == 1
+                and spec.entity_classes[0] not in with_existence):
+            spec.has_entity_alternative = True
+            with_existence.add(spec.entity_classes[0])
+
     # ---- 5. Add special sheets ----
     specs.append(SheetSpec(
         sheet_name="scenario",
@@ -831,13 +791,6 @@ def build_sheet_specs(
         entity_columns=[],
         has_entity_alternative=False,
     ))
-    specs.append(SheetSpec(
-        sheet_name="version",
-        layout="version",
-        entity_classes=[],
-        entity_columns=[],
-        has_entity_alternative=False,
-    ))
 
     # ---- 6. Populate parameter_names using order_parameters ----
     for spec in specs:
@@ -845,7 +798,7 @@ def build_sheet_specs(
         if raw_params is None:
             continue
         primary_class: str = getattr(spec, "_primary_class", "")
-        spec.parameter_names = order_parameters(raw_params, primary_class, db_contents, group_first=group_first)
+        spec.parameter_names = order_parameters(raw_params, primary_class, db_contents)
 
         # Move pre-EA params out of parameter_names into pre_ea_params
         if spec.has_entity_alternative and spec.layout == "constant":
@@ -944,6 +897,40 @@ def fit_sheet_names(names: list[str]) -> list[str]:
     return out
 
 
+# The layouts whose writers write the markers of a null or empty value.
+MARKER_LAYOUTS = ("constant", "periodic", "timeseries", "stochastic")
+
+
+def assign_marker_homes(specs: list[SheetSpec], db_contents: DatabaseContents) -> None:
+    """Give each (class, parameter) one home sheet for its null and empty values: the first of *specs* (in sheet
+    order) of a :data:`MARKER_LAYOUTS` layout that lists the parameter for that class.  Such a value has no cells
+    of its own, so it is written once, as a marker, on that sheet (``SheetSpec.marker_params``).
+
+    Raises ValueError for a null or empty value of a parameter that is on the workbook's sheets but on none of
+    those layouts (a tier ladder), which the workbook could not carry.
+    """
+    from flextool.export_to_tabular.excel_writer._common import value_marker
+
+    homes: dict[tuple[str, str], SheetSpec] = {}
+    on_sheets: set[tuple[str, str]] = set()
+    for spec in specs:
+        for cls in spec.entity_classes:
+            for pname in (*spec.pre_ea_params, *spec.parameter_names):
+                on_sheets.add((cls, pname))
+                if spec.layout in MARKER_LAYOUTS:
+                    homes.setdefault((cls, pname), spec)
+    for spec in specs:
+        spec.marker_params = set()
+    for pair, spec in homes.items():
+        spec.marker_params.add(pair)
+    for (cls, byname, pname, alt), value in db_contents.parameter_values.items():
+        if (cls, pname) in on_sheets and (cls, pname) not in homes and value_marker(value) is not None:
+            raise ValueError(
+                f"The workbook cannot hold the {'null' if value is None else 'empty'} value of {cls} "
+                f"{', '.join(map(str, byname))} {pname} in alternative {alt}: its sheet has no place for one.  "
+                "Remove the value (or give it content) in the database and export again.")
+
+
 def _filter_specs_by_groups(
     specs: list[SheetSpec],
     db_contents: DatabaseContents,
@@ -959,7 +946,7 @@ def _filter_specs_by_groups(
     - Drops any data-layout spec that ends up with no surviving columns,
       unless its sheet name is listed under a selected group in
       ``always_include_with_groups``.
-    - Keeps ``navigate``, ``scenario``, ``alternative``, ``version`` untouched.
+    - Keeps ``navigate``, ``scenario``, ``alternative`` untouched.
     - Keeps ``link`` sheets only when every dimension class still owns a
       retained data sheet (or the link sheet itself is force-kept).
     """
@@ -979,7 +966,7 @@ def _filter_specs_by_groups(
         "constant", "periodic", "timeseries", "stochastic",
         "nested_periodic", "ladder",
     }
-    structural_layouts = {"navigate", "scenario", "alternative", "version"}
+    structural_layouts = {"navigate", "scenario", "alternative"}
 
     # Pass 1: filter data-layout specs; defer link sheets to pass 2.
     kept: list[SheetSpec] = []

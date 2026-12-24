@@ -357,12 +357,12 @@ def test_fixed_cost_notice_names_entities_whose_fixed_cost_changes(tmp_path_fact
 
 
 def _seed(step, name: str) -> dict[str, float]:
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
 
     path = Path("solve_data") / f"{name}.csv"
     provider = step.flex_data_provider
     assert _provider_has_key(provider, path), name
-    frame = _provider_read(provider, path)
+    frame = _provider_frame(provider, path)
     frame = frame.filter(pl.col(frame.columns[0]) == PLANT)
     return {str(d): float(v) for d, v in zip(frame[frame.columns[1]].to_list(), frame[frame.columns[2]].to_list())}
 

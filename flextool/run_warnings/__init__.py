@@ -12,8 +12,9 @@ level for a warning, INFO for a note), so the console, the run log and the run r
 stores the code and the number of cases with the line) all get them.  The full list of names, and the
 per-name *details*, go to the same logger at DEBUG level (a ``run_log=True`` call also writes its details to the
 run's ``_run.log`` when the debug log is off).  When nothing configured ``logging`` (the engine used
-as a library, e.g. from a notebook), Python's last-resort handler prints the warnings to stderr; the notes are
-printed there too (to see the debug lines, configure ``logging``).
+as a library, e.g. from a notebook), ``run_chain_from_db`` attaches a stderr handler for the run
+(:func:`attach_library_handler`) that prints the warnings, coded and uncoded; the notes are printed there too (to
+see the debug lines, configure ``logging``).
 
 Emitting
 --------
@@ -67,7 +68,8 @@ from flextool.run_warnings.registry import (
 __all__ = [
     "CASES_ATTR", "CODE_ATTR", "LOGGER_NAME", "MAX_NAME", "WARNINGS", "WARNINGS_DOCS_URL", "WARNINGS_PAGE",
     "WarningSpec", "add_cases_listener", "collecting", "complete_solve", "docs_url", "flush", "format_line", "note",
-    "remove_cases_listener", "start_run", "tally", "tally_lines", "uncoded_count", "warn", "warn_grouped",
+    "remove_cases_listener", "resume_counting", "start_run", "stop_counting", "tally", "tally_lines", "uncoded_count",
+    "warn", "warn_grouped",
 ]
 
 LOGGER_NAME = "flextool.warnings"
@@ -116,11 +118,48 @@ class _UncodedCounter(logging.Handler):
 _counter = _UncodedCounter()
 
 
+class _LibraryStderrHandler(logging.StreamHandler):
+    """On the root logger for the duration of a run whose caller configured no logging (the engine used as a
+    library): the run's warnings (coded and uncoded) go to stderr, as Python's last-resort handler would show them
+    if the uncoded counter did not count as a handler."""
+
+    def __init__(self) -> None:
+        super().__init__(sys.stderr)
+        self.setLevel(logging.WARNING)
+        self.setFormatter(logging.Formatter("%(message)s"))
+
+
+def attach_library_handler() -> logging.Handler | None:
+    """Attach a :class:`_LibraryStderrHandler` to the root logger when neither the root (but for the uncoded
+    counter) nor the ``flextool`` logger has a handler (a library caller of the engine); return it, or ``None`` when
+    the caller configured logging (the CLI, the GUI, pytest, a handler of its own on ``flextool``), whose handlers
+    show the warnings already.  Remove it with :func:`detach_library_handler`."""
+    root = logging.getLogger()
+    if any(h is not _counter for h in root.handlers) or logging.getLogger("flextool").handlers:
+        return None
+    handler = _LibraryStderrHandler()
+    root.addHandler(handler)
+    return handler
+
+
+def detach_library_handler(handler: logging.Handler | None) -> None:
+    """Remove the handler :func:`attach_library_handler` returned (``None``: the caller configured logging;
+    nothing to do)."""
+    if handler is not None:
+        logging.getLogger().removeHandler(handler)
+
+
+def _is_output_handler(handler: logging.Handler) -> bool:
+    """A handler that shows a note: neither the uncoded counter nor the library handler (WARNING and up only)."""
+    return handler is not _counter and not isinstance(handler, _LibraryStderrHandler)
+
+
 def _has_output_handler() -> bool:
-    """Whether a handler (other than the uncoded counter) would get a record of ``flextool.warnings``."""
+    """Whether a handler (other than the uncoded counter and the library handler) would get a record of
+    ``flextool.warnings``."""
     logger: logging.Logger | None = _logger
     while logger is not None:
-        if any(h is not _counter for h in logger.handlers):
+        if any(_is_output_handler(h) for h in logger.handlers):
             return True
         if not logger.propagate:
             return False
@@ -293,8 +332,9 @@ def _deliver(code: str, names: list[str], fmt: dict[str, Any], solve: str | None
         for listener in list(_case_listeners):
             try:
                 listener(code, len(extra))
-            except Exception:  # noqa: BLE001 - a listener must not break a warning
-                _logger.debug("a case listener failed", exc_info=True)
+            except Exception:  # noqa: BLE001 - the record's count must not stop the run; the loss is said
+                _logger.warning("The run record could not add %d case(s) of %s; its count of %s is short of the "
+                                "run's tally.", len(extra), code, code, exc_info=True)
         _logger.debug("%s also in solve '%s': %s", code, solve, "; ".join(extra))
         new = set(extra)
         kept = [(name, text) for name, text in details if name is None or name in new]
@@ -409,9 +449,22 @@ def start_run() -> None:
         _named.clear()
         _cases.clear()
         _uncoded = 0
-        root = logging.getLogger()
-        if _counter not in root.handlers:
-            root.addHandler(_counter)
+    resume_counting()
+
+
+def resume_counting() -> None:
+    """Count uncoded warnings again (after :func:`stop_counting`) without forgetting the run's count: the
+    command line counts its output stage, which follows the engine's run, into the same tally."""
+    root = logging.getLogger()
+    if _counter not in root.handlers:
+        root.addHandler(_counter)
+
+
+def stop_counting() -> None:
+    """Take the uncoded counter off the root logger (the end of a run, whatever handlers the caller has): a
+    handler on the root logger, even one that only counts, keeps Python's last-resort handler from showing the
+    warnings of a logger the caller did not configure.  :func:`uncoded_count` keeps the run's count."""
+    logging.getLogger().removeHandler(_counter)
 
 
 def tally() -> dict[str, int]:

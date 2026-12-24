@@ -431,7 +431,7 @@ def test_output_node_dt_column(tmp_path_factory):
                   output_config_path=str(REPO / "flextool" / "schemas" / "default_plots.yaml"), write_methods=["csv"],
                   fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
                   solution=step.solution, solve_name=step.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps],
+                  flex_data=step.flex_data,
                   flex_data_provider=FlexDataProvider(), debug=True)
     nd = pd.read_csv(next((wf / "output_csv").rglob("node__dt.csv")), header=[0, 1])
     col = [c for c in nd.columns if c[0] == "battery" and c[1] == "Self discharge"][0]

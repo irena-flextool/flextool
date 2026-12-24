@@ -1,6 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._solver_noise import snap_within_expr
+from flextool.process_outputs.drop_levels import run_periods
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
 from flextool.process_outputs.out_storage import (
     by_storage,
@@ -99,20 +100,7 @@ def _process_capacity(par, s, v, r, processes: list, level: str) -> pd.DataFrame
     """``(<level>, period)`` × existing, invested, in_construction, divested, total of the units or connections
     *processes*."""
 
-    # Get all periods.  Sort periods deterministically: the nested cascade unions
-    # ``d_realize_dispatch_or_invest`` across rolls and the invest
-    # parent step's invest_periods come from a Polars ``.unique()``
-    # call whose row order is hash-partitioned and unstable across
-    # processes (see read_sets.py invest_periods_list build).  An
-    # explicit sort here is the row-ordering guarantee the period-
-    # indexed CSV writers depend on.
-    if hasattr(s.d_realize_dispatch_or_invest, 'get_level_values') \
-            and 'period' in (s.d_realize_dispatch_or_invest.names or []):
-        periods = sorted(set(
-            s.d_realize_dispatch_or_invest.get_level_values('period')
-        ))
-    else:
-        periods = sorted(set(s.d_realize_dispatch_or_invest))
+    periods = run_periods(s)
 
     # Create base dataframe with all combinations (process, period order)
     index = pd.MultiIndex.from_product([processes, periods], names=[level, 'period'])
@@ -155,15 +143,7 @@ def storage_capacity(par, s, v, r, debug):
     """Energy capacity of each storage by period (MWh): its state node's capacity, keyed by the storage
     (:func:`flextool.process_outputs.out_storage.by_storage`)."""
 
-    # Get all periods and filter to node_state entities.
-    # See unit_capacity above for the deterministic-period-order rationale.
-    if hasattr(s.d_realize_dispatch_or_invest, 'get_level_values') \
-            and 'period' in (s.d_realize_dispatch_or_invest.names or []):
-        periods = sorted(set(
-            s.d_realize_dispatch_or_invest.get_level_values('period')
-        ))
-    else:
-        periods = sorted(set(s.d_realize_dispatch_or_invest))
+    periods = run_periods(s)
     nodes = list(s.node_state)
 
     # Create base dataframe with all combinations (node, period order)
@@ -210,14 +190,6 @@ def storage_capacity(par, s, v, r, debug):
 RETIREMENT_CAUSES = ("end_of_life", "economic", "replaced", "extended")
 _COHORT_ROWS = ("cohort", "kind", "period_online", "period_end_of_life", "period")
 _CLASSES = (("unit", "process_unit"), ("connection", "process_connection"), ("storage", "node_state"))
-
-
-def _realized_periods(s) -> list[str]:
-    """The periods of the capacity tables (``d_realize_dispatch_or_invest``), sorted as they sort them."""
-    periods = s.d_realize_dispatch_or_invest
-    if hasattr(periods, 'get_level_values') and 'period' in (periods.names or []):
-        periods = periods.get_level_values('period')
-    return sorted({str(d) for d in periods})
 
 
 def retirement_causes(cohorts, periods: list[str], floor=None):
@@ -298,7 +270,7 @@ def cohort_capacity(par, s, v, r, debug):
     frame = getattr(v, 'cohort_capacity', None)
     if frame is None or frame.height == 0:
         return []
-    periods = _realized_periods(s)
+    periods = run_periods(s)
     rows = frame.filter(pl.col("d").is_in(periods))
     capacity_floor = getattr(r, 'capacity_floor_d', None)
     floor = None

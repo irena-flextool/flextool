@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import polars as pl
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_key, _read_singles
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read, _read_unitsize
 from flextool.engine.preprocess.flex_data._container import FlexData
 
@@ -13,51 +13,22 @@ from flextool.engine.preprocess.flex_data._container import FlexData
 def _load_handoff_aux_pair(path: Path, expected: tuple[str, str],
                             *,
                             provider: "object | None" = None) -> "pl.DataFrame | None":
-    """Gap F final — load a 2-col handoff-auxiliary CSV into a polars
+    """Load a 2-col handoff-auxiliary CSV into a polars
     frame, tolerating empty / missing files.  ``expected`` lists the two
     canonical column names the caller wants; we select them and drop
     anything else.  Returns ``None`` when the file is missing, empty,
     or doesn't carry the expected columns.
     """
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
+    name = _provider_key(path)
     if not _provider_has(provider, name, path):
         return None
-    try:
-        df = _provider_read(provider, name, path)
-    except pl.exceptions.NoDataError:
-        return None
+    df = _provider_read(provider, name, path)
     if df.height == 0:
         return None
     a, b = expected
     if a not in df.columns or b not in df.columns:
         return None
     return df.select(a, b)
-
-
-def _read_period_set(path: Path,
-                       *,
-                       provider: "object | None" = None) -> set[str]:
-    """Read a single-column period CSV (header row, then one period per row)."""
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    name = _provider_key(path)
-    if not _provider_has(provider, name, path):
-        return set()
-    try:
-        df = _provider_read(provider, name, path)
-    except pl.exceptions.NoDataError:
-        return set()
-    out: set[str] = set()
-    if df.width == 0:
-        return out
-    col0 = df.columns[0]
-    for value in df.get_column(col0):
-        c0 = _cell_str(value)
-        if c0:
-            out.add(c0)
-    return out
 
 
 def _read_realize_invest_periods(path: Path,
@@ -68,7 +39,7 @@ def _read_realize_invest_periods(path: Path,
 
     Empty file or missing → empty set (treat as: nothing realized this solve).
     """
-    return _read_period_set(path, provider=provider)
+    return set(_read_singles(path, provider=provider))
 
 
 def _read_unitsize_long(work_folder: Path,
@@ -89,40 +60,9 @@ def _read_unitsize_long(work_folder: Path,
     key = "solve_data/p_entity_unitsize"
     if not _provider_has(provider, key, src):
         return out
-    try:
-        df = _read_unitsize(src, provider=provider)
-    except Exception:  # noqa: BLE001 — best-effort fallback
-        return out
+    df = _read_unitsize(src, provider=provider)
     for r in df.iter_rows(named=True):
-        try:
-            out[str(r["e"])] = float(r["value"])
-        except (TypeError, ValueError):
-            continue
-    return out
-
-
-def _read_singles_csv(path: Path,
-                       *,
-                       provider: "object | None" = None) -> list[str]:
-    """Read a single-column CSV (header row, then one value per row)."""
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    name = _provider_key(path)
-    if not _provider_has(provider, name, path):
-        return []
-    try:
-        df = _provider_read(provider, name, path)
-    except pl.exceptions.NoDataError:
-        return []
-    if df.width == 0:
-        return []
-    col0 = df.columns[0]
-    out: list[str] = []
-    for value in df.get_column(col0):
-        c0 = _cell_str(value)
-        if c0:
-            out.append(c0)
+        out[str(r["e"])] = float(r["value"])
     return out
 
 
@@ -133,7 +73,7 @@ def _step_duration_frame(
 ) -> "pl.DataFrame | None":
     """Return the (period/d, time/t, value) frame for p_step_duration.
 
-    Phase 4 (Gap F) — prefer ``flex_data.p_step_duration`` (in-memory)
+    Prefer ``flex_data.p_step_duration`` (in-memory)
     over the workdir's ``p_step_duration.csv``.  ``flex_data`` Param
     frames use (d, t, value); the CSV uses (period, time, value).
     Callers tolerate either schema.
@@ -143,10 +83,7 @@ def _step_duration_frame(
     p = sd / "p_step_duration.csv"
     if not _provider_has(provider, "solve_data/p_step_duration", p):
         return None
-    try:
-        return _provider_read(provider, "solve_data/p_step_duration", p)
-    except pl.exceptions.NoDataError:
-        return None
+    return _provider_read(provider, "solve_data/p_step_duration", p)
 
 
 def _realized_dispatch_frame(
@@ -154,7 +91,7 @@ def _realized_dispatch_frame(
     *,
     provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
-    """Gap F final — prefer ``flex_data.realized_dispatch`` (in-memory)
+    """Prefer ``flex_data.realized_dispatch`` (in-memory)
     over the workdir's ``realized_dispatch.csv``.
     """
     if flex_data is not None and getattr(flex_data, "realized_dispatch", None) is not None:
@@ -172,8 +109,8 @@ def _last_realized_step(sd: Path, flex_data: "FlexData | None", *,
                         provider: "object | None" = None) -> "tuple[str, str] | None":
     """The last realized ``(d, t)`` of a solve in time: the last row of ``solve_data/realized_dispatch`` in its
     emitted (solve-step) order — the committed jump-end of the realized trunk.  Only when that key is absent
-    (unit-test synthesis without a real solve) the ``(d, t)``-sorted last row of ``flex_data.realized_dispatch``
-    (the forecast-expanded set, whose sort order need not be chronological).  The carriers of the next roll
+    (unit-test synthesis without a real solve) the last step in solve order (``flex_data.dt``) of
+    ``flex_data.realized_dispatch`` (the forecast-expanded set).  The carriers of the next roll
     (``roll_end_state``, ``roll_end_online``, ``roll_end_flow``) are read at this step."""
     frame = None
     emitted = False
@@ -193,14 +130,19 @@ def _last_realized_step(sd: Path, flex_data: "FlexData | None", *,
     t_col = "step" if "step" in cols else "t"
     pairs = frame.select(pl.col(d_col).cast(pl.Utf8).alias("d"), pl.col(t_col).cast(pl.Utf8).alias("t"))
     if not emitted:
-        pairs = pairs.unique().sort(["d", "t"])
+        from flextool.engine.preprocess._step_relations import step_position
+        if flex_data.dt is None:
+            raise ValueError("_last_realized_step: realized_dispatch without the solve's steps (dt)")
+        pairs = pairs.unique().join(step_position(flex_data.dt), on=["d", "t"], how="inner").sort("pos")
+        if pairs.height == 0:
+            raise ValueError("_last_realized_step: no realized step of realized_dispatch is a step of the solve")
     return pairs["d"][-1], pairs["t"][-1]
 
 
 def _committed_fan_online_cells(sd: Path, flex_data: "FlexData | None", *,
                                 provider: "object | None" = None) -> "pl.DataFrame | None":
     """``(label, d_ref, t)`` Utf8, chronological: the cells a solve commits inside a forecasts-only fan on which
-    units online are tied, each at the forecast whose value the tie holds (the first sorted forecast ``d_ref``).
+    units online are tied, each at the forecast whose value the tie holds (the reference forecast ``d_ref``).
 
     Inside a fan the solve realizes no dispatch (``realized_dispatch`` holds no fan cell; a split realization
     roll's label dispatches its jump under its own name and commits nothing in the fan), but the families tied

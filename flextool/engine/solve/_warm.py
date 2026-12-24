@@ -22,8 +22,7 @@ they are always rebuilt.  The solver configuration (HiGHS options, autoscale
 mode, ``user_bound_scale``, objective scale) is compared by the orchestrator,
 which owns it.
 
-Consumed by ``_orchestration/_cascade.py::_drive_cascade``.  Re-exported as module
-attributes on ``chain.py`` for backward compatibility.
+Consumed by ``_orchestration/_cascade.py::_drive_cascade``.
 """
 from __future__ import annotations
 
@@ -125,9 +124,8 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "storage_bind_within_timeblock", "storage_bind_forward_only",
     "storage_bind_within_solve", "storage_bind_within_period", "dtttdt_within_period",
     "storage_bind_within_solve_blended_weights",
-    # Phase D — landed with the new variant's constraint wiring.
     "storage_bind_forward_only_blended_weights",
-    # Phase E — landed with the per-period cyclic-closure variant.
+    # Per-period cyclic-closure variant.
     "storage_bind_within_period_blended_weights",
     "storage_fix_start", "storage_fix_end", "storage_solve_at_model_end", "storage_rp_chain_at_model_end",
     "storage_roll_end",
@@ -170,7 +168,7 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     # Cumulative invest / group invest.
     "ed_invest_cumulative",
     "group_entity", "g_invest_total", "g_divest_total",
-    "g_invest_cumulative", "gd_invest_period", "gd_divest_period",
+    "g_invest_cumulative", "g_invest_period", "g_divest_period",
     "group_process_node",
     # Delays.
     "process_delayed", "process_delayed__duration",

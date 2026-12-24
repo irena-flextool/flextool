@@ -1,8 +1,7 @@
-"""Slice D — Phase D2: invest-axis branch expansion + per-period anchor map.
+"""Recourse investment: invest-axis branch expansion + per-period anchor map.
 
-Design: ``specs/sliceD_recourse_invest_design.md`` §3 (A) / §4 (B) / §18 D2.
 Solver-free unit coverage of the two mechanisms; the full flag-on cascade
-objective gate lands at D5.
+objective is pinned in ``test_recourse_invest_gate``.
 """
 from __future__ import annotations
 

@@ -9,7 +9,7 @@ E 100, F 22.5, efficiency 0.81 (0.9 each way).  The R1 load: 2 steps, elec [0, -
 at the start.
 
 A charge profile or coefficient acts on the charge measured into the storage, a discharge one on the discharge
-measured at the node (D46), as the sizes.
+measured at the node, as the sizes.
 """
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ def test_round_trip_charge_coefficient_in_the_storage_unit(tmp_path_factory) -> 
     assert flows[("S|flow", "S|state", "elec")][:2] == pytest.approx([0.0, 0.015], abs=1e-9)
 
 
-# ── CM: the capacity margin counts a built-in storage by its flows (D23) ────────────────────────────────────────
+# ── CM: the capacity margin counts a built-in storage by its flows ──────────────────────────────────────────────
 #
 # One step in an investment solve; elec -50; cheap 60 MW (firm, counted at its capacity); group cm {elec} with an
 # absolute margin of 20 MW.  The row: 60 - cheap + (discharge - charging draw at elec) >= 20 with cheap = 50 + draw -

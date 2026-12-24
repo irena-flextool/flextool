@@ -1,4 +1,4 @@
-"""Solver settings of this computer, never of a project or database (item 240 B1, B2, B3).
+"""Solver settings of this computer, never of a project or database (item 240).
 
 ``<user config folder>/solver_settings.json`` (:func:`flextool.user_dirs.user_config_dir`, ``"format": 1``) holds:
 
@@ -6,7 +6,7 @@
   list of the solver's parameters (:mod:`flextool.engine.solve._solver_catalogue`) are taken from input databases.
   Off by default.  ``FLEXTOOL_ALLOW_UNLISTED_SOLVER_PARAMETERS`` = ``1`` / ``0`` (also ``true`` / ``false``,
   ``yes`` / ``no``) wins over the file.
-- ``trusted_workspaces`` (a list of folders): the workspaces and GUI projects this computer set up (B3).  A
+- ``trusted_workspaces`` (a list of folders): the workspaces and GUI projects this computer set up.  A
   ``solver_config/`` folder that a run finds on its own (next to the input database, in the project or workspace
   of a project database, in the Spine Toolbox project folder, in the current folder, or the FlexTool window's
   project and workspace) has its option files trusted (file paths, server settings) only when the folder it is
@@ -22,7 +22,7 @@
   and a file changed since is trusted only when this account wrote it and no other account can change it
   (:class:`FolderTrust`, review b2b3 M1).  Entries must be full paths (L1).
 - ``wrappers`` (``{"cplex": ["/usr/local/bin/lic_hold", "--queue", "opt"], ...}``): a program that starts in
-  front of a commercial solver's program (B2), for example to hold a floating licence or to lower the solver's
+  front of a commercial solver's program, for example to hold a floating licence or to lower the solver's
   priority.  ``FLEXTOOL_SOLVER_WRAPPER_<SOLVER>`` wins over the file: a JSON list, or one program path (never
   split); empty or ``[]`` means no wrapper.  :func:`check_wrapper` holds the rules.
 
@@ -190,7 +190,8 @@ def allow_unlisted_record(environ: Mapping[str, str] | None = None) -> dict[str,
 def update_settings_file(change: Callable[[dict], None], path: Path | None = None) -> None:
     """Read the settings file, let *change* edit its content in place, and write it back (under its lock, through a
     temporary file).  A damaged file, or one of a newer format, is not replaced: :class:`LocalSolverSettingsError`."""
-    from flextool.assistant._files import LockTimeout, locked, write_text_atomic
+    from flextool._atomic_write import write_text_atomic
+    from flextool.assistant._files import LockTimeout, locked
 
     path = settings_path() if path is None else path
     try:
@@ -207,7 +208,7 @@ def update_settings_file(change: Callable[[dict], None], path: Path | None = Non
         raise LocalSolverSettingsError(f"FlexTool cannot write its solver settings file {path} ({exc}).") from exc
 
 
-# --- workspaces this computer set up (B3) --------------------------------------------------------------------
+# --- workspaces this computer set up -------------------------------------------------------------------------
 #
 # An entry is ``{"path": <workspace_key>, "id": [st_dev, st_ino] | null, "files": {"<solver>.opt": sha256}}``:
 # the folder's path, the identity of the folder that was trusted at that path (review b2b3 M1: a folder put at
@@ -748,7 +749,7 @@ def apply_settings(
             _put_entry(data, folder, entry)
 
 
-# --- solver wrapper (B2) -----------------------------------------------------------------------------------------
+# --- solver wrapper ----------------------------------------------------------------------------------------------
 
 
 def wrapper_env_name(solver: str) -> str:
@@ -770,8 +771,7 @@ class SolverWrapper:
 
     def shown(self) -> str:
         """How the run log shows the wrapper: the program and the number of its arguments, never the arguments
-        (review b2b3 L3, a change of D7: the AI assistant can send the run log to its provider, and an argument
-        can be a licence token).  The full list is in the run record only (:meth:`record`), which stays on this
+        (the AI assistant can send the run log to its provider, and an argument can be a licence token).  The full list is in the run record only (:meth:`record`), which stays on this
         computer and is scrubbed to the same form when a project is exported."""
         count = len(self.argv) - 1
         return f"{self.program} with {count} argument{'' if count == 1 else 's'}"
@@ -882,30 +882,3 @@ def solver_wrapper(solver: str, environ: Mapping[str, str] | None = None) -> Sol
     return SolverWrapper(solver, check_wrapper(value, source=source), source)
 
 
-def set_solver_wrapper(solver: str, argv: list[str] | tuple[str, ...] | None, path: Path | None = None) -> None:
-    """Write the wrapper of *solver* to the settings file (``None`` or empty: remove it), after
-    :func:`check_wrapper`."""
-    if solver not in WRAPPER_SOLVERS:
-        raise ValueError(f"no solver wrapper for {solver!r}")
-    path = settings_path() if path is None else path
-    value = list(check_wrapper(list(argv), source=str(path))) if argv else None
-
-    def change(data: dict) -> None:
-        wrappers = data.get(WRAPPERS_KEY)
-        wrappers = dict(wrappers) if isinstance(wrappers, dict) else {}
-        if value is None:
-            wrappers.pop(solver, None)
-        else:
-            wrappers[solver] = value
-        data[WRAPPERS_KEY] = wrappers
-
-    update_settings_file(change, path)
-
-
-def set_allow_unlisted_parameters(value: bool, path: Path | None = None) -> None:
-    """Write ``allow_unlisted_parameters`` to the settings file."""
-
-    def change(data: dict) -> None:
-        data["allow_unlisted_parameters"] = bool(value)
-
-    update_settings_file(change, path)

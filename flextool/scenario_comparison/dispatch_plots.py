@@ -1,14 +1,15 @@
 """Dispatch area plots: render and save stacked-area dispatch plots for nodeGroups and nodes."""
 
 import logging
+from typing import NamedTuple
 
 import pandas as pd
 from pathlib import Path
 import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import numpy as np
 
-from flextool import project_paths
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import TimeSeriesResults, DispatchMappings
 from flextool.scenario_comparison.dispatch_data import (
@@ -158,24 +159,56 @@ STEP_PLOT_DRAWING_IN = 2.8
 STEP_PLOT_BELOW_IN = 0.8
 
 
-def step_plot_height(max_height_in: float | None) -> tuple[float, float, float]:
-    """``(figure height in inches, axes bottom, axes height)``, the last two as fractions of the figure height, of a
-    dispatch or ramp-envelope figure on a plot area *max_height_in* inches tall.
+class StepPlotLayout(NamedTuple):
+    """The size of a dispatch or ramp-envelope figure in inches and its axes rectangle (fractions of the figure)."""
 
-    The drawing area is a maximum: it shrinks, in whole tenths of an inch and not below
-    :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`, until the figure fits (shorter than that the plot area
-    scrolls); the labels and the title keep their size.  ``None`` (a file written to disk) or an area that holds
-    the whole figure: 4 in, the axes from 0.2 to 0.9 of it.
+    width: float
+    height: float
+    rect: tuple[float, float, float, float]
+
+
+def step_plot_layout(area: tuple[float | None, float | None] | None, width_in: float, left: float,
+                     axes_width: float) -> StepPlotLayout:
+    """The layout of a dispatch or ramp-envelope figure, *width_in* inches wide with its axes from *left* over
+    *axes_width* of it (fractions; the y-label and tick labels to the left, the legend to the right), on a plot
+    area ``(width, height)`` inches (``None``: a file written to disk).
+
+    The drawing area is a maximum in both directions: its width shrinks, in whole tenths of an inch and not below
+    :data:`~flextool.plot_outputs.fit_area.MIN_DRAWING_WIDTH_IN`, and its height (2.8 in) not below
+    :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`, until the figure fits (smaller areas scroll); the
+    margins, labels, legend and title keep their size in inches.  An area that holds the whole figure (or none):
+    *width_in* × 4 in, the axes from 0.2 to 0.9 of the height.
     """
-    from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN, fitted_length
+    from flextool.plot_outputs.fit_area import MIN_DRAWING_WIDTH_IN, MIN_FREE_LENGTH_IN, fitted_length
 
-    if max_height_in is not None:
-        fixed = STEP_PLOT_HEIGHT_IN - STEP_PLOT_DRAWING_IN
-        drawing = fitted_length(STEP_PLOT_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: d + fixed, max_height_in)
+    max_width_in, max_height_in = area or (None, None)
+    fig_w, x0, ax_w = width_in, left, axes_width
+    if max_width_in is not None:
+        left_in = left * width_in
+        fixed_w = width_in - axes_width * width_in
+        drawing = fitted_length(axes_width * width_in, MIN_DRAWING_WIDTH_IN, lambda d: d + fixed_w, max_width_in)
         if drawing is not None:
-            fig_h = drawing + fixed
-            return fig_h, STEP_PLOT_BELOW_IN / fig_h, drawing / fig_h
-    return STEP_PLOT_HEIGHT_IN, 0.2, 0.7
+            fig_w = drawing + fixed_w
+            x0, ax_w = left_in / fig_w, drawing / fig_w
+    fig_h, y0, ax_h = STEP_PLOT_HEIGHT_IN, 0.2, 0.7
+    if max_height_in is not None:
+        fixed_h = STEP_PLOT_HEIGHT_IN - STEP_PLOT_DRAWING_IN
+        drawing = fitted_length(STEP_PLOT_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: d + fixed_h, max_height_in)
+        if drawing is not None:
+            fig_h = drawing + fixed_h
+            y0, ax_h = STEP_PLOT_BELOW_IN / fig_h, drawing / fig_h
+    return StepPlotLayout(fig_w, fig_h, (x0, y0, ax_w, ax_h))
+
+
+def new_step_figure(area: tuple[float | None, float | None] | None, width_in: float, left: float,
+                    axes_width: float) -> tuple[Figure, Axes]:
+    """A dispatch or ramp-envelope figure and its axes laid out by :func:`step_plot_layout`.  The figure keeps the
+    configured size as ``flextool_step_size`` ``(width_in, left, axes_width)``: the result viewer re-fits it to a
+    resized plot area."""
+    layout = step_plot_layout(area, width_in, left, axes_width)
+    fig = Figure(figsize=(layout.width, layout.height))
+    fig.flextool_step_size = (width_in, left, axes_width)
+    return fig, fig.add_axes(list(layout.rect))
 
 
 def _build_dispatch_figure(
@@ -187,12 +220,12 @@ def _build_dispatch_figure(
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
     break_times: pd.MultiIndex | None = None,
-    max_height_in: float | None = None,
+    area: tuple[float | None, float | None] | None = None,
 ) -> plt.Figure | None:
     """Build a dispatch stacked-area Figure and return it (without saving or closing).
 
-    Returns None if there's nothing to plot.  *max_height_in* (the plot area's height on screen) fits the drawing
-    area's height to it (:func:`step_plot_height`).
+    Returns None if there's nothing to plot.  *area* (the plot area's ``(width, height)`` in inches on screen) fits
+    the drawing area to it (:func:`step_plot_layout`).
     """
     from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
 
@@ -229,13 +262,10 @@ def _build_dispatch_figure(
 
     plot_width = 10
     fig_width = plot_width + legend_width_in + 0.3
-    fig_height, axes_bottom, axes_height = step_plot_height(max_height_in)
-    fig = Figure(figsize=(fig_width, fig_height))
-
     # Position axes to leave room for legend on the right
     left_margin = 0.08
     right_margin = (legend_width_in + 0.2) / fig_width
-    ax = fig.add_axes([left_margin, axes_bottom, 1.0 - left_margin - right_margin, axes_height])
+    fig, ax = new_step_figure(area, fig_width, left_margin, 1.0 - left_margin - right_margin)
 
     # Plot area chart.  A timeline-break row (all NaN) is a gap: nothing is
     # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is
@@ -340,7 +370,6 @@ def plot_dispatch_area(
     ylabel: str = "MWh/h",
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
-    show_plot: bool = False,
     ylim: tuple[float, float] | None = None,
     break_times: pd.MultiIndex | None = None,
     write_plot_data: bool = False,
@@ -371,175 +400,7 @@ def plot_dispatch_area(
         except Exception as exc:  # an opt-in side output must never stop the plotting
             logger.warning("Plot data CSV %s not written: %s", csv_path, exc)
 
-    if show_plot:
-        plt.show()
     plt.close(fig)
-
-
-def compute_dispatch_metadata_for_scenario(
-    results: TimeSeriesResults,
-    mappings: DispatchMappings,
-    scenario: str,
-    timeline: tuple[int, int] = (0, 168),
-) -> dict:
-    """Compute dispatch ylims + column order for ONE scenario.
-
-    Returns a dict suitable for JSON serialization::
-
-        {
-            "nodeGroups": {
-                "GroupName": {
-                    "ylim": [ymin, ymax],
-                    "columns": ["col1", "col2", ...]
-                },
-                ...
-            }
-        }
-
-    No margin is applied here; downstream union code adds it. Call sites
-    persist this to ``<project>/output_parquet/<scenario>/_dispatch_metadata.json``.
-    """
-    dispatch_groups_df = mappings.dispatch_groups
-    node_groups: list[str] = []
-    if dispatch_groups_df is not None and not dispatch_groups_df.empty:
-        node_groups = list(dispatch_groups_df['group'].unique())
-
-    meta: dict = {"nodeGroups": {}}
-    for ng in node_groups:
-        df_dispatch, inflow = prepare_dispatch_data(
-            results, mappings, scenario, ng,
-        )
-        if df_dispatch is not None and not df_dispatch.empty:
-            ymin, ymax = _compute_ylim(df_dispatch, timeline, inflow)
-            meta["nodeGroups"][ng] = {
-                "ylim": [float(ymin), float(ymax)],
-                "columns": [str(c) for c in df_dispatch.columns],
-            }
-    return meta
-
-
-def _fold_per_scenario_metadata(
-    per_scen_meta: dict,
-    ng_ylims: dict[str, tuple[float, float]],
-    ng_columns: dict[str, list[str]],
-) -> None:
-    """Fold a per-scenario metadata dict into running ylims/columns dicts.
-
-    Mutates *ng_ylims* and *ng_columns* in place with the union (min/max
-    ylim, columns extended in first-seen order).  No margin is applied
-    here — callers add the margin once after folding all scenarios.
-    """
-    for ng, entry in per_scen_meta.get("nodeGroups", {}).items():
-        ylim = entry.get("ylim")
-        columns = entry.get("columns") or []
-        if not ylim or len(ylim) < 2:
-            continue
-        ymin, ymax = float(ylim[0]), float(ylim[1])
-        if ng in ng_ylims:
-            ng_ylims[ng] = (
-                min(ng_ylims[ng][0], ymin),
-                max(ng_ylims[ng][1], ymax),
-            )
-            for col in columns:
-                if col not in ng_columns[ng]:
-                    ng_columns[ng].append(col)
-        else:
-            ng_ylims[ng] = (ymin, ymax)
-            ng_columns[ng] = list(columns)
-
-
-def compute_dispatch_metadata(
-    results: TimeSeriesResults,
-    mappings: DispatchMappings,
-    scenarios: list[str],
-    timeline: tuple[int, int] = (0, 168),
-) -> dict:
-    """Compute cross-scenario ylims and column order per nodeGroup.
-
-    Returns a dict suitable for JSON serialization::
-
-        {
-            "nodeGroups": {
-                "GroupName": {
-                    "ylim": [ymin, ymax],
-                    "columns": ["col1", "col2", ...]
-                },
-                ...
-            }
-        }
-    """
-    ng_ylims: dict[str, tuple[float, float]] = {}
-    ng_columns: dict[str, list[str]] = {}
-
-    for scenario in scenarios:
-        per_scen = compute_dispatch_metadata_for_scenario(
-            results, mappings, scenario, timeline,
-        )
-        _fold_per_scenario_metadata(per_scen, ng_ylims, ng_columns)
-
-    # Add margin
-    for key, (ymin, ymax) in ng_ylims.items():
-        margin = (ymax - ymin) * 0.05
-        ng_ylims[key] = (ymin - margin, ymax + margin)
-
-    meta: dict = {"nodeGroups": {}}
-    for ng, ylim in ng_ylims.items():
-        meta["nodeGroups"][ng] = {
-            "ylim": list(ylim),
-            "columns": ng_columns.get(ng, []),
-        }
-    return meta
-
-
-def union_dispatch_metadata(
-    project_path: Path,
-    scenarios: list[str],
-    margin_fraction: float = 0.05,
-) -> dict:
-    """Union per-scenario _dispatch_metadata.json files into a single
-    cross-scenario manifest.
-
-    Reads ``<project>/output_parquet/<scenario>/_dispatch_metadata.json``
-    for each scenario in *scenarios*; missing files contribute nothing
-    (silently skipped, like Phase C's availability union).
-
-    Returns a dict matching the same schema as ``compute_dispatch_metadata``
-    (with the 5% ylim margin applied at the union level), or
-    ``{"nodeGroups": {}}`` if no per-scenario files exist.
-    """
-    import json as _json
-
-    project_path = Path(project_path)
-    ng_ylims: dict[str, tuple[float, float]] = {}
-    ng_columns: dict[str, list[str]] = {}
-
-    for scenario in scenarios:
-        meta_path = (
-            project_paths.parquet_dir(project_path) / scenario / "_dispatch_metadata.json"
-        )
-        if not meta_path.is_file():
-            continue
-        try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                per_scen = _json.load(f)
-        except (OSError, _json.JSONDecodeError):
-            continue
-        if not isinstance(per_scen, dict):
-            continue
-        _fold_per_scenario_metadata(per_scen, ng_ylims, ng_columns)
-
-    # Add margin at the union level
-    for key, (ymin, ymax) in ng_ylims.items():
-        margin = (ymax - ymin) * margin_fraction
-        ng_ylims[key] = (ymin - margin, ymax + margin)
-
-    meta: dict = {"nodeGroups": {}}
-    for ng, ylim in ng_ylims.items():
-        meta["nodeGroups"][ng] = {
-            "ylim": list(ylim),
-            "columns": ng_columns.get(ng, []),
-        }
-    return meta
 
 
 def create_dispatch_plots(
@@ -547,7 +408,6 @@ def create_dispatch_plots(
     mappings: DispatchMappings,
     plot_dir: str | Path,
     scenarios: list[str],
-    show_plot: bool = False,
     write_xlsx: bool = False,
     plot_rows: list[int] | tuple[int, int] | None = None,
     break_times: pd.MultiIndex | dict[str, pd.MultiIndex] | None = None,
@@ -658,11 +518,14 @@ def create_dispatch_plots(
     )
     nodes = available_dispatch_nodes(results) if debug else []
 
+    # Each (scenario, group) and (scenario, node) frame is built once: the y-limits and the column union below,
+    # then the plots.
+    ng_frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]] = {}
+    node_frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]] = {}
     for scenario in scenarios:
         for ng in node_groups:
-            df_dispatch, inflow = prepare_dispatch_data(
-                results, mappings, scenario, ng,
-                colors=colors, config_order=config_order,
+            df_dispatch, inflow = ng_frames[(scenario, ng)] = prepare_dispatch_data(
+                results, mappings, scenario, ng, config_order=config_order,
             )
             if df_dispatch is not None and not df_dispatch.empty:
                 ymin, ymax = _compute_ylim(df_dispatch, timeline, inflow)
@@ -677,7 +540,7 @@ def create_dispatch_plots(
                     ng_columns[ng] = list(df_dispatch.columns)
 
         for node in nodes:
-            df_node, inflow_node = prepare_node_dispatch_data(
+            df_node, inflow_node = node_frames[(scenario, node)] = prepare_node_dispatch_data(
                 results, scenario, node
             )
             if df_node is not None and not df_node.empty:
@@ -722,10 +585,7 @@ def create_dispatch_plots(
 
         # Plot nodeGroup dispatches
         for ng in node_groups:
-            df_dispatch, inflow = prepare_dispatch_data(
-                results, mappings, scenario, ng,
-                colors=colors, config_order=config_order,
-            )
+            df_dispatch, inflow = ng_frames[(scenario, ng)]
 
             has_dispatch = df_dispatch is not None and not df_dispatch.empty
             has_demand = inflow is not None and not inflow.empty
@@ -760,7 +620,6 @@ def create_dispatch_plots(
                     ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), group=ng),
                     colors=colors,
                     timeline=timeline,
-                    show_plot=show_plot,
                     ylim=ng_ylims.get((scenario, ng)),
                     break_times=scenario_breaks,
                     write_plot_data=write_plot_data,
@@ -773,9 +632,7 @@ def create_dispatch_plots(
 
         # Plot individual node dispatches
         for node in nodes:
-            df_node, inflow_node = prepare_node_dispatch_data(
-                results, scenario, node
-            )
+            df_node, inflow_node = node_frames[(scenario, node)]
             has_node_dispatch = df_node is not None and not df_node.empty
             has_node_demand = inflow_node is not None and not inflow_node.empty
             if has_node_dispatch or has_node_demand:
@@ -804,7 +661,6 @@ def create_dispatch_plots(
                     ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), node=node),
                     colors=colors,
                     timeline=timeline,
-                    show_plot=show_plot,
                     ylim=node_ylims.get((scenario, node)),
                     break_times=scenario_breaks,
                     write_plot_data=write_plot_data,

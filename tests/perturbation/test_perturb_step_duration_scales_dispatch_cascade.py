@@ -1,7 +1,6 @@
 """Tier 6 perturbation test #5 — step_duration on storage dynamics.
 
-Δ.22 — ported to the native-cascade harness.  Mutation targets
-``FlexData.p_step_duration`` (dims ``(d, t)``) directly.
+Mutation targets ``FlexData.p_step_duration`` (dims ``(d, t)``) directly.
 
 The spec's original prediction (``obj × 2`` from doubling
 ``step_duration``) was wrong: in flextool every operational obj term

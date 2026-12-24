@@ -13,9 +13,9 @@ Expected values, by hand:
 * v3.0.0 ``docs/reference.md``: ``is_active`` "(if not defined, then not active)", for the reserves "Empty indicates
   not allowed"; ``docs/index.md``: "``is_active`` must be defined in order to include the constraint";
 * v56 (``_migrate_v56_reactivate_is_enabled_parameter``): an ``is_active`` value becomes ``is_enabled`` in its
-  alternative; an entity of a class that v56 switches on gets ``Base`` ``is_enabled = no`` when it has no Base row;
-  no ``entity_alternative`` row of the three classes is left; ``Base`` (made, the seed has none) is one rank below
-  the lowest of every scenario (``_v56_ensure_base``);
+  alternative; every entity of a class that v56 switches on gets ``is_enabled = no`` in the floor alternative
+  ``former_defaults_from_v56_migration``, one rank below the lowest of every scenario; no ``entity_alternative`` row
+  of the three classes is left;
 * v87 (``_v87_is_enabled_to_entity_alternatives``): each ``is_enabled`` value becomes the ``entity_alternative`` row
   of its entity and alternative (``yes`` active, ``no`` inactive), and ``is_enabled`` is removed.
 """
@@ -28,6 +28,7 @@ import pytest
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration.v56_methods import V56_FLOOR
 
 from tests.update_flextool._raw_seed import build, read_seed
 from tests.update_flextool._rerun import diff, migrate, snapshot, url_of
@@ -123,15 +124,15 @@ def test_the_classes_end_active_by_default_as_shipped(migrated, path_name) -> No
 
 @pytest.mark.parametrize("path_name", ["one_shot", "step"])
 def test_the_entities_without_is_active_stay_off(migrated, path_name) -> None:
-    """``*_on``: active in ``reserve``, inactive in Base; ``*_off``: inactive in Base.  So in a scenario with
-    ``reserve`` only the ``*_on`` entities are on; in one without it, none."""
+    """``*_on``: active in ``reserve``, inactive in the v56 floor; ``*_off``: inactive in the floor.  So in a
+    scenario with ``reserve`` only the ``*_on`` entities are on; in one without it, none."""
     expected = {}
     for cls, prefix in (("constraint", "c"), ("reserve__upDown__unit__node", "ru"),
                         ("reserve__upDown__connection__node", "rc")):
         for state in ("on", "off"):
             byname = (f"{prefix}_{state}",) if cls == "constraint" else (
                 R_UP[0], R_UP[1], "u1" if prefix == "ru" else "c1", "n1")
-            expected[(cls, byname, "Base")] = False
+            expected[(cls, byname, V56_FLOOR)] = False
             if state == "on":
                 expected[(cls, byname, "reserve")] = True
     with open_database_mapping(url_of(migrated[path_name])) as db:
@@ -143,7 +144,7 @@ def test_the_entities_without_is_active_stay_off(migrated, path_name) -> None:
         ranks: dict[str, list] = {}
         for sa in db.get_items("scenario_alternative"):
             ranks.setdefault(sa["scenario_name"], []).append((sa["rank"], sa["alternative_name"]))
-        assert ranks and all(min(r)[1] == "Base" for r in ranks.values())
+        assert ranks and all(min(r)[1] == V56_FLOOR for r in ranks.values())
 
 
 def test_one_shot_equals_step_by_step(migrated) -> None:

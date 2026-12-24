@@ -10,6 +10,7 @@ import pandas as pd
 import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
 from flextool.lean_parquet import read_lean_parquet
 from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config, flatten_new_format
 from flextool.gui.result_viewer._helpers import logger
@@ -35,35 +36,35 @@ class PlotLoadMixin:
     def _load_plot_config_from(
         self, config_path: Path, result_key: str, sub_config: str,
     ) -> PlotConfig | None:
-        """Load a PlotConfig from a specific YAML file path."""
-        if config_path not in self._yaml_cache:
-            if not config_path.is_file():
-                return None
-            try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-            except (yaml.YAMLError, OSError) as exc:
-                logger.error("Failed to read plot config %s: %s", config_path, exc)
-                return None
-            if not isinstance(data, dict):
-                return None
-            self._yaml_cache[config_path] = data
-        data = self._yaml_cache[config_path]
+        """Load a PlotConfig from a specific YAML file path (parsed once per file version, ``load_yaml_file``)."""
+        if not config_path.is_file():
+            return None
+        try:
+            data = load_yaml_file(config_path)
+        except (yaml.YAMLError, OSError) as exc:
+            logger.error("Failed to read plot config %s: %s", config_path, exc)
+            return None
+        if not isinstance(data, dict):
+            return None
         plots = data.get("plots")
         if not isinstance(plots, dict):
             return None
+        # Flatten new-format entries (entry-name grouping) to flat result_key mapping
         plots = flatten_new_format(plots)
         entry = plots.get(result_key)
         if not isinstance(entry, dict):
             return None
         if _is_single_config(entry):
+            # Direct config: the entry dict IS the plot settings
             if sub_config != "default":
                 return None
             raw = entry
         else:
+            # Named-config dict: look up the sub_config key
             raw = entry.get(sub_config)
             if not isinstance(raw, dict):
                 return None
+        # Filter unknown keys and handle backward-compat alias (same as orchestrator)
         unknown_keys = [k for k in raw if k not in PLOT_FIELD_NAMES]
         if unknown_keys:
             logger.debug(
@@ -84,65 +85,7 @@ class PlotLoadMixin:
 
     def _load_plot_config(self, result_key: str, sub_config: str) -> PlotConfig | None:
         """Load PlotConfig for a result_key from the active YAML config file."""
-        config_path = self._get_config_path_for_mode()
-
-        # Use cached YAML if available
-        if config_path not in self._yaml_cache:
-            if not config_path.is_file():
-                return None
-            try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-            except (yaml.YAMLError, OSError) as exc:
-                logger.error("Failed to read plot config %s: %s", config_path, exc)
-                return None
-            if not isinstance(data, dict):
-                return None
-            self._yaml_cache[config_path] = data
-
-        data = self._yaml_cache[config_path]
-        plots = data.get("plots")
-        if not isinstance(plots, dict):
-            return None
-
-        # Flatten new-format entries (entry-name grouping) to flat result_key mapping
-        plots = flatten_new_format(plots)
-
-        entry = plots.get(result_key)
-        if not isinstance(entry, dict):
-            return None
-
-        # Determine which raw config dict to use
-        if _is_single_config(entry):
-            # Direct config: the entry dict IS the plot settings
-            if sub_config != "default":
-                return None
-            raw = entry
-        else:
-            # Named-config dict: look up the sub_config key
-            raw = entry.get(sub_config)
-            if not isinstance(raw, dict):
-                return None
-
-        # Filter unknown keys and handle backward-compat alias (same as orchestrator)
-        unknown_keys = [k for k in raw if k not in PLOT_FIELD_NAMES]
-        if unknown_keys:
-            logger.debug(
-                "Plot config '%s': ignoring unknown setting(s): %s",
-                result_key, ", ".join(repr(k) for k in unknown_keys),
-            )
-        filtered = {k: v for k, v in raw.items() if k in PLOT_FIELD_NAMES}
-        if "axis_scale_min_max" in filtered and "axis_bounds" not in filtered:
-            filtered["axis_bounds"] = filtered.pop("axis_scale_min_max")
-        elif "axis_scale_min_max" in filtered:
-            del filtered["axis_scale_min_max"]
-        filtered.pop("variant", None)
-
-        try:
-            return PlotConfig(**filtered)
-        except TypeError as exc:
-            logger.error("Failed to create PlotConfig for '%s': %s", result_key, exc)
-            return None
+        return self._load_plot_config_from(self._get_config_path_for_mode(), result_key, sub_config)
 
     def _get_axis_manifest(self) -> dict | None:
         """Return the cross-scenario axis-bounds manifest (mtime-cached).
@@ -268,7 +211,7 @@ class PlotLoadMixin:
                     meta_path, exc_info=True,
                 )
         # Fall back to the persisted viewer-tree state.
-        return list(self._settings.comp_viewer_scenarios)
+        return self._key_folders(list(self._settings.comp_viewer_scenarios))
 
     def _apply_axis_manifest(
         self, plan, result_key: str, sub_config: str,

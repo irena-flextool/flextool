@@ -149,7 +149,6 @@ def compute_storage_and_vre(par, s, v, r) -> None:
     if len(sd_cols) > 0:
         energy = sd[sd_cols].reindex(v.state.index).fillna(0.0)
         r.self_discharge_loss_dt = energy.div(step_duration, axis=0)
-        r.self_discharge_loss_d = energy.groupby('period').sum()
     else:
         lossy = par.node_self_discharge_loss.columns.intersection(v.state.columns)
         if len(lossy) > 0 and (par.node_self_discharge_loss[lossy] != 0).any().any():
@@ -157,7 +156,6 @@ def compute_storage_and_vre(par, s, v, r) -> None:
                 "self-discharge outputs are empty: no v_self_discharge output was written for nodes %s",
                 ", ".join(str(c) for c in lossy))
         r.self_discharge_loss_dt = pd.DataFrame(0.0, index=v.state.index, columns=[])
-        r.self_discharge_loss_d = r.self_discharge_loss_dt.groupby('period').sum()
 
     # node_inflow_d — weight each (d, t) by par.timestep_weight (=1.0 with
     # no/uniform timeset_weights → byte-identical) before the period sum,
@@ -214,9 +212,6 @@ def compute_storage_and_vre(par, s, v, r) -> None:
         )
     # potentialVREgen_dt is MW (profile × availability × capacity); multiply
     # by step_duration to get MWh per step before summing to MWh per period.
-    r.potentialVREgen_d = (
-        r.potentialVREgen_dt.mul(step_duration, axis=0).groupby('period').sum()
-    )
 
     # storage_usage_dt: the net use of each fix_usage storage node (storage_nested_method) in each realised step,
     # MWh = (flows out of the node − flows into it) × step_duration, the quantity an upper-level fix_usage caps.

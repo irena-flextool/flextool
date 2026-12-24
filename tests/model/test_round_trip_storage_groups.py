@@ -272,7 +272,7 @@ def test_s1_storage_use_is_tied_across_forecasts(tmp_path_factory) -> None:
 
 def test_s1_ungrouped_stochastic_storage_inflow_names_the_storage(tmp_path_factory) -> None:
     """S1's forecasts-only fan with a stochastic storage inflow but elec in no include_stochastics group: the
-    error names storage S (never its internal node) and says to put the storage's node in such a group (D16)."""
+    error names storage S (never its internal node) and says to put the storage's node in such a group."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.input._solve_state import FlexToolConfigError
     from tests.engine._unit_db import make_db
@@ -298,7 +298,7 @@ def test_s1_twin(tmp_path_factory, inflow) -> None:
 #
 # The two-region toy (tests/engine/_benders_two_region.py) with S on rB.  B1: rB in region_B, so S|state is one of
 # region_B's nodes and S|flow (both ends there) one of its processes.  B2: rB master-hosted, so S|state is
-# master-hosted with it.  B3: S on the master-hosted rB, tied (only invest_cost_flow, D48), worth investing in; see
+# master-hosted with it.  B3: S on the master-hosted rB, tied (only invest_cost_flow), worth investing in; see
 # test_b3_tied_storage_on_a_master_hosted_node.
 
 
@@ -378,7 +378,7 @@ def test_b_twin(tmp_path_factory, master_hosted) -> None:
 def test_b3_tied_storage_on_a_master_hosted_node(tmp_path_factory, monkeypatch) -> None:
     """The master-hosted toy (rB in no region; rA in region_A, rC in region_C) plus unit genD -> rB (1000 MW, free,
     available in hours 1-12 only) and S on rB: no existing storage, E0 = 4000 MWh and F0 = 400 MW per unit,
-    invest_cost_flow 1 CUR/kW and no invest_cost_energy, so energy and flow are one count k (D48).
+    invest_cost_flow 1 CUR/kW and no invest_cost_energy, so energy and flow are one count k.
 
     rB must export 100 MW to rA in hours 1-24 (rA needs 200, genA has 100) and cover 100 MW of its own 200 in hours
     25-48 (the link brings genA's 100).  genD covers hours 1-12; the other 36 h of 100 MW come from S or from genB

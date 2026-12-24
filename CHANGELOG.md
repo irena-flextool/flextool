@@ -1,8 +1,755 @@
 ## Unreleased
 
+Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
+value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
+`invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
+where a scenario takes one of the two from a higher alternative, the value is not moved (the two limits would
+contradict); the upgrade prints each storage it changed or did not move.  Without `invest_forced` values a database
+solves the same model.  The upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node`
+and `group.transfer_method` (where they are the shipped text) to state the DC power-flow input checks below.  It
+removes the value lists `has_DC`, `has_invest`, `optional_output` and `results`, which no parameter uses (a list that
+a parameter of your own uses stays).
+
+### Behaviour changes — read before upgrading
+- **The calibrator sizes its energy margin right; re-run your calibrations.**  Each step adds the measured
+  shortfall (times damping and overshoot) as extra demand of the investment solve.  Since 4.7.0 it added the wrong
+  amount in two cases:
+  - *`timed` sizing* (the window's default) on an investment solve that does not cover the whole year —
+    representative periods or sampled weeks — added the shortfall times 8760 / the hours the solve covers: 182 times
+    with 48 representative hours, 438 times with 20 sampled hours.  The margins written to `<scenario>_adeq_calib`
+    are that much too large, so the scenario over-invests, or the calibrator stopped bumping the node as
+    resource-capped.  A full-year investment solve got the right amount.
+  - *`uniform` sizing* counted the dispatch solves of `model.solves` and the periods a solve invests in only to look
+    ahead, so each step was too small: half with an investment solve followed by a dispatch solve, or with a solve
+    that also invests in the next period; four sevenths with four myopic solves that each look one period ahead.  A
+    calibration needed more iterations and could end at its iteration limit short of adequate.  `timed` sizing also
+    put part of the margin on those time steps.
+  Re-run the calibration of every scenario calibrated with either: a new calibration replaces the earlier margins.
+  `--sizing` of `python -m flextool.calibrate` now defaults to `timed`, as in the window (it was `uniform`); the help
+  names the default.
+- `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
+- The ladder purchase a roll of a rolling solve carries to the next roll (what the next roll's tier caps subtract) is
+  the part its realized time steps draw: their net purchase from the node over the roll's whole purchase, every tier
+  in that proportion.  Before, it was the part in proportion to the hours realized, whatever was drawn in them: with
+  uneven demand inside a roll's horizon a later roll could buy more of a cheap tier than its cap, or less (demand
+  only in the last of four hours: 3 MWh of tiers bought for 2 MWh drawn).  Rolling and nested solves with a finite
+  ladder tier can get a different result.
+- Python library: `flextool.engine.run_chain` and `flextool.engine.ChainStep` are removed, with the development
+  variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
+  folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
+  which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
+- `flextool-update` and the window's *Update FlexTool* no longer discard your edits to FlexTool's files (`git
+  restore .`): they put back only Spine Toolbox's own files in `.spinetoolbox/`, keep your project's items, and pull
+  fast-forward only.  A local edit that conflicts with the update stops it with git's message.
+- An import that cannot write some of its values (for example under an edited parameter header) now ends with an
+  error listing them, instead of finishing with warnings.  Sheets of your own in the workbook are still allowed:
+  they are left out with a note.
+- A parameter value of a type the parameter does not take (for example an array, or a map where only a constant is
+  allowed) now stops the run with an error naming the entity, the parameter and the types it takes.  A per-period
+  `price_ladder_annual` must cover every period of the solves that run.  Before, both could change the results
+  without a word.
+- **Dispatch plots stack what happens inside a node group; the area meets the demand line.**  The dispatch of a node
+  group (the comparison's `dispatch_nodeGroup_*` plots, the Result viewer's Dispatch mode and its debug node plots)
+  left out, since 4.0.0: the losses of a unit wholly inside the group (a heat pump, an electrolyser or an EV
+  charger between two nodes of the group), the charge and discharge of a storage node in the group, and the excess
+  load (downward slack).  The stacked area was then above or below the demand line by their sum (an EV battery
+  charging 42 MW through a charger that loses 4.7 MW: the stack 46.7 MW above demand).  They are now drawn: the
+  unit losses with the connection losses as `internal_losses`, a storage node as `<storage> charge` and
+  `<storage> discharge` (as a built-in storage), and the excess load as the new `ExcessLoad` band (light red,
+  below the axis; its colour and place among the dispatch bands in `categories: dispatch:` of
+  `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
+  comparison) instead of a missing plot.
+
 ### Fixes
+- The input sources no longer list backups: a file with `.bak` just before its extension, such as
+  `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
+  made by hand or by a script showed as an input source with all its scenarios.
+- Converting, updating or running an older Excel file in the window shows in its job log what the upgrade changed or
+  removed, e.g. "v70: deleted the old input-side capacity_min_coeff values".  Before, those notes went to the
+  terminal that started FlexTool (or nowhere), so values the upgrade deleted went unnoticed.  The upgrade now runs as
+  a step of the job (`flextool-migrate-database --new-database`, a new option for a database just built by an
+  import: no safety copy and no kept copy).
+- The Excel guide sent you to **Add empty FlexTool input Excel** to export a model; that makes an empty template.  It
+  now says that **Convert** exports a `.sqlite` source to Excel and moves the database to `converted/`, and that
+  `cmd_export_to_tabular` exports one and leaves it in place.
+- Updating an older Excel file in place (**Add** → copy → **Update Excel**) always keeps the file as it was, as
+  `<name>.v<version>.bak.xlsx` beside it; before, only an update from before data version 85 kept it.  The updated
+  file replaces the old one only when the export has succeeded: before, a failed export could leave it half written.
+- The **Add** dialog offers **Update Excel** only for an `.xlsx`.  Before, it offered it for an older `.ods` too, and
+  the update wrote an `.xlsx` workbook under the `.ods` name.
+- An `.ods` workbook (LibreOffice's own format) works as an input source.  Before, the window showed every `.ods`
+  source as an error row (it read the file as an `.xlsx`), and the import (the window's conversion and
+  `flextool-read-tabular-input`) did not recognise an exported workbook saved as `.ods` and failed on blank periods.
+  It now reads as the same workbook saved as `.xlsx`, and the Convert button turns it into a `.sqlite`.  An `.ods`
+  that cannot be read reports why, instead of "openpyxl does not support .ods".
+- The warning "storage ends free…; its storage_state_start energy is usable" [W-0534] no longer appears for a
+  `bind_within_solve` storage with `fix_start` in a nested rolling solve whose roll ends in a period the upper solve
+  does not plan (`plans_to_lower_solve_periods`): that roll's end is held at the `storage_state_start` share of the
+  capacity, so the start energy cannot be used up.  The model was right; only the warning was wrong.
+- The memory cap `MALLOC_ARENA_MAX=4` (glibc's malloc arenas, Linux) now applies to the engine, as the documentation
+  says.  FlexTool set it inside the running engine, after glibc had read it, so it reached only the engine's child
+  processes.  `flextool-run`, the FlexTool window, the workflow runner, the calibrator and the representative-period
+  iteration now start the engine with it; a value you set is kept.  An engine started directly
+  (`python -m flextool.cli.cmd_run_flextool`, `run_flextool.py`, Spine Toolbox) gets it only when you set it.
+- The result viewer: ← / → in the Duration box move its cursor again instead of paging the plot, and while the box
+  is empty (to type a new number) the plot stays as it was instead of showing "Plot error: expected
+  floating-point number".
+- The window's docs and tooltips match the window: the Projects… and UI settings… buttons (the theme is in UI
+  settings), the side menu (Solver options…, Debug Off / Basic / Full — only Full adds `--csv-dump` — and AI
+  assistant…), the Outputs table (Gen. column, ↻ – / ↻ ✓ / ↻ ✗, the Comparison SpineDB row) and the output folders
+  its tooltips name, the View column (opens the result viewer), Convert (both directions), the auto memory budget
+  (measured peak × 1.05, not × 1.5; the watchdog acts only when free RAM is short and swap has grown) and the
+  viewer's ← / → keys.
+- The colours of an input database named by a filtered URL (Spine Toolbox's `?spinedbfilter=…`) are seeded into
+  `plot_settings.yaml`; before, the filter stayed in the file name and the database was skipped.
+- The twelve dialogs not built on the shared modal base (Add, Projects, Png settings, Update, Solver settings on
+  this computer, project Export / Import, Calibrate, the colour picker, …) release their Tk variables when closed,
+  as the others do, so a later garbage collection on a background thread cannot wait on the window.
+- The run log window of an executed scenario has only Close (its Stop and close button stopped nothing).
+- The FlexTool window no longer renames an `imported_solver_config/` folder (from a project imported by a FlexTool
+  4.4 development build) to `solver_config/` when it opens a project; such a folder is not read.  Move its `.opt`
+  files to the project's `solver_config/` by hand if you still need them.
+- The terminal docs list every installed command (`flextool-run`, `flextool-execute-workflow`,
+  `flextool-scenario-results`, … were missing; `flextool-read-old` named the wrong function), the `--debug` levels
+  (only `full` writes `memory_diagnostics.csv`), the workflow's `--threads` and the comparison's `--parquet-subdir`,
+  `--settings-db-url`, `--comparison-parquet-dir` and `--debug`; CSV files are written only with
+  `--write-methods csv`.  `--save-memory` costs about 30-60 s of file I/O per sub-solve (the docs said 90 s).
+- The command line run, its options and its exit codes:
+  - A run whose results are complete but whose record in the output database (the second argument of
+    `flextool-run`, `output_info.sqlite` in Spine Toolbox) could not be written ends with exit code 5 and the line
+    "The results are complete in …, but the Output-info database … could not be updated"; its run record says it
+    succeeded, so its results are offered.  Before, it ended as failed with exit code 1 ("infeasible or unbounded")
+    and the window, the viewer and the AI assistant did not offer the results.  Runs that end at the same time
+    write the output database one after the other (a lock file `<database>.record.lock` beside it), so two runs
+    with a new output database no longer fail on it.
+  - Any error after the solves finished, not only one while writing the result files, ends with exit code 3 ("the
+    solves finished, but writing the results failed") instead of 1.  The help no longer lists exit code -1, which
+    nothing gave.
+  - `flextool-run`, `flextool-write-outputs` and `execute_flextool_workflow.py` write the same outputs by default:
+    plots and parquet, as the help said (a settings database's `output-*` values still apply).  Before,
+    `flextool-run` and `flextool-write-outputs` also wrote the Excel workbook and the workflow the CSV files; give
+    `--write-methods` to get them.
+  - A mistyped output configuration file (`--output-config`, `--config-path`, `--output-config-path`, or
+    `output-config-path` in a settings database) stops the command with its path (exit code 1); before, the bundled
+    `default_plots.yaml` was used without a word.  A relative `default_plots.yaml` or `templates/default_plots.yaml`
+    (as earlier settings databases have it) still means the bundled file, and an edited copy named
+    `default_plots.yaml` given with its folder is used (the workflow replaced it by the bundled file).
+  - `flextool-write-outputs --scenario-name base` re-plots `output_parquet/base/` (the documented re-plot crashed),
+    and `--read-parquet-dir DIR` reads that folder (before, only `./output_parquet/<scenario>` was read, whatever
+    DIR said).  The raw-CSV mode and `--input-db-url`, which always failed, are removed.
+  - `flextool-scenario-results sqlite:///output_info.sqlite --alternatives …` opens the database in the current
+    folder (before, `/output_info.sqlite`).
+  - `python run_flextool.py … --threads 2` gives FlexTool's data processing 2 threads (before 8, with two wrong
+    warnings), as `flextool-run` does.
+  - Run times of 10,000 seconds and more are printed in full ("Full execution time 12345.7 seconds"; before, "1234").
+  - `execute_flextool_workflow.py` stops with the message of a database it did not migrate (a kept pre-migration
+    copy, a migration that could not be undone) and exit code 1, as `flextool-run --migrate` does; before, a
+    traceback.
+  - `--output-spreadsheet` of `flextool-run` is removed: it did nothing (`--write-methods excel` writes the
+    workbook).
+  - The FlexTool window passes the plot configuration file of its Plot settings to the output and comparison
+    commands with its full path.
+- Solver option files, run warnings and the run record:
+  - A project export now leaves out an option file with an Xpress remote-solving control (`COMPUTE…`) or a CPLEX
+    `distmip config` line, as the docs say; it used the run's rules only for Gurobi.  The export and the run now
+    read one table of path and server options, made from FlexTool's list of each solver's parameters.
+  - A solver option folder given both as found by the FlexTool window and as named (`--solver-config-dir` or
+    `FLEXTOOL_SOLVER_CONFIG_DIR`) is trusted, as a named folder always is; before, its full paths were refused.
+  - A leftover `solver_config/` folder of FlexTool 4.3 in the work folder whose file is not UTF-8 is named in the
+    "Ignoring …" warning; before, the run stopped with a `UnicodeDecodeError`.  A missing FlexTool default option
+    file (a broken installation) is said, naming the file, instead of running that solver on its own defaults
+    silently.
+  - Only a watt-hour unit of measure (`Wh`, `kWh`, `MWh`, `GWh`, `TWh`, with an optional `_<suffix>`) gives a rate
+    by dropping its `h`: a node in `Wheat_t` now has flows in `Wheat_t/h` (before, `Weat_t`).
+  - The engine used as a library takes its warning counter off the root logger at the end of every run, so a
+    caller that set up a handler only on the `flextool` logger sees its other warnings again after the run.
+  - A run's `_run_status.json` is written compact while the run goes (indented at its end), and a solve start
+    waits for the once-a-second write instead of rewriting the whole file: a run of thousands of rolls spends
+    about a minute less on it.
+  - A run whose process start time cannot be read (some sandboxes) shows as running while its heartbeat is
+    fresh, instead of "unknown" and, after 10 minutes, "abandoned".
+- Errors that were hidden or read as success:
+  - The FlexTool window's other jobs (comparisons, output plots and workbooks, Excel conversions and updates,
+    extension installs, calibrations, representative periods, the FlexTool 2.0 conversion) read their output as
+    UTF-8, as scenario runs do, so a name outside the Windows code page no longer garbles their logs.  A job whose
+    output cannot be read stops its process instead of leaving it running, and a job that fails before its
+    process starts says why in its own log.
+  - A database migration that stops with an error ends its job as failed with the error, not "Migration
+    finished."
+  - The Update dialog's Check button says when it could not check (offline, no answer) and keeps Update
+    available; before, it said "you are up to date".
+  - An input database without scenarios lists none; before, its alternatives were listed as scenarios, whose runs
+    then failed ("Scenario 'Base' not found").
+  - One unexpected error in the memory watchdog's check no longer ends memory enforcement for the session.
+  - The representative-period preprocessor keeps the traceback of an unexpected error (its own refusals still
+    print one line), and an error while clearing the earlier periods stops it instead of merging the old periods
+    with the new ones.
+  - A calibration iteration's solve output goes to the calibration's log as it comes, instead of being collected
+    in memory and dropped.
+- Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
+  model and the result tables use the order of the timeline and of the solve.  The fault was there since 4.0.0,
+  which took the first, last and next step or period by sorting their names as text.  Unpadded step names
+  (`t1`, …, `t10`, …) stopped every solve of 11 or more steps with a false "steps not consecutive" error, so they
+  gave no wrong results.  Period names out of text order (`p2`, `p10`) could give wrong results: a
+  `bind_forward_only` storage started at the wrong step, rolling, nested and stochastic solves could hand the
+  wrong step or period to the next solve, `reinvest_automatic` runs stopped with an error, and the result tables
+  could lose an end-of-life retirement and listed periods in name order.  Such a model without a `profile` entity
+  also stopped while writing its results.  Names that sort in time order (`t0001`, `p2020`), as in the FlexTool
+  examples, were not affected and solve the same LP as before.
+- A nested lower solve capped by `fix_usage` gets the same cap in every run: the upper solve's usage is summed in
+  a fixed order (before, the cap could differ in the last digits between two runs of the same model).
+- With representative periods and a `*_blended_weights` storage, `storage_state_rp__dt` no longer carries a `solve`
+  column (one row per period and time step; where two solves write a step, the last one is kept, as in
+  `storage_state__dt`), so its plots are drawn.  `storage_plan__dt` keeps its `solve` column (two rolls can plan the
+  same step) and its plot now reads it: one point per solve and step.  Before, both plots were missing and the run
+  ended as failed (exit code 1).
+- A failure while writing the result viewer's files (the plot plans of a result, their list, the dispatch metadata)
+  is no longer only a warning line in a run that ends as successful: every other output is still written, then the
+  run ends as failed (exit code 3) with each failed file and its error in the log.  The same in
+  `flextool-write-outputs` (the other scenarios are still written) and in the scenario comparison.  A result table
+  that cannot be written to the results database (`results.sqlite`) stops the run before the database is touched
+  (before: the table was left out and the run succeeded); a failure writing `output_raw/manifest.json` stops the run;
+  a missing file while writing the outputs fails the run (before: "outputs skipped" and exit code 0).
+- The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with
+  `--save-memory` in a separate HiGHS process (before, always in a separate process, slow to start on small models).
+  Results can differ in the last digits; if the whole model is close to the memory available, use `--save-memory`.
+- `use_reference_price` on a `*_blended_weights` storage with representative periods values the level at the end of
+  the storage's base-period chain, as `use_reference_value` does (no level for a chain that closes on itself).
+  Before, it valued a level inside the last representative block, which the solve chose freely.
+- Benders decomposition: a master problem that HiGHS ends `Unknown` (interior point without crossover) is judged
+  like any other solve: with a feasible solution and a small primal-dual gap it is used near-optimal (note W-0542);
+  before, the run stopped.  An infeasible master still stops the run.  The run log's Benders summary then gives the
+  lower bound as "from a near-optimal master" and how much it can be off, not as "valid".
+- Benders decomposition: each region keeps only its own units, connections, groups and user constraints.  Before, a
+  unit or connection that no region group lists was copied into every region (a forced flow was paid once per
+  region), and any reserve stopped the run.
+- Benders decomposition: a CO2 cap, reserve requirement, flowGroup flow limit or commodity price ladder over members
+  of several regions is an error before any solve (before, each region held the whole limit); a user constraint
+  over several regions now holds, through the Benders master.
+- `--region` of `flextool-run` is removed.  It wrote one Benders region's inputs to `input_region_<group>/` and
+  stopped, but with rules of its own that differ from the regions the Benders solve builds (a unit that no region
+  group lists was kept in every region), so it did not show what a region solves.  The run log of a Benders solve
+  lists its regions, the master-hosted nodes and the connections and arcs in the master.
+- A storage's `invest_forced` (moved by the data version 89 upgrade, see above) now takes effect through
+  `invest_min_period` / `invest_max_period`; before, it had no effect.
+- The results database names a two-way connection with its nodes in the input's order, so `flow_to_first_node_t`
+  is the flow to the input's first node (before, the nodes were in alphabetical order).
+- A group whose members can only retire gets its group limits: the per-period retirement limits, and the
+  cumulative limits in the investment periods.  Before, it retired past them without a warning.
+- `reserve_duration` also applies to a unit with several inputs or outputs that draws on or charges a storage node.
+  Before, such a unit could commit its full reserve from an empty store.
+- DC power flow: groups of `dc_power_flow_with_angles` that share a node are one network with one reference node.
+  Before, the lines between two reference nodes carried nothing.
+- Inputs that changed the results without a word now stop the run with an error naming them: a DC power-flow line
+  without a `reactance` above 0 (warning W-0404 is retired), a `min_load_efficiency` unit without online variables,
+  a `lifetime_technical` period map without a value the run needs, a period map key that is no period on
+  `construction_lead_time`, `fixed_cost_energy` or `storage_state_reference_price`, and different `base_MVA` for one
+  line.
+- Names the model cannot carry stop the run when it reads its input, all named in one message: entity, period and
+  time step names with a comma or an edge `'`, solve and period names that cannot be part of a file name or end
+  with `_roll_<number>`, and `rename` display names that cannot be a file or Excel sheet name.
+- `--user-bound-scale` / `FLEXTOOL_USER_BOUND_SCALE` reaches HiGHS one way, above `highs.opt` and
+  `solver_arguments`, and also in the Benders master; a value outside [-10, 0] is clamped with a warning.
+- A failure while writing a solve's results stops the run; before, it was logged and result tables could be missing.
+  `flextool-write-outputs --debug` writes `namespace_structure.txt` beside the parquet results.
+- A commercial solver's result file with a value that is not a number, missing columns or unknown column names
+  stops the solve; before, missing values were read as 0.
+- `run_chain_from_db` called from Python without logging configured shows the run's warnings on stderr.
+- Two solves that realize the same hours with time steps of different lengths are compared by time, not by step
+  name; before, hours inside a later solve's longer step could count twice.  A later solve that realizes only a part
+  of an earlier solve's step is an error.
+- A commodity bought on a price ladder by a rolling solve (or by several solves that each realize a part of a
+  period) is reported as the sum of what each roll realized.  Before, only the last roll's purchase was kept, so
+  `commodity_cost` was too low.
+- The per-entity cost tables add up to the system cost tables: a market run's *flow fix slack penalty* and *reserve
+  fix slack penalty* are on the unit or connection whose fix the slack broke, and the new `cost_group_annualized__d`
+  / `cost_group_discounted__d` (`group` `cost_annualized` / `cost_discounted` in the results database) hold the
+  reserve, inertia, non-synchronous and capacity margin penalties of each group.  Before, these were in the system
+  tables only.
+- With `--save-memory`, an interior point solve without crossover that HiGHS leaves "Unknown" is accepted as
+  near-optimal on the same conditions as in FlexTool's process; before, the run stopped.
+- Python library: `write_outputs` no longer takes `solve_steps`, and `OrchestrationStep` no longer has
+  `captured_vars` / `effective_solution`; pass the last step's `flex_data` and `solution`.
+- A solve that invests in several periods bounds a unit's or connection's flow by the existing capacity plus the
+  investment limits of all its investments in service.  Before, only that period's limit counted, so an
+  `exclusive_mip` connection or a dynamic or n-1 reserve could be sized too small.
+- In a rolling solve nested under a solve that hands storage plans (`plans_to_lower_solve_periods`), a
+  *bind_within_period* storage that the upper solve fixes (a level plan, *fix_quantity*, *fix_usage*,
+  *follow_quantity*) now starts a period that begins inside a roll after the roll's first period (in its
+  look-ahead, or in its realised part when `rolling_solve_jump` does not end at a period end) from the plan's start
+  of that period, as a roll that begins the period already did.  Before, the period wrapped to its own end in the
+  roll, the horizon end the upper solve fixes, so it started from the plan's level at the horizon end.
+- Writing the results of a scenario with a `piecewise_linear` unit (a curve of two or more segments) that has a
+  `delay` no longer fails: the check of input used above the part-load curve (warning W-0531) stopped with a
+  polars error.  It now measures the delayed input at the step it arrives.
+- Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
+  of a period without any).  Before, with some pandas versions, whether a period table showed `-0` or `0` depended
+  on how the period names sort.
+- With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded
+  model, or one HiGHS stopped with an error, is reported by its cause ("is infeasible: no assignment of the
+  variables satisfies all constraints", ...) and its HiGHS status is in the run record, as without `--save-memory`.
+  Before, the run said that no solver diagnostics were available.
+- The `override_provider` hook of `run_chain_from_db` (programmatic only) now shadows `handoff/divest_cumulative`
+  and `handoff/fix_storage_quantity` as documented: a later solve took the previous solve's own values instead, and
+  a nested or rolling sub-solve read no `divest_cumulative` override at all.
+- A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the
+  ramp envelope and the group dispatch (slack and inflow lines).  Before, it was left out, and its period slack
+  table showed 0 where the model had used the slack.
+- With a commodity price ladder (`price_ladder_annual` / `price_ladder_cumulative`) the per-entity cost tables
+  carry the commodity cost, split over the units and connections by their net purchase from the node in the
+  period; before, the cost was in the system summary only.
 - The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.
 - The check for time-series keys that are not time steps (W-0309) no longer misses an off-timeline key inside a period × time map written with `type` after its data (databases FlexTool and Spine Toolbox write were not affected).
+- The `group_process` result table (the units and connections of each group) lists the groups' members.  Before,
+  it was always empty.
+- The solve summary's note on "Total cost (calculated) full horizon" says what the value is, the discounted total of
+  the operational, penalty, fee, investment and fixed costs.  Before, it called the value annualized.
+- The `--csv-dump` file `solve_data/p_online_dt_set.csv` lists its rows in the same order on every run.  Before, the
+  order of the units could change from one run to the next.
+- The model builder (`flextool/model_builder`) stops with an error when the target database refuses a value it
+  writes (a parameter name or value-list member the database lacks).  Before, it printed a warning and saved the
+  model without those values.
+- Importing a FlexTool 3.x Excel file keeps a group's `invest_max_cumulative` and `invest_min_cumulative` (the
+  template's group_c columns since 3.17): they become the group's `cumulative_max_capacity` and
+  `cumulative_min_capacity`, and the `invest_method` `invest_cumulative` becomes `cumulative_limits`.  Before, the
+  import reported errors for them and dropped the values.
+- The first start of the FlexTool window in a new folder no longer prints about 70 lines while it creates the
+  databases and Excel templates of the workspace ("N imports made", "Initialized …", "Export complete …").  Only
+  warnings and errors show; a template or example database rebuilt from an earlier FlexTool's version is a warning
+  that names where the old file was kept.  `flextool-update` still lists each file it makes.
+- Vertical bar plots of one subplot (the *Costs* plots, *Node group flows* and others) show their y-axis label.
+  Before, the figure had no room for it and the label was drawn outside the figure, in the result viewer and in
+  the PNG files.  These figures now have the left margin of the other bar plots: 0.65 in wider with a y-axis label,
+  0.25 in without.
+- Result viewer: bar plots fit the plot area like line plots.  A bar plot wider than the area drops subplot columns
+  first (the same subplots in more rows), and a horizontal-bar plot taller than the area is shown as pages of the
+  subplot rows that fit (File i/N).  Before, bar plots kept their columns and a horizontal scroll bar appeared, and
+  tall horizontal-bar plots scrolled.  The dispatch and ramp envelope plots also narrow their drawing area to the
+  plot area's width (before, only their height was fitted), and the ramp frequency plot fits both and shows the
+  periods that do not fit as pages (before, a fixed 10-in wide figure of every period).  PNG files keep the
+  configured sizes.
+- Result viewer: a plot that cannot be built shows "Plot error: …" (the details in the log), as in comparison mode.
+  Before, the single-scenario view then drew it another, unfitted way and logged only a warning.
+- A run whose solves finished but whose results could not be written ends with exit code 3 and the log line "The
+  solves finished, but writing the results failed: …".  Before, it ended with exit code 1, which the command line
+  help gave as an infeasible or unbounded model.  The return codes in `--help` and `docs/terminal_workflow.md` now
+  also list 2 (a frozen database) and say that 1 is any run that stopped before its results.
+- An Excel export followed by an import gives back the database.  Before: index values were sorted as text, so time
+  steps `t1` … `t10`, periods `p2` / `p10` and `market_stages` came back in another order (a market design then
+  realized its first stage; a model with such step names solved another model); `market_stages` and an array
+  `contains_solves` were lost when the solve had `solver_arguments` in the same alternative; a null value (one that
+  clears a lower alternative's value), whole or inside a map, was lost; an empty map (`solve.fixes` that fixes
+  nothing) made the whole import fail; a timeline's activity per alternative and a timeline without values were
+  lost; entity and scenario descriptions were not exported.  The workbook now writes `(null)` for a null and
+  `(empty)` for an empty array or map, an `entity description` column and a scenario `description` row
+  (`docs/excel_interface.md`).  An export that Excel could not open (a dropdown list over 255 characters, a sheet
+  over 1 048 576 rows or 16 384 columns), or that would lose a null or empty commodity price ladder, stops with a
+  message naming the sheet or the value.
+- Upgrading an older database keeps what each scenario read where a value set in one alternative is overridden in
+  a higher one.  An explicit `has_capacity_margin` no (data versions 56–64) becomes `capacity_margin_method` none;
+  before, it was dropped and a lower alternative's yes switched the capacity margin on.  `flow_aggregator` and
+  `output_flowGroup_indicators` (data versions 42–57) are combined along each scenario's alternatives into
+  `flowGroup.flow_aggregator` (before: per alternative, so a higher no or a single flag lost to the lower one).  A
+  `separate_dispatch` solve (FlexTool 4.7, data version 84) whose `solve_mode` comes from a higher alternative
+  becomes the market design in that scenario too, and its stages get `single_solve` where the scenario had no
+  `solve_mode`; before, it became a deterministic solve that ignored its forecasts while the upgrade printed
+  "Results are the same".  Where one alternative cannot give every scenario its old value, the upgrade names the
+  scenarios.
+- Upgrading a FlexTool 3 or early FlexTool 4 database also keeps each scenario's values in four older steps.
+  `has_storage` in one alternative and `has_balance` in a higher one (data versions up to 37) give a storage node
+  where a scenario has both; before, a balance node, and the storage was lost.  A solve whose `period_timeset`
+  changes per alternative (up to 49) gets each scenario's `new_stepduration` (before: the coarse step in every
+  scenario, or the upgrade stopped when two timesets of one solve had different steps).  An explicit flow
+  `coefficient` 1 over another value (up to 35) keeps the default capacity coefficients in that scenario.
+  `solver_options` (52–55) and `highs_method` / `highs_parallel` / `highs_presolve` (up to 55) are combined with
+  `solver_arguments` along each scenario's alternatives.  An explicit empty (null) value in a higher alternative
+  keeps hiding the lower one's value in these steps.  The values that keep `unit__node__profile` without a
+  profile method, and reserve provisions and constraints off where no alternative switched them on (up to 55), go
+  into a new alternative `former_defaults_from_v56_migration` at the bottom of every scenario; before, they were
+  written into `Base`, which did not cover a scenario without it.
+- A migration that starts while another one migrates the same database (`flextool-run --migrate`,
+  `flextool-migrate-database`, `flextool-update`, the FlexTool window) waits for it and then finds the database
+  current.  Before, it was refused because of the other migration's `.premigration.bak` copy, with advice to delete
+  the database.
+- A database newer than this FlexTool is not migrated: `flextool-migrate-database` and `flextool-update` say so and
+  exit with code 1, without copying or opening it.  Before, it was reported "already up-to-date".  A database whose
+  data version cannot be read (not a whole number, or no `model.version` in a database without the `model` class)
+  is refused with a message by the migration, the run, the Excel export and the importers; before, some of them took
+  it as version 0 or as current.  The same holds for a FlexTool workbook: one whose version cell cannot be read, or
+  that is newer than this FlexTool, is not imported (before, it was imported as current and newer parameters were
+  dropped).
+- `Model.SQLite` (any case of the suffix) is migrated and created like `model.sqlite`.  Before, the FlexTool window's
+  upgrade of such a file stopped its worker silently and left a copy that blocked the file.
+- `flextool-update` runs in a folder that is not a FlexTool git checkout (a PyPI install): it seeds and migrates the
+  folder's databases and says how to upgrade FlexTool itself.  In a checkout it no longer discards local edits to
+  FlexTool's files (only the files under `.spinetoolbox/` are put back before `git pull`: the tool specifications
+  Spine Toolbox rewrites, and the project file, whose settings are merged back into it) and it pulls fast-forward
+  only; a checkout whose branch follows FlexTool 3.x's `master` is told to run `git switch main`.  The window's
+  Update FlexTool does the same pull (before, a tool specification or project file that Spine Toolbox rewrote and
+  the update changed stopped it).  A database that fails to migrate no longer stops the others,
+  a Spine Toolbox project of FlexTool 3.0–3.1 no longer stops the update, and `python update_flextool.py` exits
+  with code 1 when a database was not migrated.
+- An import that cannot write part of its input ends with an error that lists what was left out, instead of log
+  warnings and a success message.  Self-describing workbook: a value, entity, alternative or scenario row the
+  database refuses (a renamed parameter header dropped every value under it, unseen).  A sheet of your own in the
+  workbook is left out, as before, and now named in one line of the log.  FlexTool 3.x workbooks and
+  CSV folders: the errors the import counted (it ended with exit code 0).  FlexTool 2 workbooks: values and entities
+  the database refused.  The FlexTool window and `flextool-read-tabular-input` then leave the database unchanged.  A
+  value the database already has in an import with `--no-purge` is kept, as before.  An empty CSV folder, or a
+  workbook with no sheet of a FlexTool 3.x input, is refused with a message (before: an internal error), and the
+  layout check and the note naming sheets of your own now also read `.ods` workbooks (that note is no longer
+  counted as a warning).
+- A database migration that fails to commit a step stops (the database is restored from its copy); before, some
+  steps printed "has been done before" and went on.  A `solve.solver_arguments` value that cannot be read stops the
+  upgrade through data version 56 naming the solve (before: left unconverted).  A database without the
+  `solve_advanced` or `timeline` parameter group no longer stops the upgrade through data versions 45–64.
+- A value stored as a Spine Toolbox time series (fixed or variable resolution, also inside a map) is read as the time
+  map of its stamps (`2050-01-01T00:00:00`, ...), the same values a map keyed by those stamps gives.  Before, it was
+  dropped without a word on a timeline with steps like `t0001` (now an error that says the value is a time series)
+  and only partly read on a timeline named by date and time.  A time series that repeats or ignores the year is
+  refused with that reason.
+- A value of a type its parameter does not take stops the run with an error naming the entity, the parameter, the
+  alternative and the types the parameter takes.  Before, an array `inflow` with `inflow_method` *use_original*
+  dropped the node's demand without a word, a map whose branches have different numbers of index levels or a map
+  `reactance` / `base_MVA` crashed the run with an internal error, and a period map `virtual_unitsize` changed the
+  model.
+- A per-period `price_ladder_annual` (period → tier → {price, quantity}) of a commodity priced by that ladder must
+  have a ladder for every period of the solves that run, and its period keys are checked like those of the other
+  period maps: a missing or mistyped period stops the run.  Before, the commodity was free and unlimited in that
+  period, without a word.
+- More input mistakes stop the run with an input error instead of being dropped or failing later: a
+  `constraint_*_coeff` / `constraint_flow_coeff` key that is no constraint (the constraint lost that term); a
+  `ramp_speed_up` / `ramp_speed_down` below 0, or 0 with `ramp_method` *ramp_limit* / *both* (both set no limit;
+  no value is still no limit in that direction); a unit and a connection of one name (the run crashed); a
+  connection with more than one `connection__node__node` (it was left out of the model's methods), or a
+  `connection__node` at a node it does not connect (its `constraint_flow_coeff` was dropped); a period x
+  time map whose unnamed outer keys are all no period (the value was dropped); `storage_state_start`, `_end` or
+  `_reference_value` outside [0, 1] (a solver error).  The input checks of each stage report together (before,
+  the time checks and each check after the process method stopped the run alone), and errors about a storage name
+  the storage, not its internal node or connection.  A two-level (period x time) profile above 1.5 gets the
+  "entered as percent" warning (W-0307).  W-0004 (user constraint without variables in a solve) no longer names
+  the constraints that have no coefficient in the scenario.
+- `flextool-read-matpower`: a branch with `rateA` 0 (unlimited in MATPOWER) gets a capacity no flow can reach (before:
+  0 MW, the line carried nothing); parallel branches get their own names (`line_1_2`, `line_1_2_2`; before, the import
+  failed); a transformer's tap ratio scales its reactance as in MATPOWER's DC model, and a phase shift, which FlexTool
+  cannot represent, gets a warning; a piecewise-linear generator cost becomes its average slope (before: free) and
+  `Pmin` a lower limit on the generator's output.  The database is built next to the target and replaces it only when
+  the import succeeds; a frozen target is refused; `--alternative-name` other than `base` works (before, every value
+  was refused).  FlexTool 2 import: a unitGroup's MW investment limits count a storage unit once (before, its charger
+  and discharger each counted, so the storage got half the limit), its MWh limits are imported on a group
+  `<unitGroup>_storage` of the storages (before: dropped without a report line), and a limit with only a minimum gets
+  an unlimited maximum.  A storage unit type with only a ramp-down limit is ramp limited, and a `use_ramps`
+  sensitivity switches the ramps of storage units too.  An alternative or scenario the database refuses is in the
+  failure report (before: skipped silently).  A unit without its own `max invest` in a unitGroup with a maximum may
+  invest up to the group's limit, as in FlexTool 2 (before: no investment); a reservoir (an inflow unit with a
+  storage) gets its storage investment, its kW/kWh ratio and its place in `<unitGroup>_storage` (before: none); a
+  unit_type ramp sensitivity sets the ramp method (before: the speed alone, so no limit, and a speed of 0 stopped
+  the run).
+- The development model builder (`flextool.model_builder`) writes a demand as a negative inflow whatever the sign of
+  its profile (before, a positive profile became a supply) and its fuel nodes as `commodity` nodes (before,
+  `balance` nodes, so fuel came only from the slack at the penalty price): a generated model is now met by its
+  units.  A spec's `periods` key (`{p2025: 5, p2030: 5}`) gives the periods and the years each represents.
+- A settings database (`output_info.sqlite`, `output_settings.sqlite`, `comparison_settings.sqlite`) given as a
+  `sqlite:///` URL whose folder name has a `#` (a project folder `G #2`) is created there when missing (before, the
+  path was cut at the `#` and nothing was created).
+- A workbook written by the old-format Excel export of an earlier FlexTool (its `version` sheet starts with
+  "Generated from FlexTool sqlite version") is refused with a message: export it again from its database with this
+  FlexTool.  Before, it was taken for a self-describing workbook and the import wrote no values and succeeded.
+- Developers: `tools/lp_snapshot.py` builds the engine of the checkout it sits in, whatever `PYTHONPATH` and an
+  editable install say (each worker checks the import; `provenance.json` records the engine path); before, a
+  snapshot run from a second checkout without `PYTHONPATH` built the first checkout's LP.  It also captures the
+  Benders region and master LPs, and fails a fixture whose build bypassed the capture.  `compare` (also
+  `tools/output_snapshot.py compare`) fails a fixture that failed in either snapshot and a compare of two empty
+  folders.  `coverage` checks every equation family the `EQ.` headers declare and fails on a family no fixture
+  emits.
+- Developers: `tools/related_tests.py` reads every name of an equation header (before, the first of each: 234 of
+  320), relates a tool of `tools/` to the tests that load it, lists the changed modules that no test relates to, and
+  takes under a second.  The Bash hook refuses the pytest runs above 8 workers or over the whole suite that it let
+  through (no `-n`, `-n auto`, `--numprocesses`, an `--ignore` value, a glob over folders, `bash -c`, a second line,
+  …); the Stop hook checks the tree the agent works in, also after a change without Python files.  A commit to the
+  `lp_snapshot` fixture patches marks only the corpus entries whose input it changed as stale.
+- The model formulation page of the web documentation no longer ends with an empty "Benders decomposition master"
+  section, and a section title no longer names a local file.  The docs build fails on a malformed equation header
+  instead of leaving the equation out, checks every published page against the private-names list, and the web
+  documentation is redeployed on every change to the package it is generated from.
+- Benders decomposition takes its regions from the scenario: a group is a region when the scenario's value of its
+  `decomposition_method` is `benders_regional`, as the documentation says.  Before, a value in any alternative of the
+  database counted: a region set in two alternatives of the scenario stopped the run ("duplicate subproblem names"),
+  a value in an alternative the scenario does not use added a region, and a scenario that set a region to `none`
+  kept it as a region (its nodes were not hosted in the master).
+- Two input sources with the same file name (a file in `input_sources/` and an external file added with *Add*)
+  keep their own source numbers and each runs its own file.  Before, the numbers were stored by file name: the two
+  swapped numbers at every refresh of the window (so each file's runs wrote into the other's result folders), and
+  a run of the file in `input_sources/` read the external file.  The numbers are now stored by the file's path in
+  the project; `settings.yaml` of an earlier version is read as before and saved in the new form.  The rest of the
+  window tells the two apart too: ticking one lists only its scenarios (and only it stays ticked), Edit, Convert,
+  the tooltip and the editing mark act on the row's own file, and Delete of the file in `input_sources/` deletes
+  that file (before, it removed the external reference and left the file).  Two Excel sources of one name convert
+  to two databases before a run (the external one to `intermediate/<name>.external.sqlite`; before, both wrote
+  `intermediate/<name>.sqlite` and one source's scenarios ran on the other's data), and deleting a source removes
+  only its own jobs from the execution list.  The Spine DB Editor is tracked by the file it opened, so an open
+  `results.sqlite` of one project no longer stops opening that of another.
+- Same-named scenarios of two input sources are two runs in the window: queueing `base` of one source while `base`
+  of the other waits or runs adds it (before, it was refused as "already waiting or running"), and a finished run
+  ticks its own row and writes its finish time there (before, the first row of that name, perhaps the other
+  source's).  ▶ and **View results** of an executed row select its result folder in the viewer; before, the viewer
+  switched to single mode and kept showing whatever scenario was selected.
+- The comparison records in `settings.yaml` say what was compared: the comparison made after a batch records its
+  scenarios (as `<source>|<scenario>`, the form the Status cells compare) only when it succeeded, and closing the
+  result viewer in comparison mode no longer overwrites the record of the last comparison pngs, so their ✓ no
+  longer goes blank.  **Open** of Comparison Excel opens the workbook the last comparison wrote and its ✓ needs that
+  workbook (before, the alphabetically first `compare_*.xlsx` of the project, perhaps an older comparison of
+  another number of scenarios, and any such file gave the ✓); the workbook of a comparison made after a batch, in
+  `output_plot_comparisons/`, now opens too.  Every scenario list of `settings.yaml` holds the same
+  `<source>|<scenario>` form (a folder from a run outside the window is `0|<folder>`); a list of an earlier
+  version is converted when the project opens, and the order of the available scenarios is no longer emptied
+  then.
+- A calibration started from the window writes the scenario's own result folder, `output_parquet/<scenario>_<source
+  number>/`, and its report under `calibration_reports/<scenario>_<source number>/`.  Before, it wrote the bare
+  `output_parquet/<scenario>/`, which the window listed as a separate result of an unknown source, and when the
+  scenario's name ended in digits (`base_2030`) as a result of a "source 2030" that does not exist.  `python -m
+  flextool.calibrate` and `python -m flextool.representative_periods.netload_iterate` take `--output-subdir`
+  (default: the scenario name).
+- A result folder named after its scenario (a run from the command line or Spine Toolbox into a project) is no
+  longer taken for another source's result when the scenario's name ends in digits: the window reads the scenario
+  from the folder's run record, so `base_2030/` of scenario `base_2030` is not scenario `base` of a source 2030.
+- A run with an Output-info database records its result folder there: the run's `scenario` entity is named after
+  the folder (`--output-subdir`, by default the scenario name, which is what earlier versions wrote), its
+  `output_location` in the scenario's alternative.  `write_outputs.py --output-locations-db-url` and
+  `scenario_results.py` with that database read the results from it; before, they looked in the folder named after
+  the scenario, so a run written with `--output-subdir` was not found, and two runs of one scenario into different
+  folders kept only the last record.
+- `scenario_results.py` (`flextool-scenario-results`) no longer takes `--write-to-ods` and `--show-plots`, nor the
+  settings database's `write-to-ods` and `show-plots`: neither did anything (no ODS file was written; the plots are
+  drawn off screen).  The Excel workbook (`--write-to-xlsx`) opens in LibreOffice; the Result viewer shows the plots.
+- The terminal docs name the colour section of the ramp envelope bands `categories: ramp_envelope_bands:`, the key
+  the plots read (they said `ramp_envelope:`, which was ignored).
+- A scenario run and a comparison no longer write `_dispatch_metadata.json`, which nothing read: a run's outputs
+  take 0.3–0.6 s less, and a failure there no longer fails the run.
+- A comparison from the parquet folders (`--parquet-base-dir <project>/output_parquet`: the window's comparison
+  pngs and Excel, the automatic comparison after a batch, and the documented terminal command) reads the project's
+  `plot_settings.yaml`.  Before, it read `output_parquet/plot_settings.yaml`, which did not exist, so it used the
+  bundled colours, then created that file with the seeded colours and read it from then on: your colours, stacking
+  order, scenario colours and `write_plot_data: true` never applied to these comparisons.  Without `--plot-dir`
+  the plots and the workbook now go to `output_plot_comparisons/` next to `output_parquet/` (before: inside it).
+  A `plot_settings.yaml` left in `output_parquet/` by an earlier comparison is no longer read; delete it.
+- `scenario_results.py` (`flextool-scenario-results`) leaves out a scenario whose latest run is still running,
+  failed, was stopped or wrote no results, with one line naming the reason, as the window's comparison does, and
+  ends with an error when none is left.  Before, it compared the results an earlier run had left in the folder,
+  without a word.
+- Default colours in `plot_settings.yaml`: a new scenario, unit, connection, node or group takes the first colour of
+  its palette that no entry of its section has, and an entry already there keeps its colour and place.  Before, the
+  names of each comparison or batch were coloured by their position in it, so scenarios of different comparisons
+  got the same colour for good (`coal_1` and `coal_chp_1` both blue), and running one input source's scenarios
+  deleted the colours you picked for the entities only another input source has.  The colours of entities that no
+  input source of the project has any more are still removed, but only when every source could be read.
+- The automatic comparison after a batch (Auto-gen of Comparison pngs / Excel) runs the same command as the Gen.
+  buttons: the Png settings' *Dispatch plots* box applies (before, dispatch, ramp envelope and ramp frequency plots
+  were drawn whatever it said), Debug adds the per-node dispatch plots, the comparison data the Result viewer reads
+  is refreshed, and the workbook goes to the project folder, where Open and the ✓ look (before, to
+  `output_plot_comparisons/`, so it was never opened).
+- The GUI's settings files are written whole through a temporary file, one save at a time.  Before, a run that
+  ended while you changed a setting could leave a `settings.yaml` that read as empty, and a `settings.yaml` with one
+  typo opened as default settings without a word: the next save made the loss permanent (external input sources
+  gone, sources renumbered, solver and memory settings reset).  Now an unreadable `settings.yaml` or `projects.yaml`
+  is kept as `<name>.damaged-<date>-<time>` before the defaults are used, and the project's message list says so; a
+  file FlexTool cannot open at all is not saved over.  A save that changes nothing leaves the file as it is.
+- The colours window (*Colors, order...*) writes `plot_settings.yaml` only after an edit: Close, Escape or the window
+  X without one leave the file as it was, its comments included (an edit still writes it without comments).  A file
+  with a YAML error opens a window that says why and offers Close only; before, Close replaced it with the default
+  colours, your own colours and order gone.
+- Representative periods are picked as documented: each next one is the base period furthest from the convex hull
+  of those picked so far.  The shortcut that skipped recomputing a distance could keep a period at a distance it no
+  longer had, so a period nearer the hull was picked (on synthetic sets the representative sets reproduced the year
+  5–25 % worse).  The weights of each base period (`representative_period_weights`) are now the exact best convex
+  combination; before, the fit stopped after 200 steps short of it (distances off by up to 0.23 on a [0, 1] scale).
+  Re-run the representative-period selection for new periods and weights.
+- The representative-period selection (`python -m flextool.representative_periods.preprocess`, the window's
+  *Representative periods*) without `--solves` puts only the scenario's investment solves (those with
+  `invest_periods`) on the representative periods; a full-year dispatch solve keeps its own timeset.  Before, every
+  solve with a `period_timeset` was repointed, so the documented "invest on representative periods, check with a
+  full-year dispatch" ran its dispatch on the representative periods.  A scenario without an investment solve still
+  repoints every solve.  A rerun into the same alternative replaces the solves the earlier run repointed (before,
+  they stayed).
+- The selection's net-load signals count a constant `inflow` in every time step, and a positive one as supply: the
+  demand-matched VRE of the net-load clustering was 1 / (number of time steps) of the demand (4 MW for 200 MW over
+  48 h; with existing VRE nothing was sized), and a node with a constant supply raised its region's demand weight.
+  The forced net-load period no longer depends on the level of a constant demand or supply.
+- A stochastic `profile` or `inflow` (a value per forecast branch) is left out of the representative-period
+  selection with a message naming it; before, the selection stopped with "too many values to unpack".  A unit
+  `existing` given per period counts in the net-load signal with its first period's value (said in the output);
+  before, it counted as 0 MW without a word.
+- The calibrator (`python -m flextool.calibrate`, the window's *Calibrate*) no longer replaces an energy margin you
+  set on a node: a node with `energy_margin_method` *inflow_multiplier* (multiplier other than 1) or *inflow_adder*
+  (adder other than 0) gets no calibrated margin, the run names it at its start and the summary lists it with its
+  remaining shortfall.  Before, the calibrator wrote *inflow_adder* over it, so the user's margin was dropped
+  without a word and the step was sized on a model that had it.
+- The calibrator and `python -m flextool.representative_periods.netload_iterate` trust a solve only when it exited
+  with 0 and its run record says it succeeded and wrote its parquet.  Before, a solve that ended with exit code 3
+  (writing the results failed, the parquet partial) counted as successful when the slack table was there.
+- `python -m flextool.calibrate` exits with a non-zero code when it did not finish its job, and says why: 4 when the
+  calibration did not converge (stalled, or out of iterations; the margins of the last solve stay in the database),
+  3 when the requested final outputs (csv, excel, plots) could not be made from the parquet (the parquet stays).
+  Before, both ended with 0, and the window showed such a calibration as successful.  The option
+  `--over-build-tightness`, which did nothing since the guard freezes on `--stall-fraction`, is removed.
+- `python -m flextool.representative_periods.netload_iterate` removes its `model.solves` override alternative
+  (`<alternative>_solves`) when it ends, also when it fails.  Before, it stayed at the top of the scenario: after a
+  failed iteration the scenario ran only its investment solve, after `--dispatch-solves` only the dispatch.  Remove
+  a `<alternative>_solves` alternative an earlier run left in a scenario.
+- Calibrations and representative-period runs started together from the window are listed at once, waiting their
+  turn, and "Kill all", "Kill selected" (or removing a waiting one) and a project switch stop the waiting ones too.
+  Before, only the running one was listed and stopped; the others then started by themselves, after a project
+  switch invisibly, and went on writing to the old project's database.
+- Stopping a calibration in the window puts the earlier calibration of the scenario back, as an interrupted
+  calibration from the command line does.  Before, the stop killed the calibrator at once: the earlier calibration
+  was lost and the scenario kept the stopped iteration's margins, which no solve had checked.
+- Result viewer, Dispatch mode: each scenario's plot has its own y-axis.  Before, the axis grew over every scenario
+  shown in the session, so after a large scenario a small one was a flat line at the bottom.  The legend still
+  lists the units of every scenario shown, for the same stacking order.
+- Result viewer: a plot that takes long to draw no longer replaces what the window shows by the time it is ready
+  (another mode's plot, a dispatch plot, a message).  A scenario switch keeps the dispatch nodeGroup or node shown
+  when the new scenario has it (before, the first nodeGroup), and moves to a variant the new scenario has (before,
+  "No data" while another variant of the plot had data).
+- Result viewer: a closed viewer is freed with the results it had loaded; before, every viewer opened in a session
+  stayed in memory.  The viewer saves its settings also when a project switch or delete closes it (and never into
+  a deleted project's folder), and the layout reset is no longer undone by the viewer saving its size.
+- The viewer's order of result folders keeps a folder that is not listed now (unticked in the main window, or
+  hidden while its run fails) in its place; before, it came back at the end.
+- "Stop and switch" during the conversion of an Excel input stops the conversion; before, every run in the next
+  project was refused ("Wait for the conversion to finish") until FlexTool was restarted.  A failed step of
+  "Update" of an older workbook ends its job as failed; before, the job stayed running, blocking project export and
+  asking "Stop the running jobs?" at every switch.
+- Renaming or deleting the open project is refused while its jobs run or wait (the runs write into its folder).
+  Deleting the open project clears its lists, message list and Calibrate dialog from the window; a project switch
+  closes the Calibrate dialog (which would start jobs in the earlier project) and stops the earlier project's
+  memory watchdog.
+- The FlexTool window, small things:
+  - Names typed for a project (Create, rename in the Projects window or with F2) or for a new input-source file
+    (a new database or workbook, the *New name* of a copy) must be one plain file name on every system: no `/` or
+    `\`, not `.` or `..`, no leading `.` (such projects and files are not listed), none of `< > : " | ? *`, no
+    Windows device name, no trailing dot or space.  Before, renaming a project to `Beta/X` moved it into project
+    `Beta`, `../x` moved it out of `projects/`, `.X` hid it, and a new database `../x` landed in the project
+    folder with a success message.  The project import uses the same rule.
+  - The window's saved position and size are restored at the next start (they were saved but never read).
+  - *OS theme* follows the desktop's light or dark setting (Windows, macOS, GNOME); before it was always dark.
+  - A workbook opened with *Edit* and saved is shown as being edited only until a refresh finds it unchanged; before,
+    on Linux it stayed "editing" for the session, its scenarios gone and *Edit* refusing it.
+  - The *Add* dialog no longer offers `.xlsm` files, which were copied but never listed; a file of another kind
+    picked with *All files* is refused, saying which kinds FlexTool reads.  FlexTool 2 `.xlsm` files go through
+    *Convert from FlexTool 2.0 input file* as before.
+  - The Png settings list of configurations reads a plot entry without named configurations by the same rule as the
+    plotting (any plot setting among its keys); before, an entry whose first key was not `plot_name` listed its
+    setting names as configurations and the plot was not drawn.
+  - The Jobs list of the Execution window keeps its keyboard focus: Up and Down move between jobs (before, the list
+    was rebuilt every half second and the arrow keys did nothing); it is rewritten only where a job changed.
+  - Sorting the executed scenarios by time sorts by the time, not by the `DD.MM.YY` text.
+  - The solver time limit field takes whole seconds only (it accepted `1.5`, and OK then kept the old limit without
+    a word); an emptied field is 0, no limit.  A time limit written as a decimal in `settings.yaml` is rounded to
+    whole seconds instead of being dropped.
+  - Running a scenario of a database made by a newer FlexTool says to update FlexTool, as the documentation says
+    (it said to upgrade the database).
+  - The Result viewer reads a plot configuration file of your own (Png settings) as the runs do, relative to the
+    folder FlexTool was started in; before it looked in the project folder and silently used the bundled
+    `default_plots.yaml`.  A configured file that is missing is a warning in the log.  A file of your own named
+    `default_plots.yaml` in a project folder is now that file in the window as on the command line (the window
+    used the bundled one for any file of that name).
+  - The Result viewer's Network view says why it shows no graph: the input database has no node locations (it
+    names the nodes, which need `latitude` and `longitude` parameters), the database could not be read, or the
+    Python package `networkx` is not installed.  Before, all three said "No latitude/longitude data found".
+  - The Spine DB editor's start-up messages are read as UTF-8 (a name outside the Windows code page no longer
+    garbles).
+
+### Improvements
+- Input sources: an Excel source whose FlexTool data version is not this FlexTool's shows it after its name, e.g.
+  `model.xlsx (v68)`, and its tooltip says what to do.  Right-click an older `.xlsx` → **Update to current version…**
+  rewrites it at the current version and keeps the file as it was beside it (`model.v68.bak.xlsx`); before, a file
+  could be updated only when it was added.  Right-click → **Properties…** shows a source's location, size, dates,
+  format, data version, extensions and frozen state.
+- With no project open, the input-source and scenario lists say to choose or create a project, and **Add** and
+  **Refresh** are disabled.
+- The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping
+  files on a background thread, and the result values are read only to order names the file does not list yet, from
+  as few folders as hold them (on a project of 67 runs of one model the window took 26 s to open, the names now
+  arrive in 1.5 s).  The colour swatches are drawn once per colour, so an undo on a model with thousands of entities
+  no longer redraws them (0.95 s → 0.02 s with 2 000 entities).
+- The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
+  solve does: no fee in that period (the side keeps its sense), so a fee can start in a later period.
+- Reading the input database before a run is faster on models with long time series (on a model with 200
+  hourly series of a year, a quarter to a third of the time it took): each parameter is read once for every
+  table that uses it, each value is decoded once, and the tables are built column by column.  A stored value
+  that cannot be decoded stops the run with an input error naming its class, entity, alternative and parameter.
+- Importing a FlexTool Excel file is faster (an exported workbook with 200 hourly series of a year: a third of the
+  time it took): the file is read once, one pass per sheet, where it was read in full twice.  A FlexTool 3.x
+  workbook is opened once for all its sheets instead of twice per sheet, which also lets an `.ods` file of that
+  format be imported (before, its import stopped with an error).
+- Exporting a database to a FlexTool Excel file is faster (200 hourly series of a year: under half the time it
+  took); the workbook is the same.
+- The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) show
+  a subplot per capacity kind (existing, invested, in_construction, divested, total: those with data, in that
+  order) and the periods as side-by-side bars in each entity's row, one colour per period, so the change between
+  periods reads directly.  Before, each period was a subplot with the kinds side by side.  In a scenario comparison
+  the bars are `scenario | period`: each scenario its colour, its periods shaded from dark (first) to light (last).
+  Every comparison bar plot that groups the scenario with another dimension takes such shades (e.g. *Connection
+  capacity factor* with the periods, *Storage flows* with the flow), and the PNG files colour a scenario legend
+  from the `scenarios:` section of `plot_settings.yaml` as the result viewer already did.  The new plot setting
+  `subplot_order` lists the subplot values to show first, in that order.
+- `max_items_per_plot` and `max_items_per_subplot_column` count every bar of a grouped-bar plot (a row of 4 periods
+  is 4 bars), as their description says: a subplot whose bars do not fit flows on to the next subplot
+  (`existing_1`, `existing_2`, …) instead of growing to a page that scrolls.  Grouped-bar plots of several periods
+  (capacity factors, online averages, start-ups, losses, VRE share, node prices, curtailment, storage flows) and
+  comparison bar plots of many scenarios split into more subplots or files.  Plots of results written before this
+  version are recomputed when the result viewer opens them.
+- `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no
+  longer has `use_new_format`): FlexTool exports only the self-describing workbook, which the window and
+  `cmd_read_tabular_input` read back.  A workbook written with `--old-format` could not be imported again.  Old-format
+  workbooks of FlexTool 3.x still import as before.
+- The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)
+  its node and group factors were 1 in every solve, so the model and the result values do not change.  The
+  capacity-margin slack table (`slack__capacity_margin__d`) of a chain of solves now has the empty row of an
+  investment solve's look-ahead period that a single solve already had.  The development variable
+  `FLEXTOOL_FORCE_ROW_SCALING`, which had no effect, is removed with it.
+- The code paths for polar-high releases older than the required 3.16.1 are removed (objective-option, Benders
+  and autoscale fallbacks), with the development variable `POLAR_HIGH_RANGES_MAX_FAMILY_ROWS` that only such a
+  release used.
+- The input data store's frame eviction, which no run used, is removed with its development variable
+  `FLEXTOOL_RSS_BUDGET_MB`.
+- Preprocessing no longer builds frames that no part of the model or the outputs reads (a second derivation of the
+  node blocks, inflation factors that a later step replaced, about 60 per-solve sets and input tables), so the
+  `solve_data/` folder of a `--csv-dump` run has fewer files, and `solve_data/period_capacity.csv` (always
+  header-only) is no longer written.  The model and the results do not change.
+- Runs with many solves or rolls are faster: preprocessing that depends only on the input data (the method and arc
+  sets, the existing capacity's replacement prices, the lifetime and coefficient readers) is done once per run, and
+  the inflow scaling once per solve instead of once per roll.  The model and the results do not change.
+- Reading the input database is faster: a parameter's time series and maps are unrolled about five times faster and
+  each parameter once per run instead of once per read; the solve and timeline settings are read once per run; the
+  per-step variable-cost inputs are filtered in one pass.  The model and the results do not change.
+- A rolling solve with many rolls (an hourly rolling year has 8760) no longer slows down roll by roll: each roll
+  reads the storage levels, the unit states and the running totals (CO2, ladder purchases, flow groups, storage use)
+  that the rolls before it realized from what the previous roll read, and a stochastic rolling solve looks up the
+  forecasts of its own start instead of going through every roll's forecasts.  At 4000 rolls this bookkeeping took
+  about two minutes and the stochastic set-up half a minute; both now take about a second.  The model and the
+  results do not change.
+- The package metadata names the license as an SPDX expression (`LGPL-3.0-or-later`, the wheel's
+  `License-Expression`) with `LICENSE.txt` as its license file, in place of the license table and classifier that
+  setuptools stops accepting after 2027-02-18.  Building FlexTool from source needs setuptools 77 or newer (pip
+  fetches it for the build).
+- Code that no database, command or workbook reaches is removed from the migration, the workbook export and
+  import, and the input checks: the repairs of databases that only unreleased builds left (a database at the current
+  data version is no longer rewritten when it is opened), the export's unused reference block, sheet locking and
+  flat navigate sheet, and the specification reader's unused helpers.  Migrated databases, exported workbooks and
+  the model do not change.
+- The FlexTool window starts faster.  On a first start in a new folder the window shows in 1.5 s (it took 11 s, with
+  no window meanwhile) and makes FlexTool's files there in the background, with a line at the bottom saying what it
+  makes; two databases made from the same template are built once and copied, so the files are ready about 1.5 s
+  sooner too.  Closing the window then waits for them.  A later start shows the window in 1.6 s instead of 2.4 s:
+  the Result viewer, the Calibrate and the Png settings windows, the model engine and `networkx` are loaded when
+  first used.
+- `import flextool`, which every FlexTool command and the window run first, takes 0.11 s and 50 MB instead of
+  0.86 s and 195 MB: `flextool.write_outputs`, `migrate_database` and `initialize_database` are imported when first
+  used.
+- The plot configuration (`default_plots.yaml`, 100 kB) is read with the C YAML reader and once per file version:
+  0.013 s instead of 0.12 s, which a run paid twice and the Result viewer up to six times per session.
+- Developers: the `[dev]` extra includes `networkx`, so CI tests the Result viewer's network view.
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 

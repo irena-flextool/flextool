@@ -1,5 +1,5 @@
 """Diagnostic for the chain-cumulative carriers populated by
-:func:`flextool.engine.preprocess.flex_data.build_handoff_from_solution` through ``run_chain``.
+:func:`flextool.engine.preprocess.flex_data.build_handoff_from_solution` through ``run_chain_from_db``.
 
 Exercises the chain-cumulative carrier SHAPE — state passed solve-to-
 solve — on the carriers the 4-solve invest+lifetime-renew fixture
@@ -77,7 +77,7 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
             f"(fixture has no divest)")
         assert not hasattr(h, "fix_storage"), (
             f"{sub}: wide fix_storage field unexpectedly resurrected — "
-            f"Phase 4.1l retired it; data now flows via the three narrow "
+            f"data flows via the three narrow "
             f"fix_storage_{{quantity,price,usage}} fields")
 
         rc = h.realized_cohort
@@ -114,9 +114,8 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
             f"{sub}: cum_sim_hours height {csh.height} did not exceed "
             f"prior solve's {prev_csh_height} — one row should be added "
             f"per newly realised period.")
-        # Phase 4.1a — canonical column is ``p_ladder_cum_sim_hours``
-        # (matches the ``solve_data/`` Provider key schema; was ``value``
-        # before the handoff carriers were migrated to canonical names).
+        # The canonical column is ``p_ladder_cum_sim_hours`` (matches the
+        # ``solve_data/`` Provider key schema).
         cum_col = "p_ladder_cum_sim_hours"
         assert (csh[cum_col].to_list() == sorted(csh[cum_col].to_list())
                 or csh.height == 1), (

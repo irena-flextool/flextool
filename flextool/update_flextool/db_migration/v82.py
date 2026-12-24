@@ -9,14 +9,13 @@ from flextool.update_flextool.db_migration.common import (
     _ensure_parameter_group,
     _pdef_or_none,
     _remove_items_bounded,
+    numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
-from flextool.update_flextool.db_migration.v79 import _v79_numbers
 from flextool.update_flextool.db_migration.v81 import (
     _V81_CAPACITY,
     _V81_GROUPS,
     _v81_payback_time_text,
-    _v81_refresh,
     _v81_texts,
 )
 
@@ -24,10 +23,7 @@ from flextool.update_flextool.db_migration.v81 import (
 # ─── v82: social_discount_rate and the discount offsets ───
 #
 # The step renames the model's discount parameters and rewrites the descriptions that name them.  While 82 is the
-# current data version, new schema entries go to the v82 tables; the v81 tables are frozen.  A database already at 81
-# from a development build of v81 gets, from the v81 refresh, the v81 definitions and list members it lacks and the
-# current pair in place of a superseded shipped one, then the whole v82 step; the v81 behaviour-change markers and a
-# v81 description that is not a superseded pair are not written to it.
+# current data version, new schema entries went to the v82 tables; the v81 tables are frozen.
 
 #: v82: ``model`` parameters renamed (old name -> new name).  Each keeps its id, so its values, default, types and
 #: group (published for the assistant's old-name translation).
@@ -165,7 +161,7 @@ def _v82_life_extension_texts(cls: str, cap: str, per: str) -> dict[tuple[str, s
 
 
 def _v82_shipped_payback_time_text(cap: str) -> str:
-    """The description of ``payback_time`` a development build of v82 shipped (superseded, :func:`_v82_superseded`)."""
+    """The description of ``payback_time`` a development build of v82 shipped, the base of the current one."""
     return _v81_payback_time_text(cap, "changes nothing (a whole number of years)").replace(
         "inflation_rate", "social_discount_rate")
 
@@ -208,47 +204,6 @@ def _v82_replacement_texts(cls: str, cap: str, what: str, per: str) -> dict[tupl
             "Used with lifetime_method reinvest_choice / no_reinvestment.",
             "Used with every lifetime_method (with reinvest_automatic it sets when each plant is replaced)."),
     }
-
-
-def _v82_shipped_life_extension_cost_text(cap: str, per: str) -> str:
-    """The description of ``life_extension_cost`` a development build of v82 shipped, when a life extension was
-    also offered under reinvest_automatic (superseded, :func:`_v82_superseded`)."""
-    return (f"[CUR/{per}] One-off cost of keeping {cap} in service for life_extension_years beyond the end of its "
-            "lifetime_technical, paid when the extension starts: at the end of life (rounded by end_of_life_method). "
-            f"The model decides how much of the {cap} still in service at its end of life to extend, at most all of "
-            "it; no invest_method is needed, but the period the extension starts in must be an invest_period of the "
-            "solve. The extension is priced as a plant of its own: life_extension_cost plus the net_salvage_value "
-            "the capacity would have received at its end of life (given up: it stays in the plant), financed at "
-            "discount_rate over life_extension_years, less the net_salvage_value received at the extended end of "
-            "life, paid as a level yearly cost for each year in service, with the fixed_cost of each year. With "
-            "lifetime_method reinvest_choice it competes with new capacity, with no_reinvestment it is the only "
-            "way to keep the capacity after its end of life, and with reinvest_automatic it competes with the "
-            "replacement: the extended capacity is replaced at the extended end of life instead (each end of life "
-            "of the chain can be extended). An extension, and the replacements of an extension, are never extended "
-            "again. Extended capacity can be retired when invest_method allows retirement, and counts as capacity, "
-            "not as investment, in the investment limits. Give both life_extension_cost and life_extension_years, "
-            "or neither. Constant or period: the value of the period the extension starts in is used.")
-
-
-def _v82_superseded() -> dict[tuple[str, str], tuple[str | None, str]]:
-    """``{(class, name): (default, description)}``: the default and description pairs of v82 definitions that a
-    development build of v82 shipped and that have since been superseded (the current description is in
-    :func:`_v82_texts`; the default stays).  A database at 82 that has exactly such a pair gets the current
-    description (:func:`_v82_superseded_texts`, applied by ``head._refresh_v84_release`` and the v83 step)."""
-    out: dict[tuple[str, str], tuple[str | None, str]] = {("model", "discount_offset_operations"): (
-        0.5, "[years] Where in each year operating and fixed costs are weighed by social_discount_rate, counted from "
-             "the start of the year: 0.5 (default) the middle of the year, standing for costs spread over the year. "
-             "No effect when social_discount_rate is 0. Constant.")}
-    # The descriptions of the replacement of reinvest_automatic capacity: a database at 82 has the v81 text (the
-    # shipped v82 text of payback_time).
-    v81 = _v81_texts()
-    defaults = {"lifetime_method": "reinvest_automatic", "end_of_life_method": "closest_seam"}
-    for cls, (cap, what, per) in _V81_CAPACITY.items():
-        for _cls, name in _v82_replacement_texts(cls, cap, what, per):
-            out[(cls, name)] = (defaults.get(name), v81[(cls, name)])
-        out[(cls, "payback_time")] = (None, _v82_shipped_payback_time_text(cap))
-        out[(cls, "life_extension_cost")] = (None, _v82_shipped_life_extension_cost_text(cap, per))
-    return out
 
 
 def _v82_definitions() -> dict[tuple[str, str], dict]:
@@ -303,11 +258,11 @@ def _v82_rename_definitions(db) -> None:
         _remove_items_bounded(db, "parameter_definition", [old_def["id"]], f"v82: removed model.{old}")
 
 
-def _v82_definitions_part(db, *, update: bool = True) -> None:
+def _v82_definitions_part(db) -> None:
     """Part 3 of v82: each definition of :func:`_v82_definitions` on an existing class is added (with the default of
-    :data:`V82_DEFAULTS`, and its parameter group), or (``update``) given its types, group and description.  A
+    :data:`V82_DEFAULTS`, and its parameter group), or given its types, group and description.  A
     default is never compared or written on an existing definition (a renamed one keeps its own, also a stored empty
-    one).  ``update=False`` only adds the missing ones.  Idempotent."""
+    one).  Idempotent."""
     for (cls, name), fields in _v82_definitions().items():
         if not db.get_item("entity_class", name=cls):
             continue
@@ -317,8 +272,8 @@ def _v82_definitions_part(db, *, update: bool = True) -> None:
             default = V82_DEFAULTS[name]
             extra = {} if default is None else dict(zip(("default_value", "default_type"), to_database(default)))
             db.add_parameter_definition(entity_class_name=cls, name=name, **fields, **extra)
-        elif update and any((tuple(pdef[k] or ()) if k == "parameter_type_list" else (pdef[k] or "")) != v
-                            for k, v in fields.items()):
+        elif any((tuple(pdef[k] or ()) if k == "parameter_type_list" else (pdef[k] or "")) != v
+                 for k, v in fields.items()):
             db.update_parameter_definition(id=pdef["id"], **fields)
 
 
@@ -361,7 +316,7 @@ def _v82_automatic_replacement_marker(db) -> None:
         priced: set[str] = {e for e, _v in values("payback_time")}
         for name in ("invest_cost", "discount_rate", "lifetime_technical"):
             priced |= {e for e, v in values(name) if isinstance(v, Map)}
-        priced |= {e for e, v in values("net_salvage_value") if any(x != 0.0 for x in _v79_numbers(v))}
+        priced |= {e for e, v in values("net_salvage_value") if any(x != 0.0 for x in numeric_leaves(v))}
         for e in with_life:
             own = invest.get(e, set())
             if (own - no_invest and e in priced) or own - no_retire:
@@ -469,34 +424,30 @@ def _v82_storage_accounting_markers(db) -> None:
 def _migrate_v82_schema_batch(db) -> None:
     """All schema changes of database version 82 (v81 -> v82), in one step.
 
-    1. The v81 refresh (:func:`_v81_refresh`): a database migrated to 81 by a development build of v81 gets the v81
-       definitions and list members it lacks and the current pair in place of a superseded shipped one (with the
-       v82 descriptions); after a full v81 it changes nothing.
-    2. ``model.inflation_rate`` is ``social_discount_rate``, ``inflation_offset_investment`` is
+    1. ``model.inflation_rate`` is ``social_discount_rate``, ``inflation_offset_investment`` is
        ``discount_offset_investment`` and ``inflation_offset_operations`` is ``discount_offset_operations``, with
        every value and the default (:func:`_v82_rename_definitions`).
-    3. The three definitions: a constant, group ``model``, the description; a missing one is added with its shipped
+    2. The three definitions: a constant, group ``model``, the description; a missing one is added with its shipped
        default (:func:`_v82_definitions_part`).  With them, ``life_extension_cost`` and ``life_extension_years`` on
        unit, connection and node (a constant or a period map, group ``investment``, no default): capacity at its end
        of life can be kept in service longer for a one-off cost.
-    4. The descriptions of the three and of ``discount_rate`` and ``payback_time`` (unit, connection, node), which
+    3. The descriptions of the three and of ``discount_rate`` and ``payback_time`` (unit, connection, node), which
        name them, and of ``lifetime_method``, ``lifetime_technical``, ``invest_cost``, ``age_at_model_start``,
        ``net_salvage_value`` and ``end_of_life_method``, which say what reinvest_automatic does: the capacity is
        replaced at the end of its life, and of ``storage_binding_method`` and ``storage_nested_fix_method``, which
        say how storage closes over rolls and nested solves (:func:`_v82_descriptions`).
-    5. The behaviour-change marker ``automatic_replacement_cost`` on the reinvest_automatic entities with a
+    4. The behaviour-change marker ``automatic_replacement_cost`` on the reinvest_automatic entities with a
        lifetime_technical whose investment cost or retirement now follows the replacements of their capacity
        (:func:`_v82_automatic_replacement_marker`).
-    6. The behaviour-change markers ``rolling_cyclic_storage_anchored``, ``nested_storage_start_borrowed`` and
+    5. The behaviour-change markers ``rolling_cyclic_storage_anchored``, ``nested_storage_start_borrowed`` and
        ``nested_storage_fix_cumulative`` of the storage carry in rolling and nested solves
        (:func:`_v82_rolling_storage_markers`).
-    7. The behaviour-change markers ``rp_storage_chain_pinned``, ``storage_end_matches_start`` and
+    6. The behaviour-change markers ``rp_storage_chain_pinned``, ``storage_end_matches_start`` and
        ``storage_reference_start`` of the storage start and end accounting (:func:`_v82_storage_accounting_markers`).
 
-    Values change only by the renames of part 2 (they keep their rows; a collision moves them).  Each part is
+    Values change only by the renames of part 1 (they keep their rows; a collision moves them).  Each part is
     idempotent, so a rerun of the step changes nothing.
     """
-    _v81_refresh(db, _v82_texts())
     _v82_rename_definitions(db)
     _v82_definitions_part(db)
     _v82_descriptions(db)
@@ -505,10 +456,3 @@ def _migrate_v82_schema_batch(db) -> None:
     _v82_storage_accounting_markers(db)
     _commit_step(db, "v82: inflation_rate is social_discount_rate, inflation_offset_investment is "
                      "discount_offset_investment, inflation_offset_operations is discount_offset_operations")
-
-
-def _v82_superseded_texts() -> dict[tuple[str, str], tuple[str, str]]:
-    """``{(class, name): (old, new)}``: the descriptions of :func:`_v82_superseded` (a development build of v82
-    shipped them; the default stays) and their current text (:func:`_v82_texts`), replaced by text alone."""
-    texts = _v82_texts()
-    return {key: (old, texts[key]) for key, (_default, old) in _v82_superseded().items()}

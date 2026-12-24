@@ -94,7 +94,7 @@ def runs(tmp_path_factory):
     values, ents = _two_periods("t0001", "t0049")
     out["periods_gap"] = _write(tmp_path_factory, "tb_periods_gap", values, entities=ents)
     # A rolling solve needs a continuous timeline within each period (a gap inside a period is a configuration
-    # error, owner decision Phase 5): the rolling twins roll the two periods with the gap between them.
+    # error): the rolling twins roll the two periods with the gap between them.
     out["gap_rolling"] = _write(tmp_path_factory, "tb_gap_roll", values + _rolling(24.0, 24.0), entities=ents)
     out["gap_rolling_12"] = _write(tmp_path_factory, "tb_gap_roll12", values + _rolling(18.0, 12.0),
                                    entities=ents)

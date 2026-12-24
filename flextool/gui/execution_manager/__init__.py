@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+import weakref
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -14,13 +15,13 @@ from typing import Callable
 import psutil
 
 from flextool import project_paths
-from flextool._child_python import child_env
+from flextool._child_python import engine_env
 from flextool._safe_text import printable
 from flextool.safe_names import describe_name, output_name_problem, require_strictly_inside
 from flextool._process_tree import kill_process_tree
 from flextool.gui.cli_format import format_cmd_for_log, terminal_command
-from flextool.gui.data_models import TIMESTAMP_FORMAT, GlobalSettings, ProjectSettings, ScenarioInfo
-from flextool.gui.scenario_key import choose_output_subdir_for_write
+from flextool.gui.data_models import TIMESTAMP_FORMAT, ProjectSettings, ScenarioInfo
+from flextool.scenario_key import format_subdir
 from flextool.run_record import (
     RUN_LOG_OWNER_ENV,
     ExpectedRun,
@@ -30,8 +31,8 @@ from flextool.run_record import (
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
-from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, _wrap_for_memory_cap
-from flextool.gui.execution_manager._aux_stop import stop_aux_tree
+from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, scope_command
+from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S, stop_aux_tree
 from flextool.gui.execution_manager._commands import _JobCommands
 
 
@@ -45,6 +46,14 @@ KILL_REASON_PROJECT_SWITCHED = "the project was switched"
 
 #: How long :meth:`ExecutionManager.cleanup` waits for the stopped jobs to finish their run records.
 CLEANUP_WAIT_S = 15.0
+
+
+def _cleanup_at_exit(ref: "weakref.ref[ExecutionManager]") -> None:
+    """At exit: :meth:`ExecutionManager.cleanup` of the manager *ref* names, while it lives.  ``atexit`` holds only
+    this weak reference, so a manager the window dropped (a project switch) is freed once its workers end."""
+    manager = ref()
+    if manager is not None:
+        manager.cleanup()
 
 
 def _wait_done(wait: threading.Event | threading.Thread) -> bool:
@@ -64,8 +73,8 @@ class ExecutionManager(_JobCommands):
         settings: ProjectSettings,
         on_status_change: Callable[[ExecutionJob], None] | None = None,
         on_all_finished: Callable[[], None] | None = None,
-        global_settings: GlobalSettings | None = None,
         on_run_record_closed: Callable[[ExecutionJob], None] | None = None,
+        on_comparison_done: Callable[[Path, list[str], bool, str | None], None] | None = None,
     ):
         """
         Args:
@@ -76,28 +85,21 @@ class ExecutionManager(_JobCommands):
                 safely update tkinter.
             on_all_finished: Callback when all jobs are done (for post-execution
                 hooks like comparison).
-            global_settings: Optional global settings (for execution limits).
             on_run_record_closed: Callback, from the job's worker thread, after
                 the GUI has finished a scenario job's run record (a kill, a
                 failure, a run that ended before its record started).  The
                 job's status notify came earlier, while the record still said
                 ``running``: this one is when the executed list can show the
                 final state.
+            on_comparison_done: Callback, from the post-batch thread, after the comparison made after a batch
+                succeeded: ``(project path, compared result folders, comparison pngs made, workbook written
+                into the project folder, its name, or None)``.  The settings are the caller's to change (on its own
+                thread), never this thread's.
         """
         self._lock = threading.Lock()
-        # Separate lock for settings.yaml saves so worker threads don't
-        # serialize on the manager lock during file I/O.
-        self._settings_save_lock = threading.Lock()
         self._jobs: list[ExecutionJob] = []
         self._next_id = 0
-        # Seed max_workers: prefer the per-project value, fall back to the
-        # legacy global preference, finally to the dataclass default of 1.
-        if settings.max_workers > 0:
-            self._max_workers = max(1, settings.max_workers)
-        elif global_settings is not None and global_settings.max_workers > 0:
-            self._max_workers = max(1, global_settings.max_workers)
-        else:
-            self._max_workers = 1
+        self._max_workers = max(1, settings.max_workers)
         self._running_count = 0
         # The output folders of scenario jobs from their pick until their worker has finished the run record
         # (also of a job ``remove_jobs_for_source`` took off the list while its worker still runs).
@@ -117,19 +119,19 @@ class ExecutionManager(_JobCommands):
         self._memory_guard_enabled: bool = True
         self.project_path = project_path
         self.settings = settings
-        self._global_settings = global_settings
         self._on_status_change = on_status_change
         self._on_all_finished = on_all_finished
         self._on_run_record_closed = on_run_record_closed
+        self._on_comparison_done = on_comparison_done
         self._scheduler_thread: threading.Thread | None = None
         self._comparison_scenarios: list[str] = []
         self._pending_select_job_id: int | None = None  # for auto-selecting new jobs in UI
 
-        self._converted_xlsx: set[str] = set()  # source_names already converted
+        self._converted_xlsx: set[Path] = set()  # the workbook sources (their files) converted for this batch
         self._watchdog: MemoryWatchdog | None = None
 
-        # Register cleanup for when the Python process exits
-        atexit.register(self.cleanup)
+        # Register cleanup for when the Python process exits (by a weak reference: atexit does not keep it alive).
+        atexit.register(_cleanup_at_exit, weakref.ref(self))
 
     @property
     def execution_limits(self):
@@ -137,9 +139,6 @@ class ExecutionManager(_JobCommands):
         from flextool.gui.data_models import ExecutionLimits
         proj = getattr(self.settings, "execution_limits", None)
         return proj if proj is not None else ExecutionLimits()
-
-    def set_global_settings(self, gs: GlobalSettings) -> None:
-        self._global_settings = gs
 
     @property
     def memory_guard_enabled(self) -> bool:
@@ -261,11 +260,13 @@ class ExecutionManager(_JobCommands):
             runtime_s=float(runtime_s),
             last_run=datetime.now().isoformat(timespec="seconds"),
         )
-        with self._lock:
-            self.settings.scenario_resource_history[job.output_subdir] = record
-        with self._settings_save_lock:
+        from flextool.gui.settings_io import SETTINGS_LOCK, save_project_settings
+        # The settings object is the main window's too: change and save it under the lock every save takes, so a
+        # save on the Tk thread never snapshots it half changed or lands after this one with an older snapshot.
+        with SETTINGS_LOCK:
+            with self._lock:
+                self.settings.scenario_resource_history[job.output_subdir] = record
             try:
-                from flextool.gui.settings_io import save_project_settings
                 save_project_settings(self.project_path, self.settings)
             except Exception:
                 logger.warning(
@@ -285,13 +286,6 @@ class ExecutionManager(_JobCommands):
     def max_workers(self, value: int) -> None:
         self._max_workers = max(1, value)
 
-    def _resolve_source_path(self, source_name: str) -> Path:
-        """Return the absolute path to a source file, honouring external refs."""
-        rel = self.settings.external_refs.get(source_name)
-        if rel is not None:
-            return (self.project_path / rel).resolve()
-        return self.project_path / "input_sources" / source_name
-
     # ------------------------------------------------------------------
     # Job management
     # ------------------------------------------------------------------
@@ -299,7 +293,6 @@ class ExecutionManager(_JobCommands):
     def add_jobs(self, scenarios: list[ScenarioInfo]) -> list[ExecutionJob]:
         """Add scenarios to the execution queue. Returns the created jobs."""
         new_jobs: list[ExecutionJob] = []
-        ownership_changed = False
         with self._lock:
             for scenario in scenarios:
                 # The name becomes work/, output_parquet/... folder names: never queue one that is not a plain
@@ -311,26 +304,13 @@ class ExecutionManager(_JobCommands):
                 is_xlsx = scenario.source_name.lower().endswith(
                     (".xlsx", ".xls", ".ods")
                 )
-                source_path = self._resolve_source_path(scenario.source_name)
+                source_path = scenario.source_path
                 if is_xlsx:
-                    xlsx_path = source_path
-                    stem = Path(scenario.source_name).stem
-                    input_db_url = sqlite_url_string(
-                        self.project_path / "intermediate" / f"{stem}.sqlite"
-                    )
+                    input_db_url = sqlite_url_string(project_paths.intermediate_db(self.project_path, source_path))
                 else:
-                    xlsx_path = None
                     input_db_url = sqlite_url_string(source_path)
 
-                prev_owners = dict(self.settings.bare_output_owners)
-                output_subdir = choose_output_subdir_for_write(
-                    self.project_path,
-                    self.settings.bare_output_owners,
-                    scenario.source_number,
-                    scenario.name,
-                )
-                if self.settings.bare_output_owners != prev_owners:
-                    ownership_changed = True
+                output_subdir = format_subdir(scenario.source_number, scenario.name)
 
                 job = ExecutionJob(
                     job_id=self._next_id,
@@ -340,47 +320,27 @@ class ExecutionManager(_JobCommands):
                     output_subdir=output_subdir,
                     input_db_url=input_db_url,
                     is_xlsx_source=is_xlsx,
-                    xlsx_path=xlsx_path,
+                    source_path=source_path,
                 )
                 self._next_id += 1
                 self._jobs.append(job)
                 new_jobs.append(job)
 
-        if ownership_changed:
+        # Upfront seeding of input-DB entity colors into the project plot_settings.yaml (Stage 5), from ALL the
+        # project's input sources (a batch over one source must not prune the colors of another's entities).
+        # This runs ONCE here in the GUI thread (the single writer) — scenarios themselves run as parallel
+        # subprocesses, so per-scenario writes would race.  We seed OUTSIDE self._lock: the DB fetch + file splice
+        # is slow I/O that must not hold the manager lock and block other job operations.  A workbook source whose
+        # intermediate database does not exist yet is skipped, and then nothing is pruned.  Best-effort /
+        # non-fatal: any failure is logged and never breaks job queuing.  GUI-execution path only.
+        if new_jobs:
             try:
-                from flextool.gui.settings_io import save_project_settings
-                save_project_settings(self.project_path, self.settings)
-            except Exception:
-                logger.warning(
-                    "Could not persist bare_output_owners to settings.yaml",
-                    exc_info=True,
-                )
-
-        # Upfront, additive seeding of input-DB entity colors into the
-        # project plot_settings.yaml (Stage 5).  This runs ONCE here in the
-        # GUI thread (the single writer) — scenarios themselves run as
-        # parallel subprocesses, so per-scenario writes would race.  We seed
-        # OUTSIDE self._lock: the DB fetch + file splice is slow I/O that must
-        # not hold the manager lock and block other job operations.  The jobs
-        # created above are all SCENARIO jobs (add_jobs only enqueues
-        # scenarios; auxiliary jobs go through add_auxiliary_job).
-        #
-        # Collect the DISTINCT input DB URLs of the newly-added jobs whose
-        # backing sqlite file exists on disk.  xlsx sources point at a
-        # not-yet-created intermediate/<stem>.sqlite; those are skipped here
-        # and picked up on a later batch once the intermediate DB exists
-        # (known limitation).  Best-effort / non-fatal: any failure is logged
-        # and never breaks job queuing.  GUI-execution path only; the headless
-        # CLI path is out of scope.
-        input_db_urls = list(
-            dict.fromkeys(j.input_db_url for j in new_jobs if j.input_db_url)
-        )
-        if input_db_urls:
-            try:
+                from flextool.gui.input_sources import InputSourceManager
                 from flextool.scenario_comparison.input_entity_colors import (
                     seed_input_entity_colors,
                 )
-                seed_input_entity_colors(self.project_path, input_db_urls)
+                source_dbs = InputSourceManager(self.project_path, self.settings).database_paths()
+                seed_input_entity_colors(self.project_path, [sqlite_url_string(p) for p in source_dbs])
             except Exception:
                 logger.warning(
                     "Upfront input-DB color seeding failed (non-fatal)",
@@ -399,13 +359,20 @@ class ExecutionManager(_JobCommands):
         display_name: str,
         action_key: str,
         *,
-        insert_before_source: str | None = None,
+        source_path: Path | None = None,
+        insert_before_source: bool = False,
+        pending: bool = False,
     ) -> ExecutionJob:
         """Create a non-scenario job (conversion, output action, etc.).
 
         Auxiliary jobs are **not** managed by the scheduler — the caller is
         responsible for running them in a thread and calling
         :meth:`append_stdout` / :meth:`finish_job`.
+
+        A job queued behind others of its kind (*pending*: the calibrations and
+        representative-period runs, one at a time) is listed PENDING at once, so
+        "Kill all", "Kill selected" and a project switch stop it before it
+        starts; its worker starts it with :meth:`start_auxiliary_job`.
 
         If a finished or running job with the same *action_key* already
         exists, it is killed (if running) and removed first.
@@ -414,9 +381,11 @@ class ExecutionManager(_JobCommands):
             job_type: The kind of auxiliary job.
             display_name: What to show in the job tree.
             action_key: Unique key for replacement logic.
-            insert_before_source: If given, insert the job right before the
-                first SCENARIO job with this ``source_name`` (used for
+            source_path: The input source the job works on (its file); deleting the source removes the job
+                (:meth:`remove_jobs_for_source`).
+            insert_before_source: Insert the job right before the first SCENARIO job of *source_path* (used for
                 conversion jobs).  Otherwise appended at end.
+            pending: List the job PENDING (it starts later, :meth:`start_auxiliary_job`) instead of RUNNING.
         """
         with self._lock:
             # Kill and remove old job with the same action_key
@@ -430,18 +399,19 @@ class ExecutionManager(_JobCommands):
                 job_type=job_type,
                 display_name=display_name,
                 action_key=action_key,
-                status=JobStatus.RUNNING,
-                start_time=datetime.now(),
+                source_path=source_path,
+                status=JobStatus.PENDING if pending else JobStatus.RUNNING,
+                start_time=None if pending else datetime.now(),
             )
             self._next_id += 1
 
             # Determine insertion position
-            if insert_before_source is not None:
+            if insert_before_source and source_path is not None:
                 idx = len(self._jobs)
                 for i, j in enumerate(self._jobs):
                     if (
                         j.job_type == JobType.SCENARIO
-                        and j.source_name == insert_before_source
+                        and j.source_path == source_path
                     ):
                         idx = i
                         break
@@ -453,6 +423,19 @@ class ExecutionManager(_JobCommands):
 
         self._notify_status_change(job)
         return job
+
+    def start_auxiliary_job(self, job: ExecutionJob) -> bool:
+        """Start the PENDING auxiliary job *job* (``add_auxiliary_job(pending=True)``): RUNNING from now.  False,
+        and nothing changes, when it was stopped (KILLED) or removed from the list while it waited: its worker then
+        does not run it."""
+        with self._lock:
+            if job.status is not JobStatus.PENDING or all(j is not job for j in self._jobs):
+                return False
+            job.status = JobStatus.RUNNING
+            job.start_time = datetime.now()
+            self._pending_select_job_id = job.job_id
+        self._notify_status_change(job)
+        return True
 
     def append_stdout(self, job_id: int, line: str) -> None:
         """Thread-safe append of a stdout line to a job (control characters shown as ``\\xNN``)."""
@@ -477,38 +460,17 @@ class ExecutionManager(_JobCommands):
             job.status = JobStatus.SUCCESS if success else JobStatus.FAILED
         self._notify_status_change(job)
 
-    def remove_jobs_for_source(self, source_name: str) -> None:
-        """Remove all jobs related to *source_name*.
-
-        This removes:
-        - Scenario jobs whose ``source_name`` matches
-        - Auxiliary jobs whose ``action_key`` or ``display_name`` contains
-          the source name or its stem (e.g. deleting ``model.sqlite`` also
-          matches ``old_convert:model.xlsm`` because the stem ``model``
-          is the same).
+    def remove_jobs_for_source(self, source_path: Path) -> None:
+        """Remove every job of the input source whose file is *source_path*: its scenario jobs and the auxiliary
+        jobs created for it (``add_auxiliary_job(source_path=…)``, its pre-run conversion).
 
         Running or pending jobs are stopped first (recorded as killed: "its input source was removed").  A
         removed job's worker still finishes its run record, and its output folder stays busy until then.
         """
-        stem = Path(source_name).stem
         with self._lock:
-            to_remove: list[ExecutionJob] = []
-            for job in self._jobs:
-                match = False
-                if job.job_type == JobType.SCENARIO and job.source_name == source_name:
-                    match = True
-                elif job.action_key and (
-                    source_name in job.action_key or stem in job.action_key
-                ):
-                    match = True
-                elif job.display_name and (
-                    source_name in job.display_name or stem in job.display_name
-                ):
-                    match = True
-                if match:
-                    self._stop_job_locked(job, KILL_REASON_SOURCE_REMOVED)
-                    to_remove.append(job)
+            to_remove = [job for job in self._jobs if job.source_path == source_path]
             for job in to_remove:
+                self._stop_job_locked(job, KILL_REASON_SOURCE_REMOVED)
                 self._jobs.remove(job)
 
     def start(self) -> None:
@@ -740,7 +702,7 @@ class ExecutionManager(_JobCommands):
                 self._notify_status_change(job)
 
                 # xlsx conversion must be done before jobs are dispatched
-                if job.is_xlsx_source and job.source_name not in self._converted_xlsx:
+                if job.is_xlsx_source and job.source_path not in self._converted_xlsx:
                     raise RuntimeError(
                         f"Bug: xlsx source '{job.source_name}' was not pre-converted"
                     )
@@ -760,9 +722,7 @@ class ExecutionManager(_JobCommands):
                 with self._lock:
                     job.memory_cap_gb = estimate_gb
 
-                wrapped_cmd, popen_extras, post_spawn = _wrap_for_memory_cap(
-                    cmd, estimate_gb
-                )
+                wrapped_cmd = scope_command(cmd)
                 logger.info("Running job %d (%s):\n%s", job.job_id, job.scenario_name, format_cmd_for_log(wrapped_cmd))
                 # The command as a terminal would run it (``flextool-run ...``): the first line of the progress
                 # output, for copying, and of the run's _run.log.
@@ -779,8 +739,9 @@ class ExecutionManager(_JobCommands):
                 flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
 
                 # The pipe-owner variables (docs/dev/architecture.md, "Runtime options" item 4): the engine prints
-                # the run-record marker instead of copying its own output into _run.log, and writes UTF-8 unbuffered.
-                env = child_env(
+                # the run-record marker instead of copying its own output into _run.log, and writes UTF-8 unbuffered;
+                # glibc's malloc arena cap, which glibc reads when the engine starts (``engine_env``).
+                env = engine_env(
                     PYTHONUNBUFFERED="1",
                     PYTHONIOENCODING="utf-8",
                     **{RUN_LOG_OWNER_ENV: "1"},
@@ -790,12 +751,10 @@ class ExecutionManager(_JobCommands):
                     text=True, encoding="utf-8", errors="replace", bufsize=1,
                     cwd=str(flextool_root), env=env,
                 )
-                popen_kwargs.update(popen_extras)
                 # Taken just before the start: a record in the folder that started at or after it is this
                 # run's own (or a later run's), never one to replace (``record_run_without_marker``).
                 launch = (now_iso(), list(cmd))
                 proc = subprocess.Popen(wrapped_cmd, **popen_kwargs)
-                cap_handle = post_spawn(proc) if post_spawn is not None else None
                 killed = False
                 with self._lock:
                     # Check if killed while we were setting up
@@ -803,7 +762,6 @@ class ExecutionManager(_JobCommands):
                         killed = True
                     else:
                         job.process = proc
-                        job.memory_cap_handle = cap_handle
 
                 if killed:
                     kill_process_tree(proc)
@@ -847,7 +805,6 @@ class ExecutionManager(_JobCommands):
                     job.process = None
                     if return_code == 0:
                         job.status = JobStatus.SUCCESS
-                        self.settings.scenarios_changed = True
                         runtime_s = (
                             (now - job.start_time).total_seconds()
                             if job.start_time else 0.0
@@ -888,9 +845,12 @@ class ExecutionManager(_JobCommands):
                     self._record_scenario_peak(*peak_to_record)
                 self._notify_status_change(job)
 
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - the job fails and its own log says why
                 logger.exception("Unexpected error running job %d (%s)", job.job_id, job.scenario_name)
                 with self._lock:
+                    # The reason shows in the job's log pane too (a child that could not start, a folder outside
+                    # the project), not only in flextool_gui.log.
+                    job.stdout_lines.append(f"[execution_manager] The job failed: {type(exc).__name__}: {exc}")
                     if job.status is not JobStatus.KILLED:
                         job.status = JobStatus.FAILED
                         job.end_time = datetime.now()
@@ -1008,7 +968,7 @@ class ExecutionManager(_JobCommands):
         if job.stop_file is not None:
             job.stop_started = True
             thread = threading.Thread(
-                target=self._stop_aux_job, args=(job.process, job.stop_file, job.kill_reason),
+                target=self._stop_aux_job, args=(job.process, job.stop_file, job.kill_reason, job.graceful_stop),
                 name=f"flextool-stop-job-{job.job_id}", daemon=True,
             )
             self._live_waits.add(thread)
@@ -1017,10 +977,11 @@ class ExecutionManager(_JobCommands):
         kill_process_tree(job.process)
         return None
 
-    def _stop_aux_job(self, proc: subprocess.Popen, stop_file: Path, reason: str) -> None:
-        """The stop thread of an auxiliary job (see :func:`stop_aux_tree`)."""
+    def _stop_aux_job(self, proc: subprocess.Popen, stop_file: Path, reason: str, graceful: bool) -> None:
+        """The stop thread of an auxiliary job (see :func:`stop_aux_tree`; *graceful*: the job's own process ends
+        on the stop file itself and gets ``AUX_RESTORE_GRACE_S`` first)."""
         try:
-            stop_aux_tree(proc, stop_file, reason)
+            stop_aux_tree(proc, stop_file, reason, own_grace_s=AUX_RESTORE_GRACE_S if graceful else None)
         except Exception:
             logger.exception("Could not stop an auxiliary job's processes")
             kill_process_tree(proc)
@@ -1080,6 +1041,14 @@ class ExecutionManager(_JobCommands):
         if pending:
             logger.warning("%d job(s) did not finish their run records within %.0f s of closing.", len(pending),
                            CLEANUP_WAIT_S)
+
+    def retire(self, reason: str) -> None:
+        """The window drops this manager (project switch or delete): every job is stopped (their run records give
+        *reason*), no new job starts and the memory watchdog stops.  A worker still finishing its run record keeps
+        the manager until it is done (and the exit waits for it); then nothing holds it."""
+        self.kill_all(reason)
+        if self._watchdog is not None:
+            self._watchdog.stop()
 
     def kill_job(self, job_id: int) -> None:
         """Kill a specific running job (recorded as "stopped from the FlexTool window")."""
@@ -1245,20 +1214,6 @@ class ExecutionManager(_JobCommands):
             "memory_limited": memory_limited,
             "memory_guard": memory_guard,
         }
-
-    def has_pending_or_running_scenarios(self) -> bool:
-        """Check if there are pending or running scenario jobs specifically."""
-        with self._lock:
-            return any(
-                j.status in (JobStatus.PENDING, JobStatus.RUNNING)
-                for j in self._jobs
-                if j.job_type == JobType.SCENARIO
-            )
-
-    def set_comparison_scenarios(self, scenario_names: list[str]) -> None:
-        """Set the list of executed scenarios to include in comparison."""
-        with self._lock:
-            self._comparison_scenarios = list(scenario_names)
 
     # ------------------------------------------------------------------
     # Internal helpers

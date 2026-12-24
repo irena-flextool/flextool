@@ -507,7 +507,7 @@ def test_case8c_seam_uses_the_ramp_set_of_the_realizing_solve() -> None:
     assert sub.loc[rows[1], "vre_down"] <= -10 <= sub.loc[rows[1], "vre_up"]
 
 
-# ── Third round (oracle Cases 11, 12, 7c, 13, 14): the chunk A review fixes ─────────────────────────────────────
+# ── Cases 11, 12, 7c, 13, 14 ────────────────────────────────────────────────────────────────────────────────────
 
 
 def _case11(*, relinked: bool) -> Frames:

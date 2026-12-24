@@ -299,7 +299,7 @@ def test_tier_basic_offers_and_runs_only_the_basic_tools(ctx) -> None:
         "basic to use it.")
     assert not allowed.is_error
     assert [p.name for p in prompts] == ["basic"]
-    # The basic level's texts name only the basic tools (P3 §2.5).
+    # The basic level's texts name only the basic tools.
     names = set(all_tools())
     for text in (prompt.instructions(ctx.project_name), prompt.ADDENDA["small"]):
         named = {n for n in names if n in text}
@@ -358,7 +358,7 @@ def test_degraded_server_gives_the_fix(tmp_path: Path) -> None:
 
 
 def test_protocol_errors_and_instructions_quote_and_cut_names(ctx, monkeypatch) -> None:
-    """Review G7 (C3-m1, critique m6): an unknown document or prompt name is quoted and the error cut to
+    """An unknown document or prompt name is quoted and the error cut to
     PROTOCOL_ERROR_MAX; the documentation's failure is redacted; the project's folder name in the instructions is
     quoted on one line."""
     from mcp.shared.exceptions import MCPError

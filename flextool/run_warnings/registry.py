@@ -18,7 +18,11 @@ W-0500..W-0599  ``flextool/run_warnings/_engine_specs.py``             the engin
                                                                        results, the solver's outcome
 W-0600..W-0699  ``flextool/run_warnings/_behaviour_specs.py``          behaviour-change notices (merged into
                                                                        ``ENGINE_SPECS``; their texts are also
-                                                                       read by ``engine/_behaviour_changes``)
+                                                                       read by ``engine/_behaviour_changes``);
+                                                                       the range also holds engine codes
+                                                                       (``_engine_specs.py``), the solve-window
+                                                                       codes (``_window_specs.py``) and
+                                                                       W-0636 / W-0640 (this module)
 W-0700..W-0999  ``flextool/run_warnings/_engine_specs.py``             the engine, continued (W-070x: the
                                                                        fixes of market stages, in
                                                                        ``_market_specs.py``)
@@ -127,7 +131,8 @@ _SPECS: tuple[WarningSpec, ...] = (
             "periods), so each of its rows reads `constant sense constant`. Those rows always hold, so the "
             "constraint is left out of the solve. (Rows that cannot hold, such as `0 >= 600`, stop the run with "
             "an error instead.) Each constraint is named once per run; the debug log gives the rows per "
-            "period.\n\n"
+            "period. A constraint with no coefficient in the solve's data at all (its coefficients are on entities "
+            "the scenario leaves out, or it has none) is left out without this warning.\n\n"
             "**How to fix:** usually nothing: the constraint is meant for other solves. If it should bind in "
             "this solve, give it a coefficient on something the solve has (check the entities' "
             "`invest_method`, the solve's periods and the constraint's `sense` / `constant`)."
@@ -146,7 +151,7 @@ WARNINGS: dict[str, WarningSpec] = {spec.code: spec for spec in sorted(_SPECS + 
                                                                    key=lambda s: s.code)}
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
-RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598"})
+RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598", "W-0404"})
 
 
 def docs_url(code: str) -> str:

@@ -11,13 +11,25 @@
    venv\Scripts\activate     # Windows
    ```
 
-2. Install in editable mode with dev dependencies:
+2. Install in editable mode with dev dependencies, with the library versions CI tests:
    ```bash
-   pip install -e ".[dev]"
+   pip install -e ".[dev]" -c .github/constraints.txt
    ```
    The `[dev]` extra pulls in `pytest` (pinned to the 9.x series), `pytest-xdist`,
-   `pytest-timeout`, `ruff` and `setuptools`. The CI workflows install the same
-   `.[dev]` extra, so a local run uses the test tools CI uses.
+   `pytest-timeout`, `ruff`, `setuptools` and `networkx` (the network view's tests draw
+   with it). The CI workflows install the same
+   `.[dev]` extra with the same constraints file, so a local run uses the test tools
+   and the polars / pandas / numpy versions CI uses (a result can depend on them:
+   row order, `-0` in a written table). `pyproject.toml` keeps the wider ranges users
+   install from. When the constraints file changes (`git pull`), run the command again.
+
+   A venv shared with other tools that cannot move to these versions: make a second
+   venv for CI's versions and run a version-dependent test there:
+   ```bash
+   python -m venv ~/venv-flextool-ci
+   ~/venv-flextool-ci/bin/pip install -e ".[dev]" -c .github/constraints.txt
+   ~/venv-flextool-ci/bin/python -m pytest tests/<module>.py
+   ```
 
 3. Verify the setup by running the tests:
    ```bash
@@ -105,6 +117,14 @@ python tools/lp_snapshot.py snapshot -j 8 _audit_reports/lp_new    # after
 python tools/lp_snapshot.py compare _audit_reports/lp_base _audit_reports/lp_new
 ```
 
+A persistent "current" corpus holds the most recent plain snapshot of every fixture, outside the repository (`$FLEXTOOL_LPSNAP_CURRENT`, else `<FlexTool user cache folder>/lpsnap/current`, e.g. `~/.cache/flextool/lpsnap/current`; `--current-dir` overrides both). `snapshot --update-current` installs each fixture it ran into the corpus, replacing that fixture's old entry, so a partial snapshot keeps the corpus current for the fixtures it covers. Each fixture folder has a `provenance.json`: the commit, whether the tree was dirty (and which LP paths), the hash of the fixture JSON and the polar-high / highspy versions. `compare --against-current NEW` compares NEW's fixtures with the corpus and first prints `STALE BASE` for each entry that may not be the LP of HEAD: an LP-path commit (`LP_PATHS` in `tools/lp_snapshot_current.py`: the engine and the code that shapes its input or solves, the schema templates, migration, fixture patches, `json_to_db`) since its commit, uncommitted LP-path changes when it was taken, a changed fixture JSON or definition, or another library version. A difference in such a fixture may come from those, not from your change. `current` shows the corpus state (commit per entry, how many are stale); `current --install OUT` installs a plain snapshot after it was compared. Take the snapshot on a committed tree: an entry taken with uncommitted LP-path changes stays flagged.
+
+```bash
+python tools/lp_snapshot.py snapshot -j 8 _audit_reports/lp_new --fixtures base,multi_year   # after committing
+python tools/lp_snapshot.py compare --against-current --canonical _audit_reports/lp_new     # no "before" run needed
+python tools/lp_snapshot.py current --install _audit_reports/lp_new                         # then keep it as current
+```
+
 ### Shape-equivalence tests for parameters
 
 A parameter that accepts more than one shape (constant, period map, time map, period×time, stochastic) must have a test that a constant and the equivalent map produce the same model — in a single solve, a rolling solve and a stochastic solve. Most shape bugs found so far (a constant silently dropped, a map on one entity wiping another entity's value, period values lost in rolls or branch periods) would have been caught by this one test type.
@@ -131,7 +151,7 @@ When the FlexTool database schema needs to change (new parameters, renamed entit
 
 1. **Add the step to `flextool/update_flextool/db_migration/`** — a new module `v<N>.py` with `_migrate_v<N>_schema_batch(db)`, and its `elif next_version == N:` at the end of the chain in `runner._apply_step` (shared helpers are in `common.py`). Increment the version number in `flextool/update_flextool/__init__.py`.
 
-   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`: 87 and 88 while 4.8.0 is not released), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
+   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`: 89 while 4.8.1 is not released), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
 
    **Unreleased versions never touch real databases.** While a data version is being implemented, only copies made in
    a temporary folder are migrated with branch code: never open a real database with a development build (use a
@@ -333,7 +353,7 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 
 - **Focused changes** — one feature, one bug fix, or one refactoring per PR. Don't mix unrelated changes.
 - **Tests** — add or update tests for any new or changed functionality. If you're fixing a bug, add a test that would have caught it.
-- **Vectorized derive parity** — a changed heavy derive in `flextool/engine/preprocess/emit/` keeps its `tests/engine/test_vectorize_<family>_parity.py` gate green (Tier A / Tier B, [engine.md "Vectorized per-roll emit"](docs/dev/engine.md#vectorized-per-roll-emit)); run it in the inner loop.
+- **Emit changes** — a changed derive in `flextool/engine/preprocess/emit/` keeps its hand-derived tests (`tests/engine/test_emit_<family>.py`) green and, for a refactor, a byte-identical `tools/lp_snapshot.py` ([engine.md "Vectorized per-roll emit"](docs/dev/engine.md#vectorized-per-roll-emit)).
 - **Updated golden files** — if your change affects solver outputs, regenerate the affected golden files and include them in the PR.
 - **Updated master template** — if your change modifies the database schema, include the regenerated `schemas/spinedb_schema.json`.
 - **Clear description** — explain what the PR does and why. Reference any related issues.
@@ -350,7 +370,7 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 - [ ] Any parameter broadcast over `(d,t)` goes through `_param_shapes` (`resolve_param_shape` / `broadcast_to_period_time` / `promote_param_to_dt`), never column-name axis detection — see [architecture.md "Parameter shapes & (d,t) broadcasting"](docs/dev/architecture.md#parameter-shapes-dt-broadcasting).
 - [ ] New / changed tests build their DB from JSON or schema under `tmp_path` (no checked-in `.sqlite` dependency).
 - [ ] The CSV dump writers (`dump_csvs`, `snapshot_processed_inputs`) are supported; `flextool/engine/_csv_reload/` (CSV reload, offline outputs) is not kept in sync — do not update it or its `tests/csv_reload/` unless you need the reload, and never import it from outside the package.
-- [ ] A changed heavy `preprocess/emit/` derive is gated by its `tests/engine/test_vectorize_<family>_parity.py` test (see "What a PR Should Contain").
+- [ ] A changed `preprocess/emit/` derive has a hand-derived test of the changed branch; a refactor shows a byte-identical `tools/lp_snapshot.py` (see "What a PR Should Contain").
 
 ### Review Process
 
@@ -444,8 +464,7 @@ The input database may set only the parameters in FlexTool's list of each solver
   setuptools' finder module, and the bundle keeps working wherever it is unzipped or moved. The workflow runs it as
   a script after moving the clone into the bundle, and "Update FlexTool" (`self_update._reinstall_if_needed`) calls
   it after every editable reinstall; it acts only when the running Python is the bundle's `_internal/Python` next to
-  the clone, so venvs are untouched (tests: `tests/update_flextool/test_bundle_install.py`). odfpy is published only as an sdist and the embedded Python cannot build it
-  (its `._pth` file makes it ignore `PYTHONPATH`), so its wheel is built with the runner's Python first. The job
+  the clone, so venvs are untouched (tests: `tests/update_flextool/test_bundle_install.py`). The job
   ends with smoke steps: imports and `flextool.env_check` in the bundled Python, a solve of the `base` example, and
   `spinetoolbox.exe --list-items flextool` (headless). The embedded Python has no tkinter, so the FlexTool GUI does
   not run from the bundle. It also gets both polars runtimes (`polars[rtcompat]` of the installed polars, when the
@@ -498,3 +517,9 @@ updates) the single issue **"canary: dependency drift"** (label `canary`);
 a later clean run closes it. To raise a cap: wait for (or trigger) a green
 canary with the new version installed, bump the cap in `pyproject.toml`, and
 mention it in the CHANGELOG.
+
+CI's other workflows install with `.github/constraints.txt`, which pins the
+versions of polars, pandas and numpy CI tests (the canary ignores it), so CI
+does not move to a new release between two commits. To move CI to a newer
+version: a green canary with it installed, then raise the pin in its own
+commit and reinstall the development venv with the constraints file.

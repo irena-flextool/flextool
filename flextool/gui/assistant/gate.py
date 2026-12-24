@@ -1,18 +1,18 @@
-"""One gate per process for the model requests of all chat tabs (P2-D9, §5.5).
+"""One gate per process for the model requests of all chat tabs.
 
 Several chats may run at once, but a free tier counts requests per account: three tabs that each send would
 collect three rate-limit answers.  :class:`ProviderGate` lets at most ``parallel`` model requests (1–4, the
-setting "Questions answered at the same time"; default 1) go to one provider at a time — the provider is P1's
-ledger key — and shares a cool-down after a rate-limit or overload answer:
+setting "Questions answered at the same time"; default 1) go to one provider at a time — the provider is the
+usage ledger's key — and shares a cool-down after a rate-limit or overload answer:
 
 * a wait the provider asks for of at most ``longest_auto_wait`` (90 s) holds the other chats' requests until it
-  has passed (the chat that got the answer keeps P1's own retry countdown and is not held);
-* a longer wait is not waited for: until it has passed, another chat's request ends at once with P1's "long
+  has passed (the chat that got the answer keeps the session's own retry countdown and is not held);
+* a longer wait is not waited for: until it has passed, another chat's request ends at once with the session's "long
   wait" message, without being sent (and without being counted as a rejected attempt).
 
-A chat's backend may carry its own ``limit`` below ``parallel``: the free plan sends one request at a time
-(P3 §4.6), so a free-plan chat's :class:`GatedBackend` has ``limit=1`` while ``parallel`` stays the setting
-(review G18, C7-m4: one process-wide value let the last prepared chat decide for all).  The limit is compared with
+A chat's backend may carry its own ``limit`` below ``parallel``: the free plan sends one request at a time,
+so a free-plan chat's :class:`GatedBackend` has ``limit=1`` while ``parallel`` stays the setting
+(one process-wide value would let the last prepared chat decide for all).  The limit is compared with
 the requests running to the whole provider, so a free-plan chat also waits while a paid chat of the same provider
 runs, but a paid chat (``limit`` ``None``: ``parallel``) still enters beside a running free-plan one.
 
@@ -23,7 +23,7 @@ cool-down does not hold the later ones (the chat that got the answer is not held
 
 :class:`GatedBackend` wraps a chat's backend so that each model request takes a slot; tool calls run outside the
 gate (they are serialised by the process-wide tool lock instead).  Holding its slot, a request then waits for its
-turn by the gate's :class:`~flextool.assistant.pacing.Pacer` (P1 §5.1; the process's for :data:`PROCESS_GATE`), so
+turn by the gate's :class:`~flextool.assistant.pacing.Pacer` (the process's for :data:`PROCESS_GATE`), so
 every chat of one provider and model shares one interval between request starts.  While a request waits, it pushes
 :class:`GateWait` about once a second; the wait honours the chat's cancel event.  Standard library only.
 """
@@ -184,7 +184,7 @@ def _long_wait(label: str, seconds: float) -> GateLongWait:
 
 
 class GatedBackend:
-    """A chat's backend whose model requests go through the :class:`ProviderGate` (implements P1's
+    """A chat's backend whose model requests go through the :class:`ProviderGate` (implements the chat's
     :class:`~flextool.assistant.llm_adapter.Backend`).  It paces its requests itself (``paces``), inside its
     slot, so the session leaves the waits to it."""
 
@@ -218,7 +218,7 @@ class GatedBackend:
             epoch = self.gate.pacer.wait(self.pace_key, cancel, on_event, label=self.label)
             reply = self.inner.stream(req, on_event, cancel)
         except (RateLimited, ServerBusy) as err:
-            err.pace_epoch = epoch              # the retries raise the interval once per burst (review G9)
+            err.pace_epoch = epoch              # the retries raise the interval once per burst
             if not err.streamed:
                 self._rejected_in_row += 1
                 self._hold_others(err)
@@ -234,7 +234,7 @@ class GatedBackend:
     def _hold_others(self, err: LLMError) -> None:
         wait = err.retry_after
         if wait is None and isinstance(err, RateLimited):
-            # The reset the answer's own headers name when none remain (review G9, C4-m1), else the raised interval.
+            # The reset the answer's own headers name when none remain, else the raised interval.
             wait = self.gate.pacer.header_wait(err.rate_headers)
             if wait is None:
                 wait = self.gate.pacer.raised(self.pace_key, err.pace_epoch)

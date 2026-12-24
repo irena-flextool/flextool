@@ -5,7 +5,7 @@
 then the workspace of a GUI project database; bounded, never further up) > the Spine Toolbox project folder > the
 current folder > FlexTool's packaged defaults.  :func:`snapshot_solver_option_files` reads the files once and
 writes them afresh to ``<work_folder>/solve_data/solver_config/`` every run.  Expected values are derived from
-those rules by hand (design ``specs/gurobi_options_fix_design.md`` §2.2 / §3 tests 10-13, critique §5 a-b).
+those rules by hand.
 """
 from __future__ import annotations
 
@@ -177,6 +177,38 @@ def test_an_old_work_folder_copy_is_ignored_with_a_warning(layout, caplog) -> No
     assert files.text("gurobi") == "Threads 7\n"
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and str(work / "solver_config") in warnings[0]
+
+
+def test_an_old_work_folder_copy_that_is_not_utf8_is_named_not_a_crash(layout, caplog) -> None:
+    """A FlexTool 4.3 ``<work>/solver_config/highs.opt`` edited in a legacy code page (``# päivä`` in cp1252,
+    byte 0xe4) is not the run's file: the run goes on with the database folder's files and the one warning names
+    the old folder and the file (it cannot equal the run's UTF-8 text)."""
+    work = layout["tmp"] / "work"
+    (work / "solver_config").mkdir(parents=True)
+    (work / "solver_config" / "highs.opt").write_bytes("# päivä\nthreads = 2\n".encode("cp1252"))
+    source = _resolve(input_db_url=f"sqlite:///{layout['db']}", cwd=layout["other"])
+    with caplog.at_level(logging.WARNING):
+        files = snapshot_solver_option_files(source, work, _LOGGER)
+    assert files.text("gurobi") == "Threads 7\n"
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and str(work / "solver_config") in warnings[0] and "(highs.opt)" in warnings[0]
+
+
+def test_a_missing_packaged_template_is_said_not_silent(layout, monkeypatch, caplog) -> None:
+    """A broken installation without ``highs.opt.template``: HiGHS runs on its own defaults, and the run says so
+    once (naming the file and the reinstall) instead of giving HiGHS no options silently."""
+    from flextool import _solver_config_source as scs
+
+    real = scs._template_path
+    monkeypatch.setattr(scs, "_template_path",
+                        lambda solver: layout["tmp"] / "gone.template" if solver == "highs" else real(solver))
+    source = _resolve(input_db_url=f"sqlite:///{layout['db']}", cwd=layout["other"])
+    with caplog.at_level(logging.WARNING):
+        files = scs.read_solver_option_files(source)
+    assert files.text("highs") is None and files.text("cplex") == _template("cplex")
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1, warnings
+    assert str(layout["tmp"] / "gone.template") in warnings[0] and "reinstall FlexTool" in warnings[0]
 
 
 def test_the_source_folder_itself_is_not_a_stale_copy(layout, caplog) -> None:

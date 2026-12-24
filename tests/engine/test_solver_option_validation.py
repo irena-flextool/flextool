@@ -11,7 +11,7 @@ an ``XPRS_`` prefix; CPLEX: dotted spelling and abbreviations), pinned against t
 (skipped where a package is absent).  ``solver_precommand`` is never run.
 
 No solver binary is needed: the option stack and the script builders are pure functions.  The end to end runs
-through each commercial program are ``commercial_shim/test_item230_commercial_shims.py``; the HiGHS end-to-end runs
+through each commercial program are ``commercial_shim/test_commercial_solver_shims.py``; the HiGHS end-to-end runs
 here cover in-process and ``--save-memory``.
 """
 from __future__ import annotations
@@ -164,8 +164,8 @@ def test_cplex_value_that_is_a_name_word_is_refused_from_every_source() -> None:
 
 
 def test_cplex_group_name_is_refused_from_every_source(monkeypatch) -> None:
-    """Review b1 F6: ``set mip tolerances 0.01`` names a group, so the Interactive Optimizer would prompt for the
-    parameter and take the script's next line.  Refused from the option file (not only warned about, D3), from
+    """``set mip tolerances 0.01`` names a group, so the Interactive Optimizer would prompt for the
+    parameter and take the script's next line.  Refused from the option file (not only warned about), from
     the database and with unlisted names allowed; a parameter of the group passes."""
     monkeypatch.setenv("FLEXTOOL_ALLOW_UNLISTED_SOLVER_PARAMETERS", "1")
     for kwargs in ({"opt_text": "mip tolerances 0.01\n"}, {"options": {"mip tol": "0.01"}},
@@ -535,8 +535,8 @@ def test_copt_parameters_pass(tmp_path) -> None:
 
 def test_cplex_abbreviations_of_a_path_parameter_are_path_options(monkeypatch) -> None:
     """The CPLEX Interactive Optimizer takes any unique abbreviation of each word of a ``set`` command.  From the
-    database an abbreviation is refused naming the full name (item 240 D2); where this computer allows unlisted
-    names, it is still refused (review b1 F1: the switch is for a newer CPLEX's names, not for abbreviations),
+    database an abbreviation is refused naming the full name (item 240); where this computer allows unlisted
+    names, it is still refused (the switch is for a newer CPLEX's names, not for abbreviations),
     and so is an abbreviation of a server parameter or a command (``d c`` for ``distmip config``, ``def`` for
     ``defaults``).  An unlisted name the switch lets through takes no path (it is checked as a file parameter)."""
     for name in ("logfile", "log", "workd", "WorkDir", "output intsolfileprefix", "output.intsol", "o i",
@@ -902,7 +902,8 @@ def test_highs_database_file_names_land_in_the_work_folder(
 
 def test_a_leading_byte_order_mark_is_not_part_of_the_first_name() -> None:
     """A Windows editor's UTF-8 BOM: the run and the shipped-file screen read the first name without it."""
-    from flextool._solver_option_rules import highs_opt_lines, native_opt_lines, screen_solver_option_file
+    from flextool._solver_option_rules import highs_opt_lines, native_opt_lines
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
 
     assert native_opt_lines("﻿Threads 2\n") == [(1, "Threads", "2")]
     assert highs_opt_lines("﻿threads = 2\n") == [(1, "threads", "2")]
@@ -914,7 +915,7 @@ def test_a_leading_byte_order_mark_is_not_part_of_the_first_name() -> None:
 def test_cplex_name_with_a_leading_set_is_refused_from_every_source() -> None:
     """FlexTool writes ``set <name> <value>`` itself: ``set lo /tmp/x`` would reach CPLEX as ``set set lo ...``.
     The name the user meant is judged (``lo`` abbreviates ``logfile``, a path option)."""
-    from flextool._solver_option_rules import screen_solver_option_file
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
 
     assert is_path_option("cplex", "set lo") and is_path_option("cplex", "set.workdir")
     assert not is_path_option("cplex", "set threads")
@@ -931,7 +932,7 @@ def test_cplex_name_with_a_leading_set_is_refused_from_every_source() -> None:
     assert [(o.name, o.value) for o in _resolve("cplex", opt_text="threads 2\n")] == [("threads", "2")]
 
 
-# --- Item 232 with item 240 B1: the run's thread budget is an option like any other ---------------------------
+# --- Item 232 with item 240: the run's thread budget is an option like any other ------------------------------
 
 
 @pytest.mark.parametrize("solver", _COMMERCIAL)
@@ -948,7 +949,7 @@ def test_the_thread_budget_name_is_a_listed_plain_parameter(solver) -> None:
 
 def test_the_thread_budget_goes_through_the_checks_of_the_runs_own_options(monkeypatch, caplog) -> None:
     """The operator layer (with the thread budget of item 232) is checked like the run's other trusted sources:
-    the general check refuses a bad value, and a name not in FlexTool's list gets the B1 warning."""
+    the general check refuses a bad value, and a name not in FlexTool's list gets the unlisted-name warning."""
     from flextool.engine.solve._solver_dispatch import _PARAM_MAP
 
     reset_run_warnings()
@@ -1011,3 +1012,19 @@ def test_commercial_integer_parameter_whole_float_passes_and_a_fraction_is_refus
     with pytest.raises(FlexToolUserError, match=rf"option {name!r} takes a whole number, and solver_arguments "
                                                 rf"of solve invest gives it '2.5'"):
         _resolve_db(solver, {name: "2.5"})
+
+
+def test_the_export_screen_reads_the_runs_server_and_path_tables() -> None:
+    """A project export's privacy screen uses the run's tables (the catalogue): an Xpress ``COMPUTE...`` control
+    and a CPLEX ``distmip config`` line are server settings there as in a run (docs/solvers/index.md, "What the
+    database may set"), so the export names them with the value hidden; a Gurobi path line is still found."""
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
+
+    server = "connects the solver to another computer (a server, cloud or licence service) or carries its credentials"
+    assert screen_solver_option_file("xpress", "COMPUTEEXECSERVICE https://user:secret@host/exec\nCOMPUTE 1\n") == [
+        f"line 1: COMPUTEEXECSERVICE <hidden> {server}", f"line 2: COMPUTE <hidden> {server}"]
+    assert screen_solver_option_file("cplex", "distmip config /home/me/cluster.vmc\n") == [
+        f"line 1: distmip config <hidden> {server}"]
+    assert screen_solver_option_file("gurobi", "Threads 2\nNodefileDir /srv/nodes\n") == [
+        "line 2: NodefileDir /srv/nodes names a file or folder outside the solve's work folder"]
+    assert screen_solver_option_file("xpress", "MAXTIME 60\n") == []

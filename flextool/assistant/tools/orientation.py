@@ -79,7 +79,7 @@ def get_gui_context(ctx: AssistantContext, args: dict) -> dict:
 
         context, running = read_runtime_context(ctx.project_path)
         if context is None and running == "running":
-            # A live window whose file went stale: busy (or hung), not closed (review G18 critique m4).
+            # A live window whose file went stale: busy (or hung), not closed.
             return {**_startup_options(ctx, WINDOW_BUSY, gui="running"),
                     "model_facts": _model_facts(ctx, defaults)}
         if context is None or running != "running":

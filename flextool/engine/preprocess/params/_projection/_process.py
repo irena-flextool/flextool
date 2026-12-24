@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 # only ``input/process__node__ramp_method.csv`` which is the union of
 # ``unit__inputNode.ramp_method`` ∪ ``unit__outputNode.ramp_method``.
 #
-# User-supplied MathProg snippets (Δ.17c dispatch, Gap D):
+# The MathProg definitions:
 #
 #     set process_source_sink_ramp_limit_source_up :=
 #         {(p, source, sink) in process_source_sink :
@@ -148,7 +148,7 @@ def _ramp_limit_set(source: "InputSource",
 def process_source_sink_ramp_limit_source_up(
     source: "InputSource",
 ) -> pl.DataFrame:
-    """Δ.17c Gap D — see module docstring above for the MathProg shape."""
+    """See the comment block above for the MathProg shape."""
     return _ramp_limit_set(source, "source", "up")
 
 
@@ -416,13 +416,13 @@ def node_profile_fixed(source: "InputSource") -> pl.DataFrame:
 def _online_by_startup(source: "InputSource", methods: tuple[str, ...]) -> pl.DataFrame:
     """Modelled units and connections whose startup method is in ``methods``.  Schema: ``[p]``.
 
-    The startup method is the classifier's (``_derived._process_method._classify_process_method``): the startup class of
-    ``startup_method`` of units and connections, promoted to ``linear`` by a unit's ``minimum_time_method``;
-    processes whose method triplet is not modelled are left out.  Online-ness comes from the startup method, not
+    The startup method is the run's classification's (``_derived._process_method.process_methods``): the startup
+    class of ``startup_method`` of units and connections, promoted to ``linear`` by a unit's ``minimum_time_method``
+    or a piecewise curve; processes whose method triplet is not modelled are left out.  Online-ness comes from the startup method, not
     from the internal method, so a two-way connection keeps its flow shape (and ``exact`` its direction switch).
     """
-    from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
-    classified = _classify_process_method(source)
+    from flextool.engine.preprocess.params._derived._process_method import process_methods
+    classified = process_methods()
     if classified.height == 0:
         return _empty({"p": pl.Utf8})
     return (classified.lazy()

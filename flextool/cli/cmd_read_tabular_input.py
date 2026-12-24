@@ -22,7 +22,7 @@ def _target_path(target_db_url: str) -> Path | None:
 
     if is_sqlite_url(target_db_url):
         return sqlite_file_path(target_db_url)
-    if target_db_url.endswith(".sqlite"):
+    if target_db_url.lower().endswith(".sqlite"):
         return Path(target_db_url)
     return None
 
@@ -48,7 +48,14 @@ def main():
             input_path, input_type = args.tabular_file_path, 'excel'
         else:
             input_path, input_type = args.csv_directory_path, 'csv'
-        write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type)
+        from flextool.process_inputs.write_to_input_db import IncompleteImport
+
+        try:
+            write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type)
+        except (ValueError, FileNotFoundError, IncompleteImport) as exc:
+            # A layout older than the importer, an unreadable workbook or one without the tables, a target without
+            # a data version or file, or items the database refused (written: everything else).
+            sys.exit(str(exc))
         return
 
     from flextool.process_inputs.workbook_import import import_workbook

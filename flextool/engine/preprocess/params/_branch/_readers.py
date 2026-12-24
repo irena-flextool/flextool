@@ -296,7 +296,7 @@ def fan_period_labels(pb_set: "set[tuple[str, str]]") -> set[str]:
     forecast member (``∃ b ≠ d : (d, b) ∈ period__branch``): the original name of a period that opens a stochastic
     fan.  It is bookkeeping only — period-level investment, years / NPV rows, the lineage anchor — and never has
     dispatch ((d, t) rows): the fan is forecasts-only (Σ = 1), so the label carries no probability mass and the
-    branch-weight producers emit weight 0 for it and skip it from every forecast denominator.
+    branch-weight producer gives weight 0 for it and skip it from every forecast denominator.
 
     A self-row with NO fan member is a pre-reveal period (or a deterministic one) and is NOT a label, so it keeps
     its full 1.0 weight.  Returns the empty set for a deterministic solve (``pb_set`` empty).

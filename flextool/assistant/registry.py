@@ -9,7 +9,7 @@ connection server does not validate them), runs the handler and fits its payload
 becomes an error outcome with its message; any other exception the fault message, with the traceback on stderr
 only (it may carry paths).
 
-Every outcome passes :func:`_final`, the one cap (review G7): an error text, rendered and redacted once by
+Every outcome passes :func:`_final`, the one cap: an error text, rendered and redacted once by
 :func:`~flextool.assistant.errors.render`, is cut to the call's ``max_chars`` (at least :data:`ERROR_MIN_CHARS`,
 at most the context's); a payload text is ``fit_json``'s, within its limit by construction.  Texts built outside
 ``call_tool`` (a tool the level does not offer, a broken call in the chat) use :func:`error_outcome`.
@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flextool.assistant.caps import CapArg, Rendered, cap_text, clamp_caps, dumps, fit_json, sent_payload, sent_text
-from flextool.assistant.context import TOOL_LOCK as TOOL_LOCK  # the one tool lock of this process (P2 §5.5)
+from flextool.assistant.context import TOOL_LOCK as TOOL_LOCK  # the one tool lock of this process
 from flextool.assistant.context import AssistantContext
 from flextool.assistant.errors import ToolError, quoted, render
 from flextool.assistant.placeholders import unset_placeholders
@@ -61,7 +61,7 @@ class Fit:
 
 @dataclass(frozen=True)
 class BasicForm:
-    """A shorter form of a tool for the basic level (Cycle 2, C1-OD3): a condensed description and a subset of the
+    """A shorter form of a tool for the basic level: a condensed description and a subset of the
     full schema's properties (in the full schema's order), optionally with a narrower enum for a shown property.
     The basic schema is built from the full one (the same property objects), and arguments are always validated
     against the full schema: a hidden argument still works at basic, the basic form only advertises less."""
@@ -191,7 +191,7 @@ def all_tools() -> dict[str, Tool]:
 
 def tools_for_tier(tier: str | None) -> tuple[Tool, ...]:
     """The tools of a level (internal name): the basic set (``small_tier``), sorted by name, for ``small``; every
-    tool in listing order otherwise (P3 §2.2)."""
+    tool in listing order otherwise."""
     tools = all_tools().values()
     if tier == "small":
         return tuple(sorted((t for t in tools if t.small_tier), key=lambda t: t.name))
@@ -227,7 +227,7 @@ def _validate(tool: Tool, args: dict) -> str | None:
 
 
 #: The least an error text is cut to, whatever ``max_chars`` the call asks for: a tiny limit must not hide why a
-#: call failed (review G7, m4).
+#: call failed.
 ERROR_MIN_CHARS = 1_000
 
 

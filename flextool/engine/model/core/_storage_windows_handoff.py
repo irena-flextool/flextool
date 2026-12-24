@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from flextool.engine.input._axis_enums import keys_utf8
+
 from flextool.engine.model import _self_discharge
 from flextool.engine.model import _windows
 from flextool.engine.model._common import _has_rows
@@ -13,7 +15,6 @@ from flextool.engine.model.core._storage_windows import (
     NODE,
     WHAT,
     _carried,
-    _utf8,
     group_lengths,
     node_lengths,
     start_sources,
@@ -28,13 +29,13 @@ def _solved(sol, var: str) -> "pl.DataFrame | None":
     frame = sol.value(var)
     if frame is None or frame.height == 0:
         return None
-    return _utf8(frame, [c for c in frame.columns if c != "value"]).with_columns(pl.col("value").cast(pl.Float64))
+    return keys_utf8(frame, [c for c in frame.columns if c != "value"]).with_columns(pl.col("value").cast(pl.Float64))
 
 
 def _source_values(d, sol, src: pl.DataFrame) -> pl.DataFrame:
     """``src`` (:func:`start_sources`, with ``n``, ``d_f``, ``t_f``) with ``value``: the state before the window in
     MWh, from the solved solve."""
-    su = _utf8(d.p_state_unitsize.frame.select("n", pl.col("value").alias("_su")))
+    su = keys_utf8(d.p_state_unitsize.frame.select("n", pl.col("value").alias("_su")))
     parts = []
     for kind, var in (("state", "v_state"), ("rp_start", "v_state_rp_start")):
         rows = src.filter(pl.col("src") == kind)
@@ -46,7 +47,11 @@ def _source_values(d, sol, src: pl.DataFrame) -> pl.DataFrame:
                      .join(su, on="n", how="inner").with_columns(value=pl.col("value") * pl.col("_su")).drop("_su"))
     roll = src.filter(pl.col("src") == "roll")
     if roll.height > 0:
-        parts.append(roll.join(_utf8(d.p_roll_continue_state.frame.select("n", "value")), on="n", how="inner"))
+        parts.append(roll.join(keys_utf8(d.p_roll_continue_state.frame.select("n", "value")), on="n", how="inner"))
+    planned = src.filter(pl.col("src") == "period_start")
+    if planned.height > 0:
+        parts.append(planned.join(_self_discharge.period_start_first(d).rename({"d": "d_f", "t": "t_f"}),
+                                  on=["n", "d_f", "t_f"], how="inner"))
     fixed = src.filter(pl.col("src") == "fix_start")
     if fixed.height > 0:
         energy = _self_discharge.fix_start_energy(d, chosen(sol))

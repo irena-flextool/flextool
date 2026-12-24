@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from flextool.gui.result_viewer import ResultViewer
+from flextool.gui.result_viewer._dispatch import show_dispatch_or_error
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
 
 pytestmark = pytest.mark.gui
@@ -59,13 +60,16 @@ class _FakeViewer:
         ).set_index("scenario")
         self._dispatch_results = res
         self._dispatch_mappings = m
-        self._dispatch_data_tag = SCEN
+        self._dispatch_scenario = SCEN
         self._project_path = project_path
         self._start_var = tk.IntVar(root, value=0)
         self._duration_var = tk.IntVar(root, value=10)
         self._dispatch_ylims = {}
         self._dispatch_columns = {}
         self._plot_canvas = _Canvas()
+        self._file_index = 0
+        self._file_count = 1
+        self._fit_state = None
         self.time_range = None
 
     def _maybe_invalidate_dispatch_order_on_settings_change(self):
@@ -86,8 +90,11 @@ class _FakeViewer:
     def _resolve_dispatch_template(self):
         return ResultViewer._resolve_dispatch_template(self)
 
-    def _fit_step_plot(self):
-        return ResultViewer._fit_step_plot(self)
+    def _show_step_figure(self, fig, area):
+        return ResultViewer._show_step_figure(self, fig, area)
+
+    def _stable_dispatch_axes(self, scenario, key, df, inflow, timeline):
+        return ResultViewer._stable_dispatch_axes(self, scenario, key, df, inflow, timeline)
 
 
 @pytest.fixture()
@@ -121,3 +128,14 @@ def test_viewer_dispatch_runs_across_the_periods(tk_root, tmp_path, node_view):
     assert len(y) == 7
     assert y[[0, 1, 5, 6]].tolist() == [11, 20, 103, 200]
     assert np.isnan(y[2:5]).all()
+
+
+def test_an_error_in_the_dispatch_data_is_shown_not_an_empty_plot(tk_root, tmp_path):
+    """The group-node table without its node column: the viewer shows the plot's error (before: "No dispatch data")."""
+    fake = _FakeViewer(tk_root, tmp_path)
+    fake._dispatch_mappings.group_node = pd.DataFrame(
+        {"group": [GROUP], "member": [NODE], "scenario": [SCEN]}).set_index("scenario")
+    show_dispatch_or_error(fake, lambda scenario, group: ResultViewer._display_dispatch(fake, scenario, group),
+                           SCEN, GROUP)
+    assert fake._plot_canvas.message.startswith("Plot error: ")
+    assert fake._plot_canvas.figure is None

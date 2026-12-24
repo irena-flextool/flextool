@@ -1,5 +1,5 @@
-"""§3.7.7/8 — the rolling-handoff state of investments (previously invested, invested and divested
-capacity), the period history and :func:`apply_derived_f` (Γ.3.F)."""
+"""The rolling-handoff state of investments (previously invested, invested and divested
+capacity), the period history and :func:`apply_derived_f`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
 
 
 # ---------------------------------------------------------------------------
@@ -33,9 +33,9 @@ def _read_handoff_e_d_from_workdir(workdir: Path,
     absent / empty / all-zero.
     """
     p = Path(workdir) / "solve_data" / f"{name}.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return None
     df = (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
@@ -56,9 +56,9 @@ def _read_handoff_e_from_workdir(workdir: Path, name: str,
                                     ) -> "Param | None":
     """Wide-format (entity, p_entity_invested) → Param ((e,), value)."""
     p = Path(workdir) / "solve_data" / f"{name}.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return None
     if value_col is None:
@@ -112,9 +112,9 @@ def p_entity_divested_from_handoff(
         *,
         provider: "object | None" = None,
         ) -> "Param | None":
-    """Per-entity scalar of cumulative prior-solve divest (§3.7.8).
+    """Per-entity scalar of cumulative prior-solve divest.
 
-    Phase 4.2-1a — read the divest-cumulative carrier from the canonical
+    Read the divest-cumulative carrier from the canonical
     ``handoff/divest_cumulative`` Provider key (schema
     ``[entity, value]``).  The translator populates this key from
     :pyattr:`SolveHandoff.divest_cumulative` at iteration start;
@@ -156,9 +156,9 @@ def _read_period_with_history(workdir: Path | None, *, provider: "object | None"
     if workdir is None:
         return []
     p = Path(workdir) / "solve_data" / "period_with_history.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return []
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0 or "period" not in df.columns:
         return []
     return df["period"].cast(pl.Utf8, strict=False).to_list()
@@ -177,22 +177,16 @@ def apply_derived_f(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.F lifetime cascade family + handoff state + multi-year
+    """Apply the lifetime cascade family + handoff state + multi-year
     inflation cascade, mutating ``flex_data`` in place.
 
     Order:
-      1. Cluster A (Δ.5): ``p_inflation_op``, ``p_ed_fixed_cost``,
+      1. Cluster A: ``p_inflation_op``, ``p_ed_fixed_cost``,
          ``ed_entity_annual_discounted``, ``ed_divest_salvage``, ``ed_existing_salvage_credit``,
          ``ed_lifetime_fixed_cost``, ``ed_lifetime_fixed_cost_divest``
-         — delegated to :func:`._lifetime_costs.apply_npv`, the lazy-polars
-         port.  Replaces the eager ``ed_entity_annual_family_from_source``
-         and ``p_inflation_op_full_cascade_from_source`` paths.
+         — delegated to :func:`._lifetime_costs.apply_npv` (lazy polars).
       2. ``p_entity_previously_invested_capacity`` / ``p_entity_invested``
          / ``p_entity_divested`` (handoff state).
-
-    Δ.3 replaced the previous ``derived_overrides_f`` dict-return;
-    Δ.4 deleted the deprecated wrapper alias; Δ.5 ports the lifetime
-    cascade family to lazy polars.
     """
     from flextool.engine.preprocess.params import _lifetime_costs
 
@@ -200,7 +194,7 @@ def apply_derived_f(
     _lifetime_costs.apply_npv(flex_data, source, workdir, provider=provider)
 
     # 2. Handoff state -----------------------------------------------
-    # Δ.12b — unconditional assignment.  Each helper returns ``None``
+    # Unconditional assignment.  Each helper returns ``None``
     # when the corresponding handoff CSV is missing / header-only
     # (single-solve fixtures, or first-of-chain) — ``None`` is the
     # explicit "no prior-solve state" signal.

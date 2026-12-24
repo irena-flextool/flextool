@@ -9,7 +9,7 @@ import tkinter as tk
 from pathlib import Path
 
 from flextool import project_paths
-from flextool.gui.plot_config_reader import PlotConfigData, PlotEntry, parse_plot_config
+from flextool.gui.plot_config_reader import PlotEntry, parse_plot_config
 from flextool.gui.result_viewer._helpers import _DISPATCH_GROUP_PREFIX, _DISPATCH_NODE_PREFIX, _is_dispatch_iid
 
 
@@ -40,12 +40,8 @@ class PlotTreeMixin:
 
         config_path = self._get_config_path_for_mode()
         parsed = parse_plot_config(config_path)
-        if isinstance(parsed, PlotConfigData):
-            self._plot_groups = parsed.groups
-            self._template_default_durations = dict(parsed.default_durations)
-        else:  # defensive: legacy list shape
-            self._plot_groups = list(parsed)
-            self._template_default_durations = {}
+        self._plot_groups = parsed.groups
+        self._template_default_durations = dict(parsed.default_durations)
 
         # The tree shows names only: the group / entry numbers order the tree and key the remembered selection
         # (``last_entry``), but they would take room in the narrow pane.
@@ -93,7 +89,7 @@ class PlotTreeMixin:
     def _resolve_comparison_availability(self) -> set[tuple[str, str]]:
         """Return the (result_key, sub_config) availability for comparison mode.
 
-        Resolution order (Phase C):
+        Resolution order:
 
         1. If ``output_parquet_comparison/plot_plans/_availability.json``
            exists AND ``output_parquet_comparison/_metadata.json`` records
@@ -218,6 +214,7 @@ class PlotTreeMixin:
         # Handle dispatch mode.  ``_display_dispatch_iid`` routes a node
         # child (``dispatchnode_``) vs a nodeGroup parent (``dispatch_``).
         if _is_dispatch_iid(iid):
+            self._file_index = 0
             scenarios = self._get_selected_scenarios()
             if scenarios:
                 self._display_dispatch_iid(scenarios[0], iid)
@@ -238,10 +235,10 @@ class PlotTreeMixin:
         # Update active entry iid
         self._active_entry_iid = iid
 
-        # Reset file index and clear prefetched figures
+        # Reset file index and forget the live plan
         self._file_index = 0
         self._file_count = 1
-        self._clear_figure_cache()
+        self._clear_live_plan()
 
         self._update_file_nav()
         self._populate_variant_panel(entry)

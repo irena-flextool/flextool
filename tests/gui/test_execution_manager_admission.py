@@ -292,3 +292,76 @@ class TestWarmedBackstop:
         with m._lock:
             wd._maybe_mark_warmed(job, 100.0)
         assert job.footprint_solid is True
+
+
+def test_one_failed_watchdog_check_does_not_end_memory_enforcement(monkeypatch) -> None:
+    """An unexpected error in one check is logged and the watchdog checks again at its next tick: with the first
+    check raising, the loop reaches the second and third (before: the thread ended, silently, for the session)."""
+    import threading
+
+    calls: list[int] = []
+    third = threading.Event()
+
+    def tick(self) -> None:
+        calls.append(len(calls))
+        if len(calls) == 1:
+            raise RuntimeError("an unexpected error in one check")
+        if len(calls) == 3:
+            third.set()
+
+    monkeypatch.setattr(MemoryWatchdog, "POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(MemoryWatchdog, "_tick", tick)
+    watchdog = MemoryWatchdog(manager=None)
+    watchdog.start()
+    try:
+        assert third.wait(5), calls
+    finally:
+        watchdog.stop()
+    assert calls[:3] == [0, 1, 2]
+
+
+def _stream_host(lines: list[str], fail_on: str | None = None):
+    import threading
+    from types import SimpleNamespace
+
+    def append(_job_id, line: str) -> None:
+        if fail_on is not None and line == fail_on:
+            raise RuntimeError("the log could not take the line")
+        lines.append(line)
+
+    return SimpleNamespace(_lock=threading.Lock(), append_stdout=append)
+
+
+def test_an_auxiliary_child_is_read_as_utf8_and_its_exit_code_returned(tmp_path) -> None:
+    """``stream_child``: a Python child printing ``päivä ✓`` (not in a Windows code page) reads back as written,
+    whatever this platform's locale (``PYTHONIOENCODING=utf-8`` + UTF-8 decoding); its exit code 3 is returned
+    and the child is the job's process."""
+    from types import SimpleNamespace
+
+    from flextool._child_python import python_argv
+    from flextool.gui.execution_manager._commands import _JobCommands
+
+    lines: list[str] = []
+    job = SimpleNamespace(job_id=1, process=None)
+    code = _JobCommands.stream_child(
+        _stream_host(lines), job, python_argv("-c", "print('päivä ✓'); raise SystemExit(3)"),
+        cwd=tmp_path)
+    assert (code, lines) == (3, ["päivä ✓"])
+    assert job.process is not None and job.process.returncode == 3
+
+
+def test_an_error_while_reading_stops_the_child(tmp_path) -> None:
+    """The log refuses the first line: the error propagates (the caller fails the job) and the child, which would
+    sleep 60 s more, is no longer running."""
+    from types import SimpleNamespace
+
+    from flextool._child_python import python_argv
+    from flextool.gui.execution_manager._commands import _JobCommands
+
+    job = SimpleNamespace(job_id=1, process=None)
+    with pytest.raises(RuntimeError, match="could not take the line"):
+        _JobCommands.stream_child(
+            _stream_host([], fail_on="started"), job,
+            python_argv("-c", "import time; print('started', flush=True); time.sleep(60)"),
+            cwd=tmp_path)
+    assert job.process.poll() is not None

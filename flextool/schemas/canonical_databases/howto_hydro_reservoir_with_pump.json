@@ -938,7 +938,7 @@
       "reactance",
       null,
       null,
-      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_with_angles`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- Constant.",
+      "[p.u.] Per-unit reactance of the line for DC power flow.\n- **Works only** in a group with `transfer_method` `dc_power_flow_with_angles`.\n- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n- Constant.",
       "network"
     ],
     [
@@ -1488,7 +1488,7 @@
       "reference_node",
       null,
       null,
-      "[name] Reference node of DC power flow, whose angle is fixed to zero.\n- **No value** picks the node with the largest existing capacity in each connected part of the network.\n- Constant.",
+      "[name] Reference node of DC power flow, whose angle is fixed to zero.\n- Each **connected network** of DC power-flow lines has one reference node.\n- Groups that share a node are one network: two reference nodes named in one network are an error.\n- **No value** picks the node with the largest existing capacity in the network.\n- A node outside the group is ignored with a warning.\n- Constant.",
       "network"
     ],
     [
@@ -1555,7 +1555,7 @@
         "str"
       ],
       "transfer_methods_group",
-      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_with_angles`: the members use **DC power flow**, and each needs a `reactance`.",
+      "[choice] Transfer method of all connections between the group's nodes, over their own.\n- `use_connection_transfer_methods` (default): the group sets **no override**.\n- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n- `unidirectional`: every member flows **one way**, from the first node to the second.\n- `dc_power_flow_with_angles`: the members use **DC power flow**, each with a `reactance` above 0.\n- `is_DC` connections keep their own method.\n- Groups that set different overrides for one connection are an input error.",
       "network"
     ],
     [
@@ -1660,7 +1660,7 @@
       "model",
       "version",
       [
-        "88.0",
+        "89.0",
         "float"
       ],
       null,
@@ -2467,14 +2467,6 @@
       null,
       null,
       "[CUR/kW] Overnight investment cost of new flow capacity, on top of `invest_cost_energy`.\n- With **one** of the two costs, energy and flow are invested together.\n- With **both**, they are invested separately, unless `tie_energy_power_ratio_method` ties them.\n- Constant or period.",
-      "investment"
-    ],
-    [
-      "storage",
-      "invest_forced",
-      null,
-      null,
-      "[MWh] New energy capacity that must come online in the period.\n- The model **must build** exactly this much instead of choosing.\n- Constant or period.",
       "investment"
     ],
     [
@@ -5645,18 +5637,6 @@
     ],
     [
       "storage",
-      "invest_forced",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "invest_forced",
-      "map",
-      1
-    ],
-    [
-      "storage",
       "invest_max_period",
       "float",
       0
@@ -7212,20 +7192,6 @@
       ]
     ],
     [
-      "has_DC",
-      [
-        "\"yes\"",
-        "str"
-      ]
-    ],
-    [
-      "has_invest",
-      [
-        "\"yes\"",
-        "str"
-      ]
-    ],
-    [
       "inflow_methods",
       [
         "\"no_inflow\"",
@@ -7446,20 +7412,6 @@
       "node_type",
       [
         "\"balance\"",
-        "str"
-      ]
-    ],
-    [
-      "optional_output",
-      [
-        "\"yes\"",
-        "str"
-      ]
-    ],
-    [
-      "optional_output",
-      [
-        "\"no\"",
         "str"
       ]
     ],
@@ -7775,41 +7727,6 @@
       "reserve_methods",
       [
         "\"all\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"summary_only\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"limited_period\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"limited_period_time\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"full_period\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"full_period_time\"",
         "str"
       ]
     ],

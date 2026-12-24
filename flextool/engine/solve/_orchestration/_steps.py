@@ -3,7 +3,7 @@ outputs of a sub-solve."""
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from flextool.engine.solve._handoff import SolveHandoff
@@ -21,18 +21,8 @@ if TYPE_CHECKING:
 
 @dataclass
 class SnapshotSolution:
-    """Lightweight Solution-API stand-in carrying only the captured
-    decision-variable frames a sub-solve needs to survive polar-high's
-    internal between-solve release of ``Solution._vars``.
-
-    The cascade captures :attr:`OrchestrationStep.captured_vars` at the
-    earliest reliable point in the per-solve loop (immediately before
-    the step is deposited in ``self._all_steps``).  Polar-high may
-    release the live :class:`polar_high.Solution._vars` dict for
-    earlier sub-solves between the deposit and the end-of-cascade
-    consumers (e.g. :func:`flextool.process_outputs.read_parameters.
-    _entity_all_capacity`), so end-of-cascade writers that look at
-    every sub-solve's decision variables fall back to this snapshot.
+    """Lightweight Solution-API stand-in carrying only some decision-variable frames: the investment carrier of a
+    Benders solve without an accepted final solve (the cascade, ``output._benders_slice``).
 
     The wrapper only satisfies the duck-typed contract that
     ``_entity_all_capacity`` needs:
@@ -62,9 +52,8 @@ class SnapshotSolution:
 class OrchestrationStep:
     """Per-solve result of :func:`run_orchestration`.
 
-    Mirrors :class:`flextool.engine.solve.chain.ChainStep` but produced
-    by the native orchestrator path.  ``handoff`` is the carrier used to
-    seed the *next* solve's preprocessing.
+    ``handoff`` is the carrier used to seed the *next* solve's
+    preprocessing.
 
     Attributes
     ----------
@@ -78,7 +67,7 @@ class OrchestrationStep:
         LAST sub-solve in a cascade retains its ``solution`` — earlier
         steps clear this slot to release the HiGHS instance + variable
         arrays.  Set ``keep_solutions=True`` to retain ``solution`` on
-        every step (Phase C.5 — memory discipline).  Also ``None`` on
+        every step (memory discipline).  Also ``None`` on
         the failed-solve path.
     handoff : SolveHandoff
         polar_high-derived handoff carriers, threaded forward.  Always
@@ -89,7 +78,7 @@ class OrchestrationStep:
         survives the ``keep_solutions=False`` slim pass, so cascade-
         wide objective sweeps work without ``keep_solutions=True``.
     optimal : bool | None
-        Phase C.5 — slim summary mirror of ``solution.optimal`` that
+        Slim summary mirror of ``solution.optimal`` that
         survives the per-step memory release.  ``None`` only on the
         failed-solve path (where ``solution`` is also ``None``).  This is
         the STRICT solver verdict (HiGHS ``kOptimal``): a near-optimal
@@ -111,11 +100,11 @@ class OrchestrationStep:
         if it was a cold rebuild.  Always False for the first solve
         and for ``warm=False`` runs.  Always populated (slim summary).
     flex_data : FlexData | None
-        Δ.31 — the polars input bundle this sub-solve consumed.  Held
+        The polars input bundle this sub-solve consumed.  Held
         on the step so downstream :func:`flextool.process_outputs.
         write_outputs` can build the parameter / set namespaces in
         memory instead of re-parsing the workdir CSVs.  Subject to the
-        same ``keep_solutions`` gating as ``solution`` (Phase C.5):
+        same ``keep_solutions`` gating as ``solution``:
         only the LAST step retains ``flex_data`` by default.  ``None``
         on the failed-load path.
     realized_end : RealizedEnd | None
@@ -125,7 +114,7 @@ class OrchestrationStep:
     flex_data_provider : FlexDataProvider | None
         The per-sub-solve :class:`FlexDataProvider` populated by the
         cascade's writers.  Subject to the same ``keep_solutions``
-        gating as ``solution`` / ``flex_data`` (Phase C.5): only the
+        gating as ``solution`` / ``flex_data``: only the
         LAST step retains it by default.  Consumed by ``--csv-dump``
         in ``cmd_run_flextool`` to snapshot the cascade's derived
         frames to disk.
@@ -164,43 +153,6 @@ class OrchestrationStep:
     or a Benders solve without an incumbent).  ``optimal`` of a Benders step stays the Benders
     convergence (``near_optimal`` ``False``), whatever the final solve gave, so the CLI exit-code scan still
     reports a non-converged Benders solve."""
-    captured_vars: "dict[str, pl.DataFrame]" = field(default_factory=dict)
-    """Per-sub-solve snapshot of the decision-variable frames that
-    end-of-cascade writers (``_entity_all_capacity`` and friends) need
-    after polar-high has released the live ``Solution._vars`` dict for
-    earlier sub-solves.
-
-    Captured at the latest reliable point in the per-solve loop —
-    immediately before the step is deposited — so it always reflects
-    the sub-solve's own values regardless of how polar-high or
-    downstream slimming touches ``self.solution``.  Empty dict when
-    the solve failed or when there was no Solution to capture from.
-
-    Access via :attr:`effective_solution` rather than reading directly:
-    callers normally want the live Solution when it's still populated
-    and the snapshot only as a fallback.
-    """
-
-    @property
-    def effective_solution(self) -> "Solution | SnapshotSolution | None":
-        """Return the live :attr:`solution` when its ``_vars`` is still
-        populated; otherwise a :class:`SnapshotSolution` over the
-        captured frames.  ``None`` only when both are unavailable
-        (failed-solve path, or solution slimmed AND no capture taken).
-
-        End-of-cascade consumers that walk every sub-solve's decision
-        variables (e.g. ``read_parameters_multi`` →
-        ``_entity_all_capacity``) should read this instead of
-        :attr:`solution` so non-last sub-solves remain observable
-        after polar-high's between-solve ``_vars`` release.
-        """
-        sol = self.solution
-        live_vars = getattr(sol, "_vars", None) if sol is not None else None
-        if live_vars:
-            return sol
-        if self.captured_vars:
-            return SnapshotSolution(_vars=dict(self.captured_vars))
-        return sol
 
 
 # ---------------------------------------------------------------------------
@@ -223,10 +175,8 @@ def _write_scale_csv(
     duals back to user-facing units.  Best-effort: a write failure logs
     a warning but does not raise.
 
-    The legacy human-readable ``scaling_report.txt`` diagnostic was
-    retired in Phase 2b; the autoscaler's ``solve_data/autoscale_<solve>.yaml``
-    (written from :func:`_autoscale_emit_layer1`) is the new
-    machine-readable audit.  Callers should write the CSV exactly once
+    The autoscaler's ``solve_data/autoscale_<solve>.yaml`` (written from
+    :func:`_autoscale_emit_layer1`) is the machine-readable audit.  Callers should write the CSV exactly once
     per base solve — its value is invariant across rolls of the same
     base solve.
     """

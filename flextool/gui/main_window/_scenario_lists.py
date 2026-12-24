@@ -9,8 +9,8 @@ import tkinter as tk
 from flextool import project_paths
 from flextool import run_record
 from flextool.gui.project_utils import get_projects_dir
-from flextool.gui.settings_io import save_project_settings
 from flextool.gui._menus import popup_at_pointer
+from flextool.scenario_key import format_key
 from flextool.gui.data_models import ExecutedScenarioInfo
 from flextool.gui.scenario_lists import row_check_glyph, row_state_tag
 from flextool.gui.dialogs import message_box
@@ -21,7 +21,6 @@ from flextool.gui.main_window._helpers import (
     STATUS_EDITING,
     UNREADABLE_RESCANS,
     UNREADABLE_RESCAN_MS,
-    _source_name_from_iid,
 )
 
 
@@ -68,13 +67,13 @@ class ScenarioListsMixin:
         try:
             src_num = int(values[1])
         except (ValueError, IndexError):
-            src_num = None
-        self._view_scenario_plots(values[2], src_num)
+            return
+        self._view_scenario_plots(src_num, values[2])
 
     def _open_run_log(self, item: str) -> None:
         """Show the ``_run.log`` of an executed row's folder in a log window."""
         from flextool.gui.output_log_window import OutputLogWindow
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         from flextool.run_record import RUN_LOG_FILE, read_log_excerpt
 
         if not self.current_project:
@@ -100,7 +99,6 @@ class ScenarioListsMixin:
         else:
             for line in text.splitlines():
                 window.append_line(line)
-        window.mark_finished(False)
 
     def _on_executed_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """Over a row that cannot be checked, say why and that ▶ opens its log."""
@@ -190,9 +188,10 @@ class ScenarioListsMixin:
         self._executed_check_ctrl.toggle_selected()
 
     def _refresh_and_autocheck_scenario(
-        self, scenario_name: str, finish_timestamp: str = "",
+        self, source_number: int, scenario_name: str, finish_timestamp: str = "",
     ) -> None:
-        """Refresh executed scenarios and auto-check the newly completed one.
+        """Refresh executed scenarios and auto-check the newly completed one, the row of
+        ``(source_number, scenario_name)`` (same-named scenarios of two sources are two rows).
 
         A row that cannot be checked (its run record says the run did not succeed or wrote no parquet) is
         left unchecked.
@@ -201,7 +200,7 @@ class ScenarioListsMixin:
         # Find and check the newly completed scenario, updating timestamp
         for item in self.executed_tree.get_children():
             values = self.executed_tree.item(item, "values")
-            if values and values[2] == scenario_name:
+            if values and values[2] == scenario_name and str(values[1]) == str(source_number):
                 if not self._executed_row_checkable(item):
                     break
                 self.executed_tree.set(item, "check", CHECK_ON)
@@ -210,14 +209,12 @@ class ScenarioListsMixin:
                 break
         self._update_output_status()
 
-    def _get_selected_source_names(self) -> list[str]:
-        """Return the names of input sources whose checkboxes are checked."""
-        selected: list[str] = []
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[0] == CHECK_ON:
-                selected.append(_source_name_from_iid(item))
-        return selected
+    def _checked_source_keys(self) -> list[str]:
+        """The keys (``InputSourceInfo.key``: the row iids) of the input sources whose checkboxes are checked."""
+        return [
+            item for item in self.input_sources_tree.get_children()
+            if (values := self.input_sources_tree.item(item, "values")) and values[0] == CHECK_ON
+        ]
 
     def _update_available_scenarios(self) -> None:
         """Repopulate the available scenarios treeview based on selected input sources."""
@@ -229,7 +226,7 @@ class ScenarioListsMixin:
             self._update_add_to_execution_style()
             return
 
-        selected_sources = self._get_selected_source_names()
+        selected_sources = self._checked_source_keys()
         # If nothing is selected, show all scenarios
         if not selected_sources:
             scenarios = self.input_source_mgr.get_all_scenarios()
@@ -255,7 +252,7 @@ class ScenarioListsMixin:
 
         saved_checked_avail = set(self.project_settings.checked_available_scenarios)
         for scenario in scenarios:
-            key = f"{scenario.source_number}|{scenario.name}"
+            key = format_key(scenario.source_number, scenario.name)
             check_char = CHECK_ON if key in saved_checked_avail else CHECK_OFF
             tags: tuple[str, ...] = ()
             if scenario.source_number in editing_source_numbers:
@@ -330,7 +327,7 @@ class ScenarioListsMixin:
 
         # On first load (no items were in tree), restore from saved settings
         if not previously_checked:
-            from flextool.gui.scenario_key import parse_key
+            from flextool.scenario_key import parse_key
             for k in self.project_settings.checked_executed_scenarios:
                 previously_checked.add(parse_key(k))
 
@@ -368,7 +365,7 @@ class ScenarioListsMixin:
                 self.executed_tree, col_index=1, numeric=True, secondary_col=4,
             )
         else:  # timestamp
-            self._sort_tree_items(self.executed_tree, col_index=4, numeric=False)
+            self._sort_tree_items(self.executed_tree, col_index=4, numeric=False, by_time=True)
 
         self._update_output_status()
         self._rescan_unreadable_rows(executed)
@@ -396,72 +393,6 @@ class ScenarioListsMixin:
     def _on_executed_selection_changed(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         """Update output status indicators when executed_tree selection changes."""
         self._update_output_status()
-
-    def _repopulate_available_tree(self, select_indices: list[int] | None = None) -> None:
-        """Repopulate available_tree from the manager's scenario list and re-select items."""
-        if not self.avail_scenario_mgr:
-            return
-
-        # Remember which scenario keys had checkboxes checked (by source_num|name)
-        checked_keys: set[str] = set()
-        children = self.available_tree.get_children()
-        for item in children:
-            values = self.available_tree.item(item, "values")
-            if values and values[0] == CHECK_ON:
-                key = f"{values[1]}|{values[2]}"
-                checked_keys.add(key)
-
-        # Clear and repopulate
-        for item in self.available_tree.get_children():
-            self.available_tree.delete(item)
-
-        # Build editing source number set for red background tagging
-        editing_source_numbers: set[int] = set()
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[3] == STATUS_EDITING:
-                try:
-                    editing_source_numbers.add(int(values[2]))
-                except (ValueError, IndexError):
-                    pass
-        self.available_tree.tag_configure("editing_source", background="#662222")
-
-        scenarios = self.avail_scenario_mgr.scenarios
-        for scenario in scenarios:
-            key = f"{scenario.source_number}|{scenario.name}"
-            check_char = CHECK_ON if key in checked_keys else CHECK_OFF
-            tags: tuple[str, ...] = ()
-            if scenario.source_number in editing_source_numbers:
-                tags = ("editing_source",)
-            self.available_tree.insert(
-                "",
-                "end",
-                values=(check_char, scenario.source_number, scenario.name),
-                tags=tags,
-            )
-
-        # Apply current sort mode
-        if self._available_sort_mode == "alpha":
-            self._sort_tree_items(self.available_tree, col_index=2, numeric=False)
-        else:
-            self._sort_tree_items(self.available_tree, col_index=1, numeric=True)
-
-        # Re-select items at new positions
-        if select_indices:
-            new_children = self.available_tree.get_children()
-            for idx in select_indices:
-                if 0 <= idx < len(new_children):
-                    self.available_tree.selection_add(new_children[idx])
-
-        self._update_add_to_execution_style()
-
-    def _save_scenario_order(self) -> None:
-        """Persist the current scenario order to project settings."""
-        if not self.avail_scenario_mgr or not self.current_project:
-            return
-        self.project_settings.scenario_order = self.avail_scenario_mgr.get_order()
-        project_path = get_projects_dir() / self.current_project
-        save_project_settings(project_path, self.project_settings)
 
     # ── Delete results handler ───────────────────────────────────
 
@@ -503,15 +434,6 @@ class ScenarioListsMixin:
         if self._prune_dangling_scenario_state():
             self._save_current_settings()
         self._refresh_executed_scenarios()
-
-    def _get_checked_executed_names(self) -> list[str]:
-        """Return scenario names that are checked in the executed_tree."""
-        checked: list[str] = []
-        for item in self.executed_tree.get_children():
-            values = self.executed_tree.item(item, "values")
-            if values and values[0] == CHECK_ON:
-                checked.append(values[2])  # scenario_name column
-        return checked
 
     def _get_checked_executed_ids(self) -> list[tuple[int, str]]:
         """Return (source_number, scenario_name) pairs for each checked executed row."""

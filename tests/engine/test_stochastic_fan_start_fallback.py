@@ -33,10 +33,7 @@ import spinedb_api as api
 import flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-from flextool.engine.preprocess.emit._period_params import (
-    derive_pdtNodeInflow,
-    derive_pdtNodeInflow_vectorized,
-)
+from flextool.engine.preprocess.emit._period_params import derive_pdtNodeInflow
 from flextool.engine.preprocess.emit._pdt_lookup import FanStarts, ts_tiers
 from flextool.engine.preprocess.emit._reserve_sets import derive_pdtReserve_upDown_group
 from flextool.engine.preprocess.emit._solve_writers import (
@@ -495,10 +492,10 @@ _INVEST_ONLY = (("solve", "sol", "invest_periods", api.Array(["p1"])),)
 def test_realized_row_where_no_roll_fans_out_or_switching_branch(tmp_path_factory, method, rolling, extra, fans,
                                                                  expected) -> None:
     """NP=3, forecasts high/low and realized: yes ``real`` at p1/t0001 and p3/t0009 (rolling 8/12).  Since 4.7.0
-    the jumps read the one realized branch flattened over all its analysis times (D7): realized: yes rows naming
+    the jumps read the one realized branch flattened over all its analysis times: realized: yes rows naming
     more than one branch stop the run before any roll (``within_solve`` and the market design).  A realized
     row of the same branch where no roll fans out (p2/t0005): in a solve with realization rolls every jump reads it
-    as one more tier of the realized series (D24), so it is valid with either.  (A single solve refuses such a row
+    as one more tier of the realized series, so it is valid with either.  (A single solve refuses such a row
     earlier: each of its cohorts needs a forecast.)"""
     with_realized_periods = extra is not _INVEST_ONLY
     if expected is None:
@@ -516,7 +513,7 @@ def test_realized_row_at_ignored_forecasts_is_a_realized_tier(tmp_path_factory, 
     """Rolling ``within_solve`` 8/12, NP=3, ``real`` realized at p1/t0001 and p3/t0009, plus forecasts high/low with
     a realized: yes ``real`` row at p2/t0005, where no roll fans out (roll 0 fans at p3/t0009, roll 1 is its jump
     only).  The forecasts there are ignored (W-0508 names them, reached by roll 0); the realized: yes row is one more
-    tier of the realized series that the jumps read (D24), so the run goes through."""
+    tier of the realized series that the jumps read, so the run goes through."""
     fans = [*_realized_rolls("real"), *_two_forecasts("p2", "t0005", realized="real")]
     steps = _run(tmp_path_factory, n_periods=3, fans=fans, rolling=(8.0, 12.0))
     assert list(steps) == ["sol_roll_0", "sol_roll_1"]
@@ -530,7 +527,7 @@ def test_a_roll_without_look_ahead_reads_a_later_realized_tier(tmp_path_factory,
     (t0001-t0010) fans at the end of its jump, p3/t0009; roll 1 (t0009-t0012) is its jump only.  ``real`` is
     realized at t0001 (5 over t0001-t0008), t0009 (6 over t0009-t0010) and t0011 (7 over t0011-t0012); the row at
     t0011 lies where no roll fans out.  Roll 1 reads its tiers nearest to its start t0009 first: t0009 gives
-    t0009-t0010 and t0011, which covers t0011-t0012: p3 reads 6, 6, 7, 7 (D24: the row is read, not refused).
+    t0009-t0010 and t0011, which covers t0011-t0012: p3 reads 6, 6, 7, 7 (the row is read, not refused).
     Forecasts high / low declared at p3/t0011 too are reached only by roll 1, which has no look-ahead: W-0508
     names them."""
     real = {"t0001": {f"t{i:04d}": 5.0 for i in range(1, 9)}, "t0009": {"t0009": 6.0, "t0010": 6.0},
@@ -624,7 +621,7 @@ def _fan_provider(pbt_name: str, pbt: pl.DataFrame, extra: "dict[str, pl.DataFra
 
 
 def test_inflow_partial_branch_coverage_is_an_error(tmp_path) -> None:
-    """A stochastic inflow authoring only branch high of the fan is an input error, in both inflow twins."""
+    """A stochastic inflow authoring only branch high of the fan is an input error."""
     pbt = pl.DataFrame({"node": ["s", "s"], "branch": ["high", "high"], "time_start": ["t1", "t1"],
                         "time": ["t1", "t5"], "value": [-1.0, -2.0]})
     provider = _fan_provider("pbt_node_inflow", pbt, {
@@ -633,13 +630,12 @@ def test_inflow_partial_branch_coverage_is_an_error(tmp_path) -> None:
         "input/groupIncludeStochastics": pl.DataFrame({"group": ["g"]}),
         "solve_data/node__inflow_method": pl.DataFrame({"node": ["s"], "method": ["use_original"]}),
     })
-    for derive in (derive_pdtNodeInflow, derive_pdtNodeInflow_vectorized):
-        with pytest.raises(FlexToolConfigError, match=r"node 's', parameter 'inflow'.*missing \['low'\]"):
-            derive(tmp_path / "input", tmp_path / "solve_data", provider=provider)
+    with pytest.raises(FlexToolConfigError, match=r"node 's', parameter 'inflow'.*missing \['low'\]"):
+        derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
 
 
-def test_inflow_fan_start_fold_in_both_twins(tmp_path) -> None:
-    """The fan-start fallback of the inflow fold, both twins: p2_high reads high's t1 forecast at t5 (-2.0),
+def test_inflow_fan_start_fold(tmp_path) -> None:
+    """The fan-start fallback of the inflow fold: p2_high reads high's t1 forecast at t5 (-2.0),
     p2_low low's (-1.0)."""
     pbt = pl.DataFrame({"node": ["s"] * 4, "branch": ["high", "high", "low", "low"],
                         "time_start": ["t1"] * 4, "time": ["t1", "t5", "t1", "t5"],
@@ -650,10 +646,8 @@ def test_inflow_fan_start_fold_in_both_twins(tmp_path) -> None:
         "input/groupIncludeStochastics": pl.DataFrame({"group": ["g"]}),
         "solve_data/node__inflow_method": pl.DataFrame({"node": ["s"], "method": ["use_original"]}),
     })
-    legacy = derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
-    vec = derive_pdtNodeInflow_vectorized(tmp_path / "input", tmp_path / "solve_data", provider=provider)
-    assert vec.equals(legacy)
-    got = {(d, t): float(v) for _n, d, t, v in legacy.iter_rows()}
+    df = derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
+    got = {(d, t): float(v) for _n, d, t, v in df.iter_rows()}
     assert got == {("p1_high", "t1"): -1.0, ("p1_low", "t1"): -0.5, ("p2_high", "t5"): -2.0,
                    ("p2_low", "t5"): -1.0}
 
@@ -860,7 +854,7 @@ def test_roll_start_forecast_is_read_before_the_fan(tmp_path_factory) -> None:
     t0001 value) with their stochastic_branches rows: roll 0 (t0001-t0010) realizes t0001-t0006 and looks ahead
     from p2/t0007, roll 1 (t0007-t0016) realizes t0007-t0012 and looks ahead from p4/t0013, roll 2 (t0013-t0016) is
     its jump only.  A jump reads ``real`` over all its analysis times, the one nearest to the roll start first
-    (D7): roll 0 from t0001, 5 (p1); roll 1 from t0007, 25 at t0007-t0008 (p2, as before 4.7.0) and in p3 (the
+    roll 0 from t0001, 5 (p1); roll 1 from t0007, 25 at t0007-t0008 (p2, as before 4.7.0) and in p3 (the
     series made at t0007 covers every step; before: real@t0009 = 6).  A tail reads the forecasts made at the end of
     the jump: roll 0's p2_high / p2_low at t0007-t0008 read 21 / 23, roll 1's p4_high / p4_low 9 / 10."""
     per = {b: {**ats, "t0007": 20.0 + ats["t0001"]} for b, ats in _PRE_F.items()}

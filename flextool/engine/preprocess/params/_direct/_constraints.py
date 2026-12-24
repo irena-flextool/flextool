@@ -71,7 +71,7 @@ def p_constraint_constant_from_source(source: "InputSource",
                                                           active_solve))
     if out is None or period_filter is None or period_filter.height == 0:
         return out
-    frame = out.frame.collect() if isinstance(out.frame, pl.LazyFrame) else out.frame
+    frame = out.frame
     return Param(("cn", "d"), frame.lazy())
 
 
@@ -110,7 +110,7 @@ def apply_constraint_no_limit(source: "InputSource", flex_data: object) -> None:
     const = getattr(flex_data, "p_constraint_constant", None)
     if const is None:
         return
-    frame = const.frame.collect() if isinstance(const.frame, pl.LazyFrame) else const.frame
+    frame = const.frame
     senses = dict(constraint_sense_from_source(source).select(pl.col("cn").cast(pl.Utf8),
                                                               pl.col("sense").cast(pl.Utf8)).iter_rows())
     side_of = {"less_than": "upper", "greater_than": "lower"}
@@ -196,7 +196,7 @@ def check_period_total_state_terms(period_total: pl.DataFrame | None, state_coef
     period's time steps (MWh·h) has no meaning next to the period's energy (MWh per year)."""
     if period_total is None or state_coef is None:
         return
-    frame = state_coef.frame.collect() if isinstance(state_coef.frame, pl.LazyFrame) else state_coef.frame
+    frame = state_coef.frame
     bad = (frame.select(pl.col("cn").cast(pl.Utf8), pl.col("n").cast(pl.Utf8))
            .join(period_total, on="cn", how="semi").sort("cn", "n"))
     if bad.height:

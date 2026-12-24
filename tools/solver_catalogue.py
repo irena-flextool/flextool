@@ -36,7 +36,6 @@ import ctypes
 import glob
 import importlib.metadata
 import json
-import os
 import re
 import sys
 import warnings
@@ -391,5 +390,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("PYTHONWARNINGS", "ignore")
     sys.exit(main())

@@ -44,13 +44,26 @@ that were dropped during export — for example because their parameter group
 was unchecked — simply remain absent from the workbook and are not touched
 on import.
 
-## Exporting an Excel template
+## Exporting to Excel
 
-### From the FlexTool GUI
+### Your model, from the FlexTool GUI
+
+Select a `.sqlite` input source and press **Convert** (or right-click it →
+**Convert**). FlexTool exports the database to `<name>.xlsx` in the
+project's `input_sources` folder, and the workbook takes the database's
+place in the input sources: the database is **moved** to the project's
+`converted` folder, so nothing is lost, but it is no longer listed. To keep
+the database as the input source and get a workbook beside it, use the
+[terminal export](#from-the-terminal) instead.
+
+### An empty template, from the FlexTool GUI
 
 In the **Add input source** dialog, choose **Add empty FlexTool input
-Excel**. The GUI initialises a temporary template DB from the master JSON
-template, reads its parameter groups, and opens the **group picker**:
+Excel**. This makes a new, empty workbook from FlexTool's template; it does
+not export an existing model. The GUI asks which
+[extensions](flextool_gui_interface.md#database-extensions) the workbook
+gets, then reads the template's parameter groups and opens the **group
+picker**:
 
 - The picker is **DB-driven** — the checkbox list is built from the input
   DB's actual schema, so it always matches the parameters the running
@@ -73,7 +86,8 @@ After clicking **OK**, the workbook is saved into your project's
 
 ### From the terminal
 
-The same export is available without the GUI:
+`cmd_export_to_tabular` exports any FlexTool database (your model or a
+template) and leaves the database where it is:
 
 ```bash
 python -m flextool.cli.cmd_export_to_tabular \
@@ -87,9 +101,8 @@ Useful flags:
 |------|--------|
 | `--groups timeline,model,solve_basics,basics` | Restrict to the listed parameter groups (same semantics as the GUI picker). Sheets that lose all their columns are dropped, unless listed in `always_include_with_groups` in `export_settings.yaml`. |
 | `--include-advanced` | Include advanced sheets (solve sequences, periods available, stochastic data) even when empty. |
-| `--old-format` | Emit the legacy v1 layout instead of v2 self-describing — only needed for tooling pinned to the older format. |
-| `--omit-empty-columns` | Leave out the parameter columns that have no value on their sheet, for a narrower workbook of an existing model. The reference list to the right of each sheet still names every parameter: to add one, insert a column before the blank column and type its name in the parameter row and its data type in the data type row. A sheet with no values at all keeps its columns. Not with `--old-format`. |
-| `--units-row` | Show only each parameter's unit (MW, CUR/MWh, `-` for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled `unit`, instead of the description bracket (`[MW]`, `[choice]`). The full description is in the notes as without it. Not with `--old-format`. |
+| `--omit-empty-columns` | Leave out the parameter columns that have no value on their sheet, for a narrower workbook of an existing model. The reference list to the right of each sheet still names every parameter: to add one, insert a column before the blank column and type its name in the parameter row and its data type in the data type row. A sheet with no values at all keeps its columns. |
+| `--units-row` | Show only each parameter's unit (MW, CUR/MWh, `-` for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled `unit`, instead of the description bracket (`[MW]`, `[choice]`). The full description is in the notes as without it. |
 
 A realistic minimal-template export:
 
@@ -123,6 +136,27 @@ A few practical notes:
 - The `index:` column holds the index of the sheet's maps (period, time step, solver argument, ...). When the
   parameters of one sheet have different index names, an `index name` row under the data types gives each
   column's own.
+- The rows of a map or an array are in its order, and the import keeps the row order: the order of the time steps
+  of a timeline, of a solve's periods and of `market_stages` is the order of their rows, whatever the names (`t1`,
+  `t2`, …, `t10`). The maps and arrays of one entity in one alternative share rows; one whose order differs from
+  the others' (or an array that repeats an element) is on rows of its own below them. One exception on import: a
+  level of a ladder or of a multi-index map whose keys are all whole numbers (the tiers `1`, `2`, …, `10`) is put
+  in numeric order.
+- Two cell texts stand for values that have no cells of their own:
+    - `(null)` is a null value, which clears the value of a lower-ranked alternative of the scenario. In a row
+      with an index it is a null entry of that map; in a row without one (or whose index cell is `(null)` too,
+      as on the time-series sheets) it is the whole value.
+    - `(empty)` is an empty array or map (`solve.contains_solves` with no solves, `solve.fixes` that fixes
+      nothing), in a row without an index or whose index cell is `(empty)`.
+
+    A column with a dropdown list accepts only its choices when typed: paste `(null)` there. The export writes
+    each whole null or empty value once, on the first sheet of its parameter. A null entry at an outer level of a
+    multi-index map (a whole period of a period-and-time map) cannot be written and is left out. A null or empty
+    value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
+    message: remove it in the database.
+- The sheet with a class's `entity existence` column (its first constant sheet, a link sheet, or for `timeline`
+  its periodic sheet) has an `entity description` column next to it: the description is on the entity's first
+  row. The `scenario` sheet has a `description` row below the alternative rows.
 - A parameter that takes a ladder of tiers, each with a `price` and a `quantity` (the commodity price ladders, the
   compliance fees `fee_above` / `fee_below` of a user constraint and of a profile, the four compliance fees of a
   flow group and the two of a CO2 cap), has a ladder sheet of its own: an `index: tier`
@@ -206,6 +240,12 @@ This import first deletes the data of the target database (entities, alternative
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give `--no-purge`:
 see [How to replace a dataset and keep the old one as an alternative](how_to/outputs.md#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative).
 
+Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
+FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
+definition rows (the rows above the data that the export wrote) were changed.  When the database
+refuses a value (a parameter name it does not have, say after a header was edited, or a row without an
+alternative), the import writes everything else and then ends with an error that lists each refused value.
+
 For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x `.xlsm` —
 `cmd_read_tabular_input` does what the FlexTool window does: it builds the database from the matching template,
 migrates it to the current version and replaces the target database's data with it (Spine Toolbox's **Read input
@@ -218,8 +258,7 @@ python -m flextool.cli.cmd_read_tabular_input \
 ```
 
 !!! note "v2 is the canonical format"
-    New code paths and the GUI's **Add empty FlexTool input Excel** action
-    always produce v2 workbooks. The v1 reader stays available for files
+    FlexTool writes only v2 workbooks. The v1 reader stays available for files
     produced before the self-describing layout was introduced, and a
     separate reader handles legacy `.xlsm` files from very old FlexTool
     releases — but no new features are being added to either of them.
@@ -245,6 +284,9 @@ Workbooks from before FlexTool 4.8.0 import with every extension.
 - Very large time-series sheets (tens of thousands of rows) render slowly
   in both Excel and LibreOffice. Consider editing them as CSV or keeping
   them in the database when bulk data is involved.
+- The export stops with a message naming the sheet when Excel could not open the workbook: a sheet over
+  1 048 576 rows or 16 384 columns (a time-series sheet has a column per entity, parameter and alternative), or a
+  dropdown list of choices over 255 characters or with a choice that holds a comma or a double quote.
 - The `--groups` flag drops sheets whose columns are *all* filtered out;
   if you need a structural sheet to stay around even when empty, add it
   to `always_include_with_groups` in `export_settings.yaml`.

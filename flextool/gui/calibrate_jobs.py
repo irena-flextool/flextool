@@ -29,6 +29,11 @@ runner, not an incidental side effect — submitting M jobs enqueues M callables
 that the one worker thread drains sequentially. Separate runners for RP and
 calibration mean the two kinds don't block each other, only themselves.
 
+Each job is listed PENDING in the execution window when it is queued
+(``add_auxiliary_job(pending=True)``), and its callable starts it only through
+``ExecutionManager.start_auxiliary_job``: a job stopped while it waits ("Kill
+all", "Kill selected", a project switch) or removed from the list never starts.
+
 Watchdog interaction
 --------------------
 ``MemoryWatchdog`` picks its kill victim as the RUNNING job with the largest
@@ -54,10 +59,9 @@ import logging
 import queue
 import re
 import shutil
-import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,12 +76,15 @@ from flextool.gui.calibrate_commands import (
 )
 from flextool.gui.execution_manager import (
     KILL_REASON_WINDOW,
+    ExecutionJob,
     ExecutionManager,
     JobStatus,
     JobType,
     stop_aux_tree,
 )
+from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S
 from flextool.run_record import RUN_STOP_FILE_ENV
+from flextool.scenario_key import format_subdir
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +127,10 @@ class RpJobSpec:
 class CalibJobSpec:
     """One calibration run.
 
-    ``db_url`` / ``scenario`` identify the target. ``overshoot_pct`` is the
+    ``db_url`` / ``scenario`` identify the target, ``source_number`` its input
+    source (``ScenarioInfo.source_number``): the calibration writes the
+    scenario's regular result folder ``output_parquet/<scenario>_<source_number>/``
+    (``scenario_key.format_subdir``). ``overshoot_pct`` is the
     dialog's planning-safety-margin PERCENT (0 = off); the launcher converts it
     to the CLI multiplier via :func:`overshoot_pct_to_multiplier`. The three
     per-scenario directories are derived under the project path by the launcher
@@ -130,8 +140,11 @@ class CalibJobSpec:
 
     db_url: str
     scenario: str
+    source_number: int
     iterations: int
-    sizing: str = "uniform"
+    # The window passes ``ProjectSettings.calib_sizing`` (no default here, so
+    # the settings' default is the only one on this side).
+    sizing: str
     overshoot_pct: float = 0.0
     damping_first: float = 1.0
     damping_remaining: float = 0.5
@@ -145,10 +158,6 @@ class CalibJobSpec:
     warm_start_cache_dir: str | None = None
     work_dir: str | None = None
     output_location: str | None = None
-    # The input source of the scenario (``ScenarioInfo.source_number``); ``None`` when not known.  The calibration
-    # writes ``output_parquet/<scenario>/``, which a project may hold as another source's results (item 240 review
-    # b1 F3: :func:`_refuse_other_sources_folder`).
-    source_number: int | None = None
 
 
 # --------------------------------------------------------------------------- #
@@ -180,34 +189,37 @@ def _safe_name(scenario: str) -> str:
 
 
 def _calib_dirs(
-    project_path: Path, scenario: str, *, create: bool = True
-) -> tuple[str, str, str]:
-    """Return ``(warm_start_cache_dir, work_dir, output_location)`` for a scenario.
+    project_path: Path, scenario: str, source_number: int, *, create: bool = True
+) -> tuple[str, str, str, str]:
+    """Return ``(warm_start_cache_dir, work_dir, output_location, output_subdir)`` for a scenario of a source.
 
-    * ``work_dir`` — ``<project>/work/calibrate_<scenario>`` (per-scenario, so
-      concurrent-nothing but repeat runs of different scenarios don't collide).
+    * ``output_subdir`` — ``<scenario>_<source_number>``
+      (``scenario_key.format_subdir``), the folder of the scenario's regular
+      runs: the calibrate CLI writes solve results under
+      ``<output-location>/output_parquet/<output_subdir>/`` and report CSVs
+      under ``<output-location>/calibration_reports/<output_subdir>/``, so a
+      scenario of the same name in another source keeps its results.
+    * ``output_location`` — the project root (one shared output root, as the
+      scenario runner).
+    * ``work_dir`` — ``<project>/work/calibrate_<output_subdir>`` (per scenario
+      and source, so repeat runs of different scenarios don't collide).
     * ``warm_start_cache_dir`` — ``<work_dir>/warm_start_cache`` (the calibrate
       CLI's own default relative to the work dir; made explicit here so the
       copied command line is self-contained).
-    * ``output_location`` — the project root. The calibrate CLI writes solve
-      results under ``<output-location>/output_parquet/<scenario>/`` and report
-      CSVs under ``<output-location>/calibration_reports/<scenario>/``, matching
-      the scenario runner's convention of one shared output root (both trees are
-      per-scenario so calibrating several scenarios never overwrites).
 
-    When ``create`` is True (the launch path) all three directories are created
+    When ``create`` is True (the launch path) the directories are created
     eagerly so the subprocess never races to ``mkdir`` a parent. The live CLI
     preview passes ``create=False`` so refreshing it on every keystroke does
     not litter empty directories.
     """
-    safe = _safe_name(scenario)
-    work_dir = project_path / "work" / f"calibrate_{safe}"
+    subdir = format_subdir(source_number, scenario)
+    work_dir = project_path / "work" / f"calibrate_{_safe_name(subdir)}"
     warm_start = work_dir / "warm_start_cache"
     output_location = project_path
     if create:
         for d in (work_dir, warm_start, project_paths.parquet_dir(output_location)):
             d.mkdir(parents=True, exist_ok=True)
-    return str(warm_start), str(work_dir), str(output_location)
+    return str(warm_start), str(work_dir), str(output_location), subdir
 
 
 # --------------------------------------------------------------------------- #
@@ -275,16 +287,38 @@ _RP_RUNNER = _SerialRunner("flextool-rp")
 # The worker body: run one aux-job subprocess to completion
 # --------------------------------------------------------------------------- #
 
-def _run_aux_subprocess(
+def _queue_aux_job(
     mgr: ExecutionManager,
+    run: _SerialRunner,
     *,
     display_name: str,
     action_key: str,
     argv: list[str],
     cwd: str,
     on_success: Callable[[], None] | None = None,
+    graceful_stop: bool = False,
 ) -> None:
-    """Register an auxiliary job, run ``argv`` as a subprocess, stream + finalise.
+    """List the job PENDING now and queue its run on *run* (see the module docstring).  *graceful_stop*: the
+    process ends cleanly on its stop file (a calibration), so a stop waits for it before killing it."""
+    job = mgr.add_auxiliary_job(JobType.OUTPUT_ACTION, display_name, action_key, pending=True)
+    # Mark exempt from the memory watchdog (long run, no cap estimate).
+    job.watchdog_exempt = True
+    job.graceful_stop = graceful_stop
+    run.submit(lambda: _run_aux_subprocess(mgr, job, argv=argv, cwd=cwd, on_success=on_success))
+
+
+def _run_aux_subprocess(
+    mgr: ExecutionManager,
+    job: ExecutionJob,
+    *,
+    argv: list[str],
+    cwd: str,
+    on_success: Callable[[], None] | None = None,
+) -> None:
+    """Start the queued auxiliary *job*, run ``argv`` as a subprocess, stream + finalise.
+
+    Nothing runs when the job was stopped or removed while it waited
+    (``ExecutionManager.start_auxiliary_job`` says no).
 
     Robust by construction: any exception is caught, logged into the job's own
     stream, and the job is finalised FAILED — this never raises out of the
@@ -305,9 +339,9 @@ def _run_aux_subprocess(
     started, its stop thread owns the folder and removes it; otherwise this
     worker removes it at the end.
     """
-    job = mgr.add_auxiliary_job(JobType.OUTPUT_ACTION, display_name, action_key)
-    # Mark exempt from the memory watchdog (long run, no cap estimate).
-    job.watchdog_exempt = True
+    if not mgr.start_auxiliary_job(job):
+        return
+    display_name = job.display_name
 
     # Log the exact command first, mirroring the scenario runner.
     mgr.append_stdout(job.job_id, command_to_display_string(argv))
@@ -318,30 +352,22 @@ def _run_aux_subprocess(
     try:
         stop_dir = Path(tempfile.mkdtemp(prefix="flextool-stop-"))
         stop_file = stop_dir / "stop"
-        env = child_env(PYTHONUNBUFFERED="1", **{RUN_STOP_FILE_ENV: str(stop_file)})
-        proc = subprocess.Popen(
-            argv,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            cwd=cwd,
-            env=env,
-        )
-        stop_now = False
-        with mgr._lock:
-            if job.status is JobStatus.KILLED:
-                # Stopped (or replaced) before its process existed: stop it the same way, here.
-                job.stop_started = stop_now = True
-            else:
-                job.process = proc
-                job.stop_file = stop_file
-        if stop_now:
-            stop_aux_tree(proc, stop_file, job.kill_reason or KILL_REASON_WINDOW)
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            mgr.append_stdout(job.job_id, line.rstrip("\n"))
-        return_code = proc.wait()
+        env = child_env(**{RUN_STOP_FILE_ENV: str(stop_file)})
+
+        def _adopt(proc) -> None:
+            stop_now = False
+            with mgr._lock:
+                if job.status is JobStatus.KILLED:
+                    # Stopped (or replaced) before its process existed: stop it the same way, here.
+                    job.stop_started = stop_now = True
+                else:
+                    job.process = proc
+                    job.stop_file = stop_file
+            if stop_now:
+                stop_aux_tree(proc, stop_file, job.kill_reason or KILL_REASON_WINDOW,
+                              own_grace_s=AUX_RESTORE_GRACE_S if job.graceful_stop else None)
+
+        return_code = mgr.stream_child(job, argv, cwd=cwd, env=env, on_spawn=_adopt)
         success = return_code == 0
         if not success:
             mgr.append_stdout(
@@ -392,37 +418,6 @@ def _refuse_unsafe_name(mgr: ExecutionManager, kind: str, scenario: str) -> bool
     return False
 
 
-def _refuse_other_sources_folder(
-    mgr: ExecutionManager, project_path: Path, spec: "CalibJobSpec", bare_output_owners: "Mapping[str, int]",
-) -> bool:
-    """Whether the calibration of *spec* would clear another input source's results; if so, an already-failed
-    job in the execution window says why, and nothing is started.
-
-    The calibration writes, and clears before each iteration, ``<project>/output_parquet/<scenario>/``.  In the
-    window that bare folder can be the regular result folder of one source (``bare_output_owners``, from projects
-    made before result folders got the source number), so calibrating the same scenario name from another source
-    (or from a source the window cannot name) would delete those results and leave a run record of the other
-    database there (item 240 review b1 F3)."""
-    owner = bare_output_owners.get(spec.scenario)
-    folder = project_paths.parquet_dir(project_path) / spec.scenario
-    if owner is None or owner == spec.source_number or not folder.exists():
-        return False
-    from flextool.safe_names import describe_name
-
-    job = mgr.add_auxiliary_job(JobType.OUTPUT_ACTION, f"Calibrate: {describe_name(spec.scenario)}",
-                                "calibrate:refused")
-    mgr.append_stdout(
-        job.job_id,
-        f"Not calibrating {describe_name(spec.scenario)}: the calibration writes and clears the result folder "
-        f"{folder}, which holds the results of {spec.scenario!r} from input source {owner}"
-        + ("" if spec.source_number is None else f", not from source {spec.source_number}")
-        + ". Rename or delete that folder (or the scenario in one of the sources) first, or calibrate the scenario "
-        "from the command line with its own --output-location.",
-    )
-    mgr.finish_job(job.job_id, False)
-    return True
-
-
 def _workspace_cwd() -> str:
     """The folder the RP and calibration processes run in: the workspace the GUI was started from, like the
     other jobs (never the project folder, which may come from someone else)."""
@@ -471,15 +466,8 @@ def launch_rp_jobs(
         on_success = (
             (lambda h=hook, s=scenario: h(s)) if hook is not None else None
         )
-        run.submit(
-            lambda mgr=mgr, dn=display_name, ak=action_key, av=argv,
-            os_=on_success: (
-                _run_aux_subprocess(
-                    mgr, display_name=dn, action_key=ak, argv=av, cwd=cwd,
-                    on_success=os_,
-                )
-            )
-        )
+        _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd,
+                       on_success=on_success)
 
 
 def launch_calibration_jobs(
@@ -489,28 +477,21 @@ def launch_calibration_jobs(
     project_path: Path,
     jobs: Sequence[CalibJobSpec],
     runner: _SerialRunner | None = None,
-    bare_output_owners: "Mapping[str, int] | None" = None,
 ) -> None:
     """Enqueue one serialized calibration aux job per scenario.
 
     Returns immediately; calibrations run strictly one at a time on the
     calibration runner. Per-scenario directories are derived (and created)
     under ``project_path`` unless the spec overrides them. The optional
-    ``runner`` override exists for tests.  *bare_output_owners* is the
-    project's ``ProjectSettings.bare_output_owners``: a scenario whose bare
-    result folder another source owns is refused
-    (:func:`_refuse_other_sources_folder`).
+    ``runner`` override exists for tests.
     """
     run = runner if runner is not None else _CALIBRATE_RUNNER
     cwd = _workspace_cwd()
     for spec in jobs:
         if _refuse_unsafe_name(mgr, "Calibrate", spec.scenario):
             continue
-        if spec.output_location is None and _refuse_other_sources_folder(
-                mgr, project_path, spec, bare_output_owners or {}):
-            continue
-        warm_start, work_dir, output_location = _calib_dirs(
-            project_path, spec.scenario
+        warm_start, work_dir, output_location, output_subdir = _calib_dirs(
+            project_path, spec.scenario, spec.source_number
         )
         argv = build_calibrate_command(
             python_exe,
@@ -525,17 +506,14 @@ def launch_calibration_jobs(
             warm_start_cache_dir=spec.warm_start_cache_dir or warm_start,
             work_dir=spec.work_dir or work_dir,
             output_location=spec.output_location or output_location,
+            output_subdir=output_subdir,
             debug=spec.debug,
             final_write_methods=spec.final_write_methods,
             threads=mgr.execution_limits.max_cores_per_job,
             **solver_config_kwargs(project_path),
         )
         display_name = f"Calibrate: {spec.scenario}"
-        action_key = f"calibrate:{spec.scenario}"
-        run.submit(
-            lambda mgr=mgr, dn=display_name, ak=action_key, av=argv: (
-                _run_aux_subprocess(
-                    mgr, display_name=dn, action_key=ak, argv=av, cwd=cwd
-                )
-            )
-        )
+        action_key = f"calibrate:{output_subdir}"
+        # The calibrator ends cleanly on its stop file (it puts the earlier calibration back): a stop waits.
+        _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd,
+                       graceful_stop=True)

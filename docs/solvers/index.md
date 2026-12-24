@@ -729,8 +729,7 @@ workspace, only from people you trust, as you would a program.
 A GUI project (for its own `projects/<project>/solver_config/`) gets on the
 list when the FlexTool window creates it, when the window opens it while its
 `solver_config/` is missing or holds nothing but FlexTool's default files and
-no received file waits for review (no `<solver>.opt.review`, no
-`imported_solver_config/`), and when you tick "Trust this project's solver
+no received file waits for review (no `<solver>.opt.review`), and when you tick "Trust this project's solver
 option files" (Solver options → On this computer, with the project open). A
 project imported from a package is never listed by being imported or opened
 with its shipped files in place, and importing at the path of a project
@@ -833,10 +832,12 @@ JSON result, CPLEX) or from its console log (COPT, Xpress; Gurobi when it
 writes a text result file). With COPT's log turned off (`Logging 0` or
 `LogToConsole 0`), or a text Gurobi result with `LogToConsole 0`, a finished
 solve cannot be told from one stopped by a limit, so the run stops and says
-so: keep the log on (the shipped option files do). Xpress: FlexTool knows
-only its time limit and an unfinished solve, from the console and the print
-solution; another Xpress limit with a solution is not told apart (FlexTool's
-Xpress driver solves LPs only).
+so: keep the log on (the shipped option files do). Xpress: for an LP FlexTool
+knows its time limit and an unfinished solve, from the console and the print
+solution; for a MIP it reads the log, which tells a finished search, an
+integer-infeasible or unbounded problem and the time (`MAXTIME`), node
+(`MAXNODE`) and solution-count (`MAXMIPSOL`) limits apart, and uses the
+solution only when the log shows an integer solution.
 
 FlexTool also stops a solver that has not finished well after its limit
 (after twice the limit plus 10 minutes), which only guards against a solver
@@ -875,8 +876,7 @@ While the regions are solved in parallel (more than one worker), `threads`
 and `parallel` (`--highs-threads`) apply to the master only; the regions stay
 single-threaded so that the result does not depend on the worker count. HiGHS
 has one thread scheduler per process, so the master re-initialises it before
-each of its solves (polar-high 3.10.0 or later; with an older polar-high the
-thread count is not used while the regions run in parallel). A
+each of its solves. A
 time limit (`--solver-time-limit`, or `time_limit` in `solver_arguments`)
 applies to each master and region solve separately, not to the whole
 decomposition. A master or region solve that stops at any limit stops the run

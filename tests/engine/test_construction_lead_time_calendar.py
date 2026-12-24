@@ -170,10 +170,13 @@ class _StubSource:
         raise KeyError((entity_class, name))
 
 
-def _stub(years: dict[str, float], lead: float) -> _StubSource:
+def _stub(years_represented: dict[str, float], lead: float) -> _StubSource:
+    """Solve ``b`` with the period map ``years_represented`` (in time order: each period starts where the years
+    before it end) and a lead time ``lead`` for ``nuke``."""
     return _StubSource({
-        ("solve", "years_from_start"): pl.DataFrame(
-            {"name": ["b"] * len(years), "period": list(years), "value": list(years.values())}),
+        ("solve", "years_represented"): pl.DataFrame(
+            {"name": ["b"] * len(years_represented), "period": list(years_represented),
+             "value": list(years_represented.values())}),
         ("unit", LEAD): pl.DataFrame({"name": ["nuke"], "value": [lead]}),
     })
 
@@ -189,7 +192,7 @@ def test_solves_disagree_on_a_period_year() -> None:
     assert rc.conflicts == [("p2025", "a", 5.0, "b", 10.0)]
     anchor = pl.LazyFrame({"e": ["nuke"], "d": ["p2025"]})
     piu = ["p2025", "p2030"]
-    years = {"p2020": 0.0, "p2025": 10.0, "p2030": 15.0}
+    years = {"p2020": 10.0, "p2025": 5.0, "p2030": 5.0}     # b's own years: p2020 0, p2025 10, p2030 15
     with pytest.raises(CommissioningLagError, match="'a' puts period 'p2025'.*'b'"):
         commissioning_year_lf(_stub(years, 5.0), "b", anchor, piu, run_calendar=rc)
     assert commissioning_year_lf(_stub(years, 0.0), "b", anchor, piu, run_calendar=rc) is None
@@ -202,7 +205,7 @@ def test_solve_years_off_the_run_calendar() -> None:
 
     rc = run_calendar_from_frame(build_run_calendar({"a": [("p2020", 5), ("p2025", 5), ("p2030", 5)]}, ["a"]))
     with pytest.raises(CommissioningLagError, match="'p2030'"):
-        commissioning_year_lf(_stub({"p2025": 0.0, "p2030": 3.0}, 5.0), "b",
+        commissioning_year_lf(_stub({"p2025": 3.0, "p2030": 5.0}, 5.0), "b",     # p2025 at 0, p2030 at 3
                               pl.LazyFrame({"e": ["nuke"], "d": ["p2025"]}), ["p2025", "p2030"], run_calendar=rc)
 
 
@@ -212,7 +215,7 @@ def test_solve_counting_from_its_own_start() -> None:
     from flextool.engine.preprocess.params._run_calendar import build_run_calendar, run_calendar_from_frame
 
     rc = run_calendar_from_frame(build_run_calendar({"a": [("p2020", 5), ("p2025", 5), ("p2030", 5)]}, ["a"]))
-    out = commissioning_year_lf(_stub({"p2025": 0.0, "p2030": 5.0}, 5.0), "b",
+    out = commissioning_year_lf(_stub({"p2025": 5.0, "p2030": 5.0}, 5.0), "b",     # p2025 at 0, p2030 at 5
                                 pl.LazyFrame({"e": ["nuke"], "d": ["p2025"]}), ["p2025", "p2030"],
                                 run_calendar=rc).collect()
     assert out.select("d", "d_c", "yr_c", "yr_c_run").rows() == [("p2025", "p2030", 5.0, 10.0)]

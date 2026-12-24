@@ -12,8 +12,7 @@ The component-by-component closed forms live in :mod:`_components` and
 mirror, term-for-term, the ``_obj_*`` steps of
 ``flextool/engine/model/core/``.
 
-NOTE: ``pdt_branch_weight`` is universally MISSING in polar_high and the
-audit lists it as such (see ``audit/objective_audit.md`` §11).  Every
+NOTE: ``pdt_branch_weight`` is universally MISSING in polar_high.  Every
 component therefore treats branch weight as 1.0 — which matches what
 polar_high's model emits today.  When stochastic invest / branch weights
 land, these helpers will need a `pdt_branch_weight` join too.

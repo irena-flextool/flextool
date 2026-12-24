@@ -24,14 +24,14 @@ from flextool.update_flextool.db_migration.common import (
     _values,
     _count_of,
     edited_text,
+    entity_activity,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
+    winning_value,
 )
 from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
-from flextool.update_flextool.db_migration.v77 import (
-    _V77_NO_SCENARIO,
-    _scenario_alternatives,
-    _v77_set_marker,
-    _v77_winner,
-)
+from flextool.update_flextool.db_migration.v77 import _v77_set_marker
 
 #: The node parameters replaced by the storage's unit size and count.
 V85_SIZE_PARAMETERS: tuple[str, ...] = ("existing", "virtual_unitsize")
@@ -74,10 +74,6 @@ V85_CLASSES: tuple[tuple, ...] = (
      "Makes the net flow of a built-in storage at its node a member of a flowGroup (discharge positive, charge "
      "negative).", None, True),
 )
-
-#: ``{class: its earlier v85 descriptions}``: a database already at 85 gets the current text.
-V85_FORMER_CLASS_TEXTS: dict[str, tuple[str, ...]] = {
-    "storage__profile": ("A profile limit on the state of a storage.",)}
 
 _UNIT_SIZE_TEXT = (
     "[MWh] Energy capacity of one unit of the storage.\n"
@@ -274,8 +270,6 @@ def _v85_classes(db) -> None:
     for name, dims, description, icon, by_default in V85_CLASSES:
         existing = db.get_item("entity_class", name=name)
         if existing:
-            if existing["description"] in V85_FORMER_CLASS_TEXTS.get(name, ()):
-                db.update_entity_class(id=existing["id"], description=description)
             continue
         if all(dim == "storage" or db.get_item("entity_class", name=dim) for dim in dims):
             db.add_entity_class(name=name, dimension_name_list=dims, description=description, display_icon=icon,
@@ -385,28 +379,23 @@ def _capacity_form(e) -> tuple[float, object]:
 
 def _old_size(scenario, vu: dict, ex: dict):
     """``(unit size, existing capacity or None)`` of a storage node before v85 in a scenario (its alternatives)."""
-    v_alt, e_alt = _v77_winner(scenario, vu, None), _v77_winner(scenario, ex, None)
+    v_alt, e_alt = winning_alternative(scenario, vu), winning_alternative(scenario, ex)
     if v_alt is not None:
-        unit = vu[(None, v_alt)]
-        return unit, (_times(ex[(None, e_alt)], unit) if e_alt is not None else None)
+        unit = vu[v_alt]
+        return unit, (_times(ex[e_alt], unit) if e_alt is not None else None)
     if e_alt is not None:
-        u = max(_values(ex[(None, e_alt)]))
-        return (u if u != 0.0 else V85_UNITSIZE_FALLBACK), ex[(None, e_alt)]
+        u = max(_values(ex[e_alt]))
+        return (u if u != 0.0 else V85_UNITSIZE_FALLBACK), ex[e_alt]
     return V85_UNITSIZE_FALLBACK, None
 
 
 def _new_size(scenario, u: dict, n: dict):
-    u_alt, n_alt = _v77_winner(scenario, u, None), _v77_winner(scenario, n, None)
-    unit = u[(None, u_alt)] if u_alt is not None else None
+    u_alt, n_alt = winning_alternative(scenario, u), winning_alternative(scenario, n)
+    unit = u[u_alt] if u_alt is not None else None
     if n_alt is None:
         return unit, None
-    count = n[(None, n_alt)]
+    count = n[n_alt]
     return unit, (_times(count, unit) if unit is not None else count)
-
-
-def _keyed(table: dict) -> dict:
-    """``{(None, alternative): value}``: a per-alternative table in the keys :func:`_v77_winner` looks up."""
-    return {(None, a): v for a, v in table.items()}
 
 
 def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, list[str]]):
@@ -422,12 +411,11 @@ def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, 
     ``virtual_unitsize`` resolves with it in every scenario it wins, else a capacity (unit size its largest value,
     count its share of it); a ``virtual_unitsize`` above a capacity-form ``existing`` also writes that ``existing``
     as its count; where nothing gives a unit size, 1000 goes to the alternative that makes the node a storage."""
-    kvu, kex = _keyed(vu), _keyed(ex)
     u: dict = dict(vu)
     n: dict = {}
     for alt, e in ex.items():
-        forms = {_v77_winner(s, kvu, None) is not None
-                 for s in scenarios.values() if _v77_winner(s, kex, None) == alt}
+        forms = {winning_alternative(s, vu) is not None
+                 for s in scenarios.values() if winning_alternative(s, ex) == alt}
         if alt in vu or forms == {True}:
             n[alt] = e
         else:
@@ -438,21 +426,21 @@ def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, 
             continue
         below = set()
         for s in scenarios.values():
-            if alt not in s or _v77_winner(s, kvu, None) != alt:
+            if alt not in s or winning_alternative(s, vu) != alt:
                 continue
-            e_win = _v77_winner(s, kex, None)
+            e_win = winning_alternative(s, ex)
             if e_win is not None and s.index(e_win) < s.index(alt) and not _same(n[e_win], ex[e_win]):
                 below.add(e_win)
         if len(below) == 1:
             n[alt] = ex[below.pop()]
     for s in scenarios.values():
-        if _v77_winner(s, _keyed(u), None) is None:
-            t = _v77_winner(s, _keyed({a: True for a in storage_alts}), None)
+        if winning_alternative(s, u) is None:
+            t = winning_alternative(s, storage_alts)
             if t is not None:
                 u.setdefault(t, V85_UNITSIZE_FALLBACK)
     changed = []
     for name, s in scenarios.items():
-        old, new = _old_size(s, kvu, kex), _new_size(s, _keyed(u), _keyed(n))
+        old, new = _old_size(s, vu, ex), _new_size(s, u, n)
         if not (_same(old[0], new[0]) and _same(old[1], new[1])):
             changed.append((name, old, new))
     return u, n, changed
@@ -483,20 +471,6 @@ def _by_alt(db, cls: str, name: str) -> dict[str, dict[str, object]]:
     return out
 
 
-def _active(db, cls: str) -> tuple[bool, dict]:
-    klass = db.get_item("entity_class", name=cls)
-    by_default = bool(klass["active_by_default"]) if klass else True
-    rows = {(ea["entity_byname"], ea["alternative_name"]): bool(ea["active"])
-            for ea in db.get_items("entity_alternative", entity_class_name=cls)}
-    return by_default, rows
-
-
-def _is_active(scenario, by_default: bool, rows: dict, byname: tuple) -> bool:
-    keyed = {(None, a): v for (b, a), v in rows.items() if tuple(b) == byname}
-    win = _v77_winner(scenario, keyed, None)
-    return keyed[(None, win)] if win is not None else by_default
-
-
 def _fmt(x) -> str:
     """A parsed value for a message: numbers ``:g``, Maps as ``{index: value, ...}`` (nested too)."""
     if isinstance(x, Map):
@@ -504,13 +478,6 @@ def _fmt(x) -> str:
     if x is None:
         return "none"
     return f"{x:g}" if isinstance(x, (int, float)) and not isinstance(x, bool) else str(x)
-
-
-def _scenarios_text(names) -> str:
-    names = list(names)
-    if names == [_V77_NO_SCENARIO]:
-        return "the database"
-    return f"scenario{'s' if len(names) > 1 else ''} {', '.join(names)}"
 
 
 def _add_value(db, cls: str, byname: tuple, name: str, alternative: str, parsed=None, *, pv=None) -> None:
@@ -537,8 +504,8 @@ def _v85_storages(db, *, rerun: bool) -> None:
     storage_alts = {node: sorted(a for a, pv in alts.items() if pv["parsed_value"] == "storage")
                     for node, alts in types.items()}
     storage_alts = {node: alts for node, alts in storage_alts.items() if alts}
-    scenarios = _scenario_alternatives(db)
-    node_default, node_rows = _active(db, "node")
+    scenarios = scenario_alternatives(db)
+    node_default, node_rows = entity_activity(db, "node")
     moved = {old: _by_alt(db, "node", old) for old in V85_MOVED}
     vu_rows, ex_rows = _by_alt(db, "node", "virtual_unitsize"), _by_alt(db, "node", "existing")
     if default_type == "storage":
@@ -556,7 +523,7 @@ def _v85_storages(db, *, rerun: bool) -> None:
         db.add_entity(entity_class_name="storage", name=node)
         db.add_entity(entity_class_name="storage__node", entity_byname=(node, node))
         activity = v85_activity({a: pv["parsed_value"] for a, pv in types[node].items()},
-                                {a: v for (b, a), v in node_rows.items() if tuple(b) == byname})
+                                node_rows.get(byname, {}))
         for alt, active in sorted(activity.items()):
             db.add_entity_alternative(entity_class_name="storage", entity_byname=byname, alternative_name=alt,
                                       active=active)
@@ -569,14 +536,13 @@ def _v85_storages(db, *, rerun: bool) -> None:
               if isinstance(pv["parsed_value"], (int, float)) and pv["parsed_value"] > 0}
         ex = {a: pv["parsed_value"] for a, pv in ex_rows.get(node, {}).items() if pv["parsed_value"] is not None}
         here = {s: alts for s, alts in scenarios.items()
-                if _is_active(alts, node_default, node_rows, byname)
-                and (types[node][w]["parsed_value"] if (w := _v77_winner(
-                    alts, {(None, a): True for a in types[node]}, None)) else default_type) == "storage"}
+                if winning_value(alts, node_rows.get(byname, {}), node_default)
+                and (types[node][w]["parsed_value"] if (w := winning_alternative(alts, types[node]))
+                     else default_type) == "storage"}
         off = sorted(name for name, alts in scenarios.items()
-                     if (name in here) != _is_active(alts, False, {(byname, a): v for a, v in activity.items()},
-                                                     byname))
+                     if (name in here) != winning_value(alts, activity, False))
         if off:
-            notes.append(f"  storage {node} in {_scenarios_text(off)}: active where it was not, or the reverse "
+            notes.append(f"  storage {node} in {scenarios_text(off)}: active where it was not, or the reverse "
                          "(node_type and the node's own activity sit in alternatives no single list reproduces)")
         u, n, changed = v85_sizes(vu, ex, storage_alts[node], here)
         for alt, value in sorted(u.items()):
@@ -584,7 +550,7 @@ def _v85_storages(db, *, rerun: bool) -> None:
         for alt, value in sorted(n.items()):
             _add_value(db, "storage", byname, "number_of_existing_storages", alt, value)
         for scen, old, new in changed:
-            notes.append(f"  storage {node} in {_scenarios_text([scen])}: unit size {_fmt(old[0])} -> {_fmt(new[0])}, "
+            notes.append(f"  storage {node} in {scenarios_text([scen])}: unit size {_fmt(old[0])} -> {_fmt(new[0])}, "
                          f"existing capacity {_fmt(old[1])} -> {_fmt(new[1])}")
     if storage_alts:
         print("v85: storage nodes became storages of the same name (storage_method node_is_the_storage, linked to "

@@ -1,4 +1,4 @@
-"""Results of a built-in storage in its own unit of measure (ST-4c, D57): each quantity in the unit where it is
+"""Results of a built-in storage in its own unit of measure: each quantity in the unit where it is
 measured, labelled so.
 
 Model: ``tests/model/test_storage_unit_conversion.py``'s U2 (``elec`` in MWh; ``S`` a hydrogen tank in kg,
@@ -85,7 +85,7 @@ def test_node_balance_stays_in_the_node_unit(tmp_path_factory) -> None:
 
 
 def test_storage_unit_rule() -> None:
-    """A storage takes its own unit, else its node's; a quantity measured at the node takes the node's (D57)."""
+    """A storage takes its own unit, else its node's; a quantity measured at the node takes the node's."""
     from flextool import units_of_measure as uom
     from flextool.process_outputs._output_meta import UnitContext, entity_label
 
@@ -111,7 +111,7 @@ def test_results_database_has_the_storage_unit(tmp_path_factory) -> None:
         assert [(v["entity_byname"], v["parsed_value"]) for v in values] == [(("S",), "kg")]
 
 
-# ── Every divided-back result (D60): a round_trip storage in kg against its twin in MWh ─────────────────────────
+# ── Every divided-back result: a round_trip storage in kg against its twin in MWh ───────────────────────────────
 #
 # tests/model/test_storage_unit_conversion.py's twin (R3's load; c = 0.25 MWh/kg; amounts x c and prices / c by hand),
 # with the investment limit binding (100 kg = 25 MWh of the 44.4 MWh the load would take) so that the investment

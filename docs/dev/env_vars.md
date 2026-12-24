@@ -6,7 +6,8 @@ users set — the twins of `run_flextool` flags and the process / GUI settings �
 [Environment variables](../env_vars.md). Test-suite switches are in [Testing](testing.md).
 
 Every variable FlexTool reads is registered in `flextool/run_options.py`: the twin of a flag in `OPTIONS`, every
-other one in `ENV_KNOBS` with its audience (`user`, `dev`, `test`) and its page. Developer variables keep their
+other one in `ENV_KNOBS` with its audience (`user`, `dev`, `test`) and its page; a variable only a developer
+script under `tools/` reads is a `dev` entry with `read_by="tools"`. Developer variables keep their
 names (no `FLEXTOOL_DEV_*` prefix); the registry and this page mark them developer-only.
 `tests/test_env_knob_registry.py` fails when FlexTool reads a variable that is not registered, when a registered
 variable is missing from its page, or when a page lists one that is no longer read. A new variable therefore
@@ -53,17 +54,13 @@ Read by `engine/solve/_benders/` (`_options.py`; the pin diagnostic's three in `
 |---|---|---|---|
 | `FLEXTOOL_AUTOSCALE_STRICT` | unset (off) | `1` | A variable, constraint or parameter missing from the autoscale registries raises instead of the solve silently falling back to an unscaled LP. Set it in tests that exercise autoscale (CLAUDE.md invariant 1). It also makes the scaling guard raise `ScalingRangeError` under `--scaling-guard warn` / `off` when Layer 2 caused the error (the limits fitted before Layer 2; a warning Layer 2 caused does not raise), and re-raises a failure of the guard's own check instead of logging it. |
 | `FLEXTOOL_AXIS_ENUMS` | unset (off) | `1` | Experimental axis-Enum mode for the whole run (axes typed as polars Enums instead of Utf8). Development and tests only. |
-| `FLEXTOOL_FORCE_ROW_SCALING` | unset | `1` / `true` / `yes` / `on` | Turn on the legacy node / group balance row scaling (`p_use_row_scaling=1`); every solve has it off otherwise. Used by the un-scaling benchmark. |
 | `FLEXTOOL_SKIP_SOLVER_PROBE` | unset | `1` | Skip the start-up probe of commercial solver licences (avoids the FICO Xpress Community licence warning). The test conftest sets it. |
-| `FLEXTOOL_NATIVE_SCENARIO` | unset | scenario name | Scenario of `run_chain` when neither the work folder name (`work_<scenario>`) nor an argument gives it. |
 | `FLEXTOOL_AUDIT_SOURCES` | unset (off) | `1` | Append every Provider entry with a `source` tag (entries injected between solves) to `<work_folder>/audit_sources.log`, per sub-solve. |
 | `FLEXTOOL_LEVEL_RELEASE_AUDIT` | unset (off) | `1` | Record solves whose HiGHS instance is still alive after its level is finished (memory-release audit). |
 | `FLEXTOOL_DUMP_CSVS` | unset (off) | `1` | With `--csv-dump`, also write the eight largest debug CSVs (`p_flow_max`, `pdtProcess*`, `pdtNode*`, `ptNode_inflow`), which are not read by any output step. |
 | `FLEXTOOL_COLD_KEEP_PROVIDER` | unset (off) | `1` | Under `--save-memory`, keep the data provider between cold solves instead of rebuilding it (less database reading, higher steady memory). |
-| `FLEXTOOL_RSS_BUDGET_MB` | unset (no eviction) | MB | RSS above which the data provider evicts cached frames (subject to their lifetime). |
 | `FLEXTOOL_WARM_AB_MARGIN` | `0.10` | float | Warm-start first-transfer test: the basis is kept when the warm solve takes at most `1 + margin` times the cold solve; a negative value forces the "slower" verdict (tests). |
 | `FLEXTOOL_DISABLE_AUTOSCALE_CACHE` | unset | `1` | Recompute the autoscale plan in every roll instead of reusing it (A/B check). |
-| `FLEXTOOL_DISABLE_OUTPUT_HOIST` | unset | `1` | Fetch the solution arrays once per output instead of once per solve (A/B check). |
 
 ## Memory and timing diagnostics
 
@@ -83,7 +80,6 @@ All off by default, with no overhead when unset.
 | `FLEXTOOL_BUILD_PROFILE` | unset (off) | `1` | One RSS line per model-build step on stderr. |
 | `FLEXTOOL_LOADFLEX_PROFILE` | unset (off) | `1` | One RSS line per data-load step on stderr. |
 | `POLAR_HIGH_LAYER2_PROFILE` | unset (off) | `1` | One `[layer2-bucket profile]` line per term of the autoscale Layer 2 coefficient walk. Read by FlexTool's `engine/autoscale/_layer2.py`, not by polar-high. |
-| `POLAR_HIGH_RANGES_MAX_FAMILY_ROWS` | `1000000` | integer | Only with a polar-high that has no bounded coefficient walk: constraint families with more rows are skipped in Layer 2 bucketing. Read by FlexTool's `_layer2.py`. |
 
 Example — find a transient RSS peak the per-phase recorder misses:
 
@@ -111,6 +107,14 @@ the platform's user config and cache folders, found with `platformdirs`.
 | Variable | Default | Set to | What it does |
 |---|---|---|---|
 | `FLEXTOOL_USER_HOME` | unset (the platform's folders) | folder | FlexTool's user config folder becomes `<folder>/config` and its user cache folder `<folder>/cache`. The test suite sets it for every test process and every process a test starts (`tests/user_dirs_guard.py`), so no test reads or writes the real user folders. |
+
+## Developer tools
+
+Read by the developer scripts under `tools/`, which are not part of the installed package.
+
+| Variable | Default | Set to | What it does |
+|---|---|---|---|
+| `FLEXTOOL_LPSNAP_CURRENT` | `<FlexTool user cache folder>/lpsnap/current` | folder | Where `tools/lp_snapshot.py` keeps the "current" LP corpus (the latest plain snapshot of every fixture); `--current-dir` overrides it. See `CONTRIBUTING.md`. |
 
 ## Process level
 

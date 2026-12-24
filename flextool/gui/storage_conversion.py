@@ -1,4 +1,4 @@
-"""Converting old storages into built-in storages from the FlexTool window (decision D76; the rules are
+"""Converting old storages into built-in storages from the FlexTool window (the rules are
 ``flextool-flatten-storages``'s, :mod:`flextool.update_flextool.flatten_storages`).  The conversion is made in the
 database itself, in one write transaction (:func:`~flextool.update_flextool.flatten_storages.flatten_in_place`).
 
@@ -75,12 +75,12 @@ def after_upgrade(upgrade, mode: str) -> Offer | None:
 def pending_test_copies(paths: Iterable[Path]) -> list[Path]:
     """The test copies among the sqlite sources *paths* that a test build converts now: current (upgraded), not
     frozen and without the conversion marker.  ``[]`` outside a test build."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.flatten_storages import converted_marker
-    from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, read_frozen
-
     if not project_paths.active():
         return []
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.flatten_storages import converted_marker  # imports the engine: test builds only
+    from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, read_frozen
+
     pending: list[Path] = []
     for path in paths:
         if path.suffix.lower() != ".sqlite" or not project_paths.is_copy(path) or not path.is_file():

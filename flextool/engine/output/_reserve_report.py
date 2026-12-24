@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from flextool.engine.input._axis_enums import non_value_utf8
+
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model import _dc_power_flow, _reserve_market
 from flextool.engine.model._common import _has_rows
@@ -47,7 +49,7 @@ PROVIDER_KEYS = ("reserve", "updown", "node_group", "process", "node", "period",
 
 
 #: The provider frame of the steps a solve realizes, the one the variable writer filters by
-#: (:func:`flextool.process_outputs.read_highs_solution._index._load_realized_set`).
+#: (:func:`flextool.process_outputs.read_highs_solution._index._load_realized_list`).
 REALIZED_DISPATCH_KEY = "solve_data/realized_dispatch"
 
 
@@ -101,9 +103,8 @@ def _frame_u8(frame: "pl.DataFrame | pl.LazyFrame | None") -> "pl.DataFrame | No
     """``frame`` collected, its key columns (all but ``value``) Utf8 and ``value`` Float64; None when absent."""
     if frame is None:
         return None
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
-    return frame.with_columns(*(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"),
-                              *((pl.col("value").cast(pl.Float64),) if "value" in frame.columns else ()))
+    frame = non_value_utf8(frame.collect() if isinstance(frame, pl.LazyFrame) else frame)
+    return frame.with_columns(pl.col("value").cast(pl.Float64)) if "value" in frame.columns else frame
 
 
 def _sol_values(sol, d, name: str, processes: "list[str] | None" = None) -> "pl.DataFrame | None":
@@ -323,7 +324,9 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     req = reserve_requirement_rows(d, sol)
     if req is None:
         return None
-    dt_u = _frame_u8(d.dt.select("d", "t")).with_row_index("__order")
+    from flextool.engine.preprocess._step_relations import step_position
+
+    dt_u = step_position(d.dt).rename({"pos": "__order"})
     gn = _group_nodes(d)
 
     # The reserve the rows count: each provider's v_reserve · unitsize · reliability.

@@ -15,7 +15,6 @@ From ``process_arc_unions.py``:
 * ``write_process_source_sink_profile_method_connection``            (~35 LOC)
 * ``write_process_method_sources_sinks``                             (~56 LOC)
 * ``write_process_source_sink_ramp_method``                          (~32 LOC)
-* ``write_process_source_sink_coeff_zero``                           (~24 LOC)
 * ``write_process_source_sink_delayed_partition``                    (~18 LOC)
 
 From ``entity_period_calc_params.py``:
@@ -55,7 +54,7 @@ Modules:
 
 * ``_common`` — the CSV readers and frame builders the writers share.
 * ``_arcs`` — the process-arc sets and parameters (delayed partitions, profile-method connection, zero-coefficient
-  and ramp-limit arcs, small set derivations, ``p_process_delay_weight``, ``peedt``, ``p_flow_max``,
+  and ramp-limit arcs, small set derivations, ``p_process_delay_weight``,
   ``p_storage_state_reference_price``).
 * ``_param_in_use`` — the param-in-use sets and their parameter taxonomies.
 * ``_node_group_dispatch`` — the ``nodeGroupDispatch`` sets.
@@ -63,21 +62,15 @@ Modules:
 from __future__ import annotations
 
 from flextool.engine.preprocess.emit._arc_unions._arcs import (
-    derive_p_flow_max,
     derive_p_process_delay_weight,
     derive_p_storage_state_reference_price,
-    derive_peedt,
     derive_process_source_delayed_partition,
-    derive_process_source_sink_coeff_zero,
     derive_process_source_sink_delayed_partition,
     derive_process_source_sink_profile_method,
     derive_process_source_sink_profile_method_connection,
-    emit_p_flow_max,
     emit_p_process_delay_weight,
     emit_p_storage_state_reference_price,
-    emit_peedt,
     emit_process_source_delayed_partition,
-    emit_process_source_sink_coeff_zero,
     emit_process_source_sink_delayed_partition,
     emit_process_source_sink_profile_method_connection,
     emit_process_source_sink_ramp_family,
@@ -97,25 +90,19 @@ from flextool.engine.preprocess.emit._arc_unions._param_in_use import (
 __all__ = [
     "derive_node_group_dispatch_process_fully_inside",
     "derive_node_time_param_in_use",
-    "derive_p_flow_max",
     "derive_p_process_delay_weight",
     "derive_p_storage_state_reference_price",
-    "derive_peedt",
     "derive_process_source_delayed_partition",
-    "derive_process_source_sink_coeff_zero",
     "derive_process_source_sink_delayed_partition",
     "derive_process_source_sink_profile_method",
     "derive_process_source_sink_profile_method_connection",
     "emit_node_group_dispatch_process_fully_inside",
     "emit_node_group_dispatch_sets",
     "emit_node_time_param_in_use",
-    "emit_p_flow_max",
     "emit_p_process_delay_weight",
     "emit_p_storage_state_reference_price",
     "emit_param_in_use_sets",
-    "emit_peedt",
     "emit_process_source_delayed_partition",
-    "emit_process_source_sink_coeff_zero",
     "emit_process_source_sink_delayed_partition",
     "emit_process_source_sink_profile_method_connection",
     "emit_process_source_sink_ramp_family",

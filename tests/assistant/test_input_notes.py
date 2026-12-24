@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from flextool.assistant.inputs._notes import LIMIT_USERS, methods, notes_for
-from flextool.assistant.inputs._schema import shipped_schema
+from flextool.update_flextool.shipped_schema import shipped_schema
 
 PERIOD = "invest_period, invest_period_total, invest_retire_period, invest_retire_period_total"
 TOTAL = "invest_total, invest_period_total, invest_retire_total, invest_retire_period_total"

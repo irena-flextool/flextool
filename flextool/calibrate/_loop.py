@@ -1,24 +1,22 @@
-"""Driver skeleton for the adequacy-margin calibrator (C1a).
+"""Driver of the adequacy-margin calibrator.
 
 This is the loop that COMPOSES P1's ``energy_margin_adder`` knob and P2's
 solve-success detector into an iterate-until-adequate cycle, plus the pure
-readers of :mod:`flextool.calibrate._readers`.  It runs end to end today —
-solve, verify, read the per-node residual unserved energy — but it does
-**not** yet size the adder or guard against over-build.  Those are C1b
-(sizing) and C1c (the over-build guard); this slice leaves a clean,
-signature-stable seam for them in :func:`compute_step`.
+readers of :mod:`flextool.calibrate._readers`: solve, verify, read the
+per-node residual unserved energy, size the adder increments and freeze a
+node whose shedding stalls (:func:`compute_step`).
 
 Loop shape (per iteration ``k`` in ``range(iterations + 1)``; ``k=0`` is the
 BASELINE)::
 
     1. write_calib_alt(url, scenario, adders)     # k=0 clears the alt, writes empty
     2. clear (or, in debug, archive) the prior output_parquet
-    3. run = run_solve(...);  outcome = assess_solve(run..., started_at=...)
+    3. run = run_solve(...);  outcome = assess_solve(run.assess_dir, exit_code=...)
        -> not outcome.succeeded  ⇒  raise CalibError   (fail-closed)
     4. residual  = read_residual_unserved(run.assess_dir)
        curtailment, penalty read too; record the iteration
     5. total_unserved <= slack_threshold_mwh  ⇒  converged, break
-    6. increments = compute_step(..., W=W)        # C1b sizing (no guard)
+    6. increments = compute_step(..., W=W)        # sizing; a stalled node is frozen
        adders[node] += increment                  # bumps shedding nodes
 
 The solve is *fail-closed*: an unverified solve (missing/stale/empty
@@ -28,13 +26,20 @@ letting the calibrator step on numbers it cannot trust.
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from flextool import project_paths
-from flextool.calibrate._db_alt import calib_alt_name, calib_alt_node_values, restore_calib_alt, write_calib_alt
+from flextool.calibrate._db_alt import (
+    calib_alt_name,
+    calib_alt_node_values,
+    own_energy_margins,
+    restore_calib_alt,
+    write_calib_alt,
+)
 from flextool.calibrate._guard import guard_freeze
 from flextool.calibrate._readers import (
     read_curtailment_by_sink,
@@ -44,12 +49,14 @@ from flextool.calibrate._readers import (
 )
 from flextool.calibrate._sizing import (
     _SHED_TOL_MWH,
+    DEFAULT_SIZING,
     invest_weight_W,
     sized_increments,
     timed_increments,
 )
 from flextool.calibrate._solve import run_solve
 from flextool.calibrate._solve_status import assess_solve
+from flextool.run_record import RUN_STOP_FILE_ENV, read_stop_reason
 from flextool.safe_names import require_strictly_inside
 
 
@@ -60,6 +67,25 @@ class CalibError(RuntimeError):
     exactly why the run was rejected (missing/stale outputs, unoverridable
     nonzero exit, …) instead of a bare failure.
     """
+
+
+class CalibStopped(CalibError):
+    """Raised when the calibration was asked to stop: the file named by ``FLEXTOOL_RUN_STOP_FILE`` (the FlexTool
+    window's stop of the job) appeared.  Its ``flextool-run`` supervisors stop their engine on the same file; the
+    calibration ends through the restore of :func:`run_calibration`."""
+
+
+def _stop_requested() -> str | None:
+    """The reason in this process's stop file (``FLEXTOOL_RUN_STOP_FILE``), ``None`` when no stop was asked."""
+    path = os.environ.get(RUN_STOP_FILE_ENV)
+    return read_stop_reason(path) if path else None
+
+
+def _raise_if_stopped(k: int) -> None:
+    reason = _stop_requested()
+    if reason is not None:
+        raise CalibStopped(f"stopped at iteration {k} ({reason}); the database keeps the latest calibration "
+                           f"that finished")
 
 
 @dataclass
@@ -82,23 +108,25 @@ class CalibConfig:
                               fraction of its prior gap in response to its bump
                               is frozen as resource-capped.  Higher freezes
                               sooner.  Default 0.05.
-    ``over_build_tightness``— RETAINED for CLI/config compatibility only; the
-                              C1c guard no longer gates on curtailment
-                              efficiency, so this value is not consulted (the
-                              freeze is driven by ``stall_fraction``).
     ``warm_start_cache_dir``— stable basis-cache dir shared across
                               iterations.
     ``work_dir``            — subprocess working directory.
     ``out_root``            — output-location root; results land under
-                              ``out_root/output_parquet/<scenario>/``.
+                              ``out_root/output_parquet/<folder>/``.
+    ``out_subdir``          — that result folder (``--output-subdir``);
+                              ``None`` ⇒ the scenario name (:meth:`folder`).
+                              The FlexTool window passes
+                              ``<scenario>_<source number>``.
     ``debug``               — when True, archive each iteration's outputs to
-                              ``out_root/out_iter_<k>/<scenario>/`` instead of clearing
+                              ``out_root/out_iter_<k>/<folder>/`` instead of clearing
                               them.
-    ``sizing``              — adder placement mode: ``"uniform"`` (default) —
-                              a constant per-timestep margin sized ``λ·res/W``;
-                              or ``"timed"`` — the same total energy placed
-                              per-cell at the low-VRE stress hours (folded from
-                              ``node_slack_up_dt_e``).
+    ``sizing``              — adder placement mode (default
+                              :data:`._sizing.DEFAULT_SIZING`): ``"timed"`` —
+                              the residual's annual energy placed per-cell at
+                              the cells that shed (folded from
+                              ``node_slack_up_dt_e``); or ``"uniform"`` — the
+                              same annual energy as a constant per-timestep
+                              margin sized ``λ·res/W``.
     ``final_write_methods`` — output formats to regenerate from the final
                               surviving parquet AFTER the loop, without
                               re-solving (a subset of csv/excel/spinedb/plot;
@@ -121,18 +149,23 @@ class CalibConfig:
     slack_threshold_mwh: float
     damping_first: float
     damping_remaining: float
-    over_build_tightness: float
     warm_start_cache_dir: Path
     work_dir: Path
     out_root: Path
+    out_subdir: str | None = None
     debug: bool = False
-    sizing: str = "uniform"
+    sizing: str = DEFAULT_SIZING
     overshoot: float = 1.0
     stall_fraction: float = 0.05
     final_write_methods: tuple[str, ...] = ("csv",)
     threads: int | None = None
     solver_config_dir: Path | tuple[Path, ...] | None = None
     workspace_solver_config_dir: Path | tuple[Path, ...] | None = None
+
+    def folder(self, scenario: str) -> str:
+        """The result folder of the calibration of *scenario* under ``output_parquet/`` (and
+        ``calibration_reports/``, ``out_iter_<k>/``)."""
+        return self.out_subdir or scenario
 
 
 @dataclass
@@ -174,8 +207,9 @@ class CalibResult:
                               stopped: ``"converged"`` (total unserved met
                               the threshold), ``"stalled"`` (no further bump
                               was possible — every remaining shedding node is
-                              resource-capped, so the demand-margin lever is
-                              exhausted — while still above threshold), or
+                              resource-capped or has a margin of its own, so
+                              the demand-margin lever is exhausted — while
+                              still above threshold), or
                               ``"budget_exhausted"`` (ran the full
                               ``iterations`` budget without converging or
                               stalling).  ``converged`` stays ``True`` only
@@ -185,8 +219,11 @@ class CalibResult:
     ``iterations_run``      — number of solves actually performed.
     ``final_adders``        — the per-node adders after the last step.
     ``trajectory``          — per-iteration :class:`IterRecord` list.
-    ``guard_flagged_nodes`` — nodes the over-build guard flagged (C1c;
-                              empty for now).
+    ``guard_flagged_nodes`` — nodes the over-build guard flagged as
+                              resource-capped.
+    ``own_margin_nodes``    — nodes with an energy margin of their own
+                              (``{node: what it is}``): left as the user set
+                              them, never given a calibrated margin.
     """
 
     converged: bool
@@ -195,11 +232,11 @@ class CalibResult:
     trajectory: list[IterRecord]
     guard_flagged_nodes: list[str] = field(default_factory=list)
     stop_reason: str = "budget_exhausted"
+    own_margin_nodes: dict[str, str] = field(default_factory=dict)
 
 
 def compute_step(
     residual: dict[str, float],
-    penalty_by_node: dict[str, float],
     prev_record: IterRecord | None,
     config: CalibConfig,
     *,
@@ -252,9 +289,6 @@ def compute_step(
        STARTS shedding this round was never bumped, so it gets its first bump
        rather than being frozen.  On the first correction there is no prior to
        diff, so nothing is flagged and every shedding node is bumped.
-
-    ``penalty_by_node`` is this iteration's monetised slack, carried for
-    reporting/diagnostics.
 
     Returns ``(increments, newly_flagged)``: ``{node: increment_MWh}`` to ADD
     to the running adders (a missing node means "no change"), and the set of
@@ -345,28 +379,28 @@ def _accumulate_adder(
         adders[node] = (base if isinstance(base, float) else 0.0) + inc
 
 
-def _prepare_out_root(out_root: Path, scenario: str, iteration: int, debug: bool) -> None:
-    """Clear (or, in debug, archive) *scenario*'s prior result folder.
+def _prepare_out_root(out_root: Path, folder: str, iteration: int, debug: bool) -> None:
+    """Clear (or, in debug, archive) the calibration's prior result folder *folder*.
 
-    Only ``<out_root>/output_parquet/<scenario>/`` is touched: *out_root* can be
+    Only ``<out_root>/output_parquet/<folder>/`` is touched: *out_root* can be
     a project folder (the window passes it) whose ``output_parquet/`` also holds
-    the results of every other scenario, so the rest of that folder is left as
-    it is.
+    the results of every other scenario and source, so the rest of that folder
+    is left as it is.
 
-    A clean result folder each iteration is what makes P2's freshness check
-    meaningful: a genuinely failed solve skips output writing and so would
-    leave the previous iteration's files in place.  In debug mode the prior
-    folder is preserved under ``out_iter_<k-1>/<scenario>/`` for inspection; a
+    A clean result folder each iteration means the files the loop reads are
+    this iteration's: a failed solve writes no parquet, and nothing of the
+    previous iteration is left to be read by mistake.  In debug mode the prior
+    folder is preserved under ``out_iter_<k-1>/<folder>/`` for inspection; a
     stray folder present before the baseline (k=0) is simply removed.
     """
     parquet_root = project_paths.parquet_dir(out_root)
-    prior = parquet_root / scenario
+    prior = parquet_root / folder
     if not prior.exists():
         return
     require_strictly_inside(prior, parquet_root)
     if debug and iteration > 0:
         archive_root = Path(out_root) / f"out_iter_{iteration - 1}"
-        dest = archive_root / scenario
+        dest = archive_root / folder
         if dest.exists():
             require_strictly_inside(dest, archive_root)
             shutil.rmtree(dest)
@@ -391,8 +425,15 @@ def run_calibration(
 
     The first write (k = 0) clears the calibration alternative's node values (an
     earlier calibration's margins must not reach the baseline solve); when the
-    run fails (an exception, an interrupt), the earlier values are put back, so
-    the database holds the latest calibration that finished.
+    run fails (an exception, an interrupt, a stop from the FlexTool window:
+    :class:`CalibStopped`), the earlier values are put back, so the database
+    holds the latest calibration that finished.
+
+    A node with an energy margin of its own (``inflow_multiplier`` other than 1,
+    ``inflow_adder`` other than 0, read after the baseline write) is never given
+    a calibrated margin: the engine applies one method per node, so writing the
+    calibrator's adder would silently replace the user's margin.  The run says
+    so at its start and lists those nodes in the result.
 
     Raises
     ------
@@ -432,7 +473,10 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
     # (purely observational — see the progress prints below).
     last_bump_count = 0
 
+    own_margins: dict[str, str] = {}
+
     for k in range(config.iterations + 1):
+        _raise_if_stopped(k)
         # Progress banner (streamed to the GUI's live console). k=0 is the
         # baseline; from k=1 on it recalls the prior iteration's unserved and
         # how many nodes were bumped into this solve. print(flush=True) is
@@ -461,16 +505,23 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         #    then constant across the run).  k=0 also clears the alt's node
         #    values: an earlier calibration of the scenario leaves nothing.
         write_calib_alt(url, scenario, adders, clear=(k == 0))
+        if k == 0:
+            own_margins = own_energy_margins(url, scenario)
+            if own_margins:
+                listing = ", ".join(f"{node} ({what})" for node, what in own_margins.items())
+                print(f"Nodes with an energy margin of their own are left as set and get no calibrated margin: "
+                      f"{listing}.", flush=True)
 
         # 2. Give this iteration a clean output dir (archive in debug mode).
-        _prepare_out_root(config.out_root, scenario, k, config.debug)
+        _prepare_out_root(config.out_root, config.folder(scenario), k, config.debug)
 
-        # 3. Solve, then verify fail-closed (always pass started_at).
+        # 3. Solve, then verify fail-closed.
         run = run_solve(
             url,
             scenario,
             work_dir=config.work_dir,
             out_root=config.out_root,
+            out_subdir=config.out_subdir,
             cache_dir=config.warm_start_cache_dir,
             threads=config.threads,
             solver_config_dir=config.solver_config_dir,
@@ -478,12 +529,9 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         )
         solve_seconds = time.time() - run.started_at
         iterations_run = k + 1
-        outcome = assess_solve(
-            run.assess_dir,
-            exit_code=run.returncode,
-            started_at=run.started_at,
-        )
+        outcome = assess_solve(run.assess_dir, exit_code=run.returncode)
         if not outcome.succeeded:
+            _raise_if_stopped(k)
             raise CalibError(
                 f"iteration {k} solve not trusted: {outcome.reason}"
             )
@@ -538,8 +586,8 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         #    only the terminal budget_exhausted path changes.
         if k < config.iterations:
             increments, newly_flagged = compute_step(
-                residual, penalty_by_node, prev_record, config,
-                W=W, flagged=flagged,
+                residual, prev_record, config,
+                W=W, flagged=flagged | set(own_margins),
                 url=url, scenario=scenario, dt_slack=dt_slack,
             )
             # A newly-flagged node is resource-capped from here on: persist it
@@ -550,7 +598,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
 
             # Early stop — STALLED.  An empty increment set means no node will
             # be bumped this round: either every remaining shedding node is
-            # flagged resource-capped, or no single node exceeds the per-node
+            # flagged resource-capped or has a margin of its own, or no single node exceeds the per-node
             # sizing tolerance.  Since the adders are then frozen and the guard
             # set is monotone, the next solve would run on an IDENTICAL model
             # and no future iteration could differ.  We are above the threshold
@@ -587,12 +635,14 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         final_adders=dict(adders),
         trajectory=trajectory,
         guard_flagged_nodes=sorted(flagged),
+        own_margin_nodes=own_margins,
     )
 
 
 __all__ = [
     "CalibConfig",
     "CalibError",
+    "CalibStopped",
     "CalibResult",
     "IterRecord",
     "calib_alt_name",

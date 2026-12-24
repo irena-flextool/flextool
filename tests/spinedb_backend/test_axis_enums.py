@@ -1,19 +1,18 @@
-"""Phase 1 tests for ``flextool.spinedb_backend._axis_enums``.
+"""Tests for ``flextool.spinedb_backend._axis_enums``.
 
-The Phase-1 module (sibling test ``test_axis_contract.py`` covers the
+The module (sibling test ``test_axis_contract.py`` covers the
 JSON shape) implements:
 
   * :func:`load_axis_contract` — parse the JSON.
   * :func:`build_axis_enums` — emit per-axis :class:`pl.Enum`.
   * :func:`cast_against_contract` — boundary cast helper.
   * :class:`FlexDataIntegrityError` — beginner-friendly cast failure.
-  * :func:`_lookup_similar_classes` — suggestion-builder helper.
 
 These tests pin every behaviour above against the canonical contract
 and a small DB fixture (``test_a_lot``).
 
 The Backend's per-scenario filter is not exercised here — it has a
-pre-existing session-binding bug that's unrelated to Phase 1 (see
+pre-existing session-binding bug that's unrelated to the axis enums (see
 ``test_spinedb_backend_smoke.py`` which also skips scenarios).  The
 unscoped vocabulary (no scenario filter) is the right vocabulary for
 the Enum bootstrap anyway: an Enum dtype must cover EVERY token any
@@ -36,7 +35,6 @@ from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     AxisSpec,
     FlexDataIntegrityError,
-    _lookup_similar_classes,
     build_axis_enums,
     cast_against_contract,
     load_axis_contract,
@@ -362,96 +360,9 @@ def test_cast_against_contract_mixed_vocab(
     assert out.schema["sink"] == axis_enums["e"]
 
 
-def test_cast_against_contract_raises_integrity_error_typo(
-    contract: AxisContract, axis_enums: dict[str, pl.Enum],
-    backend: SpineDBBackend,
-) -> None:
-    """A typo'd node name (close to a real node by Levenshtein ≤ 2)
-    raises :class:`FlexDataIntegrityError`.  The message names the
-    bad token, the axis label, and surfaces a ``did you mean`` hint.
-
-    test_a_lot has a node called ``coal_market``; we feed
-    ``coal_market2`` (distance 1)."""
-    nodes = {e["name"] for e in backend.find_entities(entity_class_name="node")}
-    # Pick a real node, mutate it slightly.
-    base = next(n for n in nodes if len(n) >= 4)
-    bad = base + "X"  # distance 1; should still be in the suggestion list
-    frame = pl.DataFrame({"n": [bad]})
-    with pytest.raises(FlexDataIntegrityError) as exc:
-        cast_against_contract(
-            frame, contract=contract, axis_enums=axis_enums,
-            origin={"parameter": "p_inflow", "entity": base},
-            backend=backend,
-        )
-    msg = str(exc.value)
-    assert bad in msg
-    assert "node" in msg  # axis label
-    assert "did you mean" in msg.lower()
-
-
-def test_cast_against_contract_raises_integrity_error_wrong_class(
-    contract: AxisContract, axis_enums: dict[str, pl.Enum],
-    backend: SpineDBBackend,
-) -> None:
-    """A constraint name in a node column raises with an "exists as
-    constraint" hint (cross-class lookup wins over typo suggestions)."""
-    cstr_name = next(
-        e["name"]
-        for e in backend.find_entities(entity_class_name="constraint")
-    )
-    frame = pl.DataFrame({"n": [cstr_name]})
-    with pytest.raises(FlexDataIntegrityError) as exc:
-        cast_against_contract(
-            frame, contract=contract, axis_enums=axis_enums, backend=backend,
-        )
-    msg = str(exc.value)
-    assert cstr_name in msg
-    assert "constraint" in msg.lower(), (
-        "cross-class lookup hint missing: did the helper find the "
-        "constraint match?"
-    )
-
-
-# ---------------------------------------------------------------------------
-# 4. _lookup_similar_classes — Levenshtein + cross-class
-# ---------------------------------------------------------------------------
-
-
-def test_lookup_similar_classes_levenshtein(
-    contract: AxisContract, backend: SpineDBBackend,
-) -> None:
-    """A typo within distance 2 of a real node yields a ``did you mean``
-    hint; distance > 2 returns no typo suggestions (cross-class lookup
-    only)."""
-    node_axis = contract.by_name("n")
-    # Pick a real node name, then mutate it by 1 character.
-    nodes = [
-        e["name"]
-        for e in backend.find_entities(entity_class_name="node")
-        if len(e["name"]) >= 4
-    ]
-    base = nodes[0]
-    typo = base + "x"  # distance 1
-    hints_close = _lookup_similar_classes(
-        typo, backend, node_axis, ["node", "unit", "connection", "commodity"],
-    )
-    assert any(base in h for h in hints_close), (
-        f"typo {typo!r} (distance 1 from {base!r}) should be flagged; "
-        f"got {hints_close}"
-    )
-    # Far-away token: no Levenshtein hits.
-    far = "qwertyuiop_zzzz"
-    hints_far = _lookup_similar_classes(
-        far, backend, node_axis, ["node", "unit", "connection"],
-    )
-    # No typo suggestion since edit distance > 2.
-    assert all("did you mean" not in h.lower() for h in hints_far)
-
-
 def test_flex_data_integrity_error_message_format() -> None:
     """Snapshot the 4-paragraph rendering — every section header and
-    every breadcrumb line is present, regardless of which suggestions
-    apply."""
+    every breadcrumb line is present."""
     err = FlexDataIntegrityError.from_cast_failure(
         axis_name="n",
         axis_friendly="node",
@@ -461,10 +372,6 @@ def test_flex_data_integrity_error_message_format() -> None:
         entity="north",
         map_index="t0001",
         scenario="test_a_lot",
-        suggestions=[
-            "'mystery_node' exists as a commodity, not a node.",
-            "did you mean 'north'?",
-        ],
     )
     msg = str(err)
     # Paragraph 1: opener with bad token + axis name.
@@ -477,7 +384,7 @@ def test_flex_data_integrity_error_message_format() -> None:
     assert "test_a_lot" in msg
     # Paragraph 3: cardinality sentence.
     assert "11 nodes" in msg
-    # Paragraph 4: bullet list with both supplied hints.
+    # Paragraph 4: the two next steps.
     assert "What to do:" in msg
-    assert "exists as a commodity" in msg
-    assert "did you mean 'north'?" in msg
+    assert "Check node name 'mystery_node' for a typo against your DB." in msg
+    assert "If 'mystery_node' is truly new, add it to the source DB under the node entity class." in msg

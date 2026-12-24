@@ -26,17 +26,13 @@ from flex_toy_existing_fixed_cost import data as toy_data
 
 from flextool.engine import build_flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.solve import _benders, _objective_options
+from flextool.engine.solve import _benders
 from flextool.engine.solve._orchestration._highs_options import _format_solver_args_line, _highs_echo_translations
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 SOLVE = "y2020_2day_dispatch"
 
-needs_mapping = pytest.mark.skipif(
-    not _objective_options.supported(),
-    reason="the installed polar-high has no objective-option mapping (needs 3.14.0)",
-)
 
 
 def _lp_snapshot():
@@ -71,13 +67,11 @@ def test_existing_fixed_cost_constant_is_scaled_with_the_objective() -> None:
     assert sol.obj == pytest.approx(0.006, rel=1e-9)
 
 
-@needs_mapping
 def test_build_declares_the_objective_scale() -> None:
     assert _toy(1e-6).objective_scale == 1e-6
     assert _toy(1.0).objective_scale == 1.0
 
 
-@needs_mapping
 def test_solver_args_line_shows_the_solver_value_and_the_written_value() -> None:
     """s = 1e-6, O = 0.005 (5 000 € × s), N = 3 (factor 8), from the options applied to the Problem:
     objective_bound 6 500 € → 8 · (6 500e-6 − 0.005) = 0.012; mip_abs_gap 5e5 € → 8 · 0.5 = 4;
@@ -85,7 +79,7 @@ def test_solver_args_line_shows_the_solver_value_and_the_written_value() -> None
     pb = _toy()
     pb.set_solver_options({"user_objective_scale": 3, "output_flag": False})
     echoed = {"objective_bound": 6500.0, "mip_rel_gap": 0.01, "mip_abs_gap": 5e5}
-    translated = _highs_echo_translations(pb, echoed, "s")
+    translated = _highs_echo_translations(pb, echoed)
     assert translated == {
         "objective_bound": "0.012 (6500 in unscaled currency)",
         "mip_abs_gap": "4 (500000 in unscaled currency)",
@@ -94,20 +88,6 @@ def test_solver_args_line_shows_the_solver_value_and_the_written_value() -> None
         "Solver args: objective_bound=0.012 (6500 in unscaled currency), mip_rel_gap=0.01, "
         "mip_abs_gap=4 (500000 in unscaled currency)"
     )
-
-
-def test_an_older_polar_high_refuses_objective_options_and_runs_without_them(monkeypatch) -> None:
-    """Without polar-high's mapping a currency value would reach the solver unchanged: refused, naming the
-    polar-high version.  Every other option passes as it is."""
-    monkeypatch.setattr(_objective_options, "_api", lambda: None)
-    pb = Problem()
-    plain = {"mip_rel_gap": 0.01, "time_limit": 60.0}
-    assert _objective_options.translate_for_solver(pb, "highs", "mps", plain) == (plain, [])
-    for solver, name in (("highs", "mip_abs_gap"), ("gurobi", "Best_Obj_Stop"), ("cplex", "mip.tolerances.absmipgap"),
-                         ("xpress", "xprs_MIPABSCUTOFF"), ("copt", "absgap")):
-        with pytest.raises(FlexToolConfigError, match=rf"{name}.*polar-high 3\.14\.0"):
-            _objective_options.translate_for_solver(pb, solver, "mps", {name: 1.0, "time_limit": 60.0},
-                                                    solve_name="s")
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +153,6 @@ def _args_line(out: str) -> str:
     return lines[-1]
 
 
-@needs_mapping
 @pytest.mark.parametrize("factor", [1.0, 8.0])
 def test_in_process_highs_gets_the_scaled_values(options_db, factor, tmp_path, monkeypatch, capsys) -> None:
     """Autoscale off, s = 1e-6, O = 0: objective_bound 1e15 € → 1e9 · factor, mip_abs_gap 5e5 € → 0.5 · factor,
@@ -190,25 +169,6 @@ def test_in_process_highs_gets_the_scaled_values(options_db, factor, tmp_path, m
     assert f"mip_abs_gap={0.5 * factor:.12g} (500000 in unscaled currency)" in line, line
 
 
-@pytest.mark.parametrize("save_memory", [False, True])
-def test_an_older_polar_high_refuses_without_the_solver_args_echo(options_db, save_memory, tmp_path,
-                                                                  monkeypatch) -> None:
-    """The refusal sits where the solve's HiGHS options are resolved, not in the ``Solver args`` echo: with the
-    echo stubbed out, an in-process (and a --save-memory) HiGHS solve that sets objective_bound / mip_abs_gap
-    still stops before HiGHS gets a currency value unchanged."""
-    from flextool.engine.solve import _orchestration
-
-    monkeypatch.setattr(_objective_options, "_api", lambda: None)
-    monkeypatch.setattr(_orchestration._cascade, "_highs_echo_translations", lambda *a, **k: {})
-    if save_memory:
-        monkeypatch.setenv("FLEXTOOL_SAVE_MEMORY", "1")
-    else:
-        monkeypatch.delenv("FLEXTOOL_SAVE_MEMORY", raising=False)
-    with pytest.raises(FlexToolConfigError, match=r"objective_bound, mip_abs_gap.*polar-high 3\.14\.0"):
-        _run(options_db, tmp_path / "w")
-
-
-@needs_mapping
 def test_in_process_highs_follows_the_autoscale_objective_factor(options_db, tmp_path, monkeypatch) -> None:
     """Autoscale on: whatever N Layer 3 picks, HiGHS gets 1e15 × 1e-6 × 2**N."""
     monkeypatch.setenv("FLEXTOOL_SCALING", "full")
@@ -220,7 +180,6 @@ def test_in_process_highs_follows_the_autoscale_objective_factor(options_db, tmp
     assert got["mip_abs_gap"] == pytest.approx(0.5 * factor, rel=1e-12)
 
 
-@needs_mapping
 @pytest.mark.parametrize(("factor", "bound", "gap"), [(1.0, "1000000000.0", "0.5"), (8.0, "8000000000.0", "4.0")])
 def test_save_memory_child_gets_the_scaled_values(options_db, factor, bound, gap, tmp_path, monkeypatch) -> None:
     """The child's option file holds the values the solver compares (as in-process); the child applies it as is."""
@@ -237,7 +196,6 @@ def test_save_memory_child_gets_the_scaled_values(options_db, factor, bound, gap
 # ---------------------------------------------------------------------------
 
 
-@needs_mapping
 def test_benders_refuses_an_objective_bound_naming_option_and_layer(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
@@ -260,7 +218,6 @@ def test_benders_refuses_an_objective_bound_naming_option_and_layer(tmp_path) ->
     assert "mip_abs_gap=" not in msg, msg
 
 
-@needs_mapping
 def test_solve_benders_refuses_a_target_before_any_build(monkeypatch) -> None:
     def no_build(*a, **k):
         raise AssertionError("built a Problem before refusing the option")
@@ -282,9 +239,7 @@ def ti_data(scenario_run):
     return load_scenario(scenario_run("lh2_three_region_trade_invest", db_fixture="lh2_trade_invest"))
 
 
-@needs_mapping
-@pytest.mark.parametrize("master", ["flextool", "hand"])
-def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, master, monkeypatch) -> None:
+def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, monkeypatch) -> None:
     """Every Benders Problem (three regions, then the master) is in the scaled space s = 1e-3, so
     mip_abs_gap 1e5 € reaches each as 1e5 × 1e-3 = 100 times its own HiGHS factor."""
     seen: list[tuple[float, float, float]] = []
@@ -302,7 +257,7 @@ def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, master, monke
     monkeypatch.setattr(_benders._loop, "WarmProblem", record)
     monkeypatch.setattr(_benders._master, "WarmProblem", record)
     with pytest.raises(_Stop):
-        _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], master=master, workers=1,
+        _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=1,
                                scale_the_objective=1e-3, solver_options={"mip_abs_gap": 1e5})
     assert len(seen) == 4
     for scale, q, expected in seen:

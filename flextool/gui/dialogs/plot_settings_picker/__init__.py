@@ -17,16 +17,26 @@ reorder (drag + Alt-arrow), per-row color dialog (double-click), and
 multi-level **Undo/Redo** over the in-memory working dict — each mutation
 schedules a debounced live write + ``on_apply``.  **Close** keeps all
 changes (flushes the pending live write); **Cancel** reverts to the on-open
-file text.  On open, the entity tabs are seeded additively from the solved
+file text.  The file is written only after an edit, through a temp file
+(:func:`flextool._atomic_write.write_text_atomic`): opening and closing the
+window without an edit leaves it byte for byte as it was, comments included
+(pyyaml does not keep comments, so an edit writes the file without them).  A
+file that cannot be read or parsed opens a window that says why and offers
+Close only: it is never written.
+
+On open, the entity tabs are seeded additively from the solved
 ``output_parquet`` dispatch (falling back to the project input DB(s) only
 when there is no dispatch output yet), with newly-discovered entries given a
-one-time std-dev order (see ``_order_new_names_by_std``); this on-open
-discovery does not itself write the file (only user actions do).
+one-time std-dev order (see ``_order_new_names_by_std``).  The discovery runs on
+a worker thread after the window is shown (names from the result folders'
+mapping files; result values only to order new names) and merges when it ends;
+it does not itself write the file (only user actions do).
 """
 
 from __future__ import annotations
 
 import copy
+import threading
 import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +45,7 @@ from tkinter import ttk
 import yaml
 
 # The logger first: it was created before every class of the picker.
+from flextool._yaml_file import parse_yaml
 from flextool.gui.dialogs.plot_settings_picker._helpers import (
     _CATEGORY_SECTIONS,
     _ENTITY_CLASSES,
@@ -45,6 +56,7 @@ from flextool.gui.dialogs.plot_settings_picker._color_picker import (
     _to_hex,
     _to_rgb255,
 )
+from flextool._atomic_write import write_text_atomic
 from flextool.gui.dialogs.plot_settings_picker._discovery import _PickerDiscovery
 from flextool.scenario_comparison.plot_settings_seed import dump_plot_settings
 
@@ -137,9 +149,11 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         # some WMs) but NO grab_set / wait_window — the viewer stays live.
         self.transient(parent)
 
-        # Strong references to every PhotoImage so Tk does not GC them
+        # Every swatch PhotoImage, by ``(positive hex, negative hex or None,
+        # two boxes)``: drawn once per distinct look and reused by every row and
+        # rebuild (undo / redo); the references also keep Tk from GC'ing them
         # (a GC'd image renders blank in the Treeview cell).
-        self._swatches: list[tk.PhotoImage] = []
+        self._swatches: dict[tuple[str, str | None, bool], tk.PhotoImage] = {}
 
         # Per-tree reorder bookkeeping: maps a Treeview to the
         # ``(*keys,)`` path of its section in the working dict (e.g.
@@ -158,10 +172,6 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         # (entities) or a single color (categories / scenarios).  Drives
         # the double-click edit dialog and the swatch rebuild.
         self._tree_composite: dict[ttk.Treeview, bool] = {}
-        # Per-row PhotoImage references after an in-place swatch rebuild,
-        # keyed by ``(tree, item_id)`` so the replacement survives GC
-        # (the originals in ``self._swatches`` stay too).
-        self._row_swatches: dict[tuple[ttk.Treeview, str], tk.PhotoImage] = {}
         # Trees rendered in a FIXED (engine-pinned) order — currently only the
         # dispatch category.  Their rows are never reorderable (drag / Alt-move
         # are no-ops) and never synced back to ``self._data``; the specials'
@@ -175,8 +185,17 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         self._divider_font: object | None = None
 
         # Working state = parsed dict; snapshot the original TEXT for Cancel.
-        self._original_text = self._read_text()
-        self._data = self._parse(self._original_text)
+        # ``_written``: the file was written since the window opened (Cancel
+        # then restores the on-open text; else it leaves the file alone).
+        self._written = False
+        # A color dialog is open (its ``wait_window`` runs ``after`` callbacks).
+        self._dialog_open = False
+        self._original_text, unreadable = self._read_text()
+        if unreadable is None:
+            self._data, unreadable = self._parse(self._original_text)
+        if unreadable is not None:
+            self._build_unreadable_view(unreadable)
+            return
         # Populate the scenarios section from the project's output folders so
         # the always-shown scenarios tab is useful before any comparison run.
         # Add-only; Cancel still restores the on-disk text untouched.
@@ -185,28 +204,14 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         # before e.g. ``ramp_envelope_bands`` existed) from the bundled default, so
         # their colors are editable.  Add-only; Cancel restores the file.
         self._merge_categories_from_default()
-        # Populate the entity sections from the input DB(s) ∪ the dispatch
-        # output aggregates so every drawn entity — including processGroup
-        # aggregates that live only in solved output (e.g. ``Fossil``) — is
-        # listable/colorable on open, without a manual "Refresh from DB".
-        # Add-only; Cancel still restores the on-disk text untouched.
-        self._merge_entities_from_sources()
-
         # Dispatch-aggregator flowGroup set (display filter only — never
         # touches ``self._data``): parquet ``group_aggregate`` names ∪ input-DB
-        # ``flow_aggregator`` ∈ {dispatch_plots_only, both}.  Computed ONCE here
-        # and reused by every (re)build (including undo/redo) so the flowGroup
-        # tab lists only dispatch aggregators; a non-aggregator flowGroup stays
-        # in the file but is not drawn.  Guarded like the merge above so a
-        # discovery failure can never break the window opening — an empty set
-        # then disables the filter (all flowGroups show).
-        try:
-            self._dispatch_flowgroup_aggregators = (
-                self._compute_dispatch_flowgroup_aggregators()
-            )
-        except Exception as exc:  # never let discovery break the window open
-            logger.warning("flowGroup aggregator discovery on open failed: %s", exc)
-            self._dispatch_flowgroup_aggregators = set()
+        # ``flow_aggregator`` ∈ {dispatch_plots_only, both}, set when the
+        # discovery thread ends and reused by every (re)build (including
+        # undo/redo) so the flowGroup tab lists only dispatch aggregators; a
+        # non-aggregator flowGroup stays in the file but is not drawn.  Empty
+        # (until then, or when nothing is found) disables the filter.
+        self._dispatch_flowgroup_aggregators: set[str] = set()
 
         # In-memory edit history (deep copies of ``self._data``).  Every
         # mutator calls ``_snapshot()`` (push pre-edit state, clear redo)
@@ -320,6 +325,12 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         ).grid(row=0, column=4, padx=(5, 0))
         self._update_history_buttons()
 
+        # The entity discovery's progress line (gridded below the hint strip;
+        # created first so the hint stays the last child).
+        self._discovery_status = ttk.Label(
+            self, text="Reading the entities of the result folders\u2026", foreground="gray", anchor="w",
+        )
+
         # ── Keyboard-shortcut hint strip (two rows) ───────────────
         ttk.Label(
             self,
@@ -334,6 +345,14 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
             justify="left",
         ).grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
 
+        # The entity discovery: on a worker thread, merged when it ends
+        # (``_poll_discovery``); the status line says it is still reading.
+        self._discovery_status.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
+        self._discovery_result: tuple | None = None
+        self._discovery_error: BaseException | None = None
+        self._discovery_thread: threading.Thread | None = None
+        self._start_discovery()
+
         # Edits are written live, so Escape and the window ``X`` KEEP the
         # user's changes (flush the pending write + close) — only the
         # explicit Cancel button reverts to the on-open text.
@@ -344,31 +363,113 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", lambda: self._on_close())
 
     # ── File I/O ──────────────────────────────────────────────────
-    def _read_text(self) -> str:
+    def _read_text(self) -> tuple[str, str | None]:
+        """``(file text, None)``, or ``("", why it cannot be read)``.  A file
+        that does not exist reads as empty (the caller seeds it before)."""
         try:
-            return self._settings_path.read_text(encoding="utf-8")
+            return self._settings_path.read_text(encoding="utf-8"), None
+        except FileNotFoundError:
+            return "", None
+        except UnicodeDecodeError as exc:
+            reason = f"it is not UTF-8 text ({exc.reason})"
         except OSError as exc:
-            logger.warning("Cannot read %s: %s", self._settings_path, exc)
-            return ""
+            reason = f"it could not be opened ({exc.strerror or exc})"
+        logger.warning("Cannot read %s: %s", self._settings_path, reason)
+        return "", reason
 
-    @staticmethod
-    def _parse(text: str) -> dict:
+    def _parse(self, text: str) -> tuple[dict, str | None]:
+        """``(the settings mapping, None)``, or ``({}, why it is not one)``;
+        an empty file is an empty mapping."""
         try:
-            parsed = yaml.safe_load(text)
+            parsed = parse_yaml(text)
         except yaml.YAMLError as exc:
-            logger.warning("Cannot parse plot_settings.yaml: %s", exc)
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
+            reason = f"it is not valid YAML: {exc}"
+        else:
+            if parsed is None or isinstance(parsed, dict):
+                return parsed or {}, None
+            reason = "it does not hold a mapping of settings"
+        logger.warning("Cannot read %s: %s", self._settings_path, reason)
+        return {}, reason
 
     def _write(self) -> None:
-        """Dump the working dict back to the project file."""
-        self._settings_path.write_text(
-            dump_plot_settings(self._data), encoding="utf-8",
+        """Dump the working dict back to the project file (atomically)."""
+        write_text_atomic(self._settings_path, dump_plot_settings(self._data))
+        self._written = True
+
+    def _build_unreadable_view(self, reason: str) -> None:
+        """The window for a file that cannot be read: why, and Close.  The
+        file is never written; the user fixes it in a text editor."""
+        self.columnconfigure(0, weight=1)
+        ttk.Label(
+            self,
+            text=(f"{self._settings_path} cannot be read: {reason}\n\n"
+                  "Fix the file in a text editor (or delete it to start from the "
+                  "default colours) and open this window again. FlexTool leaves "
+                  "the file as it is."),
+            justify="left", anchor="w", wraplength=600,
+        ).grid(row=0, column=0, sticky="ew", padx=12, pady=12)
+        ttk.Button(self, text="Close", command=self.destroy).grid(
+            row=1, column=0, sticky="e", padx=12, pady=(0, 12),
         )
+        self.bind("<Escape>", lambda _e: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    # ── Entity discovery (worker thread) ──────────────────────────
+    _DISCOVERY_POLL_MS = 50
+
+    def _start_discovery(self) -> None:
+        """Run :meth:`_discover` on a worker thread with the names the file's
+        entity sections hold now; :meth:`_poll_discovery` merges the result."""
+        entities = self._data.get("entities")
+        entities = entities if isinstance(entities, dict) else {}
+        known = {cls: set(section) for cls, section in entities.items() if isinstance(section, dict)}
+
+        def work() -> None:
+            try:
+                self._discovery_result = self._discover(known)
+            except Exception as exc:  # shown in the window, logged with its traceback
+                logger.error("Entity discovery failed: %s", exc, exc_info=True)
+                self._discovery_error = exc
+
+        self._discovery_thread = threading.Thread(target=work, name="plot-settings-discovery", daemon=True)
+        self._discovery_thread.start()
+        self.after(self._DISCOVERY_POLL_MS, self._poll_discovery)
+
+    def _busy(self) -> bool:
+        """Whether a color dialog or a drag is in progress (the panes must
+        not be rebuilt under it)."""
+        return self._dialog_open or any(self._drag_move.values())
+
+    def _poll_discovery(self) -> None:
+        """Merge the discovery once its thread has ended (and no edit is in
+        progress): the new names into the working dict and every undo / redo
+        state, the flowGroup filter, and the panes rebuilt."""
+        if not self.winfo_exists():
+            return
+        thread = self._discovery_thread
+        if thread is None:
+            return
+        if thread.is_alive() or self._busy():
+            self.after(self._DISCOVERY_POLL_MS, self._poll_discovery)
+            return
+        self._discovery_thread = None
+        if self._discovery_result is None:
+            self._discovery_status.configure(
+                text=f"Could not read the entities of the result folders: {self._discovery_error}",
+            )
+            return
+        self._discovery_status.grid_remove()
+        discovered, std_by_entity, aggregators = self._discovery_result
+        changed = False
+        for state in (self._data, *self._undo_stack, *self._redo_stack):
+            changed = self._merge_discovered(state, discovered, std_by_entity) or changed
+        if changed or aggregators != self._dispatch_flowgroup_aggregators:
+            self._dispatch_flowgroup_aggregators = aggregators
+            self._rebuild_panes()
 
     # ── Swatches ──────────────────────────────────────────────────
     def _make_swatch(self, pos, neg=None, reserve_neg: bool = False) -> tk.PhotoImage:
-        """Build a swatch ``PhotoImage`` for one row.
+        """The swatch ``PhotoImage`` for one row (drawn once per look, then reused).
 
         Two fixed columns of boxes: the LEFT (positive) box is always drawn;
         the RIGHT (negative) box is drawn only when *neg* is set.  On entity
@@ -378,34 +479,32 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         appear/disappear in a fixed column.  Categories / scenarios (no
         negative concept) pass ``reserve_neg=False`` for a single box.
 
-        The returned image is appended to ``self._swatches`` so it survives
-        garbage collection (a GC'd image renders blank in the cell).
+        Each box is a gray frame with the color inside, two rectangle fills.
+        The image is kept in ``self._swatches`` under its look, which also
+        keeps it from garbage collection (a GC'd image renders blank).
         """
-        pos_rgb = _to_rgb255(pos)
-        has_neg = neg is not None
-        two_box = has_neg or reserve_neg
-        width = _swatch_width(two_box)
-        img = tk.PhotoImage(width=width, height=_SWATCH_H)
+        pos_hex = "#%02x%02x%02x" % _to_rgb255(pos)
+        neg_hex = "#%02x%02x%02x" % _to_rgb255(neg) if neg is not None else None
+        two_box = neg is not None or reserve_neg
+        key = (pos_hex, neg_hex, two_box)
+        cached = self._swatches.get(key)
+        if cached is not None:
+            return cached
+        img = tk.PhotoImage(width=_swatch_width(two_box), height=_SWATCH_H)
+        border = "#%02x%02x%02x" % _SWATCH_BORDER
 
-        def _fill(x0: int, x1: int, rgb: tuple[int, int, int]) -> None:
-            color = "#%02x%02x%02x" % rgb
-            border = "#%02x%02x%02x" % _SWATCH_BORDER
-            for x in range(x0, x1):
-                for y in range(_SWATCH_H):
-                    edge = (
-                        x == x0 or x == x1 - 1
-                        or y == 0 or y == _SWATCH_H - 1
-                    )
-                    img.put(border if edge else color, (x, y))
+        def _fill(x0: int, color: str) -> None:
+            x1 = x0 + _SWATCH_W
+            img.put(border, to=(x0, 0, x1, _SWATCH_H))
+            img.put(color, to=(x0 + 1, 1, x1 - 1, _SWATCH_H - 1))
 
-        _fill(_SWATCH_PAD_L, _SWATCH_PAD_L + _SWATCH_W, pos_rgb)
-        if has_neg:
-            nx = _SWATCH_PAD_L + _SWATCH_W + _SWATCH_GAP
-            _fill(nx, nx + _SWATCH_W, _to_rgb255(neg))
+        _fill(_SWATCH_PAD_L, pos_hex)
+        if neg_hex is not None:
+            _fill(_SWATCH_PAD_L + _SWATCH_W + _SWATCH_GAP, neg_hex)
         # else: a reserved-but-unset negative box stays transparent, so it is
         # invisible while the column (and name alignment) is kept.
 
-        self._swatches.append(img)
+        self._swatches[key] = img
         return img
 
     # ── Edit history (undo / redo) ────────────────────────────────
@@ -481,10 +580,8 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         self._drag_anchor.clear()
         self._drag_moved.clear()
         self._tree_composite.clear()
-        self._row_swatches.clear()
         self._fixed_order_trees.clear()
         self._divider_items.clear()
-        self._swatches.clear()
         self._build_panes()
         if prev is not None and prev in self._category_trees:
             self._show_category(prev)
@@ -1181,8 +1278,12 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         pos_hex = _to_hex(pos_val)
         neg_hex = _to_hex(neg_val if neg_val is not None else pos_val)
 
-        dialog = ColorPickerDialog(self, name, pos_hex, neg_hex, linked)
-        self.wait_window(dialog)
+        self._dialog_open = True
+        try:
+            dialog = ColorPickerDialog(self, name, pos_hex, neg_hex, linked)
+            self.wait_window(dialog)
+        finally:
+            self._dialog_open = False
         self._restore_tree_focus(tree, item)
         if dialog.result is None:
             return  # Cancel: no change.
@@ -1213,8 +1314,12 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         scenarios get the same look without a negative concept.
         """
         cur = _to_hex(value)
-        dialog = ColorPickerDialog(self, name, cur, cur, True, single=True)
-        self.wait_window(dialog)
+        self._dialog_open = True
+        try:
+            dialog = ColorPickerDialog(self, name, cur, cur, True, single=True)
+            self.wait_window(dialog)
+        finally:
+            self._dialog_open = False
         self._restore_tree_focus(tree, item)
         if dialog.result is None:
             return  # Cancel: no change.
@@ -1232,14 +1337,10 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         pos,
         neg,
     ) -> None:
-        """Rebuild and re-attach a row's swatch image in place."""
+        """Re-attach a row's swatch image in place (:meth:`_make_swatch`)."""
         image = self._make_swatch(
             pos, neg, reserve_neg=self._tree_composite.get(tree, False),
         )
-        # Keep a per-row reference so the replacement is not GC'd (the
-        # superseded image stays referenced in ``self._swatches`` too, but
-        # is no longer displayed).
-        self._row_swatches[(tree, item)] = image
         tree.item(item, image=image)
 
 
@@ -1279,30 +1380,29 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
 
     # ── Buttons ───────────────────────────────────────────────────
     def _on_close(self) -> None:
-        """Flush any pending live write, then close — KEEPING all changes.
+        """Close, KEEPING all changes: write a pending live update first.
 
         Bound to the Close button, the window ``X``, and Escape.  Because
-        edits are written live, closing must not discard them: cancel the
-        pending debounce, write the final in-memory ``self._data`` (including
-        entities discovered on open), re-render, and destroy.
+        edits are written live, only an edit not yet written (the debounce
+        pending) is written now, with the re-render; with no edit the file is
+        not touched (entities discovered on open are written with the next
+        edit, never by themselves).
         """
         if self._live_after_id is not None:
             try:
                 self.after_cancel(self._live_after_id)
             except tk.TclError:
                 pass
-            self._live_after_id = None
-        self._write()
-        if self._on_apply is not None:
-            self._on_apply()
+            self._flush_live_update()
         self.destroy()
 
     def _on_cancel(self) -> None:
         """Revert to the on-open file text, revert the preview, and close.
 
-        Cancels the pending live write, restores the byte-for-byte on-open
-        text (undoing every live write made since the dialog opened), and
-        re-renders so the preview matches.
+        Cancels the pending live write and, when the file was written since
+        the window opened, restores the byte-for-byte on-open text (undoing
+        every live write) and re-renders so the preview matches.  With nothing
+        written the file is left alone.
         """
         if self._live_after_id is not None:
             try:
@@ -1310,14 +1410,13 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
             except tk.TclError:
                 pass
             self._live_after_id = None
-        try:
-            self._settings_path.write_text(
-                self._original_text, encoding="utf-8",
-            )
-        except OSError as exc:
-            logger.warning(
-                "Cannot restore %s on cancel: %s", self._settings_path, exc,
-            )
-        if self._on_apply is not None:
-            self._on_apply()
+        if self._written:
+            try:
+                write_text_atomic(self._settings_path, self._original_text)
+            except OSError as exc:
+                logger.warning(
+                    "Cannot restore %s on cancel: %s", self._settings_path, exc,
+                )
+            if self._on_apply is not None:
+                self._on_apply()
         self.destroy()

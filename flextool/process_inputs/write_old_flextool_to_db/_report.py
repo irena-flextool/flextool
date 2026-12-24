@@ -58,7 +58,7 @@ class _Counters:
         self.parameters: int = 0
         self.entity_alternatives: int = 0
         self.strict = strict
-        #: Every ``_add_param`` write the database refused.
+        #: Every write the database refused (entities, their activity, parameter values).
         self.failed: list[str] = []
         #: Inputs that have no FlexTool 4 counterpart (or lack their data).
         self.unmapped: list[UnmappedItem] = []
@@ -93,7 +93,7 @@ class ImportReport:
         lines = ["FlexTool 2 import report", "", "Written to the database:"]
         lines += [f"  {w}" for w in self.written]
         if self.failed:
-            lines += ["", f"{len(self.failed)} value(s) could not be written. "
+            lines += ["", f"{len(self.failed)} item(s) could not be written. "
                       "They are missing from the database; the list below "
                       "names them. Please report this, with the workbook, as "
                       "an importer bug."]

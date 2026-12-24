@@ -1,9 +1,7 @@
 """Tier 6 perturbation test #2 — CO2 price multiplier.
 
-Δ.22 — ported to the native-cascade harness.  The mutation now targets
-``FlexData.p_co2_price`` directly (a polar_high ``Param`` of dims
-``(g, d, t)``) instead of the workdir ``solve_data/pdtGroup.csv`` row
-``param == 'co2_price'`` slice.
+The mutation targets ``FlexData.p_co2_price`` directly (a polar_high
+``Param`` of dims ``(g, d, t)``).
 
 Predicted delta
 ---------------

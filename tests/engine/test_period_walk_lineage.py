@@ -45,7 +45,7 @@ from flextool.engine.preprocess.params._cohorts import (
 )
 from flextool.engine.preprocess.params._derived._invest_apply import _enter_recourse_anchor_scope
 from flextool.engine.preprocess.params._derived._periods import _p_years_d_lf, _period_in_use_set
-from flextool.engine.preprocess.params._derived._inflation import _periodAll_from_source
+from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
 from flextool.engine.preprocess.params._derived._scope import _read_active_solve
 from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
 from flextool.engine.preprocess.params._walks import (
@@ -84,15 +84,20 @@ class _StubSource:
         raise KeyError((entity_class, name))
 
 
-def _years_from_start_df() -> pl.DataFrame:
-    # Hits arm ``_p_years_d_lf`` step 2 (``solve.years_from_start``) —
-    # deterministic, no cumulative-sum mechanics.  h2020 → 0, the two
-    # p2035 siblings → 15, the two p2040 siblings → 20.
-    return pl.DataFrame({
-        "name": ["s"] * 5,
+# The walk's years come from the provider's ``solve_data/p_years_d``, as in a solve
+# with branch periods (``_p_years_d_lf`` arm 1, which copies each label's year onto
+# its fan members): h2020 → 0, the two p2035 siblings → 15, the two p2040
+# siblings → 20.
+_WALK_WORKDIR = Path("work")
+
+
+def _years_provider() -> FlexDataProvider:
+    provider = FlexDataProvider()
+    provider.put("solve_data/p_years_d", pl.DataFrame({
         "period": VOCAB,
         "value": [0.0, 15.0, 15.0, 20.0, 20.0],
-    })
+    }))
+    return provider
 
 
 def _years_represented_df() -> pl.DataFrame:
@@ -108,12 +113,11 @@ def _years_represented_df() -> pl.DataFrame:
 
 
 def _stub_set() -> _StubSource:
-    return _StubSource({("solve", "years_from_start"): _years_from_start_df()})
+    return _StubSource({})
 
 
 def _stub_factor() -> _StubSource:
     return _StubSource({
-        ("solve", "years_from_start"): _years_from_start_df(),
         ("solve", "years_represented"): _years_represented_df(),
     })
 
@@ -163,7 +167,8 @@ def _walk_set(source, lineage=None):
     return (period_walk_iterator(
                 source, "s", _ed_lf(), PIU, VOCAB,
                 window_method=WindowMethod.BOUNDED,
-                life_lf=_life_lf(), factor_side=None, lineage=lineage)
+                life_lf=_life_lf(), factor_side=None, lineage=lineage,
+                workdir=_WALK_WORKDIR, provider=_years_provider())
             .collect().sort("e", "d", "d_all"))
 
 
@@ -171,7 +176,8 @@ def _walk_factor(source, lineage=None):
     return (period_walk_iterator(
                 source, "s", _ed_lf(), PIU, VOCAB,
                 window_method=WindowMethod.BOUNDED,
-                life_lf=_life_lf(), factor_side="inv", lineage=lineage)
+                life_lf=_life_lf(), factor_side="inv", lineage=lineage,
+                workdir=_WALK_WORKDIR, provider=_years_provider())
             .collect().sort("e", "d"))
 
 
@@ -333,7 +339,8 @@ def test_w5b_uncastable_token_raises() -> None:
             _stub_set(), "s", _ed_lf(enum_d), PIU, VOCAB,
             window_method=WindowMethod.BOUNDED,
             life_lf=_life_lf(enum_d), factor_side=None,
-            lineage=bad).collect()
+            lineage=bad, workdir=_WALK_WORKDIR,
+            provider=_years_provider()).collect()
 
 
 def test_w5c_enum_x_enum_missing_token_raises() -> None:
@@ -356,7 +363,8 @@ def test_w5c_enum_x_enum_missing_token_raises() -> None:
             _stub_set(), "s", _ed_lf(enum_d), PIU, VOCAB,
             window_method=WindowMethod.BOUNDED,
             life_lf=_life_lf(enum_d), factor_side=None,
-            lineage=bad).collect()
+            lineage=bad, workdir=_WALK_WORKDIR,
+            provider=_years_provider()).collect()
 
 
 def test_w5c_enum_x_enum_all_present_identical() -> None:
@@ -369,7 +377,8 @@ def test_w5c_enum_x_enum_all_present_identical() -> None:
                 _stub_set(), "s", _ed_lf(enum_d), PIU, VOCAB,
                 window_method=WindowMethod.BOUNDED,
                 life_lf=_life_lf(enum_d), factor_side=None,
-                lineage=_lineage(lin_enum))
+                lineage=_lineage(lin_enum), workdir=_WALK_WORKDIR,
+                provider=_years_provider())
            .collect().sort("e", "d", "d_all"))
     # walk-side ``d`` is Enum-typed, so compare against str values.
     got = [(str(e), str(d), str(da)) for e, d, da in
@@ -520,7 +529,12 @@ class _InvestMethodOverlay:
     """Overlay source: delegates ``entities`` / ``parameter`` /
     everything else to the wrapped reader, but injects
     ``("unit", "invest_method")`` rows so an otherwise-vacuous invest
-    grid becomes non-empty (design §9.2 W7 F5)."""
+    grid becomes non-empty (design §9.2 W7 F5).
+
+    Its data differ from the reader's, so it has no run memo of its own to share (as a reader view from
+    ``without_entities`` gets a fresh one): ``run_memo`` is not delegated."""
+
+    run_memo = None
 
     def __init__(self, reader, rows: pl.DataFrame):
         self._reader = reader

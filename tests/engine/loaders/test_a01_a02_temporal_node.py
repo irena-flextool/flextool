@@ -26,7 +26,7 @@ from .conftest import put_frame
 def test_inflow_long_new_format_with_null_fill(tiny_run):
     """Covers A2-inflow_long_format_new (direct) +
     A2-inflow_null_fill_zero (direct).  Long ``pdtNodeInflow.csv`` with
-    one explicit null exercises ``_read_wide_per_entity``'s long branch
+    one explicit null exercises ``_read_long_per_entity``
     plus ``fill_null(0.0)``.
 
     Production path: ``p_inflow`` is the ``solve_data/pdtNodeInflow`` seed
@@ -49,28 +49,5 @@ def test_inflow_long_new_format_with_null_fill(tiny_run):
     base = run.last_flex_data.p_inflow.frame.sort(["n", "d", "t"])
     assert base.height == 48
     assert base["value"].head(2).to_list() != inf["value"].to_list()
-
-
-def test_inflow_legacy_wide_format_unpivot(tiny_run):
-    """Covers A2-inflow_long_format_legacy_wide (direct).  Legacy
-    ``solve``-prefixed wide layout (one column per entity) goes through
-    the ``unpivot`` branch in ``_read_wide_per_entity``.  Two timesteps
-    times one node -> 2 long rows.
-
-    Production path, as the long-format test above.
-    """
-    run, P = tiny_run
-    put_frame(P, "pdtNodeInflow.csv", [
-        {"solve": "s1", "period": "p2020", "time": "t0001", "west": 100.0},
-        {"solve": "s1", "period": "p2020", "time": "t0002", "west": 200.0},
-    ])
-    data = load_scenario(run, provider=P)
-    inf = data.p_inflow.frame.sort(["n", "d", "t"])
-    # Hand-calc: unpivot of the two-row wide CSV preserves order.
-    assert inf.height == 2
-    assert inf["value"].to_list() == pytest.approx([100.0, 200.0], rel=1e-7)
-    assert inf["n"].to_list() == ["west", "west"]
-    # The overlay is consumed: the un-overlaid base inflow has 48 rows.
-    assert run.last_flex_data.p_inflow.frame.height == 48
 
 

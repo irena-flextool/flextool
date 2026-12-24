@@ -5,8 +5,8 @@ These writers produce four CSVs that MIRROR the engine's real,
 in-memory solve-to-solve handoff (``flextool.engine.preprocess.flex_data
 .build_handoff_from_solution`` / :class:`flextool.engine.solve._handoff
 .SolveHandoff`).  Nothing in the engine reads them back — the mirrors
-are written for `--csv-dump` debugging only (owner decision, design_163
-.md §11 Q1): ``csv_dump=False`` (every normal run) computes nothing and
+are written for `--csv-dump` debugging only (owner decision):
+``csv_dump=False`` (every normal run) computes nothing and
 writes nothing.
 
 The four handoff files (per ``ARCHITECTURE.md`` "Solve-to-solve
@@ -70,40 +70,19 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
-# The basenames the handoff mirrors write under ``solve_data/`` (four handoff
-# files + the vestigial ``period_capacity.csv`` accumulator) and the two retired
-# mirrors (``p_entity_period_existing_capacity`` / ``p_entity_divested_period``,
-# still cleared from a work folder an older version left them in).  Used by
-# ``_bootstrap_dirs`` to clear a reused work folder's
-# leftover mirrors at run start, and by ``tools/output_snapshot.py``.
+# The basenames the handoff mirrors write under ``solve_data/`` (compared by ``tools/output_snapshot.py``), and
+# the retired ones an older version wrote.  ``_bootstrap_dirs`` clears both from a reused work folder at run start.
 MIRROR_FILES: tuple[str, ...] = (
-    "p_entity_period_existing_capacity.csv",
     "p_entity_divested.csv",
-    "p_entity_divested_period.csv",
     "fix_storage_quantity.csv",
     "fix_storage_usage.csv",
     "p_roll_continue_state.csv",
+)
+RETIRED_MIRROR_FILES: tuple[str, ...] = (
+    "p_entity_period_existing_capacity.csv",
+    "p_entity_divested_period.csv",
     "period_capacity.csv",
 )
-
-# ---------------------------------------------------------------------------
-# Provider-aware lookup helper — Provider-first, then ``None`` (caller
-# falls back to its own disk read).  Provider key uses the
-# parent-qualified convention (``"<parent>/<basename>"`` without
-# ``.csv``).
-
-def _provider_lookup_df(provider: "object | None", path: "Path | str"):
-    """Return the polars frame for *path* sourced from the Provider, or
-    ``None`` when the Provider doesn't carry it.
-    """
-    p = Path(path)
-    parent = p.parent.name
-    stem = p.stem
-    name = f"{parent}/{stem}" if parent else stem
-    if provider is not None and provider.has(name):
-        return provider.get(name)
-    return None
-
 
 # ---------------------------------------------------------------------------
 # Parameter / set loaders
@@ -349,7 +328,7 @@ def write_fix_storage_quantity(
                     continue
                 rows.append((period, time, node, float(row[node]) * unitsize.get(node, 1.0)))
 
-    # Match phase-3 semantics: only OVERWRITE the file when this solve
+    # Only OVERWRITE the file when this solve
     # actually has fix-storage entries to record.  An empty dispatch
     # sub-solve must NOT clobber rows the upper storage solve wrote
     # earlier this cascade (the next solve reads them back).  ``writer_state
@@ -411,8 +390,8 @@ def write_p_roll_continue_state(
         except KeyError:
             pass
 
-    # Match phase-3 semantics — the mod only writes this file when both
-    # ``nodeState`` and ``realized_period__time_last`` are non-empty.
+    # The file is written only when both ``nodeState`` and
+    # ``realized_period__time_last`` are non-empty.
     # When this solve has nothing to record, do NOT overwrite a prior
     # solve's content written earlier THIS cascade.
     if not rows:
@@ -519,58 +498,6 @@ def write_fix_storage_usage(
 
 
 # ---------------------------------------------------------------------------
-# Cross-solve capacity accumulators
-#
-# These four writers are conceptually handoffs too — the file they emit
-# is the cumulative output-so-far across every solve that has run.  On
-# the first solve they truncate + write the header; later solves append
-# only the rows whose period is not already in
-# ``solve_data/period_capacity.csv`` (so rolling windows don't write
-# the same period twice).  Together they replicate the tail of phase 3
-# that produced ``solve_data/unit_capacity__period.csv`` etc. — so when
-# phase 3 is skipped, the user-facing capacity outputs stay intact.
-# ---------------------------------------------------------------------------
-
-
-def _append_period_capacity(
-    work_folder: Path, new_periods: list[str],
-    writer_state: "OutputWriterState",
-) -> None:
-    """Write ``solve_data/period_capacity.csv`` = prior_set ∪ new_periods.
-
-    Truncate + re-emit union so the next roll sees an up-to-date set.
-    ``writer_state`` is required (item 163: no disk fallback) — the prior
-    set is always sourced from the in-memory accumulator.
-    """
-    path = work_folder / "solve_data" / "period_capacity.csv"
-    existing = set(writer_state.periods_already_emitted)
-    union = existing | set(new_periods)
-    # Emit sorted for determinism (downstream must not rely on row order).
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("period\n")
-        for p in sorted(union):
-            f.write(p + "\n")
-
-
-def _bump_period_capacity(
-    work_folder: Path,
-    writer_state: "OutputWriterState",
-) -> None:
-    """Write ``solve_data/period_capacity.csv`` — header-only union of periods already emitted.
-
-    Called once per solve at the end of :func:`write_all_handoffs`.  Item 163: ``new_periods`` is
-    always ``[]`` now — the set that fed it (``d_realize_dispatch_or_invest.csv``, keyed off
-    ``_actual_solve_name``) was already vestigial (the per-period capacity dumps that consumed it
-    were removed 2026-08-07) and had no provider wiring (F5 in design_163.md), so a fresh run's file
-    was always header-only already; this is byte-identical.  ``period_capacity.csv`` is NOT gated
-    behind ``csv_dump`` — unlike the other five mirrors (design_163.md §11 Q1), it is written every
-    run.
-    """
-    new_periods: list[str] = []
-    _append_period_capacity(work_folder, new_periods, writer_state=writer_state)
-
-
-# ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
 
@@ -600,10 +527,9 @@ def write_all_handoffs(
     threads all three on every call; a caller missing one is a wiring bug,
     never silently tolerated by relaxing a writer back to a disk read.
 
-    ``csv_dump`` gates the four handoff-mirror CSVs' disk WRITE (design_163
-    .md §11 Q1: they are debug output only; ``csv_dump=False`` computes
-    nothing and writes nothing for those four).  ``period_capacity.csv`` is
-    not one of them — it is written every call regardless of ``csv_dump``.
+    ``csv_dump`` gates the four handoff-mirror CSVs' disk WRITE (they
+    are debug output only; ``csv_dump=False`` computes
+    nothing and writes nothing for those four).
     """
     if flex_data is None:
         raise ValueError("write_all_handoffs needs flex_data")
@@ -634,10 +560,4 @@ def write_all_handoffs(
             ))
         except Exception as exc:  # noqa: BLE001
             _logger.warning("handoff writer %s failed: %s", fn.__name__, exc)
-    # ``period_capacity.csv``: written every call, independent of ``csv_dump``
-    # (design_163.md §11 Q1 exempts it — see ``_bump_period_capacity``).
-    try:
-        _bump_period_capacity(work_folder, writer_state=writer_state)
-    except Exception as exc:  # noqa: BLE001
-        _logger.warning("period_capacity accumulation failed: %s", exc)
     return written

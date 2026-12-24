@@ -1,15 +1,13 @@
 """The CSV dump format stamp ``_dump_meta.json`` (``flextool/engine/preprocess/_dump_stamp.py``).
 
 Both supported dump writers stamp the folder they write: ``FlexData.dump_csvs`` (through
-``output/_dump_csvs.dump_csvs``) and ``FlexDataProvider.snapshot_processed_inputs``.  The region-input CLI export
-(``write_input_for_region``) is not a dump and is not stamped.  Expected values come from the running engine
-(``flextool_version()``, ``FLEXTOOL_DB_VERSION``, ``DUMP_FORMAT``), not from the writer's own output.
+``output/_dump_csvs.dump_csvs``) and ``FlexDataProvider.snapshot_processed_inputs``.  Expected values come from the
+running engine (``flextool_version()``, ``FLEXTOOL_DB_VERSION``, ``DUMP_FORMAT``), not from the writer's own output.
 """
 from __future__ import annotations
 
 import json
 import logging
-import sys
 from pathlib import Path
 
 import polars as pl
@@ -20,10 +18,6 @@ from flextool.engine.preprocess._dump_stamp import DUMP_FORMAT, STAMP_FILE, read
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.install_info import flextool_version
-
-TEST_DIR = Path(__file__).resolve().parents[1]
-if str(TEST_DIR / "fixtures") not in sys.path:
-    sys.path.insert(0, str(TEST_DIR / "fixtures"))
 
 _IDENTITY = ("dump_format", "flextool", "schema_version", "git")
 
@@ -224,33 +218,6 @@ def test_engine_identity_is_computed_once_per_process(tmp_path: Path, monkeypatc
         assert all(_raw_stamp(tmp_path / f"d{i}")["git"] == "abcdef12" for i in range(3))
     finally:
         _dump_stamp._engine_identity.cache_clear()
-
-
-def test_snapshot_without_stamp(tmp_path: Path) -> None:
-    _small_provider().snapshot_processed_inputs(tmp_path, stamp=False)
-    assert (tmp_path / "input" / "node.csv").is_file()
-    assert not (tmp_path / STAMP_FILE).exists()
-
-
-def test_region_export_has_no_stamp(lh2_db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``write_input_for_region`` writes a CLI export (and one manifest into the work folder), not a dump."""
-    from build_lh2_three_region import SCENARIO
-
-    from flextool.decomposition.region_decomposition import write_input_for_region
-
-    monkeypatch.chdir(tmp_path)
-    out = tmp_path / "input_region_region_B"
-    write_input_for_region(
-        input_db_url=lh2_db_url,
-        scenario_name=SCENARIO,
-        logger=logging.getLogger("test_dump_stamp"),
-        region_group="region_B",
-        output_dir=out,
-        work_folder=tmp_path,
-    )
-    assert any(out.glob("*.csv"))
-    assert (tmp_path / "solve_data" / "region_coupling.csv").is_file()
-    assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob(STAMP_FILE)) == []
 
 
 def test_read_dump_stamp_none_on_absent_or_garbage(tmp_path: Path) -> None:

@@ -10,15 +10,11 @@ Layer 2 (semantic per-quantity scaling) stays in FlexTool because it
 needs FlexTool's parameter taxonomy.  Layer 2 fires only when
 ``mode == ScalingMode.FULL``.
 
-The ``--user-bound-scale N`` override still lives here too: when
-set, it propagates onto ``ScalingConfig.user_bound_scale`` so Layer 3's
-manual-override branch (in polar-high) fires.
-:func:`resolve_user_bound_scale_override` clamps the same value for the
-cascade's ``_baseline_highs_options`` wire-in.
+The ``--user-bound-scale N`` range lives here too (:func:`clamp_user_bound_scale`): the value is a HiGHS option
+the operator sets (``_highs_options._operator_highs_overrides``), which Layer 3 respects in every scaling mode.
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -31,37 +27,22 @@ if TYPE_CHECKING:
     from flextool.run_options import RunOptions
 
 
-# Clamp range for the HiGHS ``user_bound_scale`` exponent (power of 2).  HiGHS
-# itself accepts ``[-30, 30]`` (see ``polar_high.autoscale.USER_SCALE_CLAMP_*``);
-# we cap at ``[-10, 0]`` for the DB-override coercion path because (a) positive
-# scales are nearly always harmful — they expand already-large coefficients,
-# and (b) ``2**-10`` ≈ ``1e-3`` is plenty to neutralise the LP shapes FlexTool
-# produces.  Centralised here so both the legacy DB-override coercion and
-# the cascade-level ``user_bound_scale_override`` wire-in use the same bounds.
+# The range of ``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` (power-of-two exponent).  HiGHS itself accepts
+# ``[-30, 30]`` (``polar_high.autoscale.USER_SCALE_CLAMP_*``); FlexTool caps the operator's value at ``[-10, 0]``
+# because (a) positive scales expand already-large bounds, and (b) ``2**-10`` ≈ ``1e-3`` is plenty for the LP shapes
+# FlexTool produces.
 USER_BOUND_SCALE_MIN: int = -10
 USER_BOUND_SCALE_MAX: int = 0
 
 
-def _coerce_user_bound_scale(raw: Any) -> Optional[int]:
-    """Coerce a ``--user-bound-scale`` value to ``int | None``.
-
-    Accepts already-typed ``int`` / ``None``, as well as decimal strings
-    (the form ``cli_args`` typically carries them).  Non-numeric strings
-    raise ``ValueError`` — the CLI surface should reject them; surfacing
-    the error here is louder than silently falling back to ``None``.
-    """
-    if raw is None:
-        return None
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        s = raw.strip()
-        if not s:
-            return None
-        return int(s)
-    raise ValueError(
-        f"user_bound_scale must be int, decimal str, or None; got {raw!r}"
-    )
+def clamp_user_bound_scale(value: int) -> tuple[int, str | None]:
+    """``(exponent, warning)`` of a ``--user-bound-scale`` value: the value clamped to ``[USER_BOUND_SCALE_MIN,
+    USER_BOUND_SCALE_MAX]``, and a warning naming the given and the used value when it was outside (else ``None``)."""
+    n = min(max(int(value), USER_BOUND_SCALE_MIN), USER_BOUND_SCALE_MAX)
+    if n == value:
+        return n, None
+    return n, (f"--user-bound-scale / FLEXTOOL_USER_BOUND_SCALE {value} is outside [{USER_BOUND_SCALE_MIN}, "
+               f"{USER_BOUND_SCALE_MAX}]; HiGHS gets user_bound_scale {n}.")
 
 
 def _coerce_cli_scaling(raw: Any) -> Optional[ScalingMode]:
@@ -114,9 +95,8 @@ def resolve_scaling_config(
       ``"full"`` / ``ScalingMode`` / ``None``), when given and set, wins over
       all of them.
 
-    ``user_bound_scale`` comes from ``--user-bound-scale`` /
-    ``FLEXTOOL_USER_BOUND_SCALE`` (``run_options``), overridden by a set
-    ``cli_args.user_bound_scale``.  ``cli_args.autoscale_report_yaml``
+    ``user_bound_scale`` stays unset: ``--user-bound-scale`` is a HiGHS option of the operator
+    (:func:`clamp_user_bound_scale`).  ``cli_args.autoscale_report_yaml``
     overrides the default YAML report path; otherwise ``_orchestration``
     picks ``work_folder/solve_data/autoscale_<solve>.yaml``.
 
@@ -127,62 +107,20 @@ def resolve_scaling_config(
 
     options = run_options if run_options is not None else RunOptions.from_env()
     mode = _coerce_cli_scaling(options.with_db("scaling", db_scaling).value) or ScalingMode.FULL
-    user_bound_scale_env = _coerce_user_bound_scale(options.value("user_bound_scale"))
-
-    user_bound_scale = user_bound_scale_env
     report_yaml_path: Optional[Path] = None
 
     if cli_args is not None:
         cli_mode = _coerce_cli_scaling(getattr(cli_args, "scaling", None))
         if cli_mode is not None:
             mode = cli_mode
-        cli_ubs = getattr(cli_args, "user_bound_scale", None)
-        if cli_ubs is not None:
-            user_bound_scale = _coerce_user_bound_scale(cli_ubs)
         cli_yaml = getattr(cli_args, "autoscale_report_yaml", None)
         if cli_yaml is not None:
             report_yaml_path = Path(cli_yaml)
 
     return ScalingConfig(
         mode=mode,
-        user_bound_scale=user_bound_scale,
         report_yaml_path=report_yaml_path,
     )
-
-
-def resolve_user_bound_scale_override(
-    user_value: Any,
-) -> Optional[int]:
-    """Coerce a ``user_bound_scale`` value to a clamped int (or None) for the HiGHS baseline options.
-
-    Accepts ``None``, integers, floats, or numeric strings and returns:
-
-    * an integer in ``[USER_BOUND_SCALE_MIN, USER_BOUND_SCALE_MAX]`` when
-      the user provided a non-zero, finite, parseable value;
-    * ``None`` when the user provided no value, ``0``, or anything
-      unparseable — caller should then fall back to the heuristic (Layer 3's
-      automatic recommendation).
-
-    Truncates non-integer floats toward zero (e.g. ``-3.7`` → ``-3``) rather
-    than rounding, mirroring the conservative direction (smaller |N| is
-    gentler scaling).
-    """
-    if user_value is None:
-        return None
-    try:
-        as_float = float(user_value)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(as_float):
-        return None
-    n = int(as_float)  # truncates toward zero
-    if n == 0:
-        return None
-    if n > USER_BOUND_SCALE_MAX:
-        n = USER_BOUND_SCALE_MAX
-    if n < USER_BOUND_SCALE_MIN:
-        n = USER_BOUND_SCALE_MIN
-    return n
 
 
 __all__ = [
@@ -190,6 +128,6 @@ __all__ = [
     "ScalingMode",
     "USER_BOUND_SCALE_MAX",
     "USER_BOUND_SCALE_MIN",
+    "clamp_user_bound_scale",
     "resolve_scaling_config",
-    "resolve_user_bound_scale_override",
 ]

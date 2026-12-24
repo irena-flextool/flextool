@@ -13,6 +13,7 @@ import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool import run_warnings
+from flextool.spinedb_backend._backend import decode_value
 from flextool.input_derivation._validators._common import _RowsView, _first_bad, _parsed_then_evict, _pv_rows, _where
 from flextool.input_derivation._validators._time_facts import (
     DatabaseTimeFacts,
@@ -121,22 +122,22 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
     time); it cannot be period-based (docs/reference/entities_and_time.md, 'Timesteps and periods').  A period-keyed value is not
     read by any path: before this check it silently became inflow 0.  Flagged:
       * a 1-D map with index_name 'period';
-      * any 2-D map (the schema has no rank-2 inflow; a period x time map is the usual intent);
       * a 1-D map with another index_name whose keys are all period names and none a timestep name.
+    A 2-D map (a period x time map is the usual intent) is refused before, by :func:`validate_value_types` (the
+    schema has no rank-2 inflow).
 
     Period names: the keys of every ``solve.period_timeset``, the entries of the 1-D period arrays of a solve
     (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``plans_to_lower_solve_periods``) and the index
     keys at every level of their Map variants (never Map values: nested-investment variants map period to a Map).
     Timestep names: the keys of every ``timeline.timestep_duration``.  Both sets are built first (only when some
-    inflow is a map), then each map is classified right after its parse, which is evicted at once: the rank is
-    read without parsing, rank-1 and rank-2 maps are parsed (rank 2 for its first-level keys only), and only the
-    first 3 keys of an offending map are kept.
+    inflow is a map), then each map is classified right after its one decode (:func:`decode_value`, nothing cached
+    on the item): the stored rank comes with the decode, only rank-1 maps are built, and only the first 3 keys of an
+    offending map are kept.
 
     ``src`` is the ``SpineDBBackend`` of ``input_derivation.run`` (or a scenario-filtered ``DatabaseMapping``);
     ``vocab`` the ``(periods, timelines)`` of :func:`_scenario_time_vocab`, shared with
     :func:`validate_time_series_keys` (built here when not given).
     """
-    to_rank = api.parameter_value.from_database_to_dimension_count
     inflow_maps = [pv for pv in _pv_rows(src, "node", "inflow") if pv["type"] == "map"]
     if not inflow_maps:
         return
@@ -148,14 +149,11 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
 
     problems: list[str] = []
     for pv in inflow_maps:
-        rank = to_rank(pv["value"], pv["type"])
-        if rank not in (1, 2):
+        value, rank = decode_value(pv["value"], pv["type"], map_ranks=(1,))
+        if rank != 1:
             continue
-        value = _parsed_then_evict(pv)
         indexes = value.indexes
-        if rank == 2:
-            reason = "a 2-D map"
-        elif value.index_name == "period":
+        if value.index_name == "period":
             reason = "index_name 'period'"
         elif _keys_all_periods(indexes, periods, timesteps):
             reason = "all map keys are period names"
@@ -182,10 +180,11 @@ _RAW_LABEL = re.compile(rb'"index_name"\s*:\s*"([^"]*)"')
 # The quoted strings of a Map's database JSON that are not keys.
 _RAW_STRUCTURE = frozenset((b"type", b"map", b"index_type", b"str", b"date_time", b"duration", b"index_name",
                             b"data", b"rank"))
-# Database JSON whose keys the fast path cannot see: an escape (the quotes no longer pair), a time series, a float
-# index (unquoted keys; any ``float`` in the text takes the parse, one scan), a dict-form ``data``.  (A date_time
-# or duration index has quoted keys: a non-canonical stamp is not a time step's bytes, so it takes the parse.)
-_RAW_SLOW_MARKERS = (b"\\", b"time_series", b"float", b'"data": {', b'"data":{')
+# Database JSON whose keys the fast path cannot see: an escape (the quotes no longer pair), a float index (unquoted
+# keys; any ``float`` in the text takes the parse, one scan), a dict-form ``data``.  (A date_time or duration index
+# has quoted keys: a non-canonical stamp is not a time step's bytes, so it takes the parse.  A Spine time series is
+# read as a map keyed by its stamps: ``spinedb_backend._time_series_maps``.)
+_RAW_SLOW_MARKERS = (b"\\", b"float", b'"data": {', b'"data":{')
 
 
 class _DatabaseTimeVocab:
@@ -222,12 +221,14 @@ class _DatabaseTimeVocab:
         url = getattr(self._src, "db_url", None)
         if not url or not getattr(self._src, "scenario_name", None):
             return
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import open_database_mapping
 
         with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)
             self.periods |= _scenario_periods(db)
             for pv in _pv_rows(db, "timeline", "timestep_duration"):
-                if pv["type"] not in ("map", "time_series"):
+                if pv["type"] != "map":
                     continue
                 name = pv["entity_byname"][0]
                 steps = frozenset(str(k) for k in pv["parsed_value"].indexes)
@@ -315,26 +316,17 @@ def _value_levels(value) -> list[tuple[str | None, list]]:
     """``[(index_name, keys), ...]`` per level of a parsed database JSON value (outer to inner): the depth and the
     labels follow the first entry of each level, as the reader's ``_discover_index_cols`` does, and the keys of a
     level are those of all its maps.  Keys are stringified as the reader does (``str()`` of the parsed index:
-    :func:`_index_key_str`); a time series level is ``("time", stamps)``."""
+    :func:`_index_key_str`).  (A Spine time series is read as a map: ``spinedb_backend._time_series_maps``.)"""
     levels: list[tuple[str | None, list]] = []
     current = [value]
     while current:
         first = current[0]
-        kind = first.get("type") if isinstance(first, dict) else None
-        if kind == "time_series":
-            keys: list = []
-            for ts in current:
-                if isinstance(ts, dict):
-                    parsed = api.from_database(json.dumps(ts).encode(), "time_series")
-                    keys.extend(str(k) for k in parsed.indexes)
-            levels.append(("time", keys))
-            break
         if not isinstance(first, dict) or "data" not in first:
             break
-        keys = []
+        keys: list = []
         children: list = []
         for m in current:
-            if not isinstance(m, dict) or m.get("type") == "time_series":
+            if not isinstance(m, dict):
                 continue
             index_type = m.get("index_type")
             parse = index_type in ("date_time", "duration")
@@ -343,7 +335,7 @@ def _value_levels(value) -> list[tuple[str | None, list]]:
             for entry in entries:
                 k, v = entry[0], entry[1]
                 keys.append(_index_key_str(str(k), index_type) if parse else str(k))
-                if isinstance(v, dict) and v.get("type") in ("map", "time_series"):
+                if isinstance(v, dict) and v.get("type") == "map":
                     children.append(v)
         levels.append((first.get("index_name"), keys))
         current = children
@@ -451,23 +443,38 @@ def _timelines_text(timelines: dict[str, list[str]]) -> str:
 
 
 _ISO_STAMP = re.compile(r"^(\d{4})-\d\d-\d\d[T ]")
+#: The form in which a date-time key is read (``str()`` of spinedb-api's DateTime) and a Spine time series' stamps.
+_FULL_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
 
 
-def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict[str, list[str]]) -> str:
-    """Why the keys of a value may be off: a case-insensitive match (``did you mean``), or date-time stamps of
-    another year than the timelines'.  Empty when neither applies."""
+def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict[str, list[str]],
+                   time_series: bool = False) -> str:
+    """Why the keys of a value may be off: a case-insensitive match (``did you mean``), date-time stamps of
+    another year than the timelines', or date-time stamps on timelines whose steps are not.  *time_series*: the
+    value is stored as a Spine time series (read as a map keyed by its stamps), which the hint says first.  Empty
+    when none applies."""
+    stored = " It is stored as a Spine time series, which FlexTool reads by its time stamps." if time_series else ""
     for k in keys:
         match = lower_steps.get(k.lower())
         if match is not None:
-            return f" Did you mean {match!r} (for {k!r})? Time step names are case sensitive."
+            return stored + f" Did you mean {match!r} (for {k!r})? Time step names are case sensitive."
     key_years = {m.group(1) for k in keys[:50] if (m := _ISO_STAMP.match(k))}
     if key_years:
         step_years = {m.group(1) for steps in timelines.values() for s in steps[:1] + steps[-1:]
                       if (m := _ISO_STAMP.match(s))}
         if step_years and key_years.isdisjoint(step_years):
-            return (f" Its stamps are of year {', '.join(sorted(key_years))}, the timelines' of "
-                    f"{', '.join(sorted(step_years))}.")
-    return ""
+            return stored + (f" Its stamps are of year {', '.join(sorted(key_years))}, the timelines' of "
+                             f"{', '.join(sorted(step_years))}.")
+        other_form = next((s for steps in timelines.values() for s in steps[:1]
+                           if _ISO_STAMP.match(s) and not _FULL_STAMP.match(s)), None)
+        if step_years and other_form is not None and all(_FULL_STAMP.match(k) for k in keys[:50]):
+            return stored + (f" Its stamps are read as {keys[0]!r} and the timelines' steps are written as "
+                             f"{other_form!r}: name the steps in the full form (seconds included).")
+        if not step_years:
+            return stored + (" Its keys are date-time stamps and the timelines' steps are not: name the time steps "
+                             "by date and time (2050-01-01T00:00:00, ...), or store the value as a map keyed by the "
+                             "time steps.")
+    return stored
 
 
 def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] | None = None,
@@ -477,8 +484,9 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
     The readers join a time series with the solve's time steps, so a key that is not a time step of a timeline is
     dropped without a word: hourly data on a 3 h timeline, a different year's stamps, a different case.  This check
     runs once per run (``input_derivation.run``) for every parameter of ``TIME_AGGREGATION`` (the complete
-    time-series registry), on the Map and time series values, against the steps of **all** the scenario's
-    timelines (a database that keeps series for two timelines gives no noise):
+    time-series registry), on the Map values (a Spine time series is no parameter's type: ``validate_value_types``
+    refuses it first), against the steps of **all** the scenario's timelines (a database that keeps series for two
+    timelines gives no noise):
 
     - some keys of a value are off → one coded warning (W-0309) per (class, parameter) naming the entities; the
       number of off keys and the first 5 go to its debug details;
@@ -507,6 +515,7 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
     """
     from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
     from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
+    from flextool.spinedb_backend._time_series_maps import stored_as_time_series
 
     periods, timelines = vocab if vocab is not None else _scenario_time_vocab(src)
     timesteps: set[str] = set()
@@ -545,24 +554,19 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
         all_keys: dict[str, None] = {}
         off_keys: dict[str, None] = {}
         for pv in _pv_rows(src, cls, par):
-            kind = pv["type"]
-            if kind not in ("map", "time_series"):
+            if pv["type"] != "map":
                 continue
             raw = pv["value"]
             if isinstance(raw, str):
                 raw = raw.encode()
-            if kind == "map":
-                fast = fast_seen.get(raw)
-                if fast is None:
-                    fast = fast_seen[raw] = _raw_keys_on_timeline(raw, periods_b, base_b, unions)
-                if fast:
-                    continue
+            fast = fast_seen.get(raw)
+            if fast is None:
+                fast = fast_seen[raw] = _raw_keys_on_timeline(raw, periods_b, base_b, unions)
+            if fast:
+                continue
             keys = keys_seen.get((raw, allowed_key))
             if keys is None:
-                if kind == "time_series":
-                    levels = [("time", [str(k) for k in api.from_database(raw, "time_series").indexes])]
-                else:
-                    levels = _value_levels(json.loads(raw))
+                levels = _value_levels(json.loads(raw))
                 keys = {}
                 for pos in _time_levels(levels, allowed, periods, timesteps, database.all_periods, hand_off):
                     keys.update(dict.fromkeys(levels[pos][1]))
@@ -589,7 +593,7 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
                         lower_steps.setdefault(s.lower(), s)
                 errors.append(
                     f"{where}: none of its {len(keys)} time keys ({first}) is a time step of a timeline."
-                    + _off_keys_hint(list(keys), lower_steps, timelines))
+                    + _off_keys_hint(list(keys), lower_steps, timelines, stored_as_time_series(src, pv["id"])))
                 continue
             off_entities.append(entity)
             all_keys.update(keys)
@@ -614,5 +618,5 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
         run_warnings.warn_grouped("W-0309", entities, parameter=parameter, details=f"{parameter}: {details}")
 
 
-# A nested level in a Map's database JSON (a map or time series value inside the outer map's data).
-_RAW_NESTED_LEVEL = re.compile(rb'"type"\s*:\s*"(?:map|time_series)"')
+# A nested level in a Map's database JSON (a map value inside the outer map's data).
+_RAW_NESTED_LEVEL = re.compile(rb'"type"\s*:\s*"map"')

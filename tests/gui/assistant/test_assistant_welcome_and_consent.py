@@ -1,7 +1,7 @@
-"""The welcome, the data notice and the rename dialog (P2 §13.2 test 8, critique M2 and m8).
+"""The welcome, the data notice and the rename dialog.
 
 * The welcome comes before the chat window and before the settings; closing it records that it was seen, the
-  "How this works" link records nothing; opening it sends nothing; its text is the owner-approved text of P2 §8.2,
+  "How this works" link records nothing; opening it sends nothing; its text is the owner-approved text,
   copied here.
 * The data notice starts with the focus on Cancel; Return, an early click on [Send to …] and the space bar right
   after it opens send nothing; [Send to …] after the guard records the acceptance and the request goes out; a
@@ -35,7 +35,7 @@ from tests.gui.assistant.tk_helpers import key, pump
 
 pytestmark = pytest.mark.gui
 
-#: P2 §8.2, the owner-approved welcome (P2-O6), with the settings symbol of Linux.
+#: The owner-approved welcome, with the settings symbol of Linux.
 WELCOME = """How the AI assistant works
 
 Nothing is sent until you ask
@@ -407,7 +407,7 @@ def test_typing_in_a_dialog_reaches_no_main_window_shortcut(tk_root, host):
 
 
 
-# --- a closed dialog and the garbage collector (review G18, C7-m5) ---------------------------------------------
+# --- a closed dialog and the garbage collector ---------------------------------------------
 def _retired(root: tk.Misc, var: tk.Variable, name: str) -> bool:
     return var._tk is None and not root.tk.getboolean(root.tk.call("info", "exists", name))
 

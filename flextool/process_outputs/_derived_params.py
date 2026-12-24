@@ -48,13 +48,13 @@ def ramp_envelope_params(flex_data: "FlexData", solve_name: str) -> dict[str, pd
     out = {
         "process_arc_cap_coef_dt": _pdt_long_multi_col(
             _ramp_inputs.arc_capacity_factor(flex_data), solve_name=solve_name,
-            col_dims=("p", "source", "sink"), col_names=arc),
+            col_dims=("p", "source", "sink"), col_names=arc, flex_data=flex_data),
         "process_arc_online_cap_coef_dt": _pdt_long_multi_col(
             _ramp_inputs.arc_online_capacity_factor(flex_data), solve_name=solve_name,
-            col_dims=("p", "source", "sink"), col_names=arc),
+            col_dims=("p", "source", "sink"), col_names=arc, flex_data=flex_data),
         "process_arc_floor_share_dt": _pdt_long_multi_col(
             _ramp_inputs.arc_floor_share(flex_data), solve_name=solve_name,
-            col_dims=("p", "source", "sink"), col_names=arc),
+            col_dims=("p", "source", "sink"), col_names=arc, flex_data=flex_data),
     }
     speed, coef = _ramp_inputs.ramp_limits(flex_data)
     dt = getattr(flex_data, "dt", None)
@@ -64,12 +64,13 @@ def ramp_envelope_params(flex_data: "FlexData", solve_name: str) -> dict[str, pd
         speed, periods, solve_name=solve_name, col_dims=("p", "source", "sink", "limit"),
         col_names=(*arc, "limit"))
     out["process_ramp_cap_coef_dt"] = _pdt_long_multi_col(
-        coef, solve_name=solve_name, col_dims=("p", "source", "sink", "limit"), col_names=(*arc, "limit"))
+        coef, solve_name=solve_name, col_dims=("p", "source", "sink", "limit"), col_names=(*arc, "limit"),
+        flex_data=flex_data)
     coarse_dur, coarse_last = _ramp_inputs.coarse_steps(flex_data)
     out["process_coarse_step_duration_dt"] = _pdt_long_multi_col(
-        coarse_dur, solve_name=solve_name, col_dims=("p",), col_names=("process",))
+        coarse_dur, solve_name=solve_name, col_dims=("p",), col_names=("process",), flex_data=flex_data)
     out["process_coarse_step_last_dt"] = _pdt_long_multi_col(
-        coarse_last, solve_name=solve_name, col_dims=("p",), col_names=("process",))
+        coarse_last, solve_name=solve_name, col_dims=("p",), col_names=("process",), flex_data=flex_data)
     return out
 
 
@@ -149,7 +150,7 @@ def _build_pssdt_varCost_alwaysProcess(
     ):
         """Materialise a FlexData Param into a lookup ``f(*full_key) → value``.
 
-        Phase E.1: ``broadcast_to_period_time`` returns Params whose dims
+        ``broadcast_to_period_time`` returns Params whose dims
         depend on the authored Spine shape (SCALAR → ``(p, sink)``,
         MAP_PERIOD → ``(p, sink, d)``, MAP_PERIOD_TIME → ``(p, sink, d, t)``).
         Polar_high broadcasts the lower-dim Params lazily at constraint
@@ -262,6 +263,7 @@ def _build_pssdt_varCost_alwaysProcess(
         long_pl,
         row_dims=("solve", "d", "t"),
         col_dims=("p", "source", "sink"),
+        dt=flex_data.dt,
         row_names=("solve", "period", "time"),
         col_names=("process", "source", "sink"),
     )
@@ -287,6 +289,7 @@ def _entity_all_capacity(
         pl_df.rename({"total": "value"}),
         row_dims=("solve", "d"),
         col_dim="e",
+        dt=flex_data.dt,
         row_names=("solve", "period"),
         col_name="entity",
     )

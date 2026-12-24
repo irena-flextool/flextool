@@ -57,7 +57,7 @@ Modules
 * ``_specs``: :class:`VariableSpec`, :data:`VARIABLE_SPECS` and the objective-scale helpers.
 * ``_index``: the provider lookup, the realized ``(period, time)`` / period loaders, the canonical period and step
   orders, the roll-level solve name.
-* ``_extract``: :func:`extract_variable`, :func:`write_variable_parquet`, the row-scaler un-scaling.
+* ``_extract``: :func:`extract_variable`, :func:`write_variable_parquet`.
 * ``_writers``: the custom writers (objective, invest duals by class, node and reserve prices, self-discharge,
   representative-period level, storage plan, fan, divest-built, extend).
 * ``_write_all``: :func:`write_all_variables`.
@@ -91,7 +91,6 @@ from flextool.process_outputs.read_highs_solution._extract import (
 from flextool.process_outputs.read_highs_solution._writers import (
     DIVEST_BUILT_OUTPUTS as DIVEST_BUILT_OUTPUTS,
     EXTEND_OUTPUTS as EXTEND_OUTPUTS,
-    _divide_by_row_scaler as _divide_by_row_scaler,
     _solution_frame as _solution_frame,
     write_v_divest_built as write_v_divest_built,
     write_v_dual_invest_by_class as write_v_dual_invest_by_class,

@@ -214,7 +214,7 @@ def test_storage_sheets_of_the_workbook(round_tripped) -> None:
     """The storage has its own sheets: constants, periods, time series, its (period, time) availability, the
     constraint coefficients by constraint, its profiles, its node and its groups; the node sheets of the storage
     parameters before v85 (node_profile_c, node_constraint_c, node_s_availability) are gone, and storage_method
-    comes right after the entity existence column (as node_type on node_c)."""
+    comes right after the entity existence and entity description columns (as node_type on node_c)."""
     import openpyxl
 
     _, _, xlsx = round_tripped
@@ -230,7 +230,7 @@ def test_storage_sheets_of_the_workbook(round_tripped) -> None:
         header = next(row for row in constant if "storage_method" in row)
         node_header = next(row for row in _sheet_rows(wb["node_c"]) if "node_type" in row)
         assert header.index("storage_method") == node_header.index("node_type") == \
-            header.index("entity existence") + 1
+            header.index("entity existence") + 2 == header.index("entity description") + 1
         coeff = _sheet_rows(wb["storage_constraint_c"])
         assert any(row[1:3] == ("bat", "c1") and 2 in row[3:] for row in coeff), coeff
         periodic = _sheet_rows(wb["storage_p"])

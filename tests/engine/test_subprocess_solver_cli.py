@@ -143,7 +143,7 @@ def test_cplex_dotted_name_lands_on_the_interactive_spelling(tmp_path: Path) -> 
 
 
 def test_highs_environment_names_never_reach_a_commercial_solver() -> None:
-    """D5: FLEXTOOL_HIGHS_* stay HiGHS-only; FLEXTOOL_SOLVER_* are the flags' twins for every solver."""
+    """FLEXTOOL_HIGHS_* stay HiGHS-only; FLEXTOOL_SOLVER_* are the flags' twins for every solver."""
     from flextool.engine.solve._orchestration._highs_options import _operator_highs_overrides
 
     highs_only = RunOptions.from_env({"FLEXTOOL_HIGHS_TIME_LIMIT": "120", "FLEXTOOL_HIGHS_MIP_GAP": "0.3"})
@@ -159,7 +159,7 @@ def test_highs_environment_names_never_reach_a_commercial_solver() -> None:
     ("gurobi", {"timelimit": "60"}, 720.0),
     ("cplex", {"timelimit": "300"}, 1200.0),
     ("xpress", {"MAXTIME": "60"}, 720.0),
-    ("xpress", {"MAXTIME": "-60"}, 720.0),      # a negative MAXTIME is a hard limit of 60 s (review F2)
+    ("xpress", {"MAXTIME": "-60"}, 720.0),      # a negative MAXTIME is a hard limit of 60 s
     ("xpress", {"TIMELIMIT": "30.5"}, 661.0),
     ("gurobi", {"Threads": "0"}, None),
     ("gurobi", {"TimeLimit": "inf"}, None),
@@ -196,7 +196,7 @@ def test_result_file_warning_is_once_per_run_not_per_solve(tmp_path: Path, caplo
 
 
 # ---------------------------------------------------------------------------
-# The run's thread budget replaces the commercial thread count (item 232). Oracle: critique_232 (a)-(d).
+# The run's thread budget replaces the commercial thread count (item 232).
 # ---------------------------------------------------------------------------
 
 def _thread_lines(solver: str, stdin: str) -> list[str]:
@@ -805,7 +805,7 @@ Problem is integer infeasible
   Number of solutions found / nodes   :         0 /         0
 """
 #: An unbounded MIP (xpress 9.8.1 library, mipstatus 7): the search "completes", heuristics may count
-#: solutions and print a final objective (review R1), or not.
+#: solutions and print a final objective, or not.
 _XPRESS_UNBOUNDED_LOG = """\
  *** Search completed ***
 Problem is unbounded

@@ -252,6 +252,7 @@ class _TreeOwner(tk.Frame):
     _styled_popup_menu = MainWindow._styled_popup_menu
     _on_input_source_right_click = MainWindow._on_input_source_right_click
     _show_ghost_source_menu = MainWindow._show_ghost_source_menu
+    _source_for_iid = MainWindow._source_for_iid
     _on_available_right_click = MainWindow._on_available_right_click
     _on_executed_right_click = MainWindow._on_executed_right_click
 

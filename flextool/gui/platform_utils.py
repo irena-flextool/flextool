@@ -128,29 +128,6 @@ def spine_db_editor_argv(db_urls: str | Sequence[str]) -> list[str]:
     return python_module_argv(SPINE_DB_EDITOR_MODULE, "--", *urls)
 
 
-def open_spine_db_editor(db_urls: str | Sequence[str]) -> subprocess.Popen | None:
-    """Launch the Spine DB editor on *db_urls* as a subprocess, using the
-    current environment's Spine Toolbox (:func:`spine_db_editor_argv`)
-    rather than a ``spine-db-editor`` found anywhere on PATH.
-
-    Returns:
-        The :class:`subprocess.Popen` object, or ``None`` if Spine Toolbox is
-        not installed in this environment.
-    """
-    if not spine_toolbox_available():
-        logger.warning(
-            "Spine Toolbox (spinetoolbox) is not installed in this Python "
-            "environment (%s); cannot open the Spine DB editor", sys.executable)
-        return None
-
-    try:
-        proc = subprocess.Popen(spine_db_editor_argv(db_urls))
-        return proc
-    except OSError:
-        logger.warning("Failed to launch the Spine DB editor", exc_info=True)
-        return None
-
-
 def set_process_dpi_awareness() -> None:
     """Mark the process DPI-aware on Windows, before the first Tk window.
 
@@ -295,7 +272,7 @@ def xft_dpi() -> float | None:
     """The desktop's ``Xft.dpi`` from ``xrdb -query`` (X11), or ``None`` when it is not set."""
     try:
         out = subprocess.check_output(
-            ["xrdb", "-query"], text=True, timeout=2, stderr=subprocess.DEVNULL,
+            ["xrdb", "-query"], text=True, encoding="utf-8", errors="replace", timeout=2, stderr=subprocess.DEVNULL,
         )
         for line in out.splitlines():
             if line.startswith("Xft.dpi:"):
@@ -414,7 +391,7 @@ def _xrandr_monitors() -> list[dict]:
     import re
     try:
         out = subprocess.check_output(
-            ["xrandr"], text=True, timeout=2, stderr=subprocess.DEVNULL,
+            ["xrandr"], text=True, encoding="utf-8", errors="replace", timeout=2, stderr=subprocess.DEVNULL,
         )
     except Exception:
         return []
@@ -526,3 +503,45 @@ def set_theme_text_scale(root: tk.Misc, text_scale: float) -> None:
         size = round(base * _THEME_FACTOR[0] * text_scale)
         if size != int(font.cget("size")):
             font.configure(size=size)
+
+
+def _os_light_theme() -> bool | None:
+    """Whether the desktop asks applications for a light theme: Windows ``AppsUseLightTheme``, macOS
+    ``AppleInterfaceStyle`` (unset: light), Linux the GNOME ``color-scheme`` (or a ``gtk-theme`` named ``…dark``);
+    ``None`` when it cannot be read."""
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                return bool(winreg.QueryValueEx(key, "AppsUseLightTheme")[0])
+        if sys.platform == "darwin":
+            done = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=2)
+            return "dark" not in done.stdout.lower()
+        scheme = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
+        value = scheme.stdout.strip().strip("'").lower()
+        if scheme.returncode == 0 and value in ("prefer-dark", "prefer-light"):
+            return value == "prefer-light"
+        gtk = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
+        if gtk.returncode == 0 and gtk.stdout.strip():
+            return "dark" not in gtk.stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+_OS_THEME: list[str] = []  # the desktop's theme, read once per process (a theme change needs a restart)
+
+
+def resolve_theme(setting: str) -> str:
+    """The theme the window uses for the UI setting *setting*: ``"light"`` or ``"dark"`` as chosen; ``"os"`` the
+    desktop's (:func:`_os_light_theme`, dark when it cannot be read)."""
+    if setting in ("light", "dark"):
+        return setting
+    if not _OS_THEME:
+        _OS_THEME.append("light" if _os_light_theme() else "dark")
+    return _OS_THEME[0]

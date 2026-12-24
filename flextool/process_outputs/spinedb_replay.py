@@ -5,7 +5,7 @@ This supports the parquet-replay path of the ``spinedb`` output write-method:
 build the results SpineDB from a previously processed ``output_parquet``
 bundle with NO re-solve (and without ``output_raw`` or the input DB).
 
-``write_spinedb`` consumes exactly five attributes of ``s`` (verified in
+``write_spinedb`` consumes exactly six attributes of ``s`` (verified in
 ``write_spinedb.py``):
 
 * ``s.solve_period_time`` — ``pd.MultiIndex(['solve','period','time'])``,
@@ -17,12 +17,12 @@ bundle with NO re-solve (and without ``output_raw`` or the input DB).
 * ``s.process_unit`` — ``pd.Index(name='process')``, via ``getattr`` in
   ``_iter_columns`` (:560); the set of unit process names.
 * ``s.process_connection`` — ``pd.Index(name='process')``, via ``getattr`` in
-  ``_iter_columns`` (:561) and ``_connection_triple_lookup`` (:782); the set
-  of connection process names.
-* ``s.process_source_sink`` — ``pd.MultiIndex(['process','source','sink'])``,
-  iterated as ``(process, source, sink)`` tuples in
-  ``_connection_triple_lookup`` (:781) to form ``connection__node__node``
-  bynames.
+  ``_iter_columns`` and ``_connection_triple_lookup``; the set of connection
+  process names.
+* ``s.process_source`` / ``s.process_sink`` — ``pd.MultiIndex(['process',
+  'source'])`` / ``(['process','sink'])``, the first and second node of each
+  connection, read by ``_connection_triple_lookup`` to form the
+  ``connection__node__node`` bynames.
 
 All structures are rebuilt purely from the ``results`` dict (pure function,
 no randomness) and sorted canonically for cross-process determinism.
@@ -46,12 +46,6 @@ logger = logging.getLogger(__name__)
 # entity index level) carries the unit / connection process name.
 _UNIT_PREFIX = "unit_"
 _CONNECTION_PREFIX = "connection_"
-
-# Net-flow frames (column = bare connection name, value = signed net flow,
-# positive = first→second node) used to detect bidirectional (2-way)
-# connections on the replay path.
-_NET_FLOW_KEYS = ("connection_dt_eee", "connection_d_eee")
-
 
 def _frame_column_labels(df) -> list:
     """Return the column labels of ``df`` as a flat list, transparently
@@ -94,7 +88,7 @@ def build_replay_s(results: dict, invest_labels: "dict[str, str] | None" = None)
     -------
     types.SimpleNamespace
         Object exposing ``solve_period_time``, ``solve_period``, ``solve_invest_period``,
-        ``process_unit``, ``process_connection`` and ``process_source_sink``
+        ``process_unit``, ``process_connection``, ``process_source`` and ``process_sink``
         with the exact shapes ``write_spinedb`` expects, plus a
         ``replay_solve_name`` convenience attribute (the canonical solve
         label recovered from ``node_prices_dt_e``, or ``None`` when no solve
@@ -105,7 +99,7 @@ def build_replay_s(results: dict, invest_labels: "dict[str, str] | None" = None)
     solve_period_time, solve_period = _build_solve_indexes(results)
     process_unit = _collect_process_names(results, _UNIT_PREFIX)
     process_connection = _collect_process_names(results, _CONNECTION_PREFIX)
-    process_source_sink = _build_process_source_sink(results)
+    process_source, process_sink = _build_connection_ends(results)
     replay_solve_name = _last_solve_name(solve_period)
 
     labels = invest_labels or {}
@@ -117,7 +111,8 @@ def build_replay_s(results: dict, invest_labels: "dict[str, str] | None" = None)
         solve_invest_period=solve_invest_period,
         process_unit=process_unit,
         process_connection=process_connection,
-        process_source_sink=process_source_sink,
+        process_source=process_source,
+        process_sink=process_sink,
         replay_solve_name=replay_solve_name,
     )
 
@@ -235,59 +230,22 @@ def _collect_process_names(results: dict, prefix: str) -> pd.Index:
 
 
 # ---------------------------------------------------------------------------
-# Connection (process, source, sink) triple
+# Connection ends
 # ---------------------------------------------------------------------------
 
-def _build_process_source_sink(results: dict) -> pd.MultiIndex:
-    """Reconstruct ``(process, source, sink)`` triples for connections from
-    the ``connection_leftward_*`` and ``connection_rightward_*`` column
-    bynames.
-
-    Node-order convention (verified against ``calc_connections.py`` and real
-    parquet):
-
-    * ``connection_leftward_*`` columns are ``(process, first_node)`` —
-      ``first_node`` is the **source** in ``s.process_source_sink``.
-    * ``connection_rightward_*`` columns are ``(process, second_node)`` —
-      ``second_node`` is the **sink**.
-
-    So the triple is ``(process, left_node, right_node)`` =
-    ``(process, source, sink)``, matching the native
-    ``_connection_triple_lookup`` which builds ``(process, source, sink)``
-    from ``s.process_source_sink``.
-
-    The ``_dt`` and ``_d`` variants carry identical ``(process, node)``
-    columns; both are scanned and unioned so a missing variant cannot drop a
-    connection.  Returns a canonically sorted
-    ``pd.MultiIndex(['process','source','sink'])``.
-    """
-    left_map = _process_node_map(results, "leftward")   # process -> source
-    right_map = _process_node_map(results, "rightward")  # process -> sink
-
-    # Warn about any genuinely bidirectional (2-way) connection BEFORE the
-    # triple is committed: its (source, sink) ordering is not recoverable
-    # from the processed bundle (see ``_warn_two_way_connections``).
-    _warn_two_way_connections(results, set(left_map) | set(right_map))
-
-    triples: set[tuple[str, str, str]] = set()
-    for process in set(left_map) | set(right_map):
-        source = left_map.get(process)
-        sink = right_map.get(process)
-        if source is None or sink is None:
-            logger.debug(
-                "spinedb replay: connection '%s' missing %s node — triple "
-                "skipped", process,
-                "left/source" if source is None else "right/sink")
-            continue
-        triples.add((process, source, sink))
-
-    if not triples:
-        return pd.MultiIndex.from_arrays(
-            [[], [], []], names=["process", "source", "sink"])
-
-    ordered = sorted(triples)
-    return pd.MultiIndex.from_tuples(
-        ordered, names=["process", "source", "sink"])
+def _build_connection_ends(results: dict) -> "tuple[pd.MultiIndex, pd.MultiIndex]":
+    """``(process_source, process_sink)``: the first and second node of each connection, from the
+    ``connection_leftward_*`` columns ``(process, first node)`` and the ``connection_rightward_*`` columns
+    ``(process, second node)`` (``calc_connections``: to the left = to the first node).  The native writer takes
+    the same ends from ``s.process_source`` / ``s.process_sink``, so a one-way and a two-way connection get the
+    native byname.  A connection missing one side is left out.  Sorted by process."""
+    left_map = _process_node_map(results, "leftward")
+    right_map = _process_node_map(results, "rightward")
+    both = sorted(p for p in left_map if p in right_map)
+    for process in sorted(set(left_map) ^ set(right_map)):
+        logger.debug("spinedb replay: connection '%s' has only one side in the results — no byname", process)
+    return (pd.MultiIndex.from_arrays([both, [left_map[p] for p in both]], names=["process", "source"]),
+            pd.MultiIndex.from_arrays([both, [right_map[p] for p in both]], names=["process", "sink"]))
 
 
 def _process_node_map(results: dict, direction: str) -> dict:
@@ -316,103 +274,3 @@ def _process_node_map(results: dict, direction: str) -> dict:
     return out
 
 
-def _warn_two_way_connections(results: dict, connections: set) -> None:
-    """Emit a runtime ``logging.warning`` for every BIDIRECTIONAL (2-way)
-    connection reconstructed on the replay path, naming it.
-
-    Why this matters
-    ----------------
-    For a 1-way connection the ``(source, sink)`` ordering is exact on the
-    replay path: native ``s.process_source_sink`` holds the single arc
-    ``(left_node, right_node)`` and the reconstruction reproduces it verbatim.
-
-    For a TRUE 2-way connection native ``s.process_source_sink`` carries BOTH
-    arcs ``(a, b)`` and ``(b, a)``; ``_connection_triple_lookup`` keeps the
-    lexicographically-first.  The processed parquet retains only the
-    ``(left_node, right_node)`` *geometry* (``connection_leftward_*`` /
-    ``connection_rightward_*`` each name a single node) with NO surviving
-    signal for the arc the writer would have picked, so the reconstructed
-    ``connection__node__node`` byname may be SILENTLY swapped relative to the
-    native DB.  We do not attempt to make it exact here (that needs either the
-    input DB or a new persisted artifact — a decision still pending with the
-    maintainer); we only make the possible swap LOUD.
-
-    Detection predicate (parquet-only)
-    ----------------------------------
-    2-way-ness is not visible in the directional geometry alone — for a 1-way
-    connection ``connection_leftward_*`` / ``connection_rightward_*`` BOTH
-    carry the (loss-driven) directional flow components, so "appears in both
-    roles" matches 1-way connections too and cannot be the test.  The one
-    signal that survives into the processed bundle is the NET flow
-    (``connection_dt_eee`` / ``connection_d_eee``, column = bare connection,
-    value positive = first→second node): a genuinely bidirectional connection
-    flows BOTH ways across the horizon, so its net flow takes BOTH signs,
-    whereas a 1-way connection is strictly single-signed.  We therefore warn
-    exactly for connections whose net flow has both a value ``> +eps`` and a
-    value ``< -eps``.
-
-    Known residual edge: a 2-way connection that happens to flow in only ONE
-    direction across the entire realized horizon is indistinguishable from a
-    1-way connection here (single-signed net flow) and is NOT warned — but in
-    that case its single realized direction is exactly what the reconstruction
-    emits, so the byname is at least self-consistent with the observed flow.
-    Making 2-way fully exact is out of scope (no input-DB read, no new
-    persisted artifact).
-    """
-    two_way = sorted(
-        c for c in connections if _connection_is_bidirectional(results, c)
-    )
-    if not two_way:
-        return
-    # The maintainer has accepted the parquet-derived (node_1, node_2)
-    # geometry as the canonical (source, sink) ordering on the replay path,
-    # so this is the intended convention — not a defect.  Emit a quiet debug
-    # breadcrumb (the ordering may differ from a native solve's
-    # lexicographic pick for these connections) without spamming normal runs.
-    logger.debug(
-        "spinedb replay: %d bidirectional (2-way) connection(s) (%s) use the "
-        "parquet (node_1, node_2) geometry for their 'connection__node__node' "
-        "(source, sink) byname; this may differ from a native solve's "
-        "ordering. 1-way connections are exact.",
-        len(two_way), ", ".join(two_way),
-    )
-
-
-def _connection_is_bidirectional(results: dict, connection: str) -> bool:
-    """True when ``connection``'s net flow takes BOTH signs in any net-flow
-    frame (``connection_dt_eee`` / ``connection_d_eee``) — the parquet-only
-    signature of a genuinely 2-way connection (see
-    ``_warn_two_way_connections``)."""
-    for key in _NET_FLOW_KEYS:
-        df = results.get(key)
-        if df is None:
-            continue
-        series = _net_flow_series(df, connection)
-        if series is None or len(series) == 0:
-            continue
-        # The net flows are exactly 0 within the solver's noise (process_outputs._solver_noise).
-        has_pos = bool((series > 0.0).any())
-        has_neg = bool((series < 0.0).any())
-        if has_pos and has_neg:
-            return True
-    return False
-
-
-def _net_flow_series(df, connection: str):
-    """Extract the net-flow Series for ``connection`` from a net-flow frame.
-
-    Net-flow frames are keyed by the bare connection name (column level
-    ``process``).  Handles the squeezed single-column ``Series`` case (label
-    in ``.name``) and the multi-column frame case (select the column whose
-    first level is ``connection``)."""
-    cols = getattr(df, "columns", None)
-    if cols is None:
-        # Squeezed Series — usable only if its name identifies this connection.
-        name = getattr(df, "name", None)
-        first = name[0] if isinstance(name, tuple) else name
-        return df if first == connection else None
-    for col in cols:
-        first = col[0] if isinstance(col, tuple) else col
-        if first == connection:
-            return df[col]
-    return None

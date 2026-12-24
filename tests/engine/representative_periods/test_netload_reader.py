@@ -243,7 +243,7 @@ def test_reader_array_inflow_skipped(tmp_path, capsys):
         inputs = read_netload_inputs(db)  # must not raise
 
     out = capsys.readouterr().out
-    assert "skipping inflow of node 'n_array'" in out
+    assert "Skipping the inflow of 'n_array': an Array" in out
     # The Map series survives; the Array node is absent from both maps.
     assert "n_map" in inputs.demand_ts
     assert "n_array" not in inputs.demand_ts

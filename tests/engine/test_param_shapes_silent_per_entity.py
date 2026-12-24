@@ -165,14 +165,14 @@ def test_f_no_period_filter_keeps_todays_none() -> None:
 
 
 # ---------------------------------------------------------------------------
-# (g)-(h): multi-dim classes and flowGroup (critique item 4)
+# (g)-(h): multi-dim classes and flowGroup
 # ---------------------------------------------------------------------------
 
 
 def test_g_two_dim_class_drops_by_entity_tuple() -> None:
     """``unit__outputNode.other_operational_cost`` (2-dim): a scalar entity, a silent period entity and a
     silent no-key entity, so the fallback must match entity TUPLES (unit, node) by position, not by a
-    single ``name`` column.  Mixing a period and a time entity (critique item 4's dims, extended so the
+    single ``name`` column.  Mixing a period and a time entity (extended so the
     whole-frame probe actually stays ambiguous -- see the module docstring) proves the join survives both
     an extra dim and, below, an Enum-cast frame."""
     ents = pl.DataFrame({"unit": ["u1", "u2", "u3", "u4"], "node": ["n1"] * 4})
@@ -222,7 +222,7 @@ def test_h_flow_group_drops_by_entity() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Critique item 3 — classify against the periods a labelled twin would keep (branch anchors)
+# Classify against the periods a labelled twin would keep (branch anchors)
 # ---------------------------------------------------------------------------
 
 

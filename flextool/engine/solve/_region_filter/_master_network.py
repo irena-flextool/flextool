@@ -19,7 +19,12 @@ from flextool.engine.solve._region_filter._frames import (
     _is_in_keep,
     filter_storage_view_fields,
 )
-from flextool.engine.solve._region_filter._arcs import _classify_arcs, _master_local_procs, master_units
+from flextool.engine.solve._region_filter._arcs import (
+    _classify_arcs,
+    _master_local_procs,
+    held_arc_split,
+    master_units,
+)
 from flextool.engine.solve._region_filter._master_side import (
     _ENTITY_LIMIT_FIELDS,
     _GROUP_FEATURE_PARAM_FIELDS,
@@ -40,8 +45,7 @@ from flextool.engine.solve._region_filter._checks import _validate_co2_on_severe
 #: inflow, penalties, profiles, …).  The master OMITS every terminal node
 #: from balance, so each of these is emptied (set to ``None``) — a node
 #: absent from ``nodeBalance`` / ``nodeStateBlock`` gets no balance row
-#: (Phase-3 design §1.3; ``model/core/`` builds balance only over the
-#: populated node sets).
+#: (``model/core/`` builds balance only over the populated node sets).
 _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "nodeBalance_dt", "nodeBalancePeriod",
     "nodeState", "nodeState_dt", "nodeState_first_dt", "nodeState_last_dt",
@@ -62,7 +66,6 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
     "ndt_fix_storage_usage", "p_fix_storage_usage", "ndt_fix_storage_price",
-    "p_node_capacity_for_scaling",
     # node-keyed invest/divest sets (the trade nodes are not the master's
     # invest variables — only the cross connections are).
     "nd_invest_set", "nd_divest_set",
@@ -96,8 +99,16 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "groupCapacityMargin", "groupInertia", "groupNonSync", "group_node",
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
-    "p_inv_group_cap", "p_group_capacity_for_scaling",
     "pdGroup_capacity_margin",
+    # reserve requirements and their providers: the requirement of a group is in the region of its nodes
+    "reserve_upDown_group", "reserve_upDown_group_method_timeseries",
+    "reserve_upDown_group_method_dynamic", "reserve_upDown_group_method_n_1",
+    "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",
+    "p_reserve_upDown_group_reserve_duration", "p_reserve_upDown_group_increase_reserve_ratio",
+    "prundt", "process_reserve_upDown_node_active", "process_reserve_upDown_node_increase_reserve_ratio",
+    "process_reserve_upDown_node_large_failure_ratio", "p_process_reserve_upDown_node_reliability",
+    "p_process_reserve_upDown_node_max_share", "p_process_reserve_upDown_node_large_failure_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve",
 )
 
 
@@ -135,7 +146,6 @@ _MASTER_N_KEYED_FIELDS: tuple[str, ...] = (
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
     "ndt_fix_storage_usage", "p_fix_storage_usage", "ndt_fix_storage_price",
-    "p_node_capacity_for_scaling",
     "nd_invest_set", "nd_divest_set",
     "group_node",
 )
@@ -191,6 +201,22 @@ _MASTER_GROUP_PROC_FIELDS: tuple[str, ...] = (
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
 )
+
+#: ``(p, r, ud, n)``-keyed reserve providers → the master's kept processes at the master-hosted nodes (the reserve
+#: groups themselves are partitioned with the feature groups, :func:`_master_side_feature_groups`).
+_MASTER_RESERVE_PROVIDER_FIELDS: tuple[str, ...] = (
+    "prundt", "process_reserve_upDown_node_active", "process_reserve_upDown_node_increase_reserve_ratio",
+    "process_reserve_upDown_node_large_failure_ratio", "p_process_reserve_upDown_node_reliability",
+    "p_process_reserve_upDown_node_max_share", "p_process_reserve_upDown_node_large_failure_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve",
+)
+
+
+def _filter_cn(obj, keep: set[str]):
+    """A user-constraint frame or Param with the rows of the constraints in *keep*."""
+    if obj is None:
+        return None
+    return _filter_param(obj, "cn", keep) if isinstance(obj, Param) else _filter_frame(obj, "cn", keep)
 
 
 def master_network_data(
@@ -266,7 +292,7 @@ def master_network_data(
     ``p_period_share``, the RP / block frames) carry through the
     ``dataclasses.replace`` shallow copy unchanged, so the master's
     ``v_flow`` lives on the SAME ``(d, t)`` grid as the region pinned
-    half-flows (Phase-3 §3.5 guard (a)).
+    half-flows.
     """
     if region_membership is None:
         region_membership = load_region_membership(data, regions)
@@ -295,13 +321,16 @@ def master_network_data(
     cross_keys: set[tuple[str, str, str]] = {
         (r["p"], r["source"], r["sink"]) for r in cross.iter_rows(named=True)
     }
-    # As in ``split`` (identical messages): a CO2 row on a severed arc would be lost.
-    _validate_co2_on_severed_arcs(data, cross, "between regions")
-    _validate_co2_on_severed_arcs(data, region_master, "between a region and the Benders master")
-    master_cns: set[str] = set()
+    # As in ``split`` (identical messages): a CO2 row on a severed arc would be lost.  The arcs of the processes
+    # the master holds whole keep their CO2 rows here.
+    severed_cross, held_cross = held_arc_split(cross, in_master)
+    severed_rm, held_rm = held_arc_split(region_master, in_master)
+    _validate_co2_on_severed_arcs(data, severed_cross, "between regions")
+    _validate_co2_on_severed_arcs(data, severed_rm, "between a region and the Benders master")
     master_groups_feature: set[str] = set()
     master_groups_co2: set[str] = set()
     master_local_keys: set[tuple[str, str, str]] = set()
+    _ml_procs: set[str] = set()
     if not master_mode:
         # Today's exact path: region↔region cross arcs are the only
         # master content.
@@ -329,6 +358,8 @@ def master_network_data(
             (r["p"], r["source"], r["sink"])
             for r in master_local.iter_rows(named=True)
         }
+        # The master's whole arcs (CO2 rows kept): master-local, and every arc of a process it holds.
+        master_whole_keys = master_local_keys | held_cross | held_rm
         master_balance_nodes = set()
         for fld in ("nodeBalance", "nodeState"):
             f = getattr(data, fld, None)
@@ -348,17 +379,17 @@ def master_network_data(
         # there cannot raise differently here.
         _ml_procs = _master_local_procs(
             data.process_source_sink, master_local) | set(in_master)
-        _validate_user_constraints(
-            data, all_region_nodes, master_hosted_nodes, _ml_procs)
-        master_cns = _master_side_constraint_ids(
-            data, all_region_nodes, master_hosted_nodes, _ml_procs)
         master_groups_feature = _master_side_feature_groups(
             data, all_region_nodes, master_hosted_nodes)
         master_groups_co2 = _co2_master_partition(
-            data, master_local_keys, _ml_procs)
+            data, master_whole_keys, _ml_procs)
         # Arc keep-set = cross ∪ region↔master coupling ∪ master-local
         # (audit 0.D: the coupling-arc-only case is load-bearing).
         cross_keys = cross_keys | region_master_keys | master_local_keys
+    # As in ``split``: the user constraints whose every term is the master's (the connections between regions, the
+    # processes it holds) are kept whole here.
+    _validate_user_constraints(data, region_nodes, master_hosted_nodes, _ml_procs)
+    master_cns = _master_side_constraint_ids(data, region_nodes, master_hosted_nodes, _ml_procs)
     cross_procs: set[str] = {k[0] for k in cross_keys}
     # Entity keep-set for the ``e``-keyed invest frames: master-hosted
     # STORAGE invest needs the node entities alongside the connections/
@@ -554,6 +585,9 @@ def master_network_data(
         for fld in _MASTER_NODE_FIELDS:
             if hasattr(new, fld):
                 setattr(new, fld, None)
+        if master_cns:
+            for fld in _MASTER_CN_KEYED_FIELDS:
+                setattr(new, fld, _filter_cn(getattr(data, fld, None), master_cns))
     else:
         # Master-hosted mode: KEEP the master-side content.  Every
         # ``_MASTER_NODE_FIELDS`` member is routed through exactly one
@@ -598,15 +632,12 @@ def master_network_data(
                         _filter_field(getattr(data, fld, None), "n",
                                       master_set))
         for fld in _MASTER_CN_KEYED_FIELDS:
-            if hasattr(new, fld):
-                setattr(new, fld,
-                        _filter_field(getattr(data, fld, None), "cn",
-                                      master_cns))
+            setattr(new, fld, _filter_cn(getattr(data, fld, None), master_cns))
         for fld in _MASTER_CO2_ARC_FIELDS:
             if hasattr(new, fld):
                 setattr(new, fld,
                         _semi_triples(getattr(data, fld, None),
-                                      master_local_keys))
+                                      master_whole_keys))
         for fld in _MASTER_CO2_GROUP_FIELDS:
             if hasattr(new, fld):
                 setattr(new, fld,
@@ -628,6 +659,8 @@ def master_network_data(
                 setattr(new, fld,
                         _keep_proc_param(obj) if isinstance(obj, Param)
                         else _keep_proc(obj))
+        for fld in _MASTER_RESERVE_PROVIDER_FIELDS:
+            setattr(new, fld, _filter_field(_filter_field(getattr(data, fld), "p", cross_procs), "n", master_set))
 
     # Start-up input draws (startup_input_method): none in the network-only master; in master-hosted mode the
     # units of the kept arcs (the master-local units: a region unit's draw is in its region subproblem) at a

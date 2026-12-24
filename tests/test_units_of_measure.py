@@ -13,7 +13,6 @@ import pytest
 
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import (
-    METHOD_1WAY,
     METHOD_2WAY_1VAR,
     METHOD_2WAY_2VAR,
     METHOD_DIRECT,
@@ -38,14 +37,18 @@ def test_normalise(value, amount: str) -> None:
 
 @pytest.mark.parametrize("amount,rate", [
     ("MWh", "MW"), ("MWh_th", "MW_th"), ("kWh", "kW"), ("GWh", "GW"), ("m3", "m3/h"), ("t", "t/h"),
-    ("Nm3", "Nm3/h"), ("mwh", "mwh/h"), (MIXED, MIXED)])
+    ("Nm3", "Nm3/h"), ("mwh", "mwh/h"), (MIXED, MIXED),
+    # Only a watt-hour unit drops its "h": a "Wh" inside another name is part of that name.
+    ("Wh", "W"), ("TWh_el", "TW_el"), ("Wheat_t", "Wheat_t/h"), ("t_Wheat", "t_Wheat/h"),
+    ("Whisky_l", "Whisky_l/h"), ("MWhx", "MWhx/h")])
 def test_rate_of(amount: str, rate: str) -> None:
     assert uom.rate_of(amount) == rate
 
 
 @pytest.mark.parametrize("amount,k_rate,k_amount", [
     ("MWh", "kW", "kWh"), ("MWh_th", "kW_th", "kWh_th"), ("m3", "(0.001 m3/h)", "(0.001 m3)"),
-    ("t", "(0.001 t/h)", "(0.001 t)"), ("GWh", "(0.001 GW)", "(0.001 GWh)"), (MIXED, MIXED, MIXED)])
+    ("t", "(0.001 t/h)", "(0.001 t)"), ("GWh", "(0.001 GW)", "(0.001 GWh)"), (MIXED, MIXED, MIXED),
+    ("MWheat", "(0.001 MWheat/h)", "(0.001 MWheat)")])
 def test_kilo_forms(amount: str, k_rate: str, k_amount: str) -> None:
     assert uom.kilo_rate(amount) == k_rate
     assert uom.kilo_amount(amount) == k_amount
@@ -61,7 +64,7 @@ def test_kilo_forms(amount: str, k_rate: str, k_amount: str) -> None:
     ("MW", "m3", "MW"), ("MW", MIXED, "MW"), ("", "m3", ""),
     # A compound unit after "/" is parenthesised (WP1 review S1): per m3/h, not per m3 per hour.
     ("CUR/{R}", "m3", "CUR/(m3/h)"), ("CUR/{R}", "t", "CUR/(t/h)"), ("CUR/{R}", "MWh_th", "CUR/MW_th"),
-    ("{R}/a", "m3", "m3/h/a")])
+    ("{R}/a", "m3", "m3/h/a"), ("CUR/{R}", "Wheat_t", "CUR/(Wheat_t/h)")])
 def test_fill(template: str, amount: str, label: str) -> None:
     assert uom.fill(template, amount) == label
 
@@ -103,8 +106,7 @@ def test_capacity_units(template: str, nodes: list[str], shared: bool, label: st
 
 def test_shares_capacity_is_the_indirect_methods() -> None:
     """maxOutputSum (shared capacity) is built for process_indirect = the METHOD_INDIRECT methods."""
-    methods = set(METHODS_MAPPING.values()) | METHOD_DIRECT | METHOD_INDIRECT | METHOD_1WAY | METHOD_2WAY_1VAR \
-        | METHOD_2WAY_2VAR
+    methods = set(METHODS_MAPPING.values()) | METHOD_DIRECT | METHOD_INDIRECT | METHOD_2WAY_1VAR | METHOD_2WAY_2VAR
     assert {m for m in methods if uom.shares_capacity(m)} == set(METHOD_INDIRECT)
 
 

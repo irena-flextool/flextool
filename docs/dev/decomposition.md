@@ -93,7 +93,7 @@ flowchart TD
     E --> M
     M --> F{gap ≤ tol?}
     F -- iterate --> C
-    F -- stop --> G[BendersResult<br/>region_objectives, LB/UB, log]
+    F -- stop --> G[BendersResult<br/>region_costs, LB/UB, gap]
 ```
 
 ### 2.2 Region declaration
@@ -102,10 +102,32 @@ Regions are `group` entities whose `decomposition_method` parameter
 equals the string ``benders_regional``. The group's
 `group__node` / `group__unit` / `group__connection` memberships list
 the entities belonging to that region; a built-in storage's state node joins its node's regions through the
-storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local. The
+storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local.
+Listing units and connections is optional: `load_region_membership` puts a process that no region lists in the
+region of its nodes (`process_region_by_nodes`); one with nodes in two regions is cut into half-flows or held by
+the master, and a process without a region node or a master node is refused (`_validate_processes_have_a_side`):
+a copy in every region would count its costs once per region. A cut process (its flows, capacity and investment)
+is the master's: no region keeps its rows, only the half-flows of its arcs. The
 coordinator requires at
 least two such groups in the active scenario; one is treated as an
-error (use the monolithic path instead).
+error (use the monolithic path instead).  The regions are the groups whose
+scenario value is `benders_regional` (`_region_filter.benders_regions`, sorted by
+name): the alternatives layer it like any other parameter, so a value in an
+unused alternative is ignored and `none` in a higher alternative switches a
+region off (its nodes become master-hosted).
+
+Every `FlexData` field has a region rule (`_region_filter/_field_rules.py`, `REGION_FIELD_RULES`, pinned by
+`test_every_flexdata_field_has_a_region_rule`): the columns whose values must be in the region's keep sets —
+its nodes, its processes (without the cut arcs), its entities, its groups (a membership row in the region) and its
+user constraints (a term in the region; a constraint without any entity term is kept everywhere) — or `()` for a
+field carried whole (time and solve data, lookup tables by commodity, profile or reserve). A reserve requirement is
+in the region of its group's nodes; the master has none (master-hosted mode: the groups whose nodes are all
+master-hosted). A group whose requirement or limit sums over members on two sides (two regions, or a region and the
+master) is refused before any solve (`_checks._validate_feature_groups_in_one_region`): a capacity margin, inertia,
+non-synchronous, reserve-requirement or storage-window group by its nodes, a CO2 cap by the processes of its capped
+flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity price ladder by
+the processes trading at its node, an investment limit group by its entities. A user constraint over two sides is
+held by the master (§2.3); one that a node term keeps on two sides is refused (`_validate_user_constraints`).
 
 ```python
 # Spine input DB fixture sketch.
@@ -124,9 +146,9 @@ The reference catalogue entry is `group.decomposition_method` in
 `benders_regional` (the `_region` suffix makes the geographic flavour
 explicit, leaving naming room for any future temporal variant). The
 source of truth is
-`flextool/engine/solve/_region_filter/_regions.py:load_decomposition_method`, which
-reads the sub-solve provider's `input/p_group_decomposition` frame (a
-provider is required; the work folder is never read).
+`flextool/engine/solve/_region_filter/_regions.py:benders_regions`, which
+reads the sub-solve provider's `input/p_group_decomposition` frame (the
+scenario's values; the work folder is never read).
 
 ### 2.3 Half-flow rewriting
 
@@ -163,14 +185,21 @@ forward one; the master holds both directions and the capacity
 (`maxFlow` / `maxFlow_back`). A back arc's `_ArcMaster.key` is its direction
 of travel `(p, sink, source)` (so `BendersResult.trade_flow` reads as for a
 `regular` connection's reverse arc), its `dim_tuples` the original arc (the
-master's `v_flow_back` index). The hand master and the pin diagnostic refuse
-back arcs. A DC power-flow line between regions is refused by `split`: the
+master's `v_flow_back` index). The pin diagnostic refuses back arcs. A DC power-flow line between regions is refused by `split`: the
 half-flows cannot carry its voltage angles.
 
 A unit with an arc through itself (`(u, n, u)` input, `(u, u, n)` output: several inputs or outputs, or a
 piecewise curve) whose nodes or start-up nodes are on more than one side — two regions, or a region and the
 master-hosted nodes — is held whole by the master (`_region_filter.master_units`), whether a region group lists it
-or not. It counts as a master-side endpoint in `_classify_arcs`: each of its arcs at a region node is a
+or not. So is every unit and connection with a flow, capacity or online term in a user constraint whose terms are on
+two sides (`_arcs._constraint_processes`, repeated until no constraint gains a side): the constraint then has all its
+terms in the master, which keeps it (`_master_side_constraint_ids`). An arc of a held process is classified by the
+process (`_classify_arcs`): with one region end it is a region↔master coupling, with both ends in regions it gets two
+half-flows (both in one region for a process inside a region, coupled to the same master `v_flow`), with none it is
+master-local; the master keeps every such arc whole, its CO2 rows included (`held_arc_split`). A per-step constraint
+couples each step's flows, so convergence can need many iterations (a 168-step test case: gap 4.4 % at 50
+iterations, 1.4 % at 400; as `period_total` it converges in one); the user docs recommend a period total or one
+constraint per region. It counts as a master-side endpoint in `_classify_arcs`: each of its arcs at a region node is a
 region↔master coupling (one half-flow in that region, keeping the arc's unitsize and eff/noEff class, pinned per
 `(d, t)` to the master's `v_flow`), its other arcs are master-local, it joins the master-local processes (no region
 carries its rows; `master_network_data` keeps its arcs, conversion, capacity, invest, costs and online rows), and its
@@ -220,7 +249,12 @@ The recourse vars and cut rows are appended through the polar-high
 primitives `WarmProblem.add_recourse_col` and `WarmProblem.add_cut_row`;
 each region subproblem is solved with `WarmProblem.solve(retry_on_unknown=
 …)` so a transient HiGHS `kUnknown` is retried rather than aborting the
-run. Each `η_r` is lower-bounded by a large-NEGATIVE finite floor (NOT a
+run; a region that still ends other than optimal stops the loop (its cut
+would come from uncertified duals).  The master is judged by the run's
+acceptance rule (architecture.md "Solve acceptance"): a `kUnknown` with a
+feasible primal and a small primal-dual error is used near-optimal (W-0542); its objective, and with it the
+lower bound and the gap, can be off by up to that error, so the run log's summary then labels the bound "from
+a near-optimal master" with the largest such error instead of "valid". Each `η_r` is lower-bounded by a large-NEGATIVE finite floor (NOT a
 hard `η ≥ 0`): FlexTool region costs can be negative, so a blind zero floor
 could cut off the optimum; the finite floor is a provably valid global
 under-estimate that keeps the cut-less iter-0 master optimal.
@@ -264,10 +298,9 @@ incumbent `UB`, and the current gap; the orchestrator also prints a final
 convergence + LB/UB sandwich summary. The same data is available on the
 returned `BendersResult`:
 
-- `BendersResult.iteration_log` — per-iteration dicts (LB / UB / gap
-  trajectory)
+- `BendersResult.iterations` — the number of outer iterations
 - `BendersResult.lower_bound` / `upper_bound` / `gap` — final values
-- `BendersResult.region_objectives` — per-region recourse cost at the
+- `BendersResult.region_costs` — per-region recourse cost at the
   incumbent
 - `BendersResult.converged` — True iff the gap dropped below `tol`
   before the iteration cap
@@ -333,10 +366,11 @@ through to the monolithic path** under the same solve name and the same
   region `WarmProblem`s are gone) and two console lines,
   `[benders <s>] final solve: the whole model with these investments fixed`
   and the `--benders-final-solve off` hint.
-- Cold build only (`warm_active = False`); on HiGHS forced through the
-  MPS subprocess (`_save_memory = True`), so a killed or out-of-memory
-  child is a failed final solve, not a lost run; commercial solvers take
-  their normal cold path with the solve's own options.
+- Cold build only (`warm_active = False`), solved on the solve's own path:
+  in process, or with `--save-memory` (HiGHS) in the MPS subprocess, where a
+  killed or out-of-memory child is a failed final solve, not a lost run;
+  commercial solvers take their normal cold path with the solve's own
+  options.
 - `pin_invest_decisions(pb, bres.invest_solution_vars)`
   (`engine/solve/_benders_final.py`) right after `build_flextool`, before
   Layer 2: `v_invest` / `v_divest` / `v_divest_built` / `v_extend` (`_p`,
@@ -379,7 +413,7 @@ through to the monolithic path** under the same solve name and the same
 |---|---|---|
 | `full` | Final solve accepted | Every table, the full handoff |
 | `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
-| `none` | No incumbent, or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
+| `none` | No incumbent (a failed slice write stops the run) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
 
 The slice and, as the last step, the step's `flex_data` realize no dispatch
 (`_benders_slice.without_dispatch`: `realized_dispatch` emptied), so the
@@ -406,10 +440,6 @@ dispatch plot groups and every table with a `time` level are left out, and
 Benders upper bound) with the investment and fixed cost lines only.  A run
 without such Benders periods writes every table, empty ones too.
 
-The `--region <GROUP_NAME>` flag is a separate, filter-only entry
-point that emits a per-region input directory and exits without
-solving — useful for inspecting how the rewriter sees a given region.
-
 ### 2.10 Reference implementation
 
 | Symbol | Module |
@@ -426,7 +456,7 @@ solving — useful for inspecting how the rewriter sees a given region.
 | `master_network_data` (network-only reduced FlexData for the master) | `flextool/engine/solve/_region_filter/_master_network.py` |
 | `RegionSplit`, `HalfFlow` | `flextool/engine/solve/_region_filter/_regions.py` |
 | `split` | `flextool/engine/solve/_region_filter/_split.py` |
-| `load_decomposition_method` (reads ``decomposition_method`` from the provider's `input/p_group_decomposition`) | `flextool/engine/solve/_region_filter/_regions.py` |
+| `benders_regions` (the scenario's `benders_regional` groups, from the provider's `input/p_group_decomposition`) | `flextool/engine/solve/_region_filter/_regions.py` |
 | `WarmProblem.add_cut_row` / `add_recourse_col` / `solve(retry_on_unknown=…)` | `polar_high` (external) |
 
 The per-solve routing lives in `flextool/engine/solve/_orchestration/_cascade.py`
@@ -491,17 +521,19 @@ ignored with a warning.
 
 ### 3.3 Block layout and coarse steps
 
-`emit/_blocks.py` (production) and its port `BlockLayout.build` (in
-`_block_layout.py`) emit the per-solve block frames:
+`emit/_blocks.py` emits the per-solve block frames, and
+`params/_block_layout.BlockLayout.load_from_solve_data` loads them:
 
 - `entity_block` — `(entity, block)`: each node's group, else `default`
-- `block_step_duration` — `(block, period, step, step_duration)`
-- `overlap_set`, `block_step_previous`, `block_period_time_first/_last`
+- `block_duration` — `(block, step_duration)`: each block's nominal step
+- `block_step_duration` — `(block, period, step, step_duration)`: the
+  default block's steps (the solve's own)
+- `block_period_time_last` — the default block's last step of each period
 
 The model reads the node → group map and the group step durations from
 these frames and the default block's period boundaries
-(`nodeState_last_dt`).  The per-block aggregated timelines of the coarse
-blocks are a plain chunking of each period and do not feed the model.
+(`nodeState_last_dt`).  No per-group timeline is written: a coarse node's
+steps are cut from the solve's own steps (below).
 
 The coarse steps come from one place, `params._coarse.coarse_node_frames`,
 called at the end of `load_flextool` for every solve, roll, nested and

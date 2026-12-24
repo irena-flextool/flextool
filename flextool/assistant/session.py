@@ -1,4 +1,4 @@
-"""The agent loop (P1 §6): one question in, model requests and tool calls until the model answers.
+"""The agent loop: one question in, model requests and tool calls until the model answers.
 
 A :class:`Session` holds one conversation with one model.  :meth:`Session.run_turn` runs in a worker thread
 (:class:`TurnWorker`): it appends the question (with the context block when it changed), asks the model, runs the
@@ -9,7 +9,7 @@ declined by the provider, stopped by the user, too many, FlexTool closed), and a
 without calls.
 
 **Provider data** (thinking blocks, signatures) is replayed only while the history before it is byte-identical to
-the request that produced it.  The history is append-only except at the *compaction points* (P1-D7), where the
+the request that produced it.  The history is append-only except at the *compaction points*, where the
 provider data of every message is dropped (in the middle of a turn, the current part's tool calls keep theirs:
 Gemini checks the current turn's thought signatures):
 
@@ -20,15 +20,15 @@ Gemini checks the current turn's thought signatures):
 * a resumed conversation whose instructions or tools changed (``system_hash`` / ``tools_hash``) or that was held
   with another model (ids re-mapped too);
 * a switch of model or provider (:meth:`Session.switch`);
-* a request that would not fit the model's context (P3 §4.4, below).
+* a request that would not fit the model's context (below).
 
-**What a request carries** (P3 §4.7) depends on the level, not on what is stored (the conversation keeps every
+**What a request carries** depends on the level, not on what is stored (the conversation keeps every
 message): advanced sends the whole conversation; standard sends each earlier question with its final answer as plain
 text, and the current question's tool calls and results; basic the same with only the last two earlier questions.
 Collapsed earlier questions carry no provider data, and the latest context block is put at the start of the
 current question.  Within one request sequence the history before replayed provider data stays byte-identical.
 
-**Continuation** (P3 §4.7): when a question reaches its step or tool call limit and the level allows another part,
+**Continuation**: when a question reaches its step or tool call limit and the level allows another part,
 the model is asked (without tools, its text not shown) for a short note of what it found and the next step, ending
 with the numbers of the tool results to keep.  The question then goes on with a fresh context: the question, the
 note and the kept results (at most a step's calls, each within the result caps) in one user message, with new
@@ -39,7 +39,7 @@ answer from what the model has and the "kept trying the same steps" line.  :clas
 continuations, standard one, advanced none (fewer on the free plan, :data:`~flextool.assistant.budget.
 FREE_TIER_BUDGETS`).
 
-**Budget** (P3 §4, :class:`~flextool.assistant.budget.Budget`): with a budget, before every request whose window is
+**Budget** (:class:`~flextool.assistant.budget.Budget`): with a budget, before every request whose window is
 known (or the assumed local one) the session estimates the request (:func:`~flextool.assistant.budget.
 request_tokens`, corrected by the prompt tokens the provider reported for earlier requests).  A request that would
 not fit 95 % of the window with its answer is shortened first — earlier turns' tool results (a compaction point);
@@ -226,7 +226,7 @@ class Session:
         """*budget* sets the compaction rhythm (unless *compaction_every* / *keep_recent_turns* are given), the
         pre-send fit and the free plan.  *free_tier_hint(route_key)* is asked when a rate limit the provider named
         a wait for ends a question with the free plan off (the route's usage-ledger key); it answers whether the
-        free-plan hint should be shown (once per route, P3 §4.6).  *pacer* paces the requests (default the
+        free-plan hint should be shown (once per route).  *pacer* paces the requests (default the
         process's; a backend that paces itself, the window's gate, brings its own).  *on_attempt_error* is told of
         every request attempt that ended in an error, retried or not (the calibration keeps what the provider
         said).  *on_checkpoint* gets a snapshot (plain JSON data) just before each request is sent: the state after
@@ -296,7 +296,7 @@ class Session:
         self.prefix_key = prefix_key(self.system, self.tools)
         self.error_ctx = ErrorContext(preset_id=preset.id, provider=self.route.label, model=backend.origin[2])
         self.ledger_key = ledger_key(preset.id, backend.origin[1], forwarded_to=self.route.forwarded_to)
-        # Pacing (P1 §5.1): the window's gate paces inside its slot with its own pacer; else the session does.
+        # Pacing: the window's gate paces inside its slot with its own pacer; else the session does.
         self._paced_by_backend = bool(getattr(type(backend), "paces", False))
         self.pacer = backend.pacer if self._paced_by_backend else (self._pacer or PROCESS_PACER)
         self.pace_key = pace_key(backend.origin)
@@ -349,9 +349,9 @@ class Session:
     def _compact(self, keep_after: int, keep_calls_from: int | None = None) -> None:
         """Replace each tool result of a turn up to *keep_after* by a short note, and drop all provider data —
         except, from the message at *keep_calls_from* on (a compaction in the middle of a turn: the current part),
-        the tool calls' own data (Gemini's thought signatures, which Gemini checks for the current turn's calls;
-        review G11, C5-8).  Message data (Anthropic's thinking blocks, reasoning details) is always dropped: a
-        provider that replays it rejects it once the history before it changed (P1-D7).  So is Ollama's reasoning
+        the tool calls' own data (Gemini's thought signatures, which Gemini checks for the current turn's calls).
+        Message data (Anthropic's thinking blocks, reasoning details) is always dropped: a provider that replays
+        it rejects it once the history before it changed.  So is Ollama's reasoning
         text (:data:`~flextool.assistant.llm_adapter.REASONING_TEXT_KEY`): after a compaction in the middle of a
         turn, the requests go without the reasoning of this turn's earlier calls."""
         calls: dict[str, ToolCall] = {}
@@ -379,7 +379,7 @@ class Session:
 
     def _save(self) -> None:
         """Save the conversation.  A save that fails is logged and said once at the end of the turn, never fails
-        an answer (review G11, C5-3); a file of a newer FlexTool makes the conversation read-only."""
+        an answer; a file of a newer FlexTool makes the conversation read-only."""
         if self.store is None:
             return
         conv = self.conversation
@@ -413,8 +413,8 @@ class Session:
 
     def _drop_dangling_control(self) -> None:
         """Drop the session's own user messages at the end of the history: the model did not answer them (the
-        request failed or was stopped).  A question then never merges into one (review G11, C5-1); a stopped
-        question still goes with the next one (P1 m12)."""
+        request failed or was stopped).  A question then never merges into one; a stopped
+        question still goes with the next one."""
         while self.messages and self.messages[-1].role == "user" and self.messages[-1].kind in CONTROL_KINDS:
             self.messages.pop()
 
@@ -446,7 +446,7 @@ class Session:
             self._last_block = block
         last = self.messages[-1] if self.messages else None
         if last is not None and last.role == "user":
-            # The previous question got no answer: one user message, so the history alternates (m12).
+            # The previous question got no answer: one user message, so the history alternates.
             self.messages[-1] = dataclasses.replace(last, text=f"{last.text}\n\n{text}", turn=turn, kind="")
         else:
             self.messages.append(Message("user", text, turn=turn))
@@ -484,7 +484,7 @@ class Session:
         return first
 
     def _sent(self, turn: int) -> list[Message]:
-        """The messages a request of *turn* carries (P3 §4.7): the stored history for advanced; else each earlier
+        """The messages a request of *turn* carries: the stored history for advanced; else each earlier
         question with its final answer as text (basic: the last two), then the current part.  A fresh part never
         carries the earlier parts of its turn.  When the latest context block is in none of the messages sent, it
         starts the current part."""
@@ -549,7 +549,7 @@ class Session:
                     raise self._still_too_long(err) from err
                 raise
             self._record(reply.usage, turn_usage, emit)
-            # A note reached the model when an answered request carried it in full (review G7, C3-n5): assigned,
+            # A note reached the model when an answered request carried it in full: assigned,
             # so a note that has left the history (answers-only history, a fresh part) is sent in full again.
             self.ctx.notes_sent = unit_wording.delivered_notes((m.text for m in req.messages), self.ctx.redact)
             reported = budget_module.reported_prompt_tokens(reply.usage)
@@ -581,20 +581,20 @@ class Session:
 
     def _free_tier_hint(self, emit: OnEvent) -> None:
         """The free-plan hint when a rate limit with a named wait ends a question with the free plan off, once per
-        route (P3 §4.6)."""
+        route."""
         if self._hint_asked or self.free_tier_hint is None or (self.budget is not None and self.budget.free_tier):
             return
         self._hint_asked = True
         if self.free_tier_hint(self.ledger_key):
             emit(Notice(SESSION_MESSAGES["free_plan_hint"]))
 
-    # --- the pre-send fit (P3 §4.4) -------------------------------------------------------------------------------
+    # --- the pre-send fit -------------------------------------------------------------------------------
     def _max_output(self) -> int:
         return self.caps.max_output_tokens or self.preset.default_max_output_tokens
 
     def _fits(self, tool_choice: Literal["auto", "none"]) -> bool:
         assert self.budget is not None
-        # The tool-less request to an endpoint that takes no tool_choice goes without the schemas (FU-1).
+        # The tool-less request to an endpoint that takes no tool_choice goes without the schemas.
         tokens = budget_module.request_tokens(self._request(tool_choice), self.correction, self.backend.origin,
                                               schemas=schemas_sent(self.preset, tool_choice))
         return budget_module.fits(tokens, self._max_output(), self.budget.window)
@@ -659,7 +659,7 @@ class Session:
 
     def _keep_notes(self, placeholder: str, text: str) -> str:
         """The short note of a compacted result, followed by the session notes the result held in full: a later
-        result that names a note by its key only never loses the note (review G7, G7-D3)."""
+        result that names a note by its key only never loses the note."""
         kept = unit_wording.notes_in(text, self.ctx.redact)
         return " ".join([placeholder, *kept])
 
@@ -669,7 +669,7 @@ class Session:
 
     def _still_too_long(self, cause: LLMError | None) -> LLMError:
         if cause is not None and cause.message_key == "tpm_too_large":
-            # The per-minute token limit, not the model's context window (review G9, C4-m8): the provider's words.
+            # The per-minute token limit, not the model's context window: the provider's words.
             err = make_error(ContextTooLong, "tpm_too_large", self.error_ctx,
                              message_fields={"text": cause.fields.get("text", "")})
         else:
@@ -803,7 +803,7 @@ class Session:
             self._live = None
             try:
                 return self._turn(user_text, on_event, cancel)
-            except Exception as exc:  # noqa: BLE001 — every turn ends with a result (review G11, C5-3)
+            except Exception as exc:  # noqa: BLE001 — every turn ends with a result
                 return self._fault(exc, on_event, cancel)
             finally:
                 self._cancel = None
@@ -834,7 +834,7 @@ class Session:
                 emit = self._emitter(on_event, cancel)
                 self._live = (state, turn_usage, emit)
                 return self._loop(self._turn_no, state, turn_usage, emit, cancel, pending)
-            except Exception as exc:  # noqa: BLE001 — every turn ends with a result (review G11, C5-3)
+            except Exception as exc:  # noqa: BLE001 — every turn ends with a result
                 return self._fault(exc, on_event, cancel)
             finally:
                 self._cancel = None
@@ -880,7 +880,7 @@ class Session:
     def _turn(self, user_text: str, on_event: OnEvent, cancel: threading.Event) -> TurnResult:
         emit = self._emitter(on_event, cancel)
         # The session's own message that got no answer (a conversation saved before this rule): dropped, not merged
-        # into the question.  The stopped question then goes with the next one (P1 m12).
+        # into the question.  The stopped question then goes with the next one.
         self._drop_dangling_control()
         last = self.messages[-1] if self.messages else None
         unanswered = last is not None and last.role == "user"
@@ -931,7 +931,7 @@ class Session:
                 state.part_rounds += 1
                 if reply.message is None or (not reply.message.text.strip() and not reply.message.tool_calls
                                              and reply.stop not in ("length", "refused")):
-                    # Nothing to keep: a blank answer is not stored, so no request ever carries it (C5-9).
+                    # Nothing to keep: a blank answer is not stored, so no request ever carries it.
                     self._drop_dangling_control()
                     self._save()
                     return self._fail(ProviderError(SESSION_MESSAGES["empty"], provider=self.route.label), "",
@@ -950,7 +950,7 @@ class Session:
                         self._answer_all(calls, "cut_off_call" if reply.stop == "length" else "declined_call",
                                          turn)
                     elif not message.text.strip():
-                        self.messages.pop()         # a blank cut-off answer is not kept (C5-9)
+                        self.messages.pop()         # a blank cut-off answer is not kept
                         self._drop_dangling_control()
                     self._save()
                     return self._fail(self._stop_error(reply), state.final_text, state.rounds, turn_usage, state,
@@ -992,7 +992,7 @@ class Session:
     # --- checkpoints (the calibration's run --resume) ------------------------------------------------------------
     def request_sha256(self, req: Request) -> str:
         """``sha256`` of what *req* sends: the backend's request body without its ``stream`` and ``stream_options``
-        fields (a whole answer and a streamed one carry the same history, CAL-D5), else the request itself."""
+        fields (a whole answer and a streamed one carry the same history), else the request itself."""
         return hashlib.sha256(_canonical(self._request_data(req, whole=False)).encode("utf-8")).hexdigest()
 
     def _request_data(self, req: Request, *, whole: bool) -> object:
@@ -1085,7 +1085,7 @@ class Session:
                 raise CheckpointMismatch("request")
             self._resumed = (state, turn_usage, pending)
 
-    # --- continuation with a fresh context (P3 §4.7) ----------------------------------------------------------
+    # --- continuation with a fresh context ----------------------------------------------------------
     def _carry_limit(self) -> int:
         """At most this many tool results go into a fresh part: one step's calls (and the planned results)."""
         n = self.caps.max_calls_per_round
@@ -1127,7 +1127,7 @@ class Session:
         self.messages.append(Message("user", _note_request_text(candidates), turn=turn, kind="note_request"))
         self._fit(turn, True, state, emit)
         # The fit may have shortened some of them: the model is offered only the results it can still see, numbered
-        # as it sees them (review G11, C5-11).  Fewer lines only shorten the request, so it still fits.
+        # as it sees them.  Fewer lines only shorten the request, so it still fits.
         fitted = self._candidates(state)
         if fitted != candidates:
             candidates = fitted
@@ -1137,7 +1137,7 @@ class Session:
 
     def _note(self, turn: int, cancel: threading.Event, emit: OnEvent, turn_usage: list[Usage], state: _TurnState,
               resumed: _Pending | None) -> bool:
-        """The note request (*resumed*: a restored checkpoint's) and the start of the next part (P3 §4.7); the
+        """The note request (*resumed*: a restored checkpoint's) and the start of the next part; the
         results the note may keep are ``state.note_candidates``."""
         def quiet(event: Event) -> None:            # the note is for the next part, not for the user
             if not isinstance(event, (TextDelta, ToolCallStarted)):
@@ -1157,7 +1157,7 @@ class Session:
             return False
         note = dataclasses.replace(reply.message, turn=turn, kind="note")
         if not note.text.strip() and not note.tool_calls:
-            # A blank note (only whitespace) is not kept, so no request carries an empty assistant message (C5-9).
+            # A blank note (only whitespace) is not kept, so no request carries an empty assistant message.
             self.messages.pop()
             self._save()
             return False
@@ -1224,7 +1224,7 @@ class Session:
               emit: OnEvent) -> TurnResult:
         self._save_notices(emit)
         if state.repeated:
-            emit(Notice(SESSION_MESSAGES["repeated"]))      # the question ended because of the repeat (C5-14)
+            emit(Notice(SESSION_MESSAGES["repeated"]))      # the question ended because of the repeat
         return TurnResult(text, False, err, rounds, usage, state.requests, state.total_calls, state.part - 1,
                           state.repeated)
 
@@ -1301,7 +1301,7 @@ class TurnWorker:
                 # in plain words all the same (a result without an error and not ok: nothing was asked).
                 events(Notice(str(exc)))
                 result = TurnResult("", False, None, 0)
-            except BaseException as exc:  # noqa: BLE001 — on_done is always called (review G11, C5-3)
+            except BaseException as exc:  # noqa: BLE001 — on_done is always called
                 logger.error("The AI assistant's turn failed", exc_info=exc)
                 err = cancelled() if cancel.is_set() else internal_fault(exc)
                 result = TurnResult("", False, err, 0)

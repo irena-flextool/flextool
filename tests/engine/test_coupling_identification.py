@@ -6,10 +6,6 @@ The cross-region coupling identification machinery
 it splits a whole-system model into regions and matches each cross-region
 arc's export half-flow columns to the importing region's columns.  These
 tests pin that contract on the LH2 three-region fixture.
-
-(Previously lived in ``test_lagrangian.py``; the subgradient driver
-``solve_lagrangian`` and its tests were deleted with the Benders
-replacement — Phase 4 Chunk C.)
 """
 from __future__ import annotations
 

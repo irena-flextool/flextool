@@ -6,7 +6,10 @@ file written by ``polar_high.Problem.build_only``, runs HiGHS with the
 caller's options, writes a solution file the parent reads back.
 
 Intentionally imports nothing from the rest of FlexTool so the child
-process's Python footprint stays small.  Only depends on ``highspy``.
+process's Python footprint stays small.  Only depends on ``highspy`` (and
+numpy for the solved-space counters).  A solve HiGHS leaves ``Unknown``
+sends its status and feasibility counters (``--diagnostics``), so the
+parent judges it as the in-process acceptance check does.
 """
 from __future__ import annotations
 
@@ -62,8 +65,18 @@ def _option_value(h: object, name: str, default: object) -> object:
 
 def solved_space_primal_feasible(h: object, highspy: object) -> bool | None:
     """Whether the primal solution on *h* is feasible in the user-scaled problem HiGHS solved: no column or row
-    is further than the primal feasibility tolerance outside its bounds there.  ``None`` when HiGHS applied no
-    user scaling (its own verdict is then in that space already) or there is no primal solution.
+    is further than the primal feasibility tolerance outside its bounds there (:func:`solved_space_primal_infeasibilities`).
+    ``None`` when HiGHS applied no user scaling (its own verdict is then in that space already) or there is no
+    primal solution."""
+    counted = solved_space_primal_infeasibilities(h, highspy)
+    return None if counted is None else counted[0] == 0
+
+
+def solved_space_primal_infeasibilities(h: object, highspy: object) -> tuple[int, float] | None:
+    """``(number, largest)`` of the primal infeasibilities of the solution on *h* in the user-scaled problem HiGHS
+    solved: the columns and rows further than the primal feasibility tolerance outside their bounds there, and the
+    largest distance outside a bound of any column or row.  ``None`` when HiGHS applied no user scaling (its own
+    counters are then in that space already) or there is no primal solution.
 
     HiGHS's ``user_bound_scale = N`` multiplies the bounds and values of the continuous columns and of every
     row by ``2**N``; after the solve it divides them back and judges feasibility again with the same tolerance,
@@ -93,9 +106,10 @@ def solved_space_primal_feasible(h: object, highspy: object) -> bool | None:
         kinds = lp.integrality_
         semi = (highspy.HighsVarType.kSemiContinuous, highspy.HighsVarType.kSemiInteger)
         if any(t in semi for t in kinds):
-            return None  # HiGHS judges semi-variables by their own rule; keep its verdict
+            return None  # HiGHS judges semi-variables by their own rule; keep its counters
         continuous = np.array([t == highspy.HighsVarType.kContinuous for t in kinds], dtype=bool)
         col_factor = np.where(continuous, factor, 1.0)
+    count, largest = 0, 0.0
     for lower, upper, value, scale in (
         (lp.col_lower_, lp.col_upper_, solution.col_value, col_factor),
         (lp.row_lower_, lp.row_upper_, solution.row_value, factor),
@@ -105,9 +119,44 @@ def solved_space_primal_feasible(h: object, highspy: object) -> bool | None:
         val = np.asarray(value, dtype=np.float64) * scale
         outside = (val < lo - tolerance) | (val > up + tolerance)
         residual = np.where(val > up, val - up, np.where(val < lo, lo - val, 0.0))
-        if np.any(outside & (residual > tolerance)):
-            return False
-    return True
+        count += int(np.count_nonzero(outside & (residual > tolerance)))
+        if residual.size:
+            largest = max(largest, float(residual.max()))
+    return count, largest
+
+
+def solve_diagnostics(h: object, highspy: object) -> dict:
+    """The facts the parent's acceptance check reads for a solve HiGHS could not certify (``kUnknown``): the fields of
+    polar-high's ``SolveDiagnostics`` (the in-process check reads the same from the live handle) as a JSON object,
+    and the ``primal_feasibility_tolerance`` the check scales its limits by.  The user-scaled primal counters are
+    :func:`solved_space_primal_infeasibilities` (absent without user scaling: HiGHS's own counters are then in the
+    space it solved); the objective leaves out the MPS's objective constant, as the solution file does."""
+    import math
+
+    info = h.getInfo()
+    status = h.getModelStatus()
+    feasible = highspy.SolutionStatus.kSolutionStatusFeasible
+    mip_gap = float(info.mip_gap)
+    facts = {
+        "model_status_name": status.name,
+        "primal_feasible": info.primal_solution_status == feasible,
+        "dual_feasible": info.dual_solution_status == feasible,
+        "num_primal_infeasibilities": int(info.num_primal_infeasibilities),
+        "num_dual_infeasibilities": int(info.num_dual_infeasibilities),
+        "max_primal_infeasibility": float(info.max_primal_infeasibility),
+        "max_relative_primal_infeasibility": float(info.max_relative_primal_infeasibility),
+        "max_dual_infeasibility": float(info.max_dual_infeasibility),
+        "primal_dual_objective_error": float(info.primal_dual_objective_error),
+        "objective_value": float(info.objective_function_value),
+        "mip_gap": None if math.isnan(mip_gap) or math.isinf(mip_gap) else mip_gap,
+        "user_bound_scale": int(_option_value(h, "user_bound_scale", 0) or 0),
+        "user_objective_scale": int(_option_value(h, "user_objective_scale", 0) or 0),
+        "primal_feasibility_tolerance": float(_option_value(h, "primal_feasibility_tolerance", 1e-7)),
+    }
+    counted = solved_space_primal_infeasibilities(h, highspy)
+    if counted is not None:
+        facts["user_scaled_num_primal_infeasibilities"], facts["user_scaled_max_primal_infeasibility"] = counted
+    return facts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -139,6 +188,11 @@ def main(argv: list[str] | None = None) -> int:
         "--primal-feasible", type=Path, default=None,
         help="Optional output text file: 1 or 0, whether a solve stopped by a limit has a primal solution "
              "feasible in the user-scaled problem HiGHS solved; written only when user scaling was applied",
+    )
+    parser.add_argument(
+        "--diagnostics", type=Path, default=None,
+        help="Optional output JSON file with the solve's status and feasibility counters (solve_diagnostics); "
+             "written only when HiGHS could not certify optimality (status Unknown)",
     )
     options = parser.add_mutually_exclusive_group()
     options.add_argument(
@@ -241,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         # The relative MIP gap the solve stopped at, for the parent's time-limit warning.  Best-effort: the
         # parent falls back to pointing at the solver log when the file is missing.
         try:
-            args.mip_gap.write_text(repr(float(h.getInfo().mip_gap)))
+            args.mip_gap.write_text(repr(float(h.getInfo().mip_gap)), encoding="utf-8")
         except Exception as exc:
             print(f"WARNING: mip-gap write failed: {exc}", file=sys.stderr)
 
@@ -252,9 +306,17 @@ def main(argv: list[str] | None = None) -> int:
         try:
             feasible = solved_space_primal_feasible(h, highspy)
             if feasible is not None:
-                args.primal_feasible.write_text("1" if feasible else "0")
+                args.primal_feasible.write_text("1" if feasible else "0", encoding="utf-8")
         except Exception as exc:
             print(f"WARNING: primal-feasible write failed: {exc}", file=sys.stderr)
+
+    if args.diagnostics is not None and model_status == highspy.HighsModelStatus.kUnknown:
+        # The parent judges such a solve as the in-process path does (near-optimal acceptance).  Best-effort:
+        # without the file the parent refuses the solve (no diagnostics).
+        try:
+            args.diagnostics.write_text(json.dumps(solve_diagnostics(h, highspy)), encoding="utf-8")
+        except Exception as exc:
+            print(f"WARNING: diagnostics write failed: {exc}", file=sys.stderr)
 
     if args.basis is not None:
         # Best-effort: basis write isn't critical for the parent's
@@ -288,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                 "warm_basis_used": warm_basis_used,
                 "run_time": run_time,
             }
-            args.stats.write_text(json.dumps(stats))
+            args.stats.write_text(json.dumps(stats), encoding="utf-8")
         except Exception as exc:
             print(f"WARNING: stats write failed: {exc}", file=sys.stderr)
 

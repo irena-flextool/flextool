@@ -2,6 +2,9 @@
 
 The header grammar is declared in ``docs/dev/engine.md`` "Equation headers"; :func:`parse_headers` is its
 one reader.  A header that breaks the grammar raises :class:`HeaderGrammarError` naming its file and line.
+
+The parser imports no other FlexTool module, so a tool can load this file by path without the package
+(``tools/related_tests.py``).
 """
 from __future__ import annotations
 
@@ -10,19 +13,17 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from flextool.docs_build import scope
-
 PACKAGE_DIR = Path(__file__).resolve().parents[1]          # .../flextool
 MODEL_DIR = PACKAGE_DIR / "engine" / "model"
-BENDERS_PACKAGE = PACKAGE_DIR / "engine" / "solve" / "_benders"
-BENDERS_FILE = BENDERS_PACKAGE / "_master.py"     # the master: its VAR. / EQ. / OBJ. headers
-BENDERS_TITLE = "Benders decomposition master"
 
 KINDS = ("EQ", "VAR", "OBJ")
 # `{sfx}` is the one declared brace placeholder: the unit-commitment suffix of the online families.
 PLACEHOLDERS: dict[str, tuple[str, ...]] = {"sfx": ("_linear", "_integer")}
 
 _HEADER_RE = re.compile(r"^(?P<indent>[ \t]*)# ─── (?P<kind>[A-Z]+)\. ─── (?P<text>.*?)\s*$")
+# A comment that starts like a header rule and names a kind, but is not one (extra space, missing dot, another rule
+# length or character, another case): an error, or its family would vanish from the page without a word.
+_NEAR_MISS_RE = re.compile(r"^[ \t]*#\s*[─-]+\s*(?:EQ|VAR|OBJ)\b", re.IGNORECASE)
 _ANY_RULE_HEADER_RE = re.compile(r"^[ \t]*# ─── ")
 _CONTINUATION_RE = re.compile(r"^[ \t]*# {13}(?P<text>\S.*?)\s*$")
 _NAMES_LINE_RE = re.compile(r"^names:\s*(?P<names>.+?)\s*$")
@@ -48,7 +49,7 @@ class Header:
     file: str                   # "flextool/engine/model/core/_ramp.py"
     line: int                   # 1-based line of the header in the installed code
     function: str | None        # the enclosing function
-    module: str                 # "core" (a package: one module), "_online", …, "_benders"
+    module: str                 # "core" (a package: one module), "_online", …
 
 
 # ---------------------------------------------------------------------------
@@ -168,10 +169,14 @@ def parse_headers(source: str, file: str, module: str) -> list[Header]:
     i = 0
     while i < len(lines):
         m = _HEADER_RE.match(lines[i])
+        where = f"{file}:{i + 1}"
         if m is None:
+            if _NEAR_MISS_RE.match(lines[i]):
+                raise HeaderGrammarError(
+                    f"{where}: {lines[i].strip()!r} is not a header: write '# ─── EQ. ─── <names> ───' (one space "
+                    "after '#', three '─', the kind in capitals with its dot)")
             i += 1
             continue
-        where = f"{file}:{i + 1}"
         kind = m.group("kind")
         if kind not in KINDS:
             raise HeaderGrammarError(f"{where}: unknown header kind {kind}. (one of {', '.join(KINDS)})")
@@ -316,7 +321,6 @@ def collect_headers() -> dict[str, list[Header]]:
               for h in parse_headers(path.read_text(encoding="utf-8"), _rel(path), module)]
         if hs:
             out[module] = hs
-    out["_benders"] = parse_headers(BENDERS_FILE.read_text(encoding="utf-8"), _rel(BENDERS_FILE), "_benders")
     return out
 
 
@@ -332,20 +336,23 @@ def _md_escape(text: str) -> str:
     return re.sub(r"([\\`*_\[\]<>|#])", r"\\\1", text)
 
 
+def section_title(module: str, first: str) -> str:
+    """The section title of a model module from its docstring's first line *first* (up to a colon, else without the
+    final dot).  A first line naming the local ``specs/`` folder is refused: the page publishes it."""
+    if module == "core":
+        return "Core model"
+    title = (first.split(":", 1)[0] if ":" in first else first.rstrip(".")).replace("``", "")
+    if "specs/" in first or "spec.md" in first:
+        raise ValueError(f"model module {module}: its docstring's first line names a local spec ({first!r}); the "
+                         "formulation page would publish it as the section title")
+    return title
+
+
 def _module_title(module: str) -> tuple[str, str]:
     """(section title, the module docstring's first line)."""
-    if module == "_benders":
-        path = BENDERS_PACKAGE / "__init__.py"
-    else:
-        path = module_files(module)[0]
-    doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
+    doc = ast.get_docstring(ast.parse(module_files(module)[0].read_text(encoding="utf-8"))) or ""
     first = doc.strip().splitlines()[0] if doc.strip() else ""
-    if module == "core":
-        return "Core model", first
-    if module == "_benders":
-        return BENDERS_TITLE, first
-    title = first.split(":", 1)[0] if ":" in first else first.rstrip(".")
-    return title.replace("``", ""), first
+    return section_title(module, first), first
 
 
 def _render_notes(notes: str) -> list[str]:
@@ -404,6 +411,8 @@ def section_text(markdown: str, title: str) -> str:
 
 def render_formulation(markdown_root: Path) -> str:
     """The formulation page (Markdown)."""
+    from flextool.docs_build import scope
+
     engine_md = (markdown_root / scope.ENGINE_DOC).read_text(encoding="utf-8")
     preamble = section_text(engine_md, scope.FORMULATION_PREAMBLE_SECTION)
     out = [

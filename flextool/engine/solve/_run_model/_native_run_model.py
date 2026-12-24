@@ -39,6 +39,7 @@ from flextool.engine.solve._realized_overlap import (
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
+    spans_of_time_index,
     split_period_hours,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
@@ -54,7 +55,7 @@ from flextool.engine.solve._recursive_solve import (
     ParentSolveInfo,
     RecursiveSolveBuilder,
 )
-from flextool.engine.solve._stochastic import StochasticSolver, realized_analysis_times
+from flextool.engine.solve._stochastic import RealizedTimes, StochasticSolver
 from flextool.engine.solve import _carry_routing
 from flextool.engine.solve import _realization
 from flextool.engine.solve import _realization_tail
@@ -98,11 +99,10 @@ from flextool.engine.solve._run_model._nested_storage import (
     _check_borrowed_start,
     _nested_end_rows,
     check_plan_periods,
-    follow_nodes,
     log_plan_shortfall,
     note_long_duration,
-    plan_nodes,
     _record_model_start,
+    _restart_nodes,
     _sequence_match_rows,
 )
 from flextool.engine.solve._run_model._run_timelines import (
@@ -127,8 +127,8 @@ def native_run_model(state, solver) -> int:
         state: ``RunnerState`` carrier — paths, solve config, timeline,
             handoffs, logger.  Either the flextool ``RunnerState`` or
             the native :class:`flextool.engine.input._solve_state.RunnerState`
-            shape; optional fields (``timing_recorder``, ``auto_scale``)
-            are tolerated via ``getattr``.
+            shape; the optional field ``timing_recorder`` is
+            tolerated via ``getattr``.
         solver: A :class:`SolverRunner` subclass.  In the native cascade
             this is ``_PolarHighCascadeSolver`` defined inside
             :func:`._orchestration._cascade._drive_cascade`.
@@ -350,9 +350,11 @@ def native_run_model(state, solver) -> int:
     # 3.5 Resolve realized-dispatch overlap across solves (LAST-WINS).
     #
     # ``realized_time_lists`` is authoritative only HERE — the stochastic
-    # pass above re-derives it.  When two solves realize the same
-    # (period, timestep), the LATER solve in cascade order wins: it keeps
-    # the cell and the earlier solve's claim is dropped.  This is the
+    # pass above re-derives it.  When two solves realize the same time of
+    # a period (compared on the base timeline), the LATER solve in cascade
+    # order wins: it keeps the cell and the earlier solve's claim is
+    # dropped (a later solve that covers only a part of an earlier step:
+    # an error).  This is the
     # maintainer-directed resolution ("the lower level / later solve
     # wins") and makes each solve's persisted realized slice disjoint, so
     # the downstream multi-solve output union stays a clean concat.
@@ -382,8 +384,18 @@ def native_run_model(state, solver) -> int:
         }
         for _s in realized_time_lists
     }
+    # The run's time index places each step on its period's base timeline, so solves with differently aggregated
+    # steps (new_stepduration) compare by time, not by step name (item 1072).
+    _time_args = dict(
+        complete_solve=complete_solve,
+        timesets_used_by_solves=state.solve.timesets_used_by_solves,
+        timesets__timeline=state.timeline.timesets__timeline,
+        timelines=state.timeline.timelines,
+        original_timeline=state.timeline.original_timeline,
+    )
+    _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
     _dispatch_overlaps = resolve_realized_dispatch_overlap(
-        realized_time_lists, _realized_period_names,
+        realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
     )
     warn_realized_dispatch_overlaps(
         _dispatch_overlaps,
@@ -416,8 +428,7 @@ def native_run_model(state, solver) -> int:
     # period has that period), each under its complete solve: an error before anything solves.
     check_dispatch_after_investments(state.solve, [
         (complete_solve[_s], _sub_solve_periods.get(_s, [])) for _s in all_solves])
-    # A total CO2 limit needs every solve that has it to see all the model's periods (D54): an error before anything
-    # solves.
+    # A total CO2 limit needs every solve that has it to see all the model's periods: an error before anything solves.
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
@@ -483,12 +494,15 @@ def native_run_model(state, solver) -> int:
         flat_time_start_lists[s] = [(d, ts, READ_FIRST_FLAT) for d in periods for ts in times]
 
     _det_timelines = _solve_timelines(state, all_solves, complete_solve, active_time_lists, deterministic_branches)
+    _det_times: dict[str, RealizedTimes] = {}   # per complete solve: its realized analysis times, found once
     for _s in all_solves:
         _info = deterministic_branches.get(complete_solve[_s])
         _steps = [(_p, _e.timestep) for _p, _ats in active_time_lists[_s].items() for _e in _ats]
         if not _info or not _steps:
             continue
-        _times = realized_analysis_times(_info, _det_timelines[complete_solve[_s]], _steps[0])
+        if complete_solve[_s] not in _det_times:
+            _det_times[complete_solve[_s]] = RealizedTimes(_info, _det_timelines[complete_solve[_s]])
+        _times = _det_times[complete_solve[_s]].at(_steps[0])
         if not _times:
             _name = state.solve.map2d_duplicate_of.get(complete_solve[_s], (complete_solve[_s],))[0]
             raise FlexToolConfigError(
@@ -557,7 +571,7 @@ def native_run_model(state, solver) -> int:
         )
     timer = timer + timing
 
-    # Step 2.5-E Phase A — Provider-routed pdt -> {pd, pt} split.  The
+    # Provider-routed pdt -> {pd, pt} split.  The
     # cascade-input Provider on ``state`` already carries the seeded
     # ``input/pdt_commodity`` / ``input/pdt_group`` frames; the two
     # derived shards land back on the Provider under the same parent-
@@ -594,19 +608,15 @@ def native_run_model(state, solver) -> int:
         state.timeline.original_timeline,
         provider=cascade_input_provider,
     )
+    # The sets the run's input frames alone determine, after the writes above (the timesets, the pd / pt split):
+    # every level Provider is seeded from these, and no sub-solve emits them again.
+    preprocessing_solve_time.emit_run_sets(wf / "input", wf / "solve_data", provider=cascade_input_provider)
 
     # ------------------------------------------------------------------
     # 4b. The run's time index and realized timeline: each sub-solve continues from the latest end state realised
     # before it at its nesting level or deeper (_realized_timeline.RealizedTimeline.state_at).
     # ------------------------------------------------------------------
-    _time_args = dict(
-        complete_solve=complete_solve,
-        timesets_used_by_solves=state.solve.timesets_used_by_solves,
-        timesets__timeline=state.timeline.timesets__timeline,
-        timelines=state.timeline.timelines,
-        original_timeline=state.timeline.original_timeline,
-    )
-    _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
+    # ``_time_index`` (the run's time index) is built at 3.5, where the overlap resolution places the steps.
     _step_clock = StepClock(all_solves, active_time_lists, complete_solve, _time_index)
 
     # The sub-solves whose horizon holds the last step of the entire model (fix_end / fix_start_end pin the end
@@ -656,7 +666,6 @@ def native_run_model(state, solver) -> int:
     # ------------------------------------------------------------------
     # 5. Per-solve loop.
     # ------------------------------------------------------------------
-    first = True
     previous_complete_solve = None
     last_captured_solve: str | None = None
     cached_complete_active_time_lists: dict = {}
@@ -664,7 +673,6 @@ def native_run_model(state, solver) -> int:
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
     _co2_plan_warned: set = set()
-    _logged_fix_start_end_blocks: set = set()
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
     # rolling continuations of one base solve; a key change marks a
@@ -681,7 +689,7 @@ def native_run_model(state, solver) -> int:
         )
         for s in all_solves
     ]
-    # Phase 2 — expose the full pre-planned sequence of level_keys onto
+    # Expose the full pre-planned sequence of level_keys onto
     # ``state`` so the per-solve callback (``_PolarHighCascadeSolver.run``)
     # can answer the "is there another solve of THIS level coming?"
     # question used by the warm-path per-level retention slim.  Empty
@@ -830,7 +838,7 @@ def native_run_model(state, solver) -> int:
         # else: existing Provider — already seeded; per-iter writers
         # below will overwrite their own keys in place.
         # Resolve nesting parent's complete-solve name; reused below by
-        # the parent-handoff translator call (see Phase 4.1e).
+        # the parent-handoff translator call.
         _parent_solve_for_carriers = parent_roll.get(solve)
         _parent_complete_for_carriers = (
             complete_solve.get(_parent_solve_for_carriers)
@@ -925,9 +933,8 @@ def native_run_model(state, solver) -> int:
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_RP_STORAGE_WINDOW,
                                pl.DataFrame({"value": [] if _rp_window is None else [_rp_window]},
                                             schema={"value": pl.Float64}))
-        pb_time, pb_succ = make_period_block(active_time_lists[solve])
         solve_writers.emit_period_block(
-            pb_time, pb_succ,
+            make_period_block(active_time_lists[solve]),
             provider=sub_solve_provider,
         )
 
@@ -991,12 +998,6 @@ def native_run_model(state, solver) -> int:
             str(wf / "solve_data/p_years_represented.csv"),
             provider=sub_solve_provider,
         )
-        solve_writers.emit_period_years(
-            period__branch_lists[solve],
-            years_rep,
-            str(wf / "solve_data/p_discount_years.csv"),
-            provider=sub_solve_provider,
-        )
         solve_writers.emit_current_solve(
             solve, str(wf / "solve_data/solve_current.csv"),
             provider=sub_solve_provider,
@@ -1006,20 +1007,8 @@ def native_run_model(state, solver) -> int:
             _mem_cp("prep_period_writers_done",
                     "prep: period writers done")
 
-        # ---- LP scaling: emit user-set row-scaling state.  The objective
-        # scale (``solve_data/scale_the_objective``) is emitted by the
-        # orchestrator when it resolves the value the LP is built with
-        # (``_orchestration._steps._emit_provider_obj_scale``).
-        solve_writers.emit_p_use_row_scaling(
-            solve,
-            state.solve.use_row_scaling,
-            str(wf / "solve_data/p_use_row_scaling.csv"),
-            provider=sub_solve_provider,
-        )
-
-        if _mem_cp is not None:
-            _mem_cp("prep_scaling_done", "prep: scaling done")
-
+        # The objective scale (``solve_data/scale_the_objective``) is emitted by the orchestrator when it
+        # resolves the value the LP is built with (``_orchestration._steps._emit_provider_obj_scale``).
         solve_writers.emit_first_steps(
             active_time_lists[solve],
             str(wf / "solve_data/first_timesteps.csv"),
@@ -1106,7 +1095,7 @@ def native_run_model(state, solver) -> int:
 
         matching_rows: list[tuple[str, str, str]] = []
         if storage_fix_values_exist:
-            state.logger.info("Nested timeline matching")
+            state.logger.debug("Nested timeline matching")
             matching_map = stochastic_solver.write_timeline_matching_map(
                 active_time_lists[parent_roll[solve]],
                 active_time_lists[solve],
@@ -1137,7 +1126,7 @@ def native_run_model(state, solver) -> int:
             state.logger.debug(
                 "Aggregating timeline and parameters for the new step size"
             )
-            # Step 2.5-E Phase C — route averaged-timeseries reads /
+            # Route averaged-timeseries reads /
             # writes through the cascade-input Provider so the
             # ``solve_data/pt_*`` frames persist across every sub-solve
             # belonging to the same ``complete_solve``.  Legacy code
@@ -1162,7 +1151,7 @@ def native_run_model(state, solver) -> int:
         previous_complete_solve = complete_solve[solve]
 
         # ---- Block data (node -> new_stepduration group) ----
-        # Δ.31: thread the per-sub-solve Provider so the reads find the ``input/*.csv`` frames in memory.  The
+        # Thread the per-sub-solve Provider so the reads find the ``input/*.csv`` frames in memory.  The
         # model's coarse-group frames are built from this layout, so a failure here is an error.
         emit_block_data_for_solve(
             solve=complete_solve[solve],
@@ -1170,7 +1159,6 @@ def native_run_model(state, solver) -> int:
             timeline_config=state.timeline,
             work_folder=wf,
             active_time_list=active_time_lists[solve],
-            default_jump_list=jump_lists[solve],
             provider=sub_solve_provider,
             emit_provider=sub_solve_provider,
         )
@@ -1180,35 +1168,10 @@ def native_run_model(state, solver) -> int:
 
         solve_writers.emit_solve_status(
             first_of_nested_level, last_of_nested_level,
-            nested=True,
-            provider=sub_solve_provider,
-        )
-        last = i == len(solves) - 1
-        solve_writers.emit_solve_status(
-            first, last,
             provider=sub_solve_provider,
         )
         if i == 0:
-            first = False
             solve_writers.emit_empty_investment_file(
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_empty_storage_fix_file(
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_headers_for_empty_output_files(
-                str(wf / "solve_data/costs_discounted.csv"),
-                "param_costs,costs_discounted",
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_headers_for_empty_output_files(
-                str(wf / "solve_data/co2.csv"),
-                "param_co2,model_wide",
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_headers_for_empty_output_files(
-                str(wf / "solve_data/period_capacity.csv"),
-                "period",
                 provider=sub_solve_provider,
             )
 
@@ -1217,7 +1180,7 @@ def native_run_model(state, solver) -> int:
             complete_solve[solve], []
         )
         active_timeset_names = [ts for _, ts in timesets_used]
-        # Phase C — silent degrade.  Replaces the Phase 5 strict check.
+        # Silent degrade.
         # When the active timeset has no representative_period_weights,
         # rewrite the per-solve provider's node__storage_binding_method
         # so the three ``*_blended_weights`` variants degrade to their
@@ -1246,8 +1209,8 @@ def native_run_model(state, solver) -> int:
                                           active_timeset_names=active_timeset_names,
                                           rp_weights=state.timeline.rp_weights, provider=sub_solve_provider)
         # fix_start_end ignores a cyclic binding method: after the downgrades, on the same frame.
-        _fix_start_end_chains_forward(solve=solve, provider=sub_solve_provider, logger=state.logger,
-                                      complete_solve_name=complete_solve[solve], logged=_logged_fix_start_end_blocks,
+        _fix_start_end_chains_forward(solve=solve, provider=sub_solve_provider,
+                                      complete_solve_name=complete_solve[solve],
                                       rp=any(ts in state.timeline.rp_weights for ts in active_timeset_names),
                                       mixed=not all(ts in state.timeline.rp_weights for ts in active_timeset_names))
         # A rolling solve uses bind_within_timeblock as bind_within_period (each period is one timeblock there).
@@ -1377,13 +1340,12 @@ def native_run_model(state, solver) -> int:
         # A nested level starts the nodes its upper solve fixes from the upper plan (borrowed end ⇒ borrowed start):
         # the shallower-state warning of the realized timeline does not name them.
         _upper_fixed = set()
-        # The periods the upper solve hands its plans for to this solve (plans_to_lower_solve_periods, D20).
+        # The periods the upper solve hands its plans for to this solve (plans_to_lower_solve_periods).
         _handed = (state.solve.plan_periods_handed(complete_solve[parent_roll[solve]], complete_solve[solve])
                    if parent_roll.get(solve) is not None else frozenset())
         if parent_handoff is not None:
-            _upper_fixed = {str(n) for _f in ("fix_storage_quantity", "fix_storage_usage", "fix_storage_price")
-                            for n in (_frame_nodes(getattr(parent_handoff, _f, None)))} | plan_nodes(parent_handoff)
-            _upper_fixed |= follow_nodes(parent_handoff, sub_solve_provider, _handed)
+            _upper_fixed = (_restart_nodes(parent_handoff, sub_solve_provider, _handed)
+                            | _frame_nodes(getattr(parent_handoff, "fix_storage_price", None)))
             note_long_duration(state=state, complete_solve_name=complete_solve[solve],
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
                                parent_handoff=parent_handoff, store=_rolling_storage)
@@ -1430,10 +1392,8 @@ def native_run_model(state, solver) -> int:
             state=state, solve=solve, complete_solve_name=complete_solve[solve], instance=_instance_of[solve],
             level_key=_level_key, provider=sub_solve_provider, routed_state=_routed_state,
             closing=storage_solve_at_solve_end[i], instance_at_model_end=_instance_at_model_end[_instance_of[solve]],
-            nested_fixed=(_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
-                          | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None))
-                          | plan_nodes(parent_handoff) | follow_nodes(parent_handoff, sub_solve_provider, _handed))
-            if parent_handoff is not None else set(),
+            nested_fixed=(_restart_nodes(parent_handoff, sub_solve_provider, _handed)
+                          if parent_handoff is not None else set()),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
             extra_rows=_nested_rows, nested_any=_upper_fixed, level=realized_timeline.nesting_level(solve))
@@ -1460,13 +1420,13 @@ def native_run_model(state, solver) -> int:
             # A realization roll releases the reserves with realization_release_method release at its realized steps.
             put_market_fixes(sub_solve_provider, _fixes, realized_steps(realized_time_lists.get(solve, {}))
                              if _market_roll is not None and _market_roll.realization else None)
-        # Phase 5b — external overrides shadow handoff via the
+        # External overrides shadow handoff via the
         # ``override/*`` Provider layer.  The callable is set by
         # external code wrapping the runner (file-watch / ZeroMQ /
         # etc.); default is None (no overrides).  Lands AFTER the
         # sequential + parent handoff translators so override values
-        # take precedence in ``read_handoff_frame`` consumers
-        # (Phase 5a infrastructure).  If the callable raises, the
+        # take precedence in ``read_handoff_frame`` consumers.
+        # If the callable raises, the
         # exception propagates — external code owns clean error
         # reporting.
         _override_provider = getattr(state, "override_provider", None)
@@ -1476,7 +1436,7 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_overrides_to_provider(
                     overrides, sub_solve_provider,
                 )
-                state.logger.info(
+                state.logger.debug(
                     f"[override] applied {len(overrides)} keys at "
                     f"iter={i} solve={complete_solve[solve]}"
                 )
@@ -1519,11 +1479,11 @@ def native_run_model(state, solver) -> int:
                 t_start=_t_preproc_start,
             )
 
-        # Phase 6b — opt-in source-tagging audit dump.  When
+        # Opt-in source-tagging audit dump.  When
         # ``FLEXTOOL_AUDIT_SOURCES=1`` is set in the environment, append
         # every Provider key carrying a non-None source tag to
         # ``<work_folder>/audit_sources.log``.  The override translator
-        # tags its writes with ``source="external_override"`` (Phase 6a);
+        # tags its writes with ``source="external_override"``;
         # other writes leave the source slot empty, so the log captures
         # exactly the externally-injected entries for the just-completed
         # preprocessing pass.  Append mode accumulates across sub-solves.
@@ -1548,7 +1508,7 @@ def native_run_model(state, solver) -> int:
         # per-roll time/memory breakdown visible between solves (the
         # ``Solve cleanup`` snapshot above closes each boundary).
         state.emit_phase_checkpoints_this_iter = True
-        # Phase 2 — expose the current iter's position in the level_keys
+        # Expose the current iter's position in the level_keys
         # sequence so the per-solve callback can decide whether to retain
         # or drop this level's ``Solution.highs`` / ``flex_data_provider``
         # after the per-iter writers run.
@@ -1578,42 +1538,10 @@ def native_run_model(state, solver) -> int:
             state.logger.error(message)
             raise FlexToolSolveError(message)
 
-        # ---- mod-phase timing ingest (legacy diagnostic) ----
-        if timing_recorder is not None:
-            mod_phases_path = wf / "solve_data" / "mod_phases.csv"
-            if mod_phases_path.exists():
-                try:
-                    with open(mod_phases_path, encoding="utf-8") as _mp:
-                        _reader = csv.DictReader(_mp)
-                        for _row in _reader:
-                            try:
-                                _seconds = float(
-                                    _row.get("seconds", "") or 0.0
-                                )
-                            except ValueError:
-                                continue
-                            _phase_name = (_row.get("phase") or "").strip()
-                            if not _phase_name:
-                                continue
-                            timing_recorder.record(
-                                "solve",
-                                subphase=f"mod_{_phase_name}",
-                                solve=complete_solve[solve],
-                                roll_index=i,
-                                seconds=_seconds,
-                            )
-                except Exception as _exc:  # diagnostic only
-                    state.logger.debug(
-                        f"mod_phases ingest failed for "
-                        f"{complete_solve[solve]}: {_exc}"
-                    )
-
         # In-memory handoff bookkeeping.  ``solver.run`` deposits a
         # polar_high-derived ``SolveHandoff`` into ``state.handoffs`` via
-        # ``build_handoff_from_solution``.  Phase 3 of
-        # specs/provider_consolidation.md deleted the legacy
-        # ``capture_post_solve`` constructor — nothing reads from disk
-        # to overwrite that handoff.
+        # ``build_handoff_from_solution``; nothing reads from disk to
+        # overwrite that handoff.
         if state.handoffs is not None:
             _own_handoff = state.handoffs.get(complete_solve[solve])
             # A roll of a planning stage of a market design (not its realization) is never a predecessor: the next

@@ -2,8 +2,8 @@
 
 The entity classes and the per-entity readers of a parameter (scalar or period map, with its default), the
 ``invest_method`` / ``lifetime_method`` of each entity, the entities that may invest or retire, the lifetime at the
-period a decision comes online and the raw fixed cost; the per-period accumulation walk of the lifetime costs
-(:func:`period_walk_iterator`) and its window to the end of life (:func:`_window_life_to_end_of_life`); the
+period a decision comes online and the raw fixed cost; the window of the lifetime-cost walk
+(:func:`._walks.period_walk_iterator`) to the end of life (:func:`_window_life_to_end_of_life`); the
 registration of the investment and retirement lumps set as values (:func:`_register_invest_lumps`).
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import alias_to_axis, schema_dtype
+from flextool.engine.input._axis_enums import alias_to_axis, keys_utf8, schema_dtype
 from flextool.engine.input._lifetime_roles import (
     LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
@@ -41,8 +41,21 @@ def _entity_class_lf(source: "InputSource") -> pl.LazyFrame:
     Entity classes: ``unit``, ``node``, ``connection``.  ``unit ∪
     connection`` forms flextool's ``process_set``; ``node`` is its own
     class.  The frame supports the per-entity-class gates of the
-    lifetime and annuity readers.
+    lifetime and annuity readers.  Read once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("entity_class",), lambda: _read_entity_class_lf(source))
+
+
+def _run_frame(source: "InputSource", key: tuple, build) -> pl.LazyFrame:
+    """``build()`` (a lazy frame of the reader's data alone, in the live axis-enum vocabulary) collected once per
+    run on the reader under ``key`` (:func:`flextool.engine.input._param_shapes._run_memo_on`), as a lazy frame."""
+    from flextool.engine.input._axis_enums import get_global_axis_enums
+    from flextool.engine.input._param_shapes import _run_memo_on
+    return _run_memo_on(source, key, (get_global_axis_enums(),), lambda: build().collect()).lazy()
+
+
+def _read_entity_class_lf(source: "InputSource") -> pl.LazyFrame:
+    """:func:`_entity_class_lf`, read."""
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
         try:
@@ -59,6 +72,15 @@ def _entity_class_lf(source: "InputSource") -> pl.LazyFrame:
         return pl.LazyFrame(schema={"e": schema_dtype(_enums, "e"),
                                      "ec": pl.Utf8})
     return pl.concat(parts, how="vertical")
+
+
+def _entity_classes_lookup(source: "InputSource") -> tuple[set[str], set[str], set[str]]:
+    """``(process_set, node_set, connection_set)``: the entity names of ``unit ∪ connection`` (flextool's
+    ``process``), of ``node`` and of ``connection`` (for connection-only attributes such as ``is_DC``)."""
+    sets: dict[str, set[str]] = {"unit": set(), "node": set(), "connection": set()}
+    for e, ec in _entity_class_lf(source).collect().iter_rows():
+        sets[ec].add(str(e))
+    return sets["unit"] | sets["connection"], sets["node"], sets["connection"]
 
 
 def _entity_class_lookup_lf(entity_class_lf: pl.LazyFrame) -> pl.LazyFrame:
@@ -83,9 +105,11 @@ def _per_entity_param_lf(source: "InputSource",
                             ) -> pl.LazyFrame:
     """Lazy ``(e, d, value)`` frame from ``unit/node/connection.<param>``.
 
-    The per-(entity, period) cascade in lazy form (used for ``fixed_cost``;
-    lifetime, investment cost, salvage value and interest rate are read
-    through :func:`._period_values.ed_values_on`):
+    The per-(entity, period) cascade in lazy form (used for ``fixed_cost``,
+    ``existing``, ``construction_lead_time`` and ``virtual_unitsize``, and
+    for which entities give a ``lifetime_technical``; lifetime, investment
+    cost, salvage value and interest rate are read through
+    :func:`._period_values.ed_values_on`):
 
     * Per-period (Map) rows produce ``(e, d, value)`` rows directly.
     * Scalar rows produce ``(e, value)`` rows with ``d`` null;
@@ -95,9 +119,21 @@ def _per_entity_param_lf(source: "InputSource",
     rows that need broadcasting.  ``d`` is null on scalar rows.
 
     A stochastic branch period inherits its anchor's explicit row here
-    (unconditionally, not only under recourse — #63): see the matching
-    comment in :func:`._existing._per_entity_param_lf`.
+    (unconditionally, not only under recourse — #63): a branch period is
+    never itself authored, so without this every per-period ``existing``
+    / ``construction_lead_time`` / ``virtual_unitsize`` row would be
+    invisible in every branch and fall back to the ``fill`` of
+    :func:`_resolve_per_period_lf`.
+
+    Read once per run and set of active branch-anchor pairs (:func:`_run_frame`).
     """
+    from flextool.engine.preprocess.params._branch import active_branch_anchor_key
+    return _run_frame(source, ("per_entity_param", parameter_name, active_branch_anchor_key()),
+                      lambda: _read_per_entity_param_lf(source, parameter_name))
+
+
+def _read_per_entity_param_lf(source: "InputSource", parameter_name: str) -> pl.LazyFrame:
+    """:func:`_per_entity_param_lf`, read."""
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
         try:
@@ -107,8 +143,8 @@ def _per_entity_param_lf(source: "InputSource",
         if df.height == 0:
             continue
         cols = df.columns
-        # Period-dim detection — see the matching helper in
-        # ``_existing._per_entity_param_lf``.  When the source
+        # Period-dim detection: any column beyond name / value is the
+        # period index (``period``, or the first other one).  When the source
         # exposes the period axis under a user-renamed ``Map.index_name``
         # (e.g. ``x``), checking only ``"period" in cols`` misses it and
         # the scalar-broadcast branch explodes per-period rows through
@@ -168,8 +204,17 @@ def _resolve_per_period_lf(per_param: pl.LazyFrame,
 
     ``per_param`` already carries its stochastic-branch rows (#63 —
     :func:`_per_entity_param_lf` inherits them unconditionally), so no
-    further branch expansion happens here.
+    further branch expansion happens here.  ``per_param``'s ``e`` / ``d`` are cast to ``ed_lf``'s dtypes first
+    (``ed_lf`` may carry Enum axes).
     """
+    ed_schema = ed_lf.collect_schema()
+    e_dt = ed_schema.get("e", pl.Utf8)
+    d_dt = ed_schema.get("d", pl.Utf8)
+    if e_dt != pl.Utf8 or d_dt != pl.Utf8:
+        per_param = per_param.with_columns(
+            pl.col("e").cast(e_dt, strict=False),
+            pl.col("d").cast(d_dt, strict=False),
+        )
     explicit = (per_param
           .filter(~pl.col("is_scalar"))
           .select("e", "d", pl.col("value").alias("v_explicit")))
@@ -199,8 +244,14 @@ def _entity_method_lf(source: "InputSource",
     valued methods); we preserve all rows.  The ``invest_method`` default
     is ``not_allowed``; the ``lifetime_method`` default and the rule for an
     entity without a lifetime are applied at the consumer site
-    (:func:`_lifetime_method_with_default_lf`).
+    (:func:`_lifetime_method_with_default_lf`).  Read once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("entity_method", parameter_name),
+                      lambda: _read_entity_method_lf(source, parameter_name))
+
+
+def _read_entity_method_lf(source: "InputSource", parameter_name: str) -> pl.LazyFrame:
+    """:func:`_entity_method_lf`, read."""
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
         try:
@@ -250,53 +301,6 @@ def _lifetime_method_with_default_lf(
 
 
 # ---------------------------------------------------------------------------
-# period_walk_iterator — the shared NPV walk
-# ---------------------------------------------------------------------------
-
-
-def period_walk_iterator(
-        source: "InputSource",
-        active_solve: str | None,
-        ed_lf: pl.LazyFrame,
-        period_in_use: list[str],
-        period_universe: list[str],
-        *,
-        bounded: bool,
-        life_lf: pl.LazyFrame,
-        factor_side: str,
-        lineage: pl.DataFrame | None = None,
-        commission_lf: pl.LazyFrame | None = None,
-        year_rows: pl.DataFrame | None = None,
-        ) -> pl.LazyFrame:
-    """Δ.5-era public alias delegating to :mod:`._walks`.
-
-    Δ.6 lifted the canonical implementation into ``_walks`` so
-    Cluster B's invest-history walk could re-use it.  This wrapper
-    preserves the boolean ``bounded`` signature for the existing NPV
-    callers while internally dispatching the new
-    :class:`._walks.WindowMethod` enum.
-
-    See :func:`._walks.period_walk_iterator` for the canonical
-    semantics.  ``bounded`` and ``lineage`` are orthogonal — the bool
-    selects the window predicate, ``lineage`` restricts the
-    ``(d, d_all)`` pair domain (Slice B; always ``None`` until the
-    recourse flag lands, Slice C/D); the keyword is forwarded verbatim, as is
-    ``year_rows`` (:func:`._discount.solve_year_rows`).
-    """
-    from flextool.engine.preprocess.params._walks import (
-        period_walk_iterator as _walk,
-        WindowMethod,
-    )
-    method = WindowMethod.BOUNDED if bounded else WindowMethod.UNBOUNDED_FORWARD
-    return _walk(
-        source, active_solve, ed_lf,
-        period_in_use, period_universe,
-        window_method=method, life_lf=life_lf,
-        factor_side=factor_side, lineage=lineage, commission_lf=commission_lf,
-        year_rows=year_rows)
-
-
-# ---------------------------------------------------------------------------
 # Helper: per-(e, d) lifetime
 # ---------------------------------------------------------------------------
 
@@ -341,6 +345,8 @@ def _entity_invest_set_lf(source: "InputSource",
     (:data:`INVEST_NOT_ALLOWED`) and the divest variant
     (:data:`DIVEST_NOT_ALLOWED`).  An entity with no explicit
     ``invest_method`` row is **excluded** (default is ``not_allowed``).
+    Derived from the methods, not from ``ed_invest`` / ``ed_divest``: an entity whose investment window has
+    closed (or a solve without investment periods) is still in the set.
     """
     methods_lf = _entity_method_lf(source, "invest_method")
     return (methods_lf
@@ -436,7 +442,8 @@ def _all_entities_lf(source: "InputSource") -> pl.LazyFrame:
 
 
 def _utf8_ed(lf: pl.LazyFrame, cols: tuple[str, ...] = ("e", "d")) -> pl.DataFrame:
-    return lf.with_columns(pl.col(c).cast(pl.Utf8) for c in cols).collect()
+    """``lf`` collected with ``cols`` as Utf8."""
+    return keys_utf8(lf, cols).collect()
 
 
 def _ed_param(df: pl.DataFrame) -> "Param | None":
@@ -473,5 +480,4 @@ def _register_invest_lumps(flex_data: object, provider: "object | None",
 
 
 __all__ = [
-    "period_walk_iterator",
 ]

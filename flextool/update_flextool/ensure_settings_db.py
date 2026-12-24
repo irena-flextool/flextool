@@ -27,7 +27,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+
+from flextool.sqlite_url import sqlite_file_path
 
 from .initialize_database import initialize_database
 
@@ -50,69 +51,25 @@ intentionally not auto-seeded.
 """
 
 
-def _sqlite_url_to_path(sqlite_url: str, cwd: Optional[Path] = None) -> Optional[Path]:
-    """Return the filesystem path for a ``sqlite://...`` URL, or ``None``
-    if the input isn't a plain SQLite URL.
-
-    Accepts both ``sqlite:///relative/path.sqlite`` and
-    ``sqlite:////absolute/path.sqlite`` forms.  Unusual URL schemes
-    (in-memory, mysql, remote) are not handled here.
-    """
-    if sqlite_url is None:
-        return None
-    parsed = urlparse(sqlite_url)
-    # A bare Windows path like ``C:\foo`` urlparses with ``scheme='c'``; a
-    # single-letter scheme is a drive letter, not a URL scheme, so treat it as
-    # a plain path (otherwise every drive-anchored Windows path returned None).
-    scheme = "" if len(parsed.scheme) == 1 else parsed.scheme
-    if scheme and scheme != "sqlite":
-        return None
-    if scheme == "sqlite":
-        # ``sqlite:///relative/path``  → parsed.path == '/relative/path'
-        #                                (one leading slash from URL syntax;
-        #                                 actual path is relative)
-        # ``sqlite:////abs/path``      → parsed.path == '//abs/path'
-        #                                (two leading slashes; path is absolute)
-        raw = parsed.path or parsed.netloc
-        if raw.startswith("//"):
-            fs_path = Path(raw[1:])  # ``//abs/path`` → ``/abs/path``
-        elif raw.startswith("/"):
-            fs_path = Path(raw[1:])  # ``/relative/path`` → ``relative/path``
-        else:
-            fs_path = Path(raw)
-    else:
-        # Bare filesystem path (no scheme). Use as-is; do NOT strip a
-        # leading slash — on POSIX that makes absolute paths relative.
-        fs_path = Path(sqlite_url)
-    if not fs_path.is_absolute() and cwd is not None:
-        fs_path = cwd / fs_path
-    return fs_path
-
-
 def ensure_settings_db(
     target: str | Path,
-    repo_root: Path | None = None,
     *,
     logger: Optional[logging.Logger] = None,
 ) -> Optional[Path]:
     """If ``target`` is a known settings DB (by basename) and does not
     yet exist, create it from the corresponding JSON template.
 
-    ``target`` may be a filesystem path or an ``sqlite://...`` URL.
-    The JSON template ships inside the ``flextool`` package
-    (``flextool/schemas/<template>``); ``repo_root`` is accepted for
-    backward compatibility but ignored — templates are always read from
-    package data via :mod:`importlib.resources`.
+    ``target`` may be a filesystem path or a ``sqlite:///`` URL
+    (:func:`~flextool.sqlite_url.sqlite_file_path`; any other database URL
+    is left alone).  The JSON template ships inside the ``flextool``
+    package (``flextool/schemas/<template>``).
     """
     log = logger or _LOGGER
     if target is None:
         return None
-    if isinstance(target, str):
-        path = _sqlite_url_to_path(target)
-        if path is None:
-            return None
-    else:
-        path = Path(target)
+    path = sqlite_file_path(target)
+    if path is None:
+        return None
 
     template_name = SETTINGS_TEMPLATES.get(path.name)
     if template_name is None:

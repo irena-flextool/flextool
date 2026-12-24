@@ -11,10 +11,9 @@ The signal is a real-MW **net load** per aggregation unit ``g``:
     ``net_load[g, h] = Σ_{demand node in g} demand_h
                        − Σ_{VRE unit in g} cap[u] · avail[profile(u)][h]``
 
-with ``demand_h = −inflow_h (time-varying) + |scalar level|`` (positive-demand
-convention — a demand node's inflow is negative in FlexTool, so ``−inflow_h`` is
-positive demand and a scalar demand level enters as ``+|value|``; this matches
-``force_include.build_netload_hourly``). Each aggregation unit's series is then
+with ``demand_h = −inflow_h`` (positive-demand convention — a demand node's
+inflow is negative in FlexTool, so ``−inflow_h`` is positive demand; a constant
+inflow is the same value in every step and a positive one is supply).  Each aggregation unit's series is then
 min-max normalized to ``[0, 1]`` exactly as
 ``preprocess._build_clustering_matrix`` does per feature.
 
@@ -70,9 +69,10 @@ def demand_match_default_caps(
 
     For each aggregation unit ``g`` (``inputs.units_by_group``):
 
-    * ``E_demand = Σ_{node in g}( |scalar| + Σ_h |min(inflow_h, 0)| · dur_h )`` —
-      the scalar demand level (magnitude) plus the DURATION-WEIGHTED energy of the
-      time-varying *demand* (negative-inflow) part. A time-varying inflow series
+    * ``E_demand = Σ_{node in g} Σ_h |min(inflow_h, 0)| · dur_h`` — the
+      DURATION-WEIGHTED energy of the *demand* (negative-inflow) part, for a
+      constant inflow (a scalar, the same in every step) and a time-varying one
+      alike; a positive (supply) inflow is no demand. A time-varying inflow series
       that does not cover every key in ``timestep_keys`` is SKIPPED with a warning
       (never zero-filled), matching ``preprocess._build_clustering_matrix``.
     * ``E_existing_VRE = Σ_{VRE unit in g} existing_cap · Σ_h avail_h · dur_h``
@@ -119,7 +119,8 @@ def demand_match_default_caps(
         # Demand energy of the group (duration-weighted).
         e_demand = 0.0
         for node in sorted(node_set):
-            e_demand += abs(inputs.demand_scalar.get(node, 0.0))
+            # A constant inflow is the same amount in every step; only a negative one is demand.
+            e_demand += max(0.0, -inputs.demand_scalar.get(node, 0.0)) * float(dur.sum())
             ts = inputs.demand_ts.get(node)
             if not ts:
                 continue
@@ -298,13 +299,14 @@ def build_netload_matrix(
     for group in agg_names:
         node_set = set(inputs.units_by_group[group])
 
-        # Demand term: Σ nodes ( −inflow_h(time-varying) + |scalar| ).
+        # Demand term: Σ nodes −inflow_h (demand is negative inflow; a constant
+        # inflow is the same in every step).
         demand = np.zeros(n_used, dtype=np.float64)
         has_demand = False
         for node in sorted(node_set):
             scalar = inputs.demand_scalar.get(node, 0.0)
             if scalar:
-                demand += abs(scalar)
+                demand -= scalar
                 has_demand = True
             ts = inputs.demand_ts.get(node)
             if ts:

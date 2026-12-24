@@ -1,4 +1,4 @@
-"""Δ.12a — focused unit tests for :class:`SolveContext`.
+"""Focused unit tests for :class:`SolveContext`.
 
 The cluster sweeps verify ``load_flextool`` end-to-end; this file pins
 down the SolveContext API itself: typed fields read from the provider,
@@ -21,11 +21,11 @@ from tests._support.provider import provider_from_csv_dirs
 
 def _seed_workdir_provider(wd: Path) -> FlexDataProvider:
     """Build an in-memory provider from a test workdir's input/ +
-    solve_data/ for SolveContext, post Step 2.5 (disk fallback removed).
+    solve_data/ for SolveContext (there is no disk fallback).
 
     Seeds empty placeholder frames for SolveContext's lazy-field
     carriers whose absence was previously treated as "empty default"
-    via the disk-fallback path.  Post Step 2.5 the lazy readers call
+    via the disk-fallback path.  The lazy readers call
     ``_provider_fetch_or_raise``; an empty placeholder keeps the
     test's "empty workdir → empty fields" semantics intact under the
     new strict contract.
@@ -63,21 +63,6 @@ def workdir(tmp_path: Path) -> Path:
 
     _write_csv(sd / "solve_current.csv", ["solve"], [["s1"]])
     _write_csv(
-        sd / "p_model.csv",
-        ["modelParam", "p_model"],
-        [["solveFirst", 1]],
-    )
-    _write_csv(
-        sd / "realized_dispatch.csv",
-        ["solve", "period", "step"],
-        [["s1", "p2020", "t01"], ["s1", "p2020", "t02"], ["s1", "p2025", "t01"]],
-    )
-    _write_csv(
-        sd / "realized_invest_periods_of_current_solve.csv",
-        ["period"],
-        [["p2020"], ["p2025"]],
-    )
-    _write_csv(
         sd / "period_in_use_set.csv",
         ["period"],
         [["p2020"], ["p2025"]],
@@ -99,9 +84,6 @@ def workdir(tmp_path: Path) -> Path:
 def test_solve_context_typed_fields_loaded(workdir: Path) -> None:
     ctx = SolveContext.from_workdir(workdir, provider=_seed_workdir_provider(workdir))
     assert ctx.solve_name == "s1"
-    assert ctx.solveFirst is True
-    assert ctx.realized_periods == {"p2020", "p2025"}
-    assert ctx.realized_invest_periods == {"p2020", "p2025"}
     assert ctx.period_in_use.height == 2
     assert set(ctx.period_in_use["d"].to_list()) == {"p2020", "p2025"}
     assert ctx.period_branch.height == 2
@@ -111,22 +93,8 @@ def test_solve_context_handles_missing_workdir(tmp_path: Path) -> None:
     """Empty workdir → all fields default to empty."""
     ctx = SolveContext.from_workdir(tmp_path, provider=_seed_workdir_provider(tmp_path))
     assert ctx.solve_name is None
-    assert ctx.solveFirst is True  # default policy
-    assert ctx.realized_periods == set()
-    assert ctx.realized_invest_periods == set()
     assert ctx.period_in_use.height == 0
     assert ctx.period_branch.height == 0
-
-
-def test_solve_context_solve_first_zero(tmp_path: Path) -> None:
-    sd = tmp_path / "solve_data"
-    _write_csv(
-        sd / "p_model.csv",
-        ["modelParam", "p_model"],
-        [["solveFirst", 0]],
-    )
-    ctx = SolveContext.from_workdir(tmp_path, provider=_seed_workdir_provider(tmp_path))
-    assert ctx.solveFirst is False
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +137,6 @@ def test_csv_on_disk_is_not_read(workdir: Path) -> None:
     assert sc._read_active_solve(workdir, provider=provider) is None
     ctx = SolveContext.from_workdir(workdir, provider=provider)
     assert ctx.solve_name is None
-    assert ctx.realized_periods == set()
     assert ctx.period_share_of_year.height == 0
     with pytest.raises(sc.FlexDataError):
         _ = ctx.period_in_use

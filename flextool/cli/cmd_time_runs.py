@@ -19,8 +19,7 @@ is drawn.  A ``--db`` database is copied into the temporary folder first and the
 * **solve**: the per-solve ``solve`` rows;
 * **outputs**: the per-solve ``handoff`` rows (writing each solve's results) + ``write_outputs/total`` minus the
   viewer and plot rows;
-* **viewer**: ``Computed plot plans`` + ``Wrote dispatch metadata`` (what the result viewer needs; these run
-  also with plots off);
+* **viewer**: ``Computed plot plans`` (what the result viewer needs; it runs also with plots off);
 * **plots**: ``Plotted figures``;
 * **untimed**: what is left of the wall time.  The Benders loop of a solve through Benders decomposition (its
   master and region solves) writes no ``lp_build``, ``solve`` or ``handoff`` rows, so its time lands here; the
@@ -50,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from flextool import project_paths
-from flextool._child_python import child_env, python_module_argv
+from flextool._child_python import engine_env, python_module_argv
 from flextool._resources import package_data_path
 from flextool._solver_config_source import gui_solver_config_ladder, solver_config_dir_flags
 from flextool.sqlite_url import sqlite_url_string
@@ -75,7 +74,7 @@ PHASES: tuple[tuple[str, str], ...] = (
 
 _PREPROCESS_PHASES = ("preprocessing_global", "roll_setup")
 _PREPROCESS_PER_ITER = ("preprocessing", "lp_build")
-_VIEWER_STEPS = ("Computed plot plans", "Wrote dispatch metadata")
+_VIEWER_STEPS = ("Computed plot plans",)
 _PLOT_STEPS = ("Plotted figures",)
 
 
@@ -263,8 +262,8 @@ def run_one(run: Run, folder: Path, threads: int = GUI_DEFAULT_THREADS) -> RunRe
             cmd += ["--workspace-solver-config-dir", str(found_folder)]
     cmd += solver_config_dir_flags([named_folder for named_folder in named if named_folder.is_dir()])
     # As the FlexTool window: UTF-8 output (a redirected stdout on Windows is otherwise the locale code page,
-    # and a non-Latin name in a print could stop the run), unbuffered.
-    env = child_env(FLEXTOOL_PHASE_TIMING="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    # and a non-Latin name in a print could stop the run), unbuffered, with glibc's malloc arena cap.
+    env = engine_env(FLEXTOOL_PHASE_TIMING="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     log_path = folder / "run.log"
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         t0 = time.perf_counter()
@@ -287,8 +286,8 @@ def _cpu_name() -> str:
                                 r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
                 return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         if sys.platform == "darwin":
-            out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True,
-                                 text=True, timeout=5, check=False).stdout.strip()
+            out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=5, check=False).stdout.strip()
             if out:
                 return out
         cpuinfo = Path("/proc/cpuinfo")

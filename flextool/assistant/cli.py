@@ -32,7 +32,7 @@ from flextool.assistant.caps import DEFAULT_PRESET, PRESETS
 from flextool.assistant.prompt import LEVELS
 from flextool.assistant.providers import PRESETS as PROVIDERS
 
-#: Said in ``--help`` (plain English, no policy links; D10, D11, Q5).
+#: Said in ``--help`` (plain English, no policy links).
 DATA_NOTICE = (
     "Data use: your questions and everything the tools return (input data, results, run logs, documentation) are "
     "sent to the AI service that the chat or your agent uses. FlexTool cannot say how that service stores or uses "

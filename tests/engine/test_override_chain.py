@@ -1,4 +1,4 @@
-"""Γ.8.E — override-chain parity for the CSV-retirement Step 3 surface.
+"""Override-chain parity of the production loader call.
 
 Validates that the production loader call (``load_flextool(folder,
 provider=..., db_reader=SpineDbReader(...), handoff=...)``) produces a
@@ -7,8 +7,7 @@ DB-direct apply chain (``params._direct → apply_projection_params
 → apply_derived_a..g``) must populate every load-bearing field
 correctly so the LP doesn't regress.
 
-The Γ.6.D handoff (``audit/handoff_csv_retirement.md``) and the
-Γ.8.E dispatch identified six fixtures that previously regressed:
+Six fixtures previously regressed:
 
 1. ``work_base_weighted`` — was 6% obj gap (p_timestep_weight returned
    trivial 1.0 instead of reading ``timeset.timeset_weights``).
@@ -20,7 +19,7 @@ The Γ.6.D handoff (``audit/handoff_csv_retirement.md``) and the
 4-6. ``work_multi_fullYear_battery_nested_*`` — investigated and
      verified clean already.
 
-Γ.8.E commits:
+Fixing commits:
 * ``ce180421`` p_timestep_weight wires to timeset_weights.
 * ``151109e6`` p_inflation_op handles multi-year-per-period.
 
@@ -83,7 +82,7 @@ def test_p_timestep_weight_non_trivial_on_base_weighted(
 
     Companion to ``test_cost_aggregation_semantics::
     TestTimestepWeightFactor::test_timestep_weight_factor_is_non_trivial``.
-    Without the Γ.8.E wire-up the helper returns the trivial 1.0
+    Without reading ``timeset.timeset_weights`` the helper returns the trivial 1.0
     default and the LP reproduces only by coincidence.
     """
     from flextool.engine.preprocess.params._derived import (
@@ -102,27 +101,13 @@ def test_p_timestep_weight_non_trivial_on_base_weighted(
     )
 
 
-def test_p_inflation_op_uses_years_represented(scenario_run) -> None:
-    """Direct unit test on the helper: ``p_inflation_op_from_source``
-    must read ``solve.years_represented`` when ``social_discount_rate=0``,
-    not return the trivial 1.0.  Specifically: rolling-solve fixtures
-    key the DB parameter on the parent solve name; the helper must
-    fall back via stripping ``_roll_<N>``.
-    """
-    from flextool.engine.preprocess.params._derived import (
-        p_inflation_op_from_source,
-    )
+def test_years_for_period_of_a_roll_read_from_its_parent_solve(scenario_run) -> None:
+    """``_years_for_period_from_source`` (source arm): a roll's name (``<parent>_roll_<N>``) has no
+    ``years_represented`` of its own; the parent solve's value applies.  ``fullYear_roll`` represents 5 years per
+    period, so each period lists five one-year rows, counted on from the previous period (without the parent
+    fallback each period would get one row)."""
+    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
     run = scenario_run("fullYear_roll")
-    reader = run.reader()
-    data = load_scenario(run)
-    # The active solve of the last step is the per-roll name.
-    infl = p_inflation_op_from_source(
-        reader, data.dt, "dispatch_fullYear_roll_roll_71",
-    )
-    assert infl is not None
-    # fullYear_roll uses 5 years per period.
-    uniques = sorted(infl.frame["value"].unique().to_list())
-    assert uniques == [5.0], (
-        f"helper produced {uniques}; expected [5.0] via "
-        f"years_represented parent-solve fallback"
-    )
+    periods = [str(d) for d in load_scenario(run).dt["d"].unique(maintain_order=True).to_list()]
+    out = _years_for_period_from_source(run.reader(), "dispatch_fullYear_roll_roll_71", periods)
+    assert out == {d: [(str(5 * i + k), 1.0) for k in range(5)] for i, d in enumerate(periods)}

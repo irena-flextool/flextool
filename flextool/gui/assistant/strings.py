@@ -1,11 +1,11 @@
-"""Every text the AI assistant shows in the FlexTool window (P2 §9), in plain English: no abbreviations, no links.
+"""Every text the AI assistant shows in the FlexTool window, in plain English: no abbreviations, no links.
 
-The terminal's texts stay in :mod:`flextool.assistant.chat_cli`; the provider and session messages come from P1
+The terminal's texts stay in :mod:`flextool.assistant.chat_cli`; the provider and session messages come from the chat
 (:func:`flextool.assistant.llm_errors.message_for` with ``"gui"``).  Standard library only.
 """
 from __future__ import annotations
 
-# --- the side menu (§9.1) -----------------------------------------------------------------------------------------
+# --- the side menu -----------------------------------------------------------------------------------------
 ENTRY_BUTTON = "AI assistant…"
 SETTINGS_SYMBOL = "⚙"
 SETTINGS_SYMBOL_FALLBACK = "…"
@@ -15,7 +15,7 @@ ENTRY_TOOLTIP = ("Ask an AI assistant about this project's inputs, results and r
 UNAVAILABLE = ("The AI assistant's packages are missing or broken in this installation. Update FlexTool (Update "
                "FlexTool… or pip install --upgrade flextool) to install them.")
 
-# --- the chat window (§9.2) ---------------------------------------------------------------------------------------
+# --- the chat window ---------------------------------------------------------------------------------------
 WINDOW_TITLE = "AI assistant — {project}"
 CHATS = "Chats"
 CHATS_MORE = "Chats ({n} more)"
@@ -51,7 +51,7 @@ OK = "OK"
 CANCEL = "Cancel"
 CLOSE = "Close"
 
-#: Shown in an empty input box while the chat has no messages (P2-O5, exact).
+#: Shown in an empty input box while the chat has no messages (exact).
 PLACEHOLDER = "Ask here — Enter: send, Ctrl+Enter: new line"
 #: The transcript of an empty "New chat".
 EXAMPLE = ("Ask about this project's inputs, results or run logs, for example: “Why is there loss of load in my last "
@@ -99,7 +99,7 @@ ASK_AGAIN_TOOLTIP = "Ask this question again (R). Its answer is replaced."
 EDIT_TOOLTIP = "Change this question and ask it again (E). Its answer is replaced."
 ASK_AGAIN_KEY = "R"
 EDIT_KEY = "E"
-#: The R key always asks first (review decision D8); the ↻ button and the menu only when later questions go too.
+#: The R key always asks first; the ↻ button and the menu only when later questions go too.
 CONFIRM_ASK_AGAIN = "Ask question {n} again? Its answer is removed."
 CONFIRM_LATER = "This also removes the {n} later questions and answers."
 CONFIRM_LATER_ONE = "This also removes the later question and its answer."
@@ -115,7 +115,7 @@ NOTICE_SEND = "Send to {provider}"
 PROJECT_STILL_FINISHING = "The AI assistant is still finishing a tool call. Try again in a moment."
 PROJECT_WAITING = "Waiting for the AI assistant to finish…"
 
-# --- the tabs: state prefixes (§4.3) ------------------------------------------------------------------------------
+# --- the tabs: state prefixes ------------------------------------------------------------------------------
 PREFIX_WORKING = "… "
 PREFIX_WAITING = "‖ "
 PREFIX_NOTICE = "? "
@@ -124,7 +124,7 @@ PREFIX_UNSEEN = "• "
 TAB_NAME_MAX = 16
 MENU_FIRST_WORDS_MAX = 40
 
-# --- status of a chat (§4.6) --------------------------------------------------------------------------------------
+# --- status of a chat --------------------------------------------------------------------------------------
 STATUS_PREPARING = "Preparing…"
 STATUS_LOADING = "Loading the model on this computer ({s} s)…"
 STATUS_THINKING = "Thinking…"
@@ -145,19 +145,19 @@ ROUTE_NOT_SHOWN = ("Where this chat's data goes can't be shown: its own provider
 
 # --- the totals and the footer: usage.FOOTER / FOOTER_NONE (the terminal's --usage shares them) ----------------
 
-# --- the error actions (§5.6) -------------------------------------------------------------------------------------
+# --- the error actions -------------------------------------------------------------------------------------
 ACTION_OPEN_SETTINGS = "Open settings"
 ACTION_NEW_CHAT = "New chat"
 ACTION_NEW_CHAT_SUMMARY = "New chat with summary"
 
-# --- setup problems (§9.4) ----------------------------------------------------------------------------------------
+# --- setup problems ----------------------------------------------------------------------------------------
 CHOOSE_PROVIDER = "Choose an AI provider in the settings first."
 CHOOSE_MODEL = "No model is chosen for {provider}. Pick one in the assistant settings."
 NEEDS_ADDRESS = "{provider} needs the address of the endpoint. Enter it in the assistant settings."
 UNKNOWN_PROVIDER = "The saved provider {preset} is not known to this FlexTool; choose one in the assistant settings."
 CONSENT_NOT_KEPT = "The acceptance of the data notice could not be kept ({reason}); it is asked again next time."
 
-# --- the settings (§8.4, §9.3) -----------------------------------------------------------------------------------
+# --- the settings -----------------------------------------------------------------------------------
 SETTINGS_TITLE = "AI assistant settings"
 SET_PROVIDER = "Provider"
 SET_CHOOSE_PROVIDER = "Choose a provider"
@@ -249,7 +249,7 @@ RETENTION_TITLE = "Keep conversations"
 RETENTION_CONFIRM = "Saved chats older than {n} days will be deleted when FlexTool closes."
 RETENTION_CONFIRM_ZERO = "No chats will be saved, and saved ones will be deleted when FlexTool closes."
 
-# --- the welcome (§8.2, owner-approved text, P2-O6) ---------------------------------------------------------------
+# --- the welcome (owner-approved text) ----------------------------------------------------------------------------
 WELCOME_TITLE = "How the AI assistant works"
 #: (heading, body) in order; "⚙" is the settings symbol of this platform (replaced where the font lacks it).
 WELCOME_SECTIONS: tuple[tuple[str, str], ...] = (

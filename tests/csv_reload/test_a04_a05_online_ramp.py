@@ -1,6 +1,5 @@
 """Surface A.4 (Online / Unit-Commitment) and A.5 (Ramp-Rate) loader tests on reload-only seeds.
 
-Moved from ``tests/engine/loaders/test_a04_a05_online_ramp.py`` (c24 S1-8).
 They overlay CSVs on a copied work folder and load it reader-less
 (``_csv_reload.load_from_dump(workdir)``, no ``db_url``):
 
@@ -73,7 +72,7 @@ def test_online_empty_and_partition_and_missing_int_file(online_workdir):
     and confirm the missing-file fallback substitutes an empty
     ``{p:Utf8}`` frame (NOT None).
 
-    Reload-only seed (c24 S1-7): see the module docstring; moved to tests/csv_reload/ by c24 S1-8.
+    Reload-only seed: see the module docstring.
     """
     # (1) Empty-gate — overwrite to header-only.
     _write(online_workdir, "solve_data/process_online.csv", "process\n")
@@ -111,7 +110,7 @@ def test_minload_set_and_min_load_eff_filter(online_workdir):
     Inserts a second process ``p2`` with method ``linear`` — the seed
     already has ``coal_plant -> min_load_efficiency``.
 
-    Reload-only seed (c24 S1-7): see the module docstring; moved to tests/csv_reload/ by c24 S1-8.
+    Reload-only seed: see the module docstring.
     """
     # Both files exist in seed.  ct_method (input/) wins per precedence.
     _write(online_workdir, "input/process__ct_method.csv",
@@ -139,7 +138,7 @@ def test_ct_method_alias_and_inp_over_sd_precedence(online_workdir):
     ``input/`` file and assert the ``solve_data/`` ``method`` alias is
     honoured.
 
-    Reload-only seed (c24 S1-7): see the module docstring; moved to tests/csv_reload/ by c24 S1-8.
+    Reload-only seed: see the module docstring.
     """
     # input/ has ct_method column, solve_data/ has method alias with
     # different membership.
@@ -165,14 +164,14 @@ def test_ramp_blank_paths_pss_none_and_all_empty_and_speed_none(
     """Covers A5-empty_when_pss_none (direct on tiny_workdir, where
     ``process_source_sink.csv`` is header-only -> pss=None) +
     A5-empty_files_collapse_to_blank (direct via header-only overlays
-    on the ramp workdir) + A5-ramp_speed_params_always_none (direct,
-    Δ.12 contract: even with populated direction sets the loader must
+    on the ramp workdir) + A5-ramp_speed_params_always_none (direct:
+    even with populated direction sets the loader must
     leave all four ``p_ramp_speed_*`` Params as ``None`` — they're
     filled later by ``params._direct``).
 
-    Reload-only seed (c24 S1-7) for parts (2) and (3): see the module
-    docstring; moved to tests/csv_reload/ by c24 S1-8.  Part (1) runs on the
-    production path in :func:`test_ramp_blank_when_pss_none`.
+    Reload-only seed for parts (2) and (3): see the module docstring.
+    Part (1) runs on the production path in
+    :func:`test_ramp_blank_when_pss_none`.
     """
     # (1) pss=None branch: tiny seed has header-only pss CSV.
     data = load_from_dump(tiny_workdir)
@@ -200,13 +199,13 @@ def test_ramp_blank_paths_pss_none_and_all_empty_and_speed_none(
         assert getattr(data, key) is None, f"{key} not None on all-empty"
 
     # (3) ramp_speed contract: restore one populated direction and
-    # confirm Params remain None per Δ.12 drop.
+    # confirm Params remain None (the loader never fills them).
     _write(ramp_workdir,
            "solve_data/process_source_sink_ramp_limit_sink_up.csv",
            "process,source,sink\ncoal_plant,coal_market,west\n")
     data = load_from_dump(ramp_workdir)
-    # Hand-calc: set populated -> not the blank branch; per Δ.12 drop
-    # all four ramp_speed Params still None.
+    # Hand-calc: set populated -> not the blank branch; the loader
+    # leaves all four ramp_speed Params None.
     assert data.process_source_sink_ramp_limit_sink_up.height == 1
     assert data.p_ramp_speed_up_sink is None
     assert data.p_ramp_speed_down_sink is None

@@ -2,18 +2,20 @@
 
 A frozen database (``flextool-freeze``) is not migrated in place: the command exits with code 2 unless it is given
 ``--copy-to PATH`` (migrate a copy; the original stays byte-identical) or ``--allow-migrate-frozen`` (migrate the
-frozen file itself; its marker is kept with the new version).
+frozen file itself; its marker is kept with the new version).  ``--new-database`` is for a database a program has
+just built from another file (FlexTool's window imports a workbook into one, then runs this command so that the
+migration's notes reach its job log): no safety copy and no kept copy of the old version; a failure leaves it half
+migrated, to be built again.  Each step is printed as it starts.
 """
 import argparse
 import sys
 
 from flextool._file_lock import FileLockError
+from flextool.update_flextool.data_version import DataVersionError
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.frozen import FrozenDatabaseError, migrate_copy, read_frozen, sqlite_path_from
+from flextool.update_flextool.migrate_before_run import EXIT_FROZEN
 from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
-
-#: The exit code of a refused frozen database.
-EXIT_FROZEN = 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -29,7 +31,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "For a frozen database (the copy is not frozen and records what it was migrated from).")
     frozen.add_argument('--allow-migrate-frozen', action='store_true',
                         help="Migrate a frozen database in place; its frozen marker is kept with the new version.")
+    frozen.add_argument('--new-database', action='store_true',
+                        help="The database was just built from another file (an import): migrate it without a "
+                             "safety copy and keep no copy of the old version. A failure leaves it half migrated.")
     return parser
+
+
+def _print_step(current: int, target: int, step: int) -> None:
+    print(f"Migrating from data version {current} to {step} (target {target})", flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -45,11 +54,15 @@ def main(argv: list[str] | None = None) -> int:
         except FileExistsError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+        except (DataVersionError, FileLockError, MigrationBackupError, MigrationRestoreError) as exc:
+            print(f"No migrated copy of {source} was written: {exc}", file=sys.stderr)
+            return 1
         print(f"Migrated copy written to {destination} (from '{marker.label}', version {marker.version}); "
               f"{source} was not changed.")
         return 0
     try:
-        migrate_database(args.filepath, allow_frozen=args.allow_migrate_frozen)
+        migrate_database(args.filepath, progress_callback=_print_step, allow_frozen=args.allow_migrate_frozen,
+                         backup=not args.new_database, keep_copy=not args.new_database)
     except FrozenDatabaseError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_FROZEN
@@ -60,6 +73,10 @@ def main(argv: list[str] | None = None) -> int:
         # Not migrated (a kept copy, no room for the copy), or failed and not restored (the copy is kept): the
         # message says what to do.
         print(str(exc), file=sys.stderr)
+        return 1
+    except (DataVersionError, FileNotFoundError) as exc:
+        # No file, or a data version that is newer than this FlexTool or cannot be read: nothing was changed.
+        print(f"The database was not migrated: {exc}", file=sys.stderr)
         return 1
     if args.allow_migrate_frozen:
         path = sqlite_path_from(args.filepath)

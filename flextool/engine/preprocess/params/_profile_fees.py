@@ -44,9 +44,6 @@ ARC_KEYS: tuple[str, ...] = ("p", "source", "sink", "f")
 NODE_KEYS: tuple[str, ...] = ("n", "f")
 
 
-def _collected(param: Param) -> pl.DataFrame:
-    frame = param.frame
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def _join(rows: pl.DataFrame, frame: pl.DataFrame, on: "tuple[str, ...]") -> pl.DataFrame:
@@ -64,11 +61,11 @@ def _on_rows(fees: "list[tuple[Param, Param, pl.DataFrame, tuple[str, ...]]]", k
     timed = any("t" in fee.dims for fee, _q, _r, _on in fees)
     for fee, quantity, rows, on in fees:
         rows = rows.select(*dict.fromkeys((*keys, *on))).unique()
-        fee_frame = _join(rows, _collected(fee), on)
+        fee_frame = _join(rows, fee.frame, on)
         if timed and "t" not in fee.dims:
             fee_frame = _join(fee_frame, dt.select("d", "t").unique(), ("d",))
         fee_parts.append(fee_frame.select(*keys, "d", *(("t",) if timed else ()), TIER, "value"))
-        qty_parts.append(_join(rows, _collected(quantity), on).select(*keys, "d", TIER, "value"))
+        qty_parts.append(_join(rows, quantity.frame, on).select(*keys, "d", TIER, "value"))
     fee_frame = pl.concat(fee_parts, how="vertical_relaxed")
     if fee_frame.height == 0:
         return None
@@ -80,7 +77,7 @@ def _on_rows(fees: "list[tuple[Param, Param, pl.DataFrame, tuple[str, ...]]]", k
 
 def _priced(rows: pl.DataFrame, keys: tuple[str, ...], quantities: "list[Param]") -> pl.DataFrame:
     """The rows of ``rows`` (``keys`` + ``method``) that have a fee tier in some period of any of ``quantities``."""
-    have = pl.concat([_collected(q).select(*keys) for q in quantities], how="vertical_relaxed").unique()
+    have = pl.concat([q.frame.select(*keys) for q in quantities], how="vertical_relaxed").unique()
     left, right = align_join_dtypes(rows, have, list(keys))
     return left.join(right, on=list(keys), how="semi").select(*keys, "method").unique().sort(*keys)
 

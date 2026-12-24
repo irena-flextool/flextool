@@ -25,8 +25,8 @@ from flextool.engine.preprocess.params._lifetime_inputs import (
     _register_invest_lumps,
     _REGISTERED_RETIREMENT_LUMPS,
     _window_life_to_end_of_life,
-    period_walk_iterator,
 )
+from flextool.engine.preprocess.params._walks import WindowMethod, period_walk_iterator
 from flextool.engine.preprocess.params._period_values import at_online_period
 
 # Substrate handle for the cascade-wide axis enum vocabulary (``None``: ``cast_dim`` / ``schema_dtype`` fall
@@ -51,7 +51,7 @@ def _retire_window_lf(source: "InputSource",
     yr[d] ≤ yr[d_all] < EOL[e] (the retirement reach of :func:`._cohorts.retire_active`), along the walk lineage
     of a fan."""
     walk = period_walk_iterator(source, active_solve, ed_anchor_lf, period_in_use, period_universe,
-                                bounded=False, life_lf=None, factor_side=None, lineage=lineage)
+                                window_method=WindowMethod.UNBOUNDED_FORWARD, life_lf=None, factor_side=None, lineage=lineage)
     walk = walk.select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("d_all").cast(pl.Utf8))
     # The periods past the end of life of the entity's existing capacity: a retirement no longer counts there.
     from flextool.engine.preprocess.params._cohorts import cohort_years, existing_cohorts, existing_expired
@@ -132,7 +132,8 @@ def lifetime_fixed_cost_invest_lf(
 
     def walks(bounded: bool, factor_side: str | None) -> pl.LazyFrame:
         return period_walk_iterator(source, active_solve, ed_anchor_lf, period_in_use, period_universe,
-                                    bounded=bounded, life_lf=life_lf, factor_side=factor_side, lineage=lineage,
+                                    window_method=WindowMethod.BOUNDED if bounded else WindowMethod.UNBOUNDED_FORWARD,
+                                    life_lf=life_lf, factor_side=factor_side, lineage=lineage,
                                     commission_lf=commission_lf, year_rows=year_rows)
 
     bounded = walks(True, "ops").rename({"factor": "factor_b"})

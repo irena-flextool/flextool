@@ -1,6 +1,6 @@
 """Discovery tools: the project's input sources, and its scenario runs with whether their results may be read.
 
-list_runs is compact by default (agent feedback 2026-11-09): counts by state, then one ``[folder, state,
+list_runs is compact by default: counts by state, then one ``[folder, state,
 results_usable]`` row per run; the run record's details (verdict, times, version, error) only for named folders, a
 filtered set of at most :data:`FULL_DETAIL_MAX` runs, or ``detail: "full"``.  The handler pages the rows itself
 (``offset``), measured on the text that is sent (:func:`~flextool.assistant.caps.fit_rows`), so the page note is
@@ -69,7 +69,7 @@ def _full_row(run: _runs.Run) -> dict:
 def _same_in_every_row(rows: list[dict]) -> dict:
     """The fields (but ``folder``) that every row has with one value, when there are at least
     :data:`HOIST_MIN_ROWS` rows: a field is stated once only when it holds for each row, so a row never seems to
-    have a value it does not (Cycle 1 critique B1)."""
+    have a value it does not."""
     if len(rows) < HOIST_MIN_ROWS:
         return {}
     common: dict[str, Any] = {}
@@ -93,7 +93,7 @@ def _state_counts(found: list[_runs.Run]) -> dict[str, int]:
 
 def _order_note(found: list[_runs.Run]) -> str | None:
     """The note on the runs without a readable run time (no run record, an unreadable one, or one without times),
-    which come last in an uncertain order (critique M2; Cycle 2 review n1)."""
+    which come last in an uncertain order."""
     m = sum(1 for r in found if r.record_time is None)
     if not m:
         return None
@@ -104,7 +104,7 @@ def _order_note(found: list[_runs.Run]) -> str | None:
 
 
 def _record_notes(selected: list[_runs.Run], sent: list[_runs.Run]) -> list[str]:
-    """The notes on the runs without a run record and on their order (Cycle 2 review m3): in full only when a row
+    """The notes on the runs without a run record and on their order: in full only when a row
     sent is such a run; otherwise one count line for the selected runs without a record, and no order note."""
     unrecorded = sum(1 for r in selected if not r.verified)
     notes = []
@@ -167,7 +167,7 @@ def list_runs(ctx: AssistantContext, args: dict) -> Fit:
     offset = max(int(args.get("offset") or 0), 0)
     filtered = bool(_filters_given(args))
     latest = not filtered and not args.get("all")
-    # A given detail wins; without one, a short or named list gets full detail (critique M6).
+    # A given detail wins; without one, a short or named list gets full detail.
     if detail is None:
         full = n <= FULL_DETAIL_MAX or bool(folders) and all("*" not in str(f) for f in folders)
     else:
@@ -273,7 +273,7 @@ def list_runs(ctx: AssistantContext, args: dict) -> Fit:
             versions = [r.folder.name for r in with_costs if r.entry["other_flextool_version"]]
             if versions:
                 payload["other_flextool_version_in"] = _names(versions)
-            # A run that succeeded without a proven optimum (time limit, Benders not converged; Cycle 2 review m1).
+            # A run that succeeded without a proven optimum (time limit, Benders not converged).
             not_optimal = [f"{r.folder.name} ({r.entry['verdict']})" for r in with_costs
                            if r.entry["verdict"] not in (None, "optimal")]
             if not_optimal:
@@ -321,7 +321,7 @@ def _overview(ctx: AssistantContext, args: dict) -> Fit:
 
 
 def _overview_row(run: _runs.Run) -> dict:
-    """The run's full row without ``folder``, its times as the compact rows give them (Cycle 2 review n3): ``finished``
+    """The run's full row without ``folder``, its times as the compact rows give them: ``finished``
     in local ``YYYY-MM-DD HH:MM`` in place of ``started_at`` and ``finished_at``."""
     row = {k: v for k, v in _full_row(run).items() if k not in ("folder", "started_at", "finished_at")}
     finished = run.finished
@@ -334,7 +334,7 @@ def _overview_row(run: _runs.Run) -> dict:
 
 
 def _refuse_empty_overview(ctx: AssistantContext, folder: str | None, scenario: str | None, args: dict) -> None:
-    """Refuse an overview whose request selects no run (Cycle 2 review m4), saying what did not match: the folder is a run
+    """Refuse an overview whose request selects no run, saying what did not match: the folder is a run
     of another scenario, no run is of the scenario (with the closest scenarios that have runs), or the other
     filters left nothing."""
     from flextool.assistant.errors import close_names

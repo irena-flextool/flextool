@@ -23,8 +23,7 @@ process at the solve's step when its units online are pinned on part of a coarse
 that change within one (``flex_data.coarse_pin_varies``).
 
 :func:`coarse_node_frames` cuts the solve's steps into coarse steps.  It is the only source of the coarse
-steps; the per-block timelines of the block layout (``solve_data/block_step_duration`` etc.) do not feed the
-model.  The steps of each period are taken in the solve's order and split into runs of consecutive steps; a
+steps (the block layout holds only each node's group and the group steps).  The steps of each period are taken in the solve's order and split into runs of consecutive steps; a
 run ends
 
 * where the next step does not continue the timeset block (``t_previous_within_timeset`` is not the step
@@ -45,6 +44,7 @@ import numpy as np
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._axis_enums import utf8_select
 
 _LOG = logging.getLogger(__name__)
 _EPS = 1e-9
@@ -82,12 +82,6 @@ class CoarseFrames:
     nodeCoarse: pl.DataFrame
     node_coarse_step: pl.DataFrame
     node_coarse_interior: "pl.DataFrame | None"
-
-
-def _utf8(df: "pl.DataFrame | None", cols: tuple[str, ...]) -> "pl.DataFrame | None":
-    if df is None or df.height == 0 or not all(c in df.columns for c in cols):
-        return None
-    return df.select(pl.col(c).cast(pl.Utf8) for c in cols)
 
 
 def coarse_groups(node_group: dict[str, str], group_step: dict[str, float], solve_step: float,
@@ -139,15 +133,15 @@ def coarse_node_frames(*, node_group: dict[str, str], group_step: dict[str, floa
     groups = coarse_groups(node_group, group_step, solve_step, solve)
     if not groups:
         return None
-    dt_u = _utf8(dt, ("d", "t"))
-    bal = set(_utf8(balance_nodes, ("n",))["n"].to_list()) if _utf8(balance_nodes, ("n",)) is not None else set()
+    dt_u = utf8_select(dt, ("d", "t"))
+    bal = set(utf8_select(balance_nodes, ("n",))["n"].to_list()) if utf8_select(balance_nodes, ("n",)) is not None else set()
     nodes_by_group: dict[str, list[str]] = {}
     for n, g in sorted(node_group.items()):
         if g in groups and n in bal:
             nodes_by_group.setdefault(g, []).append(n)
     if dt_u is None or not nodes_by_group:
         return None
-    blocks = set(_utf8(block_nodes, ("n",))["n"].to_list()) if _utf8(block_nodes, ("n",)) is not None else set()
+    blocks = set(utf8_select(block_nodes, ("n",))["n"].to_list()) if utf8_select(block_nodes, ("n",)) is not None else set()
     both = sorted(n for ns in nodes_by_group.values() for n in ns if n in blocks)
     if both:
         raise FlexToolConfigError(
@@ -157,16 +151,16 @@ def coarse_node_frames(*, node_group: dict[str, str], group_step: dict[str, floa
             "method.")
 
     dur = {}
-    sd = _utf8(step_duration, ("d", "t"))
+    sd = utf8_select(step_duration, ("d", "t"))
     if sd is not None and step_duration is not None and "value" in step_duration.columns:
         dur = {(d, t): float(v) for d, t, v in zip(sd["d"].to_list(), sd["t"].to_list(),
                                                    step_duration["value"].cast(pl.Float64).to_list())}
     prev_in_block = {}
-    lag = _utf8(dtttdt, ("d", "t", "t_previous_within_timeset"))
+    lag = utf8_select(dtttdt, ("d", "t", "t_previous_within_timeset"))
     if lag is not None:
         prev_in_block = {(d, t): p for d, t, p in lag.iter_rows()}
     rp_first = set()
-    rpf = _utf8(rp_block_first, ("d", "t"))
+    rpf = utf8_select(rp_block_first, ("d", "t"))
     if rpf is not None:
         rp_first = set(rpf.iter_rows())
     has_rp = bool(rp_first)
@@ -175,7 +169,7 @@ def coarse_node_frames(*, node_group: dict[str, str], group_step: dict[str, floa
     for d, t in dt_u.iter_rows():
         steps_by_period.setdefault(d, []).append(t)
     realized_end: set[tuple[str, str]] = set()
-    rz = _utf8(realized, ("d", "t"))
+    rz = utf8_select(realized, ("d", "t"))
     if rz is not None:
         rz_set = set(rz.iter_rows())
         for d, ts in steps_by_period.items():
@@ -202,7 +196,7 @@ def coarse_node_frames(*, node_group: dict[str, str], group_step: dict[str, floa
 
     step_rows: list[tuple[str, str, str, str]] = []
     interior_rows: list[tuple[str, str, str, str]] = []
-    states = set(_utf8(state_nodes, ("n",))["n"].to_list()) if _utf8(state_nodes, ("n",)) is not None else set()
+    states = set(utf8_select(state_nodes, ("n",))["n"].to_list()) if utf8_select(state_nodes, ("n",)) is not None else set()
     for g in sorted(nodes_by_group):
         gstep = groups[g]
         chunks: list[tuple[str, list[str]]] = []
@@ -318,7 +312,7 @@ def coarse_process_frames(*, process_nodes: dict[str, set[str]], balance_nodes: 
     of its nodes divides every other one; it then takes the coarse steps of a node with step s (the coarse
     steps of all groups are chunked from the same run starts, so they nest).  Returns ``None`` when no process
     is coarse and none is kept fine."""
-    ncs = _utf8(node_coarse_step, ("n", "d", "b_first", "t"))
+    ncs = utf8_select(node_coarse_step, ("n", "d", "b_first", "t"))
     if ncs is None or not node_step:
         return None
     coarse: dict[str, tuple[float, str]] = {}
@@ -348,7 +342,7 @@ def coarse_process_frames(*, process_nodes: dict[str, set[str]], balance_nodes: 
                                    kept_fine=kept_fine)
     pick = pl.DataFrame({"p": list(coarse), "n": [coarse[p][1] for p in coarse]},
                         schema={"p": pl.Utf8, "n": pl.Utf8})
-    sd = _utf8(step_duration, ("d", "t"))
+    sd = utf8_select(step_duration, ("d", "t"))
     if sd is not None and step_duration is not None and "value" in step_duration.columns:
         dur = sd.with_columns(__dt=step_duration["value"].cast(pl.Float64))
     else:
@@ -426,7 +420,7 @@ def coarse_row_steps(members: pl.DataFrame, process_steps: "pl.DataFrame | None"
     out_schema = {**{k: pl.Utf8 for k in keys}, "d": pl.Utf8, "b_first": pl.Utf8, "t": pl.Utf8, "w": pl.Float64}
     parts = []
     for kind, frame, col in (("p", process_steps, "p"), ("n", node_steps, "n")):
-        f = _utf8(frame, (col, "d", "b_first", "t"))
+        f = utf8_select(frame, (col, "d", "b_first", "t"))
         if f is not None and f.height > 0:
             parts.append(f.select(pl.lit(kind).alias("kind"), pl.col(col).alias("e"), "d", "b_first", "t"))
     if not parts or members.height == 0:
@@ -455,7 +449,7 @@ def coarse_row_steps(members: pl.DataFrame, process_steps: "pl.DataFrame | None"
            .filter((pl.col("__nb") != 1) | (pl.col("__miss") > 0) | pl.col("b_first").is_null())
            .select(keys).unique())
     chosen = chosen.join(bad, on=keys, how="anti")
-    sd = _utf8(step_duration, ("d", "t"))
+    sd = utf8_select(step_duration, ("d", "t"))
     if sd is not None and step_duration is not None and "value" in step_duration.columns:
         dur = sd.with_columns(__dt=step_duration["value"].cast(pl.Float64)).select("d", "t", "__dt")
     else:

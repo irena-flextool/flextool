@@ -1,4 +1,4 @@
-"""Γ.3.C — the invest boundaries: the recourse anchor scope they arm (Slice D), the investment options,
+"""The invest boundaries: the recourse anchor scope they arm, the investment options,
 construction lead times, retirement and zero-cost notices, :func:`apply_derived_c` and
 :func:`apply_synthetic_invest_sets`."""
 from __future__ import annotations
@@ -21,7 +21,6 @@ from flextool.engine.preprocess.params._cohorts import (
     cohort_years,
     existing_cohorts,
     existing_ends,
-    existing_eol,
     invest_alive,
     retire_active,
 )
@@ -33,7 +32,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.preprocess.params._derived._scope import (
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _recourse_invest_active,
     _try_param,
@@ -45,8 +44,7 @@ from flextool.engine.preprocess.params._derived._periods import (
     _solve_periods,
     run_start_period,
 )
-from flextool.engine.preprocess.params._derived._inflation import p_inflation_op_multi_year_from_source
-from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
+from flextool.engine.preprocess.params._derived._process_method import process_methods
 from flextool.engine.preprocess.params._derived._process_flows import p_section_from_source
 from flextool.engine.preprocess.params._derived._invest_sets import (
     ed_divest_set_from_source,
@@ -55,10 +53,7 @@ from flextool.engine.preprocess.params._derived._invest_sets import (
     retirable_existing_pairs,
 )
 from flextool.engine.preprocess.params._derived._scaling_inflow import (
-    p_group_capacity_for_scaling_from_source,
-    p_inv_group_cap_from_source,
     p_negative_inflow_from_inflow,
-    p_node_capacity_for_scaling_from_source,
     p_positive_inflow_from_inflow,
     pdtNodeInflow_per_step_from_inflow,
     process_group_inside_nonSync_from_flex,
@@ -67,7 +62,7 @@ from flextool.engine.preprocess.params._derived._scaling_inflow import (
 from flextool.engine.preprocess.params._derived._handoff_state import p_entity_divested_from_handoff
 
 
-# ─── Slice D (B, §4) — per-period parameter anchor-mapping ─────────────
+# ─── Per-period parameter anchor-mapping ──────────────────────────────
 # Module-level holder for the (anchor, br) synthetic-branch pairs of the
 # ACTIVE solve.  Set fresh at the top of every Layer-4 apply boundary
 # (``apply_derived_c`` / ``apply_npv`` / ``apply_synthetic_invest_sets``)
@@ -162,13 +157,13 @@ def _fan_branch_pairs(
         p = Path(workdir) / "solve_data" / "period__branch.csv"
         if not _provider_has_key(provider, p):
             return None
-        pb_df = _provider_read(provider, p)
+        pb_df = _provider_frame(provider, p)
         if pb_df.height == 0:
             return None
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
             if _provider_has_key(provider, piu_path):
-                piu = _provider_read(provider, piu_path)
+                piu = _provider_frame(provider, piu_path)
                 if piu.height > 0:
                     in_use = set(piu["period"].to_list())
         pb_df = pb_df.rename({"period": "anchor", "branch": "br"})
@@ -236,7 +231,7 @@ def _enter_recourse_anchor_scope(
 
 
 # ===========================================================================
-# Γ.3.C integration entrypoint
+# apply_derived_c integration entrypoint
 # ===========================================================================
 
 
@@ -256,10 +251,9 @@ def _build_commission_lf(source: "InputSource",
     when there are no in-use periods or no decision has a lead time.  ``provider`` gives only the run calendar;
     the solve's year calendar is resolved as the availability walks resolve it.
 
-    A :class:`CommissioningLagError` from the helper propagates unchanged.  Any other helper failure is
-    swallowed to ``None`` only when the model configures no construction lead time (byte-parity for models
-    without one); on a lag-configured model it is re-raised as :class:`CommissioningLagError`, so a
-    misconfiguration never turns into a silently unlagged solve.
+    A failure of the helper propagates: a :class:`CommissioningLagError` unchanged, any other on a model with a
+    construction lead time as a :class:`CommissioningLagError` (so the message names the lead time), on a model
+    without one as it is.
     """
     if not period_in_use:
         return None
@@ -280,7 +274,7 @@ def _build_commission_lf(source: "InputSource",
                 "Finding the start of operation of investments with a construction_lead_time failed; refusing "
                 "to solve the model without the lead time."
             ) from exc
-        return None
+        raise
 
 
 def _offer_invest_set(flex_data: object,
@@ -502,8 +496,8 @@ def _end_of_life_notice(source: "InputSource",
     later_in_chain = bool(first) and start is not None and years.get(first[0], 0.0) > years.get(start, 0.0)
     if not (later_in_chain or len(first) > 1):
         return
-    names = sorted(e for e, y_end in existing_eol(existing_cohorts(source, active_solve, workdir, provider=provider,
-                                                                   years=years)).items() if y_end > 0.0)
+    names = sorted(e for e, end in existing_ends(existing_cohorts(source, active_solve, workdir, provider=provider,
+                                                                  years=years)).items() if end.y_end > 0.0)
     if names:
         _behaviour_changes.notice("retirement_of_existing_capacity_only", "entities", names)
 
@@ -611,31 +605,27 @@ def apply_derived_c(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.C Derived Params, mutating ``flex_data`` in place.
+    """Apply the invest / divest Derived Params, mutating ``flex_data`` in place.
 
     Order:
-      1. Multi-year inflation (extends Γ.3.A's default-rate path).
-      2. §3.12 group slack (smallest, foundational for cap_margin).
-      3. §3.8 online/UC.
-      4. §3.7 invest/divest cascade.
-      5. §3.11 (capped by §3.7.5/6 — no separate Params).
-
-    Δ.3 replaced the previous ``derived_overrides_c`` dict-return;
-    Δ.4 deleted the deprecated wrapper alias.
+      1. group slack (smallest, foundational for cap_margin).
+      2. online/UC.
+      3. invest/divest cascade.
+      4. existing capacity (capped by the invest/divest cascade — no separate Params).
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
     dt_csv = getattr(flex_data, "dt", None)
     sd_csv = getattr(flex_data, "p_step_duration", None)
 
-    # Slice D — resolve the per-scenario stochastic-invest flag once and
+    # Resolve the per-scenario stochastic-invest flag once and
     # stamp it on FlexData (survives the region-filter dataclasses.replace)
     # so the model layer reads ``d.recourse_invest`` without a workdir touch.
     flex_data.recourse_invest = _recourse_invest_active(
         workdir, ctx=ctx, provider=provider)
-    # Slice D §4 — arm the per-period anchor-map scope for the invest/
+    # Arm the per-period anchor-map scope for the invest/
     # divest set predicates + cap readers built below (no-op flag-off).
     _enter_recourse_anchor_scope(workdir, ctx=ctx, provider=provider)
-    # Slice D §8 (E) — the scenario-lineage frame for the edd builders.
+    # The scenario-lineage frame for the edd builders.
     # Active only under recourse AND a genuine branch invest axis — the
     # anchor-pairs holder just armed above is exactly that conjunct
     # (non-None ⟺ recourse-active AND synthetic branches in PIU).  Build
@@ -643,7 +633,7 @@ def apply_derived_c(
     # is a standalone builder): ``flex_data.dd_same_scenario`` is not
     # populated until ``apply_branch_cluster`` in derived_g, which runs
     # AFTER this boundary.  Hoist the precondition check ABOVE the edd
-    # try/except blocks (§6) so a LineageFilterError is loud, not swallowed.
+    # try/except blocks so a LineageFilterError is loud, not swallowed.
     # ``None`` flag-off → edd builders keep today's unfiltered behaviour.
     if _RECOURSE_ANCHOR_PAIRS is not None:
         from flextool.engine.preprocess.params._branch import (
@@ -657,55 +647,8 @@ def apply_derived_c(
     else:
         _c_lineage = None
 
-    # Δ.12b — assignment is unconditional except for fields with
-    # documented helper-coverage gaps (multi-year cascade extends
-    # apply_derived_a's path; fall-throughs noted inline).
-
-    # ─── Multi-year inflation cascade ─────────────────────────────────
-    # TODO(Δ.12b helper-fix): the multi-year helper EXTENDS rather than
-    # replaces apply_derived_a's p_inflation_op (single-year path) — when
-    # the multi-year cascade isn't applicable (single-year fixture) the
-    # helper returns None and we want to retain apply_derived_a's value.
-    # Keep the conditional assignment.
-    if active_solve is not None and dt_csv is not None:
-        infl_my = p_inflation_op_multi_year_from_source(
-            source, active_solve, dt_csv)
-        if infl_my is not None:
-            flex_data.p_inflation_op = infl_my
-
-    # ─── §3.12 group slack ────────────────────────────────────────────
-    # TODO(Δ.12b helper-fix): the helpers cover the scaling-inactive
-    # default path; scaling-active fixtures (``solve.use_row_scaling``)
-    # require the pow10 cascade in ``lp_scaling_params.py:91-244`` which
-    # the seed-side ``_group_slack`` reads directly from
-    # ``solve_data/group_capacity_for_scaling.csv`` /
-    # ``solve_data/inv_group_cap.csv``.  Keep the conditional assignment.
-    gcs_db = p_group_capacity_for_scaling_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if gcs_db is not None:
-        flex_data.p_group_capacity_for_scaling = gcs_db
-    igc_db = p_inv_group_cap_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if igc_db is not None:
-        flex_data.p_inv_group_cap = igc_db
-    # Δ.29 — tactical default-1.0 path for p_node_capacity_for_scaling.
-    # The proper fix is the lp_scaling_params pow10 cascade
-    # (``preprocessing/lp_scaling_params.py:91-244``); until that lands,
-    # default to 1.0 broadcast across (nodeBalance, period_in_use).
-    # Without this default, the fast path leaves the field None for
-    # fixtures with no preprocessed CSV → the slack penalty becomes
-    # the only sink for unmet demand without the row-scaling factor,
-    # but more critically when the pow10 cascade is active CSV-side and
-    # the fast path emits None, the LP misses the scaling on penalty
-    # terms (penalty becomes a free source of energy).  Default 1.0
-    # produces the same numeric coefficient as the None-branch in
-    # ``model._obj_balance_slack`` but exposes the field uniformly so future
-    # consumers (e.g. region filter, warm cascade) see a populated
-    # frame.
-    ncs_db = p_node_capacity_for_scaling_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if ncs_db is not None:
-        flex_data.p_node_capacity_for_scaling = ncs_db
+    # Assignment is unconditional except for fields with
+    # documented helper-coverage gaps (fall-throughs noted inline).
 
     # Group-accounting inflow frames — from the real inflow (before the invest-solve energy margin; the
     # CSV-loaded or override-set p_inflow when no solve has a margin).  Helpers return None when it is None.
@@ -717,16 +660,16 @@ def apply_derived_c(
     # process_group_inside_nonSync — internal transfers of the non-synchronous groups.
     flex_data.process_group_inside_nonSync = process_group_inside_nonSync_from_flex(flex_data)
 
-    # ─── §3.8 online / UC ─────────────────────────────────────────────
-    classified = _classify_process_method(source)
+    # ─── online / UC ─────────────────────────────────────────────────
+    classified = process_methods()
     if dt_csv is not None and classified is not None and classified.height > 0:
         flex_data.p_section = p_section_from_source(source, dt_csv, classified)
 
     # The uptime / downtime look-backs follow the ramp predecessor links, which apply_derived_e builds from the
     # source timeline; they are set there.
 
-    # ─── §3.7 invest / divest ─────────────────────────────────────────
-    # Δ.12b — set frames (None or non-empty); keep height>0 as a
+    # ─── invest / divest ─────────────────────────────────────────────
+    # Set frames (None or non-empty); keep height>0 as a
     # structural filter to preserve the SET-frame contract.
     ed_inv_db = ed_invest_set_from_source(
         source, active_solve, workdir, ctx=ctx, provider=provider)
@@ -795,7 +738,7 @@ def apply_derived_c(
     # any (e, d) row, mirror ``flex_data/_load_features.py::_load_invest`` blank-out by
     # nulling every invest-cascade Param.
     #
-    # Δ.18 — gate must consult the *effective* invest/divest sets (the
+    # The gate must consult the *effective* invest/divest sets (the
     # seed-loaded value persists when the override returned empty, e.g.
     # for synthetic per-sub-solve names that don't exist in Spine).  Using
     # ed_inv_db / ed_div_db alone fired the blank-out spuriously on
@@ -852,19 +795,12 @@ def apply_derived_c(
             source, _with_built_options(ed_div_for_partition, built.options), (_ed_divest_period_lf,))[0]
 
     # p_entity_max_units uses ed_invest plus the per-period-in-use grid
-    # and the unitsize cascade.
-    try:
-        pae_for_max_units = getattr(flex_data, "p_entity_all_existing", None)
-        pemu_db = p_entity_max_units_from_source(
-            source, ed_inv_used, active_solve, workdir=workdir,
-            p_entity_all_existing=pae_for_max_units, ctx=ctx,
-            commission=getattr(flex_data, "ed_invest_commission", None))
-    except FlexToolConfigError:
-        # A shape error from the resolver: keeping the legacy CSV seed would hide it
-        # behind a wrong p_entity_max_units (the seed misses recourse branch periods).
-        raise
-    except Exception:
-        pemu_db = None
+    # and the unitsize cascade.  A failure propagates: the emit seed misses
+    # recourse branch periods, so keeping it would give a wrong bound.
+    pemu_db = p_entity_max_units_from_source(
+        source, ed_inv_used, active_solve, workdir=workdir,
+        p_entity_all_existing=getattr(flex_data, "p_entity_all_existing", None), ctx=ctx,
+        commission=getattr(flex_data, "ed_invest_commission", None))
     if pemu_db is not None:
         flex_data.p_entity_max_units = pemu_db
     if built is not None:
@@ -995,7 +931,7 @@ def apply_synthetic_invest_sets(flex_data: object,
                                      workdir: "Path | None" = None,
                                      *,
                                      provider: "object | None" = None) -> None:
-    """Δ.19 — populate the invest-set FlexData fields for a synthetic
+    """Populate the invest-set FlexData fields for a synthetic
     ``<base>_<anchor>`` solve, replacing the matching disk reads in
     ``_invest_seeds.py``.
 
@@ -1023,11 +959,11 @@ def apply_synthetic_invest_sets(flex_data: object,
     from their emitted ``solve_data`` frames.
     """
     base, anchor = synthetic
-    # Slice D §4 — arm the per-period anchor-map scope (no-op flag-off).
+    # Arm the per-period anchor-map scope (no-op flag-off).
     _enter_recourse_anchor_scope(workdir, provider=provider)
     # ed_invest_set / ed_divest_set — eager helpers use _solve_periods
-    # which is synthetic-aware (Δ.19); pass the synthetic name through.
-    # Γ.6.D forbidden filter is applied internally by the helper.
+    # which is synthetic-aware; pass the synthetic name through.
+    # The helper drops the no_reinvestment-closed (forbidden) options itself.
     ed_inv = ed_invest_set_from_source(
         source, active_solve, workdir=workdir, provider=provider)
     # Construction lead time: drop the decisions whose capacity would start to operate after the solve or the
@@ -1087,7 +1023,7 @@ def apply_synthetic_invest_sets(flex_data: object,
         # The start of operation of the decisions with a construction lead time was found (and the decisions
         # starting after the solve dropped) where ed_invest_set was built above.
         commission_lf = synth_commission_lf
-        # Slice D §8 — synthetic edd lineage filter (gated + hoisted check).
+        # Synthetic edd lineage filter (gated + hoisted check).
         # Build on-demand from the provider (branch-cluster runs later); the
         # anchor-pairs holder armed at the top of this fn is the conjunct.
         if _RECOURSE_ANCHOR_PAIRS is not None:

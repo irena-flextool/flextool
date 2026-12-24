@@ -84,13 +84,12 @@ from build_lh2_three_region import (  # noqa: E402
 from _augment_added import (  # noqa: E402
     ADDED_ALTERNATIVES as AUGMENT_ALTERNATIVES,
     ADDED_ENTITIES as AUGMENT_ENTITIES,
-    ADDED_SCENARIOS as AUGMENT_SCENARIOS,
 )
 
 
 DEFAULT_OUT = HERE / "lh2_three_region.json"
 
-# Benders Phase-0 sibling fixture (greenfield investable trade, 2-day
+# Benders greenfield-trade sibling fixture (greenfield investable trade, 2-day
 # horizon).  Lives in a SEPARATE JSON so the committed
 # ``lh2_three_region.json`` stays byte-identical.
 TRADE_INVEST_ALT: str = "lh2_three_region_trade_invest"
@@ -105,7 +104,7 @@ TRADE_INVEST_OUT = HERE / "lh2_three_region_trade_invest.json"
 INVEST_ALT: str = "lh2_three_region_invest"
 INVEST_SCENARIO: str = "lh2_three_region_invest"
 
-# Benders Phase-3b sibling fixture — representative-period invest with
+# Benders representative-period sibling fixture — representative-period invest with
 # NON-UNIT ``representative_period_weights``.  Lives in a SEPARATE JSON
 # (``lh2_three_region_rp_invest.json``) so the committed
 # ``lh2_three_region.json`` / ``lh2_three_region_trade_invest.json`` stay
@@ -138,7 +137,7 @@ def _wind_profile(scale: float, phase: float, hz: Horizon) -> dict[str, float]:
 
 
 def _step_wind_profile(hz: Horizon) -> dict[str, float]:
-    """Deterministic 100/50/0 availability vector for the Benders Phase-0
+    """Deterministic 100/50/0 availability vector for the Benders greenfield-trade
     fixture: the first third of the horizon at 1.0, the middle third at
     0.5, the last third at 0.0.  For the canonical 48h horizon this is
     exactly ``[1.0]*16 + [0.5]*16 + [0.0]*16``.
@@ -178,7 +177,7 @@ def _perday_lh2_demand(kw_by_day: list[float], hz: Horizon) -> dict[str, float]:
     """LH2 demand keyed at each daily block step with a PER-DAY kw value.
 
     ``kw_by_day[d]`` is the daily demand (kW) on day ``d``; the map value
-    at that day's block step is ``-kw*24``.  Used by the Phase-3b RP fixture
+    at that day's block step is ``-kw*24``.  Used by the Benders RP-weight fixture
     to give the y2040 days a HIGHER (grown) LH2 demand than the y2030 days
     on the SHARED 4-day timeline — the timeline-step lever that makes the
     two FlexTool periods physically distinct (period-keyed ``inflow`` maps
@@ -399,7 +398,7 @@ def _build_invest_overlay(base_entities: list[tuple]) -> dict[str, list]:
 def _build_trade_invest_overlay(
     base_entities: list[tuple], hz: Horizon
 ) -> dict[str, list]:
-    """Return the additive Benders Phase-0 ``lh2_three_region_trade_invest``
+    """Return the additive Benders greenfield-trade ``lh2_three_region_trade_invest``
     overlay (greenfield investable cross-region pipes + asymmetric
     wind/demand that makes A→B→C trade strictly optimal).
 
@@ -411,7 +410,7 @@ def _build_trade_invest_overlay(
     See ``specs/benders_option_c_fixture_recipe.md`` for the numeric
     argument; the verified ground truth (monolith trades, current
     Lagrangian collapses to autarky) is exercised by
-    ``tests/engine/test_benders_phase0_fixture.py``.
+    ``tests/engine/test_benders_greenfield_fixture.py``.
     """
     new_entities: list[tuple] = []
     pv: list[tuple] = []
@@ -481,12 +480,12 @@ def _build_trade_invest_overlay(
         "parameter_values": pv,
         "alternatives": [
             (TRADE_INVEST_ALT,
-             "Three-region LH2 greenfield-trade invest (Benders Phase 0)"),
+             "Three-region LH2 greenfield-trade invest (Benders ground-truth fixture)"),
         ],
         "scenarios": [
             (TRADE_INVEST_SCENARIO, False,
              "Three-region LH2 greenfield investable trade "
-             "(Benders Phase 0 prototype)"),
+             "(Benders prototype)"),
         ],
         "scenario_alternatives": [
             (TRADE_INVEST_SCENARIO, ALT, None),
@@ -496,7 +495,7 @@ def _build_trade_invest_overlay(
     }
 
 
-# Representative-period weight variants emitted by the Phase-3b RP fixture.
+# Representative-period weight variants emitted by the Benders RP-weight fixture.
 # Each is ``{rep_start: weight}`` per FlexTool period — the two entries are
 # ORDERED (rep1, rep2) and are mapped onto that period's actual
 # representative-day starts in :func:`_build_rp_invest_overlay` (y2030 →
@@ -533,7 +532,7 @@ _RP_WEIGHT_VARIANTS: dict[str, dict[str, dict[str, float]]] = {
 def _build_rp_invest_overlay(
     base_entities: list[tuple], hz: Horizon
 ) -> dict[str, list]:
-    """Return the additive Benders Phase-3b ``lh2_three_region_rp_invest``
+    """Return the additive Benders RP-weight ``lh2_three_region_rp_invest``
     overlay — a representative-period, multi-period (y2030+y2040) invest
     model carrying NON-UNIT ``representative_period_weights``.
 
@@ -749,7 +748,7 @@ def _build_payload(
     extra_overlay:
         Optional callable ``f(base_entities) -> overlay_dict`` (same
         shape as :func:`_build_invest_overlay`) layered on top of the
-        invest overlay.  Used by the Benders Phase-0 sibling fixture to
+        invest overlay.  Used by the Benders greenfield-trade fixture to
         add the greenfield-trade scenario.
     """
     if hz is None:
@@ -1006,7 +1005,7 @@ def _build_payload(
     scenario_alternatives.extend(invest["scenario_alternatives"])
     entity_alternatives.extend(invest["entity_alternatives"])
 
-    # Optional additional overlay (Benders Phase-0 greenfield-trade
+    # Optional additional overlay (Benders greenfield-trade
     # scenario).  Layered last so it can override base values on the same
     # keys (the scenario lists ALT first, then the overlay's alternative).
     if extra_overlay is not None:
@@ -1050,16 +1049,18 @@ def _build_sqlite(
     # Step 2: drop what was added to tests.json after the LH2 fixtures were
     # built (the alternatives above and what the _augment_*.py scripts add,
     # see _augment_added.py), so the build reproduces the committed JSONs.
+    # Every tests.json scenario goes too: step 4 prunes the topology, solves
+    # and timelines they run on, so none of them could run here (their input
+    # checks fail: no timestep_duration, or keys of periods this database
+    # does not have).  Only the LH2 scenarios of step 3 remain.
     url = f"sqlite:///{db_path.resolve()}"
     with open_database_mapping(url) as db:
         for name in BASELINE_ALTERNATIVES_NOT_CARRIED + AUGMENT_ALTERNATIVES:
             alt = db.get_item("alternative", name=name)
             if alt:
                 db.remove_item("alternative", alt["id"])
-        for name in AUGMENT_SCENARIOS:
-            scenario = db.get_item("scenario", name=name)
-            if scenario:
-                db.remove_item("scenario", scenario["id"])
+        for scenario in db.find_scenarios():
+            db.remove_item("scenario", scenario["id"])
         # Multi-dimensional entities first: removing a 0-d entity removes
         # the entities built on it as well.
         for class_name, byname in sorted(AUGMENT_ENTITIES, key=lambda e: -len(e[1])):
@@ -1104,7 +1105,7 @@ def _prune_baseline_topology(url: str) -> None:
     keep_solves: set[str] = {
         "lh2_week", "lh2_invest", "lh2_dispatch", "lh2_trade_invest",
     }
-    # Phase-3b RP fixture: retain the per-variant RP timesets + invest
+    # Benders RP-weight fixture: retain the per-variant RP timesets + invest
     # solves so the rp_invest scenarios survive the prune.  Names mirror
     # ``_build_rp_invest_overlay`` (``rp_<period>__<alt>`` /
     # ``lh2_rp_invest__<alt>``).  Harmless on the legacy / trade-invest
@@ -1212,7 +1213,7 @@ def regenerate_json(
 
 
 def regenerate_trade_invest_json(out_path: Path = TRADE_INVEST_OUT) -> int:
-    """Rebuild the Benders Phase-0 sibling fixture
+    """Rebuild the Benders greenfield-trade fixture
     (``lh2_three_region_trade_invest.json``) at a 2-day / 48h horizon
     with the greenfield-trade overlay.  Independent of the committed
     ``lh2_three_region.json`` (which this function never touches)."""
@@ -1224,7 +1225,7 @@ def regenerate_trade_invest_json(out_path: Path = TRADE_INVEST_OUT) -> int:
 
 
 def regenerate_rp_invest_json(out_path: Path = RP_INVEST_OUT) -> int:
-    """Rebuild the Benders Phase-3b RP-weight fixture
+    """Rebuild the Benders RP-weight fixture
     (``lh2_three_region_rp_invest.json``) at a 4-day / 96h horizon with
     the representative-period invest overlay (non-unit RP weights).  The
     two FlexTool periods select different day-pairs of the shared timeline
@@ -1254,24 +1255,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--trade-invest-out", type=Path, default=TRADE_INVEST_OUT,
         help=(
-            "Output JSON path for the Benders Phase-0 sibling fixture "
+            "Output JSON path for the Benders greenfield-trade fixture "
             "(default: tests/fixtures/lh2_three_region_trade_invest.json)"
         ),
     )
     parser.add_argument(
         "--no-trade-invest", action="store_true",
-        help="Skip emitting the Benders Phase-0 sibling fixture.",
+        help="Skip emitting the Benders greenfield-trade fixture.",
     )
     parser.add_argument(
         "--rp-invest-out", type=Path, default=RP_INVEST_OUT,
         help=(
-            "Output JSON path for the Benders Phase-3b RP-weight fixture "
+            "Output JSON path for the Benders RP-weight fixture "
             "(default: tests/fixtures/lh2_three_region_rp_invest.json)"
         ),
     )
     parser.add_argument(
         "--no-rp-invest", action="store_true",
-        help="Skip emitting the Benders Phase-3b RP-weight fixture.",
+        help="Skip emitting the Benders RP-weight fixture.",
     )
     args = parser.parse_args(argv)
     size = regenerate_json(args.out)

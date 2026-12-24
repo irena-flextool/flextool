@@ -1,5 +1,6 @@
 """User-defined constraints (process_constraint_*)."""
 
+import logging
 from typing import NamedTuple
 
 import polars as pl
@@ -23,7 +24,6 @@ from flextool.engine.model._common import (
     path_rows,
     path_values,
     with_share_reached,
-    _collected,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build, _check_covers_dt
@@ -181,14 +181,14 @@ def _eq_user_constraints(b: _Build) -> None:
             Where(b.v_state * Param(("n",), d.p_state_unitsize.frame), coef.frame.select("n", "cn")) * coef,
             over=("n",),
         ))
-        state_cns = _collected(coef.frame).get_column("cn").cast(pl.Utf8).unique().to_list()
+        state_cns = coef.frame.get_column("cn").cast(pl.Utf8).unique().to_list()
 
     online_terms: list = []
     online_cns: list = []
     online_by_class: list = []
     online_coef = d.p_process_constraint_online_coeff
     if b.has_online and online_coef is not None:
-        coef_frame = _collected(online_coef.frame)
+        coef_frame = online_coef.frame
         for kind, _p_idx, online_set, v_online, _v_su, _v_sd in _online.uc_classes(b):
             # The coefficient covers both UC classes (Utf8 p); each v_online_* carries its own p vocabulary.
             p_dtype = _online.online_rows(b, kind).schema["p"]
@@ -269,7 +269,7 @@ def _eq_user_constraints(b: _Build) -> None:
                 netted.update(earlier.get_column("cn").cast(pl.Utf8).to_list())
         # Capacity in service: the investments alive in d and every retirement up to d.
         if has_invest and cap is not None and _has_rows(b.cap.alive):
-            alive = (_entity_rows(b.cap.alive, "e", _collected(cap.frame), axis)
+            alive = (_entity_rows(b.cap.alive, "e", cap.frame, axis)
                      .join(cap.frame.select(axis, "cn"), on=axis, how="inner"))
             if alive.height > 0:
                 view = _var_view(invest, "__at_inv_cap_uc", {"d": "d_invest"}, to_axis=True)
@@ -306,10 +306,10 @@ def _eq_user_constraints(b: _Build) -> None:
     # (cn, d) existing-capacity term would keep d empty for every constraint without such a term, and those rows
     # would read 0 instead of their constant: give the constant the (cn, d) of the rows first.
     rhs_constant = d.p_constraint_constant
-    row_periods = [_collected(o).select("d") for o in (d.cdt_eq, d.cdt_le, d.cdt_ge) if _has_rows(o)]
+    row_periods = [o.select("d") for o in (d.cdt_eq, d.cdt_le, d.cdt_ge) if _has_rows(o)]
     if const_terms and row_periods and rhs_constant is not None and "d" not in rhs_constant.dims:
         periods = pl.concat(row_periods).unique(maintain_order=True)
-        rhs_constant = Param(("cn", "d"), _collected(rhs_constant.frame).join(periods, how="cross")
+        rhs_constant = Param(("cn", "d"), rhs_constant.frame.join(periods, how="cross")
                              .select("cn", "d", "value"))
     uc_members = None
     if b.has_coarse_proc:
@@ -519,7 +519,7 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     _check_covers_dt(d, "p_timestep_weight", feature)
     _check_covers_dt(d, "p_step_duration", feature)
     w = d.p_step_duration * d.p_timestep_weight / d.p_period_share
-    w_frame = _collected(w.frame).sort("d", "t")
+    w_frame = w.frame.sort("d", "t")
     hours = Param(("d",), w_frame.group_by("d", maintain_order=True).agg(pl.col("value").sum()))
     path = d_period_path(b, *(name for _rows, _sense, name in rows_by_sense),
                          "process_constraint_less_than_period_total_with_fee_below",
@@ -528,7 +528,7 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
         hours = Param(("d",), path_values(hours.frame, (), path))
     # A roll's window can never exceed the period (the row would be over-annualised).
     if d.p_window_fraction is not None:
-        frac = _collected(d.p_window_fraction.frame)
+        frac = d.p_window_fraction.frame
         if path is not None:
             frac = path_values(frac.select("d", pl.col("value").cast(pl.Float64)), (), path)
         over = frac.filter(pl.col("value").cast(pl.Float64) > 1.0 + 1e-9)
@@ -540,7 +540,7 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
                           for rows, _sense, _name in rows_by_sense], how="vertical_relaxed").unique(maintain_order=True)
     carry = _period_total_carry(d, row_keys, rhs_constant)
     if carry is not None:
-        hours = Param(("d",), join_aligned(_collected(hours.frame), carry.hours, on="d", how="left")
+        hours = Param(("d",), join_aligned(hours.frame, carry.hours, on="d", how="left")
                       .select("d", value=pl.col("value") + pl.col("extra").fill_null(0.0)))
         rhs_constant = carry.rhs
 
@@ -634,7 +634,7 @@ def _period_total_carry(d, row_keys: pl.DataFrame, constant: "Param | None") -> 
     has_hist = hist is not None and hist.height > 0
     if not has_hist and (keys.get_column("fdk") == 1.0).all():
         return None
-    share = branch_periods_inherit(d, _collected(d.p_period_share.frame).select("d", "value"), ())
+    share = branch_periods_inherit(d, d.p_period_share.frame.select("d", "value"), ())
     keys = join_aligned(keys, share.select("d", share="value"), on="d", how="left")
     if has_hist:
         held = branch_periods_inherit(d, hist.select("cn", "d", R="value", Hr="hours"), ("cn",))
@@ -645,7 +645,7 @@ def _period_total_carry(d, row_keys: pl.DataFrame, constant: "Param | None") -> 
     if constant is None:
         keys = keys.with_columns(C=pl.lit(0.0))
     else:
-        frame = _collected(constant.frame).select(*constant.dims, C="value")
+        frame = constant.frame.select(*constant.dims, C="value")
         if "d" in constant.dims:
             frame = branch_periods_inherit(d, frame, ("cn",))
         keys = join_aligned(keys, frame, on=list(constant.dims), how="left").with_columns(pl.col("C").fill_null(0.0))
@@ -727,7 +727,7 @@ def _period_fee(fee: Param, cns: pl.Series) -> Param:
     steps to price).  The fees of the other constraints (rows per time step) are not looked at."""
     if "t" not in fee.dims:
         return fee
-    frame = _collected(fee.frame).filter(pl.col("cn").cast(pl.Utf8).is_in(cns.cast(pl.Utf8).unique().to_list()))
+    frame = fee.frame.filter(pl.col("cn").cast(pl.Utf8).is_in(cns.cast(pl.Utf8).unique().to_list()))
     per = frame.group_by("cn", "d", "tier").agg(pl.col("value").n_unique().alias("n"), pl.col("value").first())
     varying = per.filter(pl.col("n") > 1)
     if varying.height > 0:
@@ -763,7 +763,7 @@ def _obj_user_constraint_fees(b: _Build) -> "Expr | None":
     for (side, level), var in b.user_cstr_fee_slacks.items():
         fee = fees[side][0]
         if level:
-            cells = _collected(var.frame)
+            cells = var.frame
             weight = _priced_limits.period_weight(b, cells.select("d"))
             if level == "_period":
                 # Built in every roll: each roll pays its window's share of the year (_priced_limits.window_share).
@@ -799,6 +799,42 @@ def _user_constraint_live_keys(terms: list) -> set[str]:
     return keys
 
 
+#: The FlexData coefficients of the user constraints (each has a ``cn`` column).
+_COEFFICIENT_FIELDS = (
+    "p_flow_constraint_coef", "p_process_constraint_online_coeff", "p_node_constraint_state_coeff",
+    *(f"p_{axis}_constraint_{kind}_coeff" for axis in ("node", "process")
+      for kind in ("capacity", "prebuilt_capacity", "invested_capacity", "in_construction_capacity",
+                   "retired_capacity")),
+)
+
+
+def constraints_with_coefficients(d) -> set[str]:
+    """The user constraints that have a coefficient in the data of the solve (*d*, a FlexData): W-0004 names only
+    those.  A constraint without any (its coefficients are on entities of other scenarios, or it has none) is left
+    out of the solve without a warning: it has nothing to say there."""
+    out: set[str] = set()
+    for field in _COEFFICIENT_FIELDS:
+        param = getattr(d, field, None)
+        if param is not None and "cn" in param.dims:
+            out.update(param.frame.get_column("cn").cast(pl.Utf8).unique().to_list())
+    return out
+
+
+def warn_constraints_without_variables(b: _Build, holding: dict[str, list[str]]) -> None:
+    """W-0004 for the constraints of *holding* (``{constraint: its rows that hold}``) that have a coefficient
+    (:func:`constraints_with_coefficients`); the others go to the debug log."""
+    with_coefficients = constraints_with_coefficients(b.d)
+    named = {cn: cases for cn, cases in holding.items() if cn in with_coefficients}
+    silent = sorted(set(holding) - set(named))
+    if silent:
+        logging.getLogger(__name__).debug("User constraints without a coefficient in solve %r left out: %s",
+                                          b.solve_name, ", ".join(silent))
+    if named:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0004", sorted(named), solve=b.solve_name or "this solve", per_run=True,
+                                  details={cn: "; ".join(cases) for cn, cases in sorted(named.items())})
+
+
 def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.DataFrame, str]],
                                           const_terms: list, fees: "dict | None" = None,
                                           constant: "Param | None" = None) -> set[str]:
@@ -807,7 +843,8 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
     variable): a row whose constants break it, with a fee on the side they break (the fee prices the gap), and a
     row that holds, with a fee on either side (a fee on its free side prices the distance to the constant).  The
     other rows are left out: an error where the constants break the row (with no fee on that side), else warning
-    W-0004 (one line per solve, each constraint once per run).  ``constant``: the right side when it is not the
+    W-0004 for a constraint with a coefficient (:func:`warn_constraints_without_variables`; one line per solve, each
+    constraint once per run).  ``constant``: the right side when it is not the
     constraint's ``constant`` (a period_total row of a part of a period)."""
     d = b.d
     empty = [(rows, sense) for rows, sense in empty_rows if rows.height > 0]
@@ -823,7 +860,7 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
     def by_cn_d(param: "Param | None", alias: str) -> pl.DataFrame | None:
         if param is None:
             return None
-        frame = _collected(param.frame).with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
+        frame = param.frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
         return frame.rename({"value": alias}).select(*param.dims, alias)
 
     rhs = by_cn_d(d.p_constraint_constant if constant is None else constant, "rhs")
@@ -866,9 +903,7 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
             "coefficients only refer to flows, storage states, units online, investments or retirements that this "
             "solve does not have. Remove the constraint from the solve, or give it a term that the solve has.")
     if holding:
-        from flextool import run_warnings
-        run_warnings.warn_grouped("W-0004", sorted(holding), solve=b.solve_name or "this solve", per_run=True,
-                                  details={cn: "; ".join(cases) for cn, cases in sorted(holding.items())})
+        warn_constraints_without_variables(b, holding)
     return build
 
 
@@ -885,8 +920,8 @@ def _user_constraint_carried(d, coef: "Param | None", kind: str, *, node: bool, 
     carried, coef_frame = align_join_dtypes(carried, coef.frame.rename({"value": "coef"}), [axis])
     frame = (carried.join(coef_frame, on=axis, how="inner")
              .with_columns(value=pl.col("value") * pl.col("coef") * sign))
-    frame = _collected(frame.sort("cn", "d", axis).group_by(["cn", "d"], maintain_order=True)
-                       .agg(pl.col("value").sum()).select("cn", "d", "value"))
+    frame = (frame.sort("cn", "d", axis).group_by(["cn", "d"], maintain_order=True)
+             .agg(pl.col("value").sum()).select("cn", "d", "value"))
     return Param(("cn", "d"), frame) if frame.height > 0 else None
 
 
@@ -910,6 +945,6 @@ def _user_constraint_existing(b: _Build, coef: "Param | None", *, node: bool) ->
                  .join(coef.frame.rename({"value": "coef"}), on="p", how="inner")
                  .with_columns(value=pl.col("cap") * pl.col("coef")))
     # Fixed summation order over the members (the joins leave row order unspecified).
-    frame = _collected(frame.sort("cn", "d", "n" if node else "p").group_by(["cn", "d"], maintain_order=True)
-                       .agg(pl.col("value").sum()).select("cn", "d", "value"))
+    frame = (frame.sort("cn", "d", "n" if node else "p").group_by(["cn", "d"], maintain_order=True)
+             .agg(pl.col("value").sum()).select("cn", "d", "value"))
     return Param(("cn", "d"), frame) if frame.height > 0 else None

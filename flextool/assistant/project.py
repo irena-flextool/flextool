@@ -3,8 +3,8 @@
 The sources are the spreadsheets and databases in ``input_sources/`` plus the files added from elsewhere
 (``external_refs`` in ``settings.yaml``), as ``gui.input_sources.InputSourceManager.scan_input_sources`` lists
 them.  The number of a source is the one in ``settings.yaml`` (the suffix of its result folders,
-``gui.scenario_key``).  The settings are read, never saved, and the window's ``refresh`` (which saves them) is never
-called.  A spreadsheet is read through its conversion ``intermediate/<stem>.sqlite``, which FlexTool writes when one
+``scenario_key``).  The settings are read, never saved, and the window's ``refresh`` (which saves them) is never
+called.  A spreadsheet is read through its conversion (``project_paths.intermediate_db``), which FlexTool writes when one
 of its scenarios runs.
 """
 from __future__ import annotations
@@ -36,7 +36,9 @@ class Source:
     def database_path(self, project_path: Path) -> Path:
         """The SQLite file the tools read: the source itself, or a spreadsheet's conversion."""
         if self.spreadsheet:
-            return project_path / "intermediate" / f"{Path(self.name).stem}.sqlite"
+            from flextool.project_paths import intermediate_db
+
+            return intermediate_db(project_path, self.path)
         return self.path
 
 
@@ -49,8 +51,9 @@ def settings(ctx: AssistantContext):
 
 def sources(ctx: AssistantContext) -> list[Source]:
     """Every input source of the project, in the window's order.  A source from outside the project is registered
-    with the redaction: its path becomes its file name in every text sent (review G7)."""
+    with the redaction: its path becomes its file name in every text sent."""
     from flextool.gui.input_sources import InputSourceManager
+    from flextool.scenario_key import source_key
 
     project_settings = settings(ctx)
     manager = InputSourceManager(ctx.project_path, project_settings)
@@ -59,8 +62,8 @@ def sources(ctx: AssistantContext) -> list[Source]:
     out: list[Source] = []
     for info in manager.scan_input_sources():
         path = manager.resolve_path(info)
-        rel = info.external_rel_path or f"input_sources/{info.name}"
-        number = numbers.get(info.name)
+        rel = source_key(info.name, info.external_rel_path)
+        number = numbers.get(rel)
         if number is None:
             number = by_path.get(rel)
         out.append(Source(info.name, int(number) if number is not None else None, info.file_type, path,
@@ -184,7 +187,7 @@ def resolve_scenario(ctx: AssistantContext, source: Source, db, scenario: str | 
 def relative(ctx: AssistantContext, path: Path) -> str:
     """*path* relative to the project (POSIX) when it lies in the project, else its name: a path that climbs out
     (``../../clients/Acme Corp/model.sqlite``), one on another drive or a symlink out names folders of the user's
-    computer (review G7)."""
+    computer."""
     try:
         return Path(path).resolve().relative_to(Path(ctx.project_path).resolve()).as_posix()
     except (ValueError, OSError, RuntimeError):

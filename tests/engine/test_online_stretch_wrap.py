@@ -239,7 +239,7 @@ def test_a_gap_model_cycles_within_each_block(gap_runs):
 
 def test_rolling_over_a_gap_is_an_error(tmp_path_factory):
     """The gap model rolled one block per roll: a rolling solve over a period with two timeblocks is a configuration
-    error (owner decision, Phase 5: rolling solves need a continuous timeline).  Before, the second roll started after
+    error (rolling solves need a continuous timeline).  Before, the second roll started after
     the gap and took no commitment carry; that case can no longer be set up."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 

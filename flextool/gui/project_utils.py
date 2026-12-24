@@ -39,11 +39,30 @@ def seed_plot_settings(project_path: Path) -> Path:
     return plot_settings_path
 
 
+def project_name_problem(name: str) -> str | None:
+    """Why *name*, typed for a new or renamed project, cannot be its folder name (``None`` when it can), as a
+    sentence: the rules of the project import (``safe_names.typed_name_problem``: one folder name on every system,
+    no leading ``.``, which :func:`list_projects` hides)."""
+    from flextool.safe_names import typed_name_problem
+
+    return typed_name_problem(name, "project name")
+
+
+def _require_project_name(name: str) -> None:
+    reason = project_name_problem(name)
+    if reason is not None:
+        from flextool.safe_names import UnsafeNameError
+
+        raise UnsafeNameError(reason)
+
+
 def create_project(name: str) -> Path:
     """Create a new project directory with all required subdirectories.
 
-    Returns the path to the newly created project directory.
+    Returns the path to the newly created project directory.  Raises ``safe_names.UnsafeNameError`` when *name*
+    cannot be a project name (:func:`project_name_problem`).
     """
+    _require_project_name(name)
     projects_dir = get_projects_dir()
     project_path = projects_dir / name
     project_path.mkdir(parents=True, exist_ok=True)
@@ -54,7 +73,7 @@ def create_project(name: str) -> Path:
     # Seed the per-project plot color template from the bundled default so
     # the project owns an editable copy.
     seed_plot_settings(project_path)
-    # This computer created the project: option files put in its solver_config/ later are trusted (item 240 B3;
+    # This computer created the project: option files put in its solver_config/ later are trusted (item 240;
     # only when nothing received is there, which a folder of that name left behind could hold).
     from flextool._solver_config_source import note_project_set_up_here
     note_project_set_up_here(project_path)
@@ -84,9 +103,11 @@ def rename_project(old_name: str, new_name: str) -> Path:
     Returns the path to the renamed project directory.
 
     Raises:
+        UnsafeNameError: If *new_name* cannot be a project name (:func:`project_name_problem`).
         FileNotFoundError: If the source project does not exist.
         FileExistsError: If a project with the new name already exists.
     """
+    _require_project_name(new_name)
     projects_dir = get_projects_dir()
     old_path = projects_dir / old_name
     new_path = projects_dir / new_name
@@ -104,7 +125,7 @@ def rename_project(old_name: str, new_name: str) -> Path:
         listed = False
     old_path.rename(new_path)
     if listed:
-        # The project keeps this computer's trust of its solver option files under its new name (item 240 B3),
+        # The project keeps this computer's trust of its solver option files under its new name (item 240),
         # with the entry's folder identity and file hashes (a rename trusts nothing the old entry did not); its
         # old path is taken off the list, so a folder made there later does not inherit it.
         try:
@@ -131,7 +152,7 @@ def _rename_messages(old_path: Path, new_path: Path) -> None:
 
 # --- the AI assistant's project hooks ---------------------------------------------------------------------------
 # A project rename moves its saved chats and a deletion deletes them: store work under file locks, which may wait
-# for another FlexTool window or terminal (review G18, C7-n5).  The callers are on the Tk thread, so the hooks run
+# for another FlexTool window or terminal.  The callers are on the Tk thread, so the hooks run
 # on one daemon thread, one after another in the order they were asked for (a rename A→B, then B→C, moves in that
 # order).  Everything that uses the store for a project waits for them first (:func:`wait_project_hooks`, on its
 # own thread), so a chat window opened right after a rename sees the moved chats, and a project deleted and made

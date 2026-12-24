@@ -1,5 +1,5 @@
-"""The six consumed inflow-scaling frames: the row-wise oracle ``_compute_inflow_scaling_frames``, its vectorized
-twin and ``emit_node_inflow_scaling_params``.
+"""The five consumed inflow-scaling frames: ``_compute_inflow_scaling_frames`` and
+``emit_node_inflow_scaling_params``.
 """
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from flextool.engine.preprocess.emit._base_steps import (
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
 from flextool.engine.preprocess.emit._vectorize import (
-    _rows_to_frame,
     _ordered_value_frame,
 )
 from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
@@ -46,25 +45,37 @@ def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], prov
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# _compute_inflow_scaling_frames (vectorized per roll).
+#
+# Only the 5 CONSUMED outputs are emitted; the 9 internal middle parameters
+# are computed in-memory where still needed (orig_flow_sum / psaf dicts,
+# inline fused912 npop/npis/nom) but never written.
+# ---------------------------------------------------------------------------
+
+
 def _compute_inflow_scaling_frames(
     input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None,
 ) -> dict[str, pl.DataFrame]:
-    """Compute every inflow-scaling CSV in one pass, returning a dict
-    keyed by output basename.
+    """Compute the inflow-scaling frames of one solve, keyed by output basename.
 
-    Retained as the parity oracle for
-    :func:`_compute_inflow_scaling_frames_vectorized`
-    (``tests/engine/test_vectorize_inflow_scaling_parity.py``); the
-    live emit path is the vectorized twin.  The cross-CSV state (peak
-    family, npop / nom / etc) is heavy enough that splitting into
-    independent per-CSV passes would re-walk the time axis O(N) times — the
-    dict-of-frames pattern from the audit doc is the appropriate adapter
-    here.
+    Only the
+    5 CONSUMED outputs are assigned to ``out`` (``ptNode_inflow``,
+    ``period_flow_annual_multiplier``,
+    ``period_flow_proportional_multiplier``, ``new_old_slope``,
+    ``new_old_section``).  The 9 internal middle parameters
+    (``orig_flow_sum``, ``period_share_of_annual_flow``, ``new_peak_sign``,
+    ``old_peak_max``, ``old_peak_min``, ``old_peak_sign``,
+    ``new_peak_divided_by_old_peak``, ``new_peak_inflow_sum``,
+    ``new_old_multiplier``) have no external consumer and are no longer
+    emitted; the values still needed downstream live in-memory only
+    (``orig_flow_sum`` dict, ``psaf`` dict, and the inline fused912
+    ``v_npop`` / ``v_npis`` / ``v_nom``).
     """
     out: dict[str, pl.DataFrame] = {}
 
-    # ── Sources ────────────────────────────────────────────────────────
+    # ── Sources ─────────────────────────────────────────────────────────
     nodes = _read_singles(input_dir / "node.csv", provider=provider)
     period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
                                    provider=provider)
@@ -73,8 +84,6 @@ def _compute_inflow_scaling_frames(
     pt_node_inflow = _read_keyed2_float(
         solve_data_dir / "pt_node_inflow.csv", provider=provider,
     )
-    # The "(n, t) is explicitly set" predicate uses ONLY (n, t) presence
-    # in pt_node_inflow.csv — values are read separately above.
     node_time_inflow = frozenset(_read_pairs(
         solve_data_dir / "pt_node_inflow.csv", provider=provider,
     ))
@@ -97,449 +106,18 @@ def _compute_inflow_scaling_frames(
     # Full-timeline annualised inflow energy per node — the
     # timeset-independent ``scale_to_annual_flow`` denominator.  Emitted
     # by ``create_averaged_timeseries`` only for coarsened
-    # (``new_stepduration``) solves; absent → legacy per-solve formula.
+    # (``new_stepduration``) solves; absent → the per-solve formula.
     ftf = _read_keyed_float(
         solve_data_dir / "node_full_timeline_flow.csv",
         provider=provider,
     )
 
     # Representative weight w[(d, t)] = p_timestep_weight[d, t] (the param
-    # the cost objective already uses).  Sourced from the per-solve
-    # ``timestep_weight.csv`` (period, time, weight) emitted by
-    # ``emit_rp_data`` / ``emit_empty_rp_data`` BEFORE this batch runs; it
-    # is therefore in the Provider already.  DEFAULT 1.0 for any (d, t) not
-    # present — when timeset_weights are absent/uniform the frame is empty
-    # (non-RP solve) or all-1.0, so w ≡ 1.0 and every weighted sum below
-    # reduces byte-for-byte to today's unweighted formula.
-    w_dt = _read_keyed2_float(
-        solve_data_dir / "timestep_weight.csv", provider=provider,
-    )
-
-    # period__timeline (Python output): list of (period, timeline) pairs.
-    period_timeline = _read_pairs(solve_data_dir / "period__timeline_set.csv",
-                                   provider=provider)
-    timelines_for_d: dict[str, list[str]] = {}
-    for d, tl in period_timeline:
-        timelines_for_d.setdefault(d, []).append(tl)
-
-    # dt_complete from steps_complete_solve.csv — (period, step) pairs.
-    # A stochastic branch period's complete steps are its parent's (the
-    # mapping complete_hours_in_period uses).
-    dt_complete_pairs = complete_steps_by_period(
-        solve_data_dir, period_in_use, provider=provider,
-    )
-    dt_complete_for_d: dict[str, list[str]] = {}
-    for d, t in dt_complete_pairs:
-        dt_complete_for_d.setdefault(d, []).append(t)
-
-    # Hours of the period's complete solve (the hours cpsoy is made of).
-    hours_d = _read_keyed_float(
-        solve_data_dir / "complete_hours_in_period.csv", provider=provider,
-    )
-    cpsoy = _own_complete_share(cpsoy, hours_d, provider)
-    # Original time steps per solve step (``new_stepduration``); empty → 1.
-    # ``absorbed``: original steps combined into another solve step.
-    n_of, absorbed = read_new_step_base_steps(solve_data_dir, provider=provider)
-
-    # ── ptNode_inflow{n in node, t in time} ───────────────────────────
-    # Per legacy mod L1237: pass-through pt_node_inflow when (n, t) is
-    # in the explicit set, else the per-node scalar default from
-    # p_node[(n, "inflow")] (typically 0).  On a coarsened solve an
-    # absorbed original step gets 0: its energy (the constant included) is
-    # in the solve step that combines it.
-    p_node_inflow_default = {
-        n: p_node.get((n, "inflow"), 0.0) for n in nodes
-    }
-    pti: dict[tuple[str, str], float] = {}
-    for n in nodes:
-        default = p_node_inflow_default[n]
-        for t in time_set:
-            if (n, t) in node_time_inflow:
-                pti[(n, t)] = pt_node_inflow.get((n, t), 0.0)
-            elif t in absorbed:
-                pti[(n, t)] = 0.0
-            else:
-                pti[(n, t)] = default
-
-    rows_pt = [(n, t, pti[(n, t)]) for n in nodes for t in time_set]
-    out["ptNode_inflow.csv"] = _rows_to_frame(
-        ("node", "time", "value"), rows_pt,
-    )
-
-    # ── _node_cap_inflow_fallback{n in node, d in period_in_use} ──────
-    # value = max_{t in time} abs(ptNode_inflow[n, t]); 0 if no time.
-    fallback_rows: list[tuple[str, str, float]] = []
-    if not time_set:
-        for n in nodes:
-            for d in period_in_use:
-                fallback_rows.append((n, d, 0.0))
-    else:
-        for n in nodes:
-            max_abs = max(abs(pti[(n, t)]) for t in time_set)
-            for d in period_in_use:
-                fallback_rows.append((n, d, max_abs))
-    out["_node_cap_inflow_fallback.csv"] = _rows_to_frame(
-        ("node", "period", "value"), fallback_rows,
-    )
-
-    # Helper: does node n have inflow method m?
-    def _has_method(n: str, m: str) -> bool:
-        return m in methods_for_node.get(n, ())
-
-    # Domain predicates -- legacy guards each writer with:
-    #   methods AND pdNode[..annual_flow..] != 0 [AND peak_inflow != 0]
-    def _annual_eligible(n: str) -> bool:
-        return (_has_method(n, "scale_to_annual_flow")
-                or _has_method(n, "scale_to_annual_and_peak_flow"))
-
-    # ── orig_flow_sum ─────────────────────────────────────────────────
-    # value = sum_{t in dt_complete[d]} ptNode_inflow[n, t] · w[d, t]
-    #         (annual-energy ingredient over the period's own complete
-    #         steps, weighted by the representative weight per period —
-    #         the steps cpsoy[d] is made of).
-    # Domain: (n, d) where annual_eligible AND pdNode annual_flow != 0.
-    rows_orig: list[tuple[str, str, float]] = []
-    for n in nodes:
-        if not _annual_eligible(n):
-            continue
-        for d in period_in_use:
-            if pdNode.get((n, "annual_flow", d), 0.0) == 0.0:
-                continue
-            s = sum(
-                pti[(n, t)] * w_dt.get((d, t), 1.0)
-                for t in dt_complete_for_d.get(d, ())
-            )
-            rows_orig.append((n, d, s))
-    out["orig_flow_sum.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_orig,
-    )
-    orig_flow_sum = {(n, d): v for n, d, v in rows_orig}
-
-    # ── period_share_of_annual_flow ───────────────────────────────────
-    # value = abs(sum_{t in dt_complete[d]} ptNode_inflow[n, t])
-    #         / pdNode[n, 'annual_flow', d].
-    rows_psaf: list[tuple[str, str, float]] = []
-    for n in nodes:
-        if not _annual_eligible(n):
-            continue
-        for d in period_in_use:
-            af = pdNode.get((n, "annual_flow", d), 0.0)
-            if af == 0.0:
-                continue
-            # A1 — weight each timestep's inflow by w[d, t] (representative
-            # weight); w ≡ 1.0 → today's unweighted sum byte-for-byte.
-            s = sum(pti[(n, t)] * w_dt.get((d, t), 1.0)
-                    for t in dt_complete_for_d.get(d, ()))
-            rows_psaf.append((n, d, abs(s) / af))
-    out["period_share_of_annual_flow.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_psaf,
-    )
-    psaf = {(n, d): v for n, d, v in rows_psaf}
-
-    # ── period_flow_annual_multiplier ─────────────────────────────────
-    # value = complete_period_share_of_year[d] / period_share_of_annual_flow[n, d].
-    # Domain: (n, d) where scale_to_annual_flow AND pdNode annual_flow.
-    # When a full-timeline energy exists for the node (coarsened solve),
-    # use the timeset-independent denominator
-    # value = annual_flow[n, d] / abs(full_timeline_flow[n]) instead.
-    rows_pfam: list[tuple[str, str, float]] = []
-    for n in nodes:
-        if not _has_method(n, "scale_to_annual_flow"):
-            continue
-        ft = ftf.get(n, 0.0)
-        for d in period_in_use:
-            af = pdNode.get((n, "annual_flow", d), 0.0)
-            if af == 0.0:
-                continue
-            if ft != 0.0:
-                rows_pfam.append((n, d, af / abs(ft)))
-                continue
-            denom = psaf.get((n, d), 0.0)
-            if denom == 0.0:
-                continue
-            rows_pfam.append((n, d, cpsoy.get(d, 0.0) / denom))
-    out["period_flow_annual_multiplier.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_pfam,
-    )
-
-    # ── period_flow_proportional_multiplier ───────────────────────────
-    # value = pdNode[n, 'annual_flow', d] /
-    #         (abs(sum_{t in time} ptNode_inflow[n, t]) /
-    #          sum_{tl in period__timeline[d]} p_timeline_duration_in_years[tl]).
-    rows_pfpm: list[tuple[str, str, float]] = []
-    # A2 — weight the inflow sum by w[d, t] (representative weight) per
-    # period.  This makes the sum period-specific (was t-axis only); the
-    # iteration domain stays the full time_set, so with w ≡ 1.0 each term's
-    # factor is 1.0 and the sum is byte-identical to the former
-    # period-independent ``sum(pti[(n, t)] for t in time_set)``.
-    for n in nodes:
-        if not _has_method(n, "scale_in_proportion"):
-            continue
-        for d in period_in_use:
-            af = pdNode.get((n, "annual_flow", d), 0.0)
-            if af == 0.0:
-                continue
-            time_sum = sum(pti[(n, t)] * w_dt.get((d, t), 1.0)
-                           for t in time_set)
-            tdy_sum = sum(p_tdy.get(tl, 0.0)
-                          for tl in timelines_for_d.get(d, ()))
-            if tdy_sum == 0.0 or time_sum == 0.0:
-                continue
-            rows_pfpm.append((n, d, af / (abs(time_sum) / tdy_sum)))
-    out["period_flow_proportional_multiplier.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_pfpm,
-    )
-
-    # ── Peak-flow family (annual_and_peak_flow) ────────────────────────
-    # Domain: (n, d) where scale_to_annual_and_peak_flow AND pdNode
-    # annual_flow != 0 AND pdNode peak_inflow != 0.
-    # The peak is per original time step: on a coarsened solve (n_of
-    # non-empty) it is read from the original series (input/pt_node_inflow,
-    # the constant from p_node), the series the solve without
-    # new_stepduration reads.
-    peak_nti = node_time_inflow
-    peak_pti = pti
-    if n_of:
-        base_inflow = _read_keyed2_float(
-            input_dir / "pt_node_inflow.csv", provider=provider,
-        )
-        peak_nti = frozenset(base_inflow)
-        peak_pti = {
-            (n, t): (base_inflow.get((n, t), 0.0) if (n, t) in peak_nti
-                     else p_node_inflow_default[n])
-            for n in nodes for t in time_set
-        }
-    # Per-node availability of explicit (n, t) inflow rows — this drives
-    # the op_max / op_min "use scalar default" fallback path.
-    has_node_time_inflow: dict[str, bool] = {
-        n: any(nn == n for (nn, _t) in peak_nti) for n in nodes
-    }
-    # Per-(node, period) max/min over the period's own original steps: the
-    # original steps behind dt_complete[d] (the steps orig_flow_sum sums),
-    # so each period's peak reaches its own peak_inflow.
-    base_of = base_steps_of_solve_steps(solve_data_dir, provider=provider)
-    original_steps_of_d = {
-        d: [tb for t in dt_complete_for_d.get(d, ()) for tb in base_of.get(t, (t,))]
-        for d in period_in_use
-    }
-    op_max_by_nd: dict[tuple[str, str], float] = {}
-    op_min_by_nd: dict[tuple[str, str], float] = {}
-    op_sign_by_nd: dict[tuple[str, str], float] = {}
-    old_peak_by_nd: dict[tuple[str, str], float] = {}
-    for n in nodes:
-        for d in period_in_use:
-            if has_node_time_inflow[n]:
-                inflow_vals = [peak_pti.get((n, t), p_node_inflow_default[n])
-                               for t in original_steps_of_d[d]]
-                op_max = max(inflow_vals) if inflow_vals else 0.0
-                op_min = min(inflow_vals) if inflow_vals else 0.0
-            else:
-                scalar = p_node_inflow_default[n]
-                op_max = scalar
-                op_min = scalar
-            op_max_by_nd[(n, d)] = op_max
-            op_min_by_nd[(n, d)] = op_min
-            if has_node_time_inflow[n]:
-                op_sign = 1.0 if abs(op_max) >= abs(op_min) else -1.0
-            else:
-                op_sign = 1.0 if p_node_inflow_default[n] >= 0 else -1.0
-            op_sign_by_nd[(n, d)] = op_sign
-            old_peak_by_nd[(n, d)] = op_max if op_sign >= 0 else op_min
-
-    rows_nps: list[tuple[str, str, float]] = []
-    rows_opmax: list[tuple[str, str, float]] = []
-    rows_opmin: list[tuple[str, str, float]] = []
-    rows_ops: list[tuple[str, str, float]] = []
-    rows_npop: list[tuple[str, str, float]] = []
-    rows_npopinflow: list[tuple[str, str, float]] = []
-
-    def _peak_domain(n: str, d: str) -> bool:
-        return (
-            _has_method(n, "scale_to_annual_and_peak_flow")
-            and pdNode.get((n, "annual_flow", d), 0.0) != 0.0
-            and pdNode.get((n, "peak_inflow", d), 0.0) != 0.0
-        )
-
-    for n in nodes:
-        for d in period_in_use:
-            if not _peak_domain(n, d):
-                continue
-            peak = pdNode.get((n, "peak_inflow", d), 0.0)
-            rows_nps.append((n, d, 1.0 if peak >= 0 else -1.0))
-            rows_opmax.append((n, d, op_max_by_nd[(n, d)]))
-            rows_opmin.append((n, d, op_min_by_nd[(n, d)]))
-            rows_ops.append((n, d, op_sign_by_nd[(n, d)]))
-            old_peak_val = old_peak_by_nd[(n, d)]
-            if old_peak_val == 0.0:
-                # Legacy skips downstream rows when old_peak is 0 (avoids
-                # division by zero) — npop / npopinflow remain absent.
-                continue
-            npop = peak / old_peak_val
-            rows_npop.append((n, d, npop))
-
-            ofs = orig_flow_sum.get((n, d), 0.0)
-            cps = cpsoy.get(d, 0.0)
-            npopis = (npop * ofs / cps) if cps != 0.0 else 0.0
-            rows_npopinflow.append((n, d, npopis))
-
-    out["new_peak_sign.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_nps,
-    )
-    out["old_peak_max.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_opmax,
-    )
-    out["old_peak_min.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_opmin,
-    )
-    out["old_peak_sign.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_ops,
-    )
-    out["new_peak_divided_by_old_peak.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_npop,
-    )
-
-    # ── new_peak_inflow_sum, new_old_multiplier/slope/section ─────────
-    # Same domain as rows_nps; values derived from peak / npop / npopis.
-    # npis = annual sum of a constant peak = peak · S_d / cps_d
-    #      = (peak · 8760) · S_d / H_d, with S_d the (weighted) original
-    #      steps of the period's complete steps and H_d their hours.
-    def _step_ratio(d: str) -> float:
-        steps_d = sum(n_of.get(t, 1.0) * w_dt.get((d, t), 1.0)
-                      for t in dt_complete_for_d.get(d, ()))
-        h = hours_d.get(d, cpsoy.get(d, 0.0) * HOURS_PER_YEAR)
-        return steps_d / h if h != 0.0 else 1.0
-
-    npis_dict = {
-        (n, d): (pdNode.get((n, "peak_inflow", d), 0.0) * HOURS_PER_YEAR)
-        * _step_ratio(d)
-        for n, d, _ in rows_nps
-    }
-    rows_npis = [(n, d, npis_dict.get((n, d), 0.0)) for n, d, _ in rows_nps]
-    out["new_peak_inflow_sum.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_npis,
-    )
-
-    op_sign_dict = {(n, d): v for n, d, v in rows_ops}
-    npopinflow_dict = {(n, d): v for n, d, v in rows_npopinflow}
-    rows_nom: list[tuple[str, str, float]] = []
-    for n, d, _ in rows_nps:
-        npis = npis_dict.get((n, d), 0.0)
-        npopis = npopinflow_dict.get((n, d), 0.0)
-        os_sign = op_sign_dict.get((n, d), 0.0)
-        af = pdNode.get((n, "annual_flow", d), 0.0)
-        denom = npis - npopis
-        if denom == 0.0:
-            v = 0.0
-        else:
-            v = os_sign * (os_sign * npopis - af) / denom
-        rows_nom.append((n, d, v))
-    out["new_old_multiplier.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_nom,
-    )
-
-    nom_dict = {(n, d): v for n, d, v in rows_nom}
-    npop_dict = {(n, d): v for n, d, v in rows_npop}
-    rows_nos = [
-        (n, d, npop_dict.get((n, d), 0.0)
-                * (1.0 + nom_dict.get((n, d), 0.0)))
-        for n, d, _ in rows_nps
-    ]
-    out["new_old_slope.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_nos,
-    )
-
-    rows_nosec = [
-        (n, d, pdNode.get((n, "peak_inflow", d), 0.0)
-                * nom_dict.get((n, d), 0.0))
-        for n, d, _ in rows_nps
-    ]
-    out["new_old_section.csv"] = _rows_to_frame(
-        ("node", "period", "value"), rows_nosec,
-    )
-
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Vectorized twin of _compute_inflow_scaling_frames (vectorize-per-roll).
-#
-# Built as a FULL COPY of the legacy body, with each stage's COMPUTE
-# replaced by vectorized polars.  Only the 6 CONSUMED outputs are emitted;
-# the 9 internal middle parameters are computed in-memory where still needed
-# (orig_flow_sum / psaf dicts, inline fused912 npop/npis/nom) but never
-# written.  The legacy _compute_inflow_scaling_frames is KEPT as the parity
-# oracle (it still materialises all 15; the test compares the 6).
-#
-# Tier policy: ptNode_inflow + _node_cap_inflow_fallback are sum-free
-# (coalesce / max-abs) and MUST stay byte-identical (Tier A — read by the
-# already-vectorized pdtNodeInflow and by lp-scaling).  The sum-bearing
-# consumed stages (period_flow_annual_multiplier,
-# period_flow_proportional_multiplier, new_old_slope, new_old_section) are
-# Tier B (last-ULP drift tolerated).
-# ---------------------------------------------------------------------------
-
-
-def _compute_inflow_scaling_frames_vectorized(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider: "object | None" = None,
-) -> dict[str, pl.DataFrame]:
-    """Vectorized twin of :func:`_compute_inflow_scaling_frames`.
-
-    Same reader block, same in-memory dicts, same stage order.  Only the
-    6 CONSUMED outputs are assigned to ``out`` (``ptNode_inflow``,
-    ``_node_cap_inflow_fallback``, ``period_flow_annual_multiplier``,
-    ``period_flow_proportional_multiplier``, ``new_old_slope``,
-    ``new_old_section``).  The 9 internal middle parameters
-    (``orig_flow_sum``, ``period_share_of_annual_flow``, ``new_peak_sign``,
-    ``old_peak_max``, ``old_peak_min``, ``old_peak_sign``,
-    ``new_peak_divided_by_old_peak``, ``new_peak_inflow_sum``,
-    ``new_old_multiplier``) have no external consumer and are no longer
-    emitted; the values still needed downstream live in-memory only
-    (``orig_flow_sum`` dict, ``psaf`` dict, and the inline fused912
-    ``v_npop`` / ``v_npis`` / ``v_nom``).  The legacy oracle
-    materialises all 15 and gates the 6 consumed.
-    """
-    out: dict[str, pl.DataFrame] = {}
-
-    # ── Sources (copied verbatim from the legacy reader block) ─────────
-    nodes = _read_singles(input_dir / "node.csv", provider=provider)
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
-                                   provider=provider)
-    time_set = _read_singles(solve_data_dir / "time.csv", provider=provider)
-    p_node = _read_keyed2_float(input_dir / "p_node.csv", provider=provider)
-    pt_node_inflow = _read_keyed2_float(
-        solve_data_dir / "pt_node_inflow.csv", provider=provider,
-    )
-    node_time_inflow = frozenset(_read_pairs(
-        solve_data_dir / "pt_node_inflow.csv", provider=provider,
-    ))
-
-    inflow_method = _read_pairs(solve_data_dir / "node__inflow_method.csv",
-                                provider=provider)
-    methods_for_node: dict[str, set[str]] = {}
-    for n, m in inflow_method:
-        methods_for_node.setdefault(n, set()).add(m)
-
-    pdNode = _read_keyed3_float(solve_data_dir / "pdNode.csv", provider=provider)
-    cpsoy = _read_keyed_float(
-        solve_data_dir / "complete_period_share_of_year_calc.csv",
-        provider=provider,
-    )
-    p_tdy = _read_keyed_float(
-        solve_data_dir / "p_timeline_duration_in_years.csv",
-        provider=provider,
-    )
-    # Full-timeline annualised inflow energy per node — the
-    # timeset-independent ``scale_to_annual_flow`` denominator (see the
-    # legacy oracle for the full rationale).  Absent → legacy formula.
-    ftf = _read_keyed_float(
-        solve_data_dir / "node_full_timeline_flow.csv",
-        provider=provider,
-    )
-
-    # Representative weight w[(d, t)] = p_timestep_weight[d, t] (see the
-    # legacy reader block for the full rationale).  DEFAULT 1.0 for any
-    # (d, t) absent → w ≡ 1.0 reduces every weighted sum below to today's.
+    # the cost objective already uses), from the per-solve
+    # ``timestep_weight.csv`` (period, time, weight) that ``emit_rp_data`` /
+    # ``emit_empty_rp_data`` emit before this batch runs.  DEFAULT 1.0 for
+    # any (d, t) not present: without timeset_weights the frame is empty
+    # (non-RP solve) or all-1.0, so every weighted sum below is unweighted.
     w_dt = _read_keyed2_float(
         solve_data_dir / "timestep_weight.csv", provider=provider,
     )
@@ -646,31 +224,6 @@ def _compute_inflow_scaling_frames_vectorized(
     # NOTE: every downstream consumer of the per-(n, t) inflow series is now
     # vectorized (it reads ``pti_df`` / ``pti_series`` directly), so the
     # scalar ``pti`` dict is no longer reconstructed here.
-
-    # ── Stage 2: _node_cap_inflow_fallback{n, d} (Tier A) ──────────────
-    # value = max_t abs(pti[(n, t)]); 0.0 if no time.
-    if not time_set:
-        nd_grid = node_eo.join(period_po, how="cross").with_columns(
-            pl.lit(0.0, dtype=pl.Float64).alias("value_f"),
-        )
-        out["_node_cap_inflow_fallback.csv"] = _ordered_value_frame(
-            nd_grid, ("node", "period", "value"), ["__eo", "__po"],
-        )
-    else:
-        max_abs_df = (
-            pti_df.group_by("node")
-            .agg(pl.col("value_f").abs().max().alias("v_maxabs"))
-        )
-        nd_grid = (
-            node_eo.join(period_po, how="cross")
-            .join(max_abs_df, on="node", how="left")
-            .with_columns(
-                pl.col("v_maxabs").fill_null(0.0).alias("value_f"),
-            )
-        )
-        out["_node_cap_inflow_fallback.csv"] = _ordered_value_frame(
-            nd_grid, ("node", "period", "value"), ["__eo", "__po"],
-        )
 
     # Helper: does node n have inflow method m? (legacy parity)
     def _has_method(n: str, m: str) -> bool:
@@ -938,7 +491,7 @@ def _compute_inflow_scaling_frames_vectorized(
             pl.col("value_f").min().alias("v_tmin"),
         )
     )
-    # Precompute over ALL (node, period) (the legacy loop iterates both).
+    # Precompute over ALL (node, period).
     precomp = (
         node_eo
         .join(period_po, how="cross")
@@ -1053,8 +606,7 @@ def _compute_inflow_scaling_frames_vectorized(
     fused912 = (
         peak_domain_df
         # Per-cell ingredients: orig_flow_sum (.get(k, 0.0)) + cpsoy
-        # (.get(d, 0.0)) — left-join + fill_null(0.0) reproduces the dict
-        # defaults the legacy stages read.
+        # (.get(d, 0.0)) — left-join + fill_null(0.0) gives the dict defaults.
         .join(ofs_lk, on=["node", "period"], how="left")
         .join(cpsoy_lk, on="period", how="left")
         .join(steps_df, on="period", how="left")
@@ -1137,35 +689,94 @@ def _compute_inflow_scaling_frames_vectorized(
 
 def emit_node_inflow_scaling_params(
     input_dir: Path, solve_data_dir: Path,
-    *, provider,
+    *, provider, source: "object | None" = None,
 ) -> None:
     """Emit ``node_inflow_scaling_params`` to the Provider.
 
-    Emits the 6 consumed frames under ``solve_data/<basename>`` keys via
-    :func:`_emit` (dual-key registration).  Uses the vectorized compute
-    (:func:`_compute_inflow_scaling_frames_vectorized`); the legacy
-    :func:`_compute_inflow_scaling_frames` is retained as the parity
-    oracle (``tests/engine/test_vectorize_inflow_scaling_parity.py``).
+    Emits the 5 consumed frames under ``solve_data/<basename>`` keys via
+    :func:`_emit` (dual-key registration), computed by
+    :func:`_compute_inflow_scaling_frames`.
 
     Additionally emits the standalone ``inflow_scaling_diagnostics.csv``
     (the Part-B ``f`` divergence diagnostic) and logs a WARNING for any
     scaling node/period whose non-uniform ``timeset_weights`` imply an
     annualisation that differs from an even-sample one by ``|f - 1| > 1%``.
-    The diagnostic is NOT part of the parity-gated scaling-frame dict.
+    The diagnostic is NOT part of the scaling-frame dict.
+
+    With ``source`` (the run's reader), the frames of the last call are kept on the reader's run memo with the
+    Provider frames that call read, and given again while every one of those frames is unchanged
+    (:func:`_inflow_scaling_outputs`): the rolls of a solve read the same solve-level data, so the scaling is
+    computed once per solve.
     """
-    frames = _compute_inflow_scaling_frames_vectorized(
+    for key, df in _inflow_scaling_outputs(input_dir, solve_data_dir, provider, source).items():
+        _emit(provider, key, df)
+
+
+class _ReadRecorder:
+    """A read-only view of a Provider that records what it was asked (``has`` / ``get``) and answered."""
+
+    def __init__(self, provider) -> None:
+        self._provider = provider
+        self.reads: dict[tuple[str, str], object] = {}
+
+    def has(self, name: str) -> bool:
+        answer = self._provider.has(name)
+        self.reads.setdefault(("has", name), answer)
+        return answer
+
+    def get(self, name: str) -> "pl.DataFrame | None":
+        answer = self._provider.get(name)
+        self.reads.setdefault(("get", name), answer)
+        return answer
+
+
+def _same_reads(provider, reads: dict[tuple[str, str], object]) -> bool:
+    """True when ``provider`` answers every recorded read as recorded (frames equal in schema and values)."""
+    for (op, name), was in reads.items():
+        now = provider.has(name) if op == "has" else provider.get(name)
+        if now is was:
+            continue
+        if not (isinstance(now, pl.DataFrame) and isinstance(was, pl.DataFrame)
+                and now.schema == was.schema and now.equals(was, null_equal=True)):
+            return False
+    return True
+
+
+def _inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path, provider,
+                            source: "object | None") -> dict[str, pl.DataFrame]:
+    """``{provider key: frame}`` of :func:`emit_node_inflow_scaling_params`.
+
+    The computation reads the Provider only (no reader value, no solve state), so its result is a function of the
+    frames it reads: with ``source`` the last call's reads and result are kept on the run memo, and a call whose
+    Provider answers every one of those reads alike (:func:`_same_reads`) gets that result.  The warnings of
+    the computation are once per run, so a call that reuses the result has none to give."""
+    from flextool.engine.input._param_shapes import _run_memo
+    last = _run_memo(source, ("inflow_scaling_last_call",), dict) if source is not None else {}
+    hit = last.get("entry")
+    if hit is not None and _same_reads(provider, hit[0]):
+        return hit[1]
+    recorder = _ReadRecorder(provider)
+    out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, recorder)
+    last["entry"] = (recorder.reads, out)
+    return out
+
+
+def _compute_inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path,
+                                    provider) -> dict[str, pl.DataFrame]:
+    """:func:`_inflow_scaling_outputs`, computed (checks and warnings included)."""
+    frames = _compute_inflow_scaling_frames(
         input_dir, solve_data_dir, provider=provider)
     from flextool import run_warnings
     with run_warnings.collecting():  # one line per code for the nodes of this pass
         check_inflow_scaling_inputs(input_dir, solve_data_dir, provider=provider, frames=frames)
-    for basename, df in frames.items():
-        _emit(provider, f"solve_data/{basename}", df)
+    out = {f"solve_data/{basename}": df for basename, df in frames.items()}
 
     diag, diag_warnings = _compute_inflow_scaling_diagnostics(
         input_dir, solve_data_dir, provider=provider)
-    _emit(provider, "solve_data/inflow_scaling_diagnostics.csv", diag)
+    out["solve_data/inflow_scaling_diagnostics.csv"] = diag
     if diag_warnings:
         run_warnings.warn_grouped(
             "W-0512", [(n, d) for n, d, _f in diag_warnings], per_run=True,
             details={(n, d): f"timeset_weights give f={f_val:.5f} (demand level {100.0 * (f_val - 1.0):+.2f}%)"
                      for n, d, f_val in diag_warnings})
+    return out

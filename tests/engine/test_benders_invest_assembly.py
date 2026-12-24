@@ -248,7 +248,7 @@ class TestAssembleInvestVars:
         assert out == {}
 
     def test_missing_col_values_skips_region(self) -> None:
-        # An empty / missing col_value array (older polar_high) skips that
+        # An empty / missing col_value array skips that
         # region rather than crashing.
         rows = [("pA", "2025")]
         pb0 = _make_invest_problem("v_invest_p", "p", rows)

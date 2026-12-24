@@ -17,8 +17,9 @@ p2035 / p2040, without any realised branch.
 The storage NA family must:
 
 * re-ground each anchor group to a per-group FORECAST star keyed on the
-  lexicographically-smallest forecast — ``p2035_low`` for the p2035 group,
-  ``p2040_low`` for the p2040 group;
+  first forecast in solve order, i.e. in ``stochastic_branches`` order (never
+  by name).  The fixture lists ``mid``, ``up``, ``low``, so the reference is
+  ``p2035_mid`` for the p2035 group and ``p2040_mid`` for the p2040 group;
 * tie NO realised/trunk/base period (``p2035`` / ``p2040`` ∉ over.d ∪ over.b);
 * hold ``v_state[resv]`` equal across the forecast copies at the tied steps;
 * reach an Optimal solve.
@@ -33,10 +34,10 @@ from tests._support.load import load_scenario
 
 # The base (phantom) period names that must never appear in an NA tie.
 BASE_PERIODS = {"p2035", "p2040"}
-# Expected per-group reference forecasts (lexicographically smallest).
-EXPECTED_D_REF = {"p2035_low", "p2040_low"}
+# Expected per-group reference forecasts: the first of stochastic_branches ``mid, up, low``.
+EXPECTED_D_REF = {"p2035_mid", "p2040_mid"}
 # Expected tied siblings (the other forecasts of each group).
-EXPECTED_B = {"p2035_mid", "p2035_up", "p2040_mid", "p2040_up"}
+EXPECTED_B = {"p2035_up", "p2035_low", "p2040_up", "p2040_low"}
 
 
 @pytest.fixture(scope="module")
@@ -102,8 +103,9 @@ def test_nreal0_no_realized_designation(nreal0_resolved):
 def test_nreal0_db_pairs_reground_forecast_star(nreal0_resolved):
     """The storage NA family re-grounds to a per-anchor-group forecast star.
 
-    Each group ties its forecasts to the lexicographically-smallest one
-    (``p2035_low`` / ``p2040_low``); no row couples distinct period groups.
+    Each group ties its forecasts to the first one in ``stochastic_branches``
+    order (``mid``, ``up``, ``low``: ``p2035_mid`` / ``p2040_mid``); no row
+    couples distinct period groups.
     """
     _data, pb, _sol = nreal0_resolved
     over = _na_over(pb)
@@ -118,8 +120,8 @@ def test_nreal0_db_pairs_reground_forecast_star(nreal0_resolved):
     pairs = {(r["d"], r["b"]) for r in over.select("d", "b").unique()
              .iter_rows(named=True)}
     assert pairs == {
-        ("p2035_low", "p2035_mid"), ("p2035_low", "p2035_up"),
-        ("p2040_low", "p2040_mid"), ("p2040_low", "p2040_up"),
+        ("p2035_mid", "p2035_up"), ("p2035_mid", "p2035_low"),
+        ("p2040_mid", "p2040_up"), ("p2040_mid", "p2040_low"),
     }, pairs
     for dd, bb in pairs:
         assert dd.split("_")[0] == bb.split("_")[0], (dd, bb)

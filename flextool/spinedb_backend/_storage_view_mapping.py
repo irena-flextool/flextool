@@ -4,11 +4,10 @@
 the :class:`~flextool.spinedb_backend.SpineDBBackend` and to the validators.  ``find_entities``,
 ``find_parameter_values`` and ``find_parameter_definitions`` also return the node vocabulary the view projects the
 storages into; every other attribute is the mapping's own.  The projected items are plain mappings with the fields
-the readers use (and a ``mapped_item`` for the backend's parsed-value eviction).
+the readers use.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 from spinedb_api import to_database
@@ -38,11 +37,7 @@ from flextool.engine.input._storage_view import (
 
 
 class _Item(dict):
-    """A projected item: a dict with a ``mapped_item`` whose cached parse the backend may drop (a no-op here)."""
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.mapped_item = SimpleNamespace(_parsed_value=None)
+    """A projected item: a plain dict of the fields the readers use (its own class, see :func:`is_projected`)."""
 
 
 def is_projected(item) -> bool:
@@ -58,11 +53,13 @@ def _matches(item, kwargs: dict) -> bool:
 class StorageViewMapping:
     """A ``DatabaseMapping`` proxy that adds the storage view's node vocabulary (see the module docstring).
 
-    The view is built once from the wrapped mapping, with warning W-0313 for a storage without an active node; an
+    The view is built once from the wrapped mapping, with warning W-0313 for a storage without an active node (and the
+    other warnings of ``build_storage_view``) unless *warn* is false (a second reader of the same scenario); an
     input error raises :class:`FlexToolConfigError` from the constructor."""
 
-    def __init__(self, db) -> None:
+    def __init__(self, db, *, warn: bool = True) -> None:
         self._db = db
+        self._warn = warn
         self._entities: list[_Item] = []
         self._values: list[_Item] = []
         self._definitions: list[_Item] = []
@@ -138,7 +135,7 @@ class StorageViewMapping:
                 if db.find_entity_classes(name="group__storage") else [],
                 {pv["entity_byname"][0] for name in HOLDING_PARAMETERS for pv in values("group", name)
                  if pv["parsed_value"] is not None}),
-            warn=True)
+            warn=self._warn)
         # The internal entities of the built-in storages, with their own values.
         node_ids = {name: item["id"] for name, item in node_items.items()}
         for part in view.built_in.values():
@@ -163,7 +160,7 @@ class StorageViewMapping:
                                             entity_class_name=GROUP_FOLLOW_NODE, entity_byname=byname,
                                             element_name_list=byname))
         node_of = view.state_node_of()
-        # The node that holds each storage's state (the emit route names a built-in storage by it, D16).
+        # The node that holds each storage's state (the emit route names a built-in storage by it).
         for byname in sorted(node_of.items()):
             self._entities.append(_Item(id=("storage_view", STORAGE_STATE_NODE, byname), name="__".join(byname),
                                         entity_class_name=STORAGE_STATE_NODE, entity_byname=byname,

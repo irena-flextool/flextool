@@ -5,7 +5,6 @@ full solve) and assert the SpineDB round-trips entities, alternatives, and
 nested Map parameter values per the schema.
 """
 
-import logging
 import multiprocessing as mp
 import sys
 
@@ -35,7 +34,7 @@ class StubS:
 
     Exposes only the attributes the writer reads: ``solve_period_time``,
     ``solve_period``, ``process_unit``, ``process_connection`` and
-    ``process_source_sink`` (connection topology).
+    ``process_source`` / ``process_sink`` (connection topology).
     """
 
     def __init__(self):
@@ -50,9 +49,8 @@ class StubS:
         self.process_unit = pd.Index(["u1"], name="process")
         self.process_connection = pd.Index(["c1"], name="process")
         # connection topology: c1 connects n1 (left) and n2 (right)
-        self.process_source_sink = pd.MultiIndex.from_tuples(
-            [("c1", "n1", "n2")], names=["process", "source", "sink"],
-        )
+        self.process_source = pd.MultiIndex.from_tuples([("c1", "n1")], names=["process", "source"])
+        self.process_sink = pd.MultiIndex.from_tuples([("c1", "n2")], names=["process", "sink"])
 
 
 def _dt_index():
@@ -128,7 +126,7 @@ def test_ensure_results_db_creates_schema(tmp_path):
     ensure_results_db(url)
     with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 84
+        assert len(db.get_parameter_definition_items()) == 86
         assert [a["name"] for a in db.get_alternative_items()] == ["Base"]
     # idempotent: second call is a no-op and does not raise
     ensure_results_db(url)
@@ -429,7 +427,7 @@ def test_process_node_map_handles_squeezed_series():
 
 
 # ---------------------------------------------------------------------------
-# Replay shim: 2-way (bidirectional) connection detection / warning (#7)
+# Replay shim: connection ends from the leftward / rightward results
 # ---------------------------------------------------------------------------
 
 def _conn_dir_df(direction_node):
@@ -440,50 +438,16 @@ def _conn_dir_df(direction_node):
     )
 
 
-def _net_flow_df(connection, values):
-    """connection_dt_eee net-flow frame: column = bare connection name."""
-    cols = pd.Index([connection], name="process")
-    return pd.DataFrame(
-        {connection: values}, index=_dt_index(), columns=cols,
-    )
-
-
-def test_two_way_connection_warns(caplog):
-    """A connection whose NET flow takes both signs is bidirectional; the
-    replay shim must warn and name it."""
+def test_replay_connection_ends_are_the_leftward_and_rightward_nodes():
+    """The first node of a connection is its leftward node, the second its rightward node, whatever their names'
+    text order (``west`` > ``battery``) and the flow direction."""
     results = {
         "connection_leftward_dt_eee": _conn_dir_df(("cBi", "west")),
         "connection_rightward_dt_eee": _conn_dir_df(("cBi", "battery")),
-        # net flow flips sign across the two timesteps -> 2-way.
-        "connection_dt_eee": _net_flow_df("cBi", [5.0, -3.0]),
     }
-    with caplog.at_level(
-        logging.DEBUG, logger="flextool.process_outputs.spinedb_replay"
-    ):
-        build_replay_s(results)
-    msgs = [r.getMessage() for r in caplog.records
-            if "bidirectional" in r.getMessage()]
-    assert msgs, "no 2-way breadcrumb emitted for a bidirectional connection"
-    assert any("cBi" in m for m in msgs), f"breadcrumb did not name cBi: {msgs}"
-
-
-def test_one_way_connection_does_not_warn(caplog):
-    """A connection whose net flow is single-signed is 1-way; NO warning."""
-    results = {
-        "connection_leftward_dt_eee": _conn_dir_df(("cUni", "west")),
-        "connection_rightward_dt_eee": _conn_dir_df(("cUni", "east")),
-        # net flow strictly positive -> 1-way.
-        "connection_dt_eee": _net_flow_df("cUni", [5.0, 3.0]),
-    }
-    with caplog.at_level(
-        logging.DEBUG, logger="flextool.process_outputs.spinedb_replay"
-    ):
-        s = build_replay_s(results)
-    msgs = [r.getMessage() for r in caplog.records
-            if "bidirectional" in r.getMessage()]
-    assert not msgs, f"unexpected 2-way breadcrumb for a 1-way connection: {msgs}"
-    # 1-way triple round-trips exactly (source=left, sink=right).
-    assert list(s.process_source_sink) == [("cUni", "west", "east")]
+    s = build_replay_s(results)
+    assert list(s.process_source) == [("cBi", "west")]
+    assert list(s.process_sink) == [("cBi", "battery")]
 
 
 # ---------------------------------------------------------------------------
@@ -519,7 +483,7 @@ def test_concurrent_cold_start_creates_one_valid_db(tmp_path):
     assert not leftovers, f"leftover temp DBs: {leftovers}"
     with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 84
+        assert len(db.get_parameter_definition_items()) == 86
 
     # The DB stays usable for an append after the concurrent create.
     write_spinedb({"unit_outputNode_dt_ee": _flow_df()}, StubS(), url,
@@ -669,7 +633,7 @@ def test_top_up_restores_missing_param_def(tmp_path):
         assert it["description"].startswith(expected_unit), (
             f"restored description missing derived unit {expected_unit!r}: "
             f"{it['description']!r}")
-        assert len(db.get_parameter_definition_items()) == 84
+        assert len(db.get_parameter_definition_items()) == 86
 
     # End-to-end: the previously-crashing write now round-trips.
     s = StubS()
@@ -726,7 +690,7 @@ def test_top_up_restores_missing_entity_class(tmp_path):
         assert any(p["entity_class_name"] == "group"
                    for p in db.get_parameter_definition_items())
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 84
+        assert len(db.get_parameter_definition_items()) == 86
 
 
 def test_top_up_excludes_alternatives(tmp_path):
@@ -759,7 +723,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
     ensure_results_db(url)
     _remove_param_def(url, "node", "cost_annualized")
     with open_database_mapping(url) as db:
-        assert len(db.get_parameter_definition_items()) == 83
+        assert len(db.get_parameter_definition_items()) == 85
 
     ctx = mp.get_context("spawn")
     n = 6
@@ -771,7 +735,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
         defs = db.get_parameter_definition_items(
             entity_class_name="node", name="cost_annualized")
         assert len(defs) == 1, f"expected exactly one def, got {len(defs)}"
-        assert len(db.get_parameter_definition_items()) == 84
+        assert len(db.get_parameter_definition_items()) == 86
         assert len(db.get_entity_class_items()) == 14
 
     # No leftover temp DBs; the sidecar lock (if present) is not held.

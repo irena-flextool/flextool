@@ -1,4 +1,4 @@
-"""The chat in the terminal (P1 §15 test 10).
+"""The chat in the terminal.
 
 ``chat_cli.main`` runs in this process with scripted input (a stdin that says it is a terminal, or one that does
 not) and :class:`FakeBackend` from the backend factory, so each test sees exactly what reached the model.  The data
@@ -163,7 +163,7 @@ def test_accept_data_notice_is_lasting(project, fake_backends, echo_tool, user_c
 
 def test_an_acceptance_in_the_flextool_window_covers_the_terminal(project, fake_backends, echo_tool,
                                                                    user_config_in_tmp):
-    """The window accepts the notice under the same key from its saved settings (P2 §8.3)."""
+    """The window accepts the notice under the same key from its saved settings."""
     from flextool.assistant.settings import ProviderSettings, Settings
 
     saved = Settings(provider=ProviderSettings(preset="openai_compatible", base_url=REMOTE, model="example-model"))
@@ -292,7 +292,7 @@ def test_q_with_a_provider_error_exits_1(project, fake_backends, echo_tool):
 
 def test_q_with_an_unexpected_fault_exits_1_and_does_not_wait(project, fake_backends, echo_tool):
     """An exception that is not a model error (a bug, a failing save) ends the question with the internal-fault
-    message; the terminal does not wait for an answer that never comes (review G11, C5-3)."""
+    message; the terminal does not wait for an answer that never comes."""
     import threading
 
     def boom(_req):
@@ -408,7 +408,7 @@ def _scripted(items: list[object]) -> Terminal:
 
 
 def test_ctrl_c_at_the_data_notice_sends_nothing_and_goes_on(project, fake_backends, echo_tool):
-    """C6-m5: Ctrl-C at the consent question is a no; the chat reads the next line."""
+    """Ctrl-C at the consent question is a no; the chat reads the next line."""
     models = Models([say("never")], fake_backends)
     term = _scripted(["What is it?", _CtrlC, "/quit"])
     endpoint.mark_welcome_seen()
@@ -419,7 +419,7 @@ def test_ctrl_c_at_the_data_notice_sends_nothing_and_goes_on(project, fake_backe
 
 
 def test_ctrl_c_in_the_model_chooser_goes_on(project, fake_backends):
-    """C6-m5: Ctrl-C at /model's prompt stops the command, not the chat."""
+    """Ctrl-C at /model's prompt stops the command, not the chat."""
     term = _scripted(["/model", _CtrlC, "/quit"])
     endpoint.mark_welcome_seen()
     assert chat_cli.main(remote(project), backend_factory=Models([], fake_backends), terminal=term) == 0
@@ -444,7 +444,7 @@ def test_ctrl_c_at_the_key_prompt_leaves_with_130(fake_keyring):
 
 
 def test_ctrl_c_before_the_wait_stops_the_turn(project, fake_backends, echo_tool, monkeypatch):
-    """C6-m5, critique 10: a Ctrl-C that escapes the question while the turn runs (before the wait took over)
+    """A Ctrl-C that escapes the question while the turn runs (before the wait took over)
     stops the turn; the chat goes on and no turn is left running."""
     from tests.assistant.llm.fake_backend import Block
 
@@ -473,7 +473,7 @@ def test_ctrl_c_before_the_wait_stops_the_turn(project, fake_backends, echo_tool
 
 
 def test_ctrl_d_on_a_continuation_line_sends_nothing(project, fake_backends, echo_tool):
-    """C6-n2: the end of the input on ``...>`` leaves without asking the unfinished question."""
+    """The end of the input on ``...>`` leaves without asking the unfinished question."""
     models = Models([say("never")], fake_backends)
     term = terminal(["first \\"])
     endpoint.mark_welcome_seen()
@@ -622,7 +622,7 @@ def test_the_installed_command_answers_one_question(project):
     assert "tokens not reported by Custom endpoint" in result.stderr
 
 
-# --- levels and the free plan (P3 §5) -----------------------------------------------------------------------------
+# --- levels and the free plan -----------------------------------------------------------------------------
 NAME_ONLY = "The level comes from the model name; it may be lowered when FlexTool sees the model's context size."
 LOWERED = "The level chosen before (advanced) is above this model's level, so the automatic level is used."
 
@@ -714,7 +714,7 @@ def test_context_command_gives_the_window_caps_and_rhythm(project, fake_backends
 
 
 def test_a_continuation_is_one_line_in_the_terminal(project, fake_backends, echo_tool):
-    """P3 §4.7: at basic the fourth step goes on with a fresh context; -q prints one line on stderr and only the
+    """At basic the fourth step goes on with a fresh context; -q prints one line on stderr and only the
     final answer on stdout (the note is not shown)."""
     models = Models([echo_call("a"), echo_call("b"), echo_call("c"), say("A note.\nKeep: 1"), say("Answer.")],
                     fake_backends)
@@ -862,7 +862,7 @@ def test_a_changed_key_in_the_environment_ends_the_marks(project, fake_backends,
 
 
 def test_q_with_an_advanced_model_runs_at_advanced(project, fake_backends, echo_tool):
-    """Owner GUI feedback 2026-11-08 (2): an advanced model is never held at basic; the conversation keeps only
+    """An advanced model is never held at basic; the conversation keeps only
     the user's level (none here), not the resolved one."""
     from flextool.assistant import _files
     from flextool.assistant.store import open_store

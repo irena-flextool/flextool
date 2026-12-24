@@ -66,7 +66,7 @@ def compute_slacks(par, s, v, r) -> None:
 
     * **Capacity-margin slack** is a per-period decision (no timestep
       dimension).  The mod term is
-      ``vq * group_capacity_for_scaling * penalty_capacity_margin * 1000 *
+      ``vq * penalty_capacity_margin * 1000 *
       p_inflation_factor_operations_yearly``.  No step_duration, no
       timestep_weight, no period_share division (it is already a per-period
       quantity).
@@ -87,9 +87,9 @@ def compute_slacks(par, s, v, r) -> None:
     # period shared with a solve that kept reserves is not averaged with 0 MW.
     r.reserves_d = reserve_period_average(r.reserves_dt, par, getattr(s, 'reduced_cells', None))
 
-    # upward_node_slack_dt is already MWh per step (q_state_up × capacity × step_duration),
+    # upward_node_slack_dt is already MWh per step (q_state_up × step_duration),
     # so the period aggregate is a plain groupby-sum; no extra step_duration.
-    # node_capacity_for_scaling / node_penalty_* are complete over
+    # node_penalty_* are complete over
     # nodeBalance ∪ nodeBalancePeriod (⊇ the q_state nodes) and solve-keyed
     # (concat-unioned), so direct column
     # indexing is safe — no missing-column densify needed here.
@@ -102,12 +102,10 @@ def compute_slacks(par, s, v, r) -> None:
     # slack over the represented sample, on the scale of "Time in use".  Before,
     # they were unweighted sums, which disagree with the penalty the objective
     # charges whenever the timestep weights are not uniform.
-    r.upward_node_slack_dt = v.q_state_up.mul(par.node_capacity_for_scaling[v.q_state_up.columns]).mul(par.step_duration, axis=0)
+    r.upward_node_slack_dt = v.q_state_up.mul(par.step_duration, axis=0)
     r.upward_node_slack_d_sample = r.upward_node_slack_dt.mul(par.timestep_weight, axis=0).groupby('period').sum()
-    r.upward_node_slack_d = annualize_dt_to_d(r.upward_node_slack_dt, par.timestep_weight, par.complete_period_share_of_year)
-    r.downward_node_slack_dt = v.q_state_down.mul(par.node_capacity_for_scaling[v.q_state_down.columns]).mul(par.step_duration, axis=0)
+    r.downward_node_slack_dt = v.q_state_down.mul(par.step_duration, axis=0)
     r.downward_node_slack_d_sample = r.downward_node_slack_dt.mul(par.timestep_weight, axis=0).groupby('period').sum()
-    r.downward_node_slack_d = annualize_dt_to_d(r.downward_node_slack_dt, par.timestep_weight, par.complete_period_share_of_year)
     # Node-state slack penalty: apply timestep_weight (step_duration already in _slack_dt).
     upward_node_penalty = r.upward_node_slack_dt.mul(par.node_penalty_up[v.q_state_up.columns]) \
                                                .mul(par.timestep_weight, axis=0)
@@ -115,7 +113,6 @@ def compute_slacks(par, s, v, r) -> None:
                                                    .mul(par.timestep_weight, axis=0)
     r.costPenalty_node_state_upDown_dt = pd.concat([upward_node_penalty, downward_node_penalty], axis=1, keys=['up', 'down'], names=['upDown'])
     r.costPenalty_node_state_upDown_dt = r.costPenalty_node_state_upDown_dt.reorder_levels([1, 0], axis=1)
-    r.costPenalty_node_state_upDown_d = r.costPenalty_node_state_upDown_dt.groupby(level='period').sum()
 
     # Inertia penalty: mod uses × step_duration × timestep_weight (objective line ~2380).
     # Per-step cost = q × inertia_limit × penalty × step_duration × timestep_weight.
@@ -125,7 +122,7 @@ def compute_slacks(par, s, v, r) -> None:
     r.costPenalty_inertia_dt = r.q_inertia_dt.mul(par.group_penalty_inertia).mul(step_x_rp, axis=0)
 
     # Non-synchronous penalty: mod uses × step_duration × timestep_weight (objective line ~2382).
-    r.q_non_synchronous_dt = v.q_non_synchronous.mul(par.group_capacity_for_scaling[s.groupNonSync])
+    r.q_non_synchronous_dt = v.q_non_synchronous
     r.q_non_synchronous_d_sample = r.q_non_synchronous_dt.mul(step_x_rp, axis=0).groupby('period').sum()
     r.q_non_synchronous_d = annualize_dt_to_d(
         r.q_non_synchronous_dt, par.timestep_weight,
@@ -135,15 +132,20 @@ def compute_slacks(par, s, v, r) -> None:
         .mul(step_x_rp, axis=0)
 
     # Capacity-margin penalty: per-period event; no step_duration, no rp_weight.
-    # Mod (~line 2414-2417): vq × group_capacity × penalty × 1000 × inflation.
+    # vq × penalty × 1000 × inflation.
     # Penalty is expressed per kW in the template; the ×1000 converts to /MW.
-    r.q_capacity_margin_d_not_annualized = v.q_capacity_margin \
-        .mul(par.group_capacity_for_scaling[s.groupCapacityMargin])
-    r.costPenalty_capacity_margin_d = r.q_capacity_margin_d_not_annualized \
+    # The slack table has a row for every period in use, empty where the slack does not exist (a period without
+    # investment, a roll), and a column for every capacity-margin group.
+    q = v.q_capacity_margin
+    r.q_capacity_margin_d_not_annualized = q.reindex(
+        index=q.index.union(s.period_in_use),
+        columns=q.columns.union(pd.Index(list(s.groupCapacityMargin))))
+    # By group (the group cost tables) and its sum (the system line).
+    r.costPenalty_capacity_margin_dg = r.q_capacity_margin_d_not_annualized \
         .mul(par.group_penalty_capacity_margin[s.groupCapacityMargin]) \
         .mul(1000.0) \
-        .mul(par.inflation_factor_operations_yearly, axis=0) \
-        .sum(axis=1)
+        .mul(par.inflation_factor_operations_yearly, axis=0)
+    r.costPenalty_capacity_margin_d = r.costPenalty_capacity_margin_dg.sum(axis=1)
 
     # vq_reserve is a fraction of the group's largest possible requirement
     # (``reserve_upDown_group_shortfall_scale``, the same multiplier the LP

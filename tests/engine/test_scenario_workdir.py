@@ -1,4 +1,4 @@
-"""Smoke + parity tests for the scenario_workdir fixture (Stage 4 Phase 0).
+"""Smoke + parity tests for the scenario_workdir fixture.
 
 Verifies:
   - The fixture can build a workdir for a scenario in tests.json

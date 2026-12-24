@@ -22,10 +22,10 @@ from polar_high.benders import (
     evaluate_at_point,
     solve_benders_loop,
 )
-import polar_high.decomposition as _ph_decomposition
 
 if TYPE_CHECKING:
     from flextool.engine.output._solution_noise import NoiseFloors
+    from flextool.engine.solve._acceptance import Acceptance
 
 from flextool.engine.solve import _region_filter
 from flextool.run_options import RunOptions
@@ -66,14 +66,6 @@ from flextool.engine.solve._benders._regions import _Region, _apply_region_autos
 from flextool.engine.solve._benders._master import _BendersMaster, _master_autarky_cost
 
 
-# polar-high >= 3.10.0 re-pins HiGHS' process-global scheduler before a warm re-solve with a thread count, so
-# the Benders master can keep the user's threads while the region pass runs single-threaded in parallel.
-_WARM_REPINS_SCHEDULER = hasattr(WarmProblem, "_repin_scheduler")
-# polar-high >= 3.10.0 scores the in-out upper bound at one consistent point; older versions can report an
-# upper bound below the optimum with in-out stabilisation (FlexTool item 114).
-_IN_OUT_UB_FIXED = hasattr(_ph_decomposition, "consistent_separation_points")
-
-
 # Relative band that separates benign numerical noise from a GENUINE invalid-
 # bound bug on the lower-bound self-checks (LB monotonicity, LB ≤ best-UB
 # sandwich).  A drop/overshoot smaller than this (and smaller than the
@@ -106,7 +98,7 @@ _LB_GROSS_SLACK = 1e-3
 # achievable ``cost_r`` (with margin) and can never cut off the optimum, while
 # being ~90× tighter than the old ``-100·max|cost|``: that narrows the
 # floor/cut-coef dynamic range (the over-wide range, e.g. 1e11 vs O(1e9) cut
-# coefs, is what drove the Phase-3c "Optimal→Unknown" warning on the warm
+# coefs, is what drove an "Optimal→Unknown" warning on the warm
 # post-append re-solve).  The runtime ``LB ≤ best_UB`` sandwich guard is the
 # safety net confirming the floor never produced an invalid bound.
 _ETA_FLOOR_MULT = 1.1
@@ -148,6 +140,9 @@ class BendersResult:
     # ``max_iters`` the iteration cap that was in force.
     tol: float = 0.0
     max_iters: int = 0
+    # The master solve accepted near-optimal with the largest primal-dual error (``_BendersMaster.accept``), else
+    # ``None``: the cascade notes it (W-0542).  Its error also bounds how far ``lower_bound`` can be too high.
+    master_near_optimal: "Acceptance | None" = None
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +158,6 @@ def solve_benders(
     tol: float = 1e-4,
     monolith_objective: float | None = None,
     build_problem=None,
-    master: str = "flextool",
     scale_the_objective: float = 1.0,
     in_out_weight: float = 0.0,
     progress_callback: Callable[[dict], None] | None = None,
@@ -200,11 +194,6 @@ def solve_benders(
         Region builder.  Defaults to :func:`build_flextool` with the loop's
         ``scale_the_objective`` applied (so the regions build at the SAME
         scale as the master).  A custom builder is used as-is.
-    master
-        Master construction path: ``"flextool"`` (default, Phase 3a) builds
-        the trade layer via ``build_flextool`` over the network-only reduced
-        FlexData; ``"hand"`` (Phase 2) hand-builds it.  See
-        :class:`_BendersMaster`.
     scale_the_objective
         Objective scale ``s`` applied to BOTH the master and the region
         subproblems (the solve's ``scale_the_objective``; ``s=1e-6`` for the
@@ -280,7 +269,7 @@ def solve_benders(
     # A whole-model objective target / bound is meaningless on the master or a region (the cascade checks it
     # first, naming the option layers; this guards a direct call).
     _objective_options.check_benders_options(solver_options, solve_name=None)
-    # Slice C Guard 2 (defensive): a caller reaching solve_benders while
+    # Guard (defensive): a caller reaching solve_benders while
     # bypassing _run_benders_solve (the primary guard site) still fails
     # loudly on a stochastic model.  Same shared detector on the master
     # ``data``.  Benders x stochastics is not supported (recourse plan §4).
@@ -304,7 +293,7 @@ def solve_benders(
         return _solve_benders_inner(
             data, regions, max_iters=max_iters, tol=tol,
             monolith_objective=monolith_objective, build_problem=build_problem,
-            master=master, obj_scale=scale_the_objective,
+            obj_scale=scale_the_objective,
             in_out_weight=in_out_weight,
             progress_callback=progress_callback,
             subsolve_callback=subsolve_callback, workers=workers,
@@ -505,7 +494,7 @@ def _maybe_run_pin_diagnostic(
 
 
 def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
-                         build_problem, master="flextool",
+                         build_problem,
                          obj_scale: float = 1.0,
                          in_out_weight: float = 0.0,
                          progress_callback=None, subsolve_callback=None,
@@ -537,7 +526,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         data, {r: m["nodes"] for r, m in region_membership.items()}, master_hosted)
 
     # --- split with the cross-region half-flows UNCAPPED so the master pin is
-    # feasible (Phase-2 splitter Benders mode).
+    # feasible (the splitter's Benders mode).
     splits = _region_filter.split(
         data, regions=regions, region_membership=region_membership,
         benders_uncap_cross_region=True,
@@ -568,17 +557,8 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     region_options = dict(solver_options) if solver_options else {}
     master_options = dict(solver_options) if solver_options else {}
     thread_keys = {"threads", "parallel"} & set(region_options)
-    if eff_workers > 1 and thread_keys and not _WARM_REPINS_SCHEDULER:
-        # The region pass re-pins HiGHS' process-global scheduler to one thread; a polar-high without the
-        # warm re-solve re-pin (< 3.10.0) then rejects the master's thread count on its next solve.
-        _logger.info(
-            "Benders: the region subproblems run on %d workers; this polar-high cannot re-pin HiGHS' thread "
-            "scheduler between solves, so the HiGHS threads / parallel options (%s) are not used (polar-high "
-            ">= 3.10.0 applies them to the master)",
-            eff_workers, ", ".join(f"{k}={region_options[k]}" for k in sorted(thread_keys)),
-        )
-        master_options.pop("threads", None)
-        master_options.pop("parallel", None)
+    # polar-high re-pins HiGHS' process-global scheduler before a warm re-solve with a thread count, so the
+    # master keeps the user's threads while the region pass runs single-threaded in parallel.
     if eff_workers > 1 and thread_keys:
         _logger.info(
             "Benders: the region subproblems run on %d workers and stay single-threaded; the HiGHS threads / "
@@ -670,14 +650,12 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         forward: list[tuple[_ArcMaster, np.ndarray, np.ndarray]] = []
         fwd_region_cols: set[int] = set()
         for a in arcs:
-            if s.region == a.export_region:
-                region_cols = a.export_pin_cols
-            elif s.region == a.import_region:
-                region_cols = a.import_pin_cols
-            else:
-                continue
-            forward.append((a, region_cols, a.f_col_ids))  # f_col_ids: see below
-            fwd_region_cols.update(int(c) for c in region_cols)
+            # Both sides in this region: an arc of a process the master holds with both nodes in one region.
+            for side_region, region_cols in ((a.export_region, a.export_pin_cols),
+                                             (a.import_region, a.import_pin_cols)):
+                if s.region == side_region:
+                    forward.append((a, region_cols, a.f_col_ids))  # f_col_ids: see below
+                    fwd_region_cols.update(int(c) for c in region_cols)
         all_hf_cols = _reverse_cols(s, w)
         reverse_cols = np.array(
             [int(c) for c in all_hf_cols if int(c) not in fwd_region_cols],
@@ -813,7 +791,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     # bootstrap once we know the real cost scale).  The master assigns the live
     # f column ids (rewriting each arc's ``f_col_ids``), which the cut keying
     # below depends on, so it must be built BEFORE the bootstrap region solve.
-    master_kind = master
     # Provisional floor in SCALED space (×obj_scale): just keeps the cut-less
     # initial build bounded; replaced post-bootstrap by the tight
     # -1.1·max|cost^autarky| floor below.  No cuts exist yet, so no warm-append
@@ -821,7 +798,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     master = _BendersMaster(
         data, arcs, [s.region for s in splits],
         eta_floor=-_ETA_FLOOR_MULT * 1e9 * obj_scale,
-        master=master_kind, obj_scale=obj_scale,
+        obj_scale=obj_scale,
         master_hosted_nodes=master_hosted, master_units=in_master,
         region_membership=region_membership,
         solver_options=master_options, solve_name=solve_name,
@@ -877,7 +854,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         # at the SAME overlay point the subproblems used
         # (:meth:`_BendersMaster.native_cost_at`), so the UB is scored at one
         # consistent feasible primal — a valid L-shaped feasible-point bound.
-        # With polar-high >= 3.10.0 every in-out UB is scored this way (a
+        # Every in-out UB is scored this way (a
         # coupling connection's flow / online / startup cost also makes the
         # master's cost flow-dependent), and a coupling column shared by an
         # exporter and an importer region is pinned at one value in both.
@@ -892,15 +869,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
             "Benders: in-out separation ON (weight λ=%.3f) over %d region(s)",
             in_out_weight, len(regions_meta),
         )
-        if not _IN_OUT_UB_FIXED:
-            msg = (
-                f"Benders: in-out separation (benders_in_out_weight={in_out_weight:g}) with this polar-high "
-                "version can report an upper bound below the optimum (the run may stop early on it); use "
-                "polar-high >= 3.10.0, or benders_in_out_weight 0."
-            )
-            _logger.warning(msg)
-            # Per-solve loggers are pinned to ERROR inside the cascade: also print the warning.
-            print(f"Warning: {msg}", flush=True)
 
     # --- Trust-region stabilization (machine-local env; RANK 3, theory §C).
     # ``trust_region_radius`` is an ABSOLUTE box half-width: Δ₀ = radius·1.0 =
@@ -943,24 +911,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     # whole compaction block at 0).
     compact_at = _resolve_benders_cut_compact_at()
     cut_policy = _resolve_benders_cut_policy()  # 'slack' (default) | 'dominance'
-    # Capability guard: master cut compaction needs
-    # ``polar_high.WarmProblem.compact_cuts`` (polar-high >= 3.5.0).  The
-    # pyproject pin now guarantees it for pip installs, but an editable / dev
-    # environment can still lag the pin — keep the belt so a stale install
-    # degrades with a clear one-time message instead of crashing mid-solve
-    # with an ``AttributeError``; the run then proceeds exactly like the
-    # default (OFF) path.
-    if compact_at > 0 and not hasattr(
-        getattr(master, "_wp", None), "compact_cuts"
-    ):
-        _logger.warning(
-            "benders: master cut compaction was requested "
-            "(FLEXTOOL_BENDERS_CUT_COMPACT_AT=%d) but the installed "
-            "polar-high has no WarmProblem.compact_cuts (needs >= 3.5.0); "
-            "continuing without compaction.",
-            compact_at,
-        )
-        compact_at = 0
     # The dominance compaction compares the cuts of one η directly: they share one divisor (add_cut).
     master.common_cut_scale = compact_at > 0 and cut_policy == "dominance"
 
@@ -1193,8 +1143,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         region_col_values=payload.get("region_col_values"),
         master_invest_frames=payload.get("master_invest_frames"),
         trade_conns={a.conn for a in arcs},
-        process_region_by_nodes=_region_filter.process_region_by_nodes(
-            data.process_source_sink, {r: m["nodes"] for r, m in region_membership.items()}),
     )
 
     return BendersResult(
@@ -1211,6 +1159,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         invest_noise_floors=payload.get("noise_floors"),
         tol=tol,
         max_iters=max_iters,
+        master_near_optimal=master.near_optimal,
     )
 
 

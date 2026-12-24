@@ -1,4 +1,4 @@
-"""Tests for the v52 database migration (multi-solver dispatch, Phase 1).
+"""Tests for the v52 database migration (multi-solver dispatch).
 
 History note (v56 test-cleanup, 2026-05)
 ----------------------------------------
@@ -33,8 +33,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 def test_v52_version_constant_is_at_least_52():
     """The engine must report a schema version >= 52 — the multi-solver
-    Phase 1 lower bound.  Later phases (storage_binding_method Phase 1
-    bumped to 53, Phase 2 to 54, ...) keep raising the constant; an
+    lower bound.  Later migrations keep raising the constant; an
     exact equality assertion would regress every time the chain grows.
     """
     assert FLEXTOOL_DB_VERSION >= 52

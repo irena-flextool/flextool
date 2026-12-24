@@ -294,7 +294,7 @@ def test_reserve_capacity_margin_scenario_matches_in_process(
 
 
 # ---------------------------------------------------------------------------
-# A solve stopped by its time limit (item 230 review L2)
+# A solve stopped by its time limit (item 230)
 # ---------------------------------------------------------------------------
 
 
@@ -315,7 +315,8 @@ def _small_knapsack(integer: bool) -> Problem:
 
 def test_save_memory_time_limit_status_mip_kept_lp_rejected(tmp_path: Path, monkeypatch) -> None:
     """``--save-memory``: a HiGHS solve stopped by its time limit is read as ``TIME_LIMIT`` from the solution
-    file (``Model status / Time limit reached`` with a ``Feasible`` primal), then judged by the D2 rule.
+    file (``Model status / Time limit reached`` with a ``Feasible`` primal), then judged by the time-limit rule (a
+    MIP keeps its incumbent with a warning, an LP stops).
 
     MIP: the child is replaced by one that loads FlexTool's MPS in highspy, gives HiGHS the incumbent
     x = y = 1 (feasible: 6 + 4 = 10 <= 24, 1 + 2 = 3 <= 6) and a time limit of 0 s, so HiGHS stops at once and
@@ -487,9 +488,43 @@ def test_save_memory_child_lp_at_its_iteration_limit_is_rejected(tmp_path: Path)
     ("Target for objective reached", "Feasible", ("OBJECTIVE_TARGET", True)),
     ("Bound on objective reached", "Infeasible", ("OBJECTIVE_BOUND", False)),
     ("Memory limit reached", "Feasible", ("MEM_LIMIT", True)),
-    ("Interrupted by user", "Feasible", ("OTHER", True)),
+    ("Interrupted by user", "Feasible", ("INTERRUPTED", True)),
+    ("Infeasible", "None", ("INFEASIBLE", False)),
+    ("Unbounded", "Feasible", ("UNBOUNDED", True)),
+    ("Primal infeasible or unbounded", "None", ("INF_OR_UNBD", False)),
+    ("Interrupted by HiGHS", "None", ("HIGHS_INTERRUPT", False)),
+    ("Unknown", "None", ("UNKNOWN", False)),
+    ("Solve error", "None", ("SOLVE_ERROR", False)),
+    ("Something HiGHS adds later", "None", ("OTHER", False)),
 ])
 def test_highs_sol_status_lines(line: str, primal: str, expected, tmp_path: Path) -> None:
     sol = tmp_path / "s.sol"
     sol.write_text(f"Model status\n{line}\n\n# Primal solution values\n{primal}\n", encoding="utf-8")
     assert sps._highs_sol_status(sol) == expected
+
+
+@pytest.mark.parametrize(("sense", "status", "model_status", "cause"), [
+    (">=", "INFEASIBLE", "kInfeasible", "is infeasible"),
+    (None, "UNBOUNDED", "kUnbounded", "is unbounded"),
+])
+def test_save_memory_child_names_an_infeasible_or_unbounded_lp(tmp_path: Path, sense, status, model_status,
+                                                               cause) -> None:
+    """The ``--save-memory`` child's solution file of an infeasible LP (``x <= 1``, ``x >= 2``) or an unbounded one
+    (``min -x``, ``x >= 0``) carries HiGHS's model status; the acceptance names the cause and the model status as
+    in-process HiGHS does (before: ``OTHER``, "no solver diagnostics", ``model_status`` None).  Presolve off, so
+    HiGHS tells the two apart."""
+    from flextool.engine.solve._acceptance import classify_acceptance
+
+    one = pl.DataFrame({"r": [0]})
+    p = Problem()
+    x = p.add_var("x", ("r",), one, lower=0.0, upper=1.0 if sense else math.inf)
+    if sense:
+        p.add_cstr("c", over=one, sense=sense, lhs_terms={"x": x},
+                   rhs_terms={"b": Param(("r",), one.with_columns(value=pl.lit(2.0)))})
+    p.set_objective(Sum(-1.0 * x, over=("r",)), sense="min")
+    sol = _solve_highs_subprocess(p, {"presolve": "off", "threads": 1}, solve_name="s", logger=None,
+                                  work_folder=tmp_path)
+    assert sol.shim_status == status
+    acc = classify_acceptance(sol, ranges_post=None, solve_name="s")
+    assert not acc.accepted and acc.model_status == model_status
+    assert f"solve for s {cause}" in acc.message, acc.message

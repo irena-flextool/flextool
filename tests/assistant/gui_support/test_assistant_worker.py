@@ -1,4 +1,4 @@
-"""The worker thread of a chat tab (P2 §13.1 test 4).
+"""The worker thread of a chat tab.
 
 Each test runs a real :class:`AssistantWorker` with a scripted backend (:class:`FakeBackend`), a fake probe and
 fake tools, and reads its event queue the way the chat window does.  Nothing reaches the network.  Checked: the
@@ -312,7 +312,7 @@ def test_a_fault_repairs_and_saves_the_history(project, tools, rigs):
     rig.worker.submit(OpenConversation(conv.id))
     assert rig.wait_for(ConversationLoaded).number == 7
     rig.job("now")
-    # The session ends the turn on the fault itself (review G11, C5-3): a finished turn with the fault's message.
+    # The session ends the turn on the fault itself: a finished turn with the fault's message.
     finished = rig.wait_for(TurnFinished)
     assert not finished.result.ok and message_for(finished.result.error, "gui") == FAULT
     rig.wait_for(Idle)
@@ -374,7 +374,7 @@ def test_shutdown_while_idle_ends_at_once(project, tools, rigs):
     rig.wait_for(Exited)
 
 
-# --- the model of a chat (owner GUI feedback 2026-11-08 (2)) -------------------------------------------------------
+# --- the model of a chat -------------------------------------------------------------------------------------------
 OPUS = ProviderSettings(preset="anthropic", model="claude-opus-5-5")
 FLASH_LITE = ProviderSettings(preset="gemini", model="gemini-3.5-flash-lite")
 OPUS_FACTS = ModelFacts(context_window=1_000_000, source="anthropic")
@@ -500,7 +500,7 @@ def test_an_advanced_model_is_advanced_before_and_after_the_probe_in_the_window(
 
 
 def test_a_paid_chat_does_not_lift_the_free_plans_one_request(project, tools, rigs):
-    """Review G18, C7-m4: the free plan's one request at a time is the free chat's own limit.  Before, it was the
+    """The free plan's one request at a time is the free chat's own limit.  Before, it was the
     gate's process-wide ``parallel``, which the next prepared paid chat set back to 3, so the waiting free-plan
     request went out while the first one ran."""
     from flextool.assistant.settings import Settings, save_settings
@@ -595,7 +595,7 @@ def test_a_question_that_cannot_be_asked_again_changes_nothing(project, tools, r
 
 
 def test_asked_again_from_the_first_question_the_chat_keeps_its_own_model(project, tools, rigs):
-    """Review decision D7: a question asked again goes to the chat's own model, from question 2 and from question 1
+    """A question asked again goes to the chat's own model, from question 2 and from question 1
     alike (no answer is left then, but the chat is prepared from what it was held with), even after the settings
     name another model."""
     _settings(LOCAL)

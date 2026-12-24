@@ -1,8 +1,7 @@
-"""Phase 4 integration tests for the multi-solver dispatch.
+"""Integration tests for the multi-solver dispatch.
 
-Covers Step 7 of ``specs/flextool-multi-solver-handoff.md`` (lines
-213-228).  The eight tests below verify the end-to-end behaviour of
-the v52 schema + Phase 2 option translation + Phase 3 dispatch
+The eight tests below verify the end-to-end behaviour of
+the v52 schema + option translation + dispatch
 pipeline:
 
 * default and explicit-HiGHS paths produce identical objectives;
@@ -10,7 +9,7 @@ pipeline:
   with actionable messages;
 * raw options reach the commercial path through ``polar_solve``;
 * convenience knob translation covers all five solvers;
-* HiGHS ``io_api`` is fixed by Phase 3 design (skipped per spec);
+* HiGHS ``io_api`` is fixed by design (skipped);
 * multi-solver dispatch on the same Problem routes correctly.
 
 Commercial-solver tests (gurobi/cplex/xpress/copt) skip cleanly when
@@ -210,7 +209,7 @@ def test_default_unchanged(
     tmp_path: Path, stochastics_default_obj: float,
 ) -> None:
     """No ``solver_*`` parameters set → identical objective to the
-    pre-Phase-3 default code path.
+    default code path.
 
     The module fixture itself runs the solve once; this test repeats
     it in a fresh tmp_path to confirm the result is deterministic and

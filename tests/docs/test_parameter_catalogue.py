@@ -218,7 +218,7 @@ def test_a_filter_url_and_a_read_only_uri_open_their_file(tmp_path) -> None:
 
 
 def test_every_class_has_a_plain_description() -> None:
-    from flextool.assistant.inputs._schema import shipped_schema
+    from flextool.update_flextool.shipped_schema import shipped_schema
     from flextool.docs_build.parameters import class_description
 
     assert all(class_description(cls) for cls in shipped_schema().classes)

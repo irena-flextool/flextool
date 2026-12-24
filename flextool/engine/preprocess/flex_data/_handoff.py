@@ -8,10 +8,10 @@ import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData
+from flextool.engine.preprocess._provider_io import _read_singles
 from flextool.engine.preprocess.flex_data._handoff_inputs import (
     _label_tied_cohorts,
     _read_realize_invest_periods,
-    _read_singles_csv,
     _read_unitsize_long,
     _tied_copy_labels,
 )
@@ -56,10 +56,6 @@ def build_handoff_from_solution(
     (``_realized_totals.write_realized_totals``), and the realized end states (storage level, units online, ramp
     flows, the online history, the window and holding states) go there as the solve's ``RealizedEnd``
     (``_realized_end.realized_end``).
-    (Δ.1 — ``periods_already_emitted`` was here; it moved to
-    ``_writer.OutputWriterState`` since it's a writer-side
-    emission gate, not a solver handoff carrier.  The on-disk source
-    ``solve_data/period_capacity.csv`` is unchanged.)
 
     ``scale_the_objective`` is the objective scale this solve was built with (None = 1.0, as
     ``build_flextool``); the ``fix_price`` carrier divides it out of the duals.
@@ -77,9 +73,8 @@ def build_handoff_from_solution(
     *work_folder* only forms the provider keys and is never read.
     """
     import polars as pl  # local — keep this helper's import surface narrow
-    # Native import — Γ.8.D moved SolveHandoff into engine.
     from flextool.engine.solve._handoff import SolveHandoff
-    # Slice C Guard 3 — local imports keep this helper's import surface narrow.
+    # Local imports keep this helper's import surface narrow.
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.engine.preprocess._stochastic_detect import (
         synthetic_branch_tokens,
@@ -158,13 +153,13 @@ def build_handoff_from_solution(
                 # A cohort the reference copy built is the label's (``_label_tied_cohorts``).
                 _by3[(_e, ":".join(_label if tok == _ref else tok for tok in _c.split(":")), _label)] = _v
 
-    # ---- Slice D (H, §10.1): EXPLICIT non-realized invest drop ----
+    # ---- EXPLICIT non-realized invest drop ----
     # ``invest_by_ed`` collects every solved v_invest row, including
     # branch-named (non-realized-scenario) ones fanned in under recourse.
     # Historically the ``d in realize_invest`` commit gate below dropped
     # those by accident; make it explicit here — partition on synthetic
     # branch membership and debug-log the dropped mass BEFORE the commit
-    # loop, so the belt-and-braces Slice C Guard 3 (which asserts no
+    # loop, so the belt-and-braces synthetic-branch guard below (which asserts no
     # synthetic token survived into the committed rows) is a true
     # invariant check, not the mechanism.  Flag-off / deterministic:
     # ``_synth`` is empty and this block is a no-op (byte-parity).
@@ -233,19 +228,19 @@ def build_handoff_from_solution(
         if _o in realize_invest and (_e, _o) in commission_of:
             commission_rows.append((_e, _o, commission_of[(_e, _o)], _v * unitsize.get(_e, 1.0)))
 
-    # ---- Slice C Guard 3: no realized investment may be decided in a
-    #      synthetic stochastic-branch fan member (recourse plan §3.3).
+    # ---- Synthetic-branch guard: no realized investment may be decided in a
+    #      synthetic stochastic-branch fan member.
     #      The token set is the BROAD d != b b-token set of
     #      period_branch_full (shared idiom ``synthetic_branch_tokens``) —
-    #      deliberately broader than Guard 2's PIU-intersected set:
+    #      deliberately broader than a period_in_use-intersected set:
     #      committing invest at a metadata mirror (e.g. period1_realized,
     #      the rolling-bookkeeping token) must ALSO be forbidden, and those
     #      rolling metadata tokens never legitimately appear in
     #      realized_invest.  None-degrade: when flex_data /
     #      period_branch_full is unavailable (the Benders TIER-1 snapshot
     #      call passes flex_data=None by design) the check is a
-    #      no-op — that path is a Benders invest solve, which Guard 2
-    #      already forbids for stochastic models, so no synthetic token can
+    #      no-op — that path is a Benders invest solve, which a separate
+    #      check already forbids for stochastic models, so no synthetic token can
     #      reach it.  Check (a) here, (b) on the carried cohorts below.
     _pbf = getattr(flex_data, "period_branch_full", None)
     _synth = synthetic_branch_tokens(_pbf)
@@ -261,8 +256,7 @@ def build_handoff_from_solution(
             )
 
     # ---- divest_cumulative: prior + sum_d v_divest * unitsize ----
-    entity_divest = set(_read_singles_csv(sd / "entityDivest.csv",
-                                            provider=provider))
+    entity_divest = set(_read_singles(sd / "entityDivest.csv", provider=provider))
     div_rows: list[tuple[str, float]] = []
     for e in sorted(entity_divest):
         cum = prior_divested.get(e, 0.0) + divest_by_e.get(e, 0.0) * unitsize.get(e, 1.0)
@@ -282,7 +276,7 @@ def build_handoff_from_solution(
         unitsize,
         {k: v for k, v in realized_divest_built.items() if k[0] in entity_divest},
         {k: v for k, v in extend_by_ecd.items() if k[2] in realize_invest})
-    # Slice C Guard 3 (b): no carried cohort is decided in a synthetic branch period.
+    # Synthetic-branch guard, cohorts: no carried cohort is decided in a synthetic branch period.
     if _synth and realized_cohort_df is not None:
         _bad_cohort = sorted(set(realized_cohort_df["period_decided"].drop_nulls().to_list()) & _synth)
         if _bad_cohort:
@@ -299,13 +293,11 @@ def build_handoff_from_solution(
     # left unfilled here — they require nodeBalance_eq dual extraction
     # / per-arc flow summation which is significantly more involved than
     # the quantity case and isn't exercised by the multi_invest fixture.
-    # Phase 4.1l — the narrow per-metric carrier is built directly from
-    # v_state × unitsize; the legacy wide intermediate frame has been
-    # retired (its last consumer, _run_model._fan_out_fix_storage,
-    # was deleted in 4.1l).
+    # The narrow per-metric carrier is built directly from
+    # v_state × unitsize.
     fix_storage_quantity_df = None
     fq_nodes: set[str] = set()
-    # Gap F final — prefer ``flex_data.node__storage_nested_method``.
+    # Prefer ``flex_data.node__storage_nested_method``.
     nsm_df = None
     if flex_data is not None and getattr(
             flex_data, "node__storage_nested_method", None) is not None:
@@ -322,7 +314,7 @@ def build_handoff_from_solution(
             nsm_df.filter(pl.col("method") == "fix_quantity")["node"]
             .cast(pl.Utf8).to_list()
         )
-    # Gap F final — prefer the in-memory plan_timesteps carriers:
+    # Prefer the in-memory plan_timesteps carriers:
     # ``parent_handoff.plan_timesteps`` deposits the (period, step)
     # set for child solves; otherwise this solve emits its own set via
     # ``emit_plan_timesteps`` and we read it back from the Provider.
@@ -391,15 +383,11 @@ def build_handoff_from_solution(
     co2_plan_df, co2_plan_allowance_df = (None, None) if rp_solve else co2_plan(
         flex_data, sol, work_folder=work_folder, provider=provider, plan_steps=fs_steps_df)
 
-    # Δ.1 — ``periods_already_emitted`` extraction removed.  The carrier
-    # moved to ``_writer.OutputWriterState`` (writer-side state).
-    # ``solve_data/period_capacity.csv`` is unchanged (handoff_writers
-    # still bumps it post-solve).
 
-    # Phase 4.1h / 4.1l — parent's narrow fix_storage_usage field passes
+    # The parent's narrow fix_storage_usage field passes
     # straight through to this solve's narrow field when nested.  The
     # fix_storage_quantity carrier is produced above from v_state ×
-    # unitsize; deferred-B Phase B2 (below) produces fix_storage_price
+    # unitsize; the dual-based block below produces fix_storage_price
     # from ``nodeBalance_eq`` row duals at this solve's fix_price
     # storage timesteps.  The parent's narrow price carrier remains the
     # fallback when this solve declares no fix_price-method nodes.
@@ -411,7 +399,7 @@ def build_handoff_from_solution(
         if parent_handoff.fix_storage_usage is not None:
             fix_storage_usage_df = parent_handoff.fix_storage_usage
 
-    # ── deferred-B Phase B2: fix_storage_price from the node balance duals ─
+    # ── fix_storage_price from the node balance duals ─────────────────────
     # For each storage node n with node__storage_nested_method[n] == 'fix_price' and each (period, step) in
     # plan_timesteps, the price handed to the child is this solve's node price there (price_t, the same
     # definition, flextool.engine.output._prices):
@@ -456,7 +444,7 @@ def build_handoff_from_solution(
                 pl.col("price").alias("p_fix_storage_price"),
             )
 
-    # ── deferred-B Phase B3: fix_storage_usage from v_flow primals ──────
+    # ── fix_storage_usage from v_flow primals ─────────────────────────────
     # For each storage node n with
     #   node__storage_nested_method[n] == 'fix_usage'
     # and each (period, step) in plan_timesteps, sum v_flow primals
@@ -479,9 +467,7 @@ def build_handoff_from_solution(
     # Diverges from the legacy producer (handoff_writers.py:694-766)
     # which always used the simplified formula (sink and source both
     # raw, no slope/section).  The new engine prefers round-trip
-    # consistency with its own constraint over legacy fidelity — see
-    # specs/feature_fixes.md §3 and the user decision recorded there
-    # (option a).  Pairing fix_usage with min_load_efficiency and
+    # consistency with its own constraint over legacy fidelity.  Pairing fix_usage with min_load_efficiency and
     # non-unit slope is now supported.  Per-process flow-coefficient
     # ratio is still deferred (matches model._eq_storage_usage_fix).
     #

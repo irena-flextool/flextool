@@ -153,7 +153,7 @@ def _hints_with(payload: dict, text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Critique 1 and 8: capacity rows and the hints
+# Capacity rows and the hints
 
 
 def test_capacity_rows_and_the_period_and_total_hints(ectx) -> None:
@@ -221,7 +221,7 @@ def test_existing_not_set_and_a_name_of_two_classes(ectx) -> None:
 
 
 def test_retire_and_minimum_hints() -> None:
-    """The hint rules alone (critique 8, 9) on hand-made blocks."""
+    """The hint rules alone on hand-made blocks."""
     capacity = {"unit": "MW", "columns": ["period", "existing", "invested", "divested", "in_construction", "total"],
                 "rows": [["p1", 100.0, 40.0, 30.0, 0.0, 110.0], ["p2", 100.0, 60.0, None, 0.0, 170.0]]}
     inputs = {"invest_method": "invest_retire_period_total", "invest_min_total": 100.0, "retire_max_total": 30.0,
@@ -249,7 +249,7 @@ def test_retire_and_minimum_hints() -> None:
 
 def test_flows_per_node_never_summed(ectx) -> None:
     out = _call(ectx, entity="coal_plant", run="multi_year_1")
-    # scaled (B1 T6): 1 000 000 MWh/a is ≈1 TWh/a.
+    # scaled: 1 000 000 MWh/a is ≈1 TWh/a.
     assert out["output_flows"] == {"table": "unit_outputNode_d_ee", "unit": "MWh/a", "columns": ["period", "node",
                                    "value", "scaled"], "rows": [["p2020", "west", 1e6, "≈1 TWh/a"],
                                                                 ["p2025", "west", 1e6, "≈1 TWh/a"],
@@ -435,7 +435,7 @@ NOT_MADE_ACTIVE = ("no alternative of the scenario makes it active, and unit ent
 
 
 def test_an_inactive_entity_is_noted_with_its_tables_not_in_run(ectx) -> None:
-    """B1, T3: the note that the entity is not part of the scenario comes first; the run has none of its results
+    """The note that the entity is not part of the scenario comes first; the run has none of its results
     (every table of the run lacks coal_chp), so the note also says it has none."""
     out = _call(ectx, entity="coal_chp", run="multi_year_1")
     assert out["notes"][0] == (f'"coal_chp" is not part of scenario "multi_year" ("{NOT_MADE_ACTIVE}"). Its stored '
@@ -458,7 +458,7 @@ def test_an_entity_inactive_in_the_current_data_with_results_in_the_run(ectx, mo
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Critique 10: cuts
+# Cuts
 
 
 def _sent(ctx, max_chars: int) -> dict:
@@ -502,7 +502,7 @@ def test_max_rows_caps_each_block(ectx) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Critique 11: a node's unit_of_measure
+# A node's unit_of_measure
 
 
 @pytest.fixture(scope="module")
@@ -800,7 +800,7 @@ def test_one_scan_of_the_runs_per_call(ectx, monkeypatch) -> None:
 
 
 def test_an_unused_limit_is_said_first_under_every_method_that_ignores_it() -> None:
-    """B1 T4: cumulative_limits allows investment but uses no invest_max_*; not_allowed uses none; a cumulative
+    """cumulative_limits allows investment but uses no invest_max_*; not_allowed uses none; a cumulative
     limit is used only by cumulative_limits.  Nothing invested (capacity 100 existing, no investment)."""
     capacity = {**_CAPACITY, "rows": [["p1", 100.0, None, None, 0.0, 100.0]]}
     got = _entity.hints({"invest_method": "cumulative_limits", "invest_max_total": 50.0,

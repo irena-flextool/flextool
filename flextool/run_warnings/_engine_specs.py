@@ -14,6 +14,7 @@ the registry merges them.
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
 * W-0700, W-0701 the last-resort slack of the market-stage fixes: :mod:`flextool.run_warnings._market_specs`
+* W-071x storage notes (continued from W-058x)
 * W-06xx behaviour-change notices (their texts: :mod:`flextool.run_warnings._behaviour_specs`)
 * W-0660, W-0663, W-0664, W-0667, W-0668 the time windows: :mod:`flextool.run_warnings._window_specs`
 """
@@ -504,8 +505,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The storages start the solve at `storage_state_start` on capacity the solve cannot change "
             "(existing capacity, no investment or life extension in the start period) and chain forward to a "
-            "free end: `bind_forward_only`, no `fix_end`, no `use_reference_value` and no end fixed by an "
-            "upper-level solve. The run may then use this start energy without producing it. This is a valid "
+            "free end: `bind_forward_only`, no `fix_end`, no `use_reference_value`, no end fixed by an "
+            "upper-level solve and, in a rolling solve, no roll end held at a level (the carried level, or the "
+            "`storage_state_start` share where a nested roll ends in a period the upper solve does not plan). The run may then use this start energy without producing it. This is a valid "
             "model of an initial stock (an endowment). The warning is given in the first solve of each level "
             "(a start carried from an earlier solve is not an endowment). The debug log gives the energy per "
             "node and in total (MWh, on the existing capacity before any retirement in the solve).\n\n"
@@ -672,6 +674,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "default 1 %), so the solution is used as near-optimal. The objective can be off the true optimum "
             "by at most that gap. The debug log and the run record (`_run_status.json`) give the numbers. A solve "
             "that fails these checks stops the run with an error instead. Each solve is noted once.\n\n"
+            "In a Benders solve the master problem is judged the same way (the debug line names the "
+            "`Benders master`). Its objective is the decomposition's lower bound, so a near-optimal master can "
+            "make the lower bound, and with it the reported optimality gap, off by up to its primal-dual gap. "
+            "The node-group subproblems are not accepted near-optimal: their cuts come from their duals, which "
+            "these checks do not judge.\n\n"
             "**How to fix:** usually nothing. If the exact optimum or the prices matter: " + _CROSSOVER_FIX
         ),
     ),
@@ -884,9 +891,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "After a Benders solve, FlexTool solves the whole model once with the Benders investments fixed (the "
             "final solve) and writes the solve's results from it. The line says what went wrong:\n\n"
             "* **failed**: the final solve did not end with an accepted solution (infeasible, unbounded, a time "
-            "limit, the solver process stopped or was killed, or the whole model did not fit in memory: then "
-            "the line says *out of memory*). The run still ends normally, since the Benders result itself is "
-            "valid. A configuration, licence or internal error in the final solve (an option the solver "
+            "limit, the separate solver process of `--save-memory` stopped or was killed, or the whole model did "
+            "not fit in memory while FlexTool built it: then the line says *out of memory*). The run still ends "
+            "normally, since the Benders result itself is valid. A solver that runs in FlexTool's own process "
+            "(without `--save-memory`) and is stopped by the operating system for lack of memory stops the run: "
+            "use `--save-memory` when the whole model is close to the memory available. A configuration, licence or internal error in the final solve (an option the solver "
             "refuses, a missing solver or licence) is not this warning: it stops the run with an error, as "
             "without Benders. "
             "The Benders solve writes its investments and their costs (as with `--benders-final-solve off`, see "
@@ -1410,6 +1419,27 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** nothing, unless the periods are meant to follow each other in time: then use "
             "*bind_forward_only* or *bind_within_solve* in the storage solve so that its plan continues from the "
             "level realised before it."
+        ),
+    ),
+    WarningSpec(
+        code="W-0710",
+        message="storage_binding_method not used with fix_start_end in '{solve}'",
+        title="Storage binding method replaced under fix_start_end",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages have `storage_start_end_method` *fix_start_end*, which pins the start and the end "
+            "separately, so their `storage_binding_method` is not used (except *bind_forward_only*): a cyclic method "
+            "(*bind_within_timeblock*, *bind_within_period*, *bind_within_solve*) chains forward instead "
+            "(*bind_forward_only*; a *_blended_weights* method, and in a solve on representative periods every "
+            "cyclic method, as *bind_forward_only_blended_weights*; in a solve that mixes periods with and without "
+            "representative periods it cycles within each timeblock), and the timeset blocks of "
+            "*bind_intraperiod_blocks* chain forward from period to period instead of looping within each period (on "
+            "representative periods it takes the base-period chain, and in a mixed solve it cycles within each "
+            "timeblock, as the cyclic methods). "
+            "The debug log gives the method each storage uses.\n\n"
+            "**How to fix:** nothing, if the start and the end should be pinned. To keep the binding method, use "
+            "*fix_start* or *fix_end* (or *fix_nothing*)."
         ),
     ),
 ) + WINDOW_SPECS + BEHAVIOUR_SPECS + MARKET_SPECS

@@ -356,12 +356,21 @@ class _MemoryRecorder:
         (optional) is the human-friendly phrasing emitted to the log;
         when absent, ``label`` is used.
 
-        Log lines always emit (RSS read from ``/proc`` is essentially
-        free).  When full diagnostics is enabled (env-var
+        Whitelisted log lines always emit.  When full diagnostics is enabled (env-var
         ``FLEXTOOL_MEMORY_DIAGNOSTICS=1``) the ``traced_peak`` column
         and the CSV emission are populated by tracemalloc; otherwise
         the peak shows as ``-``.
         """
+        # Decide first what this checkpoint produces: the log line (regular mode shows only the whitelisted
+        # phase labels, ``FLEXTOOL_MEMORY_VERBOSE=1`` every checkpoint), the CSV row (full diagnostics) and the
+        # pyramid-profile line.  A checkpoint that produces none reads nothing (no ``/proc`` reads): the deltas
+        # are relative to the previous *emitted* line, so skipping a suppressed checkpoint changes no number.
+        verbose_mode = bool(os.environ.get("FLEXTOOL_MEMORY_VERBOSE"))
+        emit = self.verbose and (
+            verbose_mode or _is_whitelisted_mem_label(user_label or label)
+        )
+        pyramid = (os.environ.get("FLEXTOOL_PYRAMID_PROFILE") == "1"
+                   and label.startswith("emit_solve_time."))
         peak_mb: float | None = None
         current_mb: float | None = None
         if self.enabled:
@@ -372,6 +381,8 @@ class _MemoryRecorder:
             current, peak = tracemalloc.get_traced_memory()
             current_mb = current / (1024.0 * 1024.0)
             peak_mb = peak / (1024.0 * 1024.0)
+        if not (emit or pyramid or (self.enabled and self._path is not None)):
+            return
         rss_mb = self._read_rss_mb()
         sys_mb = self._read_sys_used_mb()
         swap_mb = self._read_sys_swap_used_mb()
@@ -407,8 +418,7 @@ class _MemoryRecorder:
         # FLEXTOOL_PYRAMID_PROFILE=1: emit a tab-separated stderr line
         # for emit_solve_time.* labels (polar-high precedent).  Reuses
         # the already-computed rss_mb / t_elapsed; zero cost when unset.
-        if (os.environ.get("FLEXTOOL_PYRAMID_PROFILE") == "1"
-                and label.startswith("emit_solve_time.")):
+        if pyramid:
             delta_pyramid = rss_mb - self._pyramid_prev_rss_mb
             rss_gb = rss_mb / 1024.0
             delta_gb = delta_pyramid / 1024.0
@@ -423,13 +433,6 @@ class _MemoryRecorder:
             except OSError:
                 pass
             self._pyramid_prev_rss_mb = rss_mb
-        # Decide whether to emit the log line.  Regular mode shows only
-        # the whitelisted phase labels; ``FLEXTOOL_MEMORY_VERBOSE=1``
-        # restores the full per-checkpoint trace.
-        verbose_mode = bool(os.environ.get("FLEXTOOL_MEMORY_VERBOSE"))
-        emit = self.verbose and (
-            verbose_mode or _is_whitelisted_mem_label(user_label or label)
-        )
         if emit:
             display = user_label or label
             is_first = self._t_prev == self.t0

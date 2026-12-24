@@ -12,25 +12,22 @@ roll.  This module extends that exact pattern to **parameters** (stage
 2a) — and, in stage 2b, to **sets** — so the per-roll realized slice is
 persisted off-heap while the data is still live.
 
-Design (orchestrator decisions D1/D2/D3):
+Design:
 
-* **D1** — each per-roll attribute slice is written as parquet at
+* Each per-roll attribute slice is written as parquet at
   ``output_raw/<attr>__<solve>.parquet``, byte-for-byte mirroring the
   variable convention (``read_highs_solution.write_variable_parquet``).
   No size-based CSV fallback.
-* **D2** — :func:`read_parameters` is re-run once per roll at the
+* :func:`read_parameters` is re-run once per roll at the
   per-roll write hook (it already calls every slice builder, including
   the live-solution ``entity_all_capacity``); the resulting solve-keyed
   attributes are realized-filtered and persisted.  We do NOT factor the
-  individual builders out of the 1786-line monolith — re-running it per
-  roll is runtime-equivalent to the proven ``keep_solutions`` reference
-  (which also calls ``read_parameters`` per step).
-* **D3** — ``entity_all_capacity`` rides the same parquet route via the
+  individual builders out of the monolith.
+* ``entity_all_capacity`` rides the same parquet route via the
   live-solution builder, filtered to the solve's realized periods.
 
-Realized filter (per :mod:`...read_parameters` ``read_parameters_multi``
-pre-concat logic, replicated here at persist time so the stage-3 union
-is a clean disjoint concat):
+Realized filter (applied at persist time so the stage-3 union is a clean
+disjoint concat):
 
 * ``(period, time)``-keyed attrs → keep rows whose ``(period, time)`` is
   in the roll's realized dispatch set (``flex_data.realized_dispatch``).
@@ -44,10 +41,6 @@ is a clean disjoint concat):
   costs (discount factors, user existing capacity, fixed cost) are kept
   over the solve's own periods; the solve's own operations factor over
   its realized dispatch periods.
-
-The 6 output-dead solve-keyed params (``flow_min``, ``flow_max``,
-``years_from_start_d``, ``entity_max_units``, ``node_annual_flow``,
-``group_capacity_margin``) are NOT persisted (spec §2a / Resolved C).
 """
 from __future__ import annotations
 
@@ -69,21 +62,7 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
-# Solve-keyed params that are built but read by no ``out_*`` / ``calc_*``
-# consumer — not persisted (spec §2a / Resolved C).
-_DEAD_PARAMS: frozenset[str] = frozenset(
-    {
-        "flow_min",
-        "flow_max",
-        "years_from_start_d",
-        "entity_max_units",
-        "node_annual_flow",
-        "group_capacity_margin",
-    }
-)
-
-# Attr-specific realized-filter hack families (preserved from
-# ``read_parameters_multi``).
+# Attr-specific realized-filter hack families.
 _EXISTING_ATTRS: frozenset[str] = frozenset({"entity_all_existing"})
 # Run-level attrs of the reported costs: equal in every solve that holds the period (the run-level discount
 # factors, the user's existing capacity and the fixed cost), kept over the solve's own periods, so that the union
@@ -184,7 +163,7 @@ def _realized_dt_set(flex_data: "FlexData") -> set[tuple[str, str]]:
 
     Source is the in-memory ``flex_data.realized_dispatch`` ``(period,
     step)`` frame — the same carrier the variable writer prefers
-    (``read_highs_solution._index._load_realized_set``).  Empty / absent →
+    (``read_highs_solution._index._load_realized_list``).  Empty / absent →
     empty set (this roll realized nothing on the dispatch axis).
     """
     rd = getattr(flex_data, "realized_dispatch", None)
@@ -220,8 +199,6 @@ def _solve_periods(flex_data: "FlexData") -> set[str]:
 def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
     """``entity_all_existing`` hack periods: realized-dispatch periods ∪
     the ``"d"`` values of ``ed_invest_set`` / ``ed_divest_set``.
-
-    Replicates ``read_parameters.read_parameters_multi``.
     """
     periods = _realized_dispatch_periods(flex_data)
     for src_attr in ("ed_invest_set", "ed_divest_set"):
@@ -235,7 +212,7 @@ def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
 
 def _annual_carrier_empty(flex_data: "FlexData", src_attr: str) -> bool:
     """True iff the annual-NPV carrier ``src_attr`` is empty/None — i.e.
-    this is a dispatch-only step (as in ``read_parameters.read_parameters_multi``)."""
+    this is a dispatch-only step."""
     src_param = getattr(flex_data, src_attr, None)
     if isinstance(src_param, pl.DataFrame):  # a cost-line frame
         return src_param.height == 0
@@ -329,18 +306,13 @@ def _apply_realized_filter(
     # General realized intersection for every other solve-keyed attr.
     if _index_has_time(obj):
         return _filter_by_dt(obj, realized_dt)
-    # (period)-keyed general params (node/group_capacity_for_scaling,
-    # entity_fixed_cost, entity_pre_existing, process_startup_cost, …):
-    # keep rows whose ``period`` is in the roll's realized DISPATCH ∪
-    # INVEST set.  A dispatch-only roll has NO realized-invest period, so
-    # filtering on invest-only would drop its single realized-dispatch
-    # row (e.g. node_capacity_for_scaling@(roll, p2020)) and the stage-3
-    # union would then have no row for that (solve, period) — zeroing
-    # ``Loss of load`` in node__dt (``out_node`` multiplies
-    # ``v.q_state_up`` by ``node_capacity_for_scaling`` at the realized
-    # timestep).  ``read_parameters_multi`` concats these raw and lets
-    # ``drop_levels`` dedup by period (no realized intersect), so keeping
-    # every realized-dispatch period here reproduces that union exactly.
+    # (period)-keyed general params (entity_fixed_cost, entity_pre_existing,
+    # process_startup_cost, …): keep rows whose ``period`` is in the roll's
+    # realized DISPATCH ∪ INVEST set.  A dispatch-only roll has NO
+    # realized-invest period, so filtering on invest-only would drop its
+    # single realized-dispatch row and the stage-3 union would then have no
+    # row for that (solve, period).  ``drop_levels`` dedups by period (no
+    # realized intersect), so every realized-dispatch period is kept here.
     if realized_dispatch_periods is None:
         realized_dispatch_periods = _realized_dispatch_periods(flex_data)
     return _filter_by_period(
@@ -363,7 +335,7 @@ def write_all_params_realized_slice(
 ) -> list[Path]:
     """Persist this roll's realized slice of every per-roll-VARYING param.
 
-    Calls :func:`...read_parameters.read_parameters` once (D2), selects
+    Calls :func:`...read_parameters.read_parameters` once, selects
     the solve-keyed (varying) attributes via the structural
     ``_has_solve_level`` test — minus the 6 output-dead params — applies
     the realized filter + the three preserved hacks (incl. the
@@ -399,8 +371,6 @@ def write_all_params_realized_slice(
 
     written: list[Path] = []
     for attr, obj in vars(par).items():
-        if attr in _DEAD_PARAMS:
-            continue
         if not _has_solve_level(obj):
             # Static / invariant — taken once at union time (stage 3).
             continue
@@ -452,8 +422,7 @@ def write_all_params_realized_slice(
 #   intersects the ``(period, time)`` projection against
 #   ``dt_realize_dispatch`` and never touches the ``t_previous*`` /
 #   ``d_previous`` levels).
-# * ``ed_invest`` / ``ed_divest`` / ``edd_invest`` ((entity, period[,
-#   period_invest])) → keep rows whose ``period`` is in this roll's
+# * ``ed_invest`` / ``ed_divest`` ((entity, period)) → keep rows whose ``period`` is in this roll's
 #   realized-INVEST periods (mirrors ``drop_levels`` :162-166, the inner
 #   join against ``d_realize_invest``).
 # * Every other ``(period)``-keyed set → keep rows whose ``period`` is
@@ -468,7 +437,7 @@ def write_all_params_realized_slice(
 # Invest-keyed sets — realized filter is on realized-INVEST periods
 # (mirrors the ``d_realize_invest`` inner join in ``drop_levels``).
 _INVEST_SETS: frozenset[str] = frozenset(
-    {"ed_invest", "ed_divest", "edd_invest"}
+    {"ed_invest", "ed_divest"}
 )
 
 # Lead-time sets ((entity, period_invest, period)) — realized filter is on

@@ -81,13 +81,12 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
     # hours_in_realized_period
     hours_in_realized_period = step_duration.groupby(level='period').sum()
     hours_in_realized_period = hours_in_realized_period.reindex(s.d_realized_period)
-    r.hours_in_realized_period = hours_in_realized_period
     r.realized_period_share_of_year = hours_in_realized_period / 8760
 
     s.nb = s.node_balance.union(s.node_balance_period)
 
     # entity_all_capacity: read directly from model output (existing + cumulative invest - divest)
-    # The model uses edd_invest set to correctly track which investments apply to which periods,
+    # The model tracks which investments apply to which periods (the cohort table),
     # handling both single-solve and multi-solve scenarios.
     r.entity_all_capacity = par.entity_all_capacity.copy()
     # Drop solve level from index — downstream code expects (period,) only.

@@ -1,4 +1,4 @@
-"""Phase F — typed registry of FlexTool output bundle files + manifest.
+"""Typed registry of FlexTool output bundle files + manifest.
 
 This module sits *atop* the existing output writers; it does NOT change
 who writes what.  It provides:
@@ -11,11 +11,6 @@ who writes what.  It provides:
   ``output_processed`` here is the logical category covering
   ``output_parquet/``, ``output_csv/``, ``output_excel/`` and
   ``output_plots/`` produced by :mod:`flextool.process_outputs.write_outputs`).
-* :func:`write_parquet` — typed write path.  Validates a frame's column
-  set against its REGISTRY entry, then writes via polars
-  ``DataFrame.write_parquet`` to ``work_folder / category / filename``.
-  Existing writers can opt in by calling this; the existing writers are
-  NOT migrated in this phase.
 * :func:`write_manifest` — walks REGISTRY, checks file presence on disk,
   emits ``manifest.json`` at ``work_folder / "output_raw" / "manifest.json"``.
   Idempotent.
@@ -81,10 +76,8 @@ class ParquetSpec:
         directory listing at manifest-write time so per-solve shards
         like ``v_flow__<solve>.parquet`` enumerate cleanly.
     columns
-        Canonical column list.  Validated by :func:`write_parquet`
-        against the frame.  Empty tuple = "any columns" (skip
-        validation; appropriate for wide formats whose column set is
-        scenario-dependent).
+        Canonical column list.  Empty tuple = "any columns" (wide formats
+        whose column set is scenario-dependent).
     indices
         Subset of ``columns`` that form the row index in the canonical
         wide-format DataFrame.  Empty tuple if rows are positional /
@@ -110,7 +103,7 @@ class ParquetSpec:
 # ---------------------------------------------------------------------------
 # REGISTRY — populated by hand from a walk of the writers.
 #
-# Coverage status (Phase F first cut):
+# Coverage status:
 #   * raw / v_*.parquet — COMPLETE (all 30 emitted variables documented)
 #   * raw / *.csv handoff capacity tables — COMPLETE (4 files)
 #   * processed — REPRESENTATIVE.  ~95 unique table names exist; the
@@ -192,7 +185,8 @@ for _spec in (
        note="branch-weighted retirement of existing capacity of a stochastic fan's branch periods at its label; only "
             "with recourse."),
     _v("v_trade",           ("commodity", "node", "tier"), has_time=False,
-       note="commodity-ladder trade; only emitted when commodity ladder active."),
+       note="commodity-ladder purchase per tier, the part of it the solve realizes (the net purchase of its "
+            "realized steps / its purchase of the period); only emitted when commodity ladder active."),
     _v("v_dual_node_balance", ("node",)),
     _v("v_dual_node_balance_period", ("node",), has_time=False,
        note="period price of the balance_within_period nodes; only with such nodes."),
@@ -288,7 +282,7 @@ del _key, _cols, _idx, _note
 
 # NOTE: the legacy raw/handoff capacity CSVs (``entity_all_capacity.csv``,
 # ``{unit,connection,node}_capacity__period.csv``) were removed 2026-08-07.
-# They were a phase-3 byte-parity artifact with no live consumer; the
+# They were a byte-parity artifact with no live consumer; the
 # user-facing capacity tables are the processed
 # ``output_parquet/<scenario>/{unit,connection,node}_capacity_ed_p.parquet``
 # below (produced by ``out_capacity``).
@@ -356,7 +350,7 @@ for _key, _producer, _note in (
     ("storage_state_dt_e",         "out_storage.storage_state",        "Per-(period,time) storage state."),
     ("storage_state_rp_dt_e",      "out_storage.storage_state_rp",     "Per-(period,base-period time step) stored level of blended-weight storage; only with representative periods."),
     ("node_inflow__dt",            "out_node.node_additional_results", "Per-(period,time) node inflow."),
-    ("storage_plan_dt_ep",         "out_storage.storage_plan",         "Per-(period,time) plan targets, floors, levels and shortfalls of the storages at horizon and period ends; only with a nested plan."),
+    ("storage_plan_dt_ep",         "out_storage.storage_plan",         "Per-(solve,period,time) plan targets, floors, levels and shortfalls of the storages at horizon and period ends; only with a nested plan."),
     ("storage_usage_dt_e",         "out_storage.storage_usage",        "Per-(period,time) net use of the fix_usage storages."),
     ("storage_flow_dt_ep",         "out_storage.storage_flow",         "Per-(period,time) flows of the built-in storages; only with one."),
     ("storage_flow_d_ep",          "out_storage.storage_flow",         "Per-period flows of the built-in storages; only with one."),
@@ -533,84 +527,6 @@ REGISTRY["timeline_breaks"] = _proc(
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-
-
-def write_parquet(spec_key: str, frame, work_folder: Path | str) -> Path:
-    """Validate ``frame`` against ``REGISTRY[spec_key]`` and write parquet.
-
-    Parameters
-    ----------
-    spec_key
-        Registry key.  Must be present in :data:`REGISTRY`.
-    frame
-        ``polars.DataFrame``-like object exposing ``.columns`` and
-        ``.write_parquet(path)``.  We accept duck-typed input so the
-        function works for both polars frames and any future writer
-        adapter.
-    work_folder
-        Bundle root.  File lands at
-        ``work_folder / spec.category / spec.filename``.  When the
-        spec's ``filename`` is a glob (contains ``*``), we error: the
-        typed write path is for single files only; per-solve shards are
-        managed by their existing writers.
-
-    Returns
-    -------
-    Path
-        Destination path written.
-
-    Raises
-    ------
-    KeyError
-        ``spec_key`` not in REGISTRY.
-    ValueError
-        ``frame``'s columns don't match ``spec.columns`` (when
-        ``spec.columns`` is non-empty).  Also raised when the spec's
-        ``filename`` is a glob pattern.
-    """
-    if spec_key not in REGISTRY:
-        raise KeyError(
-            f"write_parquet: unknown spec key {spec_key!r}; add an entry "
-            f"to REGISTRY in flextool/engine/output/_parquet_bundle.py.",
-        )
-    spec = REGISTRY[spec_key]
-    if "*" in spec.filename:
-        raise ValueError(
-            f"write_parquet: spec {spec_key!r} uses a glob filename "
-            f"({spec.filename!r}); per-shard writes belong to their existing "
-            f"writers (e.g. read_highs_solution.write_all_variables).  "
-            f"Use this typed path only for single-file outputs.",
-        )
-
-    if spec.columns:
-        # Tolerate polars (``.columns`` is a list[str]) and pandas
-        # (``.columns`` is an Index).  Normalise to a tuple of strings.
-        actual = tuple(str(c) for c in frame.columns)
-        if set(actual) != set(spec.columns):
-            raise ValueError(
-                f"write_parquet: frame columns {actual!r} do not match "
-                f"spec {spec_key!r} columns {spec.columns!r}.",
-            )
-
-    work_folder = Path(work_folder)
-    # Use the FIRST configured directory for that category (canonical
-    # write target).  ``write_manifest`` searches all configured dirs.
-    subdirs = CATEGORY_DIRS.get(spec.category, (spec.category,))
-    out_dir = work_folder / subdirs[0]
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / spec.filename
-
-    # Best-effort polars-style write; fall back to pandas-style.
-    if hasattr(frame, "write_parquet"):
-        frame.write_parquet(str(out_path))
-    elif hasattr(frame, "to_parquet"):
-        frame.to_parquet(str(out_path))
-    else:
-        raise TypeError(
-            f"write_parquet: frame of type {type(frame).__name__} exposes "
-            f"neither .write_parquet nor .to_parquet.",
-        )
-    return out_path
 
 
 def _enumerate_files(work_folder: Path) -> list[dict]:
@@ -858,4 +774,4 @@ def write_manifest(work_folder: Path | str) -> Path:
     return manifest_path
 
 
-__all__ = ["ParquetSpec", "REGISTRY", "write_parquet", "write_manifest"]
+__all__ = ["ParquetSpec", "REGISTRY", "write_manifest"]

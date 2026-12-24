@@ -1,26 +1,21 @@
 """:class:`SpineDBBackend` — EAV → in-memory polars materialiser.
 
 The Backend opens a :class:`spinedb_api.DatabaseMapping`, applies a
-scenario filter, eagerly fetches the parameter / entity tables (same
-``fetch_all`` pattern used by :mod:`flextool.engine.input._db_loader`
-and :mod:`flextool.engine.input._solve_config`), and exposes per-spec
-materialiser methods that each return a canonical
-:class:`polars.DataFrame`.
+scenario filter, reads the parameter values once into a ``(class,
+parameter)`` index, and exposes per-spec materialiser methods that each
+return a canonical :class:`polars.DataFrame`.
 
-Step 2.5 scope
---------------
+Scope
+-----
 
-Items 1-4 of the work plan (specs/step_2_5_audit.md §7) absorb the
-three spec-driven flatteners from the legacy ``input_writer`` into
-this Backend:
+The Backend holds the three spec-driven flatteners of the legacy
+``input_writer``:
 
-* :meth:`parameter_defaults` (Item 2) — replaces ``write_default_values``
-* :meth:`entities` (Item 3) — replaces ``write_entity``
-* :meth:`parameter_values` (Item 4) — replaces ``write_parameter``
+* :meth:`parameter_defaults` — replaces ``write_default_values``
+* :meth:`entities` — replaces ``write_entity``
+* :meth:`parameter_values` — replaces ``write_parameter``
 
-Subsequent items port the four input-time derivations (DC power flow,
-process method, commodity ladders) and rewire orchestration to consume
-Backend output via the Provider.
+Orchestration consumes Backend output via the Provider.
 
 Hard rules
 ----------
@@ -40,20 +35,14 @@ parameter_name) frames in the canonical-axis schema used by the
 ``input/*.csv`` layout the input_writer historically emitted.  Both
 abstractions coexist; the Backend serves the ``input_writer`` spec
 contract, ``SpineDbReader`` continues to serve the fast-path.
-Unification is a follow-up beyond Step 2.5.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any, Iterable
+from typing import Any, Container, Iterable
 
 import polars as pl
 
-from flextool.spinedb_backend._axis_enums import (
-    AxisContract,
-    cast_against_contract,
-    load_axis_contract,
-)
 from flextool.sqlite_url import sqlite_url_string
 
 
@@ -69,8 +58,7 @@ _HIDING_CLASSES: frozenset[str] = frozenset({"unit__inputNode"})
 class SpineDBBackend:
     """In-memory SpineDB materialiser for the input_writer spec contract.
 
-    Opens the database, applies the scenario filter once, and
-    pre-fetches the entity / parameter_value tables.  Each materialiser
+    Opens the database and applies the scenario filter once.  Each materialiser
     method returns a polars frame matching the canonical CSV schema
     that the legacy ``input/*.csv`` files used (column names in
     ``spec["header"]`` order).
@@ -98,12 +86,9 @@ class SpineDBBackend:
             )
     """
 
-    # Class-level defaults so ``__new__`` paths (e.g.
-    # ``flextool.input_derivation.run`` bypasses ``__init__`` and attaches
-    # ``_db`` / ``_api`` manually) still expose the
-    # attributes Phase-2 cast code reads.  ``_scenario_name`` defaults to
-    # ``None`` (unfiltered backend); callers that *do* want a scenario
-    # filter should construct via ``__init__``.
+    # Class-level defaults so ``__new__`` paths (``flextool.input_derivation.run`` bypasses ``__init__`` and
+    # attaches ``_db`` / ``_api`` itself) still have every attribute.  ``_scenario_name`` defaults to ``None``
+    # (unfiltered backend); callers that want a scenario filter construct via ``__init__``.
     _scenario_name: str | None = None
     _db_url: str = ""
     # Lazy cache for parameter_value rows, keyed by
@@ -136,8 +121,7 @@ class SpineDBBackend:
     # ------------------------------------------------------------------
 
     def _open(self) -> None:
-        """Open the DB, apply the scenario filter, pre-fetch entities +
-        parameter values.
+        """Open the DB and apply the scenario filter.
 
         spinedb-api now requires the ``DatabaseMapping`` to be inside a
         ``with`` block before ``self.query()`` works — the underlying
@@ -153,6 +137,8 @@ class SpineDBBackend:
         re-enter without closing prematurely.
         """
         import spinedb_api as api  # late import: keeps cold-import cheap
+
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import database_mapping
 
         self._api = api
@@ -162,11 +148,10 @@ class SpineDBBackend:
         # ``db.query()`` while building the filter's subqueries) and by
         # downstream ``find_*`` calls.  Matched by :meth:`close`.
         db.__enter__()
-        # ``fetch_all`` mirrors ``input_writer.write_input`` (line 1836-1837).
-        # Pre-fetching here means subsequent ``find_*`` calls are pure
-        # in-memory walks.
-        db.fetch_all("entity")
-        db.fetch_all("parameter_value")
+        # Spine time series are read as time maps (before anything is read).
+        read_time_series_as_maps(db)
+        # No ``fetch_all`` before the filter: installing the scenario filter
+        # resets the mapping's cache, so the first filtered read fetches anyway.
         if self._scenario_name:
             scen_config = api.filters.scenario_filter.scenario_filter_config(
                 self._scenario_name,
@@ -248,21 +233,17 @@ class SpineDBBackend:
 
     def _hidden_entity_ids(self, entity_class_name: str) -> frozenset[int]:
         """Entity IDs of *entity_class_name* the input derivation does not see: for ``unit__inputNode`` the arcs
-        whose ``startup_input_method`` is ``startup_only`` under the active scenario filter (lazy-cached).  Before
-        v79 the definition does not exist: no arc is hidden."""
+        whose ``startup_input_method`` is ``startup_only`` under the active scenario filter (lazy-cached)."""
         if entity_class_name != "unit__inputNode":
             return frozenset()
         if self._hidden_entity_ids_cache is not None:
             return self._hidden_entity_ids_cache
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
-        try:
-            pv_rows = self._db.find_parameter_values(
-                entity_class_name="unit__inputNode",
-                parameter_definition_name="startup_input_method",
-            )
-        except Exception:  # noqa: BLE001 — pre-v79 DBs lack the pdef
-            pv_rows = []
+        pv_rows = self._db.find_parameter_values(
+            entity_class_name="unit__inputNode",
+            parameter_definition_name="startup_input_method",
+        )
         result = frozenset(pv["entity_id"] for pv in pv_rows
                            if pv.get("type") == "str" and pv.get("parsed_value") == "startup_only")
         self._hidden_entity_ids_cache = result
@@ -312,7 +293,8 @@ class SpineDBBackend:
         Unlike :meth:`find_parameter_values` this does not issue a filtered
         query per call.  The items are spinedb-api's own: a caller that
         reads ``item["parsed_value"]`` owns evicting the cached parse
-        (Track A, see :meth:`parameter_values`).
+        (``_validators._common._parsed_then_evict``), or decodes the value
+        without caching it (:func:`decode_value`).
         """
         return self._get_parameter_value_index().get(
             (entity_class_name, parameter_definition_name), [],
@@ -349,9 +331,6 @@ class SpineDBBackend:
         cl_pars: Iterable[tuple[str, str]],
         header: str,
         filter_in_type: Iterable[str] | None = None,
-        only_value: bool = False,
-        axis_enums: dict[str, pl.Enum] | None = None,
-        contract: AxisContract | None = None,
     ) -> pl.DataFrame:
         """Materialise the default-value rows for one ``_DEFAULT_VALUES_SPECS`` entry.
 
@@ -368,10 +347,6 @@ class SpineDBBackend:
         filter_in_type : iterable of str, optional
             Restrict to parameter definitions whose ``default_type`` is
             in this set.  ``None`` accepts every supported scalar type.
-        only_value : bool, default False
-            When True the frame contains a single column (the value
-            only).  Used by the ``db_version`` spec where the canonical
-            CSV is a one-column scalar dump.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
@@ -386,11 +361,6 @@ class SpineDBBackend:
         # locally by (class, name) to mirror write_default_values exactly.
         definitions = self._db.find_parameter_definitions()
         rows: list[list[str]] = []
-        # Origin breadcrumbs parallel to ``rows`` (Option C) — each entry
-        # is a dict captured at row-emit time so a downstream
-        # FlexDataIntegrityError can name the parameter / class that
-        # generated the offending row.
-        row_origins: list[dict[str, Any]] = []
         from flextool.engine.input._solve_state import FlexToolConfigError
 
         for cl_par in cl_pars:
@@ -410,20 +380,7 @@ class SpineDBBackend:
                     raw = api.from_database(
                         definition["default_value"], dtype,
                     )
-                    formatted = str(raw)
-                    if only_value:
-                        rows.append([formatted])
-                    else:
-                        rows.append([
-                            definition["entity_class_name"],
-                            definition["name"],
-                            formatted,
-                        ])
-                    row_origins.append({
-                        "parameter": definition["name"],
-                        "entity": definition["entity_class_name"],
-                        "scenario": self._scenario_name,
-                    })
+                    rows.append([definition["entity_class_name"], definition["name"], str(raw)])
                 else:
                     raise FlexToolConfigError(
                         "Default_value found in a parameter definition not "
@@ -431,10 +388,7 @@ class SpineDBBackend:
                         + definition.get("parameter_definition_name", definition["name"])
                     )
 
-        frame = _rows_to_frame(rows, cols)
-        return self._maybe_cast(
-            frame, rows, row_origins, axis_enums, contract,
-        )
+        return _rows_to_frame(rows, cols)
 
     # ------------------------------------------------------------------
     # entities — Item 3
@@ -446,8 +400,6 @@ class SpineDBBackend:
         classes: Iterable[str],
         header: str,
         entity_dimens: Iterable[Iterable[int]] | None = None,
-        axis_enums: dict[str, pl.Enum] | None = None,
-        contract: AxisContract | None = None,
     ) -> pl.DataFrame:
         """Materialise the entity rows for one ``_ENTITY_SPECS`` entry as a polars frame.
 
@@ -479,7 +431,6 @@ class SpineDBBackend:
         cols = [c.strip() for c in header.split(",")]
 
         rows: list[list[str]] = []
-        row_origins: list[dict[str, Any]] = []
         for i, ent_class in enumerate(classes_list):
             dim_proj = dimens_list[i] if i < len(dimens_list) else None
             # The startup_only arcs are not entities of the model.
@@ -494,396 +445,90 @@ class SpineDBBackend:
                     rows.append(list(byname))
                 else:
                     rows.append([byname[x] for x in dim_proj])
-                row_origins.append({
-                    "parameter": None,
-                    "entity": "->".join(str(b) for b in byname),
-                    "scenario": self._scenario_name,
-                    "entity_class": ent_class,
-                })
-        frame = _rows_to_frame(rows, cols)
-        return self._maybe_cast(
-            frame, rows, row_origins, axis_enums, contract,
-        )
+        return _rows_to_frame(rows, cols)
 
     # ------------------------------------------------------------------
     # parameter_values — Item 4
     # ------------------------------------------------------------------
 
-    def parameter_values(
-        self,
-        *,
-        cl_pars: Iterable[tuple[str, str]],
-        header: str,
-        filter_in_type: Iterable[str] | None = None,
-        filter_out_index: str | None = None,
-        filter_in_index: str | None = None,
-        filter_in_value: Any = None,
-        no_value: bool = False,
-        param_print: bool = False,
-        dimens: Iterable[int] | None = None,
-        param_loc: int | None = None,
-        no_entity: bool | None = None,
-        axis_enums: dict[str, pl.Enum] | None = None,
-        contract: AxisContract | None = None,
-    ) -> pl.DataFrame:
-        """Materialise the parameter-value rows for one ``_PARAMETER_SPECS`` entry.
+    def parameter_values(self, **spec: Any) -> pl.DataFrame:
+        """Materialise the parameter-value rows for one ``_PARAMETER_SPECS`` entry (the keywords of
+        :class:`_ValueSpec`); :meth:`parameter_values_many` of that one spec."""
+        return self.parameter_values_many([spec])[0]
 
-        Handles the 1d / 2d / … map dimensionality logic, type / value /
-        index filters, the ``no_value`` / ``no_entity`` / ``param_print`` / ``param_loc`` schema shaping
-        flags — but returns a polars frame instead of writing CSV.
+    def parameter_values_many(self, specs: Iterable[dict[str, Any]]) -> list[pl.DataFrame]:
+        """Materialise the parameter-value frames of several ``_PARAMETER_SPECS`` entries, in their order.
 
-        ``filter_in_index`` is the mirror of ``filter_out_index``: when
-        set, a map row is kept only when its outer ``index_name`` equals
-        it (a scalar / array / non-map row is unaffected — the check
-        lives inside the ``ptype == "map"`` branch, same as
-        ``filter_out_index``).
+        Each spec is the keywords of :class:`_ValueSpec`: its ``(class, parameter)`` pairs, header, the type /
+        value / index filters and the ``no_value`` / ``no_entity`` / ``param_print`` / ``dimens`` shaping
+        flags.  Every ``(class, parameter)`` is read once for all the specs that use it, each
+        value decoded once (:func:`decode_value`; spinedb-api's own parse cache on the item is left untouched,
+        so no parsed series outlives its row), and the rows are built column by column.  A frame's rows follow
+        its spec's ``cl_pars`` order, then the database order of the values; every cell is the ``str()`` of
+        the value, index or name (``""`` for a missing one).
+
+        ``filter_in_index`` is the mirror of ``filter_out_index``: a map is kept only when its outer
+        ``index_name`` equals it (a scalar / array value is unaffected).
+
+        Errors are raised as one spec after the other would meet them: the first failing spec in *specs*,
+        its first failing value in ``cl_pars`` then database order.  A value that does not decode is a
+        ``FlexToolConfigError`` naming its class, entity, alternative and parameter; a type no spec writes
+        (duration, date-time, time pattern; a time series that repeats or ignores the year: every other one reads as
+        a time map, :mod:`._time_series_maps`) is refused without being decoded.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
         from flextool.engine.input._solve_state import FlexToolConfigError
 
-        cl_pars = list(cl_pars)
-        cols = [c.strip() for c in header.split(",")]
-        dimens_list = list(dimens) if dimens is not None else None
-
-        # Map-dimensionality filter parsing — exactly write_parameter's
-        # rule.  At most one ``Nd_map`` entry; if present, also accept
-        # the generic ``map`` type code via the filter.
-        type_filter_map_dim: int | list = []
-        filter_in_type_list: list[str] | None = None
-        if filter_in_type is not None:
-            filter_in_type_list = list(filter_in_type)
-            map_found = False
-            for tf in list(filter_in_type_list):
-                if tf in ("1d_map", "2d_map", "3d_map", "4d_map", "5d_map"):
-                    if map_found:
-                        message = (
-                            "Trying to have two different dimensionalities in "
-                            "the same parameter to be written out"
-                        )
-                        logging.error(message)
-                        raise FlexToolConfigError(message)
-                    map_found = True
-                    type_filter_map_dim = int(tf[0])
-                    filter_in_type_list.remove(tf)
-            if map_found:
-                filter_in_type_list.append("map")
-
-        api = self._api
-
-        # Use the cached (class, param) → list[param] index built by
-        # ``_get_parameter_value_index`` — one bulk ``find_parameter_values()``
-        # call instead of N filtered ones.  Each filtered call is
-        # ~1.85s under spinedb-api's scenario filter on large fixtures;
-        # the bulk call + Python partition is ~2.8s total regardless of
-        # N, so once N > ~2 this is a net win.
+        prepared = [_ValueSpec(**spec) for spec in specs]
+        users: dict[tuple[str, str], list[tuple[_ValueSpec, int]]] = {}
+        for vs in prepared:
+            for pos, cl_par in enumerate(vs.cl_pars):
+                users.setdefault((cl_par[0], cl_par[1]), []).append((vs, pos))
         index = self._get_parameter_value_index()
-        params: list = []
-        # The values of the hidden startup_only arcs are dropped, so they do not come back through
-        # their other parameter values.
-        for cl_par in cl_pars:
-            bucket = index.get((cl_par[0], cl_par[1]), ())
-            ent_class = cl_par[0]
+        for (ent_class, param_name), readers in users.items():
+            bucket = index.get((ent_class, param_name), ())
+            # The values of the hidden startup_only arcs are dropped, so they do not come back through their
+            # other parameter values.
             if ent_class in _HIDING_CLASSES:
                 disabled_ids = self._hidden_entity_ids(ent_class)
                 if disabled_ids:
-                    bucket = [
-                        p for p in bucket
-                        if p["entity_id"] not in disabled_ids
-                    ]
-            params.extend(bucket)
-
-        # Track A.6 — chunked row accumulator.  Some specs (notably
-        # ``('profile', 'profile')`` on H2_trade) flatten to multi-million
-        # Python row-lists, which dominate input_derivation peak RSS even
-        # after Track A + A.5.  Flushing the row accumulator to a polars
-        # sub-frame periodically and clearing the list keeps the
-        # in-flight Python overhead bounded to ``_ROWS_FLUSH_THRESHOLD``
-        # entries.  The sub-frames are concatenated at end; for ≤1 chunk
-        # the path is identical to the pre-chunking code.
-        #
-        # Disabled when ``axis_enums`` is supplied: ``_maybe_cast``'s
-        # error-breadcrumb logic walks ``rows`` and ``row_origins`` in
-        # parallel, so partial-rows views would mis-attribute cast
-        # failures.  axis_enum-supplied callsites are tests with small
-        # fixtures where the peak doesn't bind; safe to fall back.
-        _ROWS_FLUSH_THRESHOLD = 200_000
-        _can_chunk = axis_enums is None
-        chunk_frames: list[pl.DataFrame] = []
-
-        rows: list[list[str]] = []
-        # Origin breadcrumbs parallel to ``rows`` (Option C).  Each
-        # entry is a dict of (parameter, entity, scenario, map_index)
-        # captured at row-emit time.  Map rows append the map index
-        # specifically; scalar / array rows leave map_index as None.
-        #
-        # Track A.5 — these breadcrumbs are *only* consulted by
-        # :meth:`_maybe_cast` when an axis-enum cast fails.  When
-        # ``axis_enums`` is ``None`` (the default for the
-        # ``input_derivation`` callsites) ``_maybe_cast`` returns the
-        # frame untouched and never reads ``row_origins``.  Building 3+
-        # million-entry dict lists for that path is pure waste, so we
-        # short-circuit append to a no-op when no cast is requested.
-        # For axis-enum-enabled callsites the full origin dict list is
-        # still constructed and the error breadcrumb quality is
-        # unchanged.
-        row_origins: list[dict[str, Any]] = []
-        if axis_enums is None:
-            def _origin_append(_origin: dict[str, Any]) -> None:
-                pass
-        else:
-            _origin_append = row_origins.append  # type: ignore[assignment]
-        scen = self._scenario_name
-        # Track A — wrap ``params`` so each :class:`spinedb_api.PublicItem`
-        # has its underlying ``MappedItem._parsed_value`` set to ``None``
-        # as iteration advances past it.  ``parsed_value`` is a lazy
-        # property in spinedb-api: dropping the cached object releases the
-        # parsed ``Map`` / ``TimeSeries`` / ``Array`` and the next access
-        # would re-parse via ``from_database(value, type)``.  Each
-        # ``(class, param)`` is touched exactly once per
-        # ``input_derivation`` pass, so this gives the full memory win at
-        # zero re-parse cost.  The wrapper is safe even when callers
-        # ``continue`` mid-iteration: the next ``next()`` call enters the
-        # generator body BEFORE yielding the new item, so the previously
-        # yielded item is evicted no matter how the caller exited the
-        # body.  At any moment at most one parsed_value lives.
-        # ``tests/spinedb_backend/test_parsed_value_eviction.py`` enforces
-        # this contract and warns loudly on spinedb-api API drift.
-
-        def _evict_as_we_go(items):
-            prev = None
-            for item in items:
-                if prev is not None:
-                    prev.mapped_item._parsed_value = None
-                prev = item
-                yield item
-            if prev is not None:
-                prev.mapped_item._parsed_value = None
-
-        for param in _evict_as_we_go(params):
-            if _can_chunk and len(rows) >= _ROWS_FLUSH_THRESHOLD:
-                # Flush the in-flight rows into a sub-frame and start
-                # fresh.  ``rows = []`` rebinds; the previous list
-                # becomes garbage as soon as ``_rows_to_frame`` returns.
-                chunk_frames.append(_rows_to_frame(rows, cols))
-                rows = []
-            if param["type"] is None:
-                continue
-            if filter_in_type_list and param["type"] not in filter_in_type_list:
-                continue
-
-            entity_byname = list(param["entity_byname"])
-            if dimens_list is not None:
-                tmp: list[Any] = [None] * len(entity_byname)
-                for i, dim in enumerate(dimens_list):
-                    tmp[dim] = entity_byname[i]
-                entity_byname = tmp
-
-            if param_print:
-                if param_loc is not None:
-                    collect = []
-                    for i, byname in enumerate(entity_byname):
-                        if i == param_loc:
-                            collect.append(param["parameter_definition_name"])
-                        collect.append(byname)
-                    first_cols = collect
-                else:
-                    if no_entity:
-                        first_cols = [param["parameter_definition_name"]]
-                    else:
-                        first_cols = list(entity_byname) + [
-                            param["parameter_definition_name"]
-                        ]
-            else:
-                first_cols = list(entity_byname)
-
-            pname = param["parameter_definition_name"]
-            ent_str = "->".join(
-                str(b) for b in param["entity_byname"]
-            )
-
-            ptype = param["type"]
-            if ptype == "map":
-                if (
-                    filter_out_index
-                    and param["parsed_value"].index_name == filter_out_index
-                ):
+                    bucket = [p for p in bucket if p["entity_id"] not in disabled_ids]
+            for i_item, item in enumerate(bucket):
+                ptype = item["type"]
+                if ptype is None:
                     continue
-                if (
-                    filter_in_index
-                    and param["parsed_value"].index_name != filter_in_index
-                ):
-                    continue
-                if (
-                    filter_in_type_list
-                    and isinstance(type_filter_map_dim, int)
-                    and type_filter_map_dim
-                    != api.parameter_value.from_database_to_dimension_count(
-                        param["value"], param["type"],
-                    )
-                ):
-                    continue
-                value = param["parsed_value"]
-                if (
-                    api.parameter_value.from_database_to_dimension_count(
-                        param["value"], param["type"],
-                    ) <= 1
-                ):
-                    indexes = [str(ind) for ind in value.indexes]
-                    pairs = list(zip(
-                        indexes,
-                        [str(v) for v in value.values],
-                    ))
-                    for idx, val in pairs:
-                        if no_value:
-                            rows.append(first_cols + [idx])
-                        else:
-                            rows.append(first_cols + [idx, val])
-                        _origin_append({
-                            "parameter": pname,
-                            "entity": ent_str,
-                            "scenario": scen,
-                            "map_index": idx,
-                        })
-                else:
-                    flat_map = api.convert_map_to_table(value)
-                    for index in flat_map:
-                        row = list(index)
-                        if no_value:
-                            rows.append(first_cols + row[:-1])
-                        else:
-                            row[-1] = str(row[-1])
-                            rows.append(first_cols + row)
-                        # The map index path is the row content before
-                        # the value; render it as a joined-string for
-                        # the breadcrumb.  Use index[:-1] to drop the
-                        # leaf value.
-                        idx_path = "->".join(
-                            str(x) for x in list(index)[:-1]
-                        )
-                        _origin_append({
-                            "parameter": pname,
-                            "entity": ent_str,
-                            "scenario": scen,
-                            "map_index": idx_path,
-                        })
-            elif ptype in ("array", "time_series"):
-                # Reject array-valued ``storage_binding_method`` at
-                # ingestion (a storage's, read as its node's through the
-                # storage view).  The 2026-04 list-valued design (now reverted)
-                # silently flattened arrays into one row per element,
-                # which downstream additive logic in
-                # ``calc_storage_vre.py`` and the constraint emitter
-                # turned into double-counted state-change residuals.
-                # Single-valued is the contract; arrays are a hard error
-                # with an actionable message pointing at the v52->v53
-                # migration (added in Phase 2).
-                if (
-                    param["entity_class_name"] == "node"
-                    and pname == "storage_binding_method"
-                ):
-                    try:
-                        arr_values = list(param["parsed_value"].values)
-                    except Exception:
-                        arr_values = []
-                    arr_repr = "[" + ", ".join(
-                        repr(v) for v in arr_values
-                    ) + "]"
-                    allowed = [
-                        "bind_within_solve_blended_weights",
-                        "bind_intraperiod_blocks",
-                        "bind_within_solve",
-                        "bind_within_period",
-                        "bind_within_timeblock",
-                        "bind_forward_only",
-                    ]
-                    message = (
-                        "storage.storage_binding_method must be a single "
-                        "string, not an array.\n"
-                        f"Offending entity: {ent_str}\n"
-                        f"Array contents: {arr_repr}\n"
-                        f"Allowed single-string values: {allowed}\n"
-                        "Pick `bind_within_solve_blended_weights` if the storage "
-                        "uses representative-period blended weights, "
-                        "otherwise pick the dominant non-RP method from "
-                        "your array.\n"
-                        "Run the v52->v53 migration tool (added in "
-                        "Phase 2) to convert existing databases "
-                        "automatically."
-                    )
-                    logging.error(message)
-                    raise FlexToolConfigError(message)
-                for i_arr, v in enumerate(param["parsed_value"].values):
-                    rows.append(
-                        list(entity_byname)
-                        + [str(v)]
-                    )
-                    _origin_append({
-                        "parameter": pname,
-                        "entity": ent_str,
-                        "scenario": scen,
-                        "map_index": str(i_arr),
-                    })
-            elif ptype in ("str", "float", "bool"):
-                if filter_in_value is not None:
-                    # A set/frozenset → membership test (v58 enum gating, e.g.
-                    # flow_aggregator ∈ {dispatch_plots_only, both}); a scalar →
-                    # exact match (backward compatible).
-                    if isinstance(filter_in_value, (set, frozenset)):
-                        if param["parsed_value"] not in filter_in_value:
-                            continue
-                    elif param["parsed_value"] != filter_in_value:
+                decoded: tuple[Any, int] | BaseException | None = None
+                for vs, pos in readers:
+                    if vs.types and ptype not in vs.types:
                         continue
-                if no_value:
-                    rows.append(first_cols)
-                else:
-                    rows.append(
-                        first_cols
-                        + [str(param["parsed_value"])]
-                    )
-                _origin_append({
-                    "parameter": pname,
-                    "entity": ent_str,
-                    "scenario": scen,
-                })
-            else:
-                supported = (
-                    filter_in_type_list
-                    if filter_in_type_list
-                    else ["bool", "str", "float", "array", "time_series", "map"]
-                )
-                message = (
-                    f"Input data found in a parameter not of supported type."
-                    f"\nEntity: {','.join(map(str, entity_byname))}"
-                    f"\nParameter: {param['parameter_definition_name']}"
-                    f"\nSupported types: {supported}"
-                    f"\nParameter type: {param['type']}"
-                )
-                logging.error(message)
-                raise FlexToolConfigError(message)
-
-        # Track A.6 — assemble the final frame from any flushed chunks
-        # plus the in-flight remainder.  Single-chunk path is identical
-        # to the pre-chunking behaviour (one ``_rows_to_frame`` call,
-        # one ``_maybe_cast``).  Multi-chunk path concatenates the
-        # sub-frames *before* the cast so ``_maybe_cast`` sees a single
-        # frame.  ``row_origins`` is empty in the chunked path (Track A.5
-        # gated it to non-None axis_enums callers; chunked path is
-        # axis_enums-None only), so ``_maybe_cast``'s breadcrumb walk is
-        # a no-op there.
-        if chunk_frames:
-            if rows:
-                chunk_frames.append(_rows_to_frame(rows, cols))
-                rows = []
-            if len(chunk_frames) == 1:
-                frame = chunk_frames[0]
-            else:
-                frame = pl.concat(chunk_frames)
-        else:
-            frame = _rows_to_frame(rows, cols)
-        return self._maybe_cast(
-            frame, rows, row_origins, axis_enums, contract,
-        )
+                    if vs.error is not None and vs.error[:2] < (pos, i_item):
+                        continue  # the spec fails at an earlier value: nothing after it is read
+                    if decoded is None:
+                        # Only the types a spec writes out are decoded; any other is refused unread.
+                        decoded = (None, 0)
+                        if ptype in _WRITTEN_TYPES:
+                            try:
+                                decoded = decode_value(item["value"], ptype)
+                            except Exception as exc:  # noqa: BLE001 — becomes the spec's input error, in order
+                                decoded = _unreadable_value_error(item, exc)
+                    if isinstance(decoded, BaseException):
+                        vs.fail(pos, i_item, decoded)
+                        continue
+                    try:
+                        vs.add(pos, i_item, item, ptype, *decoded)
+                    except Exception as exc:  # noqa: BLE001 — raised below in the spec's value order
+                        vs.fail(pos, i_item, exc)
+            # The part of this parameter is complete: move its rows to polars before the next parameter is read.
+            for vs, pos in readers:
+                vs.flush(pos)
+        for vs in prepared:
+            if vs.error is not None:
+                error = vs.error[2]
+                if isinstance(error, FlexToolConfigError):
+                    logging.error(str(error))
+                raise error
+        return [vs.frame() for vs in prepared]
 
     # ------------------------------------------------------------------
     # Internal parameter_value cache
@@ -922,103 +567,6 @@ class SpineDBBackend:
                 bucket.append(p)
         self._parameter_value_index = index
         return index
-
-    # ------------------------------------------------------------------
-    # Internal cast helper
-    # ------------------------------------------------------------------
-
-    def _maybe_cast(
-        self,
-        frame: pl.DataFrame,
-        rows: list[list[Any]],
-        row_origins: list[dict[str, Any]],
-        axis_enums: dict[str, pl.Enum] | None,
-        contract: AxisContract | None,
-    ) -> pl.DataFrame:
-        """Cast *frame* against the axis contract when *axis_enums* is
-        non-None.
-
-        Origin breadcrumbs (Option C from the Phase 2 plan): the row
-        builder kept a *row_origins* list parallel to *rows*; on a cast
-        failure we identify the offending column / token by scanning
-        the frame, then look up which row introduced that token and
-        thread the row's origin dict into the raised
-        :class:`FlexDataIntegrityError`.
-
-        When *axis_enums* is None the method is a no-op (pre-Phase-2
-        behaviour: callers that don't opt-in see Utf8 frames).
-        """
-        if axis_enums is None:
-            return frame
-        if contract is None:
-            contract = load_axis_contract()
-        # First pass: identify bad (column, token) before raising so
-        # we can find its row in row_origins.
-        bad_col: str | None = None
-        bad_token: str | None = None
-        for col in frame.columns:
-            axis = contract.column_to_axis(col)
-            if axis is None:
-                continue
-            dtype = axis_enums.get(axis.name)
-            if dtype is None:
-                continue
-            vocab = set(dtype.categories.to_list())
-            for v in frame[col].to_list():
-                if v is None or v == "":
-                    continue
-                if v not in vocab:
-                    bad_col = col
-                    bad_token = str(v)
-                    break
-            if bad_col is not None:
-                break
-
-        if bad_col is None:
-            # All values fit — let cast_against_contract do the cast.
-            return cast_against_contract(
-                frame,
-                contract=contract,
-                axis_enums=axis_enums,
-                origin={"scenario": self._scenario_name},
-                backend=self,
-            )
-
-        # Identify the row that introduced the bad token to thread the
-        # right breadcrumb into the error.
-        origin_for_error: dict[str, Any] = {
-            "scenario": self._scenario_name,
-        }
-        try:
-            col_idx = frame.columns.index(bad_col)
-        except ValueError:  # pragma: no cover — defensive
-            col_idx = -1
-        if col_idx >= 0:
-            for i, r in enumerate(rows):
-                if col_idx < len(r) and str(r[col_idx]) == bad_token:
-                    if i < len(row_origins):
-                        origin_for_error = {
-                            **row_origins[i],
-                            "scenario": row_origins[i].get(
-                                "scenario", self._scenario_name,
-                            ),
-                        }
-                    break
-
-        # Re-run cast_against_contract with the located breadcrumb so
-        # the FlexDataIntegrityError carries the precise origin.
-        return cast_against_contract(
-            frame,
-            contract=contract,
-            axis_enums=axis_enums,
-            origin=origin_for_error,
-            backend=self,
-        )
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 
 def _rows_to_frame(rows: list[list[Any]], cols: list[str]) -> pl.DataFrame:
@@ -1064,6 +612,239 @@ def _to_str(x: Any) -> str:
     if x is None:
         return ""
     return str(x)
+
+
+def decode_value(raw: Any, value_type: str, *, map_ranks: Container[int] | None = None) -> tuple[Any, int]:
+    """``(parsed value, dimension count)`` of a parameter value's database form, with one JSON decode.
+
+    The parsed value equals spinedb-api's ``from_database(raw, value_type)``; the dimension count equals
+    ``from_database_to_dimension_count`` (a map's stored ``rank``, else its nesting depth; 1 for an array or a
+    time series, 0 for a scalar).  Unlike an item's ``parsed_value`` nothing is cached on the item.  With
+    ``map_ranks`` a map whose stored rank is not in it is not built: its value is ``None``."""
+    from spinedb_api.parameter_value import RANK_1_TYPES, Map, from_database, from_dict, load_db_value, map_dimensions
+
+    if value_type != Map.TYPE:
+        return from_database(raw, value_type), (1 if value_type in RANK_1_TYPES else 0)
+    parsed = load_db_value(raw, value_type)
+    rank = parsed.get("rank")
+    if rank is not None and map_ranks is not None and rank not in map_ranks:
+        return None, rank
+    value = from_dict(parsed)
+    return value, (rank if rank is not None else map_dimensions(value))
+
+
+#: Rows a column accumulator of :class:`_ValueSpec` holds as Python lists before it moves them to a polars chunk
+#: (bounds the in-flight Python objects of the multi-million-row parameters, such as ``profile`` on large models;
+#: every accumulator is also moved to polars when its ``(class, parameter)`` has been read).
+_ROWS_FLUSH_THRESHOLD = 200_000
+
+#: The value types a spec can write out (and so the only ones decoded); any other type is refused.
+_WRITTEN_TYPES = frozenset(("map", "array", "str", "float", "bool"))
+
+_MAP_DIM_TYPES = ("1d_map", "2d_map", "3d_map", "4d_map", "5d_map")
+
+
+class _Part:
+    """The rows of one ``(class, parameter)`` of a :class:`_ValueSpec`, as column lists of text plus the polars
+    chunks already flushed."""
+
+    __slots__ = ("columns", "chunks", "height")
+
+    def __init__(self, n_cols: int) -> None:
+        self.columns: list[list[str]] = [[] for _ in range(n_cols)]
+        self.chunks: list[pl.DataFrame] = []
+        self.height = 0
+
+
+class _ValueSpec:
+    """One ``_PARAMETER_SPECS`` entry prepared for :meth:`SpineDBBackend.parameter_values_many`: the filters,
+    the shaping flags and the rows read so far (one :class:`_Part` per ``cl_pars`` entry).
+
+    The rules are those of the legacy ``write_parameter``: a ``filter_in_type`` holds at most one ``Nd_map``
+    (it admits maps of that dimension count); a map of dimension count 1 gives ``(index, value)`` rows, a
+    deeper one the rows of ``convert_map_to_table`` (padded with ``None``, its leaf as text); an array gives one
+    row per element after the entity's names only; a scalar one row.  A Spine time series arrives as a time map
+    (:mod:`._time_series_maps`); one that cannot (it repeats or ignores the year) is not written:
+    ``input_derivation``'s value-type check refuses it first.  ``first_cols`` (the
+    entity's names, with ``dimens`` re-ordering them and ``param_print`` / ``no_entity`` adding the parameter
+    name) precede the index and value cells.  A row shorter than the header is padded with
+    ``""``, a longer one truncated."""
+
+    def __init__(
+        self,
+        *,
+        cl_pars: Iterable[tuple[str, str]],
+        header: str,
+        filter_in_type: Iterable[str] | None = None,
+        filter_out_index: str | None = None,
+        filter_in_index: str | None = None,
+        filter_in_value: Any = None,
+        no_value: bool = False,
+        param_print: bool = False,
+        dimens: Iterable[int] | None = None,
+        no_entity: bool | None = None,
+    ) -> None:
+        self.cl_pars = [tuple(cl_par) for cl_par in cl_pars]
+        self.cols = [c.strip() for c in header.split(",")]
+        self.types: list[str] | None = None
+        self.map_dim: int | None = None
+        #: ``(cl_pars position, value position, error)`` of the first value the spec fails on; ``(-1, -1, ...)``
+        #: for a spec that fails before reading (nothing is read for it).
+        self.error: tuple[int, int, BaseException] | None = None
+        if filter_in_type is not None:
+            self.types = [t for t in filter_in_type if t not in _MAP_DIM_TYPES]
+            map_dims = [t for t in filter_in_type if t in _MAP_DIM_TYPES]
+            if len(map_dims) > 1:
+                self.error = (-1, -1, _config_error(
+                    "Trying to have two different dimensionalities in the same parameter to be written out"))
+            elif map_dims:
+                self.map_dim = int(map_dims[0][0])
+                self.types.append("map")
+        self.filter_out_index = filter_out_index
+        self.filter_in_index = filter_in_index
+        self.filter_in_value = filter_in_value
+        self.no_value = no_value
+        self.param_print = param_print
+        self.dimens = list(dimens) if dimens is not None else None
+        self.no_entity = no_entity
+        self.parts = [_Part(len(self.cols)) for _ in self.cl_pars]
+
+    # -- reading ---------------------------------------------------------------------------------------------------
+
+    def add(self, pos: int, i_item: int, item: Any, ptype: str, value: Any, rank: int) -> None:
+        """Add the rows of one parameter-value *item* (its decoded *value* and dimension count *rank*) read for
+        ``cl_pars[pos]``; *i_item* is the item's position among that parameter's values."""
+        entity_byname = list(item["entity_byname"])
+        if self.dimens is not None:
+            tmp: list[Any] = [None] * len(entity_byname)
+            for i, dim in enumerate(self.dimens):
+                tmp[dim] = entity_byname[i]
+            entity_byname = tmp
+        pname = item["parameter_definition_name"]
+        if self.param_print:
+            if self.no_entity:
+                first_cols = [pname]
+            else:
+                first_cols = entity_byname + [pname]
+        else:
+            first_cols = entity_byname
+
+        if ptype == "map":
+            if self.filter_out_index and value.index_name == self.filter_out_index:
+                return
+            if self.filter_in_index and value.index_name != self.filter_in_index:
+                return
+            if self.types and self.map_dim is not None and self.map_dim != rank:
+                return
+            if rank <= 1:
+                indexes = list(map(str, value.indexes))
+                values = list(map(str, value.values))
+                height = min(len(indexes), len(values))
+                if height < len(indexes):
+                    indexes = indexes[:height]
+                tail = [indexes] if self.no_value else [indexes, values[:height]]
+            else:
+                table = _api_module().convert_map_to_table(value)
+                height = len(table)
+                width = len(table[0]) - (1 if self.no_value else 0) if table else 0
+                tail = [[_to_str(row[j]) for row in table] for j in range(width)]
+                if not self.no_value and table:
+                    tail[-1] = [str(row[-1]) for row in table]
+            self._emit(pos, first_cols, tail, height)
+        elif ptype == "array":
+            values = list(map(str, value.values))
+            self._emit(pos, entity_byname, [values], len(values))
+        elif ptype in ("str", "float", "bool"):
+            if self.filter_in_value is not None:
+                # A set/frozenset → membership test (v58 enum gating, e.g. flow_aggregator ∈ {dispatch_plots_only,
+                # both}); a scalar → exact match.
+                if isinstance(self.filter_in_value, (set, frozenset)):
+                    if value not in self.filter_in_value:
+                        return
+                elif value != self.filter_in_value:
+                    return
+            self._emit(pos, first_cols, [] if self.no_value else [[str(value)]], 1)
+        else:
+            supported = self.types if self.types else ["bool", "str", "float", "array", "map"]
+            self.fail(pos, i_item, _config_error(
+                f"Input data found in a parameter not of supported type."
+                f"\nEntity: {','.join(map(str, entity_byname))}"
+                f"\nParameter: {pname}"
+                f"\nSupported types: {supported}"
+                f"\nParameter type: {ptype}"))
+
+    def fail(self, pos: int, i_item: int, error: BaseException) -> None:
+        """Keep the error of the first failing value in the spec's order (``cl_pars`` position, then value
+        position): the spec raises the error the legacy one-spec-at-a-time loop met first."""
+        if self.error is None or (pos, i_item) < self.error[:2]:
+            self.error = (pos, i_item, error)
+
+    def _emit(self, pos: int, first_cols: list[Any], tail: list[list[str]], height: int) -> None:
+        """Append *height* rows: the constant *first_cols* cells, then the *tail* columns, fitted to the header."""
+        if height == 0:
+            return
+        part = self.parts[pos]
+        n_first = len(first_cols)
+        for j, column in enumerate(part.columns):
+            if j < n_first:
+                column.extend([_to_str(first_cols[j])] * height)
+            elif j - n_first < len(tail):
+                column.extend(tail[j - n_first])
+            else:
+                column.extend([""] * height)
+        part.height += height
+        if part.height >= _ROWS_FLUSH_THRESHOLD:
+            self.flush(pos)
+
+    def flush(self, pos: int) -> None:
+        """Move the rows of ``cl_pars[pos]`` held as text lists to a polars chunk."""
+        part = self.parts[pos]
+        if part.height == 0:
+            return
+        part.chunks.append(pl.DataFrame(dict(zip(self.cols, part.columns)), schema=self._schema()))
+        part.columns = [[] for _ in self.cols]
+        part.height = 0
+
+    def _schema(self) -> dict[str, Any]:
+        return {c: pl.Utf8 for c in self.cols}
+
+    # -- the result ------------------------------------------------------------------------------------------------
+
+    def frame(self) -> pl.DataFrame:
+        """The spec's all-Utf8 frame: the parts in ``cl_pars`` order."""
+        chunks: list[pl.DataFrame] = []
+        for pos, part in enumerate(self.parts):
+            self.flush(pos)
+            chunks.extend(part.chunks)
+        if not chunks:
+            return pl.DataFrame(schema=self._schema())
+        return chunks[0] if len(chunks) == 1 else pl.concat(chunks)
+
+
+def _config_error(message: str) -> Exception:
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    return FlexToolConfigError(message)
+
+
+def _unreadable_value_error(item: Any, exc: Exception) -> Exception:
+    """The input error of a parameter value whose stored form does not decode (*exc* is spinedb-api's error)."""
+    error = _config_error(
+        "Input data found in a parameter could not be read."
+        f"\nEntity class: {item['entity_class_name']}"
+        f"\nEntity: {','.join(map(str, item['entity_byname']))}"
+        f"\nAlternative: {item['alternative_name']}"
+        f"\nParameter: {item['parameter_definition_name']}"
+        f"\nParameter type: {item['type']}"
+        f"\nReason: {exc}")
+    error.__cause__ = exc
+    return error
+
+
+def _api_module():
+    import spinedb_api as api  # late import: keeps cold-import cheap
+
+    return api
 
 
 __all__ = ["SpineDBBackend"]

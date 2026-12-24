@@ -1,5 +1,5 @@
-"""Converting old storages from the FlexTool window after the upgrade to data version 85 (decision D76,
-``flextool.gui.storage_conversion``).
+"""Converting old storages from the FlexTool window after the upgrade to data version 85
+(``flextool.gui.storage_conversion``).
 
 The database is ``tests/update_flextool/_v84_storage_db.py`` (FlexTool 4.7, data version 84): after the upgrade
 ``bat`` converts to a built-in storage (*round_trip_simultaneous_allowed*) on ``elec`` and ``res`` does not (its node
@@ -284,3 +284,53 @@ def test_the_question_names_the_copy_the_upgrade_kept(root, tmp_path, v84_templa
     sc._declined.clear()
     _converted, texts = _offer(root, dataclasses.replace(found, kept_copy=None), ["cancel"])
     assert "The upgrade kept no copy of the database from before it." in texts[0]
+
+
+def test_a_migration_that_raises_ends_its_job_as_failed(tmp_path, monkeypatch) -> None:
+    """``_run_db_migrations_with_ui`` whose upgrade raises (not a failed result: an exception): the job's log says
+    the migration stopped and why, and the job finishes failed (before: "Migration finished." and success)."""
+    from types import SimpleNamespace
+
+    from flextool.gui.main_window import _source_actions as sa
+
+    class _Thread:
+        def __init__(self, target, daemon=False):
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    class _Dialog:
+        cancel_requested = False
+
+        def __init__(self, *_a, **_k):
+            pass
+
+        def update_status(self, _text):
+            pass
+
+        def mark_finished(self):
+            pass
+
+    def upgrade_raises(*_a, **_k):
+        raise RuntimeError("the database is locked")
+
+    monkeypatch.setattr(sa.threading, "Thread", _Thread)
+    monkeypatch.setattr(sa, "MigrationProgressDialog", _Dialog)
+    monkeypatch.setattr(sa, "upgrade_one", upgrade_raises)
+    monkeypatch.setattr(project_paths, "active", lambda: False)
+    lines: list[str] = []
+    finished: list[bool] = []
+    exec_mgr = SimpleNamespace(add_auxiliary_job=lambda *_a, **_k: SimpleNamespace(job_id=3),
+                               append_stdout=lambda _j, line: lines.append(line),
+                               finish_job=lambda _j, ok: finished.append(ok))
+    sources = SimpleNamespace(plan_db_migrations=lambda: ([("a", tmp_path / "a.sqlite")], [], [], []),
+                              _registered_sqlite_paths=lambda: [])
+    host = SimpleNamespace(input_source_mgr=sources, _ensure_execution_mgr=lambda: None, execution_mgr=exec_mgr,
+                           _open_or_raise_execution_window=lambda: None, execution_window=None,
+                           wait_window=lambda _d: None, current_project="P")
+    failures, copy_errors = sa.SourceActionsMixin._run_db_migrations_with_ui(host)
+    assert finished == [False]
+    assert "\nThe migration stopped: RuntimeError: the database is locked" in lines
+    assert lines[-1] == "\nMigration finished with errors."
+    assert (failures, copy_errors) == ([], [])

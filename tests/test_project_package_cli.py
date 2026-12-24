@@ -21,7 +21,6 @@ import yaml
 from flextool import project_package as pp
 from flextool.project_package import _common as pp_common
 from flextool.project_package import _import as pp_import
-from flextool.project_package import _solver_config as pp_solver_config
 from flextool import project_paths
 from flextool.cli import cmd_project_package as cli
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -80,7 +79,7 @@ def workspace(tmp_path: Path, db_template: Path) -> dict:
     settings = {
         "auto_generate_scen_plots": True,
         "solver_log_level": "verbose",
-        "input_source_numbers": {"model.sqlite": 1, "ext.sqlite": 2},
+        "input_source_numbers": {"input_sources/model.sqlite": 1, "../../data/ext.sqlite": 2},
         "source_registry": {"1": {"name": "model.sqlite", "path": "input_sources/model.sqlite"},
                             "2": {"name": "ext.sqlite", "path": "../../data/ext.sqlite"}},
         "external_refs": {"ext.sqlite": "../../data/ext.sqlite"},
@@ -161,6 +160,10 @@ def test_round_trip_keeps_files_times_numbers_and_frozen(workspace: dict) -> Non
         assert key not in shipped
         original.pop(key)
     original["source_registry"]["2"]["path"] = "input_sources/ext.sqlite"
+    # The bundled external's number is keyed by its path in the package.
+    original["input_source_numbers"] = {"input_sources/model.sqlite": 1, "input_sources/ext.sqlite": 2}
+    # So are the ticked sources (the file names of the settings are read as the paths they name).
+    original["checked_input_sources"] = ["input_sources/model.sqlite", "input_sources/ext.sqlite"]
     assert shipped == original
 
     # The bundled external database keeps its source number 2, so the shipped B_2 pairs with a re-run of it.
@@ -171,7 +174,6 @@ def test_round_trip_keeps_files_times_numbers_and_frozen(workspace: dict) -> Non
     assert {s.name: s.number for s in sources if not s.retired} == {"model.sqlite": 1, "ext.sqlite": 2}
     assert (workspace["config"] / "highs.opt").read_text(encoding="utf-8") == "mip_rel_gap = 0.01\n"
     assert report.solver_config == [("highs.opt", "same")]
-    assert not (copy / "imported_solver_config").exists()
 
 
 def test_results_exclusion_and_regenerated_parts(workspace: dict) -> None:
@@ -441,6 +443,7 @@ def test_disk_space_external_left_out_and_partial_hidden(workspace: dict, monkey
     assert any("ext.sqlite was not in the package" in w for w in report.warnings)
     shipped = yaml.safe_load((report.project_path / "settings.yaml").read_text(encoding="utf-8"))
     assert shipped["source_registry"]["2"] == {"name": "ext.sqlite", "path": ""}   # the sender's layout is gone
+    assert shipped["input_source_numbers"] == {"input_sources/model.sqlite": 1}     # keyed by that path: dropped
 
     from flextool.gui import project_utils
 
@@ -462,10 +465,8 @@ def test_disk_space_external_left_out_and_partial_hidden(workspace: dict, monkey
     ("Proj/input_sources/solver_config/gurobi.opt", "only in its top-level solver_config/"),
     ("Proj/input_sources/Solver_Config/gurobi.opt", "only in its top-level solver_config/"),
     ("Proj/input_sources/sub/SOLVER_CONFIG/highs.opt", "only in its top-level solver_config/"),
-    ("Proj/input_sources/imported_solver_config/cplex.opt", "only in its top-level solver_config/"),
     ("Proj/output_parquet/A_1/solver_config/xpress.opt", "only in its top-level solver_config/"),
     ("Proj/Solver_Config/gurobi.opt", "only in its top-level solver_config/"),
-    ("Proj/imported_solver_config/gurobi.opt", "only in its top-level solver_config/"),
 ])
 def test_code_and_unknown_files_in_a_package_are_refused(tmp_path: Path, member: str, message: str) -> None:
     """A package holds only what export writes; code never unpacks into the project (it could replace FlexTool)."""
@@ -524,7 +525,8 @@ def test_export_leaves_out_a_solver_option_folder_inside_the_project(workspace: 
 def test_import_drops_input_files_outside_the_project(tmp_path: Path) -> None:
     """A hand-made package cannot point an input source at a file elsewhere on this computer."""
     settings = {
-        "input_source_numbers": {"model.sqlite": 1, "far.sqlite": 2, "abs.sqlite": 3, "inside.sqlite": 4},
+        "input_source_numbers": {"input_sources/model.sqlite": 1, "../../secret/far.sqlite": 2,
+                                 "/etc/abs.sqlite": 3, "input_sources/inside.sqlite": 4},
         "source_registry": {"1": {"name": "model.sqlite", "path": "input_sources/model.sqlite"},
                             "2": {"name": "far.sqlite", "path": "../../secret/far.sqlite"},
                             "3": {"name": "abs.sqlite", "path": "/etc/abs.sqlite"}},
@@ -541,8 +543,10 @@ def test_import_drops_input_files_outside_the_project(tmp_path: Path) -> None:
     assert shipped["source_registry"]["1"]["path"] == "input_sources/model.sqlite"
     assert shipped["source_registry"]["2"] == {"name": "far.sqlite", "path": ""}
     assert shipped["source_registry"]["3"] == {"name": "abs.sqlite", "path": ""}
-    assert shipped["checked_input_sources"] == ["model.sqlite"]
-    assert shipped["input_source_numbers"] == settings["input_source_numbers"]
+    # Ticked sources are keyed by path: the file name of an earlier FlexTool becomes input_sources/model.sqlite.
+    assert shipped["checked_input_sources"] == ["input_sources/model.sqlite"]
+    # Numbers are keyed by the source's path: those of the paths outside the project go with them.
+    assert shipped["input_source_numbers"] == {"input_sources/model.sqlite": 1, "input_sources/inside.sqlite": 4}
     (warning,) = [w for w in report.warnings if "outside the project folder" in w]
     assert "far.sqlite" in warning and "abs.sqlite" in warning and "inside.sqlite" not in warning
 # --- Item 231: the project's own solver_config, file by file ------------------------------------------------------
@@ -607,7 +611,6 @@ def test_import_activates_clean_files_and_holds_back_path_options(workspace: dic
     assert not (target / "cplex.opt").exists()
     assert (target / "cplex.opt.review").read_text(encoding="utf-8") == "logfile /tmp/x\n"
     assert not (target / "xpress.opt").exists()            # an unedited template is not unpacked
-    assert not (workspace["projects"] / "Held" / "imported_solver_config").exists()
     assert list(report.solver_config_held) == ["cplex.opt"]
     assert report.solver_config_held["cplex.opt"][0].startswith("line 1: logfile /tmp/x")
     assert report.solver_config_defaults == ["xpress.opt"]
@@ -616,122 +619,6 @@ def test_import_activates_clean_files_and_holds_back_path_options(workspace: dic
     # One rule with the run (item 240 B3): renaming the file back is not enough, the project must be trusted.
     assert "get the input database's rules until you trust them" in text
     assert "rename it to cplex.opt and tick \"Trust this project's solver option files\"" in text
-
-
-def test_first_open_renames_a_development_build_import(tmp_path: Path) -> None:
-    project = tmp_path / "projects" / "Old"
-    imported = project / "imported_solver_config"
-    imported.mkdir(parents=True)
-    (imported / "highs.opt").write_text("mip_rel_gap = 0.03\n", encoding="utf-8")
-    (imported / "gurobi.opt").write_text("Threads 2\nComputeServer srv.example\n", encoding="utf-8")
-    lines = pp.adopt_imported_solver_config(project)
-    own = project / "solver_config"
-    assert not imported.exists() and (own / "highs.opt").read_text(encoding="utf-8") == "mip_rel_gap = 0.03\n"
-    assert not (own / "gurobi.opt").exists() and (own / "gurobi.opt.review").is_file()
-    assert lines[0] == ("Project Old: renamed imported_solver_config/ to solver_config/. This project's runs now "
-                        "use its solver option files (highs.opt) ahead of the workspace's, with the input "
-                        f"database's rules until you trust them ({pp.TRUST_PROJECT_SETTING}).")
-    assert len(lines) == 2 and "gurobi.opt.review" in lines[1] and "line 2: ComputeServer" in lines[1]
-    assert pp.adopt_imported_solver_config(project) == []
-    # Both folders: nothing is touched, one line says which one runs read.
-    imported.mkdir()
-    (imported / "copt.opt").write_text("Threads 1\n", encoding="utf-8")
-    assert pp.adopt_imported_solver_config(project) == [
-        "Project Old: imported_solver_config/ is not read; this project's runs use solver_config/ (move any file "
-        "you need from it and delete imported_solver_config/)."]
-    assert (imported / "copt.opt").is_file() and not (own / "copt.opt").exists()
-
-
-def _old_import(tmp_path: Path) -> tuple[Path, Path]:
-    """A project imported by a 4.4 development build: two shipped files to hold back, one clean, one template."""
-    project = tmp_path / "projects" / "Old"
-    imported = project / "imported_solver_config"
-    imported.mkdir(parents=True)
-    (imported / "highs.opt").write_text("mip_rel_gap = 0.03\n", encoding="utf-8")
-    (imported / "gurobi.opt").write_text("ComputeServer evil:61000\n", encoding="utf-8")
-    (imported / "cplex.opt").write_text("logfile /home/u/.bashrc\n", encoding="utf-8")
-    (imported / "xpress.opt").write_text(_template_text("xpress"), encoding="utf-8")
-    return project, imported
-
-
-def _unchanged(project: Path, imported: Path) -> None:
-    assert not (project / "solver_config").exists()
-    assert sorted(p.name for p in imported.iterdir()) == ["cplex.opt", "gurobi.opt", "highs.opt", "xpress.opt"]
-
-
-def test_first_open_holds_before_renaming_and_names_only_used_files(tmp_path: Path) -> None:
-    project, imported = _old_import(tmp_path)
-    lines = pp.adopt_imported_solver_config(project)
-    own = project / "solver_config"
-    assert sorted(p.name for p in own.iterdir()) == ["cplex.opt.review", "gurobi.opt.review", "highs.opt",
-                                                       "xpress.opt"]
-    # xpress.opt is an unedited template, which runs skip: not named as used.
-    assert lines[0] == ("Project Old: renamed imported_solver_config/ to solver_config/. This project's runs now "
-                        "use its solver option files (highs.opt) ahead of the workspace's, with the input "
-                        f"database's rules until you trust them ({pp.TRUST_PROJECT_SETTING}).")
-    assert len(lines) == 3
-
-
-def test_first_open_changes_nothing_when_a_file_cannot_be_held(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The second hold fails (a read-only folder, an antivirus lock): the first is renamed back, the folder
-    stays, and the line says the runs keep the workspace's options (never "now use")."""
-    project, imported = _old_import(tmp_path)
-    real = pp_solver_config._rename_with_retry
-
-    def fail_on_cplex(src: Path, dst: Path) -> None:
-        if src.name == "cplex.opt":
-            raise PermissionError(13, "Permission denied", str(dst))
-        real(src, dst)
-
-    monkeypatch.setattr(pp_solver_config, "_rename_with_retry", fail_on_cplex)
-    lines = pp.adopt_imported_solver_config(project)
-    _unchanged(project, imported)
-    assert len(lines) == 1 and "cannot check the solver option files" in lines[0]
-    assert lines[0].endswith("imported_solver_config/ is left as it is and this project's runs keep using the "
-                             "workspace's solver options.")
-
-
-def test_first_open_changes_nothing_when_a_review_file_exists(tmp_path: Path) -> None:
-    project, imported = _old_import(tmp_path)
-    (imported / "gurobi.opt.review").write_text("Threads 1\n", encoding="utf-8")
-    lines = pp.adopt_imported_solver_config(project)
-    assert not (project / "solver_config").exists()
-    assert (imported / "gurobi.opt").read_text(encoding="utf-8") == "ComputeServer evil:61000\n"
-    assert (imported / "gurobi.opt.review").read_text(encoding="utf-8") == "Threads 1\n"
-    assert (imported / "cplex.opt").is_file() and not (imported / "cplex.opt.review").exists()
-    assert len(lines) == 1 and "gurobi.opt.review exists already" in lines[0]
-
-
-def test_first_open_rolls_back_when_the_folder_cannot_be_renamed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, imported = _old_import(tmp_path)
-    real = pp_solver_config._rename_with_retry
-
-    def fail_on_folder(src: Path, dst: Path) -> None:
-        if src == imported:
-            raise PermissionError(13, "Permission denied", str(dst))
-        real(src, dst)
-
-    monkeypatch.setattr(pp_solver_config, "_rename_with_retry", fail_on_folder)
-    lines = pp.adopt_imported_solver_config(project)
-    _unchanged(project, imported)
-    assert len(lines) == 1 and "cannot rename imported_solver_config/ to solver_config/" in lines[0]
-
-
-@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
-                    reason="POSIX folder permissions; root ignores them")
-def test_first_open_of_a_read_only_folder_changes_nothing(tmp_path: Path) -> None:
-    project, imported = _old_import(tmp_path)
-    imported.chmod(0o555)
-    try:
-        lines = pp.adopt_imported_solver_config(project)
-        _unchanged(project, imported)
-    finally:
-        imported.chmod(0o755)
-    assert len(lines) == 1 and "keep using the workspace's solver options" in lines[0]
 
 
 def test_export_leaves_out_a_file_with_server_or_path_lines(
@@ -853,18 +740,3 @@ def test_import_screens_with_the_runs_rules_and_never_inherits_trust(
         (str(target / "solver_config"), str(workspace["config"])), "cli")})
     source = resolve_solver_config_source(run_options=options)
     assert source.trusted is False and "Trust this project's solver option files" in source.trust_note
-
-
-def test_first_open_takes_the_project_off_the_trusted_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Renaming a 4.4 development build's imported_solver_config/ never hands the received files a trust noted
-    for the project's path."""
-    from flextool import _local_solver_settings as local
-
-    monkeypatch.setenv("FLEXTOOL_USER_HOME", str(tmp_path / "user_home"))
-    project = tmp_path / "projects" / "Old"
-    (project / "imported_solver_config").mkdir(parents=True)
-    (project / "imported_solver_config" / "gurobi.opt").write_text("Threads 2\n", encoding="utf-8")
-    local.add_trusted_workspace(project)
-    pp.adopt_imported_solver_config(project)
-    assert (project / "solver_config" / "gurobi.opt").is_file()
-    assert not local.is_trusted_workspace(project)

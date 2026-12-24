@@ -1,4 +1,4 @@
-"""Δ.31 — tests for the in-memory ``read_parameters`` / ``read_sets``.
+"""Tests for the in-memory ``read_parameters`` / ``read_sets``.
 
 Validates that the polars-driven replacements of
 :mod:`flextool.process_outputs.read_parameters` and
@@ -10,7 +10,7 @@ Scope is the **shape** of the resulting namespace — values are spot-
 checked for the post-solve derived attributes
 (``entity_all_capacity`` and the three sister capacity tables) which
 are the dispatch's load-bearing case.  Numeric parity vs the slow /
-CSV path lives in the broader test suite (out of scope for Δ.31).
+CSV path lives in the broader test suite (out of scope here).
 """
 from __future__ import annotations
 
@@ -58,8 +58,6 @@ _REQUIRED_PARAM_ATTRS: tuple[str, ...] = (
     "reserve_upDown_group_penalty",
     "step_duration",
     "timestep_weight",
-    "flow_min",
-    "flow_max",
     "process_source",
     "process_sink",
     "process_slope",
@@ -75,20 +73,16 @@ _REQUIRED_PARAM_ATTRS: tuple[str, ...] = (
     "reserve_upDown_group_reservation",
     "reserve_upDown_group_shortfall_scale",
     "profile",
-    "years_from_start_d",
     "years_represented_d",
-    "entity_max_units",
     "entity_all_existing",
     "entity_pre_existing",
     "entity_all_capacity",
     "process_startup_cost",
     "entity_fixed_cost",
-    "node_annual_flow",
     "group_penalty_inertia",
     "group_penalty_non_synchronous",
     "group_penalty_capacity_margin",
     "group_inertia_limit",
-    "group_capacity_margin",
     "entity_annuity",
     "entity_annual_discounted",
     "entity_invest_lines",
@@ -96,10 +90,7 @@ _REQUIRED_PARAM_ATTRS: tuple[str, ...] = (
     "entity_existing_lines",
     "inflation_factor_operations_yearly",
     "inflation_factor_investment_yearly",
-    "node_capacity_for_scaling",
-    "group_capacity_for_scaling",
     "complete_period_share_of_year",
-    "nested_model",
 )
 
 
@@ -107,8 +98,6 @@ _REQUIRED_SET_ATTRS: tuple[str, ...] = (
     "entity",
     "node",
     "process",
-    "entityInvest",
-    "entityDivest",
     "process_unit",
     "process_connection",
     "process_online",
@@ -120,7 +109,6 @@ _REQUIRED_SET_ATTRS: tuple[str, ...] = (
     "process_method",
     "process__ct_method",
     "method_1var_per_way",
-    "method_nvar",
     "period",
     "dt",
     "d_realized_period",
@@ -132,20 +120,16 @@ _REQUIRED_SET_ATTRS: tuple[str, ...] = (
     "dtt",
     "ed_invest",
     "ed_divest",
-    "edd_invest",
     "process__node__profile__profile_method",
     "node_state",
     "node_balance",
     "node_balance_period",
-    "node_commodity",
     "node_self_discharge",
     "node__storage_binding_method",
-    "node__storage_start_end_method",
     "node__inflow_method",
     "node__storage_nested_method",
     "process_source",
     "process_sink",
-    "process__source__sink__profile__profile_method",
     "commodity_node",
     "commodity_node_co2",
     "process__commodity__node",
@@ -161,7 +145,6 @@ _REQUIRED_SET_ATTRS: tuple[str, ...] = (
     "upDown",
     "node_dc_power_flow",
     "connection_dc_power_flow",
-    "connection_susceptance",
 )
 
 
@@ -333,8 +316,6 @@ def test_write_outputs_fast_path_emits_all_dirs(tmp_path: Path, scenario_workdir
     populates output_csv/, output_parquet/, output_excel/ (skipped
     intentionally on csv-only run) — all from the in-memory readers,
     no CSV reads from solve_data/.
-
-    Δ.31 acceptance bar item 3.
     """
     fixture = scenario_workdir("base")
     db = fixture / "tests.sqlite"
@@ -370,14 +351,13 @@ def test_write_outputs_fast_path_emits_all_dirs(tmp_path: Path, scenario_workdir
 
 
 def test_unit_capacity_period_table_includes_invested(tmp_path: Path, scenario_workdir)-> None:
-    """Δ.31 acceptance bar item 4 — ``unit_capacity__d.csv`` for a
+    """``unit_capacity__d.csv`` for a
     multi-period investment fixture emits per-period invest values
     AND a correctly-cumulative ``total`` column.
 
     This exercises the post-solve derivation
     ``total = existing + cumulative_invested - cumulative_divested``
-    via the investments in service (``_cohorts.in_service``) — the legacy
-    GMPL-phase 3 path produced this row.
+    via the investments in service (``_cohorts.in_service``).
     """
     fixture = scenario_workdir("network_coal_wind_battery_invest_cumulative")
     db = fixture / "tests.sqlite"
@@ -426,7 +406,7 @@ def test_unit_capacity_period_table_includes_invested(tmp_path: Path, scenario_w
 
 
 def test_unit_capacity_period_table_non_empty(tmp_path: Path, scenario_workdir)-> None:
-    """Δ.31 acceptance bar item 4 — ``unit_capacity__d.csv`` (the
+    """``unit_capacity__d.csv`` (the
     user-facing output_csv table for unit capacity by period) emits
     non-zero rows for a fixture with pre-existing unit capacity.
     """

@@ -58,7 +58,6 @@ from flextool.engine.model.core._storage_links import _nested_nodes, _start_deci
 from flextool.engine.model.core._rp_storage import rp_block_steps
 from flextool.engine.model.core._flows import _max_flow_rhs
 from flextool.engine.model.core._conversion import _validate_startup_inputs
-from flextool.engine.model.core._user_constraints import _collected
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +166,6 @@ def _prepare(b: _Build) -> None:
         b.has_co2_price = False
     if b.has_co2_cap:
         _check(d, CO2_CAP, "co2_max_period")
-        _check_covers_dt(d, "p_window_fraction", "co2_max_period", positive=True)
     if b.has_co2_cap_total:
         _check(d, CO2_CAP_TOTAL, "co2_max_total")
         _check_covers_dt(d, "p_years_represented_d", "co2_max_total")
@@ -311,7 +309,7 @@ def _validate_online_constraint_coeff(d) -> None:
     coef = d.p_process_constraint_online_coeff
     if coef is None or not _has_rows(d.process_source_sink):
         return
-    rows = _collected(coef.frame).select(pl.col("p").cast(pl.Utf8), pl.col("cn").cast(pl.Utf8))
+    rows = coef.frame.select(pl.col("p").cast(pl.Utf8), pl.col("cn").cast(pl.Utf8))
     in_solve = {str(x) for x in d.process_source_sink.get_column("p").to_list()}
     online = {str(x) for f in (d.process_online_linear, d.process_online_integer) if _has_rows(f)
               for x in f.get_column("p").to_list()}
@@ -376,13 +374,14 @@ def _start_periods(d, names: set[str]) -> dict[str, list[str]]:
 
 
 def _check_storage_accounting(b: _Build) -> None:
-    """Storage start and end conditions that let a solve use energy it never produced (storage_semantics, Q7).
+    """Storage start and end conditions that let a solve use energy it never produced.
 
     * use_reference_value below the start on storage the solve can invest in: warned where the reference row is
       built (_warn_reference_below_start).  (fix_start_end with storage_state_end below storage_state_start is not
       warned about: a drawdown the user stated; the matching end still caps the investment.)
     * fix_start on a forward chain (bind_forward_only, bind_forward_only_blended_weights) whose capacity at the start
-      is not a decision of the solve, with an open end (no fix_end, no use_reference_value, no upper-level fix): the
+      is not a decision of the solve, with an open end (no fix_end, no use_reference_value, no upper-level fix, no
+      rolling roll end tied to a level): the
       start is an endowment the run may use up; a warning with its size (owner decision).
     * A forward chain without representative periods whose explicit start (fix_start, or the reference start of
       use_reference_value) is on capacity the solve invests in or extends during the start period, in a solve that
@@ -432,15 +431,22 @@ def _check_storage_accounting(b: _Build) -> None:
         nested = set(fixed["n"].to_list())
     reference = (set(str(n) for n in d.storage_use_reference_value["n"].to_list())
                  if _has_rows(d.storage_use_reference_value) else set())
-    open_end = forward - nested - reference - fix_end
+    # A rolling roll whose end is tied to a level (storage_roll_end: the carry, or the fix_start share where a nested
+    # roll's horizon ends outside the periods the upper solve hands down) is not open either.
+    from flextool.engine.preprocess.flex_data._readers import _roll_end_tied_nodes
+    tied = _roll_end_tied_nodes(getattr(d, "storage_roll_end", None))
+    tied = set() if tied is None else set(str(n) for n in tied["n"].to_list())
+    open_end = forward - nested - reference - fix_end - tied
     endowed = sorted(n for n in open_end & fix_start if n in share and not investable(n))
     if endowed and d.p_state_existing_capacity is not None:
         exist = {(str(n), str(p)): float(v) for n, p, v in d.p_state_existing_capacity.frame.select(
             pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value").iter_rows()}
+        from flextool.engine.preprocess._step_relations import period_position
+        order = {p: i for i, p in enumerate(period_position(d.dt)["d"].to_list())}
         sizes, mwh = {}, {}
         for n in endowed:
-            first = sorted(periods.get(n, []))
-            mwh[n] = share[n] * exist.get((n, first[0]), 0.0) if first else 0.0
+            first = sorted(periods.get(n, []), key=lambda p: (order.get(str(p), len(order)), str(p)))
+            mwh[n] = share[n] * exist.get((n, str(first[0])), 0.0) if first else 0.0
             if mwh[n] > 0:
                 sizes[n] = f"{n} {mwh[n]:.6g} MWh"
         if sizes:
@@ -465,7 +471,7 @@ def _check_storage_accounting(b: _Build) -> None:
 
 def _warn_reference_start_mismatch(b: _Build, share: dict) -> None:
     """Warn about use_reference_value nodes whose fix_start share differs from the reference value at their first
-    step (owner decision, Phase 5): fix_start wins.  A node without fix_start starts from the reference
+    step (owner decision): fix_start wins.  A node without fix_start starts from the reference
     (``preprocess.flex_data._load._reference_start_as_fix_start``), so the two agree there."""
     from flextool.engine.preprocess.flex_data import reference_start_shares
     ref = reference_start_shares(b.d)
@@ -499,7 +505,7 @@ def _warn_storage_slack_bypass(b: _Build) -> None:
         balanced |= set(str(n) for n in d.nodeBalancePeriod["n"].to_list())
     slack_storage = (set(str(n) for n in d.nodeState["n"].to_list()) & balanced) - off_nodes
     # Only pure storage (e.g. a battery): a node with its own inflow or demand is a carrier node, whose slack is the
-    # intended outlet of its unmet demand (owner decision, Phase 5).
+    # intended outlet of its unmet demand (owner decision).
     inflow = getattr(d, "p_inflow", None)
     if slack_storage and inflow is not None and _has_rows(inflow.frame):
         slack_storage -= set(str(n) for n in inflow.frame.filter(pl.col("value").abs() > 0)
@@ -594,7 +600,6 @@ def _warn_one_variable_efficiency(b: _Build) -> None:
     if arcs.height == 0:
         return
     slope = d.p_slope.frame
-    slope = slope.collect() if isinstance(slope, pl.LazyFrame) else slope
     if _has_rows(getattr(d, "dt", None)):
         slope = join_aligned(slope, d.dt.select("d", "t").unique(), on=["d", "t"], how="semi")
     names = sorted({str(p) for p in arcs.get_column("p").to_list()})

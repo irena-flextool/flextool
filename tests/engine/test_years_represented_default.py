@@ -20,7 +20,6 @@ import logging
 from collections import defaultdict
 
 from flextool.engine.input._solve_config import (
-    HiGHSConfig,
     SolveConfig,
     SolverSettings,
 )
@@ -65,7 +64,6 @@ def _solve_config(
         model_solve=model_solve,
         solve_modes={},
         rolling_times=defaultdict(list),
-        highs=HiGHSConfig(presolve={}, method={}, parallel={}),
         solver_settings=SolverSettings(
             solvers={}, precommand={}, arguments={}
         ),

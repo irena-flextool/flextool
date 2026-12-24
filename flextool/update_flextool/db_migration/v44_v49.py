@@ -1,5 +1,5 @@
 """Data versions 44-49: parameter groups and their colours, row scaling, 47-49."""
-from spinedb_api import SpineDBAPIError, to_database
+from spinedb_api import to_database
 
 from flextool.update_flextool.db_migration.common import (
     _commit_step,
@@ -61,13 +61,10 @@ def _migrate_v47(db) -> None:
             "connections)."
         ),
     )
-    try:
-        _commit_step(db,
-            "Added 'unidirectional' to transfer_methods and "
-            "transfer_methods_group value lists"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "Added 'unidirectional' to transfer_methods and "
+        "transfer_methods_group value lists"
+    )
 
 
 def _migrate_v48(db) -> None:
@@ -86,14 +83,11 @@ def _migrate_v48(db) -> None:
             default_value=default_val,
             default_type=default_type,
         )
-    try:
-        _commit_step(db,
-            "v48: set default_value=0.05 on "
-            "connection/node/unit discount_rate "
-            "(fixes 0/0 in annuity factor when unset)"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v48: set default_value=0.05 on "
+        "connection/node/unit discount_rate "
+        "(fixes 0/0 in annuity factor when unset)"
+    )
 
 
 def _migrate_v49(db) -> None:
@@ -118,15 +112,12 @@ def _migrate_v49(db) -> None:
             default_value=dv,
             default_type=dt,
         )
-    try:
-        _commit_step(db,
-            "v49: restore advisory enum defaults — "
-            "node.inflow_method=use_original; "
-            "constraint.sense=equal; "
-            "reserve__upDown__group.reserve_method=no_reserve"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v49: restore advisory enum defaults — "
+        "node.inflow_method=use_original; "
+        "constraint.sense=equal; "
+        "reserve__upDown__group.reserve_method=no_reserve"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -456,20 +447,17 @@ def _migrate_v44_parameter_groups(db) -> None:
         ),
     )
 
-    try:
-        _commit_step(db,
-            "v44: renamed 'Outputs' parameter_group to 'output'; added 14 "
-            "new parameter_groups (basics, investment, retirement, storage, "
-            "tech_advanced, reserve, emission, network, flow_limit, "
-            "constraint, model, solve_basics, solve_advanced, timeline); "
-            "assigned every parameter_definition to its group; "
-            "declared solve.timeline_hole_multiplier (float, default 1.0) "
-            "in solve_advanced — closes the schema gap for a parameter "
-            "the writer chain has consumed for some time via a "
-            "Python-convention default."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v44: renamed 'Outputs' parameter_group to 'output'; added 14 "
+        "new parameter_groups (basics, investment, retirement, storage, "
+        "tech_advanced, reserve, emission, network, flow_limit, "
+        "constraint, model, solve_basics, solve_advanced, timeline); "
+        "assigned every parameter_definition to its group; "
+        "declared solve.timeline_hole_multiplier (float, default 1.0) "
+        "in solve_advanced — closes the schema gap for a parameter "
+        "the writer chain has consumed for some time via a "
+        "Python-convention default."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -518,8 +506,8 @@ def _migrate_v45_parameter_group_colors(db) -> None:
     by id and follow the renames/updates transparently.
     """
     for name, color in _V45_GROUP_COLORS:
-        item = db.item(db.mapped_table("parameter_group"), name=name)
-        if item is None:
+        item = db.get_item("parameter_group", name=name)
+        if not item:
             # Shouldn't happen if v44 ran, but don't crash if a group is
             # missing — just skip.
             continue
@@ -528,15 +516,12 @@ def _migrate_v45_parameter_group_colors(db) -> None:
             id=item["id"],
             color=color,
         )
-    try:
-        _commit_step(db,
-            "v45: updated parameter_group colours to a mid-tone palette "
-            "(readable on both light and dark IDE themes); calm cool tones "
-            "for the common groups, warm tones for advanced / risk-prone "
-            "groups"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v45: updated parameter_group colours to a mid-tone palette "
+        "(readable on both light and dark IDE themes); calm cool tones "
+        "for the common groups, warm tones for advanced / risk-prone "
+        "groups"
+    )
 
 
 def _migrate_v46_use_row_scaling(db) -> None:
@@ -560,17 +545,14 @@ def _migrate_v46_use_row_scaling(db) -> None:
         "'no' preserves pre-scaling behaviour exactly.  See "
         "flextool/SLACK_CONVENTION.md.",
     ]])
-    try:
-        db.add_update_item(
-            "parameter_definition",
-            entity_class_name="solve",
-            name="use_row_scaling",
-            parameter_group_name="solve_advanced",
-        )
-        _commit_step(db,
-            "v46: added solve.use_row_scaling parameter (Agent 5 LP-scaling): "
-            "per-solve opt-in for automatic row scaling; default 'no' "
-            "preserves pre-scaling behaviour."
-        )
-    except SpineDBAPIError:
-        pass
+    db.add_update_item(
+        "parameter_definition",
+        entity_class_name="solve",
+        name="use_row_scaling",
+        parameter_group_name="solve_advanced",
+    )
+    _commit_step(db,
+        "v46: added solve.use_row_scaling parameter (Agent 5 LP-scaling): "
+        "per-solve opt-in for automatic row scaling; default 'no' "
+        "preserves pre-scaling behaviour."
+    )

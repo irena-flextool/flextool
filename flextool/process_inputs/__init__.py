@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from flextool.process_inputs.read_self_describing_excel import NAVIGATE_VERSION_CELL, NAVIGATE_VERSION_LABEL
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 from flextool.update_flextool import FLEXTOOL_DB_VERSION as CURRENT_FLEXTOOL_DB_VERSION
@@ -18,6 +19,7 @@ __all__ = [
     'MIN_SUPPORTED_SPECIFICATION_VERSION',
     'read_specification_changelog_version',
     'unsupported_specification_message',
+    'old_export_message',
 ]
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,7 @@ class ExcelFormat(Enum):
     SELF_DESCRIBING = "self_describing"   # New format — metadata embedded in sheets
     SPECIFICATION = "specification"       # FlexTool 3.x — needs import_excel_input.json
     OLD_V2 = "old_v2"                     # FlexTool 2.x .xlsm — completely different layout
+    OLD_EXPORT = "old_export"             # Written by the old-format export (removed): cannot be read back
     UNKNOWN = "unknown"
 
 
@@ -49,12 +52,12 @@ class ExcelFormatInfo:
 
 #: Where an exported workbook keeps the database's metadata rows (the behaviour-change markers and the installed
 #: extensions): ``(sheet, name column, first row)``, the value in the next column.
-_METADATA_CELLS = (("navigate", 6, 16), ("version", 1, 2))
+_METADATA_CELLS = (("navigate", NAVIGATE_VERSION_CELL[1], NAVIGATE_VERSION_CELL[0] + 1), ("version", 1, 2))
 
 
 def workbook_metadata_rows(wb, prefix: str) -> list[tuple[str, str]]:
     """The metadata rows ``(name, value)`` whose name starts with *prefix* that an exported workbook (an open
-    ``openpyxl`` workbook) carries: on the navigate sheet below the version (columns F/G) or on the version sheet below
+    :func:`~flextool.process_inputs.cell_workbook.open_cell_workbook` workbook) carries: on the navigate sheet below the version (columns F/G) or on the version sheet below
     row 1 (columns A/B); sorted, without duplicates."""
     rows: set[tuple[str, str]] = set()
     sheets = {name.lower(): name for name in wb.sheetnames}
@@ -66,6 +69,18 @@ def workbook_metadata_rows(wb, prefix: str) -> list[tuple[str, str]]:
             if isinstance(name, str) and name.startswith(prefix) and value is not None:
                 rows.add((name, str(value)))
     return sorted(rows)
+
+
+def _whole_number(value) -> int | None:
+    """The data version in a workbook's version cell: a whole number (``89``, ``89.0``, ``"89"``), else ``None``
+    (empty, text, a fraction): a version that cannot be read is never rounded into one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) if float(value).is_integer() else None
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 def _workbook_extensions(wb, version: int | None) -> frozenset[str] | None:
@@ -84,9 +99,13 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
 
     Detection logic:
 
-    * **SELF_DESCRIBING** — ``version`` sheet, cell A1 starts with
-      ``"Generated from FlexTool sqlite version"``.  The version number
-      is parsed from that same cell.
+    * **OLD_EXPORT** — ``version`` sheet, cell A1 starts with
+      ``"Generated from FlexTool sqlite version"``: the version sheet the
+      old-format export wrote.  FlexTool cannot read that layout back
+      (:func:`old_export_message`); the version number is parsed from that
+      same cell.
+    * **SELF_DESCRIBING** — ``navigate`` sheet with the FlexTool version
+      label (the self-describing export); the version is the next cell.
     * **SPECIFICATION** — ``version`` sheet, row 3 contains column
       headers ``Version number, Date, Author, Description``
       (FlexTool 3.x format that needs ``import_excel_input.json``).
@@ -94,13 +113,13 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
     * **OLD_V2** — file has a ``master`` sheet (FlexTool 2.x).
     * **UNKNOWN** — none of the above.
     """
-    import openpyxl
+    from flextool.process_inputs.cell_workbook import open_cell_workbook
 
     file_path = Path(file_path)
     try:
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+        wb = open_cell_workbook(file_path)
     except Exception:
-        logger.warning("Cannot open '%s' as an Excel file.", file_path)
+        logger.warning("Cannot open '%s' as an Excel or ODS workbook.", file_path)
         return ExcelFormatInfo(ExcelFormat.UNKNOWN)
 
     try:
@@ -111,20 +130,14 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
             ws = wb[sheet_names_lower["version"]]
             rows = list(ws.iter_rows(max_row=4, values_only=True))
 
-            # New self-describing: first cell starts with
-            # "Generated from FlexTool sqlite version: <N>"
+            # The old-format export: first cell "Generated from FlexTool sqlite version: <N>"
             if rows and rows[0] and rows[0][0]:
                 first_cell = str(rows[0][0]).strip()
                 if first_cell.lower().startswith("generated from flextool sqlite"):
-                    version: int | None = None
-                    m = re.search(r"version:\s*(\d+)", first_cell)
-                    if m:
-                        version = int(m.group(1))
-                    logger.info(
-                        "Detected SELF_DESCRIBING format (version %s): %s",
-                        version, file_path.name,
-                    )
-                    return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version, _workbook_extensions(wb, version))
+                    m = re.search(r"version:\s*(\S+)", first_cell)
+                    version = _whole_number(m.group(1)) if m else None
+                    logger.info("Detected OLD_EXPORT format (version %s): %s", version, file_path.name)
+                    return ExcelFormatInfo(ExcelFormat.OLD_EXPORT, version)
 
             # Old 3.x: row 2 (0-indexed) has "Version number", "Date", …
             if len(rows) >= 3 and rows[2]:
@@ -141,15 +154,10 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
         # the version is written to the navigate sheet (row 15, col F-G).
         if "navigate" in sheet_names_lower:
             ws_nav = wb[sheet_names_lower["navigate"]]
-            nav_version_label = ws_nav.cell(row=15, column=6).value
-            if nav_version_label and "flextool db version" in str(nav_version_label).lower():
-                version = None
-                nav_version_val = ws_nav.cell(row=15, column=7).value
-                if nav_version_val is not None:
-                    try:
-                        version = int(nav_version_val)
-                    except (ValueError, TypeError):
-                        pass
+            row, col = NAVIGATE_VERSION_CELL
+            nav_version_label = ws_nav.cell(row=row, column=col).value
+            if nav_version_label and NAVIGATE_VERSION_LABEL.lower().rstrip(":") in str(nav_version_label).lower():
+                version = _whole_number(ws_nav.cell(row=row, column=col + 1).value)
                 logger.info(
                     "Detected SELF_DESCRIBING v2 format (version %s): %s",
                     version, file_path.name,
@@ -168,7 +176,7 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
         wb.close()
 
 
-def read_specification_changelog_version(file_path: str | Path) -> int | None:
+def read_specification_changelog_version(file_path) -> int | None:
     """Return the template version of a specification-format Excel.
 
     Specification (3.x) Excels carry a ``version`` sheet whose changelog table
@@ -179,33 +187,54 @@ def read_specification_changelog_version(file_path: str | Path) -> int | None:
 
     Returns ``None`` when the file has no such changelog (e.g. a
     self-describing Excel, a CSV directory, or an unreadable file), so callers
-    can safely skip the check for non-specification inputs.
+    can safely skip the check for non-specification inputs.  *file_path*: a
+    ``.xlsx`` or ``.ods`` file, or the workbook an import has opened
+    (:func:`~flextool.process_inputs.read_tabular_with_specification.open_workbook`).
     """
-    import openpyxl
+    import contextlib
 
-    try:
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
-    except Exception:
-        return None
-    try:
-        sheet_names_lower = {s.lower(): s for s in wb.sheetnames}
+    import pandas as pd
+
+    from flextool.process_inputs.read_tabular_with_specification import open_workbook
+
+    if isinstance(file_path, pd.ExcelFile):
+        opened = contextlib.nullcontext(file_path)
+    else:
+        try:
+            opened = open_workbook(file_path)
+        except ValueError:
+            return None
+    with opened as wb:
+        sheet_names_lower = {s.lower(): s for s in wb.sheet_names}
         if "version" not in sheet_names_lower:
             return None
-        ws = wb[sheet_names_lower["version"]]
-        best: int | None = None
-        for i, row in enumerate(ws.iter_rows(values_only=True)):
-            if i < 3 or not row:  # skip the intro text + the header row (idx 2)
-                continue
-            cell = row[0]
-            if cell is None:
-                continue
-            m = re.match(r"\s*(\d+)", str(cell))
-            if m:
-                value = int(m.group(1))
-                best = value if best is None else max(best, value)
-        return best
-    finally:
-        wb.close()
+        sheet = wb.parse(sheet_name=sheet_names_lower["version"], header=None)
+        if sheet.empty:
+            return None
+        column = sheet.iloc[:, 0].tolist()
+    # The changelog starts after its header row (``Version number``; row 3 of the template).
+    header = next((i for i, cell in enumerate(column) if str(cell).strip().lower().startswith("version number")),
+                  None)
+    if header is None:
+        return None
+    best: int | None = None
+    for cell in column[header + 1:]:
+        m = re.match(r"\s*(\d+)", str(cell)) if isinstance(cell, (str, int, float)) and cell == cell else None
+        if m:
+            value = int(m.group(1))
+            best = value if best is None else max(best, value)
+    return best
+
+
+def old_export_message(file_name: str) -> str:
+    """User-facing message for a workbook the old-format export wrote (its ``version`` sheet starts with "Generated
+    from FlexTool sqlite version"): no FlexTool reads that layout back."""
+    return (
+        f"'{file_name}' was written by the old-format Excel export of an earlier FlexTool (its version sheet starts "
+        "with 'Generated from FlexTool sqlite version'). FlexTool cannot read that layout back. Export the workbook "
+        "again from the database it was made from, with this FlexTool (the window's export or "
+        "cmd_export_to_tabular), and use the new workbook."
+    )
 
 
 def unsupported_specification_message(version: int | None) -> str:

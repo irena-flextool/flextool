@@ -12,8 +12,8 @@ passes the sub-solve's provider.
 A.20 tests call ``_apply_db_overrides`` directly against a stub
 ``InputSource``, a stub ``source`` shim and an empty provider, monkey-patching the
 ``apply_*`` callees to record their invocation order.  The pass-order
-invariants Δ.28 (1b after derived_a) and Δ.12c (existing_chain after
-derived_f) are observable purely through the ordered call list.  The
+invariants (1b after derived_a, existing_chain after derived_f) are
+observable purely through the ordered call list.  The
 synthetic-solve skip gate is verified by asserting which callees DID NOT
 fire; a source without a workdir must raise before any pass runs.
 """
@@ -229,8 +229,8 @@ def _stub_a20_passes(monkeypatch, calls: list, *,
     sufficient (no per-callsite indirection to chase).
 
     *active_solve* — value the stubbed ``_read_active_solve`` returns.
-    The real helper is Provider-required post Step 2.5 (it no longer
-    reads ``solve_data/solve_current.csv`` from disk).  These A.20 tests
+    The real helper is Provider-required (it does not read
+    ``solve_data/solve_current.csv`` from disk).  These A.20 tests
     pass an empty provider and set the active solve through this stub
     (the ``solve_current.csv`` they write documents the intended solve;
     the stub is what the helper sees).
@@ -399,8 +399,8 @@ def test_pass_order_invariants_b_after_a_and_existing_after_f(
     Run the full override chain on a workdir whose active solve IS in
     Spine (no synthetic gate, no skip).  Assert ordered call list:
     1a precedes 2 precedes 3a precedes 1b precedes 4b..9g precedes
-    10_existing.  The Δ.28 split (1b after derived_a) AND Δ.12c split
-    (existing_chain LAST, after derived_f) are observable in one shot.
+    10_existing.  Both splits (1b after derived_a, and existing_chain
+    LAST, after derived_f) are observable in one shot.
     """
     sd = tmp_path / "solve_data"
     sd.mkdir(parents=True)
@@ -419,6 +419,6 @@ def test_pass_order_invariants_b_after_a_and_existing_after_f(
         f"unexpected pass order: {calls}")
     # Explicit invariants the spec names target.
     assert calls.index("1b") > calls.index("3a"), (
-        "Δ.28: direct_params_b must run AFTER derived_a")
+        "direct_params_b must run AFTER derived_a")
     assert calls.index("10_existing") > calls.index("8f"), (
-        "Δ.12c: existing_chain must run AFTER derived_f")
+        "existing_chain must run AFTER derived_f")

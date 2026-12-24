@@ -1,11 +1,8 @@
-"""Cluster D — multi-branch / stochastic propagation (Δ.8).
+"""Cluster D — multi-branch / stochastic propagation.
 
 Lazy-polars port of flextool's stochastic-branch derived helpers.
-Cluster D is the fourth of six derived-helper port phases per
-``audit/native_data_path_design_derived_clusters.md``.
 
-Cluster D fields (per
-``audit/native_data_path_design_derived_clusters.md``):
+Cluster D fields:
 
 * ``pd_branch_weight`` — per-period branch probability weight.  In
   deterministic / non-stochastic fixtures, defaults to 1.0 per
@@ -27,14 +24,16 @@ Cluster D fields (per
   ``realized_periods ∪ stochastic_branches ∪ invest_periods ∪
   plans_to_lower_solve_periods``.
 * ``dd_same_scenario`` — (d, d_other) scenario-lineage pairs: some
-  scenario leaf-path contains both periods (recourse plan §6b
-  Slice A; ``specs/sliceA_lineage_frames_design.md`` §2.2).
-  All-pairs over ``period_in_use`` for deterministic solves.
-  Consumed by nothing until Slice B.
-* ``pd_non_anticipativity`` — (d, b) period pairs whose INVEST
-  decisions must be tied when the ``non_anticipativity_invest_p/n``
-  families land (Slice E).  Provably empty for every currently
-  constructible solve (design §2.3).
+  scenario leaf-path contains both periods.  All-pairs over
+  ``period_in_use`` for deterministic solves.  The NPV window walks of
+  a recourse fan read the pairs on demand (``dd_same_scenario_df``,
+  ``annuity_window_lineage_df``); the FlexData field is not read.
+* ``d_leaf`` — the leaf period of each scenario path; keys the
+  per-path total caps (investment, CO2, commodity ladder) and the cost
+  outputs.
+* ``pd_non_anticipativity`` — (d, b) period pairs whose investment
+  decisions are tied under ``investments_after_reveal_period``
+  (``model/_non_anticipativity.py``).
 
 All helpers are lazy ``pl.LazyFrame`` chains; the public
 ``apply_branch_cluster`` entry collects once per emitted Param.
@@ -43,16 +42,16 @@ Algorithm reference: flextool's
 ``preprocessing/period_calculated_params.py:write_branch_weights:364-451``
 and ``preprocessing/per_solve_sets.py:96-101, 267-276``.
 
-R-O6 invariant (per ``audit/a6_b_dim_alternative.md``): branches stay
+Invariant: branches stay
 realised-only for invest.  This module does NOT introduce per-branch
 ``v_invest`` variables; it only emits the *operational* probability
 weights and the non-anticipativity gate that pin storage / online /
-reserve dispatch across siblings.  The Slice A scenario-lineage
+reserve dispatch across siblings.  The scenario-lineage
 frames (``dd_same_scenario`` / ``pd_non_anticipativity``) are
 descriptive bookkeeping only — the invariant still holds; branches do
-not enter ``invest_periods`` in this slice.
+not enter ``invest_periods``.
 
-Workdir CSV reads (deferred to in-memory ``SolveContext`` per Δ.9+):
+Workdir CSV inputs (read in memory through ``SolveContext``):
 
 * ``solve_data/period__branch.csv`` — anchor → sibling pairs.
 * ``solve_data/solve_branch_weight.csv`` — branch → input weight.
@@ -71,7 +70,7 @@ Modules
 * ``_lineage``: the scenario-lineage frames (``dd_same_scenario``, annuity window, ``d_leaf``,
   ``pd_non_anticipativity``).
 * ``_recourse``: the recourse NPV precondition checks.
-* ``_apply``: :func:`apply_lineage_frames` and :func:`apply_branch_cluster`.
+* ``_apply``: :func:`apply_lineage_frames`, :func:`apply_branch_weights` and :func:`apply_branch_cluster`.
 
 This package re-exports the names read from outside it.  A test that patches a reader patches the module whose code
 reads it: ``check_recourse_npv_preconditions`` on ``_recourse`` (read there by ``assert_recourse_npv_preconditions``).
@@ -101,6 +100,7 @@ from flextool.engine.preprocess.params._branch._weights import (
 )
 from flextool.engine.preprocess.params._branch._anchors import (
     activate_branch_anchor_pairs as activate_branch_anchor_pairs,
+    active_branch_anchor_key as active_branch_anchor_key,
     active_branch_anchor_pairs as active_branch_anchor_pairs,
     branch_anchor_pairs as branch_anchor_pairs,
     branch_periods_inherit_carry as branch_periods_inherit_carry,
@@ -114,8 +114,6 @@ from flextool.engine.preprocess.params._branch._lineage import (
     annuity_window_pairs,
     d_leaf_df,
     d_leaf_lf,
-    dd_same_scenario_annuity_df,
-    dd_same_scenario_annuity_lf,
     dd_same_scenario_df,
     dd_same_scenario_lf,
     forecast_star_pairs as forecast_star_pairs,
@@ -128,6 +126,7 @@ from flextool.engine.preprocess.params._branch._recourse import (
 )
 from flextool.engine.preprocess.params._branch._apply import (
     apply_branch_cluster,
+    apply_branch_weights as apply_branch_weights,
     apply_lineage_frames as apply_lineage_frames,
 )
 
@@ -146,8 +145,6 @@ __all__ = [
     "period_branch_full_lf",
     "dd_same_scenario_lf",
     "dd_same_scenario_df",
-    "dd_same_scenario_annuity_lf",
-    "dd_same_scenario_annuity_df",
     "annuity_window_pairs",
     "annuity_window_lineage_df",
     "d_leaf_lf",

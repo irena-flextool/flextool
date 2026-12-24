@@ -12,8 +12,8 @@ the single deepest row and places every row's values there by position).
 
 The fix reads each entity's raw label PATH (:func:`._param_shapes.resolve_facet_groups`, never the label
 text) to group entities by depth, and takes the axes of each depth-pure group BY POSITION
-(:func:`._param_shapes.facet_long_frame`).  Built through the full production load (``run_chain_from_db``),
-per critique.md item 8 -- a bare ``SpineDbReader`` without the axis contract Enums does not exercise the same
+(:func:`._param_shapes.facet_long_frame`).  Built through the full production load (``run_chain_from_db``):
+a bare ``SpineDbReader`` without the axis contract Enums does not exercise the same
 code paths (``_discover_index_cols`` names columns differently once the contract Enum-casts and scenario-trims
 ``period``-named columns).
 
@@ -239,7 +239,7 @@ def test_annual_depth2_one_row_per_tier_per_period(tmp_path_factory):
 
 
 # ---------------------------------------------------------------------------
-# (f) stochastic solve: depth-2 cross-joins the solve's NON-branch periods only (critique.md item 7)
+# (f) stochastic solve: depth-2 cross-joins the solve's NON-branch periods only
 # ---------------------------------------------------------------------------
 
 

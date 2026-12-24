@@ -5,6 +5,7 @@ from __future__ import annotations
 import polars as pl
 from flextool.engine.solve import _carry_routing
 
+from flextool.engine.solve._run_model._rolling_storage import _path_steps
 from flextool.engine.solve._run_model._storage_frames import (
     _MODULE_LOGGER,
     _RollingStorage,
@@ -300,6 +301,8 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
 
     * ``plan_fix_quantity`` (MWh): the level a representative-period upper solve planned for the horizon end
       (``storage_level_plan``, :func:`_plan_level`), for every horizon (node_balance_fix_quantity_eq_lower).
+    * ``period_start`` (MWh, with its period): in a roll of a rolling solve (``rolling``), where a later period of
+      the roll begins (:func:`_later_period_starts`).
     * follow_quantity nodes: :func:`_follow_rows` (``provider``, ``complete_active_time_list``: the complete
       solve's steps per period, ``at_model_end``: the horizon holds the last step of the model, ``handed``: the
       periods the upper solve hands to this solve).
@@ -343,6 +346,10 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
                                   period_branch=period_branch,
                                   complete_active_time_list=complete_active_time_list or {},
                                   at_model_end=at_model_end, handed=handed)
+    if rolling and provider is not None:
+        plan_rows += _later_period_starts(lower=lower, upper=upper, parent_handoff=parent_handoff, provider=provider,
+                                          time_index=time_index, store=store, period_branch=period_branch,
+                                          complete_active_time_list=complete_active_time_list or {}, handed=handed)
     if not upper:
         return plan_rows
     rows: list = []
@@ -358,7 +365,7 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
         value_col = "p_fix_storage_usage" if "p_fix_storage_usage" in usage.columns else "value"
         upper_usage = usage.select(
             pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8),
-            pl.col(value_col).cast(pl.Float64)).rows()
+            pl.col(value_col).cast(pl.Float64)).sort("node", "period", "step").rows()   # fixed summation order
 
         def cumulative(base: str, first_at, end_at) -> dict:
             """``{node: (whole, cumulative)}``: the upper usage of the windows of the period (rank ``end_at[0]``)
@@ -476,6 +483,64 @@ def _sequence_match_rows(*, provider, routed_state, store: "_RollingStorage", at
     return rows
 
 
+def _restart_nodes(parent_handoff, provider, handed: frozenset) -> set[str]:
+    """The storage nodes whose level the upper solve fixes by quantity or usage (fix_quantity, fix_usage, a
+    representative-period level plan, follow_quantity in the ``handed`` periods): a lower solve starts them from the
+    upper's level where its plan restarts (:func:`_upper_restart_level`)."""
+    return (_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
+            | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None)) | plan_nodes(parent_handoff)
+            | follow_nodes(parent_handoff, provider, handed))
+
+
+def _later_period_starts(*, lower: dict, upper: list, parent_handoff, provider, time_index,
+                         store: _RollingStorage, period_branch: list, complete_active_time_list: dict,
+                         handed: frozenset) -> list:
+    """``(node, "period_start", MWh, period)`` rows of a rolling roll (``lower``: its steps per period): where a
+    period other than the roll's first begins inside the roll (its look-ahead, or its realised part when the jump
+    does not end at a period end) and the roll does not hold the period's last step, a bind_within_period node
+    (bind_within_timeblock is that in a rolling solve) of :func:`_restart_nodes` starts the period from the level the
+    upper solve's plan restarts from there (:func:`_upper_restart_level`), in a period the upper solve hands its
+    plans for (``handed``; a forecast branch period by the period it branches from, ``period_branch``).  Without
+    it the period would wrap to its own last step in the roll: the horizon end, which the upper solve fixes, so the
+    period would start from the upper's level at the horizon end.  The period's end is that horizon end, set by the
+    upper solve's own end rows, as for a roll that begins the period (:func:`_borrow_upper_start`)."""
+    nodes = _restart_nodes(parent_handoff, provider, handed)
+    if not nodes:
+        return []
+    sbm = _node_methods(provider, _SBM_KEY, "storage_binding_method")
+    nodes = sorted(n for n in nodes if sbm.get(n) == "bind_within_period")
+    if not nodes:
+        return []
+    planned = plan_nodes(parent_handoff)
+    anchor = {str(b): str(p) for p, b in period_branch or () if b != p}
+    rows: list = []
+    periods = [(p, steps) for p, steps in lower.items() if steps]
+    if not periods:
+        return []
+    first_base = anchor.get(str(periods[0][0]), str(periods[0][0]))
+    for period, steps in periods[1:]:
+        base = anchor.get(str(period), str(period))
+        full = complete_active_time_list.get(base) or []
+        # The roll's first period (also its forecast branch periods, when a fan opens at the roll's first step)
+        # starts from the carry or its own wrap (_borrow_upper_start, _rolling_storage._scope_rows).
+        if base == first_base or base not in handed or not full or str(full[0].timestep) != str(steps[0].timestep):
+            continue
+        # The roll holds the period to its last step (on its path through a split realization roll): it keeps
+        # its cycle.
+        if str(full[-1].timestep) in {str(t) for t in _path_steps(lower, period_branch or [], period)}:
+            continue
+        at = time_index.position(str(period), str(steps[0].timestep))
+        if at is None:
+            continue
+        for node in nodes:
+            value = _upper_restart_level(node=node, method="bind_within_period", at=at, upper=upper,
+                                         parent_handoff=parent_handoff, time_index=time_index, store=store,
+                                         planned=node in planned)
+            if value is not None:
+                rows.append((node, "period_start", float(value), str(period)))
+    return rows
+
+
 def _upper_restart_level(*, node: str, method: str, at: tuple, upper: list, parent_handoff, time_index,
                          store: _RollingStorage, planned: bool) -> "float | None":
     """The level (MWh) the upper solve's plan for ``node`` restarts from at the instant ``at`` (``(period rank,
@@ -544,9 +609,7 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     if parent is None or parent_handoff is None:
         return routed_state
     planned = plan_nodes(parent_handoff)
-    quantity_usage = (_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
-                      | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None)) | planned
-                      | follow_nodes(parent_handoff, provider, handed))
+    quantity_usage = _restart_nodes(parent_handoff, provider, handed)
     nested = quantity_usage | _frame_nodes(getattr(parent_handoff, "fix_storage_price", None))
     if not nested:
         return routed_state

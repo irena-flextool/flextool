@@ -1,4 +1,4 @@
-"""The Chat Completions backend against synthetic payloads of every OpenAI-compatible preset (P1 §3.1)."""
+"""The Chat Completions backend against synthetic payloads of every OpenAI-compatible preset."""
 from __future__ import annotations
 
 import dataclasses
@@ -322,7 +322,7 @@ def test_the_model_list_is_filtered():
         {"id": "text-embedding-example", "object": "model", "created": 1, "owned_by": "x"},
         {"id": "example-tts", "object": "model", "created": 1, "owned_by": "x"}]}
     backend, recorder = backend_for("openai", [json_response(200, models)])
-    # The saved list keeps every id; the shown list hides the non-chat models (test_providers, RF-D12).
+    # The saved list keeps every id; the shown list hides the non-chat models (test_providers).
     assert [m.id for m in backend.list_models()] == ["example-chat", "example-tts", "text-embedding-example"]
     assert recorder.last.url == "https://api.openai.com/v1/models"
     routed = {"data": [{"id": "a/with-tools", "context_length": 32768, "supported_parameters": ["tools"]},
@@ -482,7 +482,7 @@ def test_replies_are_new_objects_each_time():
     assert a.message is not b.message and dataclasses.asdict(a.message) == dataclasses.asdict(b.message)
 
 
-# --- an answer typed application/json (C4-m4) ---------------------------------------------------------------------
+# --- an answer typed application/json ---------------------------------------------------------------------
 def test_a_200_json_error_is_classified():
     """A server that rejects a streamed request with HTTP 200 and a JSON error body: the provider's error is
     classified (here by its type), not reported as a broken connection; a JSON body without an error is still an
@@ -497,7 +497,7 @@ def test_a_200_json_error_is_classified():
 
 
 def test_an_event_stream_sent_as_json_still_streams():
-    """A pin (it held before C4-m4): an event stream that a server or proxy labels ``application/json`` is read as
+    """A pin (it held before the change): an event stream that a server or proxy labels ``application/json`` is read as
     events as they arrive, its first bytes included."""
     chunks = payload("openai", "text_usage")["chunks"]
     parts = [b"\n", openai_sse(chunks[:1], done=False), openai_sse(chunks[1:])]
@@ -520,7 +520,7 @@ class _Parts(httpx2.SyncByteStream):
         yield from self._parts
 
 
-# --- tool-call fragments without an index (C4-m9) -----------------------------------------------------------------
+# --- tool-call fragments without an index -----------------------------------------------------------------
 def _call_chunks(fragments: list[dict]) -> bytes:
     chunks = [{"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "m",
                "choices": [{"index": 0, "delta": {"tool_calls": [f]}, "finish_reason": None}]} for f in fragments]

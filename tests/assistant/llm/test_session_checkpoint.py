@@ -10,9 +10,9 @@ item 216: the calibration's ``run --resume`` continues a cell from the request t
   stops at *k* (its retries used up) and a new session resumes B's last checkpoint.  B's requests (the stopped
   attempt once) equal A's as Gemini request bodies, byte for byte, and so do the turn results, the notices, the
   stored conversation and the redaction.
-* Mutation check (critique M3): each snapshot field, reset to its default on restore, changes what at least one
+* Mutation check: each snapshot field, reset to its default on restore, changes what at least one
   scripted case sends or gives (or the restore refuses), except four fields shown not to matter at a checkpoint.
-* Key pins (critique M2): the snapshot holds every :class:`_TurnState` field and every session attribute that is
+* Key pins: the snapshot holds every :class:`_TurnState` field and every session attribute that is
   conversation state; a field added later without a ``SNAPSHOT_FORMAT`` bump fails here.  ``restore`` is strict: a
   key missing or unknown is another format, never a default.
 """
@@ -365,7 +365,7 @@ def test_a_resumed_turn_sends_the_same_requests_as_one_retried(cases, wire, tmp_
     assert len(fit_notices) == 1 and sum(m.compacted for m in fit.session.messages) >= 2
 
 
-# --- the mutation check (critique M3) -----------------------------------------------------------------------------
+# --- the mutation check -----------------------------------------------------------------------------
 def _defaults() -> dict[str, object]:
     from flextool.assistant.store import _empty_usage
 
@@ -398,7 +398,7 @@ UNOBSERVABLE = {
 
 
 def test_every_snapshot_field_is_needed(cases, wire, tmp_path):
-    """M3: a snapshot field reset to its default on restore changes the requests, the turn results, the notices,
+    """A snapshot field reset to its default on restore changes the requests, the turn results, the notices,
     the conversation or the redaction of at least one case and request (or the restore refuses it)."""
     project = tmp_path / "p"
     baseline = {(c.name, k): view(run_a(c, k, project), wire) for c in cases for k in stops(c)}
@@ -437,7 +437,7 @@ def test_every_snapshot_field_is_needed(cases, wire, tmp_path):
     assert sorted(p for p in UNOBSERVABLE if found[p]) == []
 
 
-# --- the key pins (critique M2) -----------------------------------------------------------------------------------
+# --- the key pins -----------------------------------------------------------------------------------
 #: The session attributes that are conversation state (in the snapshot), configuration (checked by the hashes and
 #: the runner's setting key, or rebuilt from the setting) and the running turn's or the process's (not state).
 STATE_ATTRS = {"conversation", "_turn_no", "_last_block", "_free_notice_shown", "_hint_asked", "correction"}
@@ -450,7 +450,7 @@ RUNTIME_ATTRS = {"_turn_lock", "_cancel", "_live", "_unsaved", "_read_only_notic
 
 
 def test_the_snapshot_keys_are_pinned(cases, tmp_path):
-    """M2: a snapshot has exactly the pinned keys, the turn state every :class:`_TurnState` field; every session
+    """A snapshot has exactly the pinned keys, the turn state every :class:`_TurnState` field; every session
     attribute is classified; the data classes the snapshot stores have the pinned fields.  A change here needs a
     ``SNAPSHOT_FORMAT`` bump (and the calibration's ``PARTIAL_FORMAT``)."""
     case = cases[0]
@@ -526,7 +526,7 @@ def test_restore_refuses_other_instructions_and_a_changed_request(cases, tmp_pat
 
 
 def test_the_request_hash_is_the_body_without_its_stream_fields(cases, tmp_path):
-    """m5: with a backend that has a request body (the Chat Completions one), the checked hash is the body's
+    """With a backend that has a request body (the Chat Completions one), the checked hash is the body's
     without ``stream`` / ``stream_options``: a resume with ``--no-stream`` restores, while ``body_sha256`` (the
     record's) differs."""
     case = cases[0]

@@ -55,9 +55,8 @@ judges feasibility there, and then reports its counters after removing that
 scaling, without rescaling its tolerance: with ``N = -26`` a residual of
 ``1e-7`` in the solved problem reads ``6.7`` afterwards, and is counted as
 an infeasibility.  So when user scaling was applied the count and the
-absolute maximum come from ``SolveDiagnostics.user_scaled_*`` (polar-high
->= 3.15.0; an older polar-high gives only the unscaled counters, which are
-then used as before), and the solver's own feasible / infeasible verdict --
+absolute maximum come from ``SolveDiagnostics.user_scaled_*`` (when the
+solved-space count is not available, the unscaled counters are used), and the solver's own feasible / infeasible verdict --
 after unscaling it is just "count is zero" -- is replaced by the same
 verdict on the solved-space count.  The absolute check then mirrors
 HiGHS's own tolerance; the relative check, which is scale-invariant and
@@ -73,7 +72,10 @@ replaces the derived relative ceiling outright, tighter or looser; a
 malformed or non-positive value is ignored and the derived ceiling applies.
 
 All policy and thresholds live here; polar-high only supplies the facts
-(:meth:`polar_high.Solution.solve_diagnostics`).
+(:meth:`polar_high.Solution.solve_diagnostics`).  A ``--save-memory`` HiGHS child
+that ends ``kUnknown`` sends the same facts from its live handle
+(``Solution.shim_diagnostics`` and ``shim_primal_feasibility_tolerance``,
+``cmd_solve_mps --diagnostics``), judged here as the in-process ones.
 """
 
 from __future__ import annotations
@@ -254,6 +256,9 @@ class Acceptance:
                         unscale), else from a subprocess / commercial
                         solver's parsed status; ``None`` when unknown.  For
                         the run record.
+    ``pd_error``      — a near-optimal accept's relative primal-dual objective
+                        error (its objective can be off the optimum by that
+                        share); ``None`` otherwise.
     """
 
     accepted: bool
@@ -263,6 +268,7 @@ class Acceptance:
     above_fixed_ceiling: bool = False
     model_status: str | None = None
     limit_stopped: bool = False
+    pd_error: float | None = None
 
 
 #: The status a subprocess / commercial solve's parsed solution file reports
@@ -285,6 +291,15 @@ _SHIM_MODEL_STATUS = {
     "CUTOFF": "kObjectiveBound",           # Gurobi Cutoff: no solution better than the cutoff
     "MEM_LIMIT": "kMemoryLimit",
     "INTERRUPTED": "kInterrupt",
+    "HIGHS_INTERRUPT": "kHighsInterrupt",
+    "UNKNOWN": "kUnknown",
+    "NOT_SET": "kNotset",
+    "LOAD_ERROR": "kLoadError",
+    "MODEL_ERROR": "kModelError",
+    "PRESOLVE_ERROR": "kPresolveError",
+    "SOLVE_ERROR": "kSolveError",
+    "POSTSOLVE_ERROR": "kPostsolveError",
+    "MODEL_EMPTY": "kModelEmpty",
 }
 
 #: Statuses of a solver run as a program that have no HiGHS twin, and why each is not a usable optimum
@@ -396,7 +411,7 @@ def _limit_verdict(
     ranges_post: "RangeReport | None",
     highs_options: "Mapping[str, Any] | None",
 ) -> Acceptance:
-    """The rule for a solve stopped by a search limit or at an objective target or bound (owner decision D2,
+    """The rule for a solve stopped by a search limit or at an objective target or bound (owner decision,
     extended to every limit; every solver).
 
     *status* is the HiGHS model status recorded for the run, *native* the solver's own status (the same for
@@ -538,9 +553,16 @@ class _PrimalCounters:
     feasible: bool
     # The HiGHS ``user_bound_scale`` exponent when the numbers are in the
     # user-scaled problem HiGHS solved; ``None`` when HiGHS applied no user
-    # scaling (or the installed polar-high cannot tell): then they are its
-    # own counters, in the problem passed to it.
+    # scaling (or the solved-space count is not available): then they are
+    # its own counters, in the problem passed to it.
     bound_scale: int | None
+
+
+def _primal_feasibility_tolerance(sol: Any) -> float:
+    """The ``primal_feasibility_tolerance`` the solve ran with: the HiGHS child's (``shim_primal_feasibility_tolerance``,
+    sent with its diagnostics), else the live handle's."""
+    child = getattr(sol, "shim_primal_feasibility_tolerance", None)
+    return float(child) if child is not None else float(sol.primal_feasibility_tolerance)
 
 
 def _primal_counters(diag: Any) -> _PrimalCounters:
@@ -589,7 +611,7 @@ def _classify_variable_free_model(sol: "Solution", solve_name: str) -> Acceptanc
         return None
     lower = np.asarray(lp.row_lower_, dtype=np.float64)
     upper = np.asarray(lp.row_upper_, dtype=np.float64)
-    tol = float(sol.primal_feasibility_tolerance) or 1e-7
+    tol = _primal_feasibility_tolerance(sol) or 1e-7
     failing = np.flatnonzero((lower > tol) | (upper < -tol))
     n_rows = int(lp.num_row_)
     if failing.size == 0:
@@ -648,24 +670,24 @@ def classify_acceptance(
             model_status="kOptimal",
         )
 
-    # ``solve_diagnostics`` landed in polar-high 3.7.0 (pyproject pins it).
-    # Guard the call so an environment that somehow has an older polar-high
-    # degrades to the honest "cannot diagnose → reject" path below instead of
-    # crashing the whole cascade with an AttributeError.
+    # A result object without ``solve_diagnostics`` (a solver shim's or a
+    # test's stand-in) takes the "cannot diagnose → reject" path below.
     #
     # The autoscale Layer-2 unscale pushes the unscaled solution back into
     # HiGHS with ``setSolution``, which resets the live model status to
     # ``kNotset`` and clears the info counters; it keeps the solve's own
     # diagnostics as ``pre_unscale_diagnostics``, so read those first.
+    # A ``--save-memory`` HiGHS child that ended Unknown sends its own diagnostics (``shim_diagnostics``).
     diag = getattr(sol, "pre_unscale_diagnostics", None)
+    if diag is None:
+        diag = getattr(sol, "shim_diagnostics", None)
     if diag is None:
         diag_fn = getattr(sol, "solve_diagnostics", None)
         diag = diag_fn() if callable(diag_fn) else None
 
     # No queryable solver handle (synthesised Solution, or the read-only
-    # subprocess/commercial shim), or a polar-high too old to diagnose: we
-    # cannot verify the solution, so we must NOT accept it.  Reject with an
-    # honest "cannot diagnose" message.
+    # subprocess/commercial shim): we cannot verify the solution, so we must
+    # NOT accept it.  Reject with an honest "cannot diagnose" message.
     if diag is None:
         shim_status = getattr(sol, "shim_status", None)
         if shim_status in LIMIT_SHIM_STATUSES:
@@ -727,9 +749,9 @@ def classify_acceptance(
         if variable_free is not None:
             return variable_free
 
-    # A solve stopped by a limit or at an objective target or bound: the D2 rule, every limit.
+    # A solve stopped by a limit or at an objective target or bound: :func:`_limit_verdict`, every limit.
     if status in _LIMIT_MODEL_STATUSES:
-        # ``SolveDiagnostics.mip_gap`` (polar-high >= 3.13.0); a diagnostics object without it points to the log.
+        # ``SolveDiagnostics.mip_gap``; a diagnostics object without it (a test's stand-in) points to the log.
         return _limit_verdict(
             sol, solve_name,
             status=status, native=status, solver="highs",
@@ -779,7 +801,7 @@ def classify_acceptance(
             model_status=status,
         )
 
-    primal_tol = float(sol.primal_feasibility_tolerance)
+    primal_tol = _primal_feasibility_tolerance(sol)
     primal_rel_tol = primal_rel_ceiling(primal_tol)
     primal_abs_margin = _env_float(
         "FLEXTOOL_ACCEPT_PRIMAL_ABS_MARGIN", _ACCEPT_PRIMAL_ABS_MARGIN_DEFAULT
@@ -877,6 +899,7 @@ def classify_acceptance(
     return Acceptance(
         accepted=True, near_optimal=True, message=msg, scaling_hint=None,
         above_fixed_ceiling=above_fixed, model_status=status,
+        pd_error=float(diag.primal_dual_objective_error),
     )
 
 

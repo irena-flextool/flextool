@@ -107,7 +107,7 @@ def _run_chain_and_write_outputs(tmp_path, monkeypatch, *, no_p2040_invest: bool
         output_config_path=str(repo / "flextool" / "schemas" / "default_plots.yaml"),
         write_methods=["csv"], fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
         solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider(),
     )
     return wf, wf / "output_csv" / "out"

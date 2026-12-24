@@ -40,7 +40,7 @@ def test_winner_and_the_values_it_overrides(ctx) -> None:
     # The other four alternatives that set it are not in scenario all.
     assert rec["provenance"]["also_set_outside_the_scenario"] == ["1x10y", "2x5y", "coal_unit_size",
                                                                    "dr_decrease_demand"]
-    # Highest rank first (Cycle 1, C1-OD1): retire (12 of all) before coal (3); init (1) last.
+    # Highest rank first: retire (12 of all) before coal (3); init (1) last.
     assert rec["provenance"]["alternatives_highest_first"][-3:] == ["coal", "west", "init"]
     assert "rank_order" not in rec["provenance"]
     # coal_plant has no virtual_unitsize in tests.json, so existing is a capacity in MW.
@@ -71,7 +71,7 @@ def test_inactive_entity_in_scenario(ctx) -> None:
     assert ["coal_chp"] in listing["inactive_in_scenario"]
 
 
-#: coal_chp in scenario coal (B1, T3): its only entity_alternative is in alternative coal_chp, which coal does not
+#: coal_chp in scenario coal: its only entity_alternative is in alternative coal_chp, which coal does not
 #: have, and units are inactive unless an alternative makes them active.
 INACTIVE_CHP_NOTE = ('"coal_chp" is not part of scenario "coal" ("no alternative of the scenario makes it active, '
                      'and unit entities are inactive unless an alternative makes them active"). Its stored values are '
@@ -79,7 +79,7 @@ INACTIVE_CHP_NOTE = ('"coal_chp" is not part of scenario "coal" ("no alternative
 
 
 def test_an_inactive_entity_shows_its_values_as_stored_not_used(ctx) -> None:
-    """B1, T3 (#52, #61: "coal_chp has 1200 MW in scenario coal" read from get_entity).  In scenario coal (init,
+    """Never "coal_chp has 1200 MW in scenario coal" read from get_entity (#52, #61).  In scenario coal (init,
     west, coal) only alternative coal sets a value of coal_chp: existing 1200.  get_entity gives the note first
     and the values under stored_not_used, never under parameters."""
     out = _call(ctx, "get_entity", name=["coal_chp"], scenario="coal")
@@ -124,7 +124,7 @@ def test_an_inactive_entity_shows_no_default_as_applying(ctx) -> None:
 
 
 def test_list_entities_says_when_nothing_matches_or_nothing_is_active(ctx) -> None:
-    """B1, T1/T3.  No unit name contains "zzz": the note says so with the class's count.  The units whose names
+    """No unit name contains "zzz": the note says so with the class's count.  The units whose names
     contain "chp" (coal_chp and the others of tests.json) are none of them active in scenario coal (only
     coal_plant is)."""
     none = _call(ctx, "list_entities", entity_class="unit", scenario="coal", name_contains="zzz")
@@ -263,7 +263,7 @@ def test_unknown_names_answer_with_similar_ones(ctx) -> None:
 
 
 def test_get_entity_gives_each_value_the_scenario_sets(ctx) -> None:
-    """P3 §4.7: one call answers a lookup.  Fixture facts (tests.json): in scenario coal (init, west, coal) only
+    """One call answers a lookup.  Fixture facts (tests.json): in scenario coal (init, west, coal) only
     alternative coal sets values of unit coal_plant: efficiency 0.4 and existing 500.  In scenario all,
     invest_max_period comes from coal_invest, a period map p2020 250, p2025 350, p2030 400, p2035 0, and
     existing from retire, 2000.  availability (alternative availability, in scenario test_a_lot) is a map over
@@ -307,7 +307,7 @@ def test_closest_names() -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# time_range selects by position in the series (C3-M3), on synthetic spinedb_api values
+# time_range selects by position in the series, on synthetic spinedb_api values
 
 
 def _steps(n: int, name: str = "time"):
@@ -394,7 +394,7 @@ class _NoScan(dict):
 
 
 def test_entity_lookups_use_the_index_of_stored_parameters(ctx, monkeypatch) -> None:
-    """C3-n3.  get_entity and stored_parameters read an index built at load, never every stored value.  In
+    """get_entity and stored_parameters read an index built at load, never every stored value.  In
     scenario coal (init, west, coal) only alternative coal sets values of unit coal_plant: efficiency 0.4 and
     existing 500."""
     from flextool.assistant.inputs import _db
@@ -445,7 +445,7 @@ def _scenarios_sharing_values(path):
 
 
 def test_compare_inputs_parses_only_values_that_differ(tmp_path, tests_db, monkeypatch) -> None:
-    """C3-m7.  Shared values (the same item, or the same stored bytes) are never parsed: only c5 (1 vs 1.0,
+    """Shared values (the same item, or the same stored bytes) are never parsed: only c5 (1 vs 1.0,
     equal once parsed) and c6 (5 vs 6, the one difference) are, two parses each."""
     from flextool.assistant.context import make_context
     from flextool.assistant.inputs import _db
@@ -504,8 +504,8 @@ def _identical_changes(path):
 
 
 def test_compare_inputs_groups_identical_changes(tmp_path, tests_db) -> None:
-    """Agent feedback waste 3: one row per parameter and change, with its entities; counts by alternative and
-    class first (critique M1: the alternative that makes the scenarios differ, in both directions; m2: a map
+    """One row per parameter and change, with its entities; counts by alternative and
+    class first (the alternative that makes the scenarios differ, in both directions; a map
     value groups too).  Before: one row per entity (14 rows), no counts, no alternative argument."""
     from flextool.assistant.context import make_context
     from tests.assistant.conftest import make_project
@@ -580,8 +580,8 @@ def _distinct_changes(path):
 
 
 def test_compare_inputs_groups_only_identical_values(tmp_path, tests_db) -> None:
-    """Cycle 1 review M1: entities share a row only when their values are the same, not when their summaries
-    are (d02's map has d01's values in another order).  m1: e01's value comes from x in A and from y in B, which
+    """Entities share a row only when their values are the same, not when their summaries
+    are (d02's map has d01's values in another order).  e01's value comes from x in A and from y in B, which
     the other scenario lacks; the row is credited to y, and ``alternative: "x"`` finds it too.  Before: d01 and d02
     in one row (n 2), and ``alternative: "x"`` gave no differences."""
     from flextool.assistant.context import make_context
@@ -604,7 +604,7 @@ def test_compare_inputs_groups_only_identical_values(tmp_path, tests_db) -> None
 
 
 def test_value_key_tells_values_apart_that_their_summary_does_not() -> None:
-    """M1: the grouping key hashes the whole value: a string that differs after the shown 500 characters, a
+    """The grouping key hashes the whole value: a string that differs after the shown 500 characters, a
     series in another order; 1 and 1.0 are one value."""
     from spinedb_api import Map, TimeSeriesVariableResolution
 

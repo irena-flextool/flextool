@@ -127,8 +127,7 @@ def test_ramp_sink_up_with_uc_startup_tightening(toy_uc_3t):
 
 def test_no_ramp_load_constraint_emitted(toy_uc_3t):
     """Covers B.5 structural finding — ``ramp_load_ratio`` from the
-    legacy .mod is NOT implemented in the polars engine (verified in
-    ``.claude/test-audit/04_old_flextool_features.md``).
+    legacy .mod is NOT implemented in the polars engine.
 
     Build the smallest model that activates the ramp feature gate
     (``has_ramp`` = True) and assert that no constraint name contains

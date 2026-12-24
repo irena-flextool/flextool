@@ -8,10 +8,11 @@ The window's behaviour is in the mixins of this package, one topic each (``_star
 from __future__ import annotations
 
 import queue
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flextool._resources import package_data_path
 from flextool.gui.project_utils import get_projects_dir
@@ -24,8 +25,6 @@ from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenar
 from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.execution_window import ExecutionWindow
 from flextool.gui.output_actions import OutputActionManager
-from flextool.gui.result_viewer import ResultViewer
-from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
     CHECK_OFF,
@@ -47,8 +46,12 @@ from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
 from flextool.gui.main_window._execution import ExecutionMixin
 from flextool.gui.main_window._outputs import OutputsMixin
 
+if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib and pandas, Calibrate the engine
+    from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
+    from flextool.gui.result_viewer import ResultViewer
 
-__all__ = ["CHECK_OFF", "CHECK_ON", "UNREADABLE_RESCANS", "MainWindow", "upgrade_one"]
+
+__all__ = ["CHECK_OFF", "CHECK_ON", "UNREADABLE_RESCANS", "MainWindow", "upgrade_one", "GlobalSettings"]
 
 
 class MainWindow(
@@ -94,7 +97,7 @@ class MainWindow(
 
         # ── DPI scaling — must come before any widget/font access ─
         from flextool.gui.platform_utils import (
-            apply_dpi_scaling, scale_theme_fonts,
+            apply_dpi_scaling, resolve_theme, scale_theme_fonts,
         )
 
         dpi_factor = apply_dpi_scaling(self)
@@ -102,10 +105,7 @@ class MainWindow(
         # ── Apply sv_ttk theme before any widgets are created ─────
         import sv_ttk
 
-        if initial_theme == "light":
-            sv_ttk.set_theme("light")
-        else:
-            sv_ttk.set_theme("dark")  # "dark" and "os" both default to dark
+        sv_ttk.set_theme(resolve_theme(initial_theme))  # "os": the desktop's light or dark
 
         # Rescale sv_ttk's hardcoded pixel-size fonts for high-DPI displays
         scale_theme_fonts(self, dpi_factor)
@@ -219,7 +219,6 @@ class MainWindow(
 
         # ── State ──────────────────────────────────────────────────
         self.current_project: str | None = None
-        self.global_settings = GlobalSettings()
         self.project_settings = ProjectSettings()
         self.input_source_mgr: InputSourceManager | None = None
         self.avail_scenario_mgr: AvailableScenarioManager | None = None
@@ -230,14 +229,13 @@ class MainWindow(
         self._result_viewer: ResultViewer | None = None
         self.output_action_mgr: OutputActionManager | None = None
         self._output_action_failed: set[str] = set()
-        self._pending_execution_scenarios: list[ScenarioInfo] = []
         self._lock_check_timer_id: str | None = None
         self.db_editor_mgr = DbEditorManager()
         # The AI assistant: side-menu entry, chat window and runtime context file (flextool/gui/assistant/entry.py).
         self._assistant = AssistantEntry(self)
 
         # Pre-conversion state for xlsx→sqlite before execution
-        self._xlsx_converting_sources: set[str] = set()
+        self._xlsx_converting_sources: set[Path] = set()  # the workbook sources (files) being converted
         self._xlsx_pending_scenarios: list[ScenarioInfo] = []
         self._xlsx_conversion_queue: list[tuple[str, Path]] = []
 
@@ -269,6 +267,11 @@ class MainWindow(
         # ── Outer frame ──────────────────────────────────────────────
         outer = ttk.Frame(self, padding=10)
         outer.grid(row=0, column=0, sticky="nsew")
+        # The start-up line of ``_start_runtime_files`` (shown only while a slow first-start seeding runs).
+        self._runtime_files_done = threading.Event()
+        self._runtime_files_label = ttk.Label(self, anchor="w", padding=(10, 0, 10, 6))
+        self._runtime_files_label.grid(row=1, column=0, sticky="ew")
+        self._runtime_files_label.grid_remove()
 
         # We'll use a high-level grid inside `outer`.
         # Top-section column layout:
@@ -407,6 +410,7 @@ class MainWindow(
         # --- Input sources Treeview (rows 2-8, col 0) ---
         input_frame = ttk.Frame(outer)
         input_frame.grid(row=2, column=0, rowspan=7, sticky="nsew", padx=(0, 5))
+        self._list_frames = [input_frame]
         input_frame.columnconfigure(0, weight=1)
         input_frame.rowconfigure(0, weight=1)
 
@@ -538,10 +542,6 @@ class MainWindow(
 
         self.output_status_labels: dict[str, ttk.Button] = {}
         self.output_action_btns: dict[str, ttk.Button] = {}
-        # _output_spinners is kept as an alias to output_status_labels
-        # so the existing spinner animation code keeps working without
-        # changes \u2014 the status cell now plays both roles.
-        self._output_spinners: dict[str, ttk.Button | tk.Label] = {}
         self._spinner_timer_ids: dict[str, str] = {}
 
         # Display names used by status updaters; kept in sync with the
@@ -570,23 +570,23 @@ class MainWindow(
         _row_tooltips: dict[str, str] = {
             "scen_plots": (
                 "Per-scenario PNG plots written under\n"
-                "<output>/<scenario>/plots/.\n"
+                "output_plots/<scenario>_<source #>/.\n"
                 "Layout and time ranges follow Png settings;\n"
                 "the result viewer is independent of these files."
             ),
             "scen_excel": (
                 "Per-scenario Excel workbook with the main result\n"
-                "tables (flows, capacities, costs, …) written under\n"
-                "<output>/<scenario>/."
+                "tables (flows, capacities, costs, …) written as\n"
+                "output_excel/output_<scenario>_<source #>.xlsx."
             ),
             "scen_csvs": (
                 "Per-scenario CSV exports of the result tables\n"
-                "under <output>/<scenario>/csv/.\n"
+                "under output_csv/<scenario>_<source #>/.\n"
                 "Handy for piping into other tools."
             ),
             "comp_plots": (
                 "PNG plots overlaying the checked executed scenarios,\n"
-                "written under <output>/comparison/plots/.\n"
+                "written under output_plot_comparisons/.\n"
                 "Regenerated whenever the set of checked scenarios\n"
                 "changes."
             ),
@@ -597,13 +597,13 @@ class MainWindow(
                 "\n"
                 "Produced only during the solve — tick Auto-gen and\n"
                 "(re-)run the scenarios. It cannot be regenerated from\n"
-                "the stored parquet files, so the Status button only\n"
+                "the stored parquet files, so the Gen. button only\n"
                 "reports whether the file exists."
             ),
             "comp_excel": (
                 "Single Excel workbook comparing the checked executed\n"
-                "scenarios side by side, written to\n"
-                "<output>/comparison/."
+                "scenarios side by side, written to the project\n"
+                "folder as compare_<N>_scens.xlsx."
             ),
         }
 
@@ -628,7 +628,6 @@ class MainWindow(
             )
             status_btn.grid(row=row_i, column=2, padx=(0, 8), pady=0)
             self.output_status_labels[key] = status_btn
-            self._output_spinners[key] = status_btn  # alias
 
             action_btn = ttk.Button(
                 self.output_frame, text=show_label, width=5,
@@ -723,7 +722,6 @@ class MainWindow(
             )
             rb.pack(side="left", padx=(0, 4))
             debug_radios.append(rb)
-        self.debug_cb = debug_frame  # retained name for external refs
         _attach_tip(debug_frame, (
             "Diagnostic verbosity for scenario execution.\n"
             "\n"
@@ -811,6 +809,7 @@ class MainWindow(
 
         avail_frame = ttk.Frame(outer)
         avail_frame.grid(row=row, column=0, columnspan=2, sticky="nsew", padx=(0, 5))
+        self._list_frames.append(avail_frame)
         avail_frame.columnconfigure(0, weight=1)
         avail_frame.rowconfigure(0, weight=1)
 
@@ -855,6 +854,7 @@ class MainWindow(
         # ── Row 11: Executed scenarios Treeview ──────────────────────
         exec_frame = ttk.Frame(outer)
         exec_frame.grid(row=row, column=2, columnspan=4, sticky="nsew", padx=(20, 0))
+        self._list_frames.append(exec_frame)
         exec_frame.columnconfigure(0, weight=1)
         exec_frame.rowconfigure(0, weight=1)
 
@@ -1056,6 +1056,7 @@ class MainWindow(
                 pass
 
         # ── Startup logic ────────────────────────────────────────────
+        self._show_project_lists(False)  # until a project opens
         self._startup()
 
     # ── Auto-hide scrollbar helper ──────────────────────────────────

@@ -13,7 +13,7 @@ member the overwrite wrote).  A file without version commits is accepted with a 
 checked, so it is never "certain (archive)".
 
 **Same lineage** = the archive's ``commit`` rows equal the database's for every id up to the archive's largest.
-Only then can a value be ``certain (archive)``, and only for the **same row** (critique R4): the same
+Only then can a value be ``certain (archive)``, and only for the **same row**: the same
 ``parameter_value.id`` with an equal ``commit_id`` and equal entity, alternative and definition ids (a renamed
 entity whose old name another entity took gets no certainty from the name).  Otherwise the archive is evidence
 only, matched by (class, entity name, alternative): "was X before the overwrite", never pre-selected.

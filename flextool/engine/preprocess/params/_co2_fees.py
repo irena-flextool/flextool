@@ -32,7 +32,7 @@ CO2_FEE_FIELDS: dict[str, str] = {
 
 def _without_period(param: Param) -> Param:
     """``param`` (g, d, tier) as (g, tier): a total fee is a constant or a ladder, the same in every period."""
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     frame = frame.sort("d").unique(subset=["g", TIER], keep="first", maintain_order=True)
     return Param(("g", TIER), frame.select("g", TIER, "value").sort("g", TIER))
 

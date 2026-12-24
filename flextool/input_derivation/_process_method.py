@@ -6,7 +6,9 @@ The derivation reads raw input through
 ``flextool_base.dat``), and emits three canonical frames into the
 :class:`FlexDataProvider`:
 
-* ``input/process_method``         (process, method)
+* ``input/process_method``         (process, method, ct, startup, fork, klass) -- :data:`PROCESS_METHOD_COLUMNS`;
+  the run's one process classification: the emits, the validators, the outputs and the engine
+  (``params/_derived._process_method.process_methods``) read it
 * ``input/process_min_uptime``     (process_min_uptime,)
 * ``input/process_min_downtime``   (process_min_downtime,)
 
@@ -20,17 +22,15 @@ into ``input/process__startup_method``.
 to the second in some period -- and has no start-ups (after the ``minimum_time_method`` promotion) gets
 ``linear`` start-ups (an info line says so, W3); a unit with two or more lines in some period is
 ``fork_yes`` (as a delayed unit).  The flags come from
-:func:`flextool.engine.input._piecewise_curve.unit_flags`, the function the engine classifier
-(``params/_derived._process_method._classify_process_method``) calls too.
+:func:`flextool.engine.input._piecewise_curve.unit_flags`, the function the engine's piecewise helpers
+(``params/_derived._process_method._piecewise_flags``) call too.
 
 Cross-derivation input
 ----------------------
 
-Depends on
+Takes the ct_method overrides that
 :func:`flextool.input_derivation._dc_power_flow.derive_dc_power_flow`
-having already placed ``derived/ct_method_overrides`` on the Provider
-(or having returned the dict via its return value).  The override
-dict maps connection_name → effective ct_method (DC PF connections
+returns.  The override dict maps connection_name → effective ct_method (DC PF connections
 get ``no_losses_no_variable_cost``; non-DC group transfer_method
 groups get their group-level method).
 
@@ -51,6 +51,15 @@ from flextool.input_derivation._method_constants import MIN_TIME_ENABLES, STARTU
 from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.engine.input._solve_state import FlexToolConfigError
+
+
+#: The columns of ``input/process_method`` (all Utf8): the process, its internal method (``METHODS_MAPPING``;
+#: ``not_applicable`` included, W-0228), the user-facing ``conversion_method`` / ``transfer_method`` after the group
+#: ``transfer_method`` overrides (``ct``), the startup class after the ``minimum_time_method`` and piecewise
+#: promotions (``startup``), ``fork_yes`` / ``fork_no`` (``fork``) and the entity class, ``unit`` or ``connection``
+#: (``klass``).  ``process`` and ``method`` stay the first two: the emits read the frame's first two columns.
+PROCESS_METHOD_COLUMNS: tuple[str, ...] = ("process", "method", "ct", "startup", "fork", "klass")
 
 
 def write_startup_classes(provider) -> None:
@@ -72,7 +81,7 @@ def derive_process_method(
     provider,
     logger: logging.Logger,
     *,
-    ct_method_overrides: Mapping[str, str] | None = None,
+    ct_method_overrides: Mapping[str, str],
 ) -> None:
     """Run the process_method derivation.
 
@@ -86,27 +95,10 @@ def derive_process_method(
     logger : logging.Logger
         Routed to the input-writer logger for parity with legacy
         warning shapes.
-    ct_method_overrides : Mapping[str, str] | None
-        ``{process_name: overridden_ct_method}``.  Defaults to the
-        Provider's ``derived/ct_method_overrides`` frame when omitted
-        (the canonical channel; the explicit-kwarg path remains for
-        callers that already hold the dict).
+    ct_method_overrides : Mapping[str, str]
+        ``{process_name: overridden_ct_method}`` from :func:`._dc_power_flow.derive_dc_power_flow`.
     """
-    # ------------------------------------------------------------------
-    # Resolve the ct_method override dict.  Explicit kwarg wins; else
-    # the Provider's derived/ct_method_overrides carrier from Phase B.
-    # ------------------------------------------------------------------
-    if ct_method_overrides is None:
-        ct_method_overrides_dict: dict[str, str] = {}
-        if provider.has("derived/ct_method_overrides"):
-            df = provider.get("derived/ct_method_overrides")
-            if df is not None and df.height > 0:
-                ct_method_overrides_dict = dict(zip(
-                    df.get_column("process").to_list(),
-                    df.get_column("ct_method").to_list(),
-                ))
-    else:
-        ct_method_overrides_dict = dict(ct_method_overrides)
+    ct_method_overrides_dict = dict(ct_method_overrides)
 
     # --- Collect ct_method per process ---
     ct_method_map: dict[str, str] = {}
@@ -127,8 +119,8 @@ def derive_process_method(
     for process_name, override_method in ct_method_overrides_dict.items():
         ct_method_map[process_name] = override_method
 
-    # --- Collect startup_method per process: explicit, else the definition default (the engine broadcasts it,
-    # ``params/_derived._process_method._classify_process_method``); a process absent from the map reads ``no_startup`` ---
+    # --- Collect startup_method per process: explicit, else the definition default; a process absent from the map
+    # reads ``no_startup`` ---
     startup_method_map: dict[str, str] = {}
     for cl in ["unit", "connection"]:
         default_sm = parameter_definition_default(backend, cl, "startup_method")
@@ -230,7 +222,8 @@ def derive_process_method(
         all_processes[entity["entity_byname"][0]] = "connection"
 
     # --- Resolve method for each process ---
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str, str, str, str]] = []
+    without_online: list[str] = []  # min_load_efficiency units without online variables
     for process_name, process_class in all_processes.items():
         # ct_method defaults must match flextool_base.dat:
         #   ct_method_constant (units) = "constant_efficiency"
@@ -258,21 +251,25 @@ def derive_process_method(
             run_warnings.warn("W-0227", process_name, details={
                 process_name: f"ct_method {ct}, startup_method {startup}, fork_method {fork}"})
             continue
+        if method == "not_applicable" and ct == "min_load_efficiency":
+            without_online.append(process_name)
+            continue
         if method == "not_applicable":
             run_warnings.warn("W-0228", process_name, details={
                 process_name: f"ct_method {ct}, startup_method {startup}, fork_method {fork}"})
-        rows.append((process_name, method))
+        rows.append((process_name, method, *key, process_class))
+
+    if without_online:
+        raise FlexToolConfigError(
+            "conversion_method min_load_efficiency needs online variables, but these units have none (no "
+            "startup_method, or no_startup, and no minimum_time_method): "
+            + ", ".join(f"'{u}'" for u in sorted(without_online))
+            + ".  Set their startup_method to linear or integer, or use constant_efficiency.")
 
     # ------------------------------------------------------------------
     # process_method frame → Provider
     # ------------------------------------------------------------------
-    process_method_frame = pl.DataFrame(
-        {
-            "process": [r[0] for r in rows],
-            "method": [r[1] for r in rows],
-        },
-        schema={"process": pl.Utf8, "method": pl.Utf8},
-    )
+    process_method_frame = pl.DataFrame(rows, schema={c: pl.Utf8 for c in PROCESS_METHOD_COLUMNS}, orient="row")
     provider.put("input/process_method", process_method_frame)
 
     # ------------------------------------------------------------------
@@ -371,4 +368,4 @@ def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gate
         run_warnings.warn_grouped("W-0231", list(details), details=details, run_log=True)
 
 
-__all__ = ["derive_process_method"]
+__all__ = ["PROCESS_METHOD_COLUMNS", "derive_process_method"]

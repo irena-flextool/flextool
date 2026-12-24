@@ -1,9 +1,9 @@
-"""The system prompt, and every text the chat shows is plain English (P1 §15 test 6).
+"""The system prompt, and every text the chat shows is plain English.
 
 The prompt: the owner's grounding rules verbatim, layers byte-identical across builds and projects, the data-use
 and no-links rules in the chat's layers and in the connection's instructions.  The texts (messages, the window's
 wording of them, knobs, layers, the context block): no abbreviations a FlexTool user may not know, no web links
-except the presets' own addresses (D11), and no promise about how a service handles the data.
+except the presets' own addresses, and no promise about how a service handles the data.
 """
 from __future__ import annotations
 
@@ -27,18 +27,18 @@ ABBREVIATIONS = ("LLM", "ZDR", "DB", "LP", "MCP", "API")
 PROMISES = (r"\bnot used for training", r"\bprivate\b", r"\bsafe\b", r"\bguarantee")
 #: The one place an abbreviation may appear: the literal field a knob report quotes.
 LITERAL_FIELDS = re.compile(r"`[^`]*`")
-#: The one place the promises are named: the rule that forbids them (layer 1, critique M6); the data notice says
+#: The one place the promises are named: the rule that forbids them (layer 1); the data notice says
 #: what FlexTool cannot guarantee.
 FORBIDDING_RULE = "Never say the data is private or not used for training."
 CANNOT_GUARANTEE = "FlexTool cannot guarantee"
-#: The one abbreviation the window's welcome keeps, explained in place (P2-O6).
+#: The one abbreviation the window's welcome keeps, explained in place.
 WELCOME_LLM = "AI model (LLM)"
-#: The owner's own wording for an account with a request limit of 0 (OR-2, review G9) keeps "API access".
+#: The owner's own wording for an account with a request limit of 0 keeps "API access".
 OWNER_API_ACCESS = "its API access is not active yet"
 URL = re.compile(r"https?://[\w.\[\]:-]+[^\s)'\",]*")
 
 
-#: Every line of the window's context block (P2 §7): checked lists, an unusable and a usable selected run, the viewer.
+#: Every line of the window's context block: checked lists, an unusable and a usable selected run, the viewer.
 _GUI = GuiState(
     sources_checked=(("base", 1),), source_selected="base", scenarios_checked=(("base", "a"), ("other", "b")),
     scenario_selected=None,
@@ -114,7 +114,7 @@ def test_the_zdr_report_is_the_literal_field():
 
 
 # --- the system prompt --------------------------------------------------------------------------------------------
-#: The owner's grounding rules (outline §4), typed here from the outline, not copied from the code.
+#: The owner's grounding rules, typed here by hand, not copied from the code.
 OWNER_RULES = (
     "- Get case data with the tools; never guess parameter values or results.\n"
     "- Name the entities and parameters you refer to, with units of measure.\n"
@@ -151,7 +151,7 @@ def test_layers_per_level_and_front_end():
     assert prompt.system_layers("gui", "large")[4].startswith("You are answering in the FlexTool window.")
     assert prompt.system_layers("terminal", "small") == prompt.system_layers("terminal", "basic")
     assert prompt.system_layers("agent", "medium") == layers[:4]
-    # Units come from the tools; the shared layers name no tool outside the basic set (P3 §2.5).
+    # Units come from the tools; the shared layers name no tool outside the basic set.
     assert "Units: give the unit the tool returns." in layers[1]
     assert "compare_inputs" not in "".join(prompt.core_layers())
 

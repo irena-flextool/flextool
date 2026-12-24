@@ -329,7 +329,7 @@ def _patch_piecewise_single_line(data: dict) -> dict:
     """piecewise_linear units with one line (handled as min_load_efficiency units, params/_piecewise.py): the
     two-output coal_chp (outputs weighted 1 and 2) with a rising two-point curve and its automatic linear
     start-ups, and the direct coal_plant with a flat three-point curve (one line, constant efficiency), in a
-    rolling solve (the rolls' slope and p_flow_max are overwritten at the load boundary)."""
+    rolling solve (the rolls' slope and p_flow_upper are overwritten at the load boundary)."""
     def curve(points: list[tuple[float, float]]) -> dict:
         return {"index_type": "float", "data": [[k, v] for k, v in points]}
 

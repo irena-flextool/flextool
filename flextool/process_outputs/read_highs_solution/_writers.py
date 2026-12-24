@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
-    _load_row_scaler,
     extract_variable,
 )
 from flextool.process_outputs.read_highs_solution._index import (
@@ -72,8 +71,8 @@ def write_v_obj(
     (item 163: no work-folder CSV fallback); ``None``/non-positive falls
     back to the legacy ``1e-6`` scalar.  ``obj_offset`` is the objective
     constant (``Problem.add_obj_constant``, scaled) that the handle's
-    objective leaves out (``Solution.obj_offset``: polar-high >= 3.14.0
-    keeps it out of HiGHS, and an MPS file never carries it); it is added
+    objective leaves out (``Solution.obj_offset``: polar-high keeps it
+    out of HiGHS, and an MPS file never carries it); it is added
     back.  The autoscale-stashed objective already includes it.
     """
     output_dir = Path(output_dir)
@@ -121,7 +120,7 @@ def write_v_dual_invest_by_class(
     ``v_dual_invest_connection__{solve}``, ``v_dual_invest_node__{solve}``
     — each containing the ``v_invest.dual`` values for entities in the
     corresponding class (``process_unit``, ``process_connection``,
-    ``node``).  Matches the three separate CSVs phase 3 writes.
+    ``node``).
 
     HiGHS returns the column reduced cost in *scaled-objective* units
     (the objective is multiplied by ``scale_the_objective`` at build
@@ -224,34 +223,6 @@ def _wide_to_price(df: "pd.DataFrame", weight: pl.DataFrame, *, sign: float, inv
     return out.astype(float)
 
 
-def _divide_by_row_scaler(
-    df: "pd.DataFrame",
-    *,
-    solve_name: str,
-    flex_data: "FlexData | None",
-) -> "pd.DataFrame":
-    """Divide each ``(period, node)`` cell by ``node_capacity_for_scaling`` (1 for every solve today: the DB-level
-    row scaling was removed, so this is a no-op kept for the parameter's contract)."""
-    if df.empty:
-        return df
-    scaler = _load_row_scaler("node", solve_name, flex_data=flex_data)
-    if scaler is not None and not scaler.empty:
-        scaler_by_period = (
-            scaler.droplevel("solve")
-            if "solve" in (scaler.index.names or [])
-            else scaler
-        )
-        # Align columns to df's node names; missing → 1.
-        node_names = df.columns.astype(str).tolist()
-        mult = scaler_by_period.reindex(columns=node_names).astype(float)
-        periods = df.index.get_level_values("period").astype(str)
-        mult = mult.reindex(periods.astype(str)).fillna(1.0)
-        mult.index = df.index
-        mult.columns = df.columns
-        df = df.div(mult)
-    return df
-
-
 def _long_duals(df: "pd.DataFrame", step_col: str) -> pl.DataFrame:
     """A wide ``(solve, period, time)`` × node dual frame → ``(n, d, <step_col>, dual)`` (Utf8 keys)."""
     if df.empty:
@@ -281,7 +252,6 @@ def write_v_dual_node_balance(
     #              | nodeBalanceCoarse_eq[n,d,b], t ∈ b         σ = +1   (node_coarse_step)
     #              | nodeBalanceBlock_eq[n,d,b],  t ∈ b         σ = +1   (period_block_time)
     #   s = scale_the_objective (live, per solve);   price = null where w = 0
-    #   then ÷ node_capacity_for_scaling[n,d] (1 today)
     # The cost of one more MWh of demand at (n,d,t), in CUR/MWh in the price base of the cost inputs (inflation
     # and the years the period represents removed), not weighted by the timestep weight or by the branch
     # probability.  Definition: :mod:`flextool.engine.output._prices`.
@@ -327,7 +297,6 @@ def write_v_dual_node_balance(
         rows = [(str(d), str(t)) for _s, d, t in df.index]
         wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "t"]), columns=nodes)
         out = pd.DataFrame(wide.to_numpy(dtype=float), index=df.index, columns=pd.Index(nodes, name="node"))
-        out = _divide_by_row_scaler(out, solve_name=solve_name, flex_data=flex_data)
     else:
         out = df
 
@@ -400,6 +369,10 @@ def write_v_self_discharge(
         carry = (roll.join(open_start.select(pl.col("n").cast(pl.Utf8)), on="n", how="semi")
                  .join(fd.p_roll_continue_state.frame.select(pl.col("n").cast(pl.Utf8), "value"), on="n",
                        how="inner"))
+    # A later period of a roll that starts from its upper solve's plan (a given level, MWh, like the carry).
+    period_start = sd.period_start_first(fd)
+    if period_start is not None:
+        carry = period_start if carry is None else pl.concat([carry.select("n", "d", "t", "value"), period_start])
     energy = sd.self_discharge_energy(fd, state=state, rp_start=rp_start, start=start, carry=carry,
                                       open_first=at(sd.open_first(fd)), chosen=chosen)
 
@@ -472,9 +445,16 @@ def write_v_state_rp_level(
     level = level.filter(pl.col("d").is_in(sorted(realized)))
     if level.height == 0:
         return None
-    wide = (level.sort("d", "b", "j").to_pandas()
-            .pivot_table(index=["d", "time"], columns="n", values="value", sort=False))
-    rows = list(dict.fromkeys(tuple(r) for r in level.sort("d", "b", "j").select("d", "time").iter_rows()))
+    # Rows in solve order: periods by position (``period_position``), each period's base-period steps in timeline
+    # order (the row order of ``rp_base_step``).
+    from flextool.engine.preprocess._step_relations import period_position
+
+    timeline = fd.rp_base_step.select(d=pl.col("d").cast(pl.Utf8), time=pl.col("t_base").cast(pl.Utf8)).with_row_index("__k")
+    level = (level.join(period_position(fd.dt).rename({"pos": "__pos"}), on="d", how="left")
+             .join(timeline.unique(["d", "time"], keep="first", maintain_order=True), on=["d", "time"], how="left")
+             .sort("__pos", "__k", "n", nulls_last=True))
+    wide = level.to_pandas().pivot_table(index=["d", "time"], columns="n", values="value", sort=False)
+    rows = list(dict.fromkeys(tuple(r) for r in level.select("d", "time").iter_rows()))
     wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
     index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
@@ -815,7 +795,8 @@ def _write_cohort_decisions(
         write_lean_parquet(out, path)
         written.append(path)
     if lines is not None and lines.height > 0:
-        amounts = (mw.select(*keys, "mw").join(lines, on=keys, how="inner")
+        from flextool.engine.input._axis_enums import keys_utf8
+        amounts = (mw.select(*keys, "mw").join(keys_utf8(lines, keys), on=keys, how="inner")
                      .group_by("e", "d", "line", "d_report", maintain_order=True)
                      .agg((pl.col("mw") * pl.col("value")).sum().alias("value")))
         amounts = at_fan_labels(amounts, flex_data, "d", ("d_report",)).filter(pl.col("d").is_in(rows))

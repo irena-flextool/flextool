@@ -5,7 +5,7 @@ device: it adds demand to the node balance only.  The group rows measure the gro
 (owner decision 2026-10-25):
 
     non_sync_constraint   positive_inflow / negative_inflow = max(inflow_real, 0) / min(inflow_real, 0)
-    capacityMargin        … ≥ capacity_margin · icap − Σ_n inflow_real[n,d,t] / Δt[d,t] · icap − …
+    capacityMargin        … ≥ capacity_margin − Σ_n inflow_real[n,d,t] / Δt[d,t] − …
 
 so a model with a margin has the same group rows as the model without it, and a different node balance.
 Checked in a single invest solve, a nested invest + dispatch chain, a stochastic invest solve and after a
@@ -120,12 +120,11 @@ def test_adder_not_in_group_rows(tmp_path_factory) -> None:
     a, b = _rows(marg.flex_data), _rows(base.flex_data)
     _assert_group_rows_equal(a, b, marg.solve_name)
     assert _balance_differs(a, b, "spare") and _balance_differs(a, b, "spare2")
-    # spare2's real inflow +30 MWh per step is infeed (LHS constant 30 · icap → ub lowered by it)
-    icap = {(g, d): v for g, d, v in utf8(marg.flex_data.p_inv_group_cap.frame).select("g", "d", "value").iter_rows()}
+    # spare2's real inflow +30 MWh per step is infeed (LHS constant 30 → ub lowered by it)
     real = {(n, d, t): v for n, d, t, v in utf8(marg.flex_data.p_inflow_unmargined.frame)
             .select("n", "d", "t", "value").iter_rows()}
     ub = a["non_sync_constraint"]["bounds"]["non_sync_constraint[gm,p2020,t0001]"][1]
-    expected = icap[("gm", "p2020")] * (0.5 * -min(real[("west", "p2020", "t0001")], 0.0) - 30.0)
+    expected = 0.5 * -min(real[("west", "p2020", "t0001")], 0.0) - 30.0
     assert ub == pytest.approx(expected, rel=1e-9)
 
 

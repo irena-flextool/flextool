@@ -30,6 +30,7 @@ from flextool.engine.model._group_slack import (
     capacity_margin_nodes, capacity_margin_rows, capacity_margin_storage_slack_nodes, capacity_margin_unit_arcs,
     has_capacity_margin, resolve_capacity_margin,
 )
+from flextool.engine.input._axis_enums import non_value_utf8
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -63,17 +64,9 @@ CAPACITY_MARGIN_CLASSES: dict[str, str] = {
 }
 
 
-def _as_utf8(frame: "pl.DataFrame | pl.LazyFrame | None") -> "pl.DataFrame | None":
-    """``frame`` collected, its key columns (all but ``value``) cast to Utf8; None when absent."""
-    if frame is None:
-        return None
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
-    return frame.with_columns(*(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"))
-
-
 def _param_utf8(param, cols: tuple[str, ...], alias: str) -> "pl.DataFrame | None":
     """``param``'s frame as ``(*cols, alias)``, keys Utf8 and the value Float64; None when absent."""
-    frame = _as_utf8(None if param is None else param.frame)
+    frame = non_value_utf8(None if param is None else param.frame)
     if frame is None or any(c not in frame.columns for c in cols):
         return None
     return frame.select(*cols, pl.col("value").cast(pl.Float64).alias(alias))
@@ -81,11 +74,11 @@ def _param_utf8(param, cols: tuple[str, ...], alias: str) -> "pl.DataFrame | Non
 
 def _invest_units(d, sol, var: str, edd: "pl.DataFrame | None", d_col: str) -> "pl.DataFrame | None":
     """``(p, d, value)``: Σ_{d′} ``var``[p,d′] over ``edd`` (p | e, d′ = ``d_col``, d) at the solution (the
-    Σ_{d′} v_invest_p / v_divest_p of the row, :func:`_invest_change`); None without either."""
+    Σ_{d′} v_invest_p / v_divest_p of the row, :func:`~flextool.engine.model._capacity.process_in_service`); None without either."""
     if edd is None or edd.height == 0 or var not in getattr(sol, "_vars", {}):
         return None
-    edd = _as_utf8(edd.rename({"e": "p"}) if "e" in edd.columns else edd)
-    val = _as_utf8(sol.value(var)).rename({"d": d_col})
+    edd = non_value_utf8(edd.rename({"e": "p"}) if "e" in edd.columns else edd)
+    val = non_value_utf8(sol.value(var)).rename({"d": d_col})
     out = (edd.join(val, on=["p", d_col], how="inner")
            .sort("p", "d", d_col)  # fixed summation order (the join leaves row order unspecified)
            .group_by("p", "d", maintain_order=True).agg(pl.col("value").cast(pl.Float64).sum()))
@@ -104,12 +97,12 @@ def with_units_in_service(d, sol, frame: pl.DataFrame) -> pl.DataFrame:
     div = _invest_units(d, sol, "v_divest_p", frames.retired_p, "d_divest")
     if "v_divested_built_p" in getattr(sol, "_vars", {}):
         # The model-built capacity retired so far (_retire_built): already per (p, d).
-        built = _as_utf8(sol.value("v_divested_built_p")).select("p", "d", pl.col("value").cast(pl.Float64))
+        built = non_value_utf8(sol.value("v_divested_built_p")).select("p", "d", pl.col("value").cast(pl.Float64))
         div = built if div is None else (pl.concat([div, built]).group_by("p", "d", maintain_order=True)
                                             .agg(pl.col("value").sum()))
     if "v_extended_p" in getattr(sol, "_vars", {}):
         # The life extensions in service (_extend): capacity of their own, already per (p, d).
-        kept = (_as_utf8(sol.value("v_extended_p"))
+        kept = (non_value_utf8(sol.value("v_extended_p"))
                 .select("p", "d", value=-pl.col("value").cast(pl.Float64)))
         div = kept if div is None else (pl.concat([div, kept]).group_by("p", "d", maintain_order=True)
                                            .agg(pl.col("value").sum()))
@@ -156,10 +149,10 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         requirement = M + demand,  demand = Σ_{n ∈ N(g)} −inflow_real / Δt
         deficit[t]  = requirement − counted (0 within the floors of the counted terms, process_outputs._solver_noise);
                       binding step = argmax_t deficit (the first of equal ones)
-        shortfall   = vq_capacity_margin · group_capacity_for_scaling   (= max(0, max_t deficit) at the optimum;
+        shortfall   = vq_capacity_margin   (= max(0, max_t deficit) at the optimum;
                       the slack exactly 0 within the solver's noise, engine.output._solution_noise)
         penalty_cost = shortfall · penalty_capacity_margin · 1000 · inflation_op / 1e6                 [M CUR]
-        capacity_price = Σ_t dual(capacityMargin[g,d,t]) · icap / s / (1000 · inflation_op · bw)      [CUR/kW/a]
+        capacity_price = Σ_t dual(capacityMargin[g,d,t]) / s / (1000 · inflation_op · bw)      [CUR/kW/a]
 
     A group whose row is one row per coarse step (the row rule) is evaluated at the Δt-weighted mean of each coarse
     step (weights ``w`` of ``coarse_row_partition``), as its LP row is; its binding step is the coarse step's first
@@ -178,10 +171,12 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         return None
     resolve_capacity_margin(d)
     dt_inv = d.dt.join(_capacity_margin_periods(d), on="d", how="semi")
-    steps = _as_utf8(dt_inv.select("d", "t")).with_row_index("__order")
+    from flextool.engine.preprocess._step_relations import step_position
+
+    steps = step_position(dt_inv).rename({"pos": "__order"})
     groups = pl.DataFrame({"g": _names(d.groupCapacityMargin, "g")}, schema={"g": pl.Utf8})
     gn = capacity_margin_nodes(d)
-    gn_u = _as_utf8(gn) if gn is not None else pl.DataFrame(schema={"g": pl.Utf8, "n": pl.Utf8})
+    gn_u = non_value_utf8(gn) if gn is not None else pl.DataFrame(schema={"g": pl.Utf8, "n": pl.Utf8})
     contrib: list[pl.DataFrame] = []
     cols = ["g", "d", "t", "cls", "entity", "value", "floor"]
     from flextool.engine.output._solution_noise import family_threshold
@@ -189,7 +184,7 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     # F and V: the counted arcs at capacity.
     arcs, kappa = _counted_terms(d, gn, dt_inv)
     if arcs is not None:
-        kap = _as_utf8(kappa.frame).rename({"value": "kappa"})
+        kap = non_value_utf8(kappa.frame).rename({"value": "kappa"})
         cap = with_units_in_service(d, sol, kap)
         cls = (capacity_margin_unit_arcs(d).filter(pl.col("cls").is_in(["firm", "vre"]))
                .select("g", "p", "source", "sink", "cls").unique(["g", "p", "source", "sink"]))
@@ -222,7 +217,7 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
                                    .otherwise(pl.lit("unit_by_flow")))
         contrib.append(flows.select("g", "d", "t", "cls", pl.col("p").alias("entity"), "value", "floor"))
         if "vq_state_down" in getattr(sol, "_vars", {}):
-            dump = _as_utf8(sol.value("vq_state_down")).join(gn_u, on="n", how="inner")
+            dump = non_value_utf8(sol.value("vq_state_down")).join(gn_u, on="n", how="inner")
             dump = dump.join(steps.select("d", "t"), on=["d", "t"], how="semi")
             contrib.append(dump.select("g", "d", "t", pl.lit("dumped").alias("cls"), pl.col("n").alias("entity"),
                                        (0.0 - pl.col("value").cast(pl.Float64)).alias("value"),
@@ -230,7 +225,7 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     # The slack energy of the storage nodes feeding g, taken back at every step (÷ Δt).
     pairs = capacity_margin_storage_slack_nodes(d)
     if pairs is not None and "v_capacity_margin_slack_energy" in getattr(sol, "_vars", {}):
-        energy = _as_utf8(sol.value("v_capacity_margin_slack_energy")).select(
+        energy = non_value_utf8(sol.value("v_capacity_margin_slack_energy")).select(
             "n", "d", pl.col("value").cast(pl.Float64).alias("energy"))
         sd = _param_utf8(d.p_step_duration, ("d", "t"), "dt")
         se = (pairs.join(energy, on="n", how="inner").join(steps.select("d", "t"), on="d", how="inner")
@@ -252,7 +247,7 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     # The requirement per step: M + the real demand of N(g); a (g, d) without a row (margin -inf) is not reported.
     base = groups.join(steps, how="cross")
     cm_rows = capacity_margin_rows(d)
-    cm_keys = (_as_utf8(cm_rows.select("g", "d")) if cm_rows is not None
+    cm_keys = (non_value_utf8(cm_rows.select("g", "d")) if cm_rows is not None
                else pl.DataFrame(schema={"g": pl.Utf8, "d": pl.Utf8}))
     base = base.join(cm_keys, on=["g", "d"], how="semi")
     margin = _param_utf8(d.pdGroup_capacity_margin, ("g", "d"), "margin")
@@ -312,16 +307,15 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
                .unique(["g", "d"], keep="first", maintain_order=True))
 
     # The slack, its penalty and the shadow price.
-    vq = _as_utf8(sol.value("vq_capacity_margin")).select("g", "d", pl.col("value").cast(pl.Float64).alias("vq"))
-    gcs = _param_utf8(d.p_group_capacity_for_scaling, ("g", "d"), "gcs")
+    vq = non_value_utf8(sol.value("vq_capacity_margin")).select("g", "d", pl.col("value").cast(pl.Float64).alias("vq"))
     pen = _param_utf8(d.pdGroup_penalty_capacity_margin, ("g", "d"), "penalty")
     infl_run_param = getattr(d, "p_inflation_op_run", None)
     infl_run = _param_utf8(infl_run_param if infl_run_param is not None else d.p_inflation_op, ("d",), "infl_run")
     infl = _param_utf8(d.p_inflation_op, ("d",), "infl")
     peak = _param_utf8(getattr(d, "pdGroup_peak_demand", None), ("g", "d"), "peak_demand")
-    out = binding.join(vq, on=["g", "d"], how="left").join(gcs, on=["g", "d"], how="left")
+    out = binding.join(vq, on=["g", "d"], how="left")
     # The slack is exactly 0 within the solver's noise where the solution is read (engine.output._solution_noise).
-    out = out.with_columns(shortfall=pl.col("vq").fill_null(0.0) * pl.col("gcs").fill_null(1.0) + 0.0)
+    out = out.with_columns(shortfall=pl.col("vq").fill_null(0.0) + 0.0)
     for frame, on in ((pen, ["g", "d"]), (infl_run, ["d"]), (infl, ["d"]), (peak, ["g", "d"])):
         if frame is not None:
             out = out.join(frame, on=on, how="left")
@@ -338,13 +332,12 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
             bw = _capacity_margin_branch_weight(d)
             bw_u = (_param_utf8(bw, ("d",), "bw") if bw is not None
                     else pl.DataFrame(schema={"d": pl.Utf8, "bw": pl.Float64}))
-            icap = _param_utf8(d.p_inv_group_cap, ("g", "d"), "icap")
             s_obj = 1.0 if scale_the_objective is None or scale_the_objective <= 0 else float(scale_the_objective)
             price = (pl.concat(duals).sort("g", "d", "t", "dual")  # fixed summation order
                      .group_by("g", "d", maintain_order=True).agg(pl.col("dual").sum())
-                     .join(icap, on=["g", "d"], how="left").join(infl, on="d", how="left")
+                     .join(infl, on="d", how="left")
                      .join(bw_u, on="d", how="left")
-                     .with_columns(capacity_price=pl.col("dual") * pl.col("icap") / s_obj
+                     .with_columns(capacity_price=pl.col("dual") / s_obj
                                    / (1000.0 * pl.col("infl").fill_null(1.0) * pl.col("bw").fill_null(1.0)))
                      .select("g", "d", "capacity_price"))
     out = (out.join(price, on=["g", "d"], how="left") if price is not None

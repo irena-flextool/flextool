@@ -1,6 +1,5 @@
 import pandas as pd
 
-from flextool.process_outputs._annualize import annualize_dt_to_d
 from flextool.process_outputs._solver_noise import snap_within
 
 
@@ -127,15 +126,11 @@ def _with_startup_only_rows(node_set: pd.MultiIndex, startup_only: pd.MultiIndex
 
 
 def compute_group_flows(par, s, v, r) -> None:
-    """Compute all group-level flow aggregations (connection and unit flows, inflow, losses).
+    """Compute all group-level flow aggregations per time step (connection and unit flows, inflow, losses).
 
-    v_flow in FlexTool is MW (MWh/h — length-of-time independent).  Period
-    aggregations here multiply by par.step_duration before summing so that
-    `_d` results are MWh (then annualized by dividing by
-    complete_period_share_of_year).  par.node_inflow is already MWh/step
-    (see mod comment at line 2319), so inflow-derived frames sum as-is.
+    v_flow in FlexTool is MW (MWh/h — length-of-time independent); par.node_inflow is MWh/step.  The period
+    tables (``nodeGroup_flows``) annualise these ``__dt`` frames themselves.
     """
-    step_duration = par.step_duration
 
     # --- Group connection flows (uses r.from_conn and r.to_conn from compute_connection_flows) ---
 
@@ -161,8 +156,6 @@ def compute_group_flows(par, s, v, r) -> None:
     else:
         r.nodeGroupDispatch__to_connection_not_in_aggregate__dt = _empty_gp.copy()
 
-    r.nodeGroupDispatch__from_connection_not_in_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__from_connection_not_in_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration) if not r.nodeGroupDispatch__from_connection_not_in_aggregate__dt.empty else _empty_gp.copy()
-    r.nodeGroupDispatch__to_connection_not_in_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__to_connection_not_in_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration) if not r.nodeGroupDispatch__to_connection_not_in_aggregate__dt.empty else _empty_gp.copy()
 
     from_conn_agg_set = s.nodeGroupDispatch__processGroup__process__connection__to_node.droplevel('connection')
     if not from_conn_agg_set.empty and not r.from_conn.empty:
@@ -182,8 +175,6 @@ def compute_group_flows(par, s, v, r) -> None:
     else:
         r.nodeGroupDispatch__to_connection_aggregate__dt = _empty_gga.copy()
 
-    r.nodeGroupDispatch__from_connection_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__from_connection_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration) if not r.nodeGroupDispatch__from_connection_aggregate__dt.empty else _empty_gga.copy()
-    r.nodeGroupDispatch__to_connection_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__to_connection_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration) if not r.nodeGroupDispatch__to_connection_aggregate__dt.empty else _empty_gga.copy()
 
     losses_set = s.nodeGroupDispatch__process_fully_inside
     if not losses_set.empty and not r.connection_losses_dt.empty:
@@ -191,10 +182,8 @@ def compute_group_flows(par, s, v, r) -> None:
         losses_selected = r.connection_losses_dt[group_losses_sets.droplevel('group')]
         losses_selected.columns = group_losses_sets
         r.nodeGroupDispatch_Internal_connection_losses__dt = losses_selected
-        r.nodeGroupDispatch_Internal_connection_losses__d = annualize_dt_to_d(r.nodeGroupDispatch_Internal_connection_losses__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
     else:
         r.nodeGroupDispatch_Internal_connection_losses__dt = pd.DataFrame()
-        r.nodeGroupDispatch_Internal_connection_losses__d = pd.DataFrame()
 
     # --- Group unit flows ---
     # The flows and, for the differences below, their floors (_solver_noise), through the same selections.
@@ -214,8 +203,6 @@ def compute_group_flows(par, s, v, r) -> None:
     node_to_unit_selected.columns = group_sets
     r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt = node_to_unit_selected
 
-    r.nodeGroupDispatch__unit_to_node_not_in_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
-    r.nodeGroupDispatch__node_to_unit_not_in_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 
     u2g_pos, u2g_neg, g2u_pos, g2u_neg = _aggregate_sides(unit_to_node, node_to_unit, startup_only, par, s)
     f_u2g_pos, f_u2g_neg, f_g2u_pos, f_g2u_neg = _aggregate_sides(floor_to_node, floor_to_unit, startup_only, par, s)
@@ -230,15 +217,12 @@ def compute_group_flows(par, s, v, r) -> None:
     r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt = snap_within(
         g2u_pos.sub(u2g_neg, fill_value=0.0), f_g2u_pos.add(f_u2g_neg, fill_value=0.0))
 
-    r.nodeGroupDispatch__group_aggregate_Group_to_unit__d = annualize_dt_to_d(r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
-    r.nodeGroupDispatch__group_aggregate_Unit_to_group__d = annualize_dt_to_d(r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 
     node_to_unit_filtered, unit_to_node_filtered = _loss_sides(unit_to_node, node_to_unit, startup_only, s)
     floor_to_unit_filtered, floor_to_node_filtered = _loss_sides(floor_to_node, floor_to_unit, startup_only, s)
     unit_losses_dt = snap_within(node_to_unit_filtered.sub(unit_to_node_filtered, fill_value=0.0),
                                  floor_to_unit_filtered.add(floor_to_node_filtered, fill_value=0.0))
     r.nodeGroupDispatch_Internal_unit_losses__dt = unit_losses_dt
-    r.nodeGroupDispatch_Internal_unit_losses__d = annualize_dt_to_d(r.nodeGroupDispatch_Internal_unit_losses__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 
     # --- Node inflow by group ---
     dt_dispatch_idx = s.dt_realize_dispatch
@@ -252,11 +236,6 @@ def compute_group_flows(par, s, v, r) -> None:
         r_group_inflow[g] = inflow
     r.group_node_inflow_dt = r_group_inflow
 
-    r.group_node_inflow_d = (
-        r.group_node_inflow_dt[
-            r.group_node_inflow_dt.index.get_level_values('period').isin(s.d_realized_period)
-        ].groupby(level='period').sum() if not r.group_node_inflow_dt.empty
-        else pd.DataFrame(0.0, index=s.d_realized_period, columns=s.nodeGroupDispatch))
 
     # --- Storage state losses by group ---
     r_group_state_losses = pd.DataFrame(0.0, index=dt_dispatch_idx, columns=s.nodeGroupDispatch, dtype=float)
@@ -268,17 +247,14 @@ def compute_group_flows(par, s, v, r) -> None:
         r_group_state_losses[g] = losses
     r.group_node_state_losses__dt = r_group_state_losses
 
-    r.group_node_state_losses__d = (
-        r.group_node_state_losses__dt[
-            r.group_node_state_losses__dt.index.get_level_values('period').isin(s.d_realized_period)
-        ].groupby(level='period').sum() if not r.group_node_state_losses__dt.empty
-        else pd.DataFrame(0.0, index=s.d_realized_period, columns=s.nodeGroupDispatch))
 
     # --- Node slack by group ---
     r.group_node_up_slack__dt = pd.DataFrame(index=s.dt_realize_dispatch)
     r.group_node_down_slack__dt = pd.DataFrame(index=s.dt_realize_dispatch)
+    balanced = s.node_balance.union(s.node_balance_period)   # the nodes with balance slack variables
     for g in s.nodeGroupDispatch:
-        g_node = s.group_node[s.group_node.get_level_values('node').isin(s.node_balance) & s.group_node.get_level_values('group').isin([g])].get_level_values('node')
+        g_node = s.group_node[s.group_node.get_level_values('node').isin(balanced)
+                              & s.group_node.get_level_values('group').isin([g])].get_level_values('node')
         # Nodes with penalty_method == 'off' carry NO balance-slack variables,
         # so they have no column in the slack frames.  Intersect (order-
         # preserving) with the available columns rather than raising

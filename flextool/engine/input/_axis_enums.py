@@ -1,13 +1,9 @@
 """Canonical axis :class:`pl.Enum` dtypes for FlexData dimension columns.
 
-Phase 2 of the ``pl.Enum`` dtype refactor (see
-``specs/enum_dtype_refactor_handoff.md``).  This module is pure — no
-side effects on import, no globals mutated, no string-cache enablement.
+This module is pure — no side effects on import, no globals mutated,
+no string-cache enablement.
 
-The vocabulary builder (`build_axis_enums`) was Path-A of the original
-refactor plan and never landed any live callers; it has been removed
-along with the workdir-CSV vocabulary seed helpers.  The remaining
-public surface — :func:`cast_frame_axes` / :func:`cast_value_axes` /
+The public surface — :func:`cast_frame_axes` / :func:`cast_value_axes` /
 :func:`cast_flexdata_axes` / :func:`schema_dtype` / :func:`cast_dim` /
 :func:`empty_like` / :func:`align_join_dtypes` — operates on an
 ``enums`` dict supplied by the caller (when it is `{}` the casters
@@ -28,6 +24,7 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 import polars as pl
+from polar_high import Param
 
 if TYPE_CHECKING:
     # Avoid a circular import at module-load time — FlexData lives in
@@ -98,9 +95,9 @@ _AXIS_SYNONYMS: dict[str, str] = {
     # axis.  See schemas/flextool_axis_contract.json mixed_vocab_columns.
     "source": "e",
     "sink": "e",
-    # Renamed-axis short forms surfaced during Phase 1's column-letter
-    # de-collision work (see schemas/flextool_axis_contract.json
-    # _review_notes.c_collision / b_collision).
+    # Renamed-axis short forms from the column-letter de-collision (see
+    # schemas/flextool_axis_contract.json _review_notes.c_collision /
+    # b_collision).
     "cn": "constraint",
     "bk": "block",
     # Branch column synonym (per contract: branch.column_synonyms = ["b"]).
@@ -119,8 +116,8 @@ _AXIS_SYNONYMS: dict[str, str] = {
     "b_f": "block",
     # Period history column — holds period tokens (subset of d).
     "d_h": "d",
-    # Scenario-lineage pair column (``dd_same_scenario``, recourse plan
-    # §6b Slice A) — holds period tokens (subset of d).
+    # Scenario-lineage pair column (``dd_same_scenario``) — holds period
+    # tokens (subset of d).
     "d_other": "d",
     # ``d_first`` — column holding period tokens of "first" periods
     # (a solve's first period).  Subset of d.
@@ -128,30 +125,6 @@ _AXIS_SYNONYMS: dict[str, str] = {
     # Output-side timestep column — same vocabulary as cascade "t".
     "time": "t",
 }
-
-
-# Canonical axis short names — the set of values that ``_resolve_axis``
-# may return.  Kept as a separate constant (rather than self-references
-# in :data:`_AXIS_SYNONYMS`) so cluster-conversion tooling and ad-hoc
-# membership tests can ask "is this name axis-aware?" via
-# ``is_axis_aware(name)`` below.
-_CANONICAL_AXES: frozenset[str] = frozenset({
-    "n", "p", "c", "g", "f", "d", "e", "t", "i", "seg",
-    "branch", "block", "constraint", "side", "klass", "ud", "r",
-    "d_anchor",
-})
-
-
-def is_axis_aware(name: str) -> bool:
-    """Return ``True`` iff ``name`` resolves to a canonical axis.
-
-    Used by cluster-conversion tooling and any "should I cast this
-    column?" callsite to decide whether ``name`` references an
-    axis-typed dim.  A name is axis-aware iff it appears in
-    :data:`_AXIS_SYNONYMS` or matches a member of
-    :data:`_CANONICAL_AXES` directly.
-    """
-    return name in _AXIS_SYNONYMS or name in _CANONICAL_AXES
 
 
 def _resolve_axis(name: str) -> str:
@@ -249,9 +222,8 @@ def cast_frame_axes(
         The mapping returned by :func:`build_axis_enums`.
     strict
         If ``False`` (default), unknown values silently become null
-        on cast — useful during the Phase 3 rollout so a missing
-        vocabulary entry surfaces as nulls rather than an exception.
-        Flip to ``True`` once the loader cascade is clean.
+        on cast, so a missing vocabulary entry surfaces as nulls
+        rather than an exception.
     skip_columns
         Column names to leave completely untouched even when their
         (synonym-resolved) axis is present in ``enums``.  Used for
@@ -425,6 +397,40 @@ def filter_isin(frame: "pl.LazyFrame | pl.DataFrame", col: str,
     if target is not None:
         values = values.cast(target, strict=False).drop_nulls()
     return frame.filter(pl.col(col).is_in(values.implode()))
+
+
+# Utf8 join keys.  A frame from one producer and a frame from another can carry different Enum vocabularies of the
+# same axis; reports and preprocess joins that need not keep the axis Enum cast their keys to Utf8 instead.
+
+def keys_utf8(frame: "pl.DataFrame | pl.LazyFrame", cols=None) -> "pl.DataFrame | pl.LazyFrame":
+    """``frame`` with ``cols`` cast to Utf8; ``cols=None``: every non-numeric column (the keys of a frame whose
+    values are numbers; a DataFrame)."""
+    if cols is None:
+        cols = [c for c, t in frame.schema.items() if not t.is_numeric()]
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
+
+
+def frame_of(x: "Param | pl.DataFrame | None", *, nonempty: bool = False) -> "pl.DataFrame | None":
+    """The rows of a Param (anything with a ``frame``) or of a frame given as is; None stays None, and with
+    ``nonempty`` an empty frame is None too."""
+    if x is None:
+        return None
+    f = x.frame if hasattr(x, "frame") else x
+    return None if nonempty and f.height == 0 else f
+
+
+def non_value_utf8(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``frame`` with every column but ``value`` cast to Utf8 (a numeric non-value column too); None stays None."""
+    if frame is None:
+        return None
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
+
+
+def utf8_select(frame: "pl.DataFrame | None", cols) -> "pl.DataFrame | None":
+    """``frame[cols]`` with each column cast to Utf8; None when ``frame`` is absent, empty or misses a column."""
+    if frame is None or frame.height == 0 or any(c not in frame.columns for c in cols):
+        return None
+    return frame.select(pl.col(c).cast(pl.Utf8) for c in cols)
 
 
 def empty_like(frame: "pl.DataFrame | pl.LazyFrame",
@@ -688,9 +694,6 @@ def cast_value_axes(value, enums: dict[str, pl.Enum], *, strict: bool = False,
     so callers can protect name-collides-axis-but-different-vocabulary
     columns from being nulled on cast.
     """
-    # Late import to avoid circular dependency.
-    from polar_high import Param
-
     if value is None:
         return value
     if isinstance(value, Param):
@@ -762,8 +765,6 @@ def cast_flexdata_axes(flex_data: "FlexData",
     name-collides-but-different-vocabulary label columns (``b`` / ``r``)
     are left untouched — see that constant for the full rationale.
     """
-    from polar_high import Param
-
     for f in dataclasses.fields(flex_data):
         val = getattr(flex_data, f.name, None)
         if val is None:
@@ -835,6 +836,9 @@ __all__ = [
     "cast_flexdata_axes",
     "empty_like",
     "align_join_dtypes",
+    "keys_utf8",
+    "non_value_utf8",
+    "utf8_select",
     "schema_dtype",
     "rename_to_axis",
     "alias_to_axis",
@@ -842,5 +846,4 @@ __all__ = [
     "set_global_axis_enums",
     "reset_global_axis_enums",
     "get_global_axis_enums",
-    "is_axis_aware",
 ]

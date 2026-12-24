@@ -3,8 +3,9 @@
 Two kinds of overlap can occur between the solves of one model run
 (GitHub issue irena-flextool/flextool#321):
 
-* **Dispatch overlap.**  Two solves both realize the same
-  ``(period, timestep)``.  This is legitimate (a nested invest+dispatch
+* **Dispatch overlap.**  Two solves both realize the same time of a
+  period (compared on the period's base timeline, so steps of different
+  lengths compare, item 1072).  This is legitimate (a nested invest+dispatch
   setup does it routinely), and the maintainer-decided resolution is
   LAST-WINS: the solve that runs LATER in cascade order keeps the cell and
   the earlier solve's claim is dropped.  That keeps each solve's persisted
@@ -12,7 +13,9 @@ Two kinds of overlap can occur between the solves of one model run
   concat.  :func:`resolve_realized_dispatch_overlap` does the resolution
   and reports what it dropped; :func:`warn_realized_dispatch_overlaps`
   turns that report into one coded warning line (W-0500) per pair of
-  complete solves (the periods and time steps counted).
+  complete solves (the periods and time steps counted).  A later solve
+  that realizes only a part of an earlier solve's step is an error: the
+  step's results cannot be split by hour.
 
 * **Investment overlap.**  Two solves both list the same period in
   ``realized_invest_periods``.  Investments for a period should be
@@ -39,7 +42,7 @@ WARNING sent there would never be seen.  Same pattern as
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,22 +64,52 @@ class DispatchOverlap:
     timesteps_dropped: int
 
 
+#: ``(period, step, duration) → (base timeline, base index of the step's start, base index after it)`` of a step, or
+#: None when the step cannot be placed on its period's base timeline.
+Span = Callable[[str, str, Any], "tuple[str, int, int] | None"]
+
+
+@dataclass(frozen=True)
+class PartialOverlap:
+    """A step of an earlier solve that later solves realize only a part of."""
+
+    earlier_solve: str
+    later_solves: tuple[str, ...]
+    period: str
+    timestep: str
+    duration: str
+
+
+def spans_of_time_index(time_index) -> Span:
+    """The :data:`Span` of the run's ``_carry_routing._TimeIndex`` (``span``): the base timeline and base indices a
+    step covers, so a solve with aggregated steps (``new_stepduration``) and an hourly solve compare by time."""
+    def span(period: str, step: str, duration: Any) -> "tuple[str, int, int] | None":
+        placed = time_index.span(period, step, duration)
+        return None if placed is None else (placed[1], placed[2], placed[3])
+    return span
+
+
 def resolve_realized_dispatch_overlap(
     realized_time_lists: dict[str, dict[str, list[Any]]],
     realized_periods_by_solve: Mapping[str, Collection[str]] | None = None,
+    span: Span | None = None,
 ) -> list[DispatchOverlap]:
     """Make the per-solve realized dispatch windows disjoint (LAST-WINS).
 
     ``realized_time_lists`` maps ``solve -> {period: [entry, ...]}`` where
-    each entry has a ``.timestep`` attribute (``ActiveTimeEntry``), and the
+    each entry has ``.timestep`` and ``.duration`` (``ActiveTimeEntry``), and the
     dict's insertion order is the cascade order.  When several solves
-    realize the same ``(period, timestep)`` the LAST of them keeps it and
-    the cell is removed from every earlier solve.  Only the timesteps a
-    later solve actually claims are removed; everything else an earlier
-    solve realizes is kept, in its original order (so an earlier solve may
-    end up with a non-contiguous window, e.g. both sides of a middle chunk
-    claimed by a later solve).  Periods whose list becomes empty are
-    deleted.
+    realize the same time of a period the LAST of them keeps it and the
+    step is removed from every earlier solve.  Time is compared on the
+    period's base timeline (*span*): a step of an earlier solve is dropped
+    when the later solves together realize every base step it covers, so an
+    hourly step inside a later solve's 6 h step and a 6 h step that later
+    hourly steps cover are both found.  A step *span* cannot place is
+    compared by name.  Only the steps a later solve actually claims are
+    removed; everything else an earlier solve realizes is kept, in its
+    original order (so an earlier solve may end up with a non-contiguous
+    window, e.g. both sides of a middle chunk claimed by a later solve).
+    Periods whose list becomes empty are deleted.
 
     Args:
         realized_time_lists: mutated in place.
@@ -86,18 +119,30 @@ def resolve_realized_dispatch_overlap(
             neither claim cells nor lose them — such a solve realizes
             nothing there, so it must not take cells away from an earlier
             solve.  ``None`` treats every listed period as realized.
+        span: where a step lies on its period's base timeline
+            (:func:`spans_of_time_index`); None compares every step by name.
 
     Returns:
         One record per ``(earlier solve, later solve, period)`` that lost
         at least one timestep, ordered by earlier solve (cascade order),
         then period (listing order), then later solve (cascade order).
+
+    Raises:
+        FlexToolConfigError: a step of an earlier solve that later solves
+            realize only a part of (:func:`partial_overlap_message`): its
+            results cannot be split by hour, so the hours both realize would
+            count twice or the rest of the step not at all.
     """
     solve_order = list(realized_time_lists)
     solve_pos = {s: i for i, s in enumerate(solve_order)}
-    # period -> timestep -> the latest solve that realizes it.
-    owner: dict[str, dict[str, str]] = {}
+    # period -> step name / (base timeline, base index) -> the latest solve that realizes it.  A placed step
+    # is compared by time, and by name only with the later steps that could not be placed.
+    owner_name: dict[str, dict[str, str]] = {}
+    owner_time: dict[str, dict[tuple[str, int], str]] = {}
+    owner_unplaced: dict[str, dict[str, str]] = {}   # the names of the steps *span* could not place
     # Collected per earlier solve while walking backwards; re-ordered below.
     per_solve: dict[str, list[DispatchOverlap]] = {}
+    partial: list[PartialOverlap] = []
 
     for solve in reversed(solve_order):
         time_list = realized_time_lists[solve]
@@ -112,8 +157,10 @@ def resolve_realized_dispatch_overlap(
                 if not entries:
                     del time_list[period]
                 continue
-            period_owner = owner.setdefault(period, {})
-            kept: list[Any] = []
+            by_name = owner_name.setdefault(period, {})
+            by_time = owner_time.setdefault(period, {})
+            unplaced = owner_unplaced.setdefault(period, {})
+            kept: list[tuple[Any, list[tuple[str, int]]]] = []
             dropped: dict[str, int] = {}
             seen_here: set[str] = set()
             for entry in entries:
@@ -123,15 +170,31 @@ def resolve_realized_dispatch_overlap(
                     # the first occurrence only (not a cross-solve overlap).
                     continue
                 seen_here.add(ts)
-                later = period_owner.get(ts)
+                placed = span(period, ts, entry.duration) if span is not None else None
+                cover = [] if placed is None else [(placed[0], i) for i in range(placed[1], placed[2])]
+                if cover:
+                    owners = [by_time.get(c) for c in cover]
+                    claimed = [o for o in owners if o is not None]
+                    if claimed and len(claimed) < len(owners):
+                        partial.append(PartialOverlap(
+                            earlier_solve=solve,
+                            later_solves=tuple(sorted(set(claimed), key=solve_pos.__getitem__)),
+                            period=period, timestep=ts, duration=str(entry.duration)))
+                    later = claimed[0] if claimed else unplaced.get(ts)
+                else:
+                    later = by_name.get(ts)
                 if later is None:
-                    kept.append(entry)
+                    kept.append((entry, cover))
                 else:
                     dropped[later] = dropped.get(later, 0) + 1
-            for entry in kept:
-                period_owner[entry.timestep] = solve
+            for entry, cover in kept:
+                by_name[entry.timestep] = solve
+                if not cover:
+                    unplaced[entry.timestep] = solve
+                for c in cover:
+                    by_time[c] = solve
             if kept:
-                time_list[period] = kept
+                time_list[period] = [entry for entry, _cover in kept]
             else:
                 del time_list[period]
             for later in sorted(dropped, key=solve_pos.__getitem__):
@@ -144,10 +207,31 @@ def resolve_realized_dispatch_overlap(
         if records:
             per_solve[solve] = records
 
+    if partial:
+        from flextool.engine.input._solve_state import FlexToolConfigError
+        raise FlexToolConfigError(partial_overlap_message(list(reversed(partial))))
+
     out: list[DispatchOverlap] = []
     for solve in solve_order:
         out.extend(per_solve.get(solve, ()))
     return out
+
+
+def partial_overlap_message(found: Sequence[PartialOverlap]) -> str:
+    """The error of :func:`resolve_realized_dispatch_overlap` for the steps later solves realize only a part of (the
+    first three named, the rest counted)."""
+    def one(rec: PartialOverlap) -> str:
+        later = ", ".join(f"'{_complete(s) or s}'" for s in rec.later_solves)
+        return (f"step '{rec.timestep}' ({rec.duration} h) of period '{rec.period}' in solve "
+                f"'{_complete(rec.earlier_solve) or rec.earlier_solve}' is realized in part by {later}")
+    shown = "; ".join(one(rec) for rec in found[:3])
+    more = f" (and {_plural(len(found) - 3, 'more step')})" if len(found) > 3 else ""
+    return (f"Two solves realize the dispatch of the same hours, and the later one covers only a part of a step of "
+            f"the earlier one: {shown}{more}. The later solve's realization is kept, but the results of the earlier "
+            "step cannot be split by hour, so its hours would be counted twice or not at all. Let the later solve "
+            "realize whole steps of the earlier one (start and end its realized time on their boundaries, or give "
+            "both solves the same new_stepduration), or leave the period out of the realized_periods of one of "
+            "them.")
 
 
 def _plural(n: int, noun: str) -> str:

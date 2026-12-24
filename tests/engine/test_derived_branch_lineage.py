@@ -24,7 +24,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._branch import (
-    dd_same_scenario_annuity_df,
+    annuity_window_lineage_df,
     dd_same_scenario_df,
     pd_non_anticipativity_df,
 )
@@ -207,7 +207,7 @@ def test_t5b_no_period_branch_single_trunk(tmp_path):
 def test_t6_failure_semantics_missing_sbtb(tmp_path):
     """T6 (§3.1.1): PB fan rows with PIU synthetic members but no SBTB
     frame → ValueError from BOTH builders (mirrors the
-    ``dtttdt_from_source`` failure semantics — a silent
+    ``dtttdt_with_jump_from_source`` failure semantics — a silent
     treat-as-deterministic fallback would mis-classify branch periods
     onto the trunk)."""
     prov = _mk_provider(pb=PB_41, piu=PIU_41, sbtb=None)
@@ -348,26 +348,18 @@ def _minimal_flex_data():
 
 
 def test_t9_region_filter_pass_through(tmp_path):
-    """T9 (F8): ``_drop_master_rows`` with non-empty node/proc/cn/group
-    drop sets leaves both lineage frames row-identical — the generic
-    field sweep filters only frames carrying n/p/e/cn/g columns, and
-    the lineage frames carry only d/d_other/b."""
-    from flextool.engine.solve._region_filter._region_data import _drop_master_rows
+    """T9 (F8): the Benders region split carries both lineage frames whole — their region rule is ``()`` (they
+    carry only d/d_other/b, no entity column) — and ``apply_rule`` with non-empty keep sets leaves them
+    row-identical."""
+    from flextool.engine.solve._region_filter import _field_rules as rules
     from flextool.engine.preprocess.flex_data import FlexData
 
     dd, pd_na = _build(tmp_path, pb=PB_41, piu=PIU_41, sbtb=SBTB_41)
-    rd = _minimal_flex_data()
-    rd.dd_same_scenario = dd.clone()
-    rd.pd_non_anticipativity = pd_na.clone()
-    out = _drop_master_rows(
-        rd,
-        master_nodes={"city"},
-        master_procs={"thermal"},
-        master_cns=frozenset({"cn1"}),
-        master_groups=frozenset({"g1"}),
-    )
-    assert out.dd_same_scenario.equals(dd)
-    assert out.pd_non_anticipativity.equals(pd_na)
+    keep = {kind: {"city"} for kind in (rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.NODE_GROUP,
+                                       rules.CONSTRAINT, rules.ANY)}
+    for name, frame in (("dd_same_scenario", dd), ("pd_non_anticipativity", pd_na)):
+        assert rules.REGION_FIELD_RULES[name] == (), name
+        assert rules.apply_rule(name, frame.clone(), rules.REGION_FIELD_RULES[name], keep, None).equals(frame)
     # Secondary (trivially cheap): both fields are declared dataclass
     # fields — they survive the splitter's ``dataclasses.replace``
     # shallow copies by stdlib contract.
@@ -499,7 +491,7 @@ def test_t12_stoch_dump_keeps_lineage_inputs(stoch_run, stoch_wf, tmp_path):
 
 # ---------------------------------------------------------------------------
 # Annuity-lineage dedup (Slice E design §4.1 vs §8.1): the NPV ANNUITY /
-# fixed-cost window frame ``dd_same_scenario_annuity`` collapses branch
+# fixed-cost window frame (``annuity_window_lineage_df``) collapses branch
 # copies of the SAME calendar slot to one representative per anchor ``d``,
 # so a shared pre-reveal trunk period is charged its fixed-cost annuity
 # ONCE per calendar year — not once per surviving branch (the latent NPV
@@ -545,7 +537,7 @@ def _cap_and_annuity(tmp_path, pb=None, piu=None, sbtb=None):
     non-destructive) — the pair under comparison for the dedup pins."""
     prov = _mk_provider(pb=pb, piu=piu, sbtb=sbtb)
     cap = dd_same_scenario_df(tmp_path, provider=prov)
-    ann = dd_same_scenario_annuity_df(tmp_path, provider=prov)
+    ann = annuity_window_lineage_df(tmp_path, provider=prov)
     return cap, ann
 
 
@@ -597,19 +589,19 @@ def test_annuity_branch_window_not_collapsed(tmp_path):
 
 def test_annuity_noop_parity(tmp_path):
     """No-op parity — the "true no-op for existing models" property: for a
-    fan-at-first-step shape (no shared trunk) AND a deterministic shape,
-    the annuity frame is BYTE-IDENTICAL to ``dd_same_scenario``.  Every
-    leaf's members carry distinct calendar anchors, so the dedup finds
-    nothing to collapse."""
+    fan-at-first-step shape (no shared trunk) the annuity frame has the rows
+    of ``dd_same_scenario`` (every leaf's members carry distinct calendar
+    anchors, so the dedup finds nothing to collapse); a deterministic shape
+    has no forecast copy, so there is no annuity filter at all (None)."""
     # Fan-at-first-step (§4.1 fixture shape) — each branch owns its own
     # first-step copy, so no anchor is a shared pre-reveal trunk.
     cap, ann = _cap_and_annuity(tmp_path, pb=PB_41, piu=PIU_41,
                                 sbtb=SBTB_41)
     assert ann.equals(cap)
     assert _rows(ann) == DD_41
-    # Deterministic multi-period (§4.3) — single trunk leaf, all-pairs.
+    # Deterministic multi-period (§4.3) — single trunk leaf, all-pairs, no filter.
     cap_d, ann_d = _cap_and_annuity(
         tmp_path, pb=[("p2035", "p2035"), ("p2040", "p2040")],
         piu=["p2035", "p2040"])
-    assert ann_d.equals(cap_d)
-    assert _rows(ann_d) == DD_43
+    assert _rows(cap_d) == DD_43
+    assert ann_d is None

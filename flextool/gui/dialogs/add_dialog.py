@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -12,12 +11,14 @@ from pathlib import Path
 from tkinter import ttk
 
 from flextool import project_paths
-from flextool._child_python import SAFE_PATH_FLAG, child_env
+from flextool._child_python import SAFE_PATH_FLAG
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
+from flextool.gui.input_sources import SUPPORTED_EXTENSIONS
 from flextool.gui.project_utils import get_projects_dir
+from flextool.safe_names import typed_name_problem
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,14 @@ def _tell_ft2_file(parent: tk.Misc, filename: str) -> None:
         f"'{filename}' is a FlexTool 2.0 file. Add it with 'Convert from FlexTool 2.0 input file' instead.",
         kind="warning", docs=_DOCS_CONVERT_FT2,
     )
+
+
+def _tell_old_export(parent: tk.Misc, filename: str) -> None:
+    """A workbook of the old-format export chosen for copy or reference: FlexTool cannot read it back."""
+    from flextool.process_inputs import old_export_message
+
+    message_box.tell(parent, "FlexTool cannot read this Excel file", old_export_message(filename), kind="warning",
+                     docs=_DOCS_SOURCES)
 
 
 def _tell_unknown_excel(parent: tk.Misc, filename: str) -> None:
@@ -74,26 +83,59 @@ def _tell_added(parent: tk.Misc, names: list[str], one: str, several: str) -> No
 
 
 def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
-    """True when an input source named *filename* would be listed; otherwise say why it would not (a name with a
-    test version's mark, ``project_paths.is_test_copy``) and return False."""
-    if project_paths.is_listed(Path(filename)):
+    """True when an input source named *filename* would be listed; otherwise say why it would not (a backup's name,
+    ``project_paths.is_backup``, or a test version's mark, ``project_paths.is_test_copy``) and return False."""
+    path = Path(filename)
+    if project_paths.is_listed(path):
         return True
+    if project_paths.is_backup(path):
+        why = f"'{filename}' is named as a backup ('.bak' before the extension), and FlexTool does not list backups"
+    else:
+        why = (f"'{filename}' has the mark of a copy made by a FlexTool test version ('.v<number>test.' in the name), "
+               "and FlexTool does not list such files")
     message_box.tell(
         parent, "Choose another file name",
-        f"'{filename}' has the mark of a copy made by a FlexTool test version ('.v<number>test.' in the name), "
-        "and FlexTool does not list such files as input sources.",
+        f"{why} as input sources.",
         "Give the file a name without that mark and add it again.",
         kind="warning",
     )
     return False
 
 
+def _supported_or_tell(parent: tk.Misc, path: Path) -> bool:
+    """True when *path* has an input-source extension the project lists (``input_sources.SUPPORTED_EXTENSIONS``);
+    otherwise say which ones and return False (a ``.xlsm`` that is not a FlexTool 2.x file, say, which would
+    otherwise sit in the project unlisted)."""
+    if path.suffix.lower() in SUPPORTED_EXTENSIONS:
+        return True
+    message_box.tell(
+        parent, "FlexTool does not read this file",
+        f"'{path.name}' is not a FlexTool input source: FlexTool reads .xlsx, .ods and .sqlite files.",
+        "Save it as a .xlsx workbook and add that.",
+        kind="warning", docs=_DOCS_SOURCES,
+    )
+    return False
+
+
+def _typed_name_or_tell(parent: tk.Misc, filename: str) -> bool:
+    """True when *filename*, typed for a file in the project's input sources, can be one file name there
+    (``safe_names.typed_name_problem``: no folder part, ``..``, leading ``.``, nor what Windows refuses);
+    otherwise say why and return False."""
+    reason = typed_name_problem(filename, "file name")
+    if reason is None:
+        return True
+    message_box.tell(parent, "Choose another file name", reason, kind="warning")
+    return False
+
+
 def _check_new_name(parent: tk.Misc, name: str, dest: Path) -> bool:
-    """#72 / #73: True when *name* is given, would be listed and *dest* is free."""
+    """#72 / #73: True when *name* is given, is a file name (:func:`_typed_name_or_tell`), would be listed and
+    *dest* is free."""
     if not name:
         message_box.tell(parent, "Type a file name", "Type a name for the new file, then try again.", kind="warning")
         return False
-    if not _listed_or_tell(parent, dest.name):
+    # The typed name with the extension (``dest.name`` of ``input_sources/../x.sqlite`` would be ``x.sqlite``).
+    if not _typed_name_or_tell(parent, name + dest.suffix) or not _listed_or_tell(parent, dest.name):
         return False
     if dest.exists():
         message_box.tell(
@@ -173,18 +215,26 @@ def _ask_migration_choice(
     version: int | None,
     current_version: int,
 ) -> str:
-    """#64: ask how to handle an older Excel file that is being copied into the project.
+    """#64: ask how to handle an older Excel file that is being copied into the project.  An ``.ods`` is only
+    converted: FlexTool writes no ``.ods``, so it cannot be updated in place.
 
     Returns:
         ``"sqlite"`` to convert to Spine DB, ``"excel"`` to migrate and
         keep as Excel, or ``"cancel"`` to do nothing (Cancel, Escape and the window button).
     """
+    if filename.lower().endswith(".xlsx"):
+        how = ("Convert it to a database (recommended: the database editor can open it), or update the Excel file. "
+               "This changes the copy in the project; the file you chose stays as it is.")
+        buttons = (("Convert to database", "sqlite"), ("Update Excel", "excel"), ("Cancel", None))
+    else:
+        how = ("Convert it to a database: the database editor can open it. This changes the copy in the project; "
+               "the file you chose stays as it is.")
+        buttons = (("Convert to database", "sqlite"), ("Cancel", None))
     answer = message_box.ask(
         parent, "Upgrade this Excel file",
         _older_version_text(filename, version, current_version),
-        "Convert it to a database (recommended: the database editor can open it), or update the Excel file. "
-        "This changes the copy in the project; the file you chose stays as it is.",
-        buttons=(("Convert to database", "sqlite"), ("Update Excel", "excel"), ("Cancel", None)),
+        how,
+        buttons=buttons,
         docs=_DOCS_EXCEL,
     )
     return answer if answer is not None else "cancel"
@@ -203,6 +253,7 @@ class AddDialog(tk.Toplevel):
         convert_callback=None, update_xlsx_callback=None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Add input sources")
         self.result: bool = False
         self.old_convert_started: bool = False  # True if old FlexTool conversion was started
@@ -414,8 +465,8 @@ class AddDialog(tk.Toplevel):
             title="Select input source files",
             initialdir=str(initial_dir),
             filetypes=[
-                ("FlexTool inputs", "*.xlsx *.xlsm *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.xlsm *.ods"),
+                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
+                ("Excel files", "*.xlsx *.ods"),
                 ("SQLite databases", "*.sqlite"),
                 ("All files", "*"),
             ],
@@ -469,6 +520,9 @@ class AddDialog(tk.Toplevel):
                 if info.format == ExcelFormat.UNKNOWN:
                     _tell_unknown_excel(self, fp.name)
                     continue
+                if info.format == ExcelFormat.OLD_EXPORT:
+                    _tell_old_export(self, fp.name)
+                    continue
 
                 # For older files, ask how to handle migration before copying
                 if needs_migration:
@@ -481,11 +535,16 @@ class AddDialog(tk.Toplevel):
                     if migration_choice == "cancel":
                         continue
 
+            if not _supported_or_tell(self, fp):
+                continue
+
             # A typed name keeps the file's own extension; a typed copy of that extension is not doubled.
             name = fp.name
             if copy_name:
                 stem = copy_name[: -len(fp.suffix)] if copy_name.lower().endswith(fp.suffix.lower()) else copy_name
                 name = stem + fp.suffix
+                if not _typed_name_or_tell(self, name):
+                    continue
             if not _listed_or_tell(self, name):
                 continue
             dest = self._input_dir / name
@@ -568,8 +627,8 @@ class AddDialog(tk.Toplevel):
             title="Select external input source files",
             initialdir=str(initial_dir),
             filetypes=[
-                ("FlexTool inputs", "*.xlsx *.xlsm *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.xlsm *.ods"),
+                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
+                ("Excel files", "*.xlsx *.ods"),
                 ("SQLite databases", "*.sqlite"),
                 ("All files", "*"),
             ],
@@ -598,6 +657,9 @@ class AddDialog(tk.Toplevel):
                 if info.format == ExcelFormat.UNKNOWN:
                     _tell_unknown_excel(self, fp.name)
                     continue
+                if info.format == ExcelFormat.OLD_EXPORT:
+                    _tell_old_export(self, fp.name)
+                    continue
                 needs_migration = (
                     info.format == ExcelFormat.SPECIFICATION
                     or (
@@ -616,6 +678,9 @@ class AddDialog(tk.Toplevel):
                     buttons=(("Add anyway", "add"), ("Cancel", None)), kind="danger", docs=_DOCS_EXCEL,
                 ) != "add":
                     continue
+
+            if not _supported_or_tell(self, fp):
+                continue
 
             try:
                 name, _rel = self._input_source_mgr.add_external_ref(fp)
@@ -815,7 +880,7 @@ class AddDialog(tk.Toplevel):
         work.unlink(missing_ok=True)  # leftover of a crashed import
         old_sources: set[str] = set()
         if self._input_source_mgr is not None:
-            old_sources = {s.name for s in self._input_source_mgr._sources}
+            old_sources = {s.key for s in self._input_source_mgr._sources}
 
         db_url = sqlite_url_string(work)
         cmd = [
@@ -853,18 +918,7 @@ class AddDialog(tk.Toplevel):
             def _worker() -> None:
                 rc = 1
                 try:
-                    env = child_env(PYTHONUNBUFFERED="1")
-                    proc = subprocess.Popen(
-                        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        text=True, bufsize=1, cwd=str(self._flextool_root),
-                        env=env,
-                    )
-                    with mgr._lock:
-                        job.process = proc
-                    for line in proc.stdout:  # type: ignore[union-attr]
-                        mgr.append_stdout(job.job_id, line.rstrip("\n"))
-                    proc.wait()
-                    rc = proc.returncode
+                    rc = mgr.stream_child(job, cmd, cwd=self._flextool_root)
                     if rc != 0:
                         mgr.append_stdout(
                             job.job_id,
@@ -887,10 +941,7 @@ class AddDialog(tk.Toplevel):
                         # closed before the database existed).
                         main_window._refresh_input_sources()
                         main_window._autocheck_new_sources(old_sources)
-                    try:
-                        main_window.after(0, _show_new_source)
-                    except Exception:
-                        pass  # Main window may be gone
+                    main_window.post_to_main(_show_new_source)   # a worker thread never touches Tk
 
             threading.Thread(target=_worker, daemon=True).start()
 

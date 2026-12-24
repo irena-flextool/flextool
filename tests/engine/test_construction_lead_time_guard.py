@@ -33,7 +33,8 @@ from flextool.engine.input._solve_state import CommissioningLagError
 # Numeric period labels so an Int64 commission key string-matches the
 # Enum labels while casting to null against the Enum.
 PERIODS = ["1", "2", "3", "4"]
-YEARS = [0.0, 5.0, 8.0, 20.0]
+# The periods start at 0, 5, 8 and 20 years.
+YEARS_REPRESENTED = [5.0, 3.0, 12.0, 1.0]
 D_ENUM = pl.Enum(PERIODS)
 
 
@@ -58,10 +59,10 @@ class _StubSource:
 
 def _source() -> _StubSource:
     return _StubSource({
-        ("solve", "years_from_start"): pl.DataFrame({
+        ("solve", "years_represented"): pl.DataFrame({
             "name": ["s"] * len(PERIODS),
             "period": PERIODS,
-            "value": YEARS,
+            "value": YEARS_REPRESENTED,
         }),
     })
 
@@ -195,15 +196,22 @@ def test_build_commission_lf_surfaces_helper_error_when_lag_configured(
             _source_with_lead(6.0), "s", _ed_lf("nuke"), PERIODS, None)
 
 
-def test_build_commission_lf_swallows_helper_error_when_no_lag(
+def test_build_commission_lf_propagates_helper_error_when_no_lag(
         monkeypatch) -> None:
-    """No lead configured -> the helper would legitimately return None, so a
-    failure is swallowed to None (byte-parity for existing models)."""
+    """No lead configured: a helper failure is still a failure, never read as "no lag"."""
     monkeypatch.setattr(
         "flextool.engine.preprocess.params._existing.commissioning_year_lf",
         _raise_runtime)
-    assert _build_commission_lf(
-        _source(), "s", _ed_lf("nuke"), PERIODS, None) is None
+    with pytest.raises(RuntimeError, match="simulated commissioning_year_lf bug"):
+        _build_commission_lf(_source(), "s", _ed_lf("nuke"), PERIODS, None)
+
+
+def test_lag_configured_propagates_a_read_failure(monkeypatch) -> None:
+    """A failure reading construction_lead_time is not "no lag" (that would defeat CommissioningLagError)."""
+    monkeypatch.setattr(
+        "flextool.engine.preprocess.params._existing._per_entity_param_lf", _raise_runtime)
+    with pytest.raises(RuntimeError, match="simulated"):
+        _construction_lag_configured(_source_with_lead(6.0))
 
 
 def test_build_commission_lf_propagates_commissioning_lag_error(

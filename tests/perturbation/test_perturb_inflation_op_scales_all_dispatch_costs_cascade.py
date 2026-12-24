@@ -1,7 +1,6 @@
 """Tier 6 perturbation test #1 — operational inflation factor.
 
-Δ.22 — ported to the native-cascade harness.  Mutation targets
-``FlexData.p_inflation_op`` (dims ``(d,)``) directly.
+Mutation targets ``FlexData.p_inflation_op`` (dims ``(d,)``) directly.
 
 Predicted delta
 ---------------

@@ -32,7 +32,7 @@ import pytest
 pytestmark = pytest.mark.solver
 
 
-# Phase 3d: ``work_2day_stochastic_dispatch_full_storage`` was a renamed
+# ``work_2day_stochastic_dispatch_full_storage`` is a renamed
 # alias for the canonical ``2_day_stochastic_dispatch`` scenario in the
 # stochastics fixture.  The "_full_storage" suffix only distinguished it
 # from the no_storage variant on disk; the underlying scenario is the
@@ -67,7 +67,7 @@ def test_2day_stochastic_dispatch_full_storage_parity(scenario_run):
     sol = pb.solve()
     assert sol.optimal
 
-    # Γ.4: prefer golden_obj.json if present, fall back to parquet.
+    # Prefer golden_obj.json if present, fall back to parquet.
     from _golden import assert_obj_within
     assert_obj_within(sol.obj, work,
                        parquet_glob="v_obj__2day_dispatch.parquet")

@@ -979,7 +979,7 @@ def test_csv_reload_leaf_detector_ignores_non_imports(source: str, package: list
 # design_163.md §6's own text offers a "simpler" shortcut for (b) — "no such constants anywhere
 # in the file" — but that is NOT what's implemented here: ``read_highs_solution/`` and
 # ``write_outputs.py`` legitimately keep bare ``"solve_data"`` / ``"input"`` literals as
-# PROVIDER-KEY SELECTORS (``_provider_lookup``, ``_provider_lookup_df`` — e.g.
+# PROVIDER-KEY SELECTORS (``_provider_lookup``, ``_provider_get`` — e.g.
 # ``Path(work_folder) / "solve_data" / "enable_optional_outputs.csv"`` passed to
 # ``_provider_lookup``, never opened), landed correctly in 163-1..163-3. A blanket per-file ban on
 # the bare literal would false-positive on that already-correct code. The co-occurrence form

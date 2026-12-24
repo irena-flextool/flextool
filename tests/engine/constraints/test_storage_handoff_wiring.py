@@ -287,7 +287,7 @@ def test_fix_usage_producer_applies_slope(toy_storage_2t, tmp_path):
     # Build a minimal parent_handoff carrying plan_timesteps —
     # build_handoff_from_solution reads this when no CSV is present.  Use a
     # real SolveHandoff for typed attribute access, with the timesteps
-    # injected via a dynamic attribute (the field was retired in Phase 3
+    # injected via a dynamic attribute (the field is no longer declared,
     # but the consumer still falls back to ``getattr(parent_handoff,
     # "plan_timesteps", None)``).
     from flextool.engine.solve._handoff import SolveHandoff

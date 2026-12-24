@@ -1,10 +1,10 @@
-"""Token budgets by level and window (P3 §8 test 3; §4).
+"""Token budgets by level and window.
 
-Expected numbers are worked by hand from P3 §3.3, §4.1 and §4.3 (written out next to each assertion), not read
+Expected numbers are worked by hand from the budget rules (written out next to each assertion), not read
 from the code: the window classes give the result caps and the compaction rhythm, the small-window caps follow
-the §4.3 formula, a turn at those caps stays within 95 % of a 16 384-token window on float-heavy results, the
+the result-cap formula, a turn at those caps stays within 95 % of a 16 384-token window on float-heavy results, the
 output limit is at most a quarter of a known window, the free plan is automatic only for OpenRouter ``:free``
-models, and the compaction settings read ``null`` and P1's stored 6 / 2 as automatic.
+models, and the compaction settings read ``null`` and the earlier stored 6 / 2 as automatic.
 """
 from __future__ import annotations
 
@@ -28,7 +28,8 @@ def _plain(c: caps.Caps) -> tuple[int, int, int, int]:
 
 
 def test_the_small_window_caps_worked_check():
-    """P3 §4.3 with the shipped basic budget (prefix 5 000, output 4 096, six planned results: a part's calls) and
+    """The result-cap formula with the shipped basic budget (prefix 5 000, output 4 096, six planned results: a
+    part's calls) and
     the context block's reserve of 260 tokens (its model facts) at 16 384 tokens, keep 0: 16 384 − 5 000 − 4 096 −
     1 638.4 − min(4 000, 2 457.6) − 260 = 2 932; per call 2 932 / 1 / 6 = 488.7 tokens; × 1.5 = 733 characters,
     raised to the 2 000 floor; rows max(10, round(50 × 2 000 / 6 000 = 16.7)) = 17; results max(3, round(1.67)) =
@@ -157,13 +158,13 @@ def test_a_call_is_clamped_to_the_context_ceiling():
 
 
 def test_free_plan():
-    # Automatic: on only for an OpenRouter model whose id ends ":free" (P3-O2).
+    # Automatic: on only for an OpenRouter model whose id ends ":free".
     assert budget.free_tier_on("openrouter", "meta-llama/llama-3.3-70b-instruct:free", None)
     assert not budget.free_tier_on("openrouter", "meta-llama/llama-3.3-70b-instruct", None)
     assert not budget.free_tier_on("gemini", "gemini-2.5-flash", None)
     assert not budget.free_tier_on("openrouter", "x:free", False)
     assert budget.free_tier_on("gemini", "gemini-2.5-flash", True)
-    # Its numbers (§4.1 brackets, batching 2026-11-08): rounds 3 / 4 / 6 as before; per step the level's 3 / 8 / 8;
+    # Its numbers (batching 2026-11-08): rounds 3 / 4 / 6 as before; per step the level's 3 / 8 / 8;
     # calls a part the level's 6 / 16 / 30, at most rounds × per step (9 / 32 / 48); result caps at most medium.
     for tier, numbers in (("small", (3, 6, 3)), ("medium", (4, 16, 8)), ("large", (6, 30, 8))):
         b = resolve_budget(tier, 400_000, "model", local=False, free_tier=True)
@@ -174,7 +175,7 @@ def test_free_plan():
 
 
 def test_level_numbers():
-    """P3 §4.1 (basic's calls a part 3 → 6, batching 2026-11-08): rounds 3 / 8 / 12, calls per question part
+    """The level numbers (basic's calls a part 3 → 6, batching 2026-11-08): rounds 3 / 8 / 12, calls per question part
     6 / 16 / 30, per step 3 / 8 / 8, output 4 096 / 8 000 / 16 000, planned results 6 / 6 / 8, smallest window
     12 288 / 32 768 / 65 536."""
     got = {t: (b.max_rounds, b.max_calls_per_turn, b.max_calls_per_round, b.max_output_tokens, b.planned_calls,
@@ -209,7 +210,7 @@ def test_compaction_settings_are_automatic(tmp_path: Path):
     root.mkdir()
     path = root / "settings.json"
     for stored, expected in (({}, (None, None)), ({"compaction_every": None, "keep_recent_turns": None}, (None, None)),
-                             ({"compaction_every": 6, "keep_recent_turns": 2}, (None, None)),     # P1's /save
+                             ({"compaction_every": 6, "keep_recent_turns": 2}, (None, None)),     # an earlier /save
                              ({"compaction_every": 3, "keep_recent_turns": 1}, (3, 1)),
                              ({"compaction_every": 3, "keep_recent_turns": 2}, (3, None))):
         path.write_text(json.dumps({"format": 1, **stored}), encoding="utf-8")
@@ -239,7 +240,7 @@ def test_the_free_plan_hint_is_remembered_once_per_route(tmp_path: Path):
     assert math.isclose(budget.FIT_SHARE, 0.95)
 
 
-# --- replayed provider data and the correction window (review G11, C5-6) ----------------------------------------
+# --- replayed provider data and the correction window ----------------------------------------
 def _request(*messages):
     from flextool.assistant.llm_adapter import Request
 

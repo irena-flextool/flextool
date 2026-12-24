@@ -1,7 +1,5 @@
 """Tier 7 emission test — ``storage_state_start_binding`` row count.
 
-Δ.22 ported from MPS-parsing to direct polar_high ``Problem`` inspection.
-
 Invariant
 ---------
 The cascade emits ``storage_state_start_binding`` (see

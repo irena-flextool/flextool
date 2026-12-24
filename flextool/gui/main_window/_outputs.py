@@ -9,8 +9,6 @@ from pathlib import Path
 from flextool import project_paths
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.output_actions import OutputActionManager
-from flextool.gui.result_viewer import ResultViewer
-from flextool.gui.dialogs.plot_dialog import PlotDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app, open_folder
@@ -28,14 +26,6 @@ from flextool.gui.main_window._helpers import (
 class OutputsMixin:
     """The main window's outputs and result viewer."""
 
-    def _update_output_frame_style(self) -> None:
-        """No-op: the legacy tint of the Output actions LabelFrame is
-        gone since the File outputs box uses ttk.LabelFrame and inherits
-        the theme. Per-row ✓/✗ status icons make the "ready to act"
-        affordance visible without an extra colour cue.
-        """
-        return
-
     # ── Execution menu handler ───────────────────────────────────
 
     def _on_plot_menu(self) -> None:
@@ -47,6 +37,8 @@ class OutputsMixin:
             )
             return
         project_path = get_projects_dir() / self.current_project
+        from flextool.gui.dialogs.plot_dialog import PlotDialog  # plot_outputs and matplotlib: when first opened
+
         PlotDialog(self, project_path, self.project_settings)
 
     def _on_view_results(self) -> None:
@@ -62,7 +54,7 @@ class OutputsMixin:
     def _open_or_raise_result_viewer(self) -> None:
         """Open a new ResultViewer or raise an existing one.
 
-        Phase B contract: pressing the "Update view scenarios" / "Results
+        Contract: pressing the "Update view scenarios" / "Results
         viewer" button is the single source of truth for the viewer
         scenarios set.  We collect whatever is currently checked in the
         executed-scenarios tree, translate it to on-disk subdir names, and
@@ -89,6 +81,8 @@ class OutputsMixin:
             self._update_view_results_btn()
             return
 
+        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
+
         project_path = get_projects_dir() / self.current_project
         self._result_viewer = ResultViewer(
             master=self,
@@ -99,7 +93,7 @@ class OutputsMixin:
         )
         self._update_view_results_btn()
         # When the viewer closes, revert button text
-        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn())
+        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn(), add="+")
 
     def _main_window_checked_executed_subdirs(self) -> list[str]:
         """Return on-disk subdir names for currently-checked executed rows.
@@ -110,7 +104,7 @@ class OutputsMixin:
         tree order.  Used to derive the *desired viewer scenarios* set
         passed to :class:`ResultViewer` on cold-open or refresh.
         """
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         bare_owners = self.project_settings.bare_output_owners
         result: list[str] = []
         for item in self.executed_tree.get_children():
@@ -158,9 +152,9 @@ class OutputsMixin:
 
         - .sqlite files are used directly (possibly outside the project, for
           external references)
-        - .xlsx files use the converted .sqlite from intermediate/
+        - .xlsx files use their converted database (``project_paths.intermediate_db``)
         """
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         db_map: dict[str, Path] = {}
         if self.input_source_mgr is None:
             return db_map
@@ -171,8 +165,7 @@ class OutputsMixin:
             if source.file_type == "sqlite":
                 db_path = self.input_source_mgr.resolve_path(source)
             else:
-                stem = Path(source.name).stem
-                db_path = project_path / "intermediate" / f"{stem}.sqlite"
+                db_path = project_paths.intermediate_db(project_path, self.input_source_mgr.resolve_path(source))
 
             if db_path.is_file():
                 for scenario in source.scenarios:
@@ -189,7 +182,6 @@ class OutputsMixin:
         """Update the output status labels based on checked executed scenarios."""
         if not self.exec_scenario_mgr:
             self._reset_output_status()
-            self._update_output_frame_style()
             return
 
         # Gather checked (source_number, scenario_name) pairs from the executed tree
@@ -197,12 +189,11 @@ class OutputsMixin:
 
         if not checked_ids:
             self._reset_output_status()
-            self._update_output_frame_style()
             self._update_view_results_btn()
             return
 
         # Check per-scenario outputs (keyed by compound key)
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         outputs = self.exec_scenario_mgr.check_outputs(checked_ids)
         checked_keys = [format_key(sn, name) for sn, name in checked_ids]
 
@@ -241,25 +232,24 @@ class OutputsMixin:
         # button itself is clickable to (re-)generate.
         for key, has_output in status_map.items():
             if has_output:
-                self._output_spinners[key].configure(text=_GEN_EXISTS)
+                self.output_status_labels[key].configure(text=_GEN_EXISTS)
                 if key in self.output_action_btns:
                     self.output_action_btns[key].configure(style="Output.TButton")
             elif key in self._output_action_failed:
-                self._output_spinners[key].configure(text=_GEN_FAILED)
+                self.output_status_labels[key].configure(text=_GEN_FAILED)
                 if key in self.output_action_btns:
                     self.output_action_btns[key].configure(style="Output.Grey.TButton")
             else:
-                self._output_spinners[key].configure(text=_GEN_PENDING)
+                self.output_status_labels[key].configure(text=_GEN_PENDING)
                 if key in self.output_action_btns:
                     self.output_action_btns[key].configure(style="Output.Grey.TButton")
 
-        self._update_output_frame_style()
         self._update_view_results_btn()
 
     def _reset_output_status(self) -> None:
         """Reset all output status indicators to the default blank state."""
         for key in self._output_display_names:
-            self._output_spinners[key].configure(text=_GEN_PENDING)
+            self.output_status_labels[key].configure(text=_GEN_PENDING)
             if key in self.output_action_btns:
                 self.output_action_btns[key].configure(style="Output.Grey.TButton")
 
@@ -334,7 +324,7 @@ class OutputsMixin:
     @safe_callback
     def _on_gen_comp_plots(self) -> None:
         """Generate comparison plots for checked executed scenarios."""
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         ids = self._start_output_action("comp_plots")
         if ids and self.output_action_mgr:
             self.project_settings.comp_plots_scenarios = [
@@ -346,12 +336,15 @@ class OutputsMixin:
     @safe_callback
     def _on_gen_comp_excel(self) -> None:
         """Generate comparison Excel for checked executed scenarios."""
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         ids = self._start_output_action("comp_excel")
         if ids and self.output_action_mgr:
             self.project_settings.comp_excel_scenarios = [
                 format_key(sn, name) for sn, name in ids
             ]
+            # The workbook it writes into the project folder (its name gives the number of folders compared).
+            self.project_settings.comp_excel_workbook = project_paths.comparison_workbook(
+                len(self.output_action_mgr.comparison_folders(ids)))
             self._save_current_settings()
             self.output_action_mgr.run_comparison_excel(ids)
 
@@ -375,7 +368,7 @@ class OutputsMixin:
 
     def _start_spinner(self, key: str) -> None:
         """Start an animated hourglass spinner next to the output action button."""
-        label = self._output_spinners.get(key)
+        label = self.output_status_labels.get(key)
         if label is None:
             return
         self._animate_spinner(key, 0)
@@ -388,13 +381,13 @@ class OutputsMixin:
                 self.after_cancel(timer_id)
             except Exception:
                 pass
-        label = self._output_spinners.get(key)
+        label = self.output_status_labels.get(key)
         if label is not None:
             label.configure(text=_GEN_PENDING)
 
     def _animate_spinner(self, key: str, frame_idx: int) -> None:
         """Update the spinner label to the next animation frame."""
-        label = self._output_spinners.get(key)
+        label = self.output_status_labels.get(key)
         if label is None or not self.winfo_exists():
             return
         char = _SPINNER_FRAMES[frame_idx % len(_SPINNER_FRAMES)]
@@ -403,6 +396,25 @@ class OutputsMixin:
         self._spinner_timer_ids[key] = self.after(
             500, self._animate_spinner, key, next_idx
         )
+
+    def _record_auto_comparison(self, project_path: Path, folders: list[str], plots: bool,
+                                workbook: str | None) -> None:
+        """Record the comparison the execution manager made after a batch (on the Tk thread): the keys of its
+        *folders* as the scenarios of the comparison pngs (*plots*) and of the workbook (*workbook*, relative to
+        the project, else ``None``).  Ignored when the project changed since (the manager was another project's)."""
+        from flextool.scenario_key import folder_key
+
+        if not self.current_project or get_projects_dir() / self.current_project != project_path:
+            return
+        parquet = project_paths.parquet_dir(project_path)
+        keys = [folder_key(parquet / f, self.project_settings.bare_output_owners) for f in folders]
+        if plots:
+            self.project_settings.comp_plots_scenarios = keys
+        if workbook is not None:
+            self.project_settings.comp_excel_scenarios = list(keys)
+            self.project_settings.comp_excel_workbook = workbook
+        self._save_current_settings()
+        self._update_output_status()
 
     def _on_output_action_complete(self, action_name: str, success: bool) -> None:
         """Callback from OutputActionManager when an action finishes.
@@ -416,11 +428,11 @@ class OutputsMixin:
         self._stop_spinner(action_name)
         if not success:
             self._output_action_failed.add(action_name)
-        if action_name in self._output_spinners:
+        if action_name in self.output_status_labels:
             if success:
-                self._output_spinners[action_name].configure(text=_GEN_EXISTS)
+                self.output_status_labels[action_name].configure(text=_GEN_EXISTS)
             else:
-                self._output_spinners[action_name].configure(text=_GEN_FAILED)
+                self.output_status_labels[action_name].configure(text=_GEN_FAILED)
         if action_name in self.output_status_labels:
             self.output_status_labels[action_name].configure(state="normal")
         self._update_output_status()
@@ -463,7 +475,7 @@ class OutputsMixin:
         ids = self._get_checked_executed_ids()
         if not ids:
             return
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         project_path = get_projects_dir() / self.current_project
         if len(ids) == 1:
             subdir = resolve_subdir_for_read(
@@ -493,7 +505,7 @@ class OutputsMixin:
 
     @safe_callback
     def _on_show_comp_excel(self) -> None:
-        """Open the first .xlsx from output_plot_comparisons/."""
+        """Open the comparison workbook the last comparison wrote (recorded as ``comp_excel_workbook``)."""
         if not self.current_project:
             return
         mgr = self._ensure_output_action_mgr()
@@ -529,7 +541,7 @@ class OutputsMixin:
             return
 
         source_name = results_db.name
-        if self.db_editor_mgr.is_editor_running(source_name):
+        if self.db_editor_mgr.is_editor_running(results_db):
             # Already open in a Spine DB Editor we launched — don't spawn a
             # duplicate window (there is no row button here to flash).
             message_box.tell(
@@ -538,7 +550,7 @@ class OutputsMixin:
             )
             return
         db_url = sqlite_url_string(results_db)
-        proc = self.db_editor_mgr.open_database(db_url, source_name)
+        proc = self.db_editor_mgr.open_database(db_url, results_db)
         if proc is None:
             # Spine Toolbox not installed here: inform the user, point at
             # 'Update FlexTool', and offer the system default .sqlite app
@@ -549,7 +561,7 @@ class OutputsMixin:
                 f"The Spine DB Editor, which opens {source_name}",
             )
             if choice == "update":
-                self._on_update_flextool(preselect_toolbox=True)
+                self._on_update_flextool()
             elif choice == "other":
                 try:
                     open_file_in_default_app(results_db)
@@ -559,15 +571,15 @@ class OutputsMixin:
         # The Spine DB editor was launched, but an incomplete Spine
         # Toolbox install can still crash it on startup. Check shortly after
         # launch and explain the failure instead of leaving a silent no-op.
-        self.after(2000, self._check_db_editor_launch, proc, source_name)
+        self.after(2000, self._check_db_editor_launch, proc, source_name, results_db)
 
     # ── View scenario plots (from executed_tree view column) ──────
 
-    def _view_scenario_plots(self, scenario_name: str, source_number: int | None = None) -> None:
-        """Open the ResultViewer in single mode focused on *scenario_name*.
+    def _view_scenario_plots(self, source_number: int, scenario_name: str) -> None:
+        """Open the ResultViewer in single mode on the result folder of ``(source_number, scenario_name)``.
 
-        When *source_number* is given, matches on ``(source_number, scenario_name)``
-        so same-named scenarios from different sources don't alias.
+        The row is matched on both, so same-named scenarios from different sources don't alias, and the viewer
+        selects the row's folder (``scenario_key.resolve_subdir_for_read``): its list holds folders.
 
         If the scenario is already part of the viewer set (its row is
         checked in executed_tree), this is a pure single-view: the
@@ -575,23 +587,16 @@ class OutputsMixin:
         If it isn't checked yet, we auto-check it and go through the
         rebuild path so the new scenario shows up everywhere.
         """
+        from flextool.scenario_key import resolve_subdir_for_read
+
         if not self.current_project:
             return
         target_item: str | None = None
         for item in self.executed_tree.get_children():
             values = self.executed_tree.item(item, "values")
-            if not values:
-                continue
-            if values[2] != scenario_name:
-                continue
-            if source_number is not None:
-                try:
-                    if int(values[1]) != source_number:
-                        continue
-                except (ValueError, IndexError):
-                    continue
-            target_item = item
-            break
+            if values and values[2] == scenario_name and str(values[1]) == str(source_number):
+                target_item = item
+                break
 
         if target_item is not None and not self._executed_row_checkable(target_item):
             self._open_run_log(target_item)
@@ -610,7 +615,8 @@ class OutputsMixin:
             self._open_or_raise_result_viewer()
 
         if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.show_scenario_in_single_mode(scenario_name)
+            self._result_viewer.show_scenario_in_single_mode(
+                resolve_subdir_for_read(self.project_settings.bare_output_owners, source_number, scenario_name))
 
     def _open_result_viewer_no_rebuild(self) -> None:
         """Open or raise the ResultViewer without triggering a rebuild.
@@ -631,6 +637,8 @@ class OutputsMixin:
             self._update_view_results_btn()
             return
 
+        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
+
         project_path = get_projects_dir() / self.current_project
         self._result_viewer = ResultViewer(
             master=self,
@@ -640,4 +648,4 @@ class OutputsMixin:
             desired_viewer_scenarios=None,
         )
         self._update_view_results_btn()
-        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn())
+        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn(), add="+")

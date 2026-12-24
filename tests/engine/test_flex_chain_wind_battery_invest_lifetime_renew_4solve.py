@@ -7,11 +7,8 @@ threads an in-memory handoff between sub-solves.
 
 The parity assertion is the same — polar_high's objective should match
 flextool's parquet at every sub-solve to machine precision — but the
-driver is now the chain runner rather than ad-hoc per-sub-solve
-fixture wiring.
-
-Δ.12e — migrated from the legacy file-symlink ``run_chain(work)`` driver
-to the native ``run_chain_from_db(db, scenario)`` entry point.
+driver is the chain runner (``run_chain_from_db(db, scenario)``) rather
+than ad-hoc per-sub-solve fixture wiring.
 """
 from __future__ import annotations
 

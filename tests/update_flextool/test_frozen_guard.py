@@ -15,7 +15,7 @@ import pytest
 from spinedb_api import DatabaseMapping
 
 from flextool.cli import cmd_freeze_database, cmd_migrate_database
-from flextool.cli.cmd_execute_flextool_workflow import migrate_input_if_needed
+from flextool.update_flextool.migrate_before_run import migrate_before_run
 from flextool.engine.input._db_reader import check_version
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.gui.data_models import ProjectSettings
@@ -169,6 +169,21 @@ def test_a_frozen_current_database_is_left_unchanged(tmp_path: Path, current_db_
     assert fz.sha256_of(db) == digest
 
 
+def test_cli_new_database_leaves_no_copies_and_prints_each_step(tmp_path: Path, capsys) -> None:
+    """A database just built (here at version 84, before the kept-copy version 85): ``--new-database`` migrates it
+    to the current version with no safety copy (``.premigration.bak``) and no kept copy (``.v84.bak``) beside it, and
+    prints one line per step, 84 → 85 first."""
+    db = tmp_path / "built.sqlite"
+    migrate_database(json_to_db(SEED, db), up_to=84)
+    capsys.readouterr()
+    assert cmd_migrate_database.main([str(db), "--new-database"]) == 0
+    assert fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["built.sqlite"]
+    out = capsys.readouterr().out
+    assert f"Migrating from data version 84 to 85 (target {FLEXTOOL_DB_VERSION})" in out
+    assert out.count("Migrating from data version") == FLEXTOOL_DB_VERSION - 84
+
+
 # ── 3. GUI planning and the in-place upgrade ──────────────────────────
 
 
@@ -254,17 +269,17 @@ def test_allowed_in_place_upgrade_keeps_the_marker(tmp_path: Path, old_db_templa
 def test_workflow_migrates_an_old_database_but_not_a_frozen_one(tmp_path: Path, old_db_template: Path,
                                                                current_db_template: Path) -> None:
     db = _copy(old_db_template, tmp_path / "plain")
-    assert migrate_input_if_needed(f"sqlite:///{db}") == OLD
+    assert migrate_before_run(f"sqlite:///{db}") == OLD
     assert fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION
     current = _copy(current_db_template, tmp_path / "current")
     digest = fz.sha256_of(current)
-    assert migrate_input_if_needed(str(current)) is None
+    assert migrate_before_run(str(current)) is None
     assert fz.sha256_of(current) == digest
     frozen = _copy(old_db_template, tmp_path / "frozen")
     _mark_frozen(frozen)
     digest = fz.sha256_of(frozen)
     with pytest.raises(fz.FrozenDatabaseError):
-        migrate_input_if_needed(str(frozen))
+        migrate_before_run(str(frozen))
     assert fz.sha256_of(frozen) == digest
 
 
@@ -404,7 +419,7 @@ def test_an_older_spinedb_schema_is_migrated_and_the_engine_explains_it(tmp_path
     assert not fz.schema_outdated_ro(db) and fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION
 
     workflow = _copy(old_schema_db_template, tmp_path / "workflow")
-    assert migrate_input_if_needed(str(workflow)) == FLEXTOOL_DB_VERSION
+    assert migrate_before_run(str(workflow)) == FLEXTOOL_DB_VERSION
     assert not fz.schema_outdated_ro(workflow)
 
     # A frozen one: not touched without consent; a migrated copy has the new schema.
@@ -436,7 +451,10 @@ def _set_version(path: Path, version: int) -> None:
 
 
 def test_a_newer_database_is_left_alone_and_the_engine_asks_for_an_update(tmp_path: Path,
-                                                                         current_db_template: Path) -> None:
+                                                                         current_db_template: Path, capsys) -> None:
+    """A newer (here also frozen) database: the window plans nothing for it, the migration refuses it with exit 1
+    and the newer-version message (also with ``--allow-migrate-frozen``), the file is unchanged, the engine asks for
+    an update."""
     import logging
 
     newer = FLEXTOOL_DB_VERSION + 1
@@ -448,8 +466,10 @@ def test_a_newer_database_is_left_alone_and_the_engine_asks_for_an_update(tmp_pa
     assert mgr.plan_db_migrations()[2] == []
     (source,) = mgr.refresh()
     assert source.status != "frozen_old" and "older version" not in source.frozen_note
-    assert cmd_migrate_database.main([str(db)]) == 0
-    assert cmd_migrate_database.main([str(db), "--allow-migrate-frozen"]) == 0
+    capsys.readouterr()
+    assert cmd_migrate_database.main([str(db)]) == 1
+    assert cmd_migrate_database.main([str(db), "--allow-migrate-frozen"]) == 1
+    assert capsys.readouterr().err.count(f"data version {newer}, newer than this FlexTool") == 2
     assert fz.sha256_of(db) == digest
     with open_database_mapping(f"sqlite:///{db}") as mapping:
         with pytest.raises(FlexToolConfigError, match="newer than this FlexTool.*Update FlexTool"):
@@ -550,14 +570,16 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
     _copy(old_schema_db_template, mgr.input_dir, "schema.sqlite")
     (mgr.input_dir / "junk.sqlite").write_bytes(b"not a database" * 100)
     mgr.refresh()
-    scenarios = [ScenarioInfo(name="s", source_number=i, source_name=name) for i, name in
+    scenarios = [ScenarioInfo(name="s", source_number=i, source_name=name, source_path=mgr.input_dir / name)
+                 for i, name in
                  enumerate(("current.sqlite", "old.sqlite", "schema.sqlite", "junk.sqlite", "book.xlsx"), 1)]
     host = SimpleNamespace(input_source_mgr=mgr)
     stale = mw.MainWindow._sqlite_sources_not_current(host, scenarios)
+    # By the source's file (two sources may share a name).
     assert stale == {
-        "old.sqlite": f"FlexTool data version {OLD}, this FlexTool needs {FLEXTOOL_DB_VERSION}",
-        "schema.sqlite": "older SpineDB schema",
-        "junk.sqlite": "could not read the FlexTool version",
+        mgr.input_dir / "old.sqlite": f"FlexTool data version {OLD}, this FlexTool needs {FLEXTOOL_DB_VERSION}",
+        mgr.input_dir / "schema.sqlite": "older SpineDB schema",
+        mgr.input_dir / "junk.sqlite": "could not read the FlexTool version",
     }
 
     warnings: list[str] = []
@@ -569,6 +591,31 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
     assert [s.source_name for s in runnable] == ["current.sqlite", "old.sqlite", "book.xlsx"]
     assert "schema.sqlite (older SpineDB schema)" in warnings[0]
     assert "junk.sqlite (could not read the FlexTool version)" in warnings[0]
+
+
+def test_pre_run_filter_tells_to_update_flextool_for_a_newer_source(
+        tmp_path: Path, current_db_template: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A source at data version FLEXTOOL_DB_VERSION + 1 (made by a newer FlexTool): its scenario is left out and
+    the box says to update FlexTool, as the docs promise (before: "Upgrade them", which cannot help)."""
+    from types import SimpleNamespace
+
+    from flextool.gui import main_window as mw
+    from flextool.gui.main_window import _execution
+    from flextool.gui.data_models import ScenarioInfo
+
+    mgr = _project(tmp_path)
+    newer = _copy(current_db_template, mgr.input_dir, "newer.sqlite")
+    _set_version(newer, FLEXTOOL_DB_VERSION + 1)
+    scenarios = [ScenarioInfo(name="s", source_number=1, source_name="newer.sqlite", source_path=newer)]
+    host = SimpleNamespace(input_source_mgr=mgr, _refresh_input_sources=lambda: None)
+    host._sqlite_sources_not_current = lambda s: mw.MainWindow._sqlite_sources_not_current(host, s)
+    assert host._sqlite_sources_not_current(scenarios) == {
+        newer: f"FlexTool data version {FLEXTOOL_DB_VERSION + 1}, newer than this FlexTool ({FLEXTOOL_DB_VERSION})"}
+    told: list[str] = []
+    monkeypatch.setattr(_execution.message_box, "tell", lambda _p, _t, *text, **_kw: told.append("\n".join(text)))
+    assert mw.MainWindow._migrate_sources_before_run(host, scenarios) == []
+    assert "made by a newer FlexTool" in told[0] and "Update FlexTool" in told[0]
+    assert "Upgrade them" not in told[0]
 
 
 # ── 10. a stale materialized canonical database is rebuilt (review SHOULD 6) ──

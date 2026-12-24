@@ -23,7 +23,7 @@ MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 # Excel whitelist (e.g. handled by a dedicated writer or never user-editable).
 # Keys are entity-class names; values are the param names to exclude.
 WHITELIST_EXEMPT_PARAMS: dict[str, set[str]] = {
-    "model": {"version"},  # written by write_version_sheet, not a user param
+    "model": {"version"},  # written on the navigate sheet, not a user param
 }
 
 
@@ -313,8 +313,6 @@ class TestExportProducesValidExcel:
     def test_all_expected_sheets_exist(self, exported_workbook: openpyxl.Workbook, sheet_specs: list[SheetSpec]) -> None:
         wb_sheets = set(exported_workbook.sheetnames)
         spec_sheets = {s.sheet_name for s in sheet_specs}
-        # 'version' is generated as a spec but written separately — exclude from check
-        spec_sheets.discard("version")
         missing = spec_sheets - wb_sheets
         assert not missing, f"Missing sheets in exported workbook: {missing}"
 
@@ -646,7 +644,7 @@ class TestSplitParamsSchemaSync:
 
 
 # ---------------------------------------------------------------------------
-# Phase B: ladder routing for facet-leaf parameters (price/quantity)
+# Ladder routing for facet-leaf parameters (price/quantity)
 # ---------------------------------------------------------------------------
 
 
@@ -1521,20 +1519,6 @@ class TestRepGroupFlagRoundTrip:
         )
 
 
-def test_period_only_params_name_schema_definitions_with_a_map_type() -> None:
-    """Every ``period_only_params`` entry names a parameter of the schema that can hold a map (a stale entry, e.g.
-    one left on ``group`` after a parameter moved to ``flowGroup``, would leave the real one on the time-series
-    sheets)."""
-    import json
-
-    with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        schema = json.load(f)
-    maps = {(cls, name) for cls, name, type_name, _rank in schema["parameter_types"] if type_name == "map"}
-    stale = [(cls, name) for cls, names in load_settings()["period_only_params"].items() for name in names
-             if (cls, name) not in maps]
-    assert not stale, stale
-
-
 @pytest.fixture(scope="module")
 def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list[str]]:
     from spinedb_api import Array, Map, from_database, to_database
@@ -1612,3 +1596,67 @@ class TestMarketStagesRoundTrip:
     def test_the_reserve_release_survives(self, market_round_trip) -> None:
         assert "reserve" in market_round_trip[1]
         assert market_round_trip[0][("primary", "realization_release_method")] == "release"
+
+
+class TestCellWritingShortcuts:
+    """The shortcuts of the export's bulk work write the cells and classify the values as before."""
+
+    def test_index_texts_are_the_per_index_conversion(self) -> None:
+        import numpy as np
+        from spinedb_api import Map
+        from flextool.export_to_tabular.excel_writer._common import _index_texts, _to_native
+        # spinedb_api holds a Map's text indexes as a NumPy text array; other indexes are converted one by one.
+        texts = Map(["t01", "t02"], [1.0, 2.0]).indexes
+        assert isinstance(texts, np.ndarray) and texts.dtype.kind == "U"
+        for indexes in (texts, [np.float64(1.5), 2, "p2030", np.str_("t3")]):
+            converted = _index_texts(indexes)
+            assert converted == [str(_to_native(i)) for i in indexes]
+            assert all(type(t) is str for t in converted)
+
+    def test_a_value_is_classified_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from types import SimpleNamespace
+        from spinedb_api import Map
+        from flextool.export_to_tabular.excel_writer._common import IndexClassifier
+        steps = [f"t{i:04d}" for i in range(1, 6)]
+        series = Map(steps, [1.0] * 5)
+        periods = Map(["p2030"], [1.0])
+        contents = SimpleNamespace(parameter_values={
+            ("timeline", ("tl",), "timestep_duration", "Base"): Map(steps, [1.0] * 5),
+            ("solve", ("s",), "years_represented", "Base"): Map(["p2030"], [1.0]),
+        })
+        classifier = IndexClassifier(contents)
+        calls: list[object] = []
+        classify = IndexClassifier._classify
+        monkeypatch.setattr(IndexClassifier, "_classify", lambda self, v: calls.append(v) or classify(self, v))
+        # The steps of the timeline make a time series, the solve's period a periodic value; asked twice each.
+        assert [classifier.is_time_indexed(v) for v in (series, periods, series, periods)] == [True, False] * 2
+        assert calls == [series, periods]
+
+    def test_write_row_makes_the_cells_of_ws_cell(self) -> None:
+        from flextool.export_to_tabular.excel_writer._common import _write_row
+        values = [1.5, None, "text", 7, "", True]
+        by_row = openpyxl.Workbook().active
+        _write_row(by_row, 4, 2, values)
+        by_cell = openpyxl.Workbook().active
+        for col, value in enumerate(values, start=2):
+            if value is not None:
+                by_cell.cell(row=4, column=col, value=value)
+        # No cell for None (column 3); the rest with the same value and type.
+        assert sorted(by_row._cells) == sorted(by_cell._cells) == [(4, 2), (4, 4), (4, 5), (4, 6), (4, 7)]
+        for key, cell in by_cell._cells.items():
+            assert (by_row._cells[key].value, by_row._cells[key].data_type) == (cell.value, cell.data_type)
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_the_collector_pause_restores_its_state(self, enabled: bool) -> None:
+        import gc
+        import importlib
+        module = importlib.import_module("flextool.export_to_tabular.export_to_excel")
+        was = gc.isenabled()
+        try:
+            gc.enable() if enabled else gc.disable()
+            with pytest.raises(RuntimeError), module._no_cycle_collection():
+                assert not gc.isenabled()
+                raise RuntimeError("an export failing halfway")
+            assert gc.isenabled() == enabled
+        finally:
+            gc.enable() if was else gc.disable()

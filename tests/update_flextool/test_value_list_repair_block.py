@@ -12,7 +12,7 @@ Every database is a made-up copy of the schema database (``_value_list_cases``).
   single_solve, ``unit.conversion_method`` constant_efficiency, ``node.storage_binding_method``
   bind_forward_only;
 - a commit added after the last version commit with a comment of the user's ("Updated") is a hand edit; one with
-  ``db_migration.REFRESH_COMMIT`` is FlexTool's own.
+  ``list_default_restore.REFRESH_COMMIT`` (the current-version refresh of 4.8.0) is FlexTool's own.
 
 The expected texts are the design's text parts (§1c table and the addendum) filled in by hand.
 """
@@ -21,7 +21,6 @@ from __future__ import annotations
 import contextlib
 from pathlib import Path
 
-from flextool.update_flextool import db_migration as dbm
 from flextool.update_flextool import frozen as fz
 from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool import value_list_repair as vr
@@ -123,7 +122,7 @@ def test_a_default_changed_by_hand_is_kept(tmp_path, schema_db_url) -> None:
     assert {s.cls: s.suggestion for s in found if s.kind == vs.DEFAULT}["unit"] == "set:not_allowed"
 
     refreshed = make_hit(tmp_path, schema_db_url, name="refresh.sqlite")
-    _by_hand(refreshed.path, ("unit",), dbm.REFRESH_COMMIT)
+    _by_hand(refreshed.path, ("unit",), ldr.REFRESH_COMMIT)
     _, found = _analyse(refreshed.path, tmp_path, "s3")
     assert {(s.label, s.suggestion) for s in found} == {(vs.SHIPPED, "set:not_allowed")}
 

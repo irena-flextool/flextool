@@ -1,9 +1,9 @@
-"""Plot axis labels follow the nodes' ``unit_of_measure`` (unit_of_measure WP3, ``plot_outputs.unit_labels``).
+"""Plot axis labels follow the nodes' ``unit_of_measure`` (``plot_outputs.unit_labels``).
 
 * The power/energy labels of ``default_plots.yaml`` are unit templates; filled for MWh they give exactly the
   labels of 4.2 (the snapshot below was taken from the literal labels before the change).
 * A label has a unit token exactly when its table follows its nodes (``UNIT_SOURCE``, not a power feature of
-  ``DEFAULT_UNITS_ONLY``): reserves, inertia, non-synchronous share and capacity margin stay in MW (critique M1).
+  ``DEFAULT_UNITS_ONLY``): reserves, inertia, non-synchronous share and capacity margin stay in MW.
 * With a node in m3, a subplot per node gets that node's unit, a stack over nodes of different units gets
   "Mixed units of measure!", and the direct (PNG) path and the plan (viewer) path agree.
 """

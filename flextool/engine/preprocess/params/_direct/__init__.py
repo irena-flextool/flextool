@@ -1,4 +1,4 @@
-"""First wave of Direct Param helpers (Γ.1).
+"""Direct Param helpers.
 
 Each function in this module takes an :class:`InputSource` and returns
 a single :class:`polar_high.Param` (or, for entity-only sets, a
@@ -17,10 +17,8 @@ plugin is the boundary).  Helpers that compose multiple
 before a single ``.collect()`` at the end.  Single-call helpers stay
 eager (no compositional benefit from going lazy).
 
-The full sweep into the flex_data loaders is Γ.2/Γ.3; Γ.1 wires only the chosen
-representative subset.  Each helper is here so a future helper-by-
-helper migration replaces the corresponding CSV branch in the flex_data loaders
-with a one-line call to the function below.
+Each helper replaces the corresponding CSV branch of the flex_data loaders
+with a one-line call.
 
 Modules
 -------

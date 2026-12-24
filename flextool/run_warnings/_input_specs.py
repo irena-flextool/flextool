@@ -449,21 +449,18 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** use one commodity per unit of measure."),
     _w("W-0402", "reference_node is not a member of its DC power-flow group; ignored",
        "DC power flow reference node outside the group", _DC,
-       "The group's `reference_node` is not a member node of the group, so the reference node is chosen "
-       "automatically (the node with the largest existing capacity of each connected part). The case is named as "
-       "(group, node).\n\n"
+       "The group's `reference_node` is not a member node of the group, so it is ignored: the network gets the "
+       "`reference_node` of another group in it, or the node with the largest existing capacity. The case is "
+       "named as (group, node).\n\n"
        "**How to fix:** name a member node of the group, or remove `reference_node`."),
     _w("W-0403", "reference node of a DC power-flow network chosen automatically",
        "DC power flow reference node chosen automatically", _DC,
-       "The group has no `reference_node`, so each connected part of its network gets the node with the largest "
-       "existing capacity as its reference (voltage angle 0). The case is named as (group, node).\n\n"
+       "No DC power-flow group of the network names a `reference_node`, so the connected network (the lines of "
+       "every `dc_power_flow_with_angles` group: groups that share a node are one network) gets the node with "
+       "the largest existing capacity as its reference (voltage angle 0; on a tie the first by name). The case "
+       "is named as (the network's groups, node).\n\n"
        "**How to fix:** nothing; set `reference_node` to choose it yourself.",
        severity=NOTE),
-    _w("W-0404", "line of a DC power-flow group has no or zero reactance; no susceptance",
-       "DC power-flow line without reactance", _DC,
-       "A line of a `dc_power_flow_with_angles` group needs a non-zero `reactance` for its susceptance; without "
-       "it the line gets no power-flow equation. The debug log says which.\n\n"
-       "**How to fix:** give the connection a non-zero `reactance`."),
     _w("W-0405", "line of a DC power-flow group has zero existing capacity; big-M needed",
        "DC power-flow line without existing capacity", _DC,
        "A DC power-flow line with zero existing capacity needs big-M constraints. The debug log gives the "

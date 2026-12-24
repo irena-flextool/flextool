@@ -7,24 +7,40 @@ compares it against.  Both read years through the identical
 byte-copy of its anchor, carrying the anchor's year) must receive the
 EXACT same lag as its anchor.
 
-This is exercised with a branch-copied calendar: ``p2035`` and its fan
-member ``p2035_low`` share year 15; ``p2040`` / ``p2040_low`` share year
-20.  An order at ``p2035_low`` must produce the same commissioning year
+This is exercised with a branch-copied calendar, given as a solve with branch
+periods gets it: the walker provider armed for the solve
+(``_invest_apply._FAN_WALK_PROVIDER``) carries ``solve_data/p_years_d``, which
+copies each label's year onto its fan members.  ``p2035`` and its fan member
+``p2035_low`` share year 15; ``p2040`` / ``p2040_low`` share year 20.  An order at ``p2035_low`` must produce the same commissioning year
 and the same alive set as an order at ``p2035`` — proving both landed on
 one calendar (a pure variable-value check would not).
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import polars as pl
+import pytest
 
 from flextool.engine.preprocess.params._cohorts import invest_alive, invest_cohorts
+from flextool.engine.preprocess.params._derived import _invest_apply
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
 # h2020 is HISTORY (not in period_in_use); the two p2035 siblings share
 # year 15, the two p2040 siblings share year 20 (branch byte-copies).
 VOCAB = ["h2020", "p2035", "p2035_low", "p2040", "p2040_low"]
 YEARS = [0.0, 15.0, 15.0, 20.0, 20.0]
 PIU = ["p2035", "p2035_low", "p2040", "p2040_low"]
+
+
+@pytest.fixture(autouse=True)
+def _branch_calendar(monkeypatch) -> None:
+    """Arm the walker provider as the solve boundary does for a solve with branch periods."""
+    provider = FlexDataProvider()
+    provider.put("solve_data/p_years_d", pl.DataFrame({"period": VOCAB, "value": YEARS}))
+    monkeypatch.setattr(_invest_apply, "_FAN_WALK_PROVIDER", provider)
+    monkeypatch.setattr(_invest_apply, "_FAN_WALK_WORKDIR", Path("work"))
 
 
 class _StubSource:
@@ -52,10 +68,6 @@ def _source(method="next_seam", lead=3.0, entity="nuke"):
     return _StubSource(
         {"unit": pl.DataFrame({"name": [entity]})},
         {
-            ("solve", "years_from_start"): pl.DataFrame({
-                "name": ["s"] * len(VOCAB),
-                "period": VOCAB, "value": YEARS,
-            }),
             ("unit", "lifetime_method"): pl.DataFrame(
                 {"name": [entity], "value": ["reinvest_automatic"]}),
             ("unit", "construction_lead_time"): pl.DataFrame(
@@ -75,7 +87,9 @@ def _yr_c(src, order):
 def _alive(src, order):
     ed = pl.DataFrame({"e": ["nuke"], "d": [order]})
     commission_lf = commissioning_year_lf(src, "s", ed.lazy(), PIU)
-    _, alive = invest_cohorts(src, "s", ed, PIU, commission_lf=commission_lf)
+    # As the per-solve emit calls it: with the solve's workdir and provider.
+    _, alive = invest_cohorts(src, "s", ed, PIU, _invest_apply._fan_walk_workdir(),
+                              provider=_invest_apply._fan_walk_provider(), commission_lf=commission_lf)
     edd = invest_alive(alive)
     return sorted(edd.filter(pl.col("d_invest") == order)["d"].to_list())
 

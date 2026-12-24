@@ -11,6 +11,8 @@ by a name taken from its presets, and two variables other programs read).  The c
   ``os.environ[...]`` / ``.get`` / ``.setdefault`` / ``.pop`` / ``os.getenv`` / ``in os.environ`` -- is
   registered, except a few system variables FlexTool reads but does not define;
 * every ``FLEXTOOL_*`` name the test suite reads is registered (test-only knobs go to ``docs/dev/testing.md``);
+* every ``FLEXTOOL_*`` name a developer script under ``tools/`` reads is registered (``read_by="tools"``, on the
+  developer page);
 * every registered variable that FlexTool reads is still read somewhere;
 * every registered variable is on the page of its audience, and the variable tables of the three pages list
   only variables registered to that page;
@@ -37,6 +39,7 @@ from flextool.run_options import AUDIENCE_PAGES, ENV_KNOBS, OPTIONS
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "flextool"
 TESTS = REPO / "tests"
+TOOLS = REPO / "tools"
 #: Shipped modules outside the package (they may not import it, so they name their variables themselves).
 TOP_LEVEL_MODULES = [
     REPO / f"{name}.py"
@@ -147,6 +150,12 @@ def test_every_variable_flextool_reads_is_registered(package_names):
     )
 
 
+@pytest.fixture(scope="module")
+def tools_names() -> dict[str, list[str]]:
+    names = _env_names_in(TOOLS, prefixed_only=True)
+    return {name: where for name, where in names.items() if name.startswith("FLEXTOOL_")}
+
+
 def test_every_variable_the_test_suite_reads_is_registered(test_suite_names):
     registered = _registered_pages()
     missing = {
@@ -156,13 +165,27 @@ def test_every_variable_the_test_suite_reads_is_registered(test_suite_names):
     assert not missing, f"FLEXTOOL_* variables used in tests/ but not registered: {missing}"
 
 
-def test_every_registered_knob_is_still_read(package_names, test_suite_names):
+def test_every_variable_the_developer_tools_read_is_registered(tools_names):
+    registered = _registered_pages()
+    missing = {
+        name: where[:3] for name, where in tools_names.items()
+        if name not in registered and name not in _NOT_ENV
+    }
+    assert not missing, (
+        f"FLEXTOOL_* variables used in tools/ but not registered (ENV_KNOBS, read_by='tools'): {missing}"
+    )
+
+
+def test_every_registered_knob_is_still_read(package_names, test_suite_names, tools_names):
     """A registered variable nobody reads any more is dead: remove it from the registry and its page."""
     dead = []
     for name, knob in ENV_KNOBS.items():
-        if knob.read_by != "flextool":
+        if knob.read_by == "tools":
+            readers = tools_names
+        elif knob.read_by != "flextool":
             continue
-        readers = test_suite_names if knob.audience == "test" else package_names
+        else:
+            readers = test_suite_names if knob.audience == "test" else package_names
         if name not in readers:
             dead.append(name)
     assert not dead, f"registered but no longer read: {dead}"

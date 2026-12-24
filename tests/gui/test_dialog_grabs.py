@@ -98,6 +98,7 @@ def _check_dialog(host: tk.Toplevel, cls: type, open_dialog: Callable[[], object
         dialog = dialogs[-1] if dialogs else None
         if dialog is not None and dialog.winfo_viewable() and dialog.grab_current() is dialog:
             state["held"] = True
+            state["dialog"] = dialog
             _close(dialog)
             state["done"] = True
             return
@@ -112,6 +113,11 @@ def _check_dialog(host: tk.Toplevel, cls: type, open_dialog: Callable[[], object
     open_dialog()
     pump(host, lambda: bool(state["done"]), timeout=timeout + 2)
     assert state["held"], f"{cls.__name__} never held its grab"
+    # Closed: its Tk variables are retired on the Tk thread (unset, ``_tk`` None), so a garbage collection on a
+    # worker thread later never calls Tcl for them (dialogs/_modal_base.py, retire_on_destroy).
+    live = [name for name, value in vars(state["dialog"]).items()
+            if isinstance(value, tk.Variable) and getattr(value, "_tk", None) is not None]
+    assert live == [], f"{cls.__name__} left Tk variables unretired: {live}"
 
 
 def _close(dialog: tk.Toplevel) -> None:
@@ -146,7 +152,7 @@ def _cases(tmp_path: Path) -> dict[str, tuple[type, Callable[[tk.Misc], object]]
         "group_picker": (GroupPickerDialog, lambda h: GroupPickerDialog(h, [{"name": "g1"}, {"name": "g2"}], [])),
         "file_picker": (FilePickerDialog, lambda h: FilePickerDialog(h, initialdir=tmp_path)),
         "update": (UpdateDialog, lambda h: UpdateDialog(
-            h, install_description="a test install", is_git=False, default_toolbox=False, toolbox_installed=False,
+            h, install_description="a test install", is_git=False, toolbox_installed=False,
             check_on_startup=False, update_available=None, check_fn=lambda: False,
             post_to_main=lambda *a, **k: None)),
         "add": (AddDialog, lambda h: AddDialog(h, project)),
@@ -198,3 +204,33 @@ def test_a_picker_over_a_dialog_gives_its_grab_back(host, window_manager_grab, t
         pump(host, lambda: dialog.grab_current() is dialog, timeout=5)
     finally:
         _close(dialog)
+
+
+@pytest.mark.gui
+def test_a_check_that_cannot_tell_says_so_and_keeps_update_available(host) -> None:
+    """The Check button with no network: the check gives ``None`` (could not tell).  The dialog says it could
+    not check and leaves Update enabled, instead of "you are up to date" with Update disabled; a check that
+    raises reads the same.  A conclusive ``False`` still says "up to date"."""
+    from flextool.gui.dialogs.update_dialog import UpdateDialog
+
+    def offline():
+        raise OSError("offline")
+
+    cannot = ("Status: could not check for updates (offline, or no answer from the server).", "normal")
+    for check, expected in ((lambda: None, cannot), (offline, cannot),
+                            (lambda: False, ("Status: you are up to date.", "disabled"))):
+        dlg = UpdateDialog(host, install_description="a test install", is_git=False,
+                           toolbox_installed=False, check_on_startup=False, update_available=None, check_fn=check,
+                           post_to_main=lambda fn, *a: posted.append((fn, a)))
+        posted: list = []          # the worker posts its result; the test's main loop applies it (as the window)
+        try:
+            dlg._on_check()
+            deadline = time.monotonic() + 5
+            while not posted and time.monotonic() < deadline:
+                time.sleep(0.01)
+            fn, args = posted.pop()
+            fn(*args)
+            pump(host)
+            assert (dlg._status_var.get(), str(dlg._update_btn.cget("state"))) == expected
+        finally:
+            dlg.destroy()

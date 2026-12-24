@@ -1,4 +1,4 @@
-"""FlexTool's own retries of a model request (P1 §5); the provider libraries never retry (``max_retries=0``).
+"""FlexTool's own retries of a model request; the provider libraries never retry (``max_retries=0``).
 
 Retried, and only before any part of the answer was shown: a rate limit (:class:`RateLimited`), an overloaded
 service (:class:`ServerBusy`) and a tool call the service could not read (:class:`UnreadableToolCall`); a remote
@@ -11,7 +11,7 @@ endpoint that could not be reached (:class:`Unreachable`) once after two seconds
   reset the answer's request-limit headers name when none remain, else the pacing interval, raised by the rate
   limit (:class:`~flextool.assistant.pacing.Pacer`).  When neither named a wait, the last message says that
   FlexTool now waits between requests (``rpm_paced``).
-* **A reported limit of 0** (:class:`AccessInactive`, review G9 / OR-2) is not retried and leaves the pacing alone.
+* **A reported limit of 0** (:class:`AccessInactive`) is not retried and leaves the pacing alone.
 * **Overload**: at most ``max_retries`` retries, waiting ``retry_after`` or a doubling backoff with jitter.  An
   answer the provider ended before any of it came (``ended_early``, a :class:`ServerBusy`) is retried the same way.
 * **Overload of a local or LAN model server** (``err.local``; the server is often loading or swapping a model):

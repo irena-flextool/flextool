@@ -6,7 +6,7 @@ The base is ST-3a's (``tests/model/test_round_trip_storage.py``): ``tests.json``
 ``elec`` (MWh), unit ``cheap`` (10 CUR/MWh) and unit ``peak`` (100 CUR/MWh, 200 MW), 1-h steps.  The storage ``S`` is a
 hydrogen tank in kg on ``elec``: c = 1/30 MWh/kg (0.0333).
 
-A built-in storage keeps its internal state node in elec's unit (D49): the amounts of the storage times c, its prices
+A built-in storage keeps its internal state node in elec's unit: the amounts of the storage times c, its prices
 per kg divided by c; the connection's efficiency stays sqrt(efficiency).
 """
 from __future__ import annotations
@@ -123,7 +123,7 @@ def test_node_is_the_storage_takes_no_unit_conversion() -> None:
 
 
 def test_node_is_the_storage_unit_is_its_nodes() -> None:
-    """D56: a unit_of_measure different from the node's is an error naming both; the same text is accepted."""
+    """A unit_of_measure different from the node's is an error naming both; the same text is accepted."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="storage S has unit_of_measure kg, but its node elec is in m3"):
@@ -160,7 +160,7 @@ def test_round_trip_connection_takes_the_converted_size_and_prices() -> None:
     assert part.state_conversion == C4
 
 
-# ── Review fixes (D60) ───────────────────────────────────────────────────────────────────────────────────────────
+# ── Conversion warnings, the state node's unit and the converted parameters ─────────────────────────────────────
 
 
 @pytest.mark.parametrize("method", ["round_trip_combined_limit", "discharge_only"])
@@ -177,7 +177,7 @@ def test_a_conversion_without_a_unit_of_measure_warns(method) -> None:
 
 
 @pytest.mark.parametrize("node_units, own, expected", [
-    ({"elec": "m3"}, KG, "m3"),            # the state node is in the node's unit (D49)
+    ({"elec": "m3"}, KG, "m3"),            # the state node is in the node's unit
     ({}, KG, None),                        # the node has no unit of its own: none written
     ({"elec": "m3"}, {}, "m3"),
 ])
@@ -195,7 +195,7 @@ CONVERTED = {
     "unit_size_flow": ("connection", _FLOW, "virtual_unitsize", 0.5),
     "inflow": ("node", _STATE, "inflow", 0.5),
     **{name: ("node", _STATE, name, 0.5) for name in (
-        "invest_forced", "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
+        "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
         "retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total", "cumulative_max_capacity",
         "cumulative_min_capacity")},
     "invest_cost_energy": ("node", _STATE, "invest_cost", 8.0),
@@ -281,7 +281,7 @@ def test_the_default_penalty_is_per_storage_unit(tmp_path_factory) -> None:
         assert route.get(("node", _STATE, "penalty_up")) == pytest.approx([40000.0])
 
 
-# ── G: a group's investment limit counts each storage in its own unit (D60) ─────────────────────────────────────
+# ── G: a group's investment limit counts each storage in its own unit ───────────────────────────────────────────
 #
 # R3's load (8 steps; cheap in t1-t4; elec -10 MW in t5-t8; no peak, so unserved energy costs the penalty).  S in kg,
 # c = 0.25 MWh/kg, efficiency 0.81 (0.9 each way), invested with its energy (invest_cost_energy 1 CUR/kWh-of-kg; the

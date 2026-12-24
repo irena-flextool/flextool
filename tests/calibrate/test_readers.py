@@ -57,7 +57,7 @@ def _generate_solve(dest_root: Path) -> Path:
         out_root=dest_root / "out",
         cache_dir=dest_root / "cache",
     )
-    assert run.assess_dir.is_dir(), run.stdout[-2000:]
+    assert run.assess_dir.is_dir(), f"exit code {run.returncode}"
     return run.assess_dir
 
 

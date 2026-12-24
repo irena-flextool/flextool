@@ -1,4 +1,4 @@
-"""The presets (P1 §7): no model names, knobs inside the allowed fields, the defaults the owner chose.  The level
+"""The presets: no model names, knobs inside the allowed fields, the defaults the owner chose.  The level
 of a model is ``test_tier_resolution.py``."""
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def test_openai_sends_store_false_by_default():
 
 
 def test_openai_list_keeps_every_id():
-    """C4-n2: the saved list keeps every id (RF-D12); the shown list hides the non-chat kinds by whole words, and
+    """The saved list keeps every id; the shown list hides the non-chat kinds by whole words, and
     ``audio`` is not one of them."""
     ids = ["gpt-4o-audio-preview", "gpt-image-1", "text-embedding-3-small", "gpt-4o", "gpt-audio"]
     saved = [e.id for e in model_entries("openai", [{"id": i, "object": "model"} for i in ids])]

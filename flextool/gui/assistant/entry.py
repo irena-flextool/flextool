@@ -1,21 +1,21 @@
-"""The AI assistant's place in the FlexTool window (P2 §3, §5.7, §6.4, §11): the side-menu entry and the lifecycle.
+"""The AI assistant's place in the FlexTool window: the side-menu entry and the lifecycle.
 
-* **Side menu** (§3, §10): "AI assistant…" with ⚙ beside it, one row above "Execution jobs…".  Building it only
+* **Side menu**: "AI assistant…" with ⚙ beside it, one row above "Execution jobs…".  Building it only
   looks the packages up (``importlib.util.find_spec``); when one is missing both buttons are unavailable and say
   why.  The chat window, the dialogs, the SDKs, the keyring and the store are imported on the first click, inside
   ``try``: a failure is a message, never a broken main window.
-* **Project open** (P2-O1): while a project is open its runtime context file is kept — also without a chat window
+* **Project open**: while a project is open its runtime context file is kept — also without a chat window
   — by a :class:`~flextool.assistant.runtime_context.RuntimeContextWriter` fed by the 1 s
   :class:`~flextool.gui.assistant.gui_state.ContextPublisher`.  They are imported when ``flextool.assistant`` is
-  found, whatever the SDKs (the agent connection needs none, D9).
-* **Project change** (§5.7, §11): a switch, rename or deletion closes the chat window (P2-D6) and waits for its
+  found, whatever the SDKs (the agent connection needs none).
+* **Project change**: a switch, rename or deletion closes the chat window and waits for its
   workers within a budget; a rename or deletion is refused while a worker can still write (a slow tool call).
-* **FlexTool close** (P2-O2, P2-O11): the windows are withdrawn, the answers stop without asking and what was
+* **FlexTool close**: the windows are withdrawn, the answers stop without asking and what was
   received is saved (a running tool call is recorded as not run, so the chat can be resumed), the runtime file is
   deleted, a project rename or deletion still moving its chats finishes and the expired conversations are purged
   — within a budget; what is left is a daemon thread.  The Tk thread's waits serve the Tcl calls other threads
   hand it (:func:`pumped_wait`), never the user's events.
-* **Start** (§5.7): the purge and the clean-up of runtime files left by processes that are gone run on a daemon
+* **Start**: the purge and the clean-up of runtime files left by processes that are gone run on a daemon
   thread a few seconds after the window opens.
 """
 from __future__ import annotations
@@ -45,12 +45,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The packages the side menu looks up (P2 §1): the assistant itself and what a chat needs.
+#: The packages the side menu looks up: the assistant itself and what a chat needs.
 REQUIRED_MODULES = ("flextool.assistant", "anthropic", "openai", "keyring", "platformdirs")
 #: Imported on the first click (inside ``try``): the SDKs, the keyring, the store and the session.
 FIRST_USE_MODULES = ("anthropic", "openai", "keyring", "flextool.assistant.store", "flextool.assistant.session",
                      "flextool.gui.assistant.chat_window", "flextool.gui.assistant.settings_dialog")
-#: The waits of a project change and of FlexTool closing (P2 §5.7).
+#: The waits of a project change and of FlexTool closing.
 PROJECT_CHANGE_BUDGET_S = 5.0
 CLOSE_BUDGET_S = 3.0
 #: The part of the close budget kept for the runtime file and the purge.
@@ -107,7 +107,7 @@ class AssistantEntry:
     def available(self) -> bool:
         return not self.missing
 
-    # --- the side menu (§3) ---------------------------------------------------------------------------------
+    # --- the side menu ---------------------------------------------------------------------------------
     def build(self, side_menu: ttk.Frame, row: int = 5, *, align_with: tk.Misc | None = None) -> ttk.Frame:
         """Put "AI assistant…" and ⚙ into *side_menu* at *row*.  The pair is as wide as *align_with* (the
         ``width=22`` buttons of the column): the column itself can be wider (the Debug row), so the frame is not
@@ -291,7 +291,7 @@ class AssistantEntry:
             except tk.TclError:
                 pass
 
-    # --- the runtime context file (P2-O1) -----------------------------------------------------------------
+    # --- the runtime context file -----------------------------------------------------------------
     def project_opened(self, name: str) -> None:
         """A project is open: keep its runtime context file (also without a chat window)."""
         self._stop_context(wait=0.0)
@@ -476,7 +476,7 @@ class AssistantEntry:
         if writer is not None:
             writer.stop(wait=max(0.0, deadline - time.monotonic()))
         # A project rename or deletion still moving or deleting its chats gets the rest of the budget: a daemon
-        # killed in the middle of a move can leave a chat under both names (review G18 M2).
+        # killed in the middle of a move can leave a chat under both names.
         from flextool.gui.project_utils import project_hooks_idle
 
         pumped_wait(self.main, project_hooks_idle, deadline)
@@ -495,7 +495,7 @@ _PUMP_BURST = 100
 def pumped_wait(main: Any, done: Callable[[], bool], deadline: float, step: float = PUMP_STEP_S) -> bool:
     """Wait on the Tk thread until *done()* or *deadline* (``time.monotonic``); ``True`` when *done*.
 
-    Every *step* seconds the Tk thread serves the Tcl calls other threads have handed it (review G18 critique M1):
+    Every *step* seconds the Tk thread serves the Tcl calls other threads have handed it:
     a worker that touches a Tk object — a ``Variable`` or ``PhotoImage`` finalizer run by its garbage collection,
     for one — waits for the Tk thread, so a plain wait for that worker would last its whole budget.  Window events
     and timers stay queued (``FILE_EVENTS`` without ``WINDOW_EVENTS`` / ``TIMER_EVENTS``), so nothing the user does
@@ -518,7 +518,7 @@ def pumped_wait(main: Any, done: Callable[[], bool], deadline: float, step: floa
 
 
 def collect_tk_garbage() -> None:
-    """Collect the garbage on the Tk thread before it blocks (review G18, C7-m5): finalizers of Tk objects left
+    """Collect the garbage on the Tk thread before it blocks: finalizers of Tk objects left
     in reference cycles then run here, not on a worker that would wait for the Tk thread (the pump of
     :func:`pumped_wait` covers what becomes garbage during the wait)."""
     gc.collect()

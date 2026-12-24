@@ -1,10 +1,9 @@
-"""What the FlexTool window needs from the store and the session besides the terminal's needs (P2 §13.1 test 5b).
+"""What the FlexTool window needs from the store and the session besides the terminal's needs.
 
 The chat numbers, the titles written while a chat saves and the open-chat list are in
-``tests/assistant/test_store_and_ledger.py`` (P1 test 8, extended for P2).  Here: chats of several tabs in one
-process never run tools at the same time, because every context shares the one process-wide tool lock (P2 §5.5,
-critique 2 MJ2), and the acceptances of the data notice written by two processes at the same moment are all kept
-(the acknowledgements file is changed under its lock, critique 2 m3c).
+``tests/assistant/test_store_and_ledger.py``.  Here: chats of several tabs in one process never run tools at the
+same time, because every context shares the one process-wide tool lock, and the acceptances of the data notice
+written by two processes at the same moment are all kept (the acknowledgements file is changed under its lock).
 """
 from __future__ import annotations
 

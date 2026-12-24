@@ -78,3 +78,12 @@ def test_parquet_never_in_choices():
     # parquet is already on disk; it must not be an accepted final-write method.
     assert "parquet" not in FINAL_WRITE_METHOD_CHOICES
     assert set(FINAL_WRITE_METHOD_CHOICES) == {"csv", "excel", "spinedb", "plot"}
+
+
+def test_subdir_names_the_folder_replayed(tmp_path, monkeypatch):
+    """The window's calibration of ``base`` of source 2 replays ``output_parquet/base_2/``."""
+    (tmp_path / "output_parquet" / "base_2").mkdir(parents=True)
+    called: dict = {}
+    _stub_write_outputs(monkeypatch, called)
+    assert write_final_outputs(tmp_path, "base", ["csv"], subdir="base_2") == ["csv"]
+    assert (called["scenario_name"], called["subdir"]) == ("base", "base_2")

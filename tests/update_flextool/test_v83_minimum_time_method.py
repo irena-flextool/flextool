@@ -263,10 +263,43 @@ def test_m1_part_on_a_v82_database(name: str, v82_schema_db_url: str, tmp_path: 
         assert _members(db) == ["min_uptime", "min_downtime", "both", "none"]
 
 
+def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
+    """The startup class of *unit* in the run's process classification (``input/process_method`` of
+    ``derive_process_method``, the one the engine reads) in *scenario*."""
+    import spinedb_api as api
+    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
+
+    from flextool.input_derivation._process_method import derive_process_method
+    from flextool.spinedb_backend import SpineDBBackend
+
+    frames: dict = {}
+
+    class _Provider:
+        def has(self, key):
+            return key in frames
+
+        def get(self, key):
+            return frames[key]
+
+        def put(self, key, frame):
+            frames[key] = frame
+
+    with open_database_mapping(url) as db:
+        scenario_filter_from_dict(db, scenario_filter_config(scenario))
+        backend = SpineDBBackend.__new__(SpineDBBackend)
+        backend._db = db  # type: ignore[attr-defined]
+        backend._api = api  # type: ignore[attr-defined]
+        backend._scenario_name = scenario  # type: ignore[attr-defined]
+        derive_process_method(backend, _Provider(), logging.getLogger("test_v83"), ct_method_overrides={})
+    pm = frames["input/process_method"]
+    return next((st for p, st in pm.select("process", "startup").iter_rows() if p == unit), None)
+
+
 @pytest.mark.parametrize("name", DB_ROWS)
 def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
-    """``online`` / ``need`` of the planner equal the engine's ``_classify_process_method`` (startup ≠ no_startup)
-    and the ungated time reading (``_try_param``, ``float(v) > 0``) in every scenario of the row."""
+    """``online`` / ``need`` of the planner equal the run's process classification (startup ≠ no_startup in
+    ``input/process_method``, which the engine reads) and the engine's ungated time reading (``_try_param``,
+    ``float(v) > 0``) in every scenario of the row."""
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.preprocess.params import _derived as drv
 
@@ -279,8 +312,8 @@ def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, 
     for s in scenarios:
         online, need, *_r = v83._v83_unit_state("u", scen[s], vals, dflt)
         reader = SpineDbReader(url, s)
-        cls = drv._process_method._classify_process_method(reader)
-        engine_online = any(str(r["p"]) == "u" and r["startup"] != "no_startup" for r in cls.to_dicts())
+        startup = _input_startup_class(url, s, "u")
+        engine_online = startup is not None and startup != "no_startup"
         engine_need = set()
         for k in ("min_uptime", "min_downtime"):
             df = drv._scope._try_param(reader, "unit", k)

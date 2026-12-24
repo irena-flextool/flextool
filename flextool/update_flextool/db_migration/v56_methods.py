@@ -9,15 +9,13 @@ from flextool.update_flextool.db_migration.common import (
     _later_definition,
     _pdef_or_none,
     _remove_items_bounded,
+    add_floor_alternative,
     add_value_list_manual,
 )
 from flextool.update_flextool.db_migration.v56_renames import (
     _migrate_v56_add_group_cumulative_capacity_descriptions,
     _migrate_v56_fix_wrong_defaults,
-    _migrate_v56_fold_highs_method_into_solver_arguments,
-    _migrate_v56_fold_highs_parallel_into_solver_arguments,
-    _migrate_v56_fold_highs_presolve_into_solver_arguments,
-    _migrate_v56_fold_solver_options_into_solver_arguments,
+    _migrate_v56_fold_solver_settings_into_solver_arguments,
     _migrate_v56_remove_exclude_entity_outputs,
     _migrate_v56_remove_highs_method,
     _migrate_v56_remove_highs_parallel,
@@ -217,43 +215,21 @@ def _migrate_v56(db) -> None:
     # lines and converted to Map entries; unparseable
     # entries raise so the user can inspect their data.
     _migrate_v56_retype_solver_arguments_to_1d_map(db)
-    # Batch C.2 — fold the legacy ``solver_options`` Map
-    # into the freshly retyped ``solver_arguments`` 1d-map
-    # (existing solver_arguments entries win on key
-    # collision; collisions logged to stdout) and drop the
-    # now-duplicate ``solver_options`` parameter
-    # definition.  All in-repo fixtures carry null values
-    # for ``solver_options`` at v55 so the fold path is
-    # exercised only by user databases that authored
-    # entries.
-    _migrate_v56_fold_solver_options_into_solver_arguments(db)
+    # Batch C.2-C.5 — fold the legacy ``solver_options`` Map
+    # and the three shortcuts ``highs_method`` /
+    # ``highs_parallel`` / ``highs_presolve`` (HiGHS options
+    # ``solver`` / ``parallel`` / ``presolve``) into the
+    # freshly retyped ``solver_arguments`` 1d-map, per
+    # scenario (each resolved along the ranking on its own
+    # before; existing solver_arguments entries win on key
+    # collision, then solver_options; collisions logged to
+    # stdout), then drop the four definitions.  After this
+    # the new resolver is the sole consumer of these
+    # overrides.
+    _migrate_v56_fold_solver_settings_into_solver_arguments(db)
     _migrate_v56_remove_solver_options(db)
-    # Batch C.3 — fold ``highs_method`` into
-    # ``solver_arguments['solver']`` (HiGHS' own name for
-    # the LP-method selection option, verified against
-    # ``DETERMINISM_OPTIONS`` and the
-    # the former ``_HIGHS_PARAM_MAP`` table of the flex_data loader) and drop the
-    # shortcut parameter.  Existing ``solver_arguments``
-    # entries for ``solver`` win on collision (logged).
-    _migrate_v56_fold_highs_method_into_solver_arguments(db)
     _migrate_v56_remove_highs_method(db)
-    # Batch C.4 — fold ``highs_parallel`` into
-    # ``solver_arguments['parallel']`` (HiGHS' own option
-    # name for parallelism control) and drop the
-    # shortcut + its value list.  Existing
-    # ``solver_arguments`` entries for ``parallel`` win
-    # on collision (logged).
-    _migrate_v56_fold_highs_parallel_into_solver_arguments(db)
     _migrate_v56_remove_highs_parallel(db)
-    # Batch C.5 — fold ``highs_presolve`` into
-    # ``solver_arguments['presolve']`` (HiGHS' own option
-    # name for presolve control) and drop the shortcut +
-    # its value list.  Existing ``solver_arguments``
-    # entries for ``presolve`` win on collision (logged).
-    # After this commit all three legacy ``highs_*``
-    # shortcuts are gone and the new resolver is the
-    # sole consumer of these overrides.
-    _migrate_v56_fold_highs_presolve_into_solver_arguments(db)
     _migrate_v56_remove_highs_presolve(db)
     # Batch C.6 — drop ``solver_threads`` parameter.
     # User-stored value DROPPED (per the Q-C-2 design:
@@ -326,9 +302,9 @@ def _migrate_v56(db) -> None:
     # Batch D.2 — flip
     # ``unit__node__profile.profile_method`` default from
     # ``null`` to ``upper_limit`` (the dominant authoring
-    # case for this relationship class) and backfill
-    # legacy entities lacking an explicit method to
-    # ``none`` so the new default does not silently
+    # case for this relationship class) and write ``none``
+    # for every legacy entity in the floor alternative
+    # (V56_FLOOR) so the new default does not silently
     # activate the constraint on pre-D.2 data.
     _migrate_v56_set_unit_node_profile_default_upper_limit(db, none_before)
     # Batch D.3 — retype six boolean-as-enum parameters
@@ -375,8 +351,9 @@ def _migrate_v56(db) -> None:
     # the three classes whose pre-v56 gating used
     # entity_alternative.active.  Materialises explicit
     # parameter_values from existing entity_alternative
-    # rows, backfills Base ``is_enabled="no"`` for the two
-    # reserve classes whose ``active_by_default`` flips
+    # rows, backfills ``is_enabled="no"`` in the floor
+    # alternative (V56_FLOOR) for the reserve classes whose
+    # ``active_by_default`` flips
     # False → True, drops the entity_alternative rows for
     # the three classes, and removes the orphan
     # ``is_active`` value list.  Named ``is_enabled`` (not
@@ -406,7 +383,7 @@ def _v56_backfilled(db, entity_class_name: str, name: str, target: str, none_bef
 
 
 def _v56_checked(db, item_type: str, **fields) -> None:
-    """``add_update_item`` that raises on the error it returns (a v56 ``Base`` write must not fail unseen)."""
+    """``add_update_item`` that raises on the error it returns (a v56 ``Base`` or floor write must not fail unseen)."""
     error = db.add_update_item(item_type, **fields)[2]
     if error:
         raise SpineDBAPIError(f"v56: could not write the {item_type} {fields}: {error}")
@@ -438,10 +415,35 @@ def _v56_ensure_base(db) -> None:
 
 
 def _v56_write_base(db, **value) -> None:
-    """Write the ``parameter_value`` *value* into ``Base`` (:func:`_v56_ensure_base` first): v56 D.1, D.2 and
-    Batch F keep there the older behaviour of the entities without a value."""
+    """Write the ``parameter_value`` *value* into ``Base`` (:func:`_v56_ensure_base` first): v56 D.1 keeps there
+    the older behaviour of the entities without a value (its new default means the same)."""
     _v56_ensure_base(db)
     _v56_checked(db, "parameter_value", alternative_name="Base", **value)
+
+
+#: v56 D.2 and Batch F: the alternative at the lowest rank of every scenario that holds the older behaviour of the
+#: entities made before v56 (a default changes there), so that it applies wherever no alternative of a scenario has
+#: a value, and any value of an alternative wins.
+V56_FLOOR = "former_defaults_from_v56_migration"
+
+
+def _v56_write_floor(db, values) -> int:
+    """Write the ``parameter_value`` fields *values* into :data:`V56_FLOOR`, made first at the lowest rank of every
+    scenario (a scenario without alternatives too: it read the old defaults).  Returns how many."""
+    values = list(values)
+    if values and not db.find_scenarios() and not db.get_item("alternative", name=V56_FLOOR):
+        print(f"v56: the database has no scenarios; add the alternative {V56_FLOOR} at the bottom of the scenarios "
+              "you make: it keeps the behaviour of the entities made before data version 56.")
+    if values:
+        add_floor_alternative(
+            db, V56_FLOOR,
+            "Made by the upgrade to data version 56: holds the values that keep the behaviour of the entities made "
+            "before it where a default changed (unit__node__profile profile_method none; reserve provisions and "
+            "constraints off where no alternative switched them on). At the lowest rank of every scenario, so a "
+            "value in any other alternative wins.", empty_scenarios=True)
+    for value in values:
+        _v56_checked(db, "parameter_value", alternative_name=V56_FLOOR, **value)
+    return len(values)
 
 
 def _migrate_v56_add_profile_and_ramp_method_none(db, none_before: frozenset[str] = frozenset()) -> None:
@@ -545,14 +547,9 @@ def _migrate_v56_add_profile_and_ramp_method_none(db, none_before: frozenset[str
             backfilled_count += 1
 
     # ---- Verification ------------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
     for entity_class_name, name in targets:
-        defn = db.item(
-            parameter_definitions,
-            entity_class_name=entity_class_name,
-            name=name,
-        )
-        if defn is None:
+        defn = db.get_item("parameter_definition", entity_class_name=entity_class_name, name=name)
+        if not defn:
             raise SpineDBAPIError(
                 f"v56 D.1: parameter_definition "
                 f"{entity_class_name}.{name} not found after retype."
@@ -591,11 +588,11 @@ def _migrate_v56_set_unit_node_profile_default_upper_limit(db, none_before: froz
     with no ``profile_method`` set lands on the dominant semantics.
 
     To prevent silent activation on legacy data: every existing
-    ``unit__node__profile`` entity without an explicit
-    ``profile_method`` row is backfilled with ``profile_method='none'``
-    (the off-member D.1 introduced).  That preserves the pre-D.2
-    "no method set" behaviour for those entities while the new default
-    only kicks in for newly authored rows.
+    ``unit__node__profile`` entity gets ``profile_method='none'`` (the
+    off-member D.1 introduced) in :data:`V56_FLOOR`, at the lowest rank
+    of every scenario.  That preserves the pre-D.2 "no method set"
+    behaviour wherever no alternative of a scenario sets a method,
+    while the new default only kicks in for newly authored rows.
 
     Note: this is the third ``profile_method`` parameter in the schema
     (alongside ``connection__profile`` and ``node__profile`` covered
@@ -627,30 +624,20 @@ def _migrate_v56_set_unit_node_profile_default_upper_limit(db, none_before: froz
     )
 
     # ---- Step (b): backfill legacy entities to 'none' ---------------
-    entities_with_value = {
-        pv["entity_byname"]
-        for pv in db.find_parameter_values(
-            entity_class_name=entity_class_name,
-            parameter_definition_name=name,
-        )
-    }
-    backfilled_count = 0
-    for ent in db.find_entities(entity_class_name=entity_class_name) if not done else ():
-        byname = ent["entity_byname"]
-        if byname in entities_with_value:
-            continue
-        _v56_write_base(db, entity_class_name=entity_class_name, entity_byname=byname,
-                        parameter_definition_name=name, value=none_value, type=none_type)
-        backfilled_count += 1
+    # An explicit null meant no method; it would read the new default.
+    for pv in list(db.find_parameter_values(entity_class_name=entity_class_name, parameter_definition_name=name)):
+        if pv["parsed_value"] is None:
+            db.update_item("parameter_value", id=pv["id"], value=none_value, type=none_type)
+    # Every entity, in the floor alternative: a scenario where none of
+    # its alternatives has a method read no method before.
+    backfilled_count = _v56_write_floor(db, (
+        dict(entity_class_name=entity_class_name, entity_byname=ent["entity_byname"],
+             parameter_definition_name=name, value=none_value, type=none_type)
+        for ent in (db.find_entities(entity_class_name=entity_class_name) if not done else ())))
 
     # ---- Verification ------------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
-    defn = db.item(
-        parameter_definitions,
-        entity_class_name=entity_class_name,
-        name=name,
-    )
-    if defn is None:
+    defn = db.get_item("parameter_definition", entity_class_name=entity_class_name, name=name)
+    if not defn:
         raise SpineDBAPIError(
             "v56 D.2: parameter_definition "
             "unit__node__profile.profile_method not found after retype."
@@ -826,14 +813,9 @@ def _migrate_v56_retype_yes_only_to_yes_no(db) -> None:
         dropped.append(legacy_name)
 
     # ---- Step (c): verification -------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
     for entity_class_name, name in targets:
-        defn = db.item(
-            parameter_definitions,
-            entity_class_name=entity_class_name,
-            name=name,
-        )
-        if defn is None:
+        defn = db.get_item("parameter_definition", entity_class_name=entity_class_name, name=name)
+        if not defn:
             raise SpineDBAPIError(
                 f"v56 D.3: parameter_definition {entity_class_name}.{name} "
                 "not found after retype."
@@ -1046,13 +1028,8 @@ def _migrate_v56_rename_co2_methods_no_method_to_none(db) -> None:
     )
 
     # ---- Verification ---------------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
-    defn = db.item(
-        parameter_definitions,
-        entity_class_name="group",
-        name="co2_method",
-    )
-    if defn is None:
+    defn = db.get_item("parameter_definition", entity_class_name="group", name="co2_method")
+    if not defn:
         raise SpineDBAPIError(
             "v56 D.7: parameter_definition group.co2_method not found "
             "after rename."
@@ -1135,13 +1112,12 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
     when the step starts (the two reserve classes; ``constraint`` too in
     a database from before the SpineDB entity schema) **only**:
 
-    (c) For each entity in the class that has no Base
-        ``entity_alternative`` row pre-migration, write Base
-        ``is_enabled="no"``.  Preserves the legacy semantic ``no
-        row → inactive`` across the default flip (``Base`` made by
-        :func:`_v56_ensure_base` when the database has none).  A class
-        that is True already does NOT get this backfill: the
-        post-migration ``is_enabled`` default ``"yes"`` matches.
+    (c) For each entity in the class, write ``is_enabled="no"`` in
+        :data:`V56_FLOOR`, at the lowest rank of every scenario.
+        Preserves the legacy semantic ``no row → inactive`` across the
+        default flip in every scenario.  A class that is True already
+        does NOT get this backfill: the post-migration ``is_enabled``
+        default ``"yes"`` matches.
     (d) Flip ``active_by_default`` to True on the entity_class.
 
     The schema-template JSON adds the three ``parameter_definitions``
@@ -1167,13 +1143,12 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         "reserve__upDown__unit__node",
         "reserve__upDown__connection__node",
     )
-    entity_class_table = db.mapped_table("entity_class")
     # The classes off by default when the step starts: on a rerun after a
     # kill, a class whose flip was committed is True and its backfill is
     # done (both ride on the step's last commit).
     classes_with_flip = tuple(
         cls_name for cls_name in affected_classes
-        if (ec := db.item(entity_class_table, name=cls_name)) is not None
+        if (ec := db.get_item("entity_class", name=cls_name))
         and ec.get("active_by_default") is False
     )
     group_by_class = {
@@ -1205,14 +1180,10 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
     # ---- Step 2: walk entity_alternative rows ------------------------
     # Per affected class: collect every (entity_byname, alt, active),
     # then materialise an is_enabled parameter_value mirroring the
-    # active flag.  Also track per-class Base coverage so the backfill
-    # (step 3) can fill the gaps.
+    # active flag.
     yes_no_values = {
         True: to_database("yes"),
         False: to_database("no"),
-    }
-    base_alt_covered: dict[str, set[tuple]] = {
-        cls: set() for cls in affected_classes
     }
     materialised_count = 0
     for cls_name in affected_classes:
@@ -1236,29 +1207,16 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
                 type=value_type,
             )
             materialised_count += 1
-            if alt == "Base":
-                base_alt_covered[cls_name].add(tuple(byname))
 
-    # ---- Step 3: Base is_enabled="no" backfill for the classes that ---
+    # ---- Step 3: is_enabled="no" in the floor for the classes that ---
     # flip.  Mirrors the pre-migration "no entity_alternative row =
-    # inactive" semantic across the active_by_default flip.
-    backfilled_count = 0
+    # inactive" semantic across the active_by_default flip, in every
+    # scenario; any materialised row outranks the floor.
     no_value, no_type = yes_no_values[False]
-    # An entity that already has a Base is_enabled value is covered too:
-    # before v56 only this step writes one, so it is the value an earlier
-    # (interrupted or later-failed) run of the step materialised from a
-    # Base entity_alternative row that is gone now.
-    for cls_name in classes_with_flip:
-        covered = base_alt_covered[cls_name] | {
-            tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
-                entity_class_name=cls_name, parameter_definition_name="is_enabled", alternative_name="Base")}
-        for ent in db.find_entities(entity_class_name=cls_name):
-            byname = ent["entity_byname"]
-            if tuple(byname) in covered:
-                continue
-            _v56_write_base(db, entity_class_name=cls_name, entity_byname=byname,
-                            parameter_definition_name="is_enabled", value=no_value, type=no_type)
-            backfilled_count += 1
+    backfilled_count = _v56_write_floor(db, (
+        dict(entity_class_name=cls_name, entity_byname=ent["entity_byname"],
+             parameter_definition_name="is_enabled", value=no_value, type=no_type)
+        for cls_name in classes_with_flip for ent in db.find_entities(entity_class_name=cls_name)))
 
     # ---- Step 4: drop entity_alternative rows for the three classes --
     dropped_ea_count = 0
@@ -1271,11 +1229,10 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         dropped_ea_count += len(ea_rows)
 
     # ---- Step 5: flip active_by_default on the classes off by default ---
-    entity_class_table = db.mapped_table("entity_class")
     flipped_classes: list[str] = []
     for cls_name in classes_with_flip:
-        ec = db.item(entity_class_table, name=cls_name)
-        if ec is None:
+        ec = db.get_item("entity_class", name=cls_name)
+        if not ec:
             continue
         if ec.get("active_by_default") is False:
             db.add_update_item(
@@ -1300,14 +1257,9 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         dropped_is_active_vl = True
 
     # ---- Verification -----------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
     for cls_name in affected_classes:
-        defn = db.item(
-            parameter_definitions,
-            entity_class_name=cls_name,
-            name="is_enabled",
-        )
-        if defn is None:
+        defn = db.get_item("parameter_definition", entity_class_name=cls_name, name="is_enabled")
+        if not defn:
             raise SpineDBAPIError(
                 f"v56 Batch F: parameter_definition {cls_name}.is_enabled "
                 "missing after migration."
@@ -1335,8 +1287,8 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
             )
 
     for cls_name in classes_with_flip:
-        ec = db.item(entity_class_table, name=cls_name)
-        if ec is None or ec.get("active_by_default") is not True:
+        ec = db.get_item("entity_class", name=cls_name)
+        if not ec or ec.get("active_by_default") is not True:
             raise SpineDBAPIError(
                 f"v56 Batch F: {cls_name}.active_by_default not flipped "
                 "to True after migration."
@@ -1350,8 +1302,8 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         "entity_alternative.active gating); materialised "
         f"{materialised_count} parameter_value(s) from "
         f"{dropped_ea_count} entity_alternative row(s); backfilled "
-        f"Base is_enabled='no' on {backfilled_count} entity "
-        "row(s) without a pre-migration Base row; flipped "
+        f"is_enabled='no' on {backfilled_count} entity row(s) in "
+        f"{V56_FLOOR}; flipped "
         f"active_by_default True on {flipped_classes!r}.  Orphan "
         f"is_active value list dropped: {dropped_is_active_vl}.",
     )

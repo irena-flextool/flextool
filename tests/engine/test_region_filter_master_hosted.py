@@ -64,6 +64,7 @@ from flextool.engine.solve._region_filter._master_network import (
     _MASTER_GROUP_PROC_FIELDS,
     _MASTER_N_KEYED_FIELDS,
     _MASTER_NODE_FIELDS,
+    _MASTER_RESERVE_PROVIDER_FIELDS,
 )
 from tests._support.load import load_scenario
 
@@ -120,7 +121,7 @@ def lh2_data(_runs):
 def lh2_enum_data(_runs):
     """lh2 data loaded WITH the scenario-filtered axis Enums, for
     :class:`TestAllMasterContentPartition`: its constraint-vocabulary
-    widening pins the Enum filter path (c24 critique item 1)."""
+    widening pins the Enum filter path."""
     return load_scenario(_runs[0], axis_enums=True)
 
 
@@ -369,9 +370,10 @@ class TestMasterLocalArcsAndProcs:
 
     def test_master_local_unit_invest_rows_excluded(self, ti_data) -> None:
         """Trade-invest fixture: pipe_AB (master-local under MASTER_BIG)
-        must contribute no invest rows to any region, while pipe_BC (a
-        region↔master coupling arc) keeps today's shared-carry
-        semantics."""
+        and pipe_BC (a region↔master coupling arc, listed in region_B,
+        half-flowed into region_C) contribute no invest rows to any region:
+        their investment is the master's (a region copy of a minimum
+        investment would be a row the region's half-flows cannot meet)."""
         splits = split(
             ti_data,
             regions=REGIONS,
@@ -387,8 +389,7 @@ class TestMasterLocalArcsAndProcs:
             ):
                 col = "p" if "p" in frame.columns else "e"
                 vals = _col_values(frame, col)
-                assert "pipe_AB" not in vals, f"{s.region}: {name}"
-                assert "pipe_BC" in vals, f"{s.region}: {name}"
+                assert not {"pipe_AB", "pipe_BC"} & vals, f"{s.region}: {name}"
 
 
 # ---------------------------------------------------------------------------
@@ -533,8 +534,8 @@ class TestStraddleValidation:
             lh2_data, p_node_constraint_state_coeff=coeff
         )
         with pytest.raises(
-            RuntimeError,
-            match=r"mixed_cstr.*master-side and region-side",
+            FlexToolConfigError,
+            match=r"terms in more than one region.*'mixed_cstr' \(elec_B \(region_B\), lh2_B \(the Benders master\)\)",
         ):
             split(
                 data2,
@@ -579,6 +580,7 @@ def test_master_node_fields_partition_is_complete() -> None:
         _MASTER_CO2_GROUP_FIELDS,
         _MASTER_CO2_LOOKUP_FIELDS,
         _MASTER_GROUP_PROC_FIELDS,
+        _MASTER_RESERVE_PROVIDER_FIELDS,
         _GROUP_FEATURE_SET_FIELDS,
         _GROUP_FEATURE_PARAM_FIELDS,
     )
@@ -592,6 +594,24 @@ def test_master_node_fields_partition_is_complete() -> None:
         f"extra: {union - set(_MASTER_NODE_FIELDS)}"
     )
     assert total == len(set(_MASTER_NODE_FIELDS)), "groups overlap"
+
+
+def test_every_flexdata_field_has_a_region_rule() -> None:
+    """Every FlexData field has a rule for what a Benders region keeps of it (``_field_rules``): a new field
+    without one fails here instead of being carried whole into every region."""
+    from flextool.engine.solve._region_filter import _field_rules as rules
+
+    assert not rules.unruled_fields(), (
+        f"FlexData fields without a region rule: {sorted(rules.unruled_fields())} "
+        "(add each to a tuple of flextool/engine/solve/_region_filter/_field_rules.py)")
+    kinds = {rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.NODE_GROUP, rules.CONSTRAINT, rules.ANY,
+             rules.ARC}
+    for name, rule in rules.REGION_FIELD_RULES.items():
+        if rule is None:
+            assert name in rules.SET_BY_SPLIT, name
+            continue
+        assert all(kind in kinds for _, kind in rule), (name, rule)
+        assert all(col == "p" for col, kind in rule if kind == rules.ARC), (name, rule)
 
 
 def test_master_network_data_empty_set_byte_identical(ti_data) -> None:
@@ -727,8 +747,8 @@ class TestMasterNetworkDataValidation:
             lh2_data, p_node_constraint_state_coeff=coeff
         )
         with pytest.raises(
-            RuntimeError,
-            match=r"mixed_cstr.*master-side and region-side",
+            FlexToolConfigError,
+            match=r"terms in more than one region.*'mixed_cstr' \(elec_B \(region_B\), lh2_B \(the Benders master\)\)",
         ):
             _master(data2, MASTER_BIG)
 
@@ -792,7 +812,9 @@ class TestMasterNetworkDataValidation:
         )
         with pytest.raises(RuntimeError, match=r"daily_group.*straddles"):
             _master(data2, MASTER_BIG)
-        with pytest.raises(RuntimeError, match=r"daily_group.*straddles"):
+        # split names the members per side (its group check runs first).
+        with pytest.raises(FlexToolConfigError, match=r"CO2 cap group 'daily_group' caps flows of processes in "
+                                                      r"regions region_C and the Benders master"):
             split(data2, regions=REGIONS,
                   region_membership=_membership_without(data2, MASTER_BIG),
                   master_hosted_nodes=MASTER_BIG)
@@ -988,14 +1010,14 @@ class TestAllMasterContentPartition:
         """Under MASTER_ALL6 a cap whose emitter (pipe_AB) and removal flow
         (pipe_BC) are both master-local is all-master: the master keeps the
         removal row of that group and not the removal row of a region
-        group (wind_A in ``region_group``, emitter wind_B: region side);
+        group (wind_A the removal and the emitter in ``region_group``: region side);
         no region carries the master group's removal row.  The plain
         (network-only) master has no CO2 rows at all."""
         data2 = _copy_with(
             lh2_data,
             flow_from_co2_capped=pl.DataFrame({
-                "p": ["pipe_AB", "wind_B"], "source": ["lh2_A", "wind_B"],
-                "sink": ["lh2_B", "elec_B"], "c": ["co2", "co2"],
+                "p": ["pipe_AB", "wind_A"], "source": ["lh2_A", "wind_A"],
+                "sink": ["lh2_B", "elec_A"], "c": ["co2", "co2"],
                 "g": ["daily_group", "region_group"]}),
             flow_to_co2_capped=pl.DataFrame({
                 "p": ["pipe_BC", "wind_A"], "source": ["lh2_B", "wind_A"],

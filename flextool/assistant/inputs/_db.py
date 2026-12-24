@@ -1,6 +1,6 @@
 """Input databases read once, read-only, into plain in-memory tables; the scenario view computed from them.
 
-**Opening** (P0 §1, §4.3).  The database is opened through a read-only SQLite URI (:func:`db_uri`): ``mode=ro``
+**Opening**.  The database is opened through a read-only SQLite URI (:func:`db_uri`): ``mode=ro``
 only counts with ``uri=true``, and the path is percent-encoded, because a raw ``#`` or ``%`` in it makes SQLite
 open (and create) another file.  ``sqlite_timeout=5``: an exclusive lock held by a program that saves the
 database makes the open wait at most 5 s, then the tools say the database is busy.  ``model.version`` and the
@@ -11,7 +11,7 @@ the mapping is closed (no file handle stays open) and its items are copied into 
 type of :data:`FETCHED` from the closed mapping.  The mapping itself is dropped: values stay as the stored bytes
 and are parsed with ``spinedb_api.from_database`` when a tool needs them, so nothing parsed is kept.
 
-**One unfiltered load per file** (P0-D10).  :class:`InputDB` holds every alternative's values; the scenario view
+**One unfiltered load per file**.  :class:`InputDB` holds every alternative's values; the scenario view
 (:class:`ScenarioView`) is computed here and kept in a small LRU per database (:data:`VIEW_LRU_SIZE` scenarios;
 a view costs about 40 bytes per stored value, and is rebuilt in well under a second per million): the alternatives in
 rank order, the active entities (the highest-ranked ``entity_alternative`` of the scenario decides, else the class's

@@ -1,7 +1,16 @@
 """Data version 56, first part: default fixes, ``*_coefficient`` renames, removed output flags and the folds into ``solver_arguments``."""
 from spinedb_api import from_database, Map, SpineDBAPIError, to_database
+from spinedb_api.exception import ParameterValueFormatError
 
-from flextool.update_flextool.db_migration.common import _commit_step, remove_parameters_manual
+from flextool.update_flextool.db_migration.common import (
+    FlexToolMigrationError,
+    _commit_step,
+    plan_scenario_writes,
+    remove_parameters_manual,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
+)
 
 
 def _migrate_v56_remove_model_debug(db) -> None:
@@ -736,8 +745,11 @@ def _migrate_v56_retype_solver_arguments_to_1d_map(db) -> None:
     for pv in existing:
         try:
             raw_value = from_database(pv["value"], pv["type"])
-        except Exception:  # pragma: no cover — best-effort
-            raw_value = None
+        except ParameterValueFormatError as exc:
+            raise FlexToolMigrationError(
+                f"solve.solver_arguments of {'/'.join(pv['entity_byname'])} in alternative "
+                f"'{pv['alternative_name']}' cannot be read ({exc}), so it cannot be converted to the map of "
+                "solver options. Delete or retype the value in the database before migrating it.") from exc
         if raw_value is None:
             continue
         # Already a Map?  Idempotent path — leave alone.
@@ -796,136 +808,134 @@ def _migrate_v56_retype_solver_arguments_to_1d_map(db) -> None:
     )
 
 
-def _migrate_v56_fold_solver_options_into_solver_arguments(db) -> None:
-    """Fold the legacy ``solve.solver_options`` Map into the
-    ``solve.solver_arguments`` 1d-map and remove ``solver_options``.
+#: v56 C.2-C.5: the solve parameters folded into ``solver_arguments``, in the order the fold took them (an earlier
+#: one wins a key both set), with the HiGHS option each shortcut sets (``None``: a Map of options).
+_V56_FOLDED_SOLVER_PARAMETERS = (("solver_options", None), ("highs_method", "solver"),
+                                 ("highs_parallel", "parallel"), ("highs_presolve", "presolve"))
 
-    Batch C.2 — second commit of the solver-knob consolidation.  The
-    ``solver_options`` Map covered the same surface as the just-retyped
-    ``solver_arguments`` 1d-map (free-form HiGHS option key → value
-    overrides); collapsing both into one canonical home eliminates the
-    "which one wins?" ambiguity and the redundant DB axis.
 
-    Collision policy: where a key appears in both Maps on the same
-    (solve, alternative), the existing ``solver_arguments`` value
-    wins — it was the more explicit / more recently introduced home
-    (v52+) and we treat the migration as a no-op for that key.  The
-    helper logs collisions to stdout so a user reviewing the
-    migration log can spot drifted values; no user data is silently
-    overwritten.
+def _v56_solver_entries(name: str, key, pv) -> dict:
+    """The HiGHS options ``{option: text}`` of the ``solve.<name>`` row *pv* (*key*: the option of a shortcut); none
+    for a null value (it still hides the rows below it) and a value of the wrong type (printed: it is not folded)."""
+    value = from_database(pv["value"], pv["type"])
+    if value is None:
+        return {}
+    if key is None:
+        if isinstance(value, Map):
+            return {str(k): str(v) for k, v in zip(list(value.indexes), list(value.values))}
+        what = "a Map"
+    elif isinstance(value, str):
+        return {key: value}
+    else:
+        what = "a str"
+    print(f"v56 fold {name} -> solver_arguments: solve.{pv['entity_byname']!r}.{name} in alternative "
+          f"{pv['alternative_name']!r} is not {what} ({type(value).__name__!r}); skipping fold.")
+    return {}
 
-    All in-repo fixtures carry null values for ``solver_options`` at
-    v55 (audited 2026-05-27), so the fold path is exercised only by
-    user databases that authored entries.
 
-    Engine consumption: ``_resolve_effective_highs_options`` in
-    :mod:`flextool.engine.solve._solver_dispatch` already reads the
-    1d-map ``solver_arguments`` via the resolver; after this commit
-    every override the user authored is routed through that single
-    path.  ``solver_options`` is no longer read from the DB.
+def _v56_merged_solver_arguments(parts) -> tuple[dict, list[str]]:
+    """*parts* ``[(name, {option: text} or None), ...]``: ``solver_arguments`` first, then
+    :data:`_V56_FOLDED_SOLVER_PARAMETERS` in order.  The options merged (an earlier part wins a key) and the
+    collisions."""
+    merged: dict[str, str] = {}
+    origin: dict[str, str] = {}
+    collisions = []
+    for name, entries in parts:
+        for key, val in entries.items():
+            if key not in merged:
+                merged[key], origin[key] = val, name
+            elif merged[key] != val:
+                collisions.append(f"{origin[key]} {key}={merged[key]!r} wins over {name} {val!r}")
+    return merged, collisions
 
-    Side effects: every ``parameter_value`` row referencing
-    ``solver_options`` is dropped alongside the
-    ``parameter_definition`` by the companion
-    :func:`_migrate_v56_remove_solver_options` call in the
-    elif block.
+
+def _v56_solver_arguments_plan(rows: dict[str, dict[str, dict | None]], scenarios: dict[str, list[str]]):
+    """Where the folded ``solver_arguments`` go for one solve whose rows are *rows* ``{parameter: {alternative:
+    options}}`` (``solver_arguments`` and :data:`_V56_FOLDED_SOLVER_PARAMETERS`).  Pure; returns the plan and
+    ``{collision: [scenario, ...]}``.
+
+    Before v56 each parameter resolved along a scenario's ranking on its own and the solve used them together.  In
+    each scenario the winners are merged (``solver_arguments`` wins a key, then ``solver_options``, then the
+    shortcuts) and written in the highest-ranked of the winning alternatives.  An alternative that decides no
+    scenario gets the merge of its own rows; where scenarios need different options in one alternative it keeps its
+    own and those scenarios are unmet (:func:`~.common.plan_scenario_writes`)."""
+    order = ("solver_arguments", *(name for name, _key in _V56_FOLDED_SOLVER_PARAMETERS))
+    wanted = {}
+    collisions: dict[str, list[str]] = {}
+    for scenario, alts in scenarios.items():
+        winners = {name: winning_alternative(alts, rows.get(name, {})) for name in order}
+        if all(w is None for w in winners.values()):
+            continue
+        merged, clashes = _v56_merged_solver_arguments(
+            [(name, rows[name][w]) for name, w in winners.items() if w is not None])
+        wanted[scenario] = (max((w for w in winners.values() if w is not None), key=alts.index), merged)
+        for clash in clashes:
+            collisions.setdefault(clash, []).append(scenario)
+    own = {}
+    for alternative in sorted({a for name in order for a in rows.get(name, {})}):
+        own[alternative], _clashes = _v56_merged_solver_arguments(
+            [(name, rows[name][alternative]) for name in order if alternative in rows.get(name, {})])
+    return plan_scenario_writes(scenarios, wanted, current=rows.get("solver_arguments", {}), fallback=own), collisions
+
+
+def _migrate_v56_fold_solver_settings_into_solver_arguments(db) -> None:
+    """Fold ``solve.solver_options`` (a Map) and the three shortcuts ``highs_method`` / ``highs_parallel`` /
+    ``highs_presolve`` into the ``solve.solver_arguments`` 1d-map (Batch C.2-C.5); the companion removal helpers
+    then drop their definitions.
+
+    The shortcuts set the HiGHS options ``solver`` / ``parallel`` / ``presolve`` (HiGHS' own names, per
+    ``DETERMINISM_OPTIONS`` and the former ``_HIGHS_PARAM_MAP`` table of the flex_data loader; the values are
+    HiGHS' spelling, only the key changes).  Collision policy: an explicit ``solver_arguments`` entry wins, then
+    ``solver_options``, then the shortcut (logged to stdout; no user data is silently overwritten).
+
+    Each parameter resolved along a scenario's ranking on its own, so the fold is per scenario
+    (:func:`_v56_solver_arguments_plan`): a shortcut in one alternative and ``solver_arguments`` in a higher one
+    both reach the scenario's map.  A null value sets no option but hides the rows below it, as the engine reads
+    it; a scenario whose winners set no option gets an empty map where a lower one would be read.
+
+    Engine consumption: ``_resolve_effective_highs_options`` in :mod:`flextool.engine.solve._solver_dispatch`
+    reads the 1d-map ``solver_arguments``; the folded parameters are no longer read.
     """
-    parameter_values = db.mapped_table("parameter_value")  # noqa: F841 — touch the table cache
-    options_rows = list(db.find_parameter_values(
-        entity_class_name="solve", parameter_definition_name="solver_options",
-    ))
-    if not options_rows:
-        # Nothing to fold; the companion removal helper handles the
-        # idempotent definition strip.
-        return
-
-    # Build an (entity_name, alternative_name) -> existing solver_arguments
-    # row index so we can merge in place when the user authored both.
-    args_rows = list(db.find_parameter_values(
-        entity_class_name="solve", parameter_definition_name="solver_arguments",
-    ))
-    args_index: dict[tuple[str, str], dict] = {}
-    for pv in args_rows:
-        args_index[(pv["entity_name"], pv["alternative_name"])] = pv
-
-    for opt_pv in options_rows:
-        try:
-            opt_value = from_database(opt_pv["value"], opt_pv["type"])
-        except Exception:  # pragma: no cover — best-effort
-            opt_value = None
-        if opt_value is None:
+    names = ("solver_arguments", *(name for name, _key in _V56_FOLDED_SOLVER_PARAMETERS))
+    keys = dict(_V56_FOLDED_SOLVER_PARAMETERS)
+    rows: dict[str, dict[str, dict[str, dict]]] = {}
+    for name in names:
+        if not db.get_item("parameter_definition", entity_class_name="solve", name=name):
             continue
-        if not isinstance(opt_value, Map):
-            print(
-                f"v56 fold solver_options -> solver_arguments: solve."
-                f"{opt_pv['entity_byname']!r}.solver_options is not a "
-                f"Map ({type(opt_value).__name__!r}); skipping fold."
-            )
-            continue
-        opt_dict: dict[str, str] = {
-            str(k): str(v)
-            for k, v in zip(list(opt_value.indexes), list(opt_value.values))
-        }
-        existing = args_index.get(
-            (opt_pv["entity_name"], opt_pv["alternative_name"])
-        )
-        existing_map: dict[str, str] = {}
-        if existing is not None:
-            try:
-                cur = from_database(existing["value"], existing["type"])
-            except Exception:  # pragma: no cover — best-effort
-                cur = None
-            if isinstance(cur, Map):
-                existing_map = {
-                    str(k): str(v)
-                    for k, v in zip(list(cur.indexes), list(cur.values))
-                }
-        merged: dict[str, str] = dict(existing_map)
-        collisions: list[str] = []
-        for key, val in opt_dict.items():
-            if key in merged and merged[key] != val:
-                collisions.append(
-                    f"{key}: solver_arguments={merged[key]!r} wins over "
-                    f"solver_options={val!r}"
-                )
-                continue
-            merged[key] = val
-        if collisions:
-            print(
-                "v56 fold solver_options -> solver_arguments collisions on "
-                f"solve.{opt_pv['entity_byname']!r} "
-                f"(alt={opt_pv['alternative_name']!r}): "
-                + "; ".join(collisions)
-            )
-        new_map = Map(list(merged.keys()), list(merged.values()))
-        new_value, new_type = to_database(new_map)
-        if existing is not None:
-            db.update_item(
-                "parameter_value",
-                id=existing["id"],
-                value=new_value, type=new_type,
-            )
-        else:
-            db.add_update_item(
-                "parameter_value",
-                entity_class_name="solve",
-                entity_byname=opt_pv["entity_byname"],
-                parameter_definition_name="solver_arguments",
-                alternative_name=opt_pv["alternative_name"],
-                value=new_value, type=new_type,
-            )
-
-    _commit_step(
-        db,
-        "v56 fold solve.solver_options -> solver_arguments: existing "
-        "solver_arguments entries win on key collision (Batch C.2).",
-    )
+        for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name):
+            rows.setdefault(pv["entity_name"], {}).setdefault(name, {})[pv["alternative_name"]] = (
+                _v56_solver_entries(name, keys.get(name), pv))
+    scenarios = scenario_alternatives(db)
+    unreproduced = []
+    for solve, by_name in sorted(rows.items()):
+        if not any(entries for name, by_alt in by_name.items() if name != "solver_arguments"
+                   for entries in by_alt.values()):
+            continue  # nothing to fold
+        plan, collisions = _v56_solver_arguments_plan(by_name, scenarios)
+        for clash, clash_scenarios in collisions.items():
+            print(f"v56 fold into solver_arguments: collision on solve {solve!r} in "
+                  f"{scenarios_text(clash_scenarios)}: {clash}")
+        if plan.unmet:
+            unreproduced.append(f"  solve {solve} in {scenarios_text(sorted(plan.unmet))}")
+        for alternative, merged in plan.writes.items():
+            value, vtype = to_database(Map(list(merged), list(merged.values()), index_type=str))
+            db.add_update_item("parameter_value", entity_class_name="solve", entity_byname=(solve,),
+                               parameter_definition_name="solver_arguments", alternative_name=alternative,
+                               value=value, type=vtype)
+    if unreproduced:
+        print("v56: solver_options, highs_method, highs_parallel and highs_presolve are now part of "
+              "solver_arguments; these scenarios combined them from alternatives that other scenarios use "
+              "differently, so they read other solver arguments now; set them in a higher alternative of theirs:")
+        for line in unreproduced:
+            print(line)
+    _commit_step(db, "v56 fold solve.solver_options, highs_method, highs_parallel and highs_presolve into "
+                     "solver_arguments per scenario (Batch C.2-C.5)")
 
 
 def _migrate_v56_remove_solver_options(db) -> None:
     """Remove the ``solve.solver_options`` parameter definition.
 
-    Companion to :func:`_migrate_v56_fold_solver_options_into_solver_arguments`
+    Companion to :func:`_migrate_v56_fold_solver_settings_into_solver_arguments`
     (Batch C.2).  After the fold helper has copied every Map entry
     into ``solver_arguments``, this helper drops the now-duplicate
     parameter_definition.  ``parameter_value`` rows referencing the
@@ -934,128 +944,11 @@ def _migrate_v56_remove_solver_options(db) -> None:
     remove_parameters_manual(db, [["solve", "solver_options"]])
 
 
-def _fold_highs_shortcut_into_solver_arguments(
-    db, *, shortcut_param: str, highs_key: str, label: str,
-) -> None:
-    """Shared helper for the three ``highs_*`` shortcut folds (C.3-C.5).
-
-    Walks every ``solve.<shortcut_param>`` parameter_value, injects
-    ``solver_arguments[<highs_key>] = <value>`` on the same
-    (solve, alternative).  When the user already authored the same
-    key in ``solver_arguments``, the explicit ``solver_arguments``
-    value wins (logged); we treat the migration as a no-op for that
-    key.  Mirrors :func:`_migrate_v56_fold_solver_options_into_solver_arguments`
-    semantics for consistency across the C-batch.
-
-    *label* appears in the migration commit message and the
-    collision-log lines so the source shortcut is identifiable.
-    """
-    shortcut_rows = list(db.find_parameter_values(
-        entity_class_name="solve", parameter_definition_name=shortcut_param,
-    ))
-    if not shortcut_rows:
-        return
-    args_rows = list(db.find_parameter_values(
-        entity_class_name="solve", parameter_definition_name="solver_arguments",
-    ))
-    args_index: dict[tuple[str, str], dict] = {}
-    for pv in args_rows:
-        args_index[(pv["entity_name"], pv["alternative_name"])] = pv
-
-    for sh_pv in shortcut_rows:
-        try:
-            sh_value = from_database(sh_pv["value"], sh_pv["type"])
-        except Exception:  # pragma: no cover — best-effort
-            sh_value = None
-        if sh_value is None:
-            continue
-        if not isinstance(sh_value, str):
-            print(
-                f"v56 fold {label} -> solver_arguments[{highs_key!r}]: "
-                f"solve.{sh_pv['entity_byname']!r}.{shortcut_param} is "
-                f"not a str ({type(sh_value).__name__!r}); skipping fold."
-            )
-            continue
-        existing = args_index.get(
-            (sh_pv["entity_name"], sh_pv["alternative_name"])
-        )
-        existing_map: dict[str, str] = {}
-        if existing is not None:
-            try:
-                cur = from_database(existing["value"], existing["type"])
-            except Exception:  # pragma: no cover — best-effort
-                cur = None
-            if isinstance(cur, Map):
-                existing_map = {
-                    str(k): str(v)
-                    for k, v in zip(list(cur.indexes), list(cur.values))
-                }
-        if highs_key in existing_map and existing_map[highs_key] != sh_value:
-            print(
-                f"v56 fold {label} -> solver_arguments[{highs_key!r}] "
-                f"collision on solve.{sh_pv['entity_byname']!r} "
-                f"(alt={sh_pv['alternative_name']!r}): "
-                f"solver_arguments[{highs_key!r}]={existing_map[highs_key]!r} "
-                f"wins over {shortcut_param}={sh_value!r}"
-            )
-            continue
-        merged = dict(existing_map)
-        merged[highs_key] = sh_value
-        new_map = Map(list(merged.keys()), list(merged.values()))
-        new_value, new_type = to_database(new_map)
-        if existing is not None:
-            db.update_item(
-                "parameter_value",
-                id=existing["id"],
-                value=new_value, type=new_type,
-            )
-        else:
-            db.add_update_item(
-                "parameter_value",
-                entity_class_name="solve",
-                entity_byname=sh_pv["entity_byname"],
-                parameter_definition_name="solver_arguments",
-                alternative_name=sh_pv["alternative_name"],
-                value=new_value, type=new_type,
-            )
-
-    _commit_step(
-        db,
-        f"v56 fold solve.{shortcut_param} -> "
-        f"solver_arguments[{highs_key!r}]: shortcut value injected "
-        "into the canonical HiGHS option-overrides Map (existing "
-        f"solver_arguments[{highs_key!r}] wins on collision).",
-    )
-
-
-def _migrate_v56_fold_highs_method_into_solver_arguments(db) -> None:
-    """Fold ``solve.highs_method`` values into
-    ``solver_arguments['solver']`` (HiGHS' name for the method-
-    selection option, per ``DETERMINISM_OPTIONS`` and the
-    the former ``_HIGHS_PARAM_MAP`` table of the flex_data loader).
-
-    Batch C.3 — first of the three ``highs_*`` shortcut folds.  The
-    parameter values in flextool fixtures (``"simplex"``,
-    ``"choose"``) are the exact HiGHS-side spelling so no value
-    translation is needed; only the key name flips
-    (``highs_method`` → ``solver``).
-
-    Sibling :func:`_migrate_v56_remove_highs_method` strips the
-    parameter_definition + every value row.  Collision policy
-    matches :func:`_migrate_v56_fold_solver_options_into_solver_arguments`:
-    explicit ``solver_arguments`` entry wins, collision logged.
-    """
-    _fold_highs_shortcut_into_solver_arguments(
-        db, shortcut_param="highs_method",
-        highs_key="solver", label="highs_method",
-    )
-
-
 def _migrate_v56_remove_highs_method(db) -> None:
     """Remove the ``solve.highs_method`` parameter definition + value list.
 
     Companion to
-    :func:`_migrate_v56_fold_highs_method_into_solver_arguments`
+    :func:`_migrate_v56_fold_solver_settings_into_solver_arguments`
     (Batch C.3).  After the fold helper has injected every value as
     ``solver_arguments['solver']``, this helper drops the now-
     duplicate parameter_definition AND its dedicated
@@ -1070,38 +963,14 @@ def _migrate_v56_remove_highs_method(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.highs_method parameter_value_list")
-        except SpineDBAPIError:
-            pass
-
-
-def _migrate_v56_fold_highs_parallel_into_solver_arguments(db) -> None:
-    """Fold ``solve.highs_parallel`` values into
-    ``solver_arguments['parallel']`` (HiGHS' own option name for
-    parallelism control, per ``DETERMINISM_OPTIONS`` and the
-    the former ``_HIGHS_PARAM_MAP`` table of the flex_data loader).
-
-    Batch C.4 — second of the three ``highs_*`` shortcut folds.
-    Fixture values (``"on"``, ``"off"``) are HiGHS-canonical so no
-    value translation is needed; only the key name flips.
-
-    Sibling :func:`_migrate_v56_remove_highs_parallel` strips the
-    parameter_definition + the dedicated value list.  Collision
-    policy matches C.3: explicit ``solver_arguments['parallel']``
-    wins on collision (logged).
-    """
-    _fold_highs_shortcut_into_solver_arguments(
-        db, shortcut_param="highs_parallel",
-        highs_key="parallel", label="highs_parallel",
-    )
+        _commit_step(db, "v56 removed solve.highs_method parameter_value_list")
 
 
 def _migrate_v56_remove_highs_parallel(db) -> None:
     """Remove ``solve.highs_parallel`` parameter definition + value list.
 
     Companion to
-    :func:`_migrate_v56_fold_highs_parallel_into_solver_arguments`
+    :func:`_migrate_v56_fold_solver_settings_into_solver_arguments`
     (Batch C.4).  Same shape as C.3's removal helper.
     """
     remove_parameters_manual(db, [["solve", "highs_parallel"]])
@@ -1113,39 +982,14 @@ def _migrate_v56_remove_highs_parallel(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.highs_parallel parameter_value_list")
-        except SpineDBAPIError:
-            pass
-
-
-def _migrate_v56_fold_highs_presolve_into_solver_arguments(db) -> None:
-    """Fold ``solve.highs_presolve`` values into
-    ``solver_arguments['presolve']`` (HiGHS' own option name for
-    presolve control, per ``DETERMINISM_OPTIONS`` and the
-    the former ``_HIGHS_PARAM_MAP`` table of the flex_data loader).
-
-    Batch C.5 — third (and last) of the ``highs_*`` shortcut folds.
-    Fixture values (``"on"``, ``"off"``, ``"choose"``) are
-    HiGHS-canonical so no value translation is needed; only the key
-    name flips.
-
-    Sibling :func:`_migrate_v56_remove_highs_presolve` strips the
-    parameter_definition + the dedicated value list.  Collision
-    policy matches C.3-C.4: explicit ``solver_arguments['presolve']``
-    wins on collision (logged).
-    """
-    _fold_highs_shortcut_into_solver_arguments(
-        db, shortcut_param="highs_presolve",
-        highs_key="presolve", label="highs_presolve",
-    )
+        _commit_step(db, "v56 removed solve.highs_parallel parameter_value_list")
 
 
 def _migrate_v56_remove_highs_presolve(db) -> None:
     """Remove ``solve.highs_presolve`` parameter definition + value list.
 
     Companion to
-    :func:`_migrate_v56_fold_highs_presolve_into_solver_arguments`
+    :func:`_migrate_v56_fold_solver_settings_into_solver_arguments`
     (Batch C.5).  Same shape as C.3-C.4's removal helpers.
     """
     remove_parameters_manual(db, [["solve", "highs_presolve"]])
@@ -1157,10 +1001,7 @@ def _migrate_v56_remove_highs_presolve(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.highs_presolve parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.highs_presolve parameter_value_list")
 
 
 def _migrate_v56_remove_solver_threads(db) -> None:
@@ -1237,10 +1078,7 @@ def _migrate_v56_remove_solver_io_api(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.solver_io_apis parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.solver_io_apis parameter_value_list")
 
 
 def _migrate_v56_remove_solver_time_limit(db) -> None:
@@ -1298,7 +1136,4 @@ def _migrate_v56_remove_solver_log_level(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.solver_log_levels parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.solver_log_levels parameter_value_list")

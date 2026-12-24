@@ -8,7 +8,7 @@ CUR/MWh); unit ``cheap`` (10 CUR/MWh) and unit ``peak`` (100 CUR/MWh) have no in
 ``elec`` with ``efficiency`` 0.81, so the efficiency each way is eta = 0.9 (a one-way storage: ``efficiency`` 0.9).  Its state starts fixed
 (``fix_start``).
 
-Sizes (D46): ``unit_size_energy`` E and ``unit_size_flow`` F; F is measured at the output of each direction: the
+Sizes: ``unit_size_energy`` E and ``unit_size_flow`` F; F is measured at the output of each direction: the
 charge into the storage and the discharge into ``elec``.  The storage gives d / eta to discharge d at the node, and
 the node gives c / eta to charge c into the storage.
 
@@ -175,7 +175,7 @@ def test_r1_arbitrage(tmp_path_factory, method) -> None:
 
 @pytest.mark.solver
 def test_r1_time_varying_efficiency(tmp_path_factory) -> None:
-    """rte [0.81, 0.64]: eta [0.9, 0.8]; F 22.5 stays (D46: a time-varying efficiency only changes the input draw).
+    """rte [0.81, 0.64]: eta [0.9, 0.8]; F 22.5 stays (a time-varying efficiency only changes the input draw).
     t1: charge 22.5, draw 25.  t2: discharge at elec d <= 22.5 (the flow size), but the storage holds 22.5 MWh and
     gives d / 0.8 of it, so d = 18; peak 62; cost 250 + 6200 = 6450.  The stored energy binds here, not the flow size:
     test_r1_time_varying_efficiency_keeps_the_flow_size separates the flow size from a cap scaled by eta."""
@@ -190,7 +190,7 @@ def test_r1_time_varying_efficiency(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_r1_time_varying_efficiency_keeps_the_flow_size(tmp_path_factory) -> None:
-    """rte [0.81, 0.64], full at the start (100 MWh).  t2: the flow size 22.5 reaches elec (D46), drawing
+    """rte [0.81, 0.64], full at the start (100 MWh).  t2: the flow size 22.5 reaches elec, drawing
     22.5 / 0.8 = 28.125 MWh from the storage; peak 80 - 22.5 = 57.5.  A flow size scaled by eta (22.5 * 0.8 / 0.9
     = 20) would give 20 and 60."""
     step = _r1(tmp_path_factory, "r1_tv_full", efficiency=_short_map([0.81, 0.64]), storage_state_start=1.0)
@@ -232,7 +232,7 @@ def test_r2_simultaneous_charge_and_discharge(tmp_path_factory, method) -> None:
 # 40 / 0.9 = 44.44 MWh and charge it in 4 h, so 11.11 MW into the storage, above the 10 MW discharge.
 #   E 100, F 100, both invest costs: separate, E 44.44, F 11.11.
 #   E 100, F 100, only invest_cost_energy: tied, count max(0.4444, 0.1111) = 0.4444: E 44.44, F 44.44.
-#   E 100, F 100, only invest_cost_flow: tied (D48: an energy part without invest cost ties every part; the plant
+#   E 100, F 100, only invest_cost_flow: tied (an energy part without invest cost ties every part; the plant
 #   is priced by the flow cost): E 44.44, F 44.44.
 #   E 100, F 100, no invest cost, fixed costs on both parts: tied (fixed costs do not decide the tie): E 44.44,
 #   F 44.44.
@@ -270,7 +270,7 @@ def test_r3_investment_ties(tmp_path_factory, case) -> None:
 
 
 def test_r3_the_tie_is_reported() -> None:
-    """The validator note says which tie rule applies (D48): an energy part without invest cost ties every part;
+    """The validator note says which tie rule applies: an energy part without invest cost ties every part;
     with one, the flow is separate only with its own invest cost.  Fixed costs do not decide."""
     from flextool.engine.input._storage_view import investment_tie
 
@@ -289,7 +289,7 @@ def test_r3_the_tie_is_reported() -> None:
 # F 11.11:
 #   both invest costs (separate): retire E 55.56 and F 88.89 independently;
 #   only invest_cost_energy (tied): retire 0.5556 of the unit, E 44.44 and F 44.44 stay;
-#   only invest_cost_flow (tied, D48): the same (D21: one retirement for a tied plant).
+#   only invest_cost_flow (tied): the same (one retirement for a tied plant).
 
 R4_CASES = {"separate": (dict(invest_cost_energy=1.0, invest_cost_flow=1.0), 500.0 / 9.0, 800.0 / 9.0),
             "tied": (dict(invest_cost_energy=1.0), 500.0 / 9.0, 500.0 / 9.0),
@@ -308,7 +308,7 @@ def test_r4_retirement(tmp_path_factory, case) -> None:
     assert _capacity(step, "v_divest_p", "p", "S|flow", 100.0) == pytest.approx(flow, rel=1e-6)
 
 
-# ── R7: the sizing example of the Storages reference (D46) ──────────────────────────────────────────────────────
+# ── R7: the sizing example of the Storages reference ────────────────────────────────────────────────────────────
 #
 # E 400 MWh, F 100 MW, efficiency 0.9025 (eta 0.95).  F is measured at the output of each direction.
 #   Discharge: full at the start, elec -200 per step, peak 200 MW at 105, 104, 103, 102, 101 CUR/MWh (falling, so
@@ -557,7 +557,7 @@ def test_an_internal_name_taken_by_a_user_entity_is_an_error() -> None:
 
 
 def test_sizes_and_availability_of_a_time_varying_efficiency() -> None:
-    """E 100, F 22.5, rte [0.81, 0.64]: the connection's unit size is F (D46: the flow size is measured at the output
+    """E 100, F 22.5, rte [0.81, 0.64]: the connection's unit size is F (the flow size is measured at the output
     and does not vary), its efficiency eta = [0.9, 0.8], its availability availability 0.5 as given."""
     from flextool.engine.input._storage_view import build_storage_view
 

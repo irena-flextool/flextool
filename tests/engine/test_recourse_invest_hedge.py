@@ -1,4 +1,4 @@
-"""Slice E — hedged two-stage stochastic investment (mid-horizon reveal).
+"""Hedged two-stage stochastic investment (mid-horizon reveal).
 
 Design: ``specs/sliceE_invest_na_design.md`` (§3 fan-out, §5 storage
 linkage, §6 per-path caps, §7 invest-NA-by-construction, §8 hedging

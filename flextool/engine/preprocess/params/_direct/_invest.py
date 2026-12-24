@@ -1,5 +1,5 @@
-"""Investment and retirement limits: per entity (totals, per period, cumulative capacity) and per group, the
-investment universe of an entity, and the period-coverage check of the per-period limits.
+"""Investment and retirement limits: per entity (totals, per period, cumulative capacity) and per group, and
+the period-coverage check of the per-period limits.
 
 Part of :mod:`flextool.engine.preprocess.params._direct` (see the package docstring)."""
 from __future__ import annotations
@@ -20,41 +20,18 @@ from flextool.engine.preprocess.params._existing import (
     _INVEST_PERIOD_METHODS,
     _construction_lag_configured,
 )
+from flextool.engine.preprocess.params._lifetime_inputs import _entity_invest_set_lf
 from flextool.engine.preprocess.params._projection import _CUMULATIVE_METHODS, group_entity
-from flextool.engine.preprocess.params._direct._common import _periods_of, _gate_needed, _names_with_method, _g_scalar
+from flextool.engine.preprocess.params._direct._common import (
+    _e_explicit_param,
+    _g_scalar,
+    _gate_needed,
+    _names_with_method,
+    _periods_of,
+)
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
-
-
-# The invest/retire method lists live once in params/_existing.py.
-_INVEST_METHOD_NOT_ALLOWED = INVEST_NOT_ALLOWED
-
-
-_DIVEST_METHOD_NOT_ALLOWED = DIVEST_NOT_ALLOWED
-
-
-def _entity_invest_universe(source: "InputSource",
-                              kind: str = "invest") -> list[str]:
-    """Return ``entityInvest`` (or ``entityDivest``) — entities whose
-    invest_method is NOT in the not-allowed set.  Ordered by class
-    encounter (unit → node → connection), deduplicated, matching
-    ``invest_method_sets.py:30-46``.
-    """
-    not_allowed = (_INVEST_METHOD_NOT_ALLOWED if kind == "invest"
-                   else _DIVEST_METHOD_NOT_ALLOWED)
-    seen: dict[str, None] = {}
-    for cls in ("unit", "node", "connection"):
-        try:
-            df = source.parameter(cls, "invest_method")
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        for e, m in df.select("name", "value").iter_rows():
-            if str(m) not in not_allowed:
-                seen.setdefault(str(e), None)
-    return list(seen.keys())
 
 
 def _e_total_param(source: "InputSource", parameter_name: str,
@@ -75,22 +52,12 @@ def _e_total_param(source: "InputSource", parameter_name: str,
     zeros).  Returns ``None`` when no rows survive (or
     ``entityInvest`` is empty).
     """
-    keys = _entity_invest_universe(source, kind=kind)
+    not_allowed = INVEST_NOT_ALLOWED if kind == "invest" else DIVEST_NOT_ALLOWED
+    keys = [str(e) for e in _entity_invest_set_lf(source, not_allowed).collect()["e"]]
     if not keys:
         return None
-    explicit: dict[str, float] = {}
-    for cls in ("unit", "node", "connection"):
-        try:
-            df = source.parameter_explicit(cls, parameter_name)
-        except (KeyError, AttributeError):
-            try:
-                df = source.parameter(cls, parameter_name)
-            except KeyError:
-                continue
-        if df is None or df.height == 0:
-            continue
-        for e, v in df.select("name", "value").iter_rows():
-            explicit[str(e)] = float(v) if v is not None else 0.0
+    explicit = {str(e): 0.0 if v is None else v
+                for e, v in _e_explicit_param(source, parameter_name).collect().iter_rows()}
     rows = [(e, explicit.get(e, 0.0)) for e in keys]
     if filter_zero:
         rows = [(e, v) for e, v in rows if v != 0.0]
@@ -124,7 +91,7 @@ def p_group_invest_max_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.invest_max_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept (``filter_zero=False``) — an explicit 0 is a given value
     (it binds, forbidding investment that period); a group whose ``invest_method`` reads the limit has a value
@@ -142,7 +109,7 @@ def p_group_invest_min_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.invest_min_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
     """
     resolved = resolve_param_shape(
         source, "group", "invest_min_period", period_filter=period_filter)
@@ -156,7 +123,7 @@ def p_group_retire_max_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.retire_max_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept (``filter_zero=False``) — see
     :func:`p_group_invest_max_period_from_source`.
@@ -173,7 +140,7 @@ def p_group_retire_min_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.retire_min_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
     """
     resolved = resolve_param_shape(
         source, "group", "retire_min_period", period_filter=period_filter)
@@ -252,7 +219,7 @@ def _e_period_param_union(source: "InputSource",
     """Union ``parameter_name`` across the supplied entity classes into a
     single ``Param(("e", "d"), [...])`` frame.
 
-    Δ.17c-Tier2 — each per-class call routes through
+    Each per-class call routes through
     :func:`._param_shapes.resolve_param_shape` +
     :func:`._param_shapes.broadcast_to_period`.  This:
 
@@ -261,8 +228,7 @@ def _e_period_param_union(source: "InputSource",
       ``{SCALAR, MAP_PERIOD}`` allow-list at depth 1; value-domain
       probing kicks in if the labels are still ambiguous), and
     * promotes scalar-authored parameters to ``(e, d)`` via the
-      period filter (the pre-migration path silently dropped these
-      because ``period_col`` was ``None``).
+      period filter.
 
     Each per-class ``broadcast_to_period`` call aliases the source's
     ``name`` column to the union ``e`` axis (``cast_frame_axes``
@@ -273,7 +239,7 @@ def _e_period_param_union(source: "InputSource",
     SCALAR branch in :func:`broadcast_to_period` cross-joins with the
     period axis to emit ``(e, d)``).  Callers that don't have a period
     filter on hand should default to passing the active solve's ``dt``
-    frame, mirroring Phase 1's pdGroup pattern.
+    frame, as the pdGroup helpers do.
 
     With ``need_periods``, a period map of an entity whose ``invest_method``
     is one of ``methods`` must cover those periods (the solve's investment
@@ -309,9 +275,7 @@ def _e_period_param_union(source: "InputSource",
                 f"{part.dims}.  Pass a non-empty period_filter when "
                 "calling the ed_* helpers."
             )
-        lf = part.frame
-        if not isinstance(lf, pl.LazyFrame):
-            lf = lf.lazy()
+        lf = part.frame.lazy()
         parts.append(lf.select("e", "d", "value"))
     if not parts:
         return None
@@ -330,7 +294,7 @@ def ed_invest_max_period_from_source(source: "InputSource",
     ``Param(("e", "d"))``.  CSV path keeps zero rows (per
     ``_read_period_cap``); we preserve that.
 
-    Δ.17c-Tier2 — uses ``resolve_param_shape`` + ``broadcast_to_period``
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``
     per class via :func:`_e_period_param_union`.
     """
     return _e_period_param_union(source, "invest_max_period",
@@ -346,7 +310,7 @@ def ed_divest_max_period_from_source(source: "InputSource",
                                        *,
                                        need_periods: "PeriodNeed | None" = None,
                                        ) -> Param | None:
-    """Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`."""
+    """See :func:`ed_invest_max_period_from_source`."""
     return _e_period_param_union(source, "retire_max_period",
                                     filter_zero=False,
                                     period_filter=period_filter,
@@ -361,7 +325,7 @@ def ed_invest_min_period_from_source(source: "InputSource",
                                        need_periods: "PeriodNeed | None" = None,
                                        ) -> Param | None:
     """CSV path drops zero rows (``_read_e_d_param``).
-    Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`.
+    See :func:`ed_invest_max_period_from_source`.
     """
     return _e_period_param_union(source, "invest_min_period",
                                     filter_zero=True,
@@ -376,7 +340,7 @@ def ed_divest_min_period_from_source(source: "InputSource",
                                        *,
                                        need_periods: "PeriodNeed | None" = None,
                                        ) -> Param | None:
-    """Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`."""
+    """See :func:`ed_invest_max_period_from_source`."""
     return _e_period_param_union(source, "retire_min_period",
                                     filter_zero=True,
                                     period_filter=period_filter,
@@ -406,7 +370,7 @@ def ed_cumulative_min_capacity_from_source(source: "InputSource",
                                              *,
                                              need_periods: "PeriodNeed | None" = None,
                                              ) -> Param | None:
-    """Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`."""
+    """See :func:`ed_invest_max_period_from_source`."""
     return _e_period_param_union(source, "cumulative_min_capacity",
                                     filter_zero=True,
                                     period_filter=period_filter,

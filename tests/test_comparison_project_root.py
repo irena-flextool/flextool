@@ -68,6 +68,16 @@ class TestDeriveProjectRoot(unittest.TestCase):
         folders = {"a": "/proj/p1/", "b": "/proj/p1/./"}
         self.assertEqual(derive_project_root(folders), Path("/proj/p1"))
 
+    def test_parquet_base_dir_of_a_project_is_rooted_at_the_project(self) -> None:
+        """--parquet-base-dir <project>/output_parquet (the window's and the documented terminal command): the
+        project is the base dir's parent, where its plot_settings.yaml is."""
+        folders = {"a": "/proj/p1/output_parquet", "b": "/proj/p1/output_parquet"}
+        self.assertEqual(derive_project_root(folders, ""), Path("/proj/p1"))
+        # Another base dir is its own root; in database mode the folder is the project whatever its name.
+        self.assertEqual(derive_project_root({"a": "/proj/runs"}, ""), Path("/proj/runs"))
+        self.assertEqual(derive_project_root({"a": "/proj/output_parquet"}, "output_parquet"),
+                         Path("/proj/output_parquet"))
+
 
 # ---------------------------------------------------------------------------
 # run(): color_path + default plot-dir rooting
@@ -126,8 +136,6 @@ class TestRunProjectRooting(unittest.TestCase):
                 plot_rows=[0, 167],
                 write_to_xlsx=False,
                 write_dispatch_xlsx=False,
-                write_to_ods=False,
-                show_plots=False,
                 dispatch_plots=False,
                 scenario_folders=scenario_folders,
                 plot_dir_is_default=plot_dir_is_default,
@@ -152,6 +160,18 @@ class TestRunProjectRooting(unittest.TestCase):
             f"expected {expected_dir} to be created; "
             f"contents: {list(self.project.iterdir())}",
         )
+
+    def test_parquet_base_dir_reads_the_project_settings(self) -> None:
+        """--parquet-base-dir <project>/output_parquet: the project's plot_settings.yaml (before: the bundled default,
+        then a stray output_parquet/plot_settings.yaml the dispatch seed created), and the default plot dir in the
+        project."""
+        parquet = self.project / "output_parquet"
+        parquet.mkdir()
+        folders = {"scen_a": str(parquet), "scen_b": str(parquet)}
+        captured = self._run(folders, plot_dir="output_plot_comparisons", plot_dir_is_default=True)
+        self.assertEqual(Path(captured["color_path"]), self.project_settings)
+        self.assertTrue((self.project / "output_plot_comparisons").is_dir())
+        self.assertFalse((parquet / "plot_settings.yaml").exists())
 
     def test_plot_settings_key_writes_plot_data(self) -> None:
         """``write_plot_data: true`` in the project's plot_settings.yaml turns the plotted-data CSVs on for

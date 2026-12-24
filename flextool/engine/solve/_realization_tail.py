@@ -46,7 +46,7 @@ class RollTail:
 
     The jump (every period of a ``deterministic`` roll) reads ``realized``, the one ``realized: yes`` branch of the
     complete solve, flattened into one timeline: one analysis-time tier per entry of ``realized_times``, the one
-    nearest to the roll start ``s_k`` first, the earlier one first on a tie (``_stochastic.realized_analysis_times``,
+    nearest to the roll start ``s_k`` first, the earlier one first on a tie (``_stochastic.RealizedTimes``,
     the rule of ``dispatch_realization_method`` ``deterministic``).
     """
 
@@ -122,7 +122,7 @@ def realization_roll_method(solve_cfg: Any, solve: str) -> RollMethod | None:
     method = solve_cfg.dispatch_realization_method_for(solve)
     if method != "within_solve":
         return None
-    # Nested solves get no plan (D11): only a contained solve has a storage-usage fix from its parent
+    # Nested solves get no plan: only a contained solve has a storage-usage fix from its parent
     # (node_storage_usage_fix_le / node_balance_fix_quantity_eq_lower), and its per-path cap is computed nowhere
     # (_nested_end_rows stops at the jump end).  Lifting this needs that cap first.
     if solve not in _top_level_solves(solve_cfg) and not _is_realization_stage(solve_cfg, solve):
@@ -195,11 +195,20 @@ def _steps(time_list: dict) -> list[tuple[str, str]]:
     return [(str(p), str(e.timestep)) for p, entries in time_list.items() for e in entries]
 
 
-def _forecasts_at(rows: list, cell: tuple[str, str]) -> tuple[str, ...]:
-    """The forecasts made at ``(period, analysis time)`` *cell*: weight > 0, not realized, database order."""
+def _rows_by_cell(rows: list) -> dict[tuple[str, str], list]:
+    """The ``stochastic_branches`` *rows* by ``(period, analysis time)`` (as strings), each in database order: built
+    once per complete solve, so a roll looks up its own cell instead of scanning every roll's rows."""
+    out: dict[tuple[str, str], list] = {}
+    for r in rows:
+        out.setdefault((str(r[0]), str(r[2])), []).append(r)
+    return out
+
+
+def _forecasts_at(rows_at_cell: list) -> tuple[str, ...]:
+    """The forecasts of the rows made at one ``(period, analysis time)`` (:func:`_rows_by_cell`): weight > 0, not
+    realized, database order."""
     return tuple(dict.fromkeys(
-        str(r[1]) for r in rows
-        if (str(r[0]), str(r[2])) == cell and str(r[3]) != "yes" and float(r[4]) != 0.0))
+        str(r[1]) for r in rows_at_cell if str(r[3]) != "yes" and float(r[4]) != 0.0))
 
 
 def _no_forecast_error(solve: str, k: int, jump: list, cell: tuple[str, str], where: str, why: str,
@@ -220,7 +229,7 @@ def roll_tail_plan(solve_cfg: Any, rolls: list[RollWindow], timeline: list[tuple
     than one branch or none lies on *timeline*, and when a roll with a tail has no forecast made at the end of its
     jump.  The authored rows are read, never changed.
     """
-    from flextool.engine.solve._stochastic import realized_analysis_times
+    from flextool.engine.solve._stochastic import RealizedTimes
 
     if not rolls:
         return {}
@@ -254,6 +263,8 @@ def roll_tail_plan(solve_cfg: Any, rolls: list[RollWindow], timeline: list[tuple
             "so its jumps have no realized series to read. Give the realized: yes rows the analysis_time of a time "
             "step of that timeline.")
     realized = realized_names[0]
+    realized_times = RealizedTimes(rows, timeline)
+    by_cell = _rows_by_cell(rows)
     plan: dict[str, RollTail] = {}
     for k, roll in enumerate(rolls):
         steps = _steps(roll.active)
@@ -263,12 +274,12 @@ def roll_tail_plan(solve_cfg: Any, rolls: list[RollWindow], timeline: list[tuple
         if steps[:len(jump)] != jump:
             raise RuntimeError(
                 f"Internal error: the jump of roll '{roll.name}' is not the start of its horizon. Please report this.")
-        times = tuple(realized_analysis_times(rows, timeline, steps[0]))
+        times = tuple(realized_times.at(steps[0]))
         if len(jump) == len(steps):
             plan[roll.name] = RollTail((), "deterministic", True, tuple(jump), None, realized, times)
             continue
         tail_start = steps[len(jump)]
-        cohort = _forecasts_at(rows, tail_start)
+        cohort = _forecasts_at(by_cell.get(tail_start, []))
         if not cohort:
             raise _no_forecast_error(
                 name, k, jump, tail_start, "the end of its jump",
@@ -286,6 +297,7 @@ def roll_branch_rows(solve_cfg: Any, rolls: Mapping[str, list[RollWindow]],
     ``deterministic`` roll).  No ``realized: yes`` row: the jump reads ``RollTail.realized`` (one source of the
     realized branch).  Keyed on the sub-solve, so a realization solve's roll gets its rows."""
     branches = getattr(solve_cfg, "stochastic_branches", None) or {}
+    by_cell: dict[str, dict] = {}
     out: dict[str, list] = {}
     for windows in rolls.values():
         for w in windows:
@@ -295,9 +307,10 @@ def roll_branch_rows(solve_cfg: Any, rolls: Mapping[str, list[RollWindow]],
             if tail.deterministic:
                 out[w.name] = []
                 continue
-            out[w.name] = [r for r in branches.get(w.solve) or []
-                           if (str(r[0]), str(r[2])) == tail.tail_start
-                           and str(r[1]) in tail.cohort and str(r[3]) != "yes"]
+            if w.solve not in by_cell:
+                by_cell[w.solve] = _rows_by_cell(branches.get(w.solve) or [])
+            out[w.name] = [r for r in by_cell[w.solve].get(tail.tail_start, [])
+                           if str(r[1]) in tail.cohort and str(r[3]) != "yes"]
     return out
 
 

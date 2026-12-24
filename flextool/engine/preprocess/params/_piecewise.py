@@ -4,7 +4,7 @@
 and stochastic sub-solves), right after ``_apply_db_overrides`` and its completion block, before the handoff
 overlay, the coarse frames, ``process_minload`` and ``apply_reduce_detail``.  It is the one place that turns the
 curves (``unit.piecewise_linear_efficiency``) into model parameters; the producers before it (``p_slope`` /
-``p_section`` seeds, the rolling emit) treat a ``piecewise_linear`` unit as a constant-efficiency unit and their
+``p_section`` seeds, ``p_flow_upper``) treat a ``piecewise_linear`` unit as a constant-efficiency unit and their
 values are overwritten here:
 
 1. the points ``(p, d, load, eff)`` of the solve's periods (:func:`solve_points`): one curve for every period is
@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
+from flextool.engine.input._axis_enums import frame_of
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 if TYPE_CHECKING:
@@ -59,15 +60,10 @@ def _names(frame, col: str = "p") -> set[str]:
     """The ``col`` values of a set frame (or a Param's frame) as Utf8; empty for None."""
     if frame is None:
         return set()
-    f = frame.frame if isinstance(frame, Param) else frame
+    f = frame_of(frame)
     if f.height == 0 or col not in f.columns:
         return set()
     return set(f.get_column(col).cast(pl.Utf8).to_list())
-
-
-def _solve_periods(dt: pl.DataFrame) -> list[str]:
-    """The periods of the solve's ``dt``, in their order."""
-    return dt.get_column("d").cast(pl.Utf8).unique(maintain_order=True).to_list()
 
 
 def solve_points(curves: pl.DataFrame, units: list[str], periods: list[str], pairs: pl.DataFrame | None,
@@ -96,7 +92,7 @@ def solve_points(curves: pl.DataFrame, units: list[str], periods: list[str], pai
               .drop("__order"))
     have = points.select("p", "d").unique()
     want = pl.DataFrame({"p": units}, schema={"p": pl.Utf8}).join(order.select("d"), how="cross")
-    missing = want.join(have, on=["p", "d"], how="anti").sort("p", "d")
+    missing = want.join(have, on=["p", "d"], how="anti").join(order, on="d").sort("p", "__order").drop("__order")
     if missing.height > 0:
         where = f" of solve {solve}" if solve else ""
         raise FlexToolConfigError("; ".join(
@@ -204,50 +200,7 @@ def _unit_set(names: list[str], like: "pl.DataFrame | None") -> pl.DataFrame:
     return out
 
 
-def _emit_cap_per_unit(provider) -> pl.DataFrame:
-    """``(p, d, cpu)`` (Utf8 keys): the capacity count of the rolling emit's ``p_flow_max``
-    (``emit/_arc_unions.derive_p_flow_max``: ``p_entity_dispatch_capacity_max[p, d] / p_entity_unitsize[p]``, 1 as
-    the unit size where none is given), read from the same provider frames."""
-    from flextool.engine.preprocess._provider_io import _provider_key
-
-    def frame(name: str) -> "pl.DataFrame | None":
-        key = _provider_key(Path("solve_data") / name)
-        return provider.get(key) if provider is not None and provider.has(key) else None
-
-    unitsize: dict[str, float] = {}
-    us = frame("p_entity_unitsize.csv")
-    if us is not None:
-        for row in us.iter_rows():
-            if len(row) >= 2 and row[0] not in (None, ""):
-                try:
-                    unitsize[str(row[0])] = float(row[1])
-                except (TypeError, ValueError):
-                    continue
-    rows: list[tuple[str, str, float]] = []
-    dcm = frame("p_entity_dispatch_capacity_max.csv")
-    if dcm is not None:
-        for row in dcm.iter_rows():
-            if len(row) >= 3 and row[0] not in (None, "") and row[1] not in (None, ""):
-                try:
-                    value = float(row[2])
-                except (TypeError, ValueError):
-                    continue
-                rows.append((str(row[0]), str(row[1]), value / unitsize.get(str(row[0]), 1.0)))
-    return pl.DataFrame(rows, schema={"p": pl.Utf8, "d": pl.Utf8, "cpu": pl.Float64}, orient="row")
-
-
-def _is_synthetic_solve(db_reader: "InputSource", provider) -> bool:
-    """The sub-solve is synthetic (a roll or a nested sub-solve, absent from the database): the loader's rule in
-    ``_apply_db_overrides`` (its capacity parameters then come from the per-solve emit)."""
-    from flextool.engine.preprocess.params import _derived as _drv
-
-    if provider is None:
-        return False
-    active = _drv._scope._read_active_solve(Path("."), provider=provider)
-    return active is not None and not _drv._scope._solve_in_spine(db_reader, active)
-
-
-def _recompute_input_caps(flex_data, db_reader: "InputSource", provider, units: set[str],
+def _recompute_input_caps(flex_data, db_reader: "InputSource", units: set[str],
                           multi_lines: pl.DataFrame) -> None:
     """Step 5: ``p_indirect_input_cap`` and the indirect input-arc rows of ``p_flow_upper`` of the piecewise
     *units*, from the overwritten ``p_slope`` / ``p_section`` (single-line units: full-load fuel ``slope · W +
@@ -257,9 +210,8 @@ def _recompute_input_caps(flex_data, db_reader: "InputSource", provider, units: 
         p_indirect_input_cap[p,s,p,d,t] = input_share_max · fuel · delay_factor / conversion_flow_coeff
         p_flow_upper[p,s,p,d,t]         = cap_per_unit[p,d] · p_indirect_input_cap[p,s,p,d,t]
 
-    ``cap_per_unit`` as the producer of the other rows computed it: ``_derived.p_flow_upper_from_source`` (run
-    again with the boundary's capacity inputs) on a solve of the database, the rolling emit's
-    ``p_entity_dispatch_capacity_max / p_entity_unitsize`` on a synthetic sub-solve.  The other rows are kept.
+    ``cap_per_unit`` as the producer of the other rows computed it: ``_derived.p_flow_upper_from_source``, run
+    again with the boundary's capacity inputs (every solve kind).  The other rows are kept.
     """
     from flextool.engine.preprocess.params import _derived as _drv
 
@@ -267,7 +219,7 @@ def _recompute_input_caps(flex_data, db_reader: "InputSource", provider, units: 
     indirect = _names(getattr(flex_data, "process_indirect", None)) & units
     if not indirect or pss is None or pss.height == 0 or dt is None or dt.height == 0:
         return
-    classified = _drv._process_method._classify_process_method(db_reader)
+    classified = _drv._process_method.process_methods()
     lines = multi_lines if multi_lines.height > 0 else None
     cap = _drv.p_indirect_input_cap_from_source(db_reader, pss, dt, flex_data.p_slope, flex_data.p_section,
                                                 classified, lines)
@@ -276,29 +228,17 @@ def _recompute_input_caps(flex_data, db_reader: "InputSource", provider, units: 
     if cap is None or flex_data.p_flow_upper is None:
         return
     arcs = cap.frame.filter(pl.col("p").cast(pl.Utf8).is_in(sorted(indirect)))
-    if _is_synthetic_solve(db_reader, provider):
-        cpu = _emit_cap_per_unit(provider)
-        upper = (_with_utf8_keys(arcs, ("p", "d"))
-                 .join(cpu.rename({"p": "__p", "d": "__d"}), on=["__p", "__d"], how="left")
-                 .with_columns(value=pl.col("cpu").fill_null(0.0) * pl.col("value"))
-                 .select("p", "source", "sink", "d", "t", "value"))
-        # The output arc of a one-input unit whose input_share_max is an output cap: cap_per_unit · its
-        # capacity_max_coeff as remapped (_projection.remap_capacity_coef; the emit's p_flow_max has the authored one).
-        out_rows = _remapped_output_upper(db_reader, pss, dt, cpu, indirect)
-        if out_rows is not None:
-            upper = pl.concat([upper, out_rows.select(upper.columns).cast(upper.schema)], how="vertical")
-    else:
-        full = _drv.p_flow_upper_from_source(
-            db_reader, pss, dt, p_slope=flex_data.p_slope, p_section=flex_data.p_section,
-            p_unitsize=flex_data.p_unitsize, p_entity_max_units=flex_data.p_entity_max_units,
-            p_entity_all_existing=flex_data.p_entity_all_existing, classified=classified, piecewise_lines=lines)
-        if full is None:
-            raise ValueError("piecewise_linear: p_flow_upper could not be recomputed for the input arcs of "
-                             f"{sorted(indirect)}.")
-        keys = ["__p", "__source", "__sink", "__d", "__t"]
-        upper = (_with_utf8_keys(full.frame, ("p", "source", "sink", "d", "t"))
-                 .join(_with_utf8_keys(arcs, ("p", "source", "sink", "d", "t")).select(keys), on=keys, how="semi")
-                 .select("p", "source", "sink", "d", "t", "value"))
+    from flextool.engine.preprocess.params._derived._arc_capacity import capacity_count_inputs
+    full = _drv.p_flow_upper_from_source(
+        db_reader, pss, dt, p_slope=flex_data.p_slope, p_section=flex_data.p_section, classified=classified,
+        piecewise_lines=lines, **capacity_count_inputs(flex_data))
+    if full is None:
+        raise ValueError("piecewise_linear: p_flow_upper could not be recomputed for the input arcs of "
+                         f"{sorted(indirect)}.")
+    keys = ["__p", "__source", "__sink", "__d", "__t"]
+    upper = (_with_utf8_keys(full.frame, ("p", "source", "sink", "d", "t"))
+             .join(_with_utf8_keys(arcs, ("p", "source", "sink", "d", "t")).select(keys), on=keys, how="semi")
+             .select("p", "source", "sink", "d", "t", "value"))
     fu = flex_data.p_flow_upper
     in_rows = _with_utf8_keys(upper, ("p", "source", "sink", "d", "t")).select(
         "__p", "__source", "__sink", "__d", "__t", pl.col("value").alias("__new"))
@@ -312,37 +252,6 @@ def _recompute_input_caps(flex_data, db_reader: "InputSource", provider, units: 
         pl.when(pl.col("__new").is_not_null()).then(pl.col("__new")).otherwise(pl.col("value"))
         .cast(fu.frame.schema["value"]).alias("value")).select(fu.frame.columns)
     flex_data.p_flow_upper = Param(fu.dims, out, name=fu.name)
-
-
-def _remapped_output_upper(db_reader: "InputSource", pss: pl.DataFrame, dt: pl.DataFrame, cpu: pl.DataFrame,
-                           units: set[str]) -> "pl.DataFrame | None":
-    """``(p, source, sink, d, t, value)`` (Utf8 keys): the ``p_flow_upper`` of the output arcs ``(p, p, o)`` of the
-    one-input *units* with an authored ``input_share_max`` (a remapped output cap), ``cap_per_unit[p,d] ·
-    capacity_max_coeff'[p,o]`` (``derive_p_flow_max``'s formula with the remapped coefficient); None without
-    such arcs."""
-    from flextool.engine.preprocess.params._derived._arc_capacity import _arc_max_capacity_coef_lf
-    from flextool.engine.preprocess.params._derived._scope import _try_param_explicit
-    from flextool.engine.preprocess.params._projection import single_input_curve_arc_remap
-
-    remap = single_input_curve_arc_remap(db_reader).filter(pl.col("p").is_in(sorted(units)))
-    ism = _try_param_explicit(db_reader, "unit__inputNode", "input_share_max")
-    if remap.height == 0 or ism is None or ism.height == 0:
-        return None
-    capped = remap.join(ism.select(pl.col("unit").cast(pl.Utf8).alias("p"),
-                                   pl.col("node").cast(pl.Utf8).alias("source")), on=["p", "source"], how="semi")
-    if capped.height == 0:
-        return None
-    coef = (_arc_max_capacity_coef_lf(db_reader, "sink").collect()
-            .select(pl.col("p").cast(pl.Utf8), pl.col("sink").cast(pl.Utf8), pl.col("coef").cast(pl.Float64)))
-    arcs = (capped.select("p", pl.col("p").alias("source"), "sink")
-            .join(pss.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))),
-                  on=["p", "source", "sink"], how="semi")
-            .join(coef, on=["p", "sink"], how="left")
-            .with_columns(pl.col("coef").fill_null(1.0)))
-    steps = dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
-    return (arcs.join(steps, how="cross")
-            .join(cpu, on=["p", "d"], how="left")
-            .select("p", "source", "sink", "d", "t", value=pl.col("cpu").fill_null(0.0) * pl.col("coef")))
 
 
 def _user_solve(db_reader: "InputSource", solve: "str | None") -> "str | None":
@@ -388,12 +297,13 @@ def apply_piecewise_curves(flex_data, db_reader: "InputSource", provider=None) -
     from flextool.engine.input._piecewise_curve import curve_lines
     from flextool.engine.preprocess.params import _derived as _drv
     from flextool.engine.preprocess.params._branch import branch_anchor_pairs
+    from flextool.engine.preprocess._step_relations import period_position
 
     pss, dt = getattr(flex_data, "process_source_sink", None), getattr(flex_data, "dt", None)
     units = sorted(set(piecewise_units(db_reader)) & _names(pss))
     if not units or dt is None or dt.height == 0:
         return
-    periods = _solve_periods(dt)
+    periods = period_position(dt)["d"].to_list()
     pairs = branch_anchor_pairs(provider, periods) if provider is not None else None
     solve = _drv._scope._read_active_solve(Path("."), provider=provider) if provider is not None else None
     user_solve = _user_solve(db_reader, solve)
@@ -443,7 +353,7 @@ def apply_piecewise_curves(flex_data, db_reader: "InputSource", provider=None) -
         flex_data.p_piecewise_points = points.filter(pl.col("p").is_in(multi))
 
     # Step 5 — the capacity parameters derived from the seeded slope.
-    _recompute_input_caps(flex_data, db_reader, provider, set(units), multi_lines)
+    _recompute_input_caps(flex_data, db_reader, set(units), multi_lines)
 
     # Step 6 — one-input units: the input's ramp limit, ramp cost, profile and user-constraint coefficient act on
     # the output flow.
@@ -489,13 +399,6 @@ def _set_sections(flex_data, values: pl.DataFrame, rising: set[str]) -> None:
 # Step 6: the one-input remap (design §3.4)
 
 _ARC = ("p", "source", "sink")
-
-
-def _frame_of(x) -> "pl.DataFrame | None":
-    if x is None:
-        return None
-    f = x.frame if isinstance(x, Param) else x
-    return f.collect() if isinstance(f, pl.LazyFrame) else f
 
 
 def _arc_map(remap: pl.DataFrame) -> pl.DataFrame:
@@ -568,10 +471,10 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
         src_name, sink_name = (f"process_source_sink_ramp_limit_source_{dir_}",
                                f"process_source_sink_ramp_limit_sink_{dir_}")
         src_speed_name, sink_speed_name = f"p_ramp_speed_{dir_}_source", f"p_ramp_speed_{dir_}_sink"
-        src_set, sink_set = _frame_of(getattr(fd, src_name)), _frame_of(getattr(fd, sink_name))
+        src_set, sink_set = frame_of(getattr(fd, src_name)), frame_of(getattr(fd, sink_name))
         rest, moved = _move_arcs(src_set, remap, sink_set)
         src_speed = getattr(fd, src_speed_name)
-        sf = _frame_of(src_speed)
+        sf = frame_of(src_speed)
         if sf is not None and sf.height > 0:
             # The input's speed rows of the remapped units: moved to the output (below), the rest dropped.
             mine = sf.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("source").cast(pl.Utf8)
@@ -600,7 +503,7 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
             raise ValueError(f"piecewise_linear: a ramp-limited input arc without a {src_speed_name} row: "
                              f"{speeds.filter(pl.col('__in').is_null()).rows()}.")
         sink_speed = getattr(fd, sink_speed_name)
-        kf = _frame_of(sink_speed)
+        kf = frame_of(sink_speed)
         if kf is not None and kf.height > 0:
             old = kf.select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("sink").cast(pl.Utf8).alias("__o"),
                             pl.col("value").cast(pl.Float64).alias("__out"))
@@ -628,7 +531,7 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
 
     # Ramp cost.
     cost = getattr(fd, "p_ramp_cost_arc", None)
-    cf = _frame_of(cost)
+    cf = frame_of(cost)
     if cf is not None and cf.height > 0:
         rest, moved = _move_arcs(cf, remap)
         if moved.height > 0:
@@ -637,21 +540,21 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
                       .sort(list(_ARC)))
             fd.p_ramp_cost_arc = Param(cost.dims, summed.select(cf.columns), name=cost.name)
             arcs = summed.filter(pl.col("value") > 0.0).select(_ARC)
-            rc = _frame_of(getattr(fd, "process_source_sink_ramp_cost", None))
+            rc = frame_of(getattr(fd, "process_source_sink_ramp_cost", None))
             if rc is not None and rc.width > 0:
                 arcs = arcs.with_columns(pl.col(c).cast(rc.schema[c]) for c in _ARC)
             fd.process_source_sink_ramp_cost = _none_if_empty(arcs)
 
     # Profiles.
     for name in ("process_profile_upper", "process_profile_lower", "process_profile_fixed"):
-        prof = _frame_of(getattr(fd, name))
+        prof = frame_of(getattr(fd, name))
         rest, moved = _move_arcs(prof, remap)
         if moved.height > 0:
             setattr(fd, name, _union(rest, moved, [*_ARC, "f"]))
 
     # User-constraint flow coefficients.
     coef = getattr(fd, "p_flow_constraint_coef", None)
-    kf = _frame_of(coef)
+    kf = frame_of(coef)
     if kf is not None and kf.height > 0:
         rest, moved = _move_arcs(kf, remap)
         if moved.height > 0:
@@ -659,7 +562,7 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
                       .group_by([*_ARC, "cn"], maintain_order=True).agg(pl.col("value").sum())
                       .sort([*_ARC, "cn"]))
             fd.p_flow_constraint_coef = Param(coef.dims, summed.select(kf.columns), name=coef.name)
-    idx = _frame_of(getattr(fd, "flow_constraint_idx", None))
+    idx = frame_of(getattr(fd, "flow_constraint_idx", None))
     rest, moved = _move_arcs(idx, remap)
     if moved.height > 0:
         fd.flow_constraint_idx = _union(rest, moved, [*_ARC, "cn"])

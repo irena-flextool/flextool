@@ -1,4 +1,4 @@
-"""Solve-iteration driver for net-load representative-period selection (Phase 4).
+"""Solve-iteration driver for net-load representative-period selection.
 
 This composes the single-shot net-load selector
 (:func:`flextool.representative_periods.preprocess.preprocess_representative_periods`
@@ -61,7 +61,8 @@ the TOP of the scenario's stack (mirroring
 :mod:`flextool.calibrate._db_alt`): set to the invest solve(s) for an
 invest-only pass, and to the dispatch solves (or the scenario's full original
 solve list) for a dispatch pass.  This is a genuine subset run, not a silent
-full-chain fallback.
+full-chain fallback.  The override alternative is removed when the run ends,
+successfully or not, so the scenario runs its own chain afterwards.
 """
 
 from __future__ import annotations
@@ -74,6 +75,7 @@ from pathlib import Path
 import spinedb_api as api
 from spinedb_api import Array, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from spinedb_api.exception import NothingToCommit
 
 from flextool.calibrate._readers import (
@@ -90,7 +92,7 @@ from flextool.representative_periods.preprocess import (
 from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
 )
-from flextool.sqlite_url import _normalise_url
+from flextool.sqlite_url import as_db_url
 
 # Required-output gates for the fail-closed solve assessment, per pass.
 _INVEST_REQUIRED = ("unit_capacity_ed_p", "node_slack_up_d_e")
@@ -124,7 +126,9 @@ class NetloadIterConfig:
             representative set then dispatches over the full year).
         work_dir: Working directory for the per-iteration solve subprocesses.
         out_root: Output-location root; solve outputs land under
-            ``out_root/output_parquet/<scenario>/``.
+            ``out_root/output_parquet/<out_subdir or scenario>/``.
+        out_subdir: The result folder under ``output_parquet/``
+            (``--output-subdir``); ``None`` means the scenario name.
         alternative_name: STABLE alternative name pinned by the driver and
             passed to the selector every iteration (see the module docstring —
             the #1 correctness guard against orphaned timesets).
@@ -150,6 +154,7 @@ class NetloadIterConfig:
     work_dir: Path
     out_root: Path
     alternative_name: str
+    out_subdir: str | None = None
     vre_penetration: float = 1.0
     keep_best: bool = False
     warm_start: bool = False
@@ -230,7 +235,8 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
     method and adder value are seen.
     """
     scen_config = api.filters.scenario_filter.scenario_filter_config(scenario)
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
+        read_time_series_as_maps(db)   # Spine time series are read as time maps
         api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         db.fetch_all("parameter_value")
 
@@ -267,7 +273,7 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
 
 def _full_chain_solves(url: str, scenario: str) -> list[str]:
     """Return the scenario's ordered ``model.solves`` names (the full chain)."""
-    return [si.name for si in read_scenario_solves(_normalise_url(url), scenario)]
+    return [si.name for si in read_scenario_solves(as_db_url(url), scenario)]
 
 
 def _write_solves_override_alt(
@@ -283,7 +289,7 @@ def _write_solves_override_alt(
     auto-wired single-solve case) there is nothing to override, so the natural
     single solve runs and the override is skipped.
     """
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         models = get_single_entities(db=db, entity_class_name="model")
         if not models:
             return
@@ -316,6 +322,22 @@ def _write_solves_override_alt(
                 pass
 
 
+def _solves_override_alt(config: "NetloadIterConfig") -> str:
+    """The name of the run's ``model.solves`` override alternative."""
+    return f"{config.alternative_name}_solves"
+
+
+def _remove_solves_override_alt(url: str, alt_name: str) -> None:
+    """Remove the ``model.solves`` override alternative *alt_name* — its value and its scenario links go with it —
+    so the scenario runs its own solve chain again.  Nothing to do when it is not there."""
+    with open_database_mapping(as_db_url(url)) as db:
+        item = db.get_alternative_item(name=alt_name)
+        if not item:
+            return
+        db.remove_item("alternative", item["id"])
+        db.commit_session(f"netload solves override removed: {alt_name}")
+
+
 def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tuple[str, ...]:
     """Read the selected representative-period start keys (the rp-set identity).
 
@@ -324,7 +346,7 @@ def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tupl
     it back from the pinned ``(timeset, alternative)`` so the driver can detect
     when a re-selection reproduces the previous set (convergence).
     """
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         db.fetch_all("parameter_value")
         for pv in db.find_parameter_values(
             entity_class_name="timeset",
@@ -377,9 +399,7 @@ def _solve_once(
     *cache_tag* names the per-solve basis-cache dir; a fresh (cold) dir per
     solve is used unless ``warm_start`` opts into one shared dir.
     """
-    _write_solves_override_alt(
-        url, config.scenario, solves, f"{config.alternative_name}_solves"
-    )
+    _write_solves_override_alt(url, config.scenario, solves, _solves_override_alt(config))
     cache_dir = config.work_dir / (
         "warm_shared" if config.warm_start else f"cache_{cache_tag}"
     )
@@ -388,6 +408,7 @@ def _solve_once(
         config.scenario,
         work_dir=config.work_dir,
         out_root=config.out_root,
+        out_subdir=config.out_subdir,
         cache_dir=cache_dir,
         launcher="netload",
         solver_config_dir=config.solver_config_dir,
@@ -396,7 +417,6 @@ def _solve_once(
         run.assess_dir,
         exit_code=run.returncode,
         required_outputs=list(required),
-        started_at=run.started_at,
     )
     if not outcome.succeeded:
         raise NetloadIterError(
@@ -414,9 +434,22 @@ def run_netload_iteration(
     See the module docstring for the loop shape.  Raises
     :class:`NetloadIterError` on an active timed energy-margin adder (the
     mutual-exclusion guard) or any untrusted iteration solve (fail-closed).
+    The ``model.solves`` override alternative is removed at the end, also on a
+    failure: the scenario's stack keeps only the representative-period
+    alternative.
     """
     # Fail closed BEFORE any solve if a timed per-cell adder is active.
     _guard_no_timed_energy_margin(url, config.scenario)
+    try:
+        return _iterate(url, config)
+    finally:
+        # The solves override only steers this run's solves: the scenario keeps
+        # its own chain after it, whether the run succeeded or failed.
+        _remove_solves_override_alt(url, _solves_override_alt(config))
+
+
+def _iterate(url: str, config: NetloadIterConfig) -> NetloadIterResult:
+    """The selections and solves of :func:`run_netload_iteration`."""
 
     dispatch_solves = (
         config.dispatch_solves
@@ -578,7 +611,7 @@ def _resolve_solves(
     """
     resolved_invest = invest_solves
     if not resolved_invest:
-        infos = read_scenario_solves(_normalise_url(url), scenario)
+        infos = read_scenario_solves(as_db_url(url), scenario)
         resolved_invest = [si.name for si in infos if si.has_invest_periods]
         if not resolved_invest:
             raise NetloadIterError(
@@ -636,6 +669,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-location", type=Path,
                         default=Path("netload_out"), dest="out_root",
                         help="Output-location root for the solve outputs.")
+    parser.add_argument("--output-subdir", type=str, default=None, dest="out_subdir",
+                        help="The result folder of the solves under output_parquet/ "
+                             "(default: the scenario name).")
     parser.add_argument("--alternative-name", type=str, default=None,
                         dest="alternative_name",
                         help="Override the pinned output alternative name "
@@ -684,6 +720,7 @@ def main(argv: list[str] | None = None) -> int:
         dispatch_solves=dispatch_solves,
         work_dir=Path(args.work_dir),
         out_root=Path(args.out_root),
+        out_subdir=args.out_subdir,
         alternative_name=alternative_name,
         vre_penetration=args.vre_penetration,
         keep_best=args.keep_best,

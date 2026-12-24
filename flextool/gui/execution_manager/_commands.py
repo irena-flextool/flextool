@@ -1,5 +1,6 @@
-"""The command lines the execution manager runs: a scenario's ``cmd_run_flextool`` and the comparison after
-a batch (:class:`_JobCommands`, a mixin of :class:`ExecutionManager`)."""
+"""The command lines the execution manager runs: a scenario's ``cmd_run_flextool``, the comparison after a batch
+and the children of the other jobs (:meth:`_JobCommands.stream_child`) (:class:`_JobCommands`, a mixin of
+:class:`ExecutionManager`)."""
 
 from __future__ import annotations
 
@@ -10,16 +11,112 @@ from pathlib import Path
 
 from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG, child_env
+from flextool._process_tree import kill_process_tree
 from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
-from flextool.gui.execution_manager._memory_guard import _wrap_for_memory_cap
-from flextool.run_record import read_status_settled, results_usable
+from flextool.gui.execution_manager._memory_guard import scope_command
+from flextool.run_record import describe_unusable, read_status_settled, results_usable
 from flextool.safe_names import describe_name, output_name_problem
 
 
+def plot_config_path(config_file: str | None) -> Path:
+    """The plot configuration file a plot settings' ``config_file`` names, as an absolute path: the command lines'
+    rule (``process_outputs._output_settings.output_config_path``; the Plot settings dialog stores a path relative
+    to the window's working folder).  The command lines get the absolute path, since their processes run in
+    another folder."""
+    from flextool.process_outputs._output_settings import output_config_path
+
+    return Path(output_config_path(config_file))
+
+
+def active_plot_configs(ps, config_file: str | None = None) -> list[str]:
+    """The plot configurations to draw for the plot settings *ps* (``PlotSettings``): its ``active_configs``, else
+    every configuration of its configuration file (*config_file* when given, else ``ps.config_file``, else the
+    bundled ``default_plots.yaml``; :func:`plot_config_path`), else ``["default"]``."""
+    if ps.active_configs:
+        return ps.active_configs
+    from flextool.gui.config_parser import parse_plot_configs
+
+    config_file = config_file if config_file is not None else ps.config_file
+    return parse_plot_configs(plot_config_path(config_file)) or ["default"]
+
+
+def comparison_command(project_path: Path, settings, folders: list[str], *, plots: bool, excel: bool) -> list[str]:
+    """The ``cmd_scenario_results`` command line of a comparison of the result *folders* of the project: the same for
+    the Gen. buttons (comparison pngs: *plots*; comparison Excel: *excel*) and the automatic comparison after a batch
+    (both, as its Auto-gen boxes say).  It writes the comparison parquet the Result viewer reads, the plots into
+    ``output_plot_comparisons/``, with the dispatch plots when the Png settings' "Dispatch plots" box is ticked (and
+    the per-node ones with Debug on), and the workbook into the project folder."""
+    comp = settings.comparison_plot_settings
+    cmd: list[str] = [
+        sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_scenario_results",
+        "--parquet-base-dir", str(project_paths.parquet_dir(project_path)),
+        "--alternatives", *folders,
+        "--plot-dir", str(project_paths.plot_comparisons_dir(project_path)),
+        "--comparison-parquet-dir", str(project_paths.parquet_comparison_dir(project_path)),
+    ]
+    cfg_file = comp.config_file
+    if cfg_file:
+        cmd.extend(["--output-config-path", str(plot_config_path(cfg_file))])
+    cmd.extend(["--active-configs", *active_plot_configs(comp, cfg_file)])
+    if comp.duration > 0:
+        cmd.extend(["--plot-rows", str(comp.start_time), str(comp.start_time + comp.duration - 1)])
+    if plots and comp.dispatch_plots:
+        cmd.append("--dispatch-plots")
+        # With Debug on, the per-node dispatch plots too.
+        if settings.debug_level != "off":
+            cmd.append(f"--debug={settings.debug_level}")
+    if excel:
+        cmd.extend(["--write-to-xlsx", "--write-dispatch-xlsx", "--excel-dir", str(project_path)])
+    if comp.only_first_file:
+        cmd.append("--only-first-file-per-plot")
+    if comp.write_plot_data:
+        cmd.append("--write-plot-data")
+    return cmd
+
+
 class _JobCommands:
-    """Build a scenario's command line; run the comparison after a batch (mixin of :class:`ExecutionManager`)."""
+    """Build a scenario's command line; run the comparison after a batch and the child of an auxiliary job
+    (mixin of :class:`ExecutionManager`)."""
+
+    def stream_child(self, job: ExecutionJob, cmd: list[str], *, cwd: Path | str | None,
+                     env: dict[str, str] | None = None, on_spawn=None,
+                     on_line=None) -> int:
+        """Run *cmd* as *job*'s child process and return its exit code; each line of its output (stderr merged)
+        goes to the job's log (and to *on_line*, when given).
+
+        The output is read as UTF-8 (``PYTHONIOENCODING=utf-8`` for a Python child, undecodable bytes replaced),
+        as the scenario runs do, so a name outside the Windows code page reads the same in every job.  *env*
+        defaults to :func:`flextool._child_python.child_env`; a given one gets ``PYTHONUNBUFFERED`` and
+        ``PYTHONIOENCODING`` too.  The child becomes ``job.process``, so Kill stops it; a given *on_spawn* (``proc``)
+        does that instead, before the first line is read (a stop that came first).  An error
+        while reading kills the child and its tree before it propagates: no child outlives its job.  The caller
+        finishes the job.
+        """
+        env = dict(child_env() if env is None else env, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            bufsize=1, cwd=None if cwd is None else str(cwd), env=env,
+        )
+        try:
+            if on_spawn is None:
+                with self._lock:
+                    job.process = proc
+            else:
+                on_spawn(proc)
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                text = line.rstrip("\n")
+                self.append_stdout(job.job_id, text)
+                if on_line is not None:
+                    on_line(text)
+            return proc.wait()
+        except BaseException:
+            if proc.poll() is None:
+                kill_process_tree(proc)
+                proc.wait()
+            raise
 
     def _build_run_command(self, job: ExecutionJob, work_folder: Path) -> list[str]:
         """Build the ``cmd_run_flextool`` command line."""
@@ -61,29 +158,18 @@ class _JobCommands:
             "--run-launcher",
             "gui",
         ]
-        if job.is_xlsx_source and job.xlsx_path is not None:
+        if job.is_xlsx_source and job.source_path is not None:
             # The spreadsheet the input database is converted from (each batch): a reader of the run record
             # compares its time, not the database's, to tell whether the results are older than their input.
-            cmd.extend(["--input-source-file", str(job.xlsx_path)])
+            cmd.extend(["--input-source-file", str(job.source_path)])
 
         # Output config file
         single = settings.single_plot_settings
         if single.config_file:
-            cmd.extend(["--output-config", single.config_file])
+            cmd.extend(["--output-config", str(plot_config_path(single.config_file))])
 
         # Active configs — pass all available if none explicitly set
-        active = single.active_configs
-        if not active:
-            from flextool._resources import package_data_path
-            from flextool.gui.config_parser import parse_plot_configs
-            if single.config_file:
-                config_path = Path(single.config_file)
-                if not config_path.is_absolute():
-                    config_path = Path.cwd() / config_path
-            else:
-                config_path = package_data_path("schemas/default_plots.yaml")
-            active = parse_plot_configs(config_path) or ["default"]
-        cmd.extend(["--active-configs", *active])
+        cmd.extend(["--active-configs", *active_plot_configs(single)])
 
         # Plot rows (start_time .. start_time + duration - 1)
         if single.duration > 0:
@@ -210,8 +296,6 @@ class _JobCommands:
         # succeeded without writing parquet keeps an earlier run's files): such folders are left out, as the
         # output actions' comparison does; they stay in _comparison_scenarios, so a later batch checks them again.
         # A folder without a run record (an older FlexTool) stays in.  Read outside the lock.
-        from flextool.gui.scenario_lists import describe_unusable  # lazy: scenario_lists loads tkinter
-
         left_out: list[tuple[str, str]] = []
         usable: list[str] = []
         for subdir in all_scenarios:
@@ -232,60 +316,8 @@ class _JobCommands:
             logger.info("No successful scenarios with usable results; skipping comparison")
             return
 
-        cmd = [
-            sys.executable,
-            SAFE_PATH_FLAG, "-m",
-            "flextool.cli.cmd_scenario_results",
-            "--parquet-base-dir",
-            str(project_paths.parquet_dir(self.project_path)),
-            "--alternatives",
-            *all_scenarios,
-            "--plot-dir",
-            str(project_paths.plot_comparisons_dir(self.project_path)),
-        ]
-
-        comp = settings.comparison_plot_settings
-
-        # Self-heal stale settings still pointing at the removed
-        # default_comparison_plots.yaml — comparison rendering now lives
-        # in default_plots.yaml.
-        cfg_file = comp.config_file
-        if cfg_file and cfg_file.endswith("default_comparison_plots.yaml"):
-            cfg_file = cfg_file.replace(
-                "default_comparison_plots.yaml", "default_plots.yaml",
-            )
-
-        if cfg_file:
-            cmd.extend(["--output-config-path", cfg_file])
-
-        active = comp.active_configs
-        if not active:
-            from flextool._resources import package_data_path
-            from flextool.gui.config_parser import parse_plot_configs
-            if cfg_file:
-                config_path = Path(cfg_file)
-                if not config_path.is_absolute():
-                    config_path = Path.cwd() / config_path
-            else:
-                config_path = package_data_path("schemas/default_plots.yaml")
-            active = parse_plot_configs(config_path) or ["default"]
-        cmd.extend(["--active-configs", *active])
-
-        if comp.duration > 0:
-            first_row = comp.start_time
-            last_row = comp.start_time + comp.duration - 1
-            cmd.extend(["--plot-rows", str(first_row), str(last_row)])
-
-        if do_comp_plots:
-            cmd.append("--dispatch-plots")
-
-        if do_comp_excel:
-            cmd.extend(["--write-to-xlsx", "--write-dispatch-xlsx"])
-
-        if comp.only_first_file:
-            cmd.append("--only-first-file-per-plot")
-        if comp.write_plot_data:
-            cmd.append("--write-plot-data")
+        # The command the Gen. buttons run, with both outputs the Auto-gen boxes ask for.
+        cmd = comparison_command(self.project_path, settings, all_scenarios, plots=do_comp_plots, excel=do_comp_excel)
 
         logger.info("Running post-execution comparison:\n%s", format_cmd_for_log(cmd))
 
@@ -306,44 +338,25 @@ class _JobCommands:
         success = False
 
         try:
-            env = child_env(PYTHONUNBUFFERED="1")
             estimate_gb, _src = self._compute_memory_budget_for_job(None)
             with self._lock:
                 job.memory_cap_gb = estimate_gb
-            wrapped_cmd, popen_extras, post_spawn = _wrap_for_memory_cap(
-                cmd, estimate_gb
-            )
-            popen_kwargs = dict(
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                cwd=str(flextool_root),
-                env=env,
-            )
-            popen_kwargs.update(popen_extras)
-            proc = subprocess.Popen(wrapped_cmd, **popen_kwargs)
-            cap_handle = post_spawn(proc) if post_spawn is not None else None
-            with self._lock:
-                job.process = proc
-                job.memory_cap_handle = cap_handle
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                stripped = line.rstrip("\n")
-                self.append_stdout(job.job_id, stripped)
-            return_code = proc.wait()
+            return_code = self.stream_child(job, scope_command(cmd), cwd=flextool_root)
             success = return_code == 0
             if not success:
                 self.append_stdout(
                     job.job_id, f"Process exited with code {return_code}"
                 )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - the job fails and its log says why (the child is stopped)
             logger.exception("Post-execution comparison failed")
-            self.append_stdout(job.job_id, "Comparison failed with exception")
+            self.append_stdout(job.job_id, f"Comparison failed: {type(exc).__name__}: {exc}")
         finally:
             self.finish_job(job.job_id, success)
-            # Record which scenarios were compared so the Show button works
-            if do_comp_plots:
-                settings.comp_plots_scenarios = list(all_scenarios)
-            if do_comp_excel:
-                settings.comp_excel_scenarios = list(all_scenarios)
+        # A comparison that succeeded is recorded (its folders, and the workbook it wrote into the project folder)
+        # by the window, on its own thread; a failed or killed one changes no record.
+        if success and self._on_comparison_done is not None:
+            workbook = project_paths.comparison_workbook(len(all_scenarios)) if do_comp_excel else None
+            try:
+                self._on_comparison_done(self.project_path, list(all_scenarios), do_comp_plots, workbook)
+            except Exception:
+                logger.exception("on_comparison_done callback failed")

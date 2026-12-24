@@ -65,6 +65,7 @@ from flextool.gui.calibrate_jobs import (
     launch_rp_jobs,
     solver_config_kwargs,
 )
+from flextool.gui.dialogs._modal_base import retire_on_destroy
 from flextool.gui.hover_tooltip import attach_tooltip
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods.scenario_stack import (
@@ -297,6 +298,7 @@ class CalibrateDialog(tk.Toplevel):
         show_execution_window: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Calibrate investments")
 
         self._scenarios = list(scenarios)
@@ -377,7 +379,7 @@ class CalibrateDialog(tk.Toplevel):
         self._var_force_window.set("" if s.calib_rp_force_window is None else str(s.calib_rp_force_window))
         self._var_rp_mode.set(s.calib_rp_scenario_mode or "add")
         self._var_max_iterations.set(str(s.calib_max_iterations))
-        self._var_sizing.set(s.calib_sizing or "timed")
+        self._var_sizing.set(s.calib_sizing)
         self._var_overshoot_pct.set(str(s.calib_overshoot_pct))
         self._var_damping_first.set(str(s.calib_damping_first))
         self._var_damping_remaining.set(str(s.calib_damping_remaining))
@@ -1172,7 +1174,7 @@ class CalibrateDialog(tk.Toplevel):
                     # Regenerate the same formats a regular run would (the
                     # project's "File outputs" choices), from the final parquet.
                     final_write_methods=final_write_methods_from_settings(s),
-                    source_number=getattr(sc, "source_number", None),
+                    source_number=sc.source_number,
                 )
             )
         launch_calibration_jobs(
@@ -1180,8 +1182,6 @@ class CalibrateDialog(tk.Toplevel):
             python_exe=self._python_exe,
             project_path=self._project_path,
             jobs=specs,
-            # A scenario whose bare result folder another source owns is refused (item 240 review b1 F3).
-            bare_output_owners=dict(getattr(s, "bare_output_owners", None) or {}),
         )
         self._guard_calib()
         self._reveal_execution_window()
@@ -1229,8 +1229,8 @@ class CalibrateDialog(tk.Toplevel):
             name = self._scenario_name(sc)
             db_url = self._resolve_db_url(sc)
             # create=False: previewing must not litter empty work directories.
-            warm, work, out = _calib_dirs(
-                self._project_path, name, create=False
+            warm, work, out, subdir = _calib_dirs(
+                self._project_path, name, sc.source_number, create=False
             )
             argv = build_calibrate_command(
                 self._python_exe, db_url, name,
@@ -1243,6 +1243,7 @@ class CalibrateDialog(tk.Toplevel):
                 warm_start_cache_dir=warm,
                 work_dir=work,
                 output_location=out,
+                output_subdir=subdir,
                 debug=s.calib_keep_artifacts,
                 final_write_methods=final_write_methods_from_settings(s),
                 threads=self._threads_per_run(),

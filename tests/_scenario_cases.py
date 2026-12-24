@@ -307,23 +307,17 @@ def _solve_and_write(scenario: str, db_fixture: str, scenario_db_url: str, test_
                      workdir: Path, solved: dict[tuple[str, str], Path]) -> None:
     """Run ``scenario`` and write its CSV outputs to ``workdir/output_csv/<scenario>/``; record the folder in
     *solved*."""
-    # Run the model via the engine cascade (the legacy GMPL
-    # ``FlexToolRunner.run_model`` path was removed in Δ.22 — see
-    # ``flextool/engine/solve/_solver_base.py``).  ``run_chain_from_db``
+    # Run the model via the engine cascade.  ``run_chain_from_db``
     # writes ``input/`` + ``solve_data/`` and drives the per-solve
     # cascade end-to-end; the post-process CSVs are then written by
     # ``write_outputs`` below (which needs the last sub-solve's
-    # ``flex_data`` + ``solution`` after Δ.31).
+    # ``flex_data`` + ``solution``).
     steps = run_chain_from_db(
         input_db_url=scenario_db_url,
         scenario_name=scenario,
         work_folder=workdir,
         solver_config_dir=test_solver_config_dir,
         warm=True,
-        # Phase C.5 — the ``solve_steps`` block below consumes every
-        # sub-solve's ``flex_data`` + ``solution`` to union par/s over
-        # the full dt axis.  Opt out of the slim-step cascade.
-        keep_solutions=True,
     )
     assert steps, f"run_chain_from_db returned no steps for scenario '{scenario}'"
     last_step = next(reversed(steps.values()))
@@ -332,14 +326,9 @@ def _solve_and_write(scenario: str, db_fixture: str, scenario_db_url: str, test_
         f"optimal solution"
     )
 
-    # Write CSV outputs.  Post-Δ.31 the in-memory readers need each
-    # sub-solve's flex_data; ``solve_steps`` bundles every roll's
-    # ``(solve_name, flex_data)`` so ``par`` / ``s`` are unioned over
-    # the FULL dt axis — matching the union ``v`` carries from the
-    # per-sub-solve parquets read by ``write_outputs_for_solve``.
-    # ``solution`` is the last step's; downstream consumers
-    # (entity_all_capacity, etc.) only read post-solve cumulative
-    # state which is invariant across rolls of a single cascade.
+    # Write CSV outputs the way a run does: a multi-solve run unions the
+    # per-roll realized slices persisted under ``output_raw/``; the last
+    # step's ``flex_data`` / ``solution`` supply the static attributes.
     write_outputs(
         scenario_name=scenario,
         output_location=str(workdir),
@@ -350,18 +339,7 @@ def _solve_and_write(scenario: str, db_fixture: str, scenario_db_url: str, test_
         raw_output_dir=str(workdir / "output_raw"),
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            # ``effective_solution`` returns the live polar-high
-            # Solution when its ``_vars`` is still populated, else a
-            # :class:`SnapshotSolution` over the per-sub-solve captured
-            # decision-variable frames.  Polar-high releases earlier
-            # sub-solves' ``_vars`` internally between sub-solves
-            # (memory optimisation on ``polar-high-opt``), so the
-            # snapshot is needed for ``_entity_all_capacity`` to see
-            # each roll's own ``v_invest`` / ``v_divest``.
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         # SCEN-1 #11 — the writer→emitter refactor keeps
         # ``input/nodeGroup*`` + ``solve_data/nodeGroupDispatch__*``
         # in the per-sub-solve Provider rather than on disk.  The
