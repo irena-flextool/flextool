@@ -922,6 +922,7 @@
  "tests/test_plot_plan_chunk_reconstruction.py": 0.2,
  "tests/test_plot_plan_time_labels_roundtrip.py": 0.1,
  "tests/test_plot_settings_seed.py": 0.2,
+ "tests/test_plot_snapshot_tool.py": 20.0,
  "tests/test_project_package_cli.py": 16.8,
  "tests/test_project_paths.py": 0.0,
  "tests/test_ramp_histogram.py": 2.2,
