@@ -246,6 +246,15 @@ class SpecFormatter(Formatter):
         return [self._format(v, decimals) for v in values]
 
 
+def value_label_text(value: float, value_fmt: str) -> str:
+    """The text of a bar's value label in the format *value_fmt* ('dynamic' or a format spec).  Only a zero reads as zero:
+    another value that the spec would round to it gets more decimals (:class:`SpecFormatter`), or ``2e-20``."""
+    if value == 0:
+        value = 0.0         # no "-0"
+    text = format_value_label(value) if value_fmt == 'dynamic' else SpecFormatter(value_fmt)(value)
+    return f'{value:.0e}' if value and not any(digit in text for digit in '123456789') else text
+
+
 def generate_split_filename(
     base_name: str,
     plot_dir: str,

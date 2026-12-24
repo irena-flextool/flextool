@@ -162,12 +162,12 @@ def test_a_shared_legend_stands_beside_the_subplot_at_its_place() -> None:
 
 @pytest.mark.parametrize("orientation", ORIENTATIONS)
 def test_an_empty_slot_stays_and_is_not_a_zero(orientation) -> None:
-    """Unit a has 5 in p2 and nothing in p10; b 0 and 3.  All four labels are drawn, bars and value labels at 5 and 3."""
+    """Unit a has 5 in p2 and nothing in p10; b 0 and 3.  All four labels are drawn, value labels at 5, 3 and the 0."""
     plan = _plan(_table({"a": [5, EMPTY], "b": [0, 3]}, ["unit"]), "d_e", "b_e", bar_orientation=orientation,
                  value_label="dynamic")
     ax = build_figure_from_plan(plan).axes[0]
     assert _bar_labels(ax, orientation) == ["a | p2", "a | p10", "b | p2", "b | p10"]
-    assert sorted(t.get_text() for t in ax.texts) == ["3.0", "5.0"]
+    assert sorted(t.get_text() for t in ax.texts) == ["0", "3.0", "5.0"]
     assert plan.frame.rows() == [("p2", 5.0, 0.0), ("p10", None, 3.0)]
 
 

@@ -16,14 +16,14 @@ from flextool.plot_outputs.axis_helpers import (
     _apply_subplot_label, _estimate_value_nbins, _subplot_axis_bounds, _ylabel_axes_x,
 )
 from flextool.plot_outputs.color_template import composite_display_label, is_composite_category
-from flextool.plot_outputs.format_helpers import _get_value_formatter, format_value_label
+from flextool.plot_outputs.format_helpers import _get_value_formatter, value_label_text
 from flextool.plot_outputs.legend_helpers import (
     _format_legend_labels, _should_show_legend, estimate_legend_height, estimate_legend_width, stacked_bar_legend_order,
 )
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plot_bars_detail import (
     BAR_GAP, BAR_HEIGHT, DEFAULT_SIMPLE_BAR_COLOR, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
-    _plot_grouped_bars, _plot_simple_bars, _plot_stacked_bars,
+    _plot_grouped_bars, _plot_simple_bars, _plot_stacked_bars, labels_wider_than, mark_zeroes,
 )
 from flextool.plot_outputs.subplot_helpers import BarLayoutParams, _calculate_grid_layout
 
@@ -399,39 +399,30 @@ def _bar_colors(sub: BarSubplot, slots: list[tuple[int, int]], bar_levels: Seque
     return [colors.get(label, DEFAULT_SIMPLE_BAR_COLOR) for label in labels]
 
 
-def _value_label_text(value: float, value_fmt: str) -> str:
-    return format_value_label(value) if value_fmt == 'dynamic' else format(value, value_fmt)
-
-
-def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_fmt: str) -> None:
-    """Widen the value axis so that the labels at the tips of the bars fit in the plot area: vertically by 13 %;
-    horizontally by the width of the label text, which is about constant in inches (a share of the range would be too
-    little for large numbers), and at least 13 %."""
-    if not horizontal:
-        lo, hi = ax.get_ylim()
-        ax.set_ylim(lo * 1.13 if lo < 0 else lo, hi * 1.13 if hi > 0 else hi)
-        return
-    lo, hi = ax.get_xlim()
+def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_fmt: str, upright: bool) -> None:
+    """Widen the value axis so that the labels at the tips of the bars fit in the plot area: by 13 %, and where the labels
+    run along the axis (on horizontal bars, or *upright*) at least by the width of the label text, which is about constant
+    in inches (a share of the range would be too little for large numbers)."""
+    get_lim, set_lim = (ax.get_xlim, ax.set_xlim) if horizontal else (ax.get_ylim, ax.set_ylim)
+    lo, hi = get_lim()
+    new_lo, new_hi = lo * 1.13 if lo < 0 else lo, hi * 1.13 if hi > 0 else hi
     char_width, pad = 0.095, 3 / 72     # inches: a character of the 10 pt label (generous), the padding of bar_label
 
     def room(value: float) -> tuple[float, float]:
-        inches = len(_value_label_text(value, value_fmt)) * char_width + pad
+        inches = len(value_label_text(value, value_fmt)) * char_width + pad
         return inches / bar_length, min(0.9, inches / bar_length)
-    new_lo, new_hi = lo, hi
-    if bar_length <= 0:
-        new_lo, new_hi = lo * 1.13 if lo < 0 else lo, hi * 1.13 if hi > 0 else hi
-    else:
+    if bar_length > 0 and (horizontal or upright):
         if hi > 0:
             share, capped = room(hi)
-            new_hi = max(hi * 1.13, (hi - share * min(lo, 0)) / (1 - capped))
+            new_hi = max(new_hi, (hi - share * min(lo, 0)) / (1 - capped))
         if lo < 0:
             share, capped = room(lo)
-            new_lo = min(lo * 1.13, (lo - share * max(hi, 0)) / (1 - capped))
-    ax.set_xlim(new_lo, new_hi)
+            new_lo = min(new_lo, (lo - share * max(hi, 0)) / (1 - capped))
+    set_lim(new_lo, new_hi)
 
 
 def _finish_value_axis(ax, idx: int, horizontal: bool, layout: BarLayoutParams, axis_bounds, axis_tick_format,
-                       always_include_zero_in_axis: bool, value_fmt) -> None:
+                       always_include_zero_in_axis: bool, value_fmt, upright: bool) -> None:
     """The scale and the ticks of the value axis of subplot *idx*."""
     get_lim, set_lim = (ax.get_xlim, ax.set_xlim) if horizontal else (ax.get_ylim, ax.set_ylim)
     if always_include_zero_in_axis:
@@ -448,7 +439,7 @@ def _finish_value_axis(ax, idx: int, horizontal: bool, layout: BarLayoutParams, 
     value_axis.set_major_locator(MaxNLocator(nbins=nbins, prune='upper' if abs(hi) >= abs(lo) else 'lower'))
     value_axis.set_major_formatter(formatter)
     if value_fmt:
-        _make_room_for_value_labels(ax, horizontal, layout.base_bar_length, value_fmt)
+        _make_room_for_value_labels(ax, horizontal, layout.base_bar_length, value_fmt, upright)
 
 
 def _finish_category_axis(ax, sub: BarSubplot, slots: list[tuple[int, int]], positions: list[float], slot: float,
@@ -537,15 +528,19 @@ def _build_bar_figure(
         value_axis_lim = (float(bounds[0]), float(bounds[1])) if bounds and bounds[0] != bounds[1] else None
         values = sub.values[[b for _, b in slots], [g for g, _ in slots]]
         labels = _format_legend_labels(sub.items)
+        # From one bar to the next.  Wider value labels of vertical bars stand upright, so that none lies on its neighbour's.
+        lane = REFERENCE_BAR_THICKNESS * thickness_mult + BAR_GAP if grouped and len(sub.items) > 1 else slot
+        labelled = value_fmt is not None and (grouped or not item_levels)
+        upright = labelled and not horizontal and labels_wider_than(lane, values, value_fmt)
         if grouped:
-            _plot_grouped_bars(ax, labels, values, positions, bar_orientation, value_fmt, shared_color_map, value_axis_lim,
-                               thickness_mult)
+            zeroes = _plot_grouped_bars(ax, labels, values, positions, bar_orientation, value_fmt, shared_color_map,
+                                        value_axis_lim, thickness_mult, upright)
         elif item_levels:
-            _plot_stacked_bars(ax, labels, values, positions, bar_orientation, shared_color_map, value_axis_lim)
+            zeroes = _plot_stacked_bars(ax, labels, values, positions, bar_orientation, shared_color_map, value_axis_lim)
         else:
-            _plot_simple_bars(ax, values[:, 0], positions, bar_orientation, value_fmt,
-                              _bar_colors(sub, slots, bar_levels, group_levels, color_bar_level, shared_color_map),
-                              value_axis_lim)
+            zeroes = _plot_simple_bars(ax, values[:, 0], positions, bar_orientation, value_fmt,
+                                       _bar_colors(sub, slots, bar_levels, group_levels, color_bar_level, shared_color_map),
+                                       value_axis_lim, upright)
         _finish_category_axis(ax, sub, slots, positions, slot, extent, horizontal)
         if sub.title is not None:
             ax.set_title(sub.title, pad=2)
@@ -556,7 +551,8 @@ def _build_bar_figure(
                 texts = [composite_display_label(text, negative=stacked and text not in positive) for text in texts]
             _draw_bar_legend(ax, handles, texts, legend_title, layout.base_bar_length if horizontal else extent)
         _finish_value_axis(ax, idx, horizontal, layout, axis_bounds, axis_tick_format, always_include_zero_in_axis,
-                           value_fmt)
+                           value_fmt, upright)
+        mark_zeroes(ax, zeroes, lane, layout.base_bar_length, horizontal, value_fmt, upright)
         row, col = divmod(idx, n_cols)
         if horizontal:
             # The y-label stands left of the bar labels, but never over the edge of the figure.

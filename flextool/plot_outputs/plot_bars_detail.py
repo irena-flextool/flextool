@@ -1,7 +1,9 @@
 """The bars of one subplot, for each kind of bar chart (side by side, stacked, simple); called by ``plot_bars``."""
 import numpy as np
 import matplotlib.pyplot as plt
-from flextool.plot_outputs.format_helpers import format_value_label
+from matplotlib.textpath import TextPath
+
+from flextool.plot_outputs.format_helpers import value_label_text
 from flextool.plot_outputs.legend_helpers import stacked_bar_legend_order
 
 # Bar geometry (inches), the single source for this module and plot_bars.py (which imports the drawing functions
@@ -13,6 +15,11 @@ SOLO_BAR_THICKNESS_MULT = 2.0      # one-bar-per-row case (no grouping → no le
 SOLO_BAR_THICKNESS = REFERENCE_BAR_THICKNESS * SOLO_BAR_THICKNESS_MULT  # ≈ 0.1116 in
 BAR_GAP = 0.02      # inches between the bars of one group
 GROUP_GAP = 0.04    # inches between the bar groups of two categories: a slot holds its group and half this each side
+
+# The value labels and the marks of the zeros (points)
+LABEL_FONT_SIZE = 10    # matplotlib's default, which the value labels have
+LABEL_PADDING = 3       # from the tip of the bar, or from the zero line
+MIN_MARK_GAP = 0.4      # between the marks of two thin bars side by side
 
 # Default fill for simple bars when the plot doesn't opt into entity coloring
 # (no color_entity_class), and the fallback for an unresolved entity value.
@@ -94,11 +101,57 @@ def _draw_bars(ax, horizontal: bool, positions, values, thickness: float, start=
     return ax.bar(positions, values, width=thickness, bottom=start, **kwargs)
 
 
-def _label_values(ax, container, value_fmt: str | None) -> None:
-    """Write the value at the tip of each bar."""
+def _label_values(ax, container, value_fmt: str | None, upright: bool) -> None:
+    """Write the value at the tip of each bar; *upright*: turned to read from the bottom up."""
     if value_fmt:
-        ax.bar_label(container, padding=3, fmt=format_value_label if value_fmt == 'dynamic' else (
-            lambda x: format(x, value_fmt)))
+        ax.bar_label(container, padding=LABEL_PADDING, fmt=lambda value: value_label_text(value, value_fmt),
+                     rotation=90 if upright else 0)
+
+
+def _text_size(text: str) -> tuple[float, float]:
+    """``(width, height)`` in points of the ink of *text* at 10 points."""
+    box = TextPath((0, 0), text, size=LABEL_FONT_SIZE).get_extents()
+    return box.x1, box.y1
+
+
+def labels_wider_than(lane: float, values: np.ndarray, value_fmt: str) -> bool:
+    """Whether the label of one of *values* (NaN = empty) is wider than *lane* inches."""
+    texts = {value_label_text(value, value_fmt) for value in values[~np.isnan(values)].tolist()}
+    return max((_text_size(text)[0] for text in texts), default=0) > lane * 72
+
+
+def mark_zeroes(ax, places: np.ndarray, lane: float, bar_length: float, horizontal: bool, value_fmt: str | None,
+                upright: bool) -> None:
+    """Write "0" (in the format of the value labels, if the chart has them) at each of *places* on the category axis, where
+    the value is a true zero; an empty slot stays blank.  For an *ax* whose value axis, *bar_length* inches long, has its
+    final scale.
+
+    A mark keeps to the *lane* of its bar, the inches from bar to bar, so that it meets no neighbour: its font is smaller
+    than that of the value labels where they would be too high (or, on vertical bars, too wide) for the lane.  It stands on
+    the positive side of the zero line, or on the negative side when the axis has no room there."""
+    if not len(places):
+        return
+    text = value_label_text(0.0, value_fmt) if value_fmt else '0'
+    width, height = _text_size(text)
+    across, along = (height, width) if horizontal or upright else (width, height)
+    scale = min(1.0, (lane * 72 - MIN_MARK_GAP) / across)
+    lo, hi = ax.get_xlim() if horizontal else ax.get_ylim()
+    zero = min(max(0.0, lo), hi)        # an axis that does not reach zero: its end next to it
+    room = (hi - zero) / (hi - lo) * bar_length * 72
+    side = 1 if room >= LABEL_PADDING + along * scale else -1
+    # The baseline puts the ink of the text, which has no descenders, exactly at its place.
+    if horizontal:
+        style = {'xytext': (side * LABEL_PADDING, -height * scale / 2), 'ha': 'left' if side > 0 else 'right',
+                 'va': 'baseline'}
+    elif upright:
+        style = {'xytext': (height * scale / 2, side * LABEL_PADDING), 'ha': 'right', 'va': 'bottom' if side > 0 else 'top',
+                 'rotation': 90}
+    else:
+        style = {'xytext': (0, LABEL_PADDING if side > 0 else -LABEL_PADDING - height * scale), 'ha': 'center',
+                 'va': 'baseline'}
+    for place in places.tolist():
+        ax.annotate(text, (zero, place) if horizontal else (place, zero), textcoords='offset points',
+                    fontsize=LABEL_FONT_SIZE * scale, **style)
 
 
 def _plot_grouped_bars(
@@ -111,9 +164,10 @@ def _plot_grouped_bars(
     shared_color_map: dict[str, tuple] | None = None,
     value_axis_lim: tuple[float, float] | None = None,
     thickness_mult: float = 1.0,
-) -> None:
+    upright: bool = False,
+) -> np.ndarray:
     """Draw bars side by side onto *ax*: at each of *positions* one bar per item of *labels*, of ``values[slot, item]`` (NaN
-    = empty), in the order of the colour map.
+    = empty), in the order of the colour map.  Returns the places of the zeros on the category axis.
 
     A bar that is zero or empty is not drawn, but every item is in the legend.  A bar too thin to be seen is drawn, so
     that its value label shows that there is a value.
@@ -129,16 +183,19 @@ def _plot_grouped_bars(
     centres = np.asarray(positions, dtype=float)
     drawn = (values != 0) & ~np.isnan(values)
     _set_value_lim(ax, horizontal, value_axis_lim or _autoscale_value_range(values[drawn]))
+    zeroes = []
     for i in range(n_items):
-        if not drawn[:, i].any():           # an invisible bar for the legend
-            _draw_bars(ax, horizontal, 0, 0, 0.01, 0, label=labels[i], color=colors[i])
-            continue
         # From the top down in a horizontal chart, from left to right in a vertical one
         offset = (total / 2 - thickness / 2 - i * (thickness + BAR_GAP) if horizontal else
                   -total / 2 + thickness / 2 + i * (thickness + BAR_GAP))
+        zeroes.append((centres + offset)[values[:, i] == 0])
+        if not drawn[:, i].any():           # an invisible bar for the legend
+            _draw_bars(ax, horizontal, 0, 0, 0.01, 0, label=labels[i], color=colors[i])
+            continue
         container = _draw_bars(ax, horizontal, (centres + offset)[drawn[:, i]], values[drawn[:, i], i], thickness,
                                label=labels[i], color=colors[i])
-        _label_values(ax, container, value_fmt)
+        _label_values(ax, container, value_fmt, upright)
+    return np.concatenate(zeroes)
 
 
 def _plot_stacked_bars(
@@ -149,12 +206,14 @@ def _plot_stacked_bars(
     bar_orientation: str,
     shared_color_map: dict[str, tuple] | None = None,
     value_axis_lim: tuple[float, float] | None = None,
-) -> None:
+) -> np.ndarray:
     """Draw stacked bars onto *ax*: at each of *positions* a bar of the parts *labels*, ``values[slot, part]`` (NaN =
     empty), the positive values away from zero on one side and the negative ones on the other.
 
     The parts are in the order of the colour map along the bar: from left to right in a horizontal chart, from the top down
     in a vertical one, on both sides of zero.  A part too small to be seen is left out; the next one keeps its place.
+
+    Returns the places on the category axis of the stacks that are zero: they have values, all of them zero.
     """
     horizontal = bar_orientation == 'horizontal'
     labels, values = _in_map_order(labels, values, shared_color_map)
@@ -186,6 +245,7 @@ def _plot_stacked_bars(
     color_of = dict(zip(labels, colors, strict=True))
     for label, _ in stacked_bar_legend_order(outward, horizontal):
         ax.bar(0, 0, color=color_of[label], label=label)
+    return centres[(values == 0).any(axis=1) & ~(np.abs(values) > 0).any(axis=1)]
 
 
 def _plot_simple_bars(
@@ -196,9 +256,10 @@ def _plot_simple_bars(
     value_fmt: str | None,
     color=DEFAULT_SIMPLE_BAR_COLOR,
     value_axis_lim: tuple[float, float] | None = None,
-) -> None:
+    upright: bool = False,
+) -> np.ndarray:
     """Draw one bar of ``values[slot]`` (NaN = empty) at each of *positions* onto *ax*, in *color* (one for all, or a list
-    with one per slot).
+    with one per slot).  Returns the places of the zeros on the category axis.
 
     A bar that is zero or empty is not drawn.  A bar too thin to be seen is, so that its value label shows that there is a
     value.
@@ -208,6 +269,7 @@ def _plot_simple_bars(
     drawn = (values != 0) & ~np.isnan(values)
     if isinstance(color, list):
         color = [c for c, keep in zip(color, drawn, strict=True) if keep]
-    container = _draw_bars(ax, horizontal, np.asarray(positions, dtype=float)[drawn], values[drawn], SOLO_BAR_THICKNESS,
-                           color=color)
-    _label_values(ax, container, value_fmt)
+    centres = np.asarray(positions, dtype=float)
+    container = _draw_bars(ax, horizontal, centres[drawn], values[drawn], SOLO_BAR_THICKNESS, color=color)
+    _label_values(ax, container, value_fmt, upright)
+    return centres[values == 0]
