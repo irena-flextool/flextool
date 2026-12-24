@@ -214,3 +214,14 @@ def test_a_repeated_row_keeps_the_last_value(caplog) -> None:
     assert total.values[:, 0].tolist() == [1, 27, 3, 4]
     messages = [r.getMessage() for r in caplog.records]
     assert len(messages) == 1 and "flow_dt_e: 2 row labels" in messages[0] and "p | t2" in messages[0]
+
+
+def test_an_average_counts_every_cell_once() -> None:
+    """'a' over two levels is one mean of the filled cells, not a mean of means: node n1 has units 1 and 3, n2 one unit 8,
+    so (1 + 3 + 8) / 3 = 4 (the mean of the node means 2 and 8 would be 5)."""
+    index = pd.MultiIndex.from_tuples([("p", "t1")], names=["period", "time"])
+    columns = pd.MultiIndex.from_tuples([("n1", "u1"), ("n1", "u2"), ("n2", "u1")], names=["node", "unit"])
+    df = pd.DataFrame([[1.0, 3.0, 8.0]], index=index, columns=columns)
+    assert _ruled("tt_aa", df, dims="dt_ee").values.tolist() == [[4.0]]
+    # 'a' on one of the two levels keeps the other: the mean of each node
+    _same(_series(_ruled("tt_la", df, dims="dt_ee")), {"n1": [2], "n2": [8]})
