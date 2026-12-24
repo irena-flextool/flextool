@@ -93,13 +93,12 @@ def _bar_extents(plan: PlotPlan, file_index: int) -> list[float]:
         plan.bar_extents = cache
     missing = [i for i in batch if i not in cache]
     if missing:
-        from flextool.plot_outputs.plan._render import bar_value_format, subplot_frames
+        from flextool.plot_outputs.plan._render import bar_subplots, bar_value_format
         from flextool.plot_outputs.plot_bars import bar_subplot_extents
 
         cache.update(zip(missing, bar_subplot_extents(
-            subplot_frames(plan, missing), plan.bar_orientation, bar_value_format(plan),
-            plan.grouped_bar_levels, plan.grouped_bar_level_names,
-            plan.expand_axis_levels, plan.expand_axis_level_names, plan.skip_data_with_only_zeroes)))
+            bar_subplots(plan, missing), plan.bar_orientation, bar_value_format(plan),
+            bool(plan.grouped_bar_level_names), plan.skip_data_with_only_zeroes)))
     return [cache[i] for i in batch]
 
 

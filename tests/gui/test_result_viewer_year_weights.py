@@ -91,10 +91,8 @@ def test_comparison_plan_is_weighted(project, monkeypatch, rule, expected):
     variant = type("V", (), {"result_key": "flow__d", "sub_config": "default", "full_name": "w"})()
     with pytest.raises(_Stop):
         rv._display_comparison_from_single(None, variant, cfg)
-    frame = built["plan"].processed_df
-    got = {scen: float(frame.loc[:, frame.columns.get_level_values("scenario") == scen].sum().sum())
-           for scen in expected}
-    assert got == expected
+    plan = built["plan"]
+    assert {scenario: plan.frame[f"s{i}"].sum() for i, (scenario,) in enumerate(plan.series)} == expected
 
 
 @pytest.mark.parametrize(("rule", "expected"), [("y_b", 80.0), ("z_b", 16.0)])
@@ -107,4 +105,4 @@ def test_single_scenario_live_plan_is_weighted(project, rule, expected):
     cfg = PlotConfig(plot_name="w", map_dimensions_for_plots=["d_e", rule])
     df = rv._load_parquet("A", "flow__d")
     plan = rv._compute_scenario_live_plan("A", df, cfg, "w", None, "flow__d")
-    assert float(plan.processed_df.sum().sum()) == expected
+    assert plan.frame["s0"].to_list() == [expected]

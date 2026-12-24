@@ -17,9 +17,8 @@ from matplotlib.colors import to_rgb
 import flextool
 from flextool.plot_outputs.config import PLOT_FIELD_NAMES, PlotConfig, flatten_new_format
 from flextool.plot_outputs.orchestrator import prepare_plot_data
-from flextool.plot_outputs.plan._render import build_figure_from_plan, subplot_frames
+from flextool.plot_outputs.plan._render import bar_subplots, build_figure_from_plan
 from flextool.plot_outputs.plan._compute import compute_live_plan
-from flextool.plot_outputs.subplot_helpers import _sort_subs
 from flextool.scenario_comparison.plan_union import derive_comparison_config
 
 CAPACITY_KEYS = ["unit_capacity_ed_p", "connection_capacity_ed_p", "storage_capacity_ed_p",
@@ -49,7 +48,7 @@ def _capacity_frame(rows: dict[tuple[str, str], dict[str, float]]) -> pd.DataFra
 
 
 def _plan_titles(plan) -> list:
-    return [title for title, _ in plan.effective_plot_specs]
+    return [sub.title for sub in plan.subplots]
 
 
 def _figure_titles(df, cfg) -> list[str]:
@@ -81,11 +80,11 @@ def test_kind_subplots_period_groups():
     cfg = _cfg(_shipped("unit_capacity_ed_p"))
     plan = compute_live_plan(df, cfg, "Capacity units")
     assert _plan_titles(plan) == ["existing", "invested", "total"]
-    frames = dict(subplot_frames(plan, list(range(len(plan.effective_plot_specs)))))
-    assert list(frames["existing"].index) == ["a", "b", "c"]
-    assert list(frames["existing"].columns.get_level_values("period")) == ["p1", "p2"]
+    existing, invested, _ = bar_subplots(plan, [0, 1, 2])
+    assert existing.bars == [("a",), ("b",), ("c",)]
+    assert existing.items == [("p1",), ("p2",)]
     # The invested subplot draws b's p2 bar only (the zero rows and the all-zero p1 column are left out).
-    assert list(frames["invested"].columns.get_level_values("period")) == ["p2"]
+    assert invested.items == [("p2",)]
     fig = build_figure_from_plan(plan, 0)
     invested = next(ax for ax in fig.axes if ax.get_title() == "invested")
     assert [t.get_text() for t in invested.get_yticklabels()] == ["b"]
@@ -109,14 +108,6 @@ def test_subplot_order():
     assert _plan_titles(plan) == ["divested", "existing", "total"]
 
 
-def test_sort_subs_order_per_level():
-    # Listed values first in the listed order, the rest alphabetically after; tuples level by level.
-    assert _sort_subs(["total", "b_other", "existing", "a_other"], ["existing", "total"]) == \
-        ["existing", "total", "a_other", "b_other"]
-    assert _sort_subs([("x", "total"), ("x", "existing"), ("a", "total")], ["existing", "total"]) == \
-        [("a", "total"), ("x", "existing"), ("x", "total")]
-
-
 def test_line_plot_subplot_order():
     # The setting is generic: a line plot's subplots follow it too.
     idx = pd.MultiIndex.from_product([["p1"], ["t1", "t2", "t3"]], names=["period", "time"])
@@ -135,8 +126,7 @@ def test_units_flow_to_next_subplot():
     cfg = _cfg(_shipped("unit_capacity_ed_p"), max_items_per_plot=40)
     plan = compute_live_plan(df, cfg, "Capacity units")
     assert _plan_titles(plan) == ["existing_1", "existing_2"]
-    frames = subplot_frames(plan, [0, 1])
-    assert [len(f) for _, f in frames] == [10, 2]
+    assert [len(sub.bars) for sub in bar_subplots(plan, [0, 1])] == [10, 2]
     assert _figure_titles(df, cfg) == ["existing_1", "existing_2"]
     # Column batching counts bars too: one column, at most 40 bars in it → a file per subplot.
     cfg = _cfg(_shipped("unit_capacity_ed_p"), max_items_per_plot=40, subplots_per_row=1,

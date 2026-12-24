@@ -17,15 +17,9 @@ from matplotlib.patches import Rectangle
 
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.orchestrator import prepare_plot_data
-from flextool.plot_outputs.plan import (
-    resolve_color_bar_level,
-    build_simple_bar_color_map,
-)
-from flextool.plot_outputs.plan._bar_plan import _color_level_values
-from flextool.plot_outputs.plot_bars_detail import (
-    _resolve_bar_color,
-    DEFAULT_SIMPLE_BAR_COLOR,
-)
+from flextool.plot_outputs.plan._bar_plan import resolve_color_bar_level, simple_bar_colors
+from flextool.plot_outputs.plot_bars import BarSubplot, _bar_colors
+from flextool.plot_outputs.plot_bars_detail import DEFAULT_SIMPLE_BAR_COLOR
 
 RED = "#ff0000"
 GREEN = "#00ff00"
@@ -73,121 +67,53 @@ class TestResolveColorBarLevel:
 
 
 # ---------------------------------------------------------------------------
-# _color_level_values — distinct values from columns or index
+# simple_bar_colors — the labels of the colour level against the plot settings
 # ---------------------------------------------------------------------------
 
-class TestColorLevelValues:
-    def test_reads_from_columns(self):
-        cols = pd.MultiIndex.from_tuples(
-            [("u1", "n1"), ("u2", "n1")], names=["process", "node"]
-        )
-        df = pd.DataFrame([[1.0, 2.0]], index=pd.Index(["p0"], name="period"), columns=cols)
-        assert _color_level_values(df, "process") == ["u1", "u2"]
+class TestSimpleBarColors:
+    def test_listed_labels_first_in_their_colors(self):
+        colors = simple_bar_colors(["u1", "u2", "u3"], "unit", {"entities": {"unit": {"u2": GREEN, "u1": RED}}})
+        assert list(colors) == ["u2", "u1", "u3"]
+        assert colors["u1"] == pytest.approx(to_rgb(RED))
+        assert colors["u2"] == pytest.approx(to_rgb(GREEN))
 
-    def test_reads_from_index(self):
-        # 'a'-style: the entity sits on the (bar) row index.
-        idx = pd.Index(["u1", "u2"], name="process")
-        df = pd.DataFrame([[1.0], [2.0]], index=idx,
-                          columns=pd.Index(["n1"], name="node"))
-        assert _color_level_values(df, "process") == ["u1", "u2"]
-
-    def test_absent_level_returns_empty(self):
-        df = pd.DataFrame([[1.0]], index=pd.Index(["p0"], name="period"),
-                          columns=pd.Index(["n1"], name="node"))
-        assert _color_level_values(df, "process") == []
-
-
-# ---------------------------------------------------------------------------
-# _resolve_bar_color — per-bar color from the right location
-# ---------------------------------------------------------------------------
-
-def _cmap():
-    return {"u1": (1.0, 0.0, 0.0), "u2": (0.0, 1.0, 0.0)}
-
-
-class TestResolveBarColor:
-    def test_expand_level_uses_group(self):
-        df = pd.DataFrame(
-            [[1.0]], index=pd.Index(["p0"], name="period"),
-            columns=pd.MultiIndex.from_tuples([("u1", "n1")], names=["process", "node"]),
-        )
-        c = _resolve_bar_color("u1", "p0", df, ["process"], "process", _cmap())
-        assert c == (1.0, 0.0, 0.0)
-
-    def test_index_level_uses_period(self):
-        # The bar IS the entity (row index); color keyed by the bar's index value.
-        df = pd.DataFrame(
-            [[1.0], [2.0]], index=pd.Index(["u1", "u2"], name="process"),
-            columns=pd.Index(["n1"], name="node"),
-        )
-        assert _resolve_bar_color("n1", "u2", df, [], "process", _cmap()) == (0.0, 1.0, 0.0)
-
-    def test_subplot_level_constant_across_subplot(self):
-        # color_bar_level survives as a single-valued column level (subplot).
-        df = pd.DataFrame(
-            [[1.0]], index=pd.Index(["p0"], name="period"),
-            columns=pd.MultiIndex.from_tuples([("n1", "u1")], names=["node", "process"]),
-        )
-        # expand level is 'node'; color level 'process' is the (single-valued) other level.
-        c = _resolve_bar_color("n1", "p0", df, ["node"], "process", _cmap())
-        assert c == (1.0, 0.0, 0.0)
-
-    def test_unresolved_value_falls_back_to_default(self):
-        df = pd.DataFrame(
-            [[1.0]], index=pd.Index(["p0"], name="period"),
-            columns=pd.MultiIndex.from_tuples([("u9", "n1")], names=["process", "node"]),
-        )
-        c = _resolve_bar_color("u9", "p0", df, ["process"], "process", _cmap())
-        assert c == DEFAULT_SIMPLE_BAR_COLOR
-
-
-# ---------------------------------------------------------------------------
-# build_simple_bar_color_map — resolution + map, shared by both render paths
-# ---------------------------------------------------------------------------
-
-class TestBuildSimpleBarColorMap:
-    def test_map_built_for_column_entity(self):
-        cols = pd.MultiIndex.from_tuples(
-            [("u1", "n1"), ("u2", "n1")], names=["process", "node"]
-        )
-        df = pd.DataFrame([[1.0, 2.0]], index=pd.Index(["p0"], name="period"), columns=cols)
-        tpl = {"entities": {"unit": {"u1": RED, "u2": GREEN}}}
-        cmap, level = build_simple_bar_color_map(df, "unit", tpl)
-        assert level == "process"
-        assert cmap["u1"] == pytest.approx(to_rgb(RED))
-        assert cmap["u2"] == pytest.approx(to_rgb(GREEN))
-
-    def test_no_level_returns_none(self):
-        df = pd.DataFrame([[1.0]], index=pd.Index(["p0"], name="period"),
-                          columns=pd.Index(["n1"], name="node"))
-        cmap, level = build_simple_bar_color_map(df, "unit", {})
-        assert cmap is None and level is None
-
-    def test_process_resolves_against_unit_and_connection(self):
-        # 'process' column carries both a unit (u1) and a connection (c1);
-        # each is resolved against its own class section.
-        cols = pd.MultiIndex.from_tuples(
-            [("u1", "n1"), ("c1", "n1")], names=["process", "node"]
-        )
-        df = pd.DataFrame([[1.0, 2.0]], index=pd.Index(["p0"], name="period"), columns=cols)
+    def test_process_is_a_unit_or_a_connection(self):
         tpl = {"entities": {"unit": {"u1": RED}, "connection": {"c1": GREEN}}}
-        cmap, level = build_simple_bar_color_map(df, "process", tpl)
-        assert level == "process"
-        assert cmap["u1"] == pytest.approx(to_rgb(RED))
-        assert cmap["c1"] == pytest.approx(to_rgb(GREEN))
+        colors = simple_bar_colors(["u1", "c1"], "process", tpl)
+        assert colors["u1"] == pytest.approx(to_rgb(RED))
+        assert colors["c1"] == pytest.approx(to_rgb(GREEN))
 
-    def test_group_resolves_against_node_and_flow_group(self):
-        # Post-split: a 'group' level mixes node groups and flow groups; each
-        # value resolves against its own class section.
-        df = pd.DataFrame(
-            [[1.0, 2.0]], index=pd.Index(["p0"], name="period"),
-            columns=pd.Index(["ng1", "fg1"], name="group"),
-        )
+    def test_group_is_a_node_group_or_a_flow_group(self):
         tpl = {"entities": {"nodeGroup": {"ng1": RED}, "flowGroup": {"fg1": GREEN}}}
-        cmap, level = build_simple_bar_color_map(df, "group", tpl)
-        assert level == "group"
-        assert cmap["ng1"] == pytest.approx(to_rgb(RED))
-        assert cmap["fg1"] == pytest.approx(to_rgb(GREEN))
+        colors = simple_bar_colors(["ng1", "fg1"], "group", tpl)
+        assert colors["ng1"] == pytest.approx(to_rgb(RED))
+        assert colors["fg1"] == pytest.approx(to_rgb(GREEN))
+
+
+# ---------------------------------------------------------------------------
+# _bar_colors — per-bar colour from the right place
+# ---------------------------------------------------------------------------
+
+class TestBarColors:
+    """Bars r1, r2 under the outer label (n1, u1): the slots are (group 0, bar 0) and (group 0, bar 1)."""
+
+    @staticmethod
+    def _colors(level, color_label=None):
+        sub = BarSubplot(None, [("r1",), ("r2",)], [("n1", "u1")], [()], np.ones((2, 1, 1)), color_label)
+        colors = {"u1": (1.0, 0.0, 0.0), "r2": (0.0, 1.0, 0.0)}
+        return _bar_colors(sub, [(0, 0), (0, 1)], ["row"], ["node", "process"], level, colors)
+
+    def test_outer_label(self):
+        assert self._colors("process") == [(1.0, 0.0, 0.0)] * 2
+
+    def test_bar_label_and_the_default_for_one_without_a_color(self):
+        assert self._colors("row") == [DEFAULT_SIMPLE_BAR_COLOR, (0.0, 1.0, 0.0)]
+
+    def test_the_label_of_the_whole_subplot(self):
+        assert self._colors("sub", "u1") == [(1.0, 0.0, 0.0)] * 2
+
+    def test_no_color_level(self):
+        assert self._colors(None) == DEFAULT_SIMPLE_BAR_COLOR
 
 
 # ---------------------------------------------------------------------------

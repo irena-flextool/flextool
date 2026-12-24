@@ -1,17 +1,23 @@
-"""``_compute_bar_plan``: the :class:`PlotPlan` of a bar chart, with the colour-level resolution of simple
-bars (``resolve_color_bar_level``, ``build_simple_bar_color_map``)."""
+"""The plan of a bar chart: :func:`_bar_plan`, with the colour level of simple bars (:func:`resolve_color_bar_level`,
+:func:`simple_bar_colors`)."""
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING
+from dataclasses import asdict
 
-from flextool.plot_outputs.plan._model import PlotPlan, _plan_axis_labels
-from flextool.plot_outputs.plan._selectors import _encode_column_selector, _encode_row_selector
-import pandas as pd
+import numpy as np
 
-if TYPE_CHECKING:
-    from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.color_template import order_labels_by_template
+from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.dimension_rules import RuledTable
+from flextool.plot_outputs.legend_helpers import bar_legend_color_map, build_shared_color_map
+from flextool.plot_outputs.long_table import distinct
+from flextool.plot_outputs.plan._model import (
+    DEFAULT_MAX_ITEMS, LevelOrder, PlotPlan, Subplot, _chunks, _plan_axis_labels, _plan_frame, _summed_columns,
+)
+from flextool.plot_outputs.plot_bars import BarSubplot, _compute_bar_layout
+from flextool.plot_outputs.subplot_helpers import batch_bar_subplots
+from flextool.plot_outputs.unit_labels import AxisLabeler
 
 
 # Engine-internal map from a column/index level NAME (set by the output
@@ -64,28 +70,6 @@ def resolve_color_bar_level(
     return None
 
 
-def _color_level_values(df_sub: pd.DataFrame, level: str) -> list:
-    """Distinct values of ``level`` in ``df_sub``, from columns or index.
-
-    The color-bar level may sit on the columns (expand / subplot dim) or on
-    the row index (a ``b``-role dim moved there by the fm-transform). Returns
-    ``[]`` when the level is on neither (e.g. a level dropped from this slice).
-    """
-    col_multi = isinstance(df_sub.columns, pd.MultiIndex)
-    col_names = list(df_sub.columns.names) if col_multi else [df_sub.columns.name]
-    if level in col_names:
-        if col_multi:
-            return df_sub.columns.get_level_values(level).unique().tolist()
-        return df_sub.columns.unique().tolist()
-    idx_multi = isinstance(df_sub.index, pd.MultiIndex)
-    idx_names = list(df_sub.index.names) if idx_multi else [df_sub.index.name]
-    if level in idx_names:
-        if idx_multi:
-            return df_sub.index.get_level_values(level).unique().tolist()
-        return df_sub.index.unique().tolist()
-    return []
-
-
 def _multiclass_color_map(
     labels: list, color_template: dict | None, classes: tuple,
 ) -> dict:
@@ -126,247 +110,140 @@ def _multiclass_color_map(
     return out
 
 
-def build_simple_bar_color_map(
-    df_fm: pd.DataFrame,
-    entity_class: str | None,
-    color_template: dict | None,
-) -> tuple[dict | None, str | None]:
-    """Color map + color level for a simple (non-stacked, non-grouped) bar.
+def simple_bar_colors(labels: list[str], entity_class: str, template: dict) -> dict[str, tuple]:
+    """The colour of each of *labels* on the colour level of a simple (non-stacked, non-grouped) bar chart, those that the
+    plot settings list first.
 
-    Resolves the column/index level carrying ``entity_class`` and builds a
-    ``{value: rgb}`` map over that level's distinct values (read from the
-    full ``df_fm`` so subplot levels — which subplot extraction would drop —
-    are still captured), ordered by the picker's file order. Shared by the
-    plan path (``_compute_bar_plan``) and the live render path
-    (``build_bar_figures``) so both color identically.
-
-    ``entity_class`` may name a mixed level: ``process`` carries both units
-    and connections, so each value is resolved against ``unit`` then
-    ``connection`` — the one place a plot author writes ``process``. Returns
-    ``(None, None)`` when no class is set or no level carries it.
-    """
-    from flextool.plot_outputs.legend_helpers import build_shared_color_map
-    from flextool.plot_outputs.color_template import order_labels_by_template
-
-    col_names = list(df_fm.columns.names) if isinstance(
-        df_fm.columns, pd.MultiIndex) else [df_fm.columns.name]
-    idx_names = list(df_fm.index.names) if isinstance(
-        df_fm.index, pd.MultiIndex) else [df_fm.index.name]
-    # Index first: a 'b'-role dim (sum/total variant) lives on the index;
-    # an expand/subplot dim (period variant) lives on a column.
-    color_bar_level = resolve_color_bar_level(idx_names + col_names, entity_class)
-    if not color_bar_level:
-        return None, None
-    all_labels: list[str] = []
-    for v in _color_level_values(df_fm, color_bar_level):
-        label = str(v)
-        if label not in all_labels:
-            all_labels.append(label)
-
-    # A mixed level (process) resolves against several classes; a plain one
-    # against itself.
+    *entity_class* may name a mixed level: a ``process`` is a unit or a connection, so each label is looked up as the one,
+    then as the other."""
     classes = _LEVEL_NAME_TO_CLASSES.get(entity_class, (entity_class,))
     if len(classes) > 1:
-        shared_color_map = _multiclass_color_map(all_labels, color_template, classes)
-    else:
-        cls = classes[0]
-        all_labels = order_labels_by_template(
-            sorted(all_labels), color_template or {}, category=None, entity_class=cls,
-        )
-        shared_color_map = build_shared_color_map(
-            all_labels, color_template=color_template, category=None, entity_class=cls,
-        )
-    return shared_color_map, color_bar_level
+        return _multiclass_color_map(labels, template, classes)
+    hints = {'category': None, 'entity_class': classes[0]}
+    return build_shared_color_map(order_labels_by_template(sorted(labels), template, **hints), color_template=template,
+                                  **hints)
 
 
-def _compute_bar_plan(
-    df_fm: pd.DataFrame,
-    effective_plot_name: str,
-    cfg: 'PlotConfig',
-    fm_stack_levels: list[int],
-    fm_expand_axis_levels: list[int],
-    fm_subplot_levels: list[int],
-    fm_grouped_bar_levels: list[int],
-    axis_bounds,
-    color_path: Path | None = None,
-    axis_units=None,
-) -> PlotPlan | None:
-    """Compute a PlotPlan for a bar chart (*axis_units* as in :func:`~flextool.plot_outputs.plan._time_plan._time_plan`).
+def _bar_parts(title: str | None, rows: list[int], groups: list[tuple], max_items: int, n_groups: int, n_items: int,
+               ) -> list[tuple[str | None, list[int], list[tuple]]]:
+    """``(title, rows, groups)`` of the subplots that show the bar labels *rows* under each of the outer labels *groups*
+    with *n_items* bars side by side at a label: at most *max_items* bars in each (0: no limit).
 
-    Replicates the planning steps of build_bar_figures() without actually
-    creating matplotlib Figures.
-    """
-    from flextool.plot_outputs.plot_bars import _compute_bar_layout
-    from flextool.plot_outputs.subplot_helpers import (
-        _get_unique_levels, _extract_subplot_data, _sort_subs, _count_grouped_bars, split_bar_subplot,
-        bar_visual_items, batch_bar_subplots,
-    )
-    from flextool.plot_outputs.legend_helpers import bar_legend_color_map
-    from flextool.plot_outputs.color_template import load_color_template
-    from flextool.plot_outputs.unit_labels import _sub_dict
-    from flextool.process_outputs._plot_frames import held_labels
+    A subplot over the limit (counted with the *n_groups* outer labels of the whole file member) is split by the outer
+    labels first (titles ``title_1``), then by rows (``title_1``, within a part of the outer labels ``title_1.1``); the bars
+    at a label stay together."""
+    if not max_items or len(rows) * n_groups * n_items <= max_items:
+        return [(title, rows, groups)]
+    row_parts = _chunks(rows, max(1, max_items // n_items))
+    if n_groups == 1:
+        if len(row_parts) == 1:
+            return [(title, rows, groups)]
+        return [(f'{title}_{n}' if title else None, part, groups) for n, part in enumerate(row_parts, start=1)]
+    out = []
+    outer_parts = _chunks(distinct(group[0] for group in groups), max(1, max_items // (len(rows) * n_items)))
+    for g, outer in enumerate(outer_parts, start=1):
+        own = [group for group in groups if group[0] in outer]
+        for r, part in enumerate(row_parts, start=1):
+            number = f'{g}.{r}' if len(row_parts) > 1 else str(g)
+            out.append((f'{title}_{number}' if title else number if len(row_parts) > 1 else None, part, own))
+    return out
 
-    sub_levels = fm_subplot_levels or []
-    stack_levels = fm_stack_levels or []
-    grouped_bar_levels = fm_grouped_bar_levels or []
-    expand_axis_levels = fm_expand_axis_levels or []
 
-    # Convert level indices to names
-    if isinstance(df_fm.columns, pd.MultiIndex):
-        stack_level_names = [df_fm.columns.names[i] for i in stack_levels] if stack_levels else []
-        expand_axis_level_names = [df_fm.columns.names[i] for i in expand_axis_levels] if expand_axis_levels else []
-        grouped_bar_level_names = [df_fm.columns.names[i] for i in grouped_bar_levels] if grouped_bar_levels else []
-    else:
-        stack_level_names = stack_levels
-        expand_axis_level_names = [df_fm.columns.name] if expand_axis_levels else []
-        grouped_bar_level_names = [df_fm.columns.name] if grouped_bar_levels else []
+def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, template: dict,
+              axis_units: AxisLabeler | None) -> PlotPlan:
+    """The plan of *ruled* (the series of one file member of a bar chart).  *template*: the plot settings; *axis_units* fills
+    the unit tokens of the labels per subplot; without it they are filled for MWh nodes."""
+    at_sub, at_group, at_file = ruled.levels_with('u'), ruled.levels_with('e'), ruled.levels_with('f')
+    stacked = not ruled.levels_with('g')        # also without items: one bar per label
+    at_item = ruled.levels_with('s') if stacked else ruled.levels_with('g')
+    level_names = ruled.series_levels
+    subplot_levels, group_levels, item_levels = ([level_names[i] for i in at] for at in (at_sub, at_group, at_item))
+    max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
+    if cfg.skip_data_with_only_zeroes:
+        ruled = ruled.with_rows((np.abs(ruled.values) > 0).any(axis=1))
 
-    subs = _sort_subs(_get_unique_levels(df_fm.columns, sub_levels), cfg.subplot_order)
+    # The series that are drawn, {(subplot, outer label, item): its columns in ruled}; the columns of a series differ in
+    # levels nothing is drawn by
+    columns: dict[tuple[tuple, tuple, tuple], list[int]] = {}
+    for i, key in enumerate(zip(ruled.keys(at_sub), ruled.keys(at_group), ruled.keys(at_item), strict=True)):
+        columns.setdefault(key, []).append(i)
+    subs = ruled.ordered_keys(at_sub, cfg.subplot_order or ())
+    groups, items = ruled.ordered_keys(at_group), ruled.ordered_keys(at_item)
+    place = [{key: i for i, key in enumerate(keys)} for keys in (subs, groups, items)]
+    drawn = sorted(columns, key=lambda key: tuple(rank[part] for rank, part in zip(place, key, strict=True)))
+    values = np.column_stack([_summed_columns(ruled.values[:, columns[key]]) for key in drawn])
 
-    # Compute expand-group count. When columns is a plain (single-level)
-    # Index, each unique column value still acts as one expand group at
-    # render time (see ``_build_bar_figure`` group-iteration loop), so the
-    # visual bar count is ``n_rows × n_unique_cols`` — not ``n_rows`` as
-    # the old code assumed. Without this, pagination undercounts and a
-    # 175×245 frame collapses to "175 items" and renders 42 875 bars in
-    # one figure (~2 350-inch height, ~290 MP bitmap → GUI hard hang).
-    if expand_axis_levels:
-        if isinstance(df_fm.columns, pd.MultiIndex):
-            if len(expand_axis_level_names) == 1:
-                expand_level_name = expand_axis_level_names[0]
-                n_expand_groups = len(df_fm.columns.get_level_values(expand_level_name).unique())
-            else:
-                expand_frame = df_fm.columns.to_frame()[expand_axis_level_names].drop_duplicates()
-                n_expand_groups = len(expand_frame)
-        else:
-            # Single-level columns: each unique value is its own expand group.
-            n_expand_groups = len(df_fm.columns.unique())
-    else:
-        n_expand_groups = 1
+    color_level = None
+    if cfg.color_entity_class and not item_levels:
+        in_file = [level_names[i] for i in at_file]
+        color_level = resolve_color_bar_level(
+            [*ruled.rows.columns, *(level for level in level_names if level not in in_file), *in_file],
+            cfg.color_entity_class)
+    at_color = level_names.index(color_level) if color_level in level_names and color_level not in group_levels else None
 
-    # Determine max items
-    default_max_items = 10
-    max_items = (
-        cfg.max_items_per_plot
-        if cfg.max_items_per_plot is not None
-        else default_max_items
-    )
-
-    # Split the subplots whose bars exceed max_items_per_plot (shared with build_bar_figures).
-    effective_plots: list[tuple[str | None, pd.DataFrame]] = []
-    # Parallel list: which sub-value each chunk was extracted from, so
-    # the column selector encoder can reinsert it and produce tuples
-    # that match df_fm.columns at reconstruction time.
-    chunk_subs: list = []
-    has_expand = bool(expand_axis_levels and expand_axis_level_names)
-    expand_level_name = expand_axis_level_names[0] if has_expand else None
+    subplots: list[Subplot] = []
+    drawings: list[BarSubplot] = []
+    held_columns: list[list[int]] = []
+    row_labels = ruled.rows.rows()
     for sub in subs:
-        df_sub = _extract_subplot_data(df_fm, sub, sub_levels)
-        df_sub = df_sub.dropna(how='all')
-        if df_sub.empty:
+        own = [i for i, key in enumerate(drawn) if key[0] == sub]
+        rows = np.flatnonzero(~np.isnan(values[:, own]).all(axis=1)).tolist()
+        if not rows:
             continue
-        df_sub = df_sub.fillna(0)
-        title = (
-            ' | '.join(str(v) for v in sub) if isinstance(sub, tuple)
-            else str(sub) if sub is not None else None
-        )
-        n_grouped = _count_grouped_bars(df_sub, grouped_bar_levels, grouped_bar_level_names)
-        for chunk in split_bar_subplot(df_sub, title, max_items, n_expand_groups, expand_level_name, has_expand,
-                                       n_grouped):
-            effective_plots.append(chunk)
-            chunk_subs.append(sub)
+        color_label = None if at_color is None else ruled.series[min(c for i in own for c in columns[drawn[i]])][at_color]
+        for name, part, outer in _bar_parts(' | '.join(sub) if at_sub else None, rows, distinct(drawn[i][1] for i in own),
+                                            max_items, len(groups), 1 if stacked else len({drawn[i][2] for i in own})):
+            series = [i for i in own if drawn[i][1] in outer]
+            subplots.append(Subplot(name, list(sub), series, part, color_label))
+            drawings.append(BarSubplot.of(name, [row_labels[r] for r in part], [drawn[i][1:] for i in series],
+                                          values[np.ix_(part, series)], color_label))
+            held_columns.append([c for i in series for c in columns[drawn[i]]])
 
-    if not effective_plots:
-        return None
+    if color_level is not None:
+        labels = (ruled.rows.get_column(color_level).to_list() if color_level in ruled.rows.columns else
+                  [key[level_names.index(color_level)] for key in ruled.series])
+        present = set(labels)
+        colors = simple_bar_colors([label for label in ruled.orders[color_level] if label in present],
+                                   cfg.color_entity_class, template)
+    else:
+        colors = bar_legend_color_map(items, item_levels, ruled.orders, cfg.legend, color_template=template,
+                                      category=cfg.color_category, entity_class=cfg.color_entity_class)
 
-    # Shared legend colours of grouped / stacked bars (shared with build_bar_figures).
-    color_bar_level: str | None = None
-    shared_color_map = bar_legend_color_map(
-        effective_plots, grouped_bar_level_names if grouped_bar_levels else [], stack_level_names, cfg.legend,
-        color_template=load_color_template(color_path), category=cfg.color_category,
-        entity_class=cfg.color_entity_class, columns=df_fm.columns,
-    ) if (stack_levels or grouped_bar_levels) else None
-    if cfg.color_entity_class and not (stack_levels or grouped_bar_levels):
-        # Simple bars: no role char designates a colored level, so resolve
-        # the level carrying the entity class and color each bar by its value
-        # there — a column (expand → per-bar; subplot → whole-subplot) or the
-        # row index (a 'b'-role dim, e.g. the sum/total variant). Same
-        # entities.<class> resolution + picker order as the line path; shared
-        # with the live render path via build_simple_bar_color_map.
-        shared_color_map, color_bar_level = build_simple_bar_color_map(
-            df_fm, cfg.color_entity_class, load_color_template(color_path),
-        )
+    layout = _compute_bar_layout(drawings, item_levels, stacked, cfg.legend, cfg.base_length)
+    file_batches = batch_bar_subplots(
+        [len(sub.bars) * len(sub.groups) * (1 if stacked else len(sub.items)) for sub in drawings], cfg.subplots_per_row, cfg.max_subplots_per_file or len(drawings),
+        cfg.max_items_per_subplot_column if cfg.bar_orientation == 'horizontal' else 0)
 
-    # Compute layout
-    layout = _compute_bar_layout(
-        effective_plots, df_fm,
-        expand_axis_levels, expand_axis_level_names,
-        stack_levels, stack_level_names,
-        grouped_bar_levels, grouped_bar_level_names,
-        cfg.legend, cfg.subplots_per_row,
-        cfg.base_length,
-    )
-
-    # Batch into files respecting max_subplots_per_file and, for horizontal bars, max_items_per_subplot_column
-    # (the bars in any single grid column of a file).
-    col_limit = cfg.max_items_per_subplot_column if cfg.bar_orientation == 'horizontal' else 0
-    visual_item_counts = [
-        bar_visual_items(df_sub, expand_axis_level_names,
-                         _count_grouped_bars(df_sub, grouped_bar_levels, grouped_bar_level_names))
-        for _, df_sub in effective_plots]
-    file_batches = batch_bar_subplots(visual_item_counts, cfg.subplots_per_row,
-                                      cfg.max_subplots_per_file or len(effective_plots), col_limit)
-    total_file_count = len(file_batches)
-
-    # Encode effective_plot_specs: store row index labels AND column
-    # selectors so that reconstruction filters both dimensions.
-    # The column selector is stored as FULL df_fm tuples (with the
-    # sub-level values reinserted) so reconstruction via
-    # ``df_fm.columns.isin(...)`` matches exactly. Without this the
-    # narrower tuples from ``xs`` never match and the fallback returns
-    # the whole df_fm, flooding the subplot with columns from every
-    # other subplot.
-    effective_plot_specs: list[tuple[str | None, list]] = []
-    for (title, df_sub), chunk_sub in zip(effective_plots, chunk_subs):
-        selector = {
-            'rows': _encode_row_selector(df_sub),
-            'cols': _encode_column_selector(df_sub, df_fm, sub_levels, chunk_sub),
-        }
-        effective_plot_specs.append((title, selector))
-
-    sub_level_names = [df_fm.columns.names[i] for i in sub_levels] if isinstance(df_fm.columns, pd.MultiIndex) else []
-    labels = _plan_axis_labels(cfg, axis_units, lambda i: held_labels(effective_plots[i][1]),
-                               [_sub_dict(sub, sub_level_names) for sub in chunk_subs], file_batches)
-
-    # Serialize layout
-    layout_params = {
-        'bar_label_width': layout.bar_label_width,
-        'total_label_width': layout.total_label_width,
-        'legend_width': layout.legend_width,
-        'legend_height': layout.legend_height,
-        'base_bar_length': layout.base_bar_length,
-        'value_axis_width': layout.value_axis_width,
-    }
+    def held(i: int) -> dict[str, list[str]]:
+        labels = {level: distinct(ruled.series[c][k] for c in held_columns[i])
+                  for k, level in enumerate(level_names) if k not in at_sub}
+        return labels | {level: distinct(ruled.rows.get_column(level).gather(subplots[i].rows)) for level in ruled.rows.columns}
 
     return PlotPlan(
         chart_type='bar',
-        plot_name=effective_plot_name,
-        total_file_count=total_file_count,
-        processed_df=df_fm,
-        effective_plot_specs=effective_plot_specs,
+        plot_name=title,
+        total_file_count=len(file_batches),
         file_batches=file_batches,
-        shared_color_map=shared_color_map,
+        frame=_plan_frame(ruled.rows, list(values.T)),
+        row_levels=ruled.rows.columns,
+        series=[[*group, *item] for _, group, item in drawn],
+        subplot_levels=subplot_levels,
+        subplots=subplots,
+        shared_color_map=colors,
+        level_orders={level: LevelOrder(ruled.kinds[level], ruled.orders[level])
+                      for level in distinct([*ruled.rows.columns, *subplot_levels, *group_levels, *item_levels,
+                                             *([color_level] if color_level else [])]) if level in ruled.orders},
         color_category=cfg.color_category,
         color_entity_class=cfg.color_entity_class,
-        color_bar_level=color_bar_level,
+        color_bar_level=color_level,
         axis_bounds=axis_bounds,
         layout_type='bar',
-        layout_params=layout_params,
-        sub_levels=sub_levels,
-        item_level_names=[],
+        layout_params=asdict(layout),
+        item_level_names=[*group_levels, *item_levels],
         subplots_per_row=cfg.subplots_per_row,
         legend_position=cfg.legend,
-        **labels,
+        **_plan_axis_labels(cfg, axis_units, held, [dict(zip(subplot_levels, sub.values)) for sub in subplots],
+                            file_batches),
         bar_orientation=cfg.bar_orientation,
         axis_tick_format=cfg.axis_tick_format,
         always_include_zero_in_axis=cfg.always_include_zero_in_axis,
@@ -374,10 +251,7 @@ def _compute_bar_plan(
         base_bar_length=cfg.base_length,
         skip_data_with_only_zeroes=cfg.skip_data_with_only_zeroes,
         fixed_layout=cfg.fixed_layout,
-        stack_levels=stack_levels,
-        stack_level_names=stack_level_names,
-        expand_axis_levels=expand_axis_levels,
-        expand_axis_level_names=expand_axis_level_names,
-        grouped_bar_levels=grouped_bar_levels,
-        grouped_bar_level_names=grouped_bar_level_names,
+        stack_level_names=item_levels if stacked else [],
+        expand_axis_level_names=group_levels,
+        grouped_bar_level_names=[] if stacked else item_levels,
     )

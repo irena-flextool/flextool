@@ -9,16 +9,12 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import polars as pl
 
-from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
 from flextool.safe_names import safe_file_component
-
-if TYPE_CHECKING:
-    import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +59,16 @@ _PERIOD_LEVELS = ('period', 'solve_period')
 
 @dataclass
 class Subplot:
-    """One subplot of a time chart: its *title*, its label on each of the plan's subplot levels, and the positions of
-    its series in ``PlotPlan.series``."""
+    """One subplot: its *title*, its label on each of the plan's subplot levels, and the positions of its series in
+    ``PlotPlan.series``.  A bar chart has also the positions of its *rows* (bar labels) in ``PlotPlan.frame`` (the
+    subplots of a time chart show all its rows), and the *color_label* that colours a whole subplot of simple bars, when the
+    ``color_bar_level`` is no level of the bar labels."""
 
     title: str | None
     values: list[str]
     series: list[int]
+    rows: list[int] | None = None
+    color_label: str | None = None
 
 
 @dataclass
@@ -82,10 +82,8 @@ class LevelOrder:
 
 @dataclass
 class PlotPlan:
-    """Pre-computed plan for rendering a set of figures.
-
-    A time chart ('lines', 'stack') holds its data in :attr:`frame`, :attr:`series` and :attr:`subplots`; a bar chart in
-    :attr:`processed_df` and :attr:`effective_plot_specs`."""
+    """Pre-computed plan for rendering a set of figures: the data in :attr:`frame`, what is drawn from it in :attr:`series`
+    and :attr:`subplots`, and how."""
 
     chart_type: str  # 'lines', 'stack', 'bar'
     plot_name: str
@@ -94,24 +92,18 @@ class PlotPlan:
     # Batch structure: file_batches[i] = positions of the subplots in file i
     file_batches: list[list[int]]
 
-    # -- time charts --
-    # The drawn values after the dimension rules, over the full timeline: text columns r0, r1, ... with the labels of the
-    # row levels (row_levels), a row per step in timeline order incl. the empty rows at the timeline breaks, then one
-    # Float64 column s0, s1, ... per series (null = empty).
-    frame: pl.DataFrame | None = None
+    # The drawn values after the dimension rules: text columns r0, r1, ... with the labels of the row levels (row_levels),
+    # then one Float64 column s0, s1, ... per series (null = empty).  A time chart has a row per step of the full timeline,
+    # in its order, incl. the empty rows at the timeline breaks; a bar chart a row per bar label.
+    frame: pl.DataFrame = field(default_factory=pl.DataFrame)
     row_levels: list[str] = field(default_factory=list)
-    # The labels of each series over the levels it is drawn by (item_level_names).
+    # The labels of each series over the levels it is drawn by (item_level_names; in a bar chart the levels of the outer
+    # bar labels, expand_axis_level_names, then those of the stack parts or of the bars side by side).
     series: list[list[str]] = field(default_factory=list)
     subplot_levels: list[str] = field(default_factory=list)
     subplots: list[Subplot] = field(default_factory=list)
-    # The order of the labels of each subplot and item level (subplot_order not counted).
+    # The order of the labels of each level that is drawn: subplots, series and bar labels (subplot_order not counted).
     level_orders: dict[str, LevelOrder] = field(default_factory=dict)
-
-    # -- bar charts --
-    # The frame after the dimension rules (index = bar labels, columns = data), and per subplot its title with the row
-    # and column selectors {rows: [...], cols: [...]} of its part of the frame.
-    processed_df: pd.DataFrame | None = None
-    effective_plot_specs: list[tuple[str | None, dict]] = field(default_factory=list)
 
     # Visual config
     shared_color_map: dict[str, tuple] | None = None
@@ -120,14 +112,14 @@ class PlotPlan:
     # Color-template hints carried so the viewer can rebuild ONLY the
     # shared_color_map (colors + file order) in place when the user edits
     # the project's plot_settings.yaml — without recomputing dimension
-    # rules, layout, or the processed DataFrame. Mirror cfg.color_category /
+    # rules, layout, or the data. Mirror cfg.color_category /
     # cfg.color_entity_class. Both None for plots that don't color by
     # template (or non-shared legends).
     color_category: str | None = None
     color_entity_class: str | None = None
 
-    # For simple (non-stacked, non-grouped) bar charts only: the column-index
-    # level whose value supplies each bar's color, resolved from
+    # For simple (non-stacked, non-grouped) bar charts only: the level
+    # whose label supplies each bar's color, resolved from
     # ``color_entity_class`` via ``resolve_color_bar_level``. Lines / stacked /
     # grouped charts don't need this — their colored level is fixed by a role
     # char. ``None`` => bars fall back to the default single color.
@@ -138,7 +130,6 @@ class PlotPlan:
     layout_params: dict = field(default_factory=dict)
 
     # Figure builder parameters
-    sub_levels: list[int] = field(default_factory=list)
     item_level_names: list[str] = field(default_factory=list)
 
     # Config params for figure builder
@@ -164,12 +155,9 @@ class PlotPlan:
     # Used by the result viewer to keep y-axis stable when scrolling.
     subplot_y_ranges: list[tuple[float, float]] = field(default_factory=list)
 
-    # Bar-specific level metadata
-    stack_levels: list[int] = field(default_factory=list)
+    # Bar-specific: the levels of the stack parts, of the outer bar labels, and of the bars side by side
     stack_level_names: list[str] = field(default_factory=list)
-    expand_axis_levels: list[int] = field(default_factory=list)
     expand_axis_level_names: list[str] = field(default_factory=list)
-    grouped_bar_levels: list[int] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
 
     # A plan paged to a plot area (page_to_area, on screen only; never saved): per file, the position of its first
@@ -180,33 +168,33 @@ class PlotPlan:
     fixed_layout: bool = False
 
     # A plan of several file members ('f' rule) joined for the viewer (plan_join.join_member_plans, never saved):
-    # each file's title is in batch_titles; the processed_df of bars has the member number as an outer column level.
+    # each file's title is in batch_titles.
     joined_members: bool = False
     batch_titles: list[str] | None = None
 
     # The bars-only length of each bar subplot (plot_bars.bar_subplot_extents), by position in
-    # effective_plot_specs, filled on screen by fit_area when a fit needs it (never saved).
+    # subplots, filled on screen by fit_area when a fit needs it (never saved).
     bar_extents: dict[int, float] | None = field(default=None, repr=False, compare=False)
 
     @property
     def n_rows(self) -> int:
         """The rows of the plot: the steps of a time chart (incl. the gaps at timeline breaks), the bar labels."""
-        return len(self.processed_df if self.frame is None else self.frame)
+        return len(self.frame)
 
     def row_labels(self) -> pl.DataFrame:
-        """The label columns of a time chart's frame."""
+        """The label columns of the frame."""
         return self.frame.select([f'r{i}' for i in range(len(self.row_levels))])
 
     @property
     def time_index_values(self) -> list[str] | None:
         """The step label of each row of a time chart, ``None`` for bars."""
-        return None if self.frame is None else self.frame.get_column(f"r{len(self.row_levels) - 1}").to_list()
+        return None if self.chart_type == 'bar' else self.frame.get_column(f"r{len(self.row_levels) - 1}").to_list()
 
     @property
     def period_labels(self) -> list[str] | None:
         """The period label of each row of a time chart, ``None`` when its rows have no period (or for bars)."""
         level = next((i for i, name in enumerate(self.row_levels[:-1]) if name.lower() in _PERIOD_LEVELS), None)
-        return None if self.frame is None or level is None else self.frame.get_column(f"r{level}").to_list()
+        return None if self.chart_type == 'bar' or level is None else self.frame.get_column(f"r{level}").to_list()
 
 
 # ---------------------------------------------------------------------------
@@ -228,16 +216,7 @@ def save_plot_plan(
 
     prefix = _plan_prefix(result_key, sub_config)
 
-    parquet_path = output_dir / f"{prefix}_plan.parquet"
-    if plan.frame is not None:
-        plan.frame.write_parquet(parquet_path)
-        data: dict[str, Any] = {'row_levels': plan.row_levels, 'series': plan.series,
-                                'subplot_levels': plan.subplot_levels, 'subplots': [asdict(s) for s in plan.subplots],
-                                'level_orders': {level: asdict(order) for level, order
-                                                 in plan.level_orders.items()}}
-    else:
-        write_lean_parquet(plan.processed_df, parquet_path)
-        data = {'effective_plot_specs': [[title, _json_safe(selector)] for title, selector in plan.effective_plot_specs]}
+    plan.frame.write_parquet(output_dir / f"{prefix}_plan.parquet")
 
     # Build JSON-serializable metadata
     meta: dict[str, Any] = {
@@ -245,7 +224,11 @@ def save_plot_plan(
         'chart_type': plan.chart_type,
         'plot_name': plan.plot_name,
         'total_file_count': plan.total_file_count,
-        **data,
+        'row_levels': plan.row_levels,
+        'series': plan.series,
+        'subplot_levels': plan.subplot_levels,
+        'subplots': [asdict(s) for s in plan.subplots],
+        'level_orders': {level: asdict(order) for level, order in plan.level_orders.items()},
         'file_batches': plan.file_batches,
         'shared_color_map': (
             {k: list(v) for k, v in plan.shared_color_map.items()}
@@ -257,7 +240,6 @@ def save_plot_plan(
         'axis_bounds': _json_safe(plan.axis_bounds),
         'layout_type': plan.layout_type,
         'layout_params': _json_safe(plan.layout_params),
-        'sub_levels': plan.sub_levels,
         'item_level_names': plan.item_level_names,
         'subplots_per_row': plan.subplots_per_row,
         'legend_position': plan.legend_position,
@@ -271,11 +253,8 @@ def save_plot_plan(
         'skip_data_with_only_zeroes': plan.skip_data_with_only_zeroes,
         'time_bars': plan.time_bars,
         'fixed_layout': plan.fixed_layout,
-        'stack_levels': plan.stack_levels,
         'stack_level_names': plan.stack_level_names,
-        'expand_axis_levels': plan.expand_axis_levels,
         'expand_axis_level_names': plan.expand_axis_level_names,
-        'grouped_bar_levels': plan.grouped_bar_levels,
         'grouped_bar_level_names': plan.grouped_bar_level_names,
         'subplot_y_ranges': [list(r) for r in plan.subplot_y_ranges],
     }
@@ -319,23 +298,18 @@ def load_plot_plan(
         if meta.get('shared_color_map'):
             color_map = {k: tuple(v) for k, v in meta['shared_color_map'].items()}
 
-        chart_type = meta['chart_type']
-        if chart_type == 'bar':
-            data = {'processed_df': read_lean_parquet(parquet_path),
-                    'effective_plot_specs': [(title, selector) for title, selector in meta['effective_plot_specs']]}
-        else:
-            # From memory, so that no handle on the file stays open (a rerun replaces it).
-            data = {'frame': pl.read_parquet(io.BytesIO(parquet_path.read_bytes())),
-                    'row_levels': meta['row_levels'], 'series': meta['series'],
-                    'subplot_levels': meta['subplot_levels'], 'subplots': [Subplot(**s) for s in meta['subplots']],
-                    'level_orders': {level: LevelOrder(**order) for level, order in meta['level_orders'].items()}}
-
         return PlotPlan(
-            chart_type=chart_type,
+            chart_type=meta['chart_type'],
             plot_name=meta['plot_name'],
             total_file_count=meta['total_file_count'],
             file_batches=meta['file_batches'],
-            **data,
+            # From memory, so that no handle on the file stays open (a rerun replaces it).
+            frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())),
+            row_levels=meta['row_levels'],
+            series=meta['series'],
+            subplot_levels=meta['subplot_levels'],
+            subplots=[Subplot(**s) for s in meta['subplots']],
+            level_orders={level: LevelOrder(**order) for level, order in meta['level_orders'].items()},
             shared_color_map=color_map,
             color_category=meta.get('color_category'),
             color_entity_class=meta.get('color_entity_class'),
@@ -343,7 +317,6 @@ def load_plot_plan(
             axis_bounds=meta.get('axis_bounds'),
             layout_type=meta.get('layout_type', ''),
             layout_params=meta.get('layout_params', {}),
-            sub_levels=meta.get('sub_levels', []),
             item_level_names=meta.get('item_level_names', []),
             subplot_y_ranges=[tuple(r) for r in meta.get('subplot_y_ranges', [])],
             subplots_per_row=meta.get('subplots_per_row', 2),
@@ -360,11 +333,8 @@ def load_plot_plan(
             skip_data_with_only_zeroes=meta.get('skip_data_with_only_zeroes', False),
             time_bars=meta.get('time_bars', False),
             fixed_layout=meta.get('fixed_layout', False),
-            stack_levels=meta.get('stack_levels', []),
             stack_level_names=meta.get('stack_level_names', []),
-            expand_axis_levels=meta.get('expand_axis_levels', []),
             expand_axis_level_names=meta.get('expand_axis_level_names', []),
-            grouped_bar_levels=meta.get('grouped_bar_levels', []),
             grouped_bar_level_names=meta.get('grouped_bar_level_names', []),
         )
 
@@ -382,8 +352,31 @@ def _add_y_buffer(lo: float, hi: float, fraction: float = 0.05) -> tuple[float, 
 
 
 # ---------------------------------------------------------------------------
-#  Axis labels of a plan (shared by the time and bar planners)
+#  Shared by the time and bar planners
 # ---------------------------------------------------------------------------
+
+#: ``max_items_per_plot`` of a plot that does not set it.
+DEFAULT_MAX_ITEMS = 10
+
+
+def _chunks(items: list, size: int) -> list[list]:
+    """*items* in lists of at most *size* (0: no limit)."""
+    return [items[i:i + size] for i in range(0, len(items), size)] if size and items else [items]
+
+
+def _summed_columns(values: np.ndarray) -> np.ndarray:
+    """The sum of the columns of *values* per row, empty where every cell is empty."""
+    if values.shape[1] == 1:
+        return values[:, 0]
+    return np.where(np.isnan(values).all(axis=1), np.nan, np.nansum(values, axis=1))
+
+
+def _plan_frame(rows: pl.DataFrame, columns: list[np.ndarray]) -> pl.DataFrame:
+    """The ``frame`` of a plan with the row labels *rows* and the values of its series in *columns*."""
+    return pl.DataFrame([*(column.alias(f'r{i}') for i, column in enumerate(rows.iter_columns())),
+                         *(pl.Series(f's{i}', column, dtype=pl.Float64) for i, column in enumerate(columns))],
+                        ).with_columns(pl.col(pl.Float64).fill_nan(None))
+
 
 def _plan_axis_labels(cfg, axis_units, held: Callable[[int], Mapping[str, list[str]]], subplots: list[dict[str, str]],
                       file_batches: list[list[int]]) -> dict:

@@ -12,8 +12,6 @@ import pytest
 from matplotlib.colors import to_rgb
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.orchestrator import _apply_dimension_rules
-from flextool.plot_outputs.plan._bar_plan import _compute_bar_plan
 from flextool.plot_outputs.plan import compute_live_plan
 from flextool.plot_outputs.color_template import (
     resolve_label_color,
@@ -60,16 +58,6 @@ class TestScenarioResolver:
 # Plan wiring — scenario colored only when it is the legend series
 # ---------------------------------------------------------------------------
 
-def _bar_plan(df, cfg, color_path):
-    dfp, rules, *_ = _apply_dimension_rules(df, cfg)
-    cr = rules[dfp.index.nlevels:]
-    g = [i for i, c in enumerate(cr) if c == 'g']
-    s = [i for i, c in enumerate(cr) if c == 's']
-    e = [i for i, c in enumerate(cr) if c == 'e']
-    u = [i for i, c in enumerate(cr) if c == 'u']
-    return _compute_bar_plan(dfp, "cmp", cfg, s, e, u, g, None, color_path=color_path)
-
-
 def _write_tpl(tmp_path, body):
     p = tmp_path / "plot_settings.yaml"
     p.write_text(body)
@@ -85,7 +73,7 @@ class TestScenarioInLegend:
                           index=pd.Index(["2020", "2021"], name="period"), columns=cols)
         p = _write_tpl(tmp_path, "scenarios:\n  scenA: '%s'\n  scenB: '%s'\n" % (RED, GREEN))
         cfg = PlotConfig(map_dimensions_for_plots=["d_se", "b_ge"], legend="shared")
-        plan = _bar_plan(df, cfg, p)
+        plan = compute_live_plan(df, cfg, "cmp", color_path=p)
         assert plan.shared_color_map["scenA"] == pytest.approx(to_rgb(RED))
         assert plan.shared_color_map["scenB"] == pytest.approx(to_rgb(GREEN))
 
@@ -99,7 +87,7 @@ class TestScenarioInLegend:
                           index=pd.Index(["2020", "2021"], name="period"), columns=cols)
         p = _write_tpl(tmp_path, "scenarios:\n  scenA: '%s'\n  scenB: '%s'\n" % (RED, GREEN))
         cfg = PlotConfig(map_dimensions_for_plots=["d_se", "b_eu"], legend="shared")
-        plan = _bar_plan(df, cfg, p)
+        plan = compute_live_plan(df, cfg, "cmp", color_path=p)
         # Simple bar (no grouped/stack legend) -> no scenario-colored map.
         scen_colored = bool(plan.shared_color_map) and any(
             v == pytest.approx(to_rgb(RED)) for v in plan.shared_color_map.values())

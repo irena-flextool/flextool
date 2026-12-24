@@ -1,26 +1,31 @@
-import pandas as pd
+"""Bar figures: the layout and the drawing.
+
+A figure is drawn from its subplots as plain data (:class:`BarSubplot`): the bar labels, the outer labels, the items (stack
+parts, or bars side by side) and their values.  The plans (``plan/_bar_plan.py``) say what the subplots are."""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import NamedTuple
+
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator, FixedLocator, FixedFormatter
+from matplotlib.ticker import FixedFormatter, FixedLocator, MaxNLocator
+
+from flextool.plot_outputs.axis_helpers import (
+    _apply_subplot_label, _estimate_value_nbins, _subplot_axis_bounds, _ylabel_axes_x,
+)
+from flextool.plot_outputs.color_template import composite_display_label, is_composite_category
 from flextool.plot_outputs.format_helpers import _get_value_formatter, format_value_label
 from flextool.plot_outputs.legend_helpers import (
-    estimate_legend_width, estimate_legend_height,
-    _format_legend_labels, _should_show_legend,
+    _format_legend_labels, _should_show_legend, estimate_legend_height, estimate_legend_width,
 )
-from flextool.plot_outputs.color_template import (
-    composite_display_label, is_composite_category,
-)
-from flextool.plot_outputs.axis_helpers import (
-    _subplot_axis_bounds, _apply_subplot_label, _estimate_value_nbins,
-    _ylabel_axes_x,
-)
-from flextool.plot_outputs.subplot_helpers import (
-    BarLayoutParams, _calculate_grid_layout, _count_grouped_bars,
-)
+from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plot_bars_detail import (
-    BAR_GAP, BAR_HEIGHT, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
-    _plot_grouped_bars, _plot_stacked_bars, _plot_simple_bars,
+    BAR_GAP, BAR_HEIGHT, DEFAULT_SIMPLE_BAR_COLOR, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
+    _plot_grouped_bars, _plot_simple_bars, _plot_stacked_bars,
 )
+from flextool.plot_outputs.subplot_helpers import BarLayoutParams, _calculate_grid_layout
 
 # ── Layout constants (inches) ──
 CHAR_WIDTH = 0.081          # Approximate width per character at font-size 9
@@ -71,15 +76,43 @@ BAR_LABEL_MAX_CHARS = 24
 _ELLIPSIS = "…"
 
 
-def _negative_only_labels(df_sub: pd.DataFrame, stack_level_names: list) -> set[str]:
-    """The stack legend labels (``' | '``-joined, as the bar legend writes them) of *df_sub* whose values are all
-    zero or below."""
-    if not isinstance(df_sub.columns, pd.MultiIndex) or not stack_level_names:
-        return set()
-    stack = df_sub.columns.to_frame(index=False)[list(stack_level_names)]
-    labels = _format_legend_labels([tuple(row) if len(row) > 1 else row[0] for row in stack.itertuples(index=False)])
-    positive = {lbl for lbl, col in zip(labels, df_sub.columns) if (df_sub[col] > 0).any()}
-    return set(labels) - positive
+class BarSubplot(NamedTuple):
+    """One subplot of a bar chart: ``values[bar, group, item]`` (NaN = empty).
+
+    A bar label is one of *bars* (a label tuple) under one of *groups*, the outer labels (``[()]`` without an outer level).
+    The *items* are what is drawn at a label: stack parts or bars side by side (``[()]``: one bar).  *color_label*: the
+    label that colours the whole subplot, when the colour level is no part of the bar labels."""
+
+    title: str | None
+    bars: list[tuple[str, ...]]
+    groups: list[tuple[str, ...]]
+    items: list[tuple[str, ...]]
+    values: np.ndarray
+    color_label: str | None = None
+
+    @classmethod
+    def of(cls, title: str | None, bars: list[tuple[str, ...]], series: Sequence[tuple[tuple[str, ...], tuple[str, ...]]],
+           values: np.ndarray, color_label: str | None = None) -> BarSubplot:
+        """The subplot of the columns of *values* (one row per bar), each a ``(group, item)`` of *series*."""
+        groups, items = distinct(group for group, _ in series), distinct(item for _, item in series)
+        cells = np.full((len(bars), len(groups), len(items)), np.nan)
+        cells[:, [groups.index(group) for group, _ in series], [items.index(item) for _, item in series]] = values
+        return cls(title, bars, groups, items, cells, color_label)
+
+    def without_zeroes(self) -> BarSubplot:
+        """This subplot without the bars, groups and items that are zero or empty throughout."""
+        filled = np.abs(self.values) > 0
+        bars, groups, items = (np.flatnonzero(filled.any(axis=axes)) for axes in ((1, 2), (0, 2), (0, 1)))
+        return self._replace(bars=[self.bars[i] for i in bars], groups=[self.groups[i] for i in groups],
+                             items=[self.items[i] for i in items], values=self.values[np.ix_(bars, groups, items)])
+
+    def slots(self, skip_zeroes: bool, reverse: bool = False) -> list[tuple[int, int]]:
+        """The ``(group, bar)`` positions of the bar labels that are drawn, group after group; with *skip_zeroes* only those
+        with a value other than zero.  *reverse*: from the last to the first."""
+        step = -1 if reverse else 1
+        filled = (np.abs(self.values) > 0).any(axis=2)
+        return [(g, b) for g in range(len(self.groups))[::step] for b in range(len(self.bars))[::step]
+                if not skip_zeroes or filled[b, g]]
 
 
 def _truncate_middle(text: str, cap: int = BAR_LABEL_MAX_CHARS) -> str:
@@ -94,243 +127,54 @@ def _truncate_middle(text: str, cap: int = BAR_LABEL_MAX_CHARS) -> str:
     return text[:head] + _ELLIPSIS + (text[-tail:] if tail else "")
 
 
-def _bar_label_components(idx_val, group=None) -> list[str]:
-    """Flatten an expand group (outer) + a bar's index value (inner) into parts.
+def _format_bar_label(bar: Sequence[str], group: Sequence[str] = (), *, truncate: bool = True) -> str:
+    """The label of a bar, outer labels first: ``group | ... | bar`` (e.g. ``node | unit``).
 
-    The expand-group level(s) come FIRST, then the bar index level(s), so the
-    label reads outer→inner (e.g. ``node | unit``) — matching the old
-    "groups" layout where the group label sat to the left of the bar label.
-    Both group and idx_val may be tuples (2+ dimensions), each contributing
-    its levels in order.
-    """
-    parts: list = []
-    if group is not None:
-        parts += list(group) if isinstance(group, tuple) else [group]
-    parts += list(idx_val) if isinstance(idx_val, tuple) else [idx_val]
-    return [str(p) for p in parts]
+    With *truncate* each part is middle-ellipsised to ``BAR_LABEL_MAX_CHARS``; the full label is for the GUI's tooltip."""
+    return " | ".join(_truncate_middle(part) if truncate else part for part in (*group, *bar))
 
 
-def _format_bar_label(idx_val, group=None, *, truncate: bool = True) -> str:
-    """Build a bar's display label as ``group | … | bar`` (expand group first).
-
-    With ``truncate`` each component is middle-ellipsised to
-    ``BAR_LABEL_MAX_CHARS``. ``truncate=False`` yields the full label used for
-    the GUI hover tooltip.
-    """
-    parts = _bar_label_components(idx_val, group)
-    if truncate:
-        parts = [_truncate_middle(p) for p in parts]
-    return " | ".join(parts)
-
-
-def _bar_label_width_inches(
-    effective_plots: list[tuple[str | None, "pd.DataFrame"]],
-    expand_axis_levels: list[int],
-    expand_axis_level_names: list[str],
-) -> float:
-    """Inches to reserve for the category tick-label column of *effective_plots*.
-
-    Sized to the longest label that is ACTUALLY drawn — the widest real
-    "group | … | bar" combination over the bars that have data. It is NOT an
-    upper bound like (longest group anywhere) + (longest bar anywhere): those
-    two can live on different rows, so summing them over-reserves and leaves
-    empty space even on the widest real row. Each component is middle-
-    truncated, exactly as drawn.
-
-    Passed every subplot across all files so the margin is shared (the plot
-    area keeps the same horizontal position when paging through files).
-    """
-    def _group_value(columns, col):
-        """The expand-level value(s) of *col* — what gets folded into labels."""
-        if not (expand_axis_levels and expand_axis_level_names):
-            return None
-        if not isinstance(columns, pd.MultiIndex):
-            return col
-        try:
-            pos = [columns.names.index(n) for n in expand_axis_level_names]
-        except ValueError:
-            return col
-        vals = tuple(col[p] for p in pos)
-        return vals[0] if len(vals) == 1 else vals
-
-    max_chars = 0
-    for _, df_sub in effective_plots:
-        clean = df_sub.dropna(how='all')
-        if clean.empty:
-            continue
-        if not (expand_axis_levels and expand_axis_level_names):
-            for iv in clean.index:
-                max_chars = max(max_chars, len(_format_bar_label(iv)))
-            continue
-        # Group is constant per column; the widest label in a column is its
-        # group joined with the longest bar that actually has data there.
-        unit_len = {iv: len(_format_bar_label(iv)) for iv in clean.index}
-        for col in clean.columns:
-            series = clean[col]
-            if isinstance(series, pd.DataFrame):  # duplicate column labels
-                present = clean.index[series.notna().any(axis=1)]
-            else:
-                present = clean.index[series.notna()]
-            if len(present) == 0:
-                continue
-            widest = max(present, key=lambda iv: unit_len[iv])
-            gval = _group_value(clean.columns, col)
-            max_chars = max(max_chars, len(_format_bar_label(widest, gval)))
-    return max_chars * CHAR_WIDTH
+def _bar_label_width_inches(subplots: list[BarSubplot]) -> float:
+    """The width in inches of the bar labels of *subplots*: the longest group with the longest bar of a subplot, as drawn.
+    Given the subplots of all files, every file has the same margin and the plot area stays put when paging."""
+    longest = max((max(len(_format_bar_label(bar)) for bar in sub.bars)
+                   + max(len(_format_bar_label((), group)) + 3 if group else 0 for group in sub.groups)
+                   for sub in subplots if sub.bars and sub.groups), default=0)
+    return longest * CHAR_WIDTH
 
 
 def _compute_bar_layout(
-    effective_plots: list[tuple[str | None, pd.DataFrame]],
-    df: pd.DataFrame,
-    expand_axis_levels: list[int],
-    expand_axis_level_names: list[str],
-    stack_levels: list[int],
-    stack_level_names: list[str],
-    grouped_bar_levels: list[int],
-    grouped_bar_level_names: list[str],
-    legend_position: str,
-    subplots_per_row: int,
-    base_bar_length: float,
+    subplots: list[BarSubplot], item_levels: Sequence[str], stacked: bool, legend_position: str, base_bar_length: float,
 ) -> BarLayoutParams:
-    """Compute layout parameters that must be consistent across file batches.
-
-    Examines ALL effective_plots (every subplot across every file) so that
-    each file reserves the SAME margins — the plot area then stays at the
-    same horizontal location when paging through files. The category-label
-    width is the tight true-max across those subplots (see
-    ``_bar_label_width_inches``), with each label component capped, so the
-    shared margin is as narrow as a shared margin can be.
-    """
-    n_subs = len(effective_plots)
-    n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
-
-    # ── bar-label width (widest DRAWN label across ALL subplots) ──
-    # The drawn tick label folds the expand-group level into each bar label
-    # ("group | … | bar") and is middle-truncated per component. Size the
-    # column to the ACTUAL widest drawn label: per subplot, combine that
-    # subplot's longest bar label with the longest group label *present in
-    # it*, then take the global max. (Summing the global-max bar with the
-    # global-max group would over-reserve when, e.g., the long unit lives in
-    # one node's subplot and the long node name in another's.)
-    bar_label_width = _bar_label_width_inches(
-        effective_plots, expand_axis_levels, expand_axis_level_names
-    )
-    # The expand-axis group is folded into the bar tick label, so there is no
-    # separate group-label column; the total reserved width is the bar label.
-    total_label_width = bar_label_width
-
-    # ── legend width and height (max across ALL subplots) ──
-    legend_width = 0.0
-    max_legend_entries = 0
-    legend_has_title = False
-    if stack_levels or grouped_bar_levels:
+    """Layout parameters shared by every file of a plot: they come from ALL its *subplots*, so that every file uses
+    identical margins.  *item_levels*: the levels of the items (none: one bar per label), *stacked* or side by side."""
+    bar_label_width = _bar_label_width_inches(subplots)
+    legend_width = legend_height = 0.0
+    if item_levels:
         if legend_position == 'shared':
-            # Union of all labels across all subplots
-            all_items_union: list = []
-            leg_title = ''
-            for _, df_sub in effective_plots:
-                if grouped_bar_levels:
-                    if len(grouped_bar_level_names) == 1:
-                        items = df_sub.columns.get_level_values(
-                            grouped_bar_level_names[0]).unique().astype(str).tolist()
-                    else:
-                        item_df = df_sub.columns.to_frame()[grouped_bar_level_names].drop_duplicates()
-                        items = [tuple(str(v) for v in row) for row in item_df.values]
-                    if isinstance(df_sub.columns, pd.MultiIndex):
-                        leg_title = ' | '.join(str(n) for n in grouped_bar_level_names)
-                    else:
-                        leg_title = str(df_sub.columns.name) if df_sub.columns.name else 'group'
-                else:
-                    if len(stack_level_names) == 1:
-                        if isinstance(df_sub.columns, pd.MultiIndex):
-                            items = df_sub.columns.get_level_values(
-                                stack_level_names[0]).unique().astype(str).tolist()
-                        else:
-                            items = [str(c) for c in df_sub.columns]
-                    else:
-                        stack_df = df_sub.columns.to_frame()[stack_level_names].drop_duplicates()
-                        items = [tuple(str(v) for v in row) for row in stack_df.values]
-                    if isinstance(df_sub.columns, pd.MultiIndex):
-                        leg_title = ' | '.join(str(n) for n in stack_level_names)
-                    else:
-                        leg_title = str(df_sub.columns.name) if df_sub.columns.name else 'stack'
-                for item in items:
-                    if item not in all_items_union:
-                        all_items_union.append(item)
-            legend_labels = _format_legend_labels(all_items_union)
-            legend_width = estimate_legend_width(legend_labels, leg_title)
-            max_legend_entries = len(all_items_union)
-            legend_has_title = True
+            legends = [distinct(item for sub in subplots for item in sub.items)]
+        elif stacked and len(item_levels) == 1:
+            # The legend of a stack lists the items that are drawn (all of them when none is).
+            legends = [[item for i, item in enumerate(sub.items) if (np.abs(sub.values[:, :, i]) > 0).any()] or sub.items
+                       for sub in subplots]
         else:
-            for _, df_sub in effective_plots:
-                if grouped_bar_levels:
-                    if len(grouped_bar_level_names) == 1:
-                        items = df_sub.columns.get_level_values(
-                            grouped_bar_level_names[0]).unique().astype(str).tolist()
-                    else:
-                        item_df = df_sub.columns.to_frame()[grouped_bar_level_names].drop_duplicates()
-                        items = [tuple(str(v) for v in row) for row in item_df.values]
-                    if isinstance(df_sub.columns, pd.MultiIndex):
-                        leg_title = ' | '.join(str(n) for n in grouped_bar_level_names)
-                    else:
-                        leg_title = str(df_sub.columns.name) if df_sub.columns.name else 'group'
-                else:
-                    if len(stack_level_names) == 1:
-                        if isinstance(df_sub.columns, pd.MultiIndex):
-                            all_stacks = df_sub.columns.get_level_values(
-                                stack_level_names[0]).unique().tolist()
-                            # Only count stacks with non-zero values (matching actual legend)
-                            items = []
-                            for s in all_stacks:
-                                try:
-                                    vals = df_sub.xs(s, level=stack_level_names[0], axis=1)
-                                except (KeyError, TypeError):
-                                    continue
-                                if (vals.abs() > 0).any().any():
-                                    items.append(str(s))
-                            if not items:
-                                items = [str(s) for s in all_stacks]
-                        else:
-                            # Single-level columns after subplot extraction
-                            items = [str(c) for c in df_sub.columns if (df_sub[c].abs() > 0).any()]
-                            if not items:
-                                items = [str(c) for c in df_sub.columns]
-                    else:
-                        stack_df = df_sub.columns.to_frame()[stack_level_names].drop_duplicates()
-                        items = [tuple(str(v) for v in row) for row in stack_df.values]
-                    if isinstance(df_sub.columns, pd.MultiIndex):
-                        leg_title = ' | '.join(str(n) for n in stack_level_names)
-                    else:
-                        leg_title = str(df_sub.columns.name) if df_sub.columns.name else 'stack'
-                legend_labels = _format_legend_labels(items)
-                w = estimate_legend_width(legend_labels, leg_title)
-                legend_width = max(legend_width, w)
-                max_legend_entries = max(max_legend_entries, len(items))
-                legend_has_title = True  # all legend paths set a title
+            legends = [sub.items for sub in subplots]
+        title = ' | '.join(item_levels)
+        legend_width = max(estimate_legend_width(_format_legend_labels(items), title) for items in legends)
+        legend_height = estimate_legend_height(max(map(len, legends)), True)
 
-    legend_height = estimate_legend_height(max_legend_entries, legend_has_title) if max_legend_entries > 0 else 0.0
-
-    # ── value-axis tick label width (for vertical bars) ──
-    # Estimate from the extreme data values across all subplots
-    max_val_chars = 1
-    for _, df_sub in effective_plots:
-        numeric = df_sub.select_dtypes(include='number')
-        if numeric.empty:
-            continue
-        extremes = [numeric.min().min(), numeric.max().max()]
-        for val in extremes:
-            if pd.notna(val):
-                formatted = f'{val:,.6g}'
-                max_val_chars = max(max_val_chars, len(formatted))
-    value_axis_width = max(0.5, max_val_chars * CHAR_WIDTH + 0.15)
-
+    # The width of the tick labels on the value axis of vertical bars, from the extreme values of all subplots.
+    # An empty cell counts as zero.
+    extremes = [f(np.nan_to_num(sub.values)) for sub in subplots if sub.values.size for f in (np.min, np.max)]
+    max_val_chars = max((len(f'{value:,.6g}') for value in extremes), default=1)
     return BarLayoutParams(
         bar_label_width=bar_label_width,
-        total_label_width=total_label_width,
+        # The outer label is a part of the bar label, so the category labels take no more than that.
+        total_label_width=bar_label_width,
         legend_width=legend_width,
         legend_height=legend_height,
         base_bar_length=base_bar_length,
-        value_axis_width=value_axis_width,
+        value_axis_width=max(0.5, max_val_chars * CHAR_WIDTH + 0.15),
     )
 
 
@@ -450,730 +294,292 @@ def _slot_height(n: int, slot_floor: float, thickness_mult: float) -> float:
     return max(slot_floor, needed)
 
 
-def _bar_subplot_extent(
-    df_sub_raw: pd.DataFrame, slot_height, grouped_bar_levels, grouped_bar_level_names,
-    expand_axis_levels, expand_axis_level_names, skip_data_with_only_zeroes: bool,
-) -> float:
-    """Return bars_only_h for one subplot, applying pruning (*slot_height*: n grouped bars -> slot height)."""
-    df_s = df_sub_raw
-    if skip_data_with_only_zeroes:
-        df_s = df_s.loc[:, (df_s.abs() > 0).any(axis=0)]
-        df_s = df_s.loc[(df_s.abs() > 0).any(axis=1)]
-    if df_s.empty:
-        return BAR_HEIGHT  # minimum
-
-    def _sum_row_heights(df_data: pd.DataFrame, n_global: int) -> float:
-        """Sum per-row slot heights. Must match the render pass exactly.
-
-        * Simple bars (no ``grouped_bar_levels``): every kept (non-empty)
-          row gets ``slot_height(1)``; fully-empty rows
-          (under pruning) contribute nothing (they are not drawn).
-        * Grouped bars: every non-empty row reserves a slot for the
-          GLOBAL grouped count ``n_global`` (the same count
-          ``_plot_grouped_bars`` uses to position bars), so the slot is
-          consistent with what is drawn. Fully-empty rows fall back to
-          ``BAR_HEIGHT`` only if they are counted as rows; under pruning
-          they are removed and contribute nothing.
-        """
-        if df_data.empty:
-            return 0.0
-
-        # Boolean mask: True where |v| > 0 (row has any non-zero; noise is exactly 0 in the results).
-        row_has_data = (df_data.abs() > 0).any(axis=1)
-
-        # --- Case A: simple bars ---------------------------------------
-        if not grouped_bar_levels:
-            if skip_data_with_only_zeroes:
-                n_non_zero_rows = int(row_has_data.sum())
-            else:
-                n_non_zero_rows = len(df_data.index)
-            return n_non_zero_rows * slot_height(1)
-
-        # --- Case B: grouped bars --------------------------------------
-        # Every non-empty row reserves the GLOBAL-count slot; this is the
-        # render pass's behaviour (_row_height returns the global slot for
-        # any row with at least one non-zero bar).
-        slot_global = slot_height(n_global)
-        if skip_data_with_only_zeroes:
-            n_non_empty = int(row_has_data.sum())
-            return n_non_empty * slot_global
-        return len(df_data.index) * slot_global
-
-    # GLOBAL grouped count for this subplot — the same count
-    # _plot_grouped_bars uses (len(grouped_bars) over the full subplot
-    # columns). Every non-empty row reserves a slot for this count, so the
-    # estimation total matches the render pass's per-row slot sum.
-    n_global = _count_grouped_bars(df_s, grouped_bar_levels, grouped_bar_level_names) if grouped_bar_levels else 1
-
-    if not expand_axis_levels:
-        return max(_sum_row_heights(df_s, n_global), BAR_HEIGHT)
-
-    # Per expand group: extract slice, sum per-row heights
-    total_h = 0.0
-    if len(expand_axis_level_names) == 1:
-        groups_est = df_s.columns.get_level_values(expand_axis_level_names[0]).unique()
-    elif isinstance(df_s.columns, pd.MultiIndex):
-        gf = df_s.columns.to_frame()[expand_axis_level_names].drop_duplicates()
-        groups_est = [tuple(r) for r in gf.values]
-    else:
-        groups_est = [df_s.columns[0]] if len(df_s.columns) else []
-
-    for grp in groups_est:
-        try:
-            if not isinstance(df_s.columns, pd.MultiIndex):
-                df_g = df_s[[grp]] if grp in df_s.columns else None
-            elif len(expand_axis_level_names) == 1:
-                df_g = df_s.xs(grp, level=expand_axis_level_names[0], axis=1)
-            else:
-                df_g = df_s.xs(grp, level=expand_axis_level_names, axis=1)
-        except KeyError:
-            continue
-        if df_g is None:
-            continue
-        if isinstance(df_g, pd.Series):
-            df_g = df_g.to_frame()
-        total_h += _sum_row_heights(df_g, n_global)
-    return max(total_h, BAR_HEIGHT)
-
-
 def bar_subplot_extents(
-    effective_plots, bar_orientation: str, value_fmt,
-    grouped_bar_levels, grouped_bar_level_names,
-    expand_axis_levels, expand_axis_level_names,
-    skip_data_with_only_zeroes: bool,
+    subplots: list[BarSubplot], bar_orientation: str, value_fmt, grouped: bool, skip_data_with_only_zeroes: bool,
 ) -> list[float]:
-    """The length in inches the bars of each subplot of *effective_plots* take along the category axis (a
-    horizontal-bar subplot's height, a vertical-bar subplot's width; ``bars_only_h`` of :func:`_build_bar_figure`)."""
-    slot_floor = _bar_slot_floor(bar_orientation, value_fmt)
-    thickness_mult = _bar_thickness_mult(value_fmt)
-    return [_bar_subplot_extent(df_sub, lambda n: _slot_height(n, slot_floor, thickness_mult),
-                                grouped_bar_levels, grouped_bar_level_names,
-                                expand_axis_levels, expand_axis_level_names, skip_data_with_only_zeroes)
-            for _, df_sub in effective_plots]
+    """The length in inches the bars of each of *subplots* take along the category axis (a horizontal-bar subplot's height,
+    a vertical-bar subplot's width): a slot per bar label that is drawn, each with room for all the bars side by side of
+    the subplot (*grouped*)."""
+    slot_floor, thickness_mult = _bar_slot_floor(bar_orientation, value_fmt), _bar_thickness_mult(value_fmt)
+    extents = []
+    for sub in subplots:
+        if skip_data_with_only_zeroes:
+            sub = sub.without_zeroes()
+        slot = _slot_height(len(sub.items) if grouped else 1, slot_floor, thickness_mult)
+        extents.append(max(len(sub.slots(skip_data_with_only_zeroes)) * slot, BAR_HEIGHT))
+    return extents
+
+
+def _horizontal_axes(layout: BarLayoutParams, extents: list[float], n_cols: int, legend_position: str, xlabel,
+                     ylabel) -> tuple[Figure, list]:
+    """The figure of several horizontal-bar subplots with their axes: the heights follow the bars, the rows are aligned at
+    their tops."""
+    total_height = _horizontal_bar_figure_height(layout, extents, n_cols, bool(xlabel))
+    total_width = _horizontal_bar_figure_width(layout, n_cols, legend_position, bool(ylabel))
+    cell_width = _horizontal_bar_cell_width(layout, n_cols, legend_position)
+    left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
+    fig = Figure(figsize=(total_width, total_height))
+    axes = []
+    sizes = [extent + SUBPLOT_VPAD for extent in extents]
+    y_cursor = total_height - TITLE_PAD
+    for start in range(0, len(sizes), n_cols):
+        row = sizes[start:start + n_cols]
+        for col, size in enumerate(row):
+            x_left = (col * (cell_width + INTER_COL_GAP) + layout.total_label_width + left_edge_pad) / total_width
+            axes.append(fig.add_axes([x_left, (y_cursor - size) / total_height, layout.base_bar_length / total_width,
+                                      (size - SUBPLOT_VPAD) / total_height]))
+        y_cursor -= max(row) + INTER_ROW_GAP
+    return fig, axes
+
+
+def _vertical_axes(layout: BarLayoutParams, extents: list[float], n_rows: int, n_cols: int, legend_position: str, xlabel,
+                   ylabel) -> tuple[Figure, list]:
+    """The figure of several vertical-bar subplots with their axes: the widths follow the bars, the heights are equal."""
+    total_width = _vertical_bar_figure_width(layout, extents, n_cols, legend_position, bool(ylabel))
+    total_height = _vertical_bar_figure_height(layout, n_rows, bool(xlabel))
+    cell_height = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD
+    fig = Figure(figsize=(total_width, total_height))
+    axes = []
+    widths = [layout.value_axis_width + extent + RIGHT_PAD for extent in extents]
+    for r, start in enumerate(range(0, len(widths), n_cols)):
+        row = widths[start:start + n_cols]
+        y_top = total_height - TITLE_PAD - r * (cell_height + INTER_ROW_GAP)
+        y_bottom = (y_top - cell_height + layout.total_label_width) / total_height
+        x_cursor = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
+        for width in row:
+            axes.append(fig.add_axes([(x_cursor + layout.value_axis_width) / total_width, y_bottom,
+                                      (width - layout.value_axis_width - RIGHT_PAD) / total_width,
+                                      layout.base_bar_length / total_height]))
+            x_cursor += width + INTER_COL_GAP
+            if layout.legend_width > 0 and legend_position == 'all' and len(row) > 1:
+                x_cursor += layout.legend_width + LEGEND_GAP
+    return fig, axes
+
+
+def _single_axes(layout: BarLayoutParams, extent: float, horizontal: bool, legend_position: str, xlabel,
+                 ylabel) -> tuple[Figure, list]:
+    """The figure of one subplot whose bars take *extent*, with its axes."""
+    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if xlabel else 0)
+    left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
+    if horizontal:
+        width = _horizontal_bar_figure_width(layout, 1, legend_position, bool(ylabel))
+        legend_excess = max(0.0, layout.legend_height - extent) if layout.legend_height > 0 else 0.0
+        height = extent + SUBPLOT_VPAD + TITLE_PAD + bottom_pad + legend_excess
+        place = [(layout.total_label_width + left_edge_pad) / width, (bottom_pad + legend_excess) / height,
+                 layout.base_bar_length / width, extent / height]
+    else:
+        width = _vertical_bar_figure_width(layout, [extent], 1, legend_position, bool(ylabel))
+        height = _vertical_bar_figure_height(layout, 1, bool(xlabel))
+        legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
+        place = [(left_edge_pad + layout.value_axis_width) / width,
+                 (bottom_pad + layout.total_label_width + legend_excess) / height,
+                 extent / width, layout.base_bar_length / height]
+    fig = Figure(figsize=(width, height))
+    return fig, [fig.add_axes(place)]
+
+
+def _bar_colors(sub: BarSubplot, slots: list[tuple[int, int]], bar_levels: Sequence[str], group_levels: Sequence[str],
+                color_level: str | None, colors: dict[str, tuple] | None):
+    """The colour of each simple bar at *slots*: that of its label on the *color_level*, one of the levels of its label or
+    the *color_label* of the subplot; the default colour without a colour level, or for a label without a colour."""
+    if not colors or not color_level:
+        return DEFAULT_SIMPLE_BAR_COLOR
+    if color_level in group_levels:
+        at = list(group_levels).index(color_level)
+        labels = [sub.groups[g][at] for g, _ in slots]
+    elif color_level in bar_levels:
+        at = list(bar_levels).index(color_level)
+        labels = [sub.bars[b][at] for _, b in slots]
+    else:
+        labels = [sub.color_label] * len(slots)
+    return [colors.get(label, DEFAULT_SIMPLE_BAR_COLOR) for label in labels]
+
+
+def _value_label_text(value: float, value_fmt: str) -> str:
+    return format_value_label(value) if value_fmt == 'dynamic' else format(value, value_fmt)
+
+
+def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_fmt: str) -> None:
+    """Widen the value axis so that the labels at the tips of the bars fit in the plot area: vertically by 13 %;
+    horizontally by the width of the label text, which is about constant in inches (a share of the range would be too
+    little for large numbers), and at least 13 %."""
+    if not horizontal:
+        lo, hi = ax.get_ylim()
+        ax.set_ylim(lo * 1.13 if lo < 0 else lo, hi * 1.13 if hi > 0 else hi)
+        return
+    lo, hi = ax.get_xlim()
+    char_width, pad = 0.095, 3 / 72     # inches: a character of the 10 pt label (generous), the padding of bar_label
+
+    def room(value: float) -> tuple[float, float]:
+        inches = len(_value_label_text(value, value_fmt)) * char_width + pad
+        return inches / bar_length, min(0.9, inches / bar_length)
+    new_lo, new_hi = lo, hi
+    if bar_length <= 0:
+        new_lo, new_hi = lo * 1.13 if lo < 0 else lo, hi * 1.13 if hi > 0 else hi
+    else:
+        if hi > 0:
+            share, capped = room(hi)
+            new_hi = max(hi * 1.13, (hi - share * min(lo, 0)) / (1 - capped))
+        if lo < 0:
+            share, capped = room(lo)
+            new_lo = min(lo * 1.13, (lo - share * max(hi, 0)) / (1 - capped))
+    ax.set_xlim(new_lo, new_hi)
+
+
+def _finish_value_axis(ax, idx: int, horizontal: bool, layout: BarLayoutParams, axis_bounds, axis_tick_format,
+                       always_include_zero_in_axis: bool, value_fmt) -> None:
+    """The scale and the ticks of the value axis of subplot *idx*."""
+    get_lim, set_lim = (ax.get_xlim, ax.set_xlim) if horizontal else (ax.get_ylim, ax.set_ylim)
+    if always_include_zero_in_axis:
+        lo, hi = get_lim()
+        set_lim(min(lo, 0), max(hi, 0))
+    scale = _subplot_axis_bounds(axis_bounds, idx)
+    if scale and scale[0] != scale[1]:
+        set_lim(scale[0], scale[1])
+    formatter = _get_value_formatter(axis_tick_format, idx)
+    lo, hi = get_lim()
+    nbins = _estimate_value_nbins(lo, hi, layout.base_bar_length, formatter, is_horizontal_axis=horizontal)
+    value_axis = ax.xaxis if horizontal else ax.yaxis
+    # Without the outermost tick on the side away from zero, whose label would reach over the edge.
+    value_axis.set_major_locator(MaxNLocator(nbins=nbins, prune='upper' if abs(hi) >= abs(lo) else 'lower'))
+    value_axis.set_major_formatter(formatter)
+    if value_fmt:
+        _make_room_for_value_labels(ax, horizontal, layout.base_bar_length, value_fmt)
+
+
+def _finish_category_axis(ax, sub: BarSubplot, slots: list[tuple[int, int]], positions: list[float], slot: float,
+                          extent: float, horizontal: bool) -> None:
+    """The bar labels, and thin lines between the groups of bars."""
+    labels = [_format_bar_label(sub.bars[b], sub.groups[g]) for g, b in slots]
+    # For the GUI's tooltip, which shows the full text of a shortened label.
+    ax._flextool_bar_labels = labels
+    ax._flextool_bar_labels_full = [_format_bar_label(sub.bars[b], sub.groups[g], truncate=False) for g, b in slots]
+    ax._flextool_bar_positions = list(positions)
+    ax._flextool_bar_orientation = 'horizontal' if horizontal else 'vertical'
+
+    # A fixed locator makes its ticks when the figure is drawn, and only those in view (set_yticks makes one per bar now).
+    axis = ax.yaxis if horizontal else ax.xaxis
+    axis.set_major_locator(FixedLocator(positions))
+    axis.set_major_formatter(FixedFormatter(labels))
+    ax.tick_params('y' if horizontal else 'x', length=0)
+    (ax.set_ylim if horizontal else ax.set_xlim)(0, extent)
+    ax.tick_params(labelsize=10)
+    if not horizontal:
+        plt.setp(ax.get_xticklabels(), rotation=90, ha='center')
+    for i in range(1, len(slots)):
+        if slots[i][0] != slots[i - 1][0]:
+            (ax.axhline if horizontal else ax.axvline)(positions[i - 1] + slot / 2, color="grey", linewidth=0.8,
+                                                       linestyle="-")
 
 
 def _build_bar_figure(
-    effective_plots, df, key_name, plot_dir,
-    stack_levels, stack_level_names,
-    expand_axis_levels, expand_axis_level_names,
-    sub_levels,
-    grouped_bar_levels, grouped_bar_level_names,
-    legend_position, subplots_per_row,
-    xlabel, ylabel, bar_orientation, base_bar_length,
-    value_fmt, axis_bounds, axis_tick_format,
-    always_include_zero_in_axis,
-    layout: BarLayoutParams | None = None,
+    subplots: list[BarSubplot], plot_name: str,
+    subplots_per_row: int, legend_position: str,
+    xlabel, ylabel,
+    axis_bounds, axis_tick_format, always_include_zero_in_axis: bool,
+    layout: BarLayoutParams,
     shared_color_map: dict[str, tuple] | None = None,
+    *,
+    bar_levels: Sequence[str] = (),
+    group_levels: Sequence[str] = (),
+    item_levels: Sequence[str] = (),
+    stacked: bool = False,
+    bar_orientation: str = 'horizontal',
+    value_fmt: str | None = None,
     skip_data_with_only_zeroes: bool = False,
     color_bar_level: str | None = None,
     category: str | None = None,
-) -> plt.Figure | None:
-    """Build a bar-chart Figure and return it (without saving or closing).
+) -> Figure | None:
+    """Build a bar-chart Figure and return it (without saving or closing); ``None`` when its one subplot has no bars.
 
-    The legend of a composite color *category* (``nodegroup_flows``) shows readable names without a title
-    (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
+    *bar_levels*, *group_levels* and *item_levels* are the levels of the bar labels, the outer labels and the items; the items
+    are *stacked* or side by side, and without item levels a label has one bar, coloured by its label on
+    *color_bar_level*.  The legend of a composite color *category* (``nodegroup_flows``) shows readable names without a
+    title (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
     """
     composite = is_composite_category(category)
-    # Calculate subplot grid
-    n_subs = len(effective_plots)
+    horizontal = bar_orientation == 'horizontal'
+    grouped = bool(item_levels) and not stacked
+    n_subs = len(subplots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
+    legend_title = None if composite else ' | '.join(item_levels)
 
-    # thickness_mult is passed to the draw functions, so the estimation and render passes stay consistent.
-    thickness_mult = _bar_thickness_mult(value_fmt)
-    slot_floor = _bar_slot_floor(bar_orientation, value_fmt)
-
-    def _slot_height_for_n_grouped(n: int) -> float:
-        return _slot_height(n, slot_floor, thickness_mult)
-
-    def _count_grouped(df_check: pd.DataFrame) -> int:
-        return _count_grouped_bars(df_check, grouped_bar_levels, grouped_bar_level_names)
-
-    # Add extra bottom space when xlabel is present
-    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if xlabel else 0)
-    left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
-
-    # Height estimation pass: the bars-only length of every subplot (with pruning) so the figure is sized
-    # correctly.  Pruning is cheap (column/row masks) and is re-done in the render pass.
-    extents = bar_subplot_extents(effective_plots, bar_orientation, value_fmt,
-                                  grouped_bar_levels, grouped_bar_level_names,
-                                  expand_axis_levels, expand_axis_level_names, skip_data_with_only_zeroes)
-    subplot_sizes: list[float] = [extent + SUBPLOT_VPAD for extent in extents]
-
-    # Create figure and axes using layout-derived margins
-    if n_subs == 1:
-        # Single plot — deferred until bar count is known (inside render loop)
-        fig = None
-        axes = [None]
-        # Precompute consistent width for single-subplot figures
-        _single_width = _horizontal_bar_figure_width(layout, 1, legend_position, bool(ylabel))
+    if skip_data_with_only_zeroes:
+        subplots = [sub.without_zeroes() for sub in subplots]
+    slot_floor, thickness_mult = _bar_slot_floor(bar_orientation, value_fmt), _bar_thickness_mult(value_fmt)
+    extents = bar_subplot_extents(subplots, bar_orientation, value_fmt, grouped, skip_data_with_only_zeroes)
+    # The first bar is at the top of a horizontal chart (y = 0 is at the bottom) and at the left of a vertical one.
+    slots_of = [sub.slots(skip_data_with_only_zeroes, reverse=horizontal) for sub in subplots]
+    if n_subs > 1:
+        fig, axes = (_horizontal_axes(layout, extents, n_cols, legend_position, xlabel, ylabel) if horizontal else
+                     _vertical_axes(layout, extents, n_rows, n_cols, legend_position, xlabel, ylabel))
+    elif slots_of[0]:
+        slot = _slot_height(len(subplots[0].items) if grouped else 1, slot_floor, thickness_mult)
+        fig, axes = _single_axes(layout, _slot_positions(len(slots_of[0]), slot)[1], horizontal, legend_position, xlabel,
+                                 ylabel)
     else:
-        if bar_orientation == 'horizontal':
-            # --- Horizontal bars: height varies per subplot, width uniform ---
-            # Cell width excludes RIGHT_PAD; it is added once at the figure edge
-            cell_width = _horizontal_bar_cell_width(layout, n_cols, legend_position)
+        return None
 
-            # Organize subplots into rows for top-alignment
-            row_data: list[list[tuple[int, float]]] = [[] for _ in range(n_rows)]
-            for i in range(n_subs):
-                r = i // n_cols
-                row_data[r].append((i, subplot_sizes[i]))
-
-            # Row height = tallest subplot in that row
-            row_heights: list[float] = [
-                max(h for _, h in row) if row else 0.0 for row in row_data
-            ]
-            total_height = _horizontal_bar_figure_height(layout, extents, n_cols, bool(xlabel))
-            total_width = _horizontal_bar_figure_width(layout, n_cols, legend_position, bool(ylabel))
-
-            fig = Figure(figsize=(total_width, total_height))
-
-            axes = [None] * n_subs
-            # Start below TITLE_PAD, end above BOTTOM_PAD
-            y_cursor = total_height - TITLE_PAD
-            for r, row in enumerate(row_data):
-                row_top = y_cursor
-                for sub_idx, sub_h in row:
-                    c = sub_idx % n_cols
-                    x_left = (c * (cell_width + INTER_COL_GAP) + layout.total_label_width + left_edge_pad) / total_width
-                    ax_width = layout.base_bar_length / total_width
-                    # Axes height = bars only; SUBPLOT_VPAD stays above for title/spacing
-                    bars_h = sub_h - SUBPLOT_VPAD
-                    y_bottom = (row_top - sub_h) / total_height
-                    ax_height = bars_h / total_height
-                    axes[sub_idx] = fig.add_axes([x_left, y_bottom, ax_width, ax_height])
-                y_cursor -= row_heights[r] + INTER_ROW_GAP
-
-        else:  # vertical
-            # --- Vertical bars: width varies per subplot, height uniform ---
-            # For vertical: x-axis = bar labels (rotated), y-axis = values
-            # Each subplot cell: value_axis_labels + bars + right_pad
-            vert_subplot_widths = [layout.value_axis_width + extent + RIGHT_PAD for extent in extents]
-            cell_height = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD
-
-            row_stacks: list[list[tuple[int, float]]] = [[] for _ in range(n_rows)]
-            for i in range(n_subs):
-                r = i // n_cols
-                row_stacks[r].append((i, vert_subplot_widths[i]))
-
-            total_width = _vertical_bar_figure_width(layout, extents, n_cols, legend_position, bool(ylabel))
-            total_height = _vertical_bar_figure_height(layout, n_rows, bool(xlabel))
-
-            fig = Figure(figsize=(total_width, total_height))
-
-            axes = [None] * n_subs
-            for r, stack in enumerate(row_stacks):
-                y_top = total_height - TITLE_PAD - r * (cell_height + INTER_ROW_GAP)
-                y_bottom = (y_top - cell_height + layout.total_label_width) / total_height
-                ax_height = layout.base_bar_length / total_height
-
-                x_cursor = left_edge_pad
-                for sub_idx, sub_w in stack:
-                    bars_w = sub_w - layout.value_axis_width - RIGHT_PAD
-                    x_left = (x_cursor + layout.value_axis_width) / total_width
-                    ax_width = bars_w / total_width
-                    axes[sub_idx] = fig.add_axes([x_left, y_bottom, ax_width, ax_height])
-                    x_cursor += sub_w + INTER_COL_GAP
-                    if layout.legend_width > 0 and legend_position == 'all' and len(stack) > 1:
-                        x_cursor += layout.legend_width + LEGEND_GAP
-
-    for idx, (eff_title, df_sub) in enumerate(effective_plots):
-        # Prune zero data close to plotting — take a copy so we don't
-        # modify the shared effective_plots data.
-        if skip_data_with_only_zeroes:
-            df_sub = df_sub.copy()
-            # Drop all-zero columns (removes empty grouped bars)
-            df_sub = df_sub.loc[:, (df_sub.abs() > 0).any(axis=0)]
-            # Drop all-zero rows (removes empty bar positions)
-            df_sub = df_sub.loc[(df_sub.abs() > 0).any(axis=1)]
-
-        # Get unique group combinations from df_sub
-        if not expand_axis_levels:
-            groups = [None]
-        elif len(expand_axis_level_names) == 1:
-            groups = df_sub.columns.get_level_values(expand_axis_level_names[0]).unique().tolist()
-        else:
-            # Deduplicate multi-level expand groups
-            group_frame = df_sub.columns.to_frame()[expand_axis_level_names].drop_duplicates()
-            groups = [tuple(row) for row in group_frame.values]
-
-        # Reverse ordering for horizontal bars only.
-        #
-        # In matplotlib horizontal bars, y=0 sits at the bottom of the axes,
-        # so emitting bars in reversed data order places the first data item
-        # at the top of the plot (natural top-to-bottom reading order). For
-        # vertical bars, x=0 sits at the left, so we want the natural data
-        # order (first period on the left → left-to-right reading order).
-        reverse_order = bar_orientation == 'horizontal'
-
-        # Reverse groups order (horizontal only — see comment above)
-        if expand_axis_levels:
-            if reverse_order:
-                groups = groups[::-1]
-
-        # Get bar labels from this subplot's index (not the global df).
-        # Each index component is middle-truncated (full text shown on hover).
-        subplot_bar_labels = [_format_bar_label(x) for x in df_sub.index]
-        subplot_bar_full_labels = [
-            _format_bar_label(x, truncate=False) for x in df_sub.index
-        ]
-        # Reverse to match the reversed groups order (horizontal only)
-        if reverse_order:
-            subplot_bar_labels = subplot_bar_labels[::-1]
-            subplot_bar_full_labels = subplot_bar_full_labels[::-1]
-
-        # Build list of all bars (for y-axis positioning).
-        # Zero pruning already done on df_sub above (if skip_data_with_only_zeroes).
-        index_order = df_sub.index[::-1] if reverse_order else df_sub.index
-        all_bars = []
-        if not expand_axis_levels:
-            for idx_val in index_order:
-                all_bars.append([None, idx_val])
-        else:
-            groups_with_bars: list[tuple] = []  # (group, [row_items])
-            for group in groups:
-                try:
-                    if not isinstance(df_sub.columns, pd.MultiIndex):
-                        if group in df_sub.columns:
-                            df_group = df_sub[[group]]
-                        else:
-                            continue
-                    elif len(expand_axis_level_names) == 1:
-                        df_group = df_sub.xs(group, level=expand_axis_level_names[0], axis=1)
-                    else:
-                        df_group = df_sub.xs(group, level=expand_axis_level_names, axis=1)
-                except KeyError:
-                    continue
-                if isinstance(df_group, pd.Series):
-                    df_group = df_group.to_frame()
-                # Per-group row filtering
-                if skip_data_with_only_zeroes:
-                    has_data = (df_group.abs() > 0).any(axis=1)
-                    row_items = [v for v in index_order
-                                 if v in has_data.index and has_data.loc[v]]
-                else:
-                    row_items = [v for v in index_order
-                                 if v in df_group.index]
-                if row_items:
-                    groups_with_bars.append((group, row_items))
-                    for idx_val in row_items:
-                        all_bars.append([group, idx_val])
-
-        # Skip subplot if no bars have data (avoids zero-height axes)
-        if not all_bars:
-            if n_subs == 1:
-                return None
-            if n_subs > 1 and axes[idx] is not None:
-                axes[idx].set_visible(False)
+    extent = 0.0
+    for idx, (ax, sub, slots) in enumerate(zip(axes, subplots, slots_of, strict=True)):
+        if not slots:
+            ax.set_visible(False)
             continue
-
-        # Per-row slot heights. _plot_grouped_bars positions every row's bar
-        # group using a SINGLE total_w built from the GLOBAL grouped count
-        # (len(grouped_bars) over the full subplot), applied uniformly to all
-        # rows. So every row that draws any bar must reserve a slot sized for
-        # that same global count — otherwise a row with fewer non-zero
-        # scenarios gets a slot smaller than the group it draws and the bars
-        # overflow into adjacent rows. We therefore size every non-empty row
-        # to _slot_height_for_n_grouped(GLOBAL_n_grouped); only fully-empty
-        # rows (no non-zero bar) fall back to BAR_HEIGHT. GLOBAL_n is constant
-        # per subplot and equals the len(grouped_bars) the drawing uses.
-        global_n_grouped = _count_grouped(df_sub) if grouped_bar_levels else 1
-
-        def _row_height(row_data: pd.DataFrame) -> float:
-            if grouped_bar_levels:
-                # Detect a fully-empty row only to fall back to BAR_HEIGHT;
-                # the non-empty slot uses the GLOBAL group count to match
-                # what _plot_grouped_bars draws.
-                if skip_data_with_only_zeroes:
-                    pruned = row_data.loc[:, (row_data.abs() > 0).any(axis=0)]
-                    if pruned.empty:
-                        return BAR_HEIGHT
-                elif row_data.empty:
-                    return BAR_HEIGHT
-                return _slot_height_for_n_grouped(global_n_grouped)
-            # Simple bars (no grouping) — unchanged.
-            if skip_data_with_only_zeroes:
-                row_data = row_data.loc[:, (row_data.abs() > 0).any(axis=0)]
-            if row_data.empty:
-                return BAR_HEIGHT
-            return _slot_height_for_n_grouped(1)
-
-        if expand_axis_levels and groups_with_bars:
-            per_bar_heights: list[float] = []
-            for group, row_items in groups_with_bars:
-                try:
-                    if not isinstance(df_sub.columns, pd.MultiIndex):
-                        df_g = df_sub[[group]] if group in df_sub.columns else df_sub
-                    elif len(expand_axis_level_names) == 1:
-                        df_g = df_sub.xs(group, level=expand_axis_level_names[0], axis=1)
-                    else:
-                        df_g = df_sub.xs(group, level=expand_axis_level_names, axis=1)
-                except KeyError:
-                    df_g = df_sub
-                if isinstance(df_g, pd.Series):
-                    df_g = df_g.to_frame()
-                for ri in row_items:
-                    per_bar_heights.append(_row_height(df_g.loc[[ri]]))
+        slot = _slot_height(len(sub.items) if grouped else 1, slot_floor, thickness_mult)
+        positions, extent = _slot_positions(len(slots), slot)
+        # A fixed value axis is set before drawing: what is too small to be seen depends on it.
+        bounds = _subplot_axis_bounds(axis_bounds, idx)
+        value_axis_lim = (float(bounds[0]), float(bounds[1])) if bounds and bounds[0] != bounds[1] else None
+        values = sub.values[[b for _, b in slots], [g for g, _ in slots]]
+        labels = _format_legend_labels(sub.items)
+        if grouped:
+            _plot_grouped_bars(ax, labels, values, positions, bar_orientation, value_fmt, shared_color_map, value_axis_lim,
+                               thickness_mult)
+        elif item_levels:
+            _plot_stacked_bars(ax, labels, values, positions, bar_orientation, shared_color_map, value_axis_lim)
         else:
-            per_bar_heights = []
-            for _, ri in all_bars:
-                per_bar_heights.append(_row_height(df_sub.loc[[ri]]))
-
-        # Cumulative y-positions (center of each slot)
-        y_positions: list[float] = []
-        cumulative = 0.0
-        for h in per_bar_heights:
-            y_positions.append(cumulative + h / 2)
-            cumulative += h
-        bars_only_h = cumulative
-
-        # Create figure for single plot (now that we know bar count)
-        if n_subs == 1 and fig is None:
-            subplot_h = bars_only_h + SUBPLOT_VPAD
-            if bar_orientation == 'horizontal':
-                fig_w = _single_width
-                fig_h = subplot_h + TITLE_PAD + bottom_pad
-                legend_excess = 0.0
-                if layout and layout.legend_height > 0:
-                    legend_excess = max(0.0, layout.legend_height - bars_only_h)
-                    fig_h += legend_excess
-                fig = Figure(figsize=(fig_w, fig_h))
-                ax = fig.add_axes([
-                    (layout.total_label_width + left_edge_pad) / fig_w,
-                    (bottom_pad + legend_excess) / fig_h,
-                    layout.base_bar_length / fig_w,
-                    bars_only_h / fig_h,
-                ])
-            else:  # vertical
-                fig_w = _vertical_bar_figure_width(layout, [bars_only_h], 1, legend_position, bool(ylabel))
-                fig_h = _vertical_bar_figure_height(layout, 1, bool(xlabel))
-                legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
-                fig = Figure(figsize=(fig_w, fig_h))
-                ax = fig.add_axes([
-                    (left_edge_pad + layout.value_axis_width) / fig_w,
-                    (bottom_pad + layout.total_label_width + legend_excess) / fig_h,
-                    bars_only_h / fig_w,
-                    layout.base_bar_length / fig_h,
-                ])
-            axes[0] = ax
-        else:
-            ax = axes[idx]
-
-        # When axis_bounds explicitly fixes the value axis, the post-draw
-        # finalisation below will override matplotlib's autoscale with
-        # those bounds. Passing them in lets the bar-plot helpers compute
-        # the sub-pixel threshold against the FINAL on-screen range
-        # rather than the data range — important when axis_bounds is
-        # tighter than the data (otherwise the helper would compute too
-        # large a threshold and drop bars that the final view would show).
-        # When no axis_bounds is set, the helper auto-computes from data;
-        # downstream zero-inclusion and value-label margin only enlarge
-        # that range, so the helper's threshold is a conservative under-
-        # estimate (we keep some bars that turn out invisible — safe).
-        explicit_bounds = _subplot_axis_bounds(axis_bounds, idx)
-        if explicit_bounds and explicit_bounds[0] != explicit_bounds[1]:
-            value_axis_lim = (float(explicit_bounds[0]), float(explicit_bounds[1]))
-        else:
-            value_axis_lim = None
-
-        # Determine plotting mode and execute appropriate logic
-        if grouped_bar_levels:
-            # Single batched call per subplot: _plot_grouped_bars vectorises
-            # across all bars per category internally (one ax.barh per
-            # grouped category, with masked-out zero entries reproducing the
-            # original per-row pruning behaviour).
-            labeled_groups: set[str] = set()
-            _plot_grouped_bars(ax, df_sub, all_bars, expand_axis_level_names,
-                               grouped_bar_level_names, bar_orientation, value_fmt,
-                               shared_color_map=shared_color_map,
-                               y_positions=y_positions,
-                               slot_heights=per_bar_heights,
-                               labeled_groups=labeled_groups,
-                               value_axis_lim=value_axis_lim,
-                               thickness_mult=thickness_mult)
-        elif stack_levels:
-            _plot_stacked_bars(ax, df_sub, all_bars, expand_axis_level_names,
-                               stack_level_names, bar_orientation,
-                               shared_color_map=shared_color_map,
-                               y_positions=y_positions, slot_heights=per_bar_heights,
-                               value_axis_lim=value_axis_lim)
-        else:
-            _plot_simple_bars(ax, df_sub, all_bars, expand_axis_level_names,
-                              bar_orientation, value_fmt,
-                              y_positions=y_positions, slot_heights=per_bar_heights,
-                              value_axis_lim=value_axis_lim,
-                              thickness_mult=thickness_mult,
-                              shared_color_map=shared_color_map,
-                              color_bar_level=color_bar_level)
-
-        # Set up axis with groups and bars
-        # Build bar labels for display (matching all_bars structure). The
-        # expand-group level is folded into each tick label as "bar | group"
-        # (group last, like the non-expand "extended" pathway) instead of a
-        # separate label to the left of the axis, which collided with long
-        # bar labels and inflated the left margin. Full (untruncated) labels
-        # are stashed on the axes for the GUI hover tooltip.
-        if not expand_axis_levels:
-            display_bar_labels = subplot_bar_labels
-            full_bar_labels = subplot_bar_full_labels
-        else:
-            display_bar_labels = [
-                _format_bar_label(idx_val, group) for group, idx_val in all_bars
-            ]
-            full_bar_labels = [
-                _format_bar_label(idx_val, group, truncate=False)
-                for group, idx_val in all_bars
-            ]
-        # Expose label data to the embedding GUI (truncated → full) so a
-        # hover tooltip can reveal names cut by BAR_LABEL_MAX_CHARS.
-        ax._flextool_bar_labels = list(display_bar_labels)
-        ax._flextool_bar_labels_full = list(full_bar_labels)
-        ax._flextool_bar_positions = list(y_positions)
-        ax._flextool_bar_orientation = bar_orientation
-
-        # Set main axis for individual bars (use cumulative y_positions).
-        # Use FixedLocator/FixedFormatter rather than ax.set_yticks(...) so
-        # that matplotlib defers Tick object construction until render time
-        # (and then only for ticks inside the current view limits). The
-        # set_yticks/set_xticks pair otherwise instantiates one Tick per
-        # position up-front, which dominates build time when the bar count
-        # is in the thousands.
-        if bar_orientation == 'horizontal':
-            ax.yaxis.set_major_locator(FixedLocator(y_positions))
-            ax.yaxis.set_major_formatter(FixedFormatter(display_bar_labels))
-            ax.tick_params('y', length=0)
-            ax.set_ylim(0, bars_only_h)
-            ax.tick_params(labelsize=10)
-        else:  # vertical
-            ax.xaxis.set_major_locator(FixedLocator(y_positions))
-            ax.xaxis.set_major_formatter(FixedFormatter(display_bar_labels))
-            ax.tick_params('x', length=0)
-            ax.set_xlim(0, bars_only_h)
-            ax.tick_params(labelsize=10)
-            plt.setp(ax.get_xticklabels(), rotation=90, ha='center')
-
-        if expand_axis_levels and len(groups_with_bars) > 1:
-            # The expand-group name is folded into each tick label (above), so
-            # we no longer draw a separate group label to the left of the
-            # axis (it collided with long bar labels). Keep only thin
-            # separators between groups to keep the blocks visually distinct.
-            bar_boundaries = [y_positions[0] - per_bar_heights[0] / 2]
-            for i in range(len(y_positions)):
-                bar_boundaries.append(y_positions[i] + per_bar_heights[i] / 2)
-
-            group_boundaries = []
-            pos_idx = 0
-            for _, row_items in groups_with_bars:
-                group_boundaries.append(bar_boundaries[pos_idx])
-                pos_idx += len(row_items)
-            group_boundaries.append(bar_boundaries[-1])
-
-            # Interior separators only (skip the two outer edges).
-            for boundary in group_boundaries[1:-1]:
-                if bar_orientation == 'horizontal':
-                    ax.axhline(y=boundary, color="grey", linewidth=0.8, linestyle="-")
-                else:
-                    ax.axvline(x=boundary, color="grey", linewidth=0.8, linestyle="-")
-
-        # Subplot title (only for actual subplot dimensions, not the figure title)
-        if eff_title is not None:
-            ax.set_title(eff_title, pad=2)
-
-        # Legend
-        if stack_levels or grouped_bar_levels:
-            handles, labels_leg = ax.get_legend_handles_labels()
-
-            # Generate legend title based on mode
-            if grouped_bar_levels:
-                # Legend for grouped bars
-                if isinstance(df_sub.columns, pd.MultiIndex):
-                    legend_title = ' | '.join([str(n) for n in grouped_bar_level_names])
-                else:
-                    legend_title = str(df_sub.columns.name) if df_sub.columns.name else 'group'
-            else:
-                # Legend for stacked bars
-                if isinstance(df_sub.columns, pd.MultiIndex):
-                    legend_title = ' | '.join([str(n) for n in stack_level_names])
-                else:
-                    legend_title = str(df_sub.columns.name) if df_sub.columns.name else 'stack'
-
-            if _should_show_legend(legend_position, idx, n_cols, n_subs):
-                # Axes width depends on orientation: horizontal uses base_bar_length,
-                if bar_orientation == 'horizontal':
-                    axes_width = layout.base_bar_length
-                else:
-                    axes_width = bars_only_h
-                legend_x = 1 + LEGEND_GAP / axes_width
-                # _plot_stacked_bars and _plot_grouped_bars build legend entries
-                # in the correct visual order — no reversal needed here.
-                if composite:
-                    negative = _negative_only_labels(df_sub, stack_level_names)
-                    labels_leg = [composite_display_label(lbl, negative=lbl in negative) for lbl in labels_leg]
-                    legend_title = None
-                ax.legend(handles, labels_leg, title=legend_title,
-                        bbox_to_anchor=(legend_x, 1), loc='upper left', borderaxespad=0)
-
-        row = idx // n_cols
-        col = idx % n_cols
-        if always_include_zero_in_axis:
-            if bar_orientation == 'horizontal':
-                lo, hi = ax.get_xlim()
-                ax.set_xlim(min(lo, 0), max(hi, 0))
-            else:
-                lo, hi = ax.get_ylim()
-                ax.set_ylim(min(lo, 0), max(hi, 0))
-        scale = _subplot_axis_bounds(axis_bounds, idx)
-        if scale and scale[0] != scale[1]:
-            if bar_orientation == 'horizontal':
-                ax.set_xlim(scale[0], scale[1])
-            else:
-                ax.set_ylim(scale[0], scale[1])
-        _fmt = _get_value_formatter(axis_tick_format, idx)
-        # Prune the outermost tick (away from zero) to prevent label overflow.
-        if bar_orientation == 'horizontal':
-            lo, hi = ax.get_xlim()
-            # Prune the end farthest from zero
-            if abs(hi) >= abs(lo):
-                prune = 'upper'
-            else:
-                prune = 'lower'
-            nbins = _estimate_value_nbins(lo, hi, layout.base_bar_length, _fmt, is_horizontal_axis=True)
-            ax.xaxis.set_major_locator(MaxNLocator(nbins=nbins, prune=prune))
-            ax.xaxis.set_major_formatter(_fmt)
-        else:
-            lo, hi = ax.get_ylim()
-            if abs(hi) >= abs(lo):
-                prune = 'upper'
-            else:
-                prune = 'lower'
-            nbins = _estimate_value_nbins(lo, hi, layout.base_bar_length, _fmt, is_horizontal_axis=False)
-            ax.yaxis.set_major_locator(MaxNLocator(nbins=nbins, prune=prune))
-            ax.yaxis.set_major_formatter(_fmt)
-        # Extend axis limits AFTER tick locator to create room for value labels
-        # within the plot area. The vertical branch keeps the simple 13% bump
-        # (label overflow there is one text-line tall — negligible). The
-        # horizontal branch reserves room sized to the *actual* value-label
-        # text width in inches, because a fixed % of the data range under-
-        # reserves for large numbers (the label width is ~constant in inches,
-        # not proportional to the data range) and the labels spill into the
-        # legend. It never shrinks below the old 13%.
-        if value_fmt:
-            if bar_orientation == 'horizontal':
-                data_min, data_max = ax.get_xlim()
-                # The label sits at the data extreme; reserve its text width.
-                neg_anchor = min(data_min, 0)
-
-                def _value_label_text(v):
-                    if value_fmt == 'dynamic':
-                        return format_value_label(v)
-                    return format(v, value_fmt)
-
-                # Per-char width slightly generous vs the font-9-calibrated
-                # CHAR_WIDTH (=0.081"): bar_label font is ~10pt and CHAR_WIDTH
-                # under-estimates it. Over-reserving a little is far better
-                # than clipping into the legend. Add the 3pt bar_label padding.
-                _label_char_w = 0.095          # inches per char at the label font
-                _label_pad_in = 3 / 72         # bar_label padding=3pt
-                _axw = layout.base_bar_length
-
-                xmin, xmax = data_min, data_max
-                if _axw > 0:
-                    if data_max > 0:
-                        label_w_in = len(_value_label_text(data_max)) * _label_char_w + _label_pad_in
-                        frac = min(0.9, label_w_in / _axw)
-                        new_xmax = (data_max - label_w_in * neg_anchor / _axw) / (1 - frac)
-                        xmax = max(data_max * 1.13, new_xmax)
-                    if data_min < 0:
-                        label_w_neg = len(_value_label_text(data_min)) * _label_char_w + _label_pad_in
-                        frac_neg = min(0.9, label_w_neg / _axw)
-                        # Mirror of the positive solve: reserve label_w_neg to
-                        # the left of data_min so the label fits in the axes.
-                        pos_anchor = max(data_max, 0)
-                        new_xmin = (data_min - label_w_neg * pos_anchor / _axw) / (1 - frac_neg)
-                        xmin = min(data_min * 1.13, new_xmin)
-                else:
-                    if data_max > 0:
-                        xmax = data_max * 1.13
-                    if data_min < 0:
-                        xmin = data_min * 1.13
-                ax.set_xlim(xmin, xmax)
-            else:
-                ymin, ymax = ax.get_ylim()
-                if ymax > 0:
-                    ymax *= 1.13
-                if ymin < 0:
-                    ymin *= 1.13
-                ax.set_ylim(ymin, ymax)
-        # Y-axis label positioning. For HORIZONTAL bars the ylabel is the
-        # category axis (left of the tick labels): pin it explicitly to the
-        # left of the (generously estimated) tick-label region — and, when
-        # expand-axis group labels occupy space to the left, to the left of
-        # those too. Explicit set_label_coords avoids matplotlib's
-        # environment-dependent auto-positioning. For VERTICAL bars the ylabel
-        # is the value axis; keep the existing labelpad behaviour unchanged.
-        if bar_orientation == 'horizontal':
-            # Inches reserved between figure-left and the axes' left spine
-            # (tick labels + ylabel reservation), minus LEFT_PAD which we keep
-            # as figure-edge breathing room. Used to clamp the ylabel so its
-            # text never crosses the figure's left edge for very wide category
-            # labels.
-            left_margin_in = layout.total_label_width + left_edge_pad - LEFT_PAD
-            ylabel_axes_x = _ylabel_axes_x(
-                layout.bar_label_width, layout.base_bar_length,
-                left_margin_in=left_margin_in,
-            )
-            _apply_subplot_label(ax, xlabel, ylabel, idx, row, col, n_rows,
-                                 ylabel_axes_x=ylabel_axes_x)
-        else:
-            if expand_axis_levels:
-                expand_pad = 0.15 * 72
-            else:
-                expand_pad = 18
-            _apply_subplot_label(ax, xlabel, ylabel, idx, row, col, n_rows,
-                                 expand_label_pad=expand_pad)
-
-        # Add a dotted zero line on the value axis
-        if bar_orientation == 'horizontal':
+            _plot_simple_bars(ax, values[:, 0], positions, bar_orientation, value_fmt,
+                              _bar_colors(sub, slots, bar_levels, group_levels, color_bar_level, shared_color_map),
+                              value_axis_lim)
+        _finish_category_axis(ax, sub, slots, positions, slot, extent, horizontal)
+        if sub.title is not None:
+            ax.set_title(sub.title, pad=2)
+        if item_levels and _should_show_legend(legend_position, idx, n_cols, n_subs):
+            handles, texts = ax.get_legend_handles_labels()
+            if composite:
+                positive = {label for i, label in enumerate(labels) if (sub.values[:, :, i] > 0).any()}
+                texts = [composite_display_label(text, negative=stacked and text not in positive) for text in texts]
+            _draw_bar_legend(ax, handles, texts, legend_title, layout.base_bar_length if horizontal else extent)
+        _finish_value_axis(ax, idx, horizontal, layout, axis_bounds, axis_tick_format, always_include_zero_in_axis,
+                           value_fmt)
+        row, col = divmod(idx, n_cols)
+        if horizontal:
+            # The y-label stands left of the bar labels, but never over the edge of the figure.
+            left_margin = layout.total_label_width + (YLABEL_WIDTH if ylabel else 0)
+            _apply_subplot_label(ax, xlabel, ylabel, idx, row, col, n_rows, ylabel_axes_x=_ylabel_axes_x(
+                layout.bar_label_width, layout.base_bar_length, left_margin_in=left_margin))
             ax.axvline(0, color='black', linewidth=0.5, linestyle=':')
         else:
+            _apply_subplot_label(ax, xlabel, ylabel, idx, row, col, n_rows,
+                                 expand_label_pad=0.15 * 72 if group_levels else 18)
             ax.axhline(0, color='black', linewidth=0.5, linestyle=':')
 
-    # ── Shared legend (one per file, anchored to top-right subplot) ──
-    if legend_position == 'shared' and shared_color_map and (stack_levels or grouped_bar_levels):
+    # One legend per file, at the top-right subplot
+    if legend_position == 'shared' and shared_color_map and item_levels:
         from matplotlib.patches import Patch
-        legend_ax_idx = min(n_cols - 1, n_subs - 1)
-        ax_legend = axes[legend_ax_idx]
-        handles = [Patch(facecolor=c) for c in shared_color_map.values()]
-        labels_all = list(shared_color_map.keys())
-
-        # Generate legend title
-        if grouped_bar_levels:
-            if isinstance(df.columns, pd.MultiIndex):
-                legend_title = ' | '.join(str(n) for n in grouped_bar_level_names)
-            else:
-                legend_title = str(df.columns.name) if df.columns.name else 'group'
-        else:
-            if isinstance(df.columns, pd.MultiIndex):
-                legend_title = ' | '.join(str(n) for n in stack_level_names)
-            else:
-                legend_title = str(df.columns.name) if df.columns.name else 'stack'
-
-        if bar_orientation == 'horizontal':
-            axes_width = layout.base_bar_length
-        else:
-            axes_width = bars_only_h if bars_only_h > 0 else 1.0
-        legend_x = 1 + LEGEND_GAP / axes_width
-        if composite:
-            labels_all = [composite_display_label(lbl) for lbl in labels_all]
-            legend_title = None
-        ax_legend.legend(handles, labels_all, title=legend_title,
-                         bbox_to_anchor=(legend_x, 1), loc='upper left', borderaxespad=0)
-
-    # Hide unused subplots
-    for idx in range(n_subs, len(axes)):
-        axes[idx].set_visible(False)
-
-    # Figure title at a fixed distance from the top (10px ≈ 0.14in at 72 dpi)
-    fig_h = fig.get_size_inches()[1]
-    fig.suptitle(key_name, y=1 - 0.14 / fig_h, va='top')
-
+        texts = [composite_display_label(label) if composite else label for label in shared_color_map]
+        _draw_bar_legend(axes[min(n_cols, n_subs) - 1], [Patch(facecolor=c) for c in shared_color_map.values()], texts,
+                         legend_title, layout.base_bar_length if horizontal else extent if extent > 0 else 1.0)
+    fig.suptitle(plot_name, y=1 - 0.14 / fig.get_size_inches()[1], va='top')
     return fig
+
+
+def _slot_positions(n: int, slot: float) -> tuple[list[float], float]:
+    """``(the centres of n slots, their length together)`` along the category axis."""
+    edges = np.cumsum([0.0] + [slot] * n)
+    return (edges[:-1] + slot / 2).tolist(), float(edges[-1])
+
+
+def _draw_bar_legend(ax, handles: list, labels: list[str], title: str | None, axes_width: float) -> None:
+    ax.legend(handles, labels, title=title, bbox_to_anchor=(1 + LEGEND_GAP / axes_width, 1), loc='upper left',
+              borderaxespad=0)

@@ -8,9 +8,9 @@ File format:
   {result_key}__{sub_config}_plan.json  -- metadata, layout, colors, batch structure
   {result_key}__{sub_config}_plan.parquet -- the data after the dimension rules
 
-Modules: ``_model`` (the dataclass, save / load), ``_selectors`` (row / column selectors of bar subplots),
-``_render`` (``build_figure_from_plan``), ``_time_plan`` / ``_bar_plan`` (the planners), ``_compute`` (per
-result: file members, saved and live plans, recolour).
+Modules: ``_model`` (the dataclass, save / load), ``_render`` (``build_figure_from_plan``), ``_members`` (the plans of
+a result, one per file member), ``_time_plan`` / ``_bar_plan`` (the planners), ``_compute`` (saved and live plans,
+recolour).
 """
 
 from flextool.plot_outputs.plan._model import (
@@ -21,7 +21,6 @@ from flextool.plot_outputs.plan._model import (
     save_plot_plan,
 )
 from flextool.plot_outputs.plan._render import build_figure_from_plan
-from flextool.plot_outputs.plan._bar_plan import build_simple_bar_color_map, resolve_color_bar_level
 from flextool.plot_outputs.plan._compute import (
     compute_live_plan,
     compute_member_plans,
@@ -35,13 +34,11 @@ __all__ = [
     'PlotPlan',
     'Subplot',
     'build_figure_from_plan',
-    'build_simple_bar_color_map',
     'compute_live_plan',
     'compute_member_plans',
     'compute_plot_plans_for_result',
     'load_plot_plan',
     'plan_order_is_current',
     'rebuild_plan_color_map',
-    'resolve_color_bar_level',
     'save_plot_plan',
 ]

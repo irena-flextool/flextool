@@ -17,11 +17,12 @@ import polars as pl
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.dimension_rules import apply_dimension_rules
 from flextool.plot_outputs.orchestrator import (
-    _apply_dimension_rules,
     plot_dict_of_dataframes,
     prepare_plot_data,
 )
+from flextool.process_outputs._plot_frames import long_table, period_weights
 
 
 # ---------------------------------------------------------------------------
@@ -76,6 +77,12 @@ def _one_series(name: str) -> dict:
 # Tests for prepare_plot_data
 # ---------------------------------------------------------------------------
 
+def _ruled(df: pd.DataFrame, cfg: PlotConfig, weights=None):
+    out = apply_dimension_rules(long_table(df), cfg, period_weights(weights))
+    assert out is not None
+    return out
+
+
 class TestPeriodWeightingRules:
     """The 'y' (period-weighted sum) and 'z' (period-weighted average) rules.
 
@@ -100,11 +107,8 @@ class TestPeriodWeightingRules:
             plot_name="weight test",
             map_dimensions_for_plots=["d_e", rules],
         )
-        out = _apply_dimension_rules(
-            self._period_df(), cfg, period_weights=period_weights,
-        )
-        assert out is not None
-        return float(out[0].values.sum())
+        out = _ruled(self._period_df(), cfg, period_weights)
+        return float(out.values.sum())
 
     def test_y_without_weights_is_plain_sum(self):
         # weighted sum with unit weights == plain sum
@@ -130,11 +134,8 @@ class TestPeriodWeightingRules:
         df = pd.concat({"A": one, "B": one}, axis=1, names=["scenario"])
         weights = pd.DataFrame({"A": [2.0, 3.0], "B": [1.0, 1.0]}, index=pd.Index(["p1", "p2"], name="period"))
         cfg = PlotConfig(plot_name="weight test", map_dimensions_for_plots=["d_se", rules])
-        out = _apply_dimension_rules(df, cfg, period_weights=weights)
-        assert out is not None
-        frame = out[0]
-        return {s: float(frame.loc[:, frame.columns.get_level_values("scenario") == s].sum().sum())
-                for s in ("A", "B")}
+        out = _ruled(df, cfg, weights)
+        return {scenario: float(out.values[:, i].sum()) for i, (scenario,) in enumerate(out.series)}
 
     def test_y_weights_each_scenario_by_its_own_years(self):
         # A: 10*2 + 20*3 = 80; B: 10 + 20 = 30
@@ -146,7 +147,7 @@ class TestPeriodWeightingRules:
 
     def test_no_warning_when_weights_absent(self, caplog):
         import logging
-        with caplog.at_level(logging.WARNING, logger="flextool.plot_outputs.orchestrator"):
+        with caplog.at_level(logging.WARNING, logger="flextool.plot_outputs"):
             self._collapse("z_b")
         assert not any(
             "years_represented" in r.getMessage() for r in caplog.records
@@ -163,9 +164,7 @@ class TestSummedTitleLevels:
         df.columns.name = "group"
         letter = "d" if index_name == "period" else "x"
         cfg = PlotConfig(plot_name="title test", map_dimensions_for_plots=[f"{letter}_g", rules])
-        out = _apply_dimension_rules(df, cfg)
-        assert out is not None
-        return out[2]
+        return list(_ruled(df, cfg).summed)
 
     def test_one_member_m_level_is_not_named(self):
         assert self._summed("horizon", ["total"], "m_b") == []
@@ -678,13 +677,11 @@ class TestColorTemplateForwardedToBuildFigures:
     """
 
     def _spy(self, monkeypatch):
-        """Install a spy on build_shared_color_map in the time planner and legend_helpers (the bar legend colours,
-        ``bar_legend_color_map``).
+        """Install a spy on build_shared_color_map in legend_helpers (the legend colours of time and bar charts).
 
         Returns a list that will receive the kwargs each call used.
         """
         from flextool.plot_outputs import legend_helpers
-        from flextool.plot_outputs.plan import _time_plan
         from flextool.plot_outputs.legend_helpers import build_shared_color_map as real
 
         calls: list[dict] = []
@@ -705,7 +702,6 @@ class TestColorTemplateForwardedToBuildFigures:
                 scenario=scenario,
             )
 
-        monkeypatch.setattr(_time_plan, "build_shared_color_map", _spy_fn)
         monkeypatch.setattr(legend_helpers, "build_shared_color_map", _spy_fn)
         return calls
 
@@ -960,184 +956,47 @@ class TestColorHintBuildsMapWithoutSharedLegend:
         )
 
 
-class TestSingleColLevelStackUnstack:
-    """Regression for the single-col-level stack-then-unstack quirk.
+class TestStackedRowLevel:
+    """A table of cost categories (rows) by scenario (its one column level), plotted with a bar per scenario and the
+    categories stacked in it (costs_discounted_p_ in a comparison)."""
 
-    When ``_apply_dimension_rules`` stacks the only column level into the
-    row index (because a ``b/t/i`` rule lands on it), pandas collapses the
-    result to a Series; the code wraps it back via ``to_frame()`` which
-    introduces a default-named placeholder column.  If a subsequent
-    ``unstack`` adds a real col level, the placeholder lingers — leaving
-    the processed_df with one more column level than the rules string
-    accounts for, which silently strips downstream ``s``/``g``/``u`` etc.
-    rules from rendering.
-
-    The fix tags the placeholder with a sentinel level name and drops it
-    once a real col level is alongside.
-    """
-
-    def test_stack_then_unstack_preserves_single_target_col_level(self):
-        """A 1-row × 1-col config like ``[d_s, s_b]`` must produce a
-        clean 1-row × 1-col processed shape, not a phantom extra level.
-
-        Mirrors costs_discounted_p_ (category × scenario): bars per
-        scenario, categories rendered as stacks within each bar.
-        """
-        from flextool.plot_outputs.orchestrator import _apply_dimension_rules
-
-        df = pd.DataFrame(
-            {"scenA": [10.0, 20.0, 30.0], "scenB": [11.0, 22.0, 33.0]},
-            index=pd.Index(["catA", "catB", "catC"], name="category"),
-        )
-        df.columns.name = "scenario"
-
-        cfg = PlotConfig(
-            plot_name="t",
-            map_dimensions_for_plots=["d_s", "s_b"],
-        )
-        result = _apply_dimension_rules(df, cfg)
-        assert result is not None
-        processed_df, rules, _, _ = result
-
-        # row=scenario (1 level), col=category (1 level) — no placeholder.
-        assert processed_df.index.nlevels == 1
-        assert processed_df.columns.nlevels == 1
-        assert processed_df.index.names == ["scenario"]
-        assert processed_df.columns.names == ["category"]
-        # Rules string must match the new level count (1+1=2 chars).
-        assert len(rules) == 2
-
-    def test_compute_live_plan_keeps_stack_level(self):
-        """End-to-end: the surviving col level retains its stack rule.
-
-        With the fix, ``_compute_bar_plan`` sees ``stack_levels=[0]`` and
-        renders categories as visible stacks; without the fix, the
-        phantom level shifted positions and stack_levels was empty.
-        """
+    def test_the_categories_are_stacked(self):
         from flextool.plot_outputs.plan import compute_live_plan
 
         df = pd.DataFrame(
             {"scenA": [10.0, 20.0, 30.0], "scenB": [11.0, 22.0, 33.0]},
             index=pd.Index(["catA", "catB", "catC"], name="category"),
-        )
-        df.columns.name = "scenario"
-
-        cfg = PlotConfig(
-            plot_name="costs",
-            map_dimensions_for_plots=["d_s", "s_b"],
-        )
-        plan = compute_live_plan(df, cfg, "costs")
-        assert plan is not None
-        assert plan.chart_type == "bar"
-        # The 's' rule on category (now in col after the unstack) must
-        # be picked up as a stack level.
-        assert plan.stack_levels == [0]
-
-    def test_no_unstack_keeps_placeholder_when_safe(self):
-        """If only ``stack`` runs (no real col added by unstack), the
-        sentinel-tagged level stays — dropping it would leave 0 col
-        levels, which the figure builder doesn't expect.
-
-        This case isn't a real shipped config, but the safeguard
-        protects against future ones.
-        """
-        from flextool.plot_outputs.orchestrator import _apply_dimension_rules
-
-        df = pd.DataFrame(
-            {"scenA": [10.0, 20.0]},
-            index=pd.Index(["catA", "catB"], name="category"),
-        )
-        df.columns.name = "scenario"
-
-        cfg = PlotConfig(
-            plot_name="t",
-            map_dimensions_for_plots=["d_s", "b_b"],   # 'b' on row d → stays; 'b' on col → stack to row
-        )
-        result = _apply_dimension_rules(df, cfg)
-        # The function may return None or a valid frame — what matters
-        # is that we don't crash with a level mismatch.
-        if result is not None:
-            processed_df, *_ = result
-            assert processed_df.columns.nlevels >= 1
+        ).rename_axis(columns="scenario")
+        plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["d_s", "s_b"]), "costs")
+        assert (plan.chart_type, plan.row_levels, plan.stack_level_names) == ("bar", ["scenario"], ["category"])
+        assert plan.frame.rows() == [("scenA", 10.0, 20.0, 30.0), ("scenB", 11.0, 22.0, 33.0)]
+        assert plan.series == [["catA"], ["catB"], ["catC"]]
 
 
-class TestResolveSharedAxisBounds:
-    """Regression: comparison-mode shared bounds must sum only over stack_levels.
+class TestSharedValueAxis:
+    """``axis_bounds: shared`` spans the tallest bar of any subplot.  Nodes N1, N2 (outer labels) with the stack parts C1, C2
+    in the subplots P1, P2: the bars are 1 + 2, 3 + 4, 5 + 6 and 7 + 8 = 15, and one part of -9 is below zero.  Neither
+    the nodes nor the subplots add up."""
 
-    Previously the resolver did sum(axis=1) over all non-subplot column levels,
-    which for plots with expand_axis (e.g. node_d_ep) inflated the bound by
-    the cardinality of those levels. The visible stacked bar is the sum over
-    stack_levels only; other levels are distinct bars/series.
-    """
+    @staticmethod
+    def _bounds(**cfg):
+        from flextool.plot_outputs.plan import compute_live_plan
 
-    def _build_df(self, n_nodes=3, n_cats=3, n_periods=2, n_scen=4, seed=0):
-        import numpy as np
-        rng = np.random.default_rng(seed)
-        nodes = [f'N{i}' for i in range(n_nodes)]
-        cats = [f'C{i}' for i in range(n_cats)]
-        periods = [f'P{i}' for i in range(n_periods)]
-        cols = pd.MultiIndex.from_product(
-            [nodes, cats, periods], names=['node', 'category', 'period']
-        )
-        return pd.DataFrame(
-            rng.uniform(10, 100, size=(n_scen, len(cols))), columns=cols
-        )
+        columns = pd.MultiIndex.from_product([["N1", "N2"], ["C1", "C2"], ["P1", "P2"]],
+                                             names=["node", "category", "period"])
+        df = pd.DataFrame([[1.0, 5.0, 2.0, 6.0, 3.0, 7.0, 4.0, 8.0], [0.0, 0.0, 0.0, 0.0, -9.0, 0.0, 1.0, 0.0]],
+                          index=pd.Index(["a", "b"], name="row"), columns=columns)
+        return compute_live_plan(df, PlotConfig(**{"map_dimensions_for_plots": ["x_epd", "b_esu"],
+                                                   "axis_bounds": "shared", **cfg}), "t").axis_bounds
 
-    def test_sums_only_over_stack_level(self):
-        from flextool.plot_outputs.orchestrator import _resolve_shared_axis_bounds
-        df = self._build_df()
-        expected_max = float(
-            df.T.groupby(level=['node', 'period']).sum().T.max().max()
-        )
-        bounds = _resolve_shared_axis_bounds(
-            df, 'shared', stack_levels=[1], subplot_levels=[2],
-            always_include_zero=True,
-        )
-        assert bounds is not None
-        assert abs(bounds[0][1] - expected_max) < 1e-6, (
-            f"Shared max {bounds[0][1]:.4f} should equal per-bar stack max "
-            f"{expected_max:.4f}, not be inflated by extra column levels."
-        )
+    def test_sums_only_over_the_stack(self):
+        assert self._bounds() == [(-9.0, 15.0)]
 
-    def test_buggy_over_sum_would_inflate_by_expand_cardinality(self):
-        """Sanity check: the old bug inflated by ~n_nodes; fix removes it."""
-        from flextool.plot_outputs.orchestrator import _resolve_shared_axis_bounds
-        df = self._build_df(n_nodes=5)
-        bounds = _resolve_shared_axis_bounds(
-            df, 'shared', stack_levels=[1], subplot_levels=[2],
-            always_include_zero=True,
-        )
-        old_buggy_max = float('-inf')
-        for p in df.columns.get_level_values('period').unique():
-            sub = df.xs(p, level='period', axis=1)
-            old_buggy_max = max(
-                old_buggy_max, float(sub.clip(lower=0).sum(axis=1).max())
-            )
-        assert bounds[0][1] < old_buggy_max * 0.5, (
-            "Fixed bound must be substantially narrower than the old "
-            "sum-everything behavior."
-        )
+    def test_without_subplots(self):
+        assert self._bounds(map_dimensions_for_plots=["x_epd", "b_ese"]) == [(-9.0, 15.0)]
 
-    def test_no_subplot_level_still_correct(self):
-        from flextool.plot_outputs.orchestrator import _resolve_shared_axis_bounds
-        df = self._build_df()
-        expected_max = float(
-            df.T.groupby(level=['node', 'period']).sum().T.max().max()
-        )
-        bounds = _resolve_shared_axis_bounds(
-            df, 'shared', stack_levels=[1], subplot_levels=[],
-            always_include_zero=True,
-        )
-        assert abs(bounds[0][1] - expected_max) < 1e-6
-
-    def test_passthrough_for_non_shared_bounds(self):
-        from flextool.plot_outputs.orchestrator import _resolve_shared_axis_bounds
-        df = self._build_df()
-        explicit = [(-10.0, 50.0)]
-        assert _resolve_shared_axis_bounds(
-            df, explicit, stack_levels=[1], subplot_levels=[2],
-            always_include_zero=True,
-        ) is explicit
+    def test_given_bounds_stay(self):
+        assert self._bounds(axis_bounds=[[-10.0, 50.0]]) == [(-10.0, 50.0)]
 
 
 # ---------------------------------------------------------------------------

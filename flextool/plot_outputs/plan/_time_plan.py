@@ -1,29 +1,27 @@
-"""The plans of a time chart (lines or stack): :func:`time_member_plans`, one :class:`PlotPlan` per file member."""
+"""The plan of a time chart (lines or stack): :func:`_time_plan`."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Collection
-from dataclasses import asdict, replace
-from pathlib import Path
+from dataclasses import asdict
 
 import numpy as np
 import polars as pl
 
-from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
-from flextool.plot_outputs.color_template import load_color_template, order_labels_by_template
-from flextool.plot_outputs.config import PlotConfig, default_axis_label_for
-from flextool.plot_outputs.dimension_rules import RuledTable, apply_dimension_rules, file_period, with_timeline_gaps
-from flextool.plot_outputs.legend_helpers import build_shared_color_map
-from flextool.plot_outputs.long_table import LongTable, distinct
+from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.dimension_rules import RuledTable
+from flextool.plot_outputs.legend_helpers import item_color_map
+from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.ordering import SCENARIO_LEVEL, ordered_keys
-from flextool.plot_outputs.plan._model import LevelOrder, PlotPlan, Subplot, _add_y_buffer, _plan_axis_labels
+from flextool.plot_outputs.plan._model import (
+    DEFAULT_MAX_ITEMS, LevelOrder, PlotPlan, Subplot, _add_y_buffer, _chunks, _plan_axis_labels, _plan_frame,
+    _summed_columns,
+)
 from flextool.plot_outputs.plot_lines import SubplotData, _compute_line_layout, item_label
 from flextool.plot_outputs.unit_labels import AxisLabeler
 
 #: The width of the drawing area of a time chart, in inches.
 _DRAWING_WIDTH = 6
-_DEFAULT_MAX_ITEMS = 10
 
 
 def time_chunked(cfg: PlotConfig) -> bool:
@@ -44,98 +42,15 @@ def timeline_gap_rows(cfg: PlotConfig) -> int:
     return 1 if time_chunked(cfg) else 3
 
 
-def plot_title(name: str, summed: Collection[str], averaged: Collection[str]) -> str:
-    """The title of the plot *name* whose rules summed and averaged these levels."""
-    for levels, what in ((summed, 'summed'), (averaged, 'averaged')):
-        if levels:
-            name = f"""{name} ('{"', '".join(str(d) for d in levels)}' {what})"""
-    return name
-
-
-def time_member_plans(
-    table: LongTable, cfg: PlotConfig, plot_name: str, *, breaks: Collection[tuple[str, str]] = (),
-    period_weights: pl.DataFrame | None = None, color_path: Path | None = None, result_key: str | None = None,
-    unit_ctx=None,
-) -> list[tuple[str | None, PlotPlan]] | None:
-    """``(file member name, plan)`` of every file member of the time chart *cfg* of the result *table* ('f' rule; one
-    ``(None, plan)`` without it), over the full timeline.  Members without data have no plan; ``None`` when the result
-    has nothing to plot with *cfg*.  Without a ``ylabel`` the value axis shows the unit of the result table.
-
-    *breaks* and *period_weights* as in :func:`~flextool.plot_outputs.dimension_rules.apply_dimension_rules`; *result_key*
-    and *unit_ctx* fill the unit tokens of the axis labels per subplot.
-    """
-    template = load_color_template(color_path)
-    ruled = apply_dimension_rules(table, cfg, period_weights, breaks, template)
-    if ruled is not None and cfg.skip_data_with_only_zeroes:
-        ruled = _with_values(ruled)
-        if not ruled.series:
-            return None
-    if ruled is None:
-        return None
-    if cfg.ylabel is None and result_key:
-        cfg = replace(cfg, ylabel=default_axis_label_for(result_key))
-    if cfg.multiply_by is not None:
-        ruled = replace(ruled, values=ruled.values * cfg.multiply_by)
-    title = plot_title(plot_name, ruled.summed, ruled.averaged)
-    labeler = AxisLabeler.build(result_key, unit_ctx, lambda: table.labels, cfg)
-    bounds = _shared_bounds(ruled, _normalize_axis_bounds(cfg.axis_bounds), cfg.always_include_zero_in_axis)
-
-    # An item has one colour in the whole plot, so also in all its files.
-    at_item = _item_positions(ruled)
-    item_levels = [ruled.series_levels[i] for i in at_item]
-    colors = (legend_colors(ruled.ordered_keys(at_item), item_levels, cfg.color_category, cfg.color_entity_class, template)
-              if _has_legend_colors(cfg, item_levels) else None)
-
-    at_file = ruled.levels_with('f')
-    members = ruled.keys(at_file)
-    plans = []
-    for member in ruled.ordered_keys(at_file) if at_file else [()]:
-        part = ruled.taking([i for i, m in enumerate(members) if m == member]) if at_file else ruled
-        if not part.series:
-            continue
-        part = with_timeline_gaps(part, breaks, timeline_gap_rows(cfg), file_period(ruled, at_file, member))
-        name = '_'.join(member) if at_file else None
-        own_labeler = labeler and labeler.for_file_member(member, [ruled.series_levels[i] for i in at_file])
-        plans.append((name, _time_plan(part, f'{title} \u2014 {name}' if at_file else title, cfg, bounds, colors,
-                                       own_labeler)))
-    return plans
-
-
 def _item_positions(ruled: RuledTable) -> list[int]:
     """The series levels the items are drawn by: the stack parts, or without them the lines."""
     return ruled.levels_with('s') or ruled.levels_with('l')
-
-
-def _with_values(ruled: RuledTable) -> RuledTable:
-    """*ruled* without the series that are zero or empty at every step (solver noise is exactly 0 in the results)."""
-    return ruled.taking(np.flatnonzero((np.abs(ruled.values) > 0).any(axis=0)).tolist())
 
 
 def _stacked(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """``(the top of the positive stack, the bottom of the negative one)`` of the columns of *values*, per row."""
     return np.nansum(np.clip(values, 0, None), axis=1), np.nansum(np.clip(values, None, 0), axis=1)
 
-
-def _shared_bounds(ruled: RuledTable, axis_bounds, include_zero: bool):
-    """*axis_bounds* with 'shared' resolved to the one range that holds every subplot: of the series, or of the stacks (the
-    series that differ only in their stack part)."""
-    if axis_bounds != 'shared':
-        return axis_bounds
-    if not ruled.values.size or np.isnan(ruled.values).all():
-        return None
-    if at_stack := ruled.levels_with('s'):
-        others = [i for i in range(len(ruled.series_levels)) if i not in at_stack]
-        keys = ruled.keys(others)
-        sides = [_stacked(ruled.values[:, [i for i, k in enumerate(keys) if k == key]]) for key in distinct(keys)]
-        lo, hi = min(float(neg.min()) for _, neg in sides), max(float(pos.max()) for pos, _ in sides)
-    else:
-        lo, hi = float(np.nanmin(ruled.values)), float(np.nanmax(ruled.values))
-    return [(min(lo, 0.0), max(hi, 0.0)) if include_zero else (lo, hi)]
-
-
-# ---------------------------------------------------------------------------
-#  The plan of one file member
-# ---------------------------------------------------------------------------
 
 def _magnitude_label(magnitude: int | None) -> str:
     """The name of a magnitude bucket: ``10–100`` for 1, ``0–1`` for ``None`` (every value below 1)."""
@@ -174,18 +89,6 @@ def _subplot_parts(title: str | None, items: list[tuple], max_items: int, larges
     return [(f'{title}_{n}' if title else f'{n}/{len(chunks)}', chunk) for n, chunk in enumerate(chunks, start=1)]
 
 
-def _chunks(items: list, size: int) -> list[list]:
-    """*items* in lists of at most *size* (0: no limit)."""
-    return [items[i:i + size] for i in range(0, len(items), size)] if size and items else [items]
-
-
-def _summed_columns(values: np.ndarray) -> np.ndarray:
-    """The sum of the columns of *values* per row, empty where every cell is empty."""
-    if values.shape[1] == 1:
-        return values[:, 0]
-    return np.where(np.isnan(values).all(axis=1), np.nan, np.nansum(values, axis=1))
-
-
 def _y_range(values: np.ndarray, stacked: bool, include_zero: bool) -> tuple[float, float]:
     """The value axis range of a subplot over the whole timeline: its values, or its stacks (positive values add up
     upward, negative ones downward)."""
@@ -207,14 +110,9 @@ def _has_legend_colors(cfg: PlotConfig, item_levels: list[str]) -> bool:
 
 def legend_colors(items: list[tuple], item_levels: list[str], category: str | None, entity_class: str | None,
                   template: dict) -> dict[str, tuple]:
-    """The colour of each of *items* (over *item_levels*, in the order of the ordering rule) in legend order: the labels
-    that the *category* or *entity_class* of the plot lists, then the others.  Lines or stack parts that are the scenarios
-    take the scenarios' colours."""
-    scenario = item_levels == [SCENARIO_LEVEL]
-    hints = {'category': None if scenario else category, 'entity_class': None if scenario else entity_class,
-             'scenario': scenario}
-    labels = order_labels_by_template([item_label(item) for item in items], template, **hints)
-    return build_shared_color_map(labels, color_template=template, **hints)
+    """The colour of each of *items* (over *item_levels*, in the order of the ordering rule) in legend order
+    (:func:`~flextool.plot_outputs.legend_helpers.item_color_map`)."""
+    return item_color_map([item_label(item) for item in items], item_levels, category, entity_class, template)
 
 
 def items_in_order(plan: PlotPlan) -> list[tuple]:
@@ -231,7 +129,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
     at_sub, at_stack, at_item = ruled.levels_with('u'), ruled.levels_with('s'), _item_positions(ruled)
     subplot_levels = [ruled.series_levels[i] for i in at_sub]
     item_levels = [ruled.series_levels[i] for i in at_item]
-    max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else _DEFAULT_MAX_ITEMS
+    max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
 
     # (title, subplot value, {item: its columns in ruled}); the columns of an item differ in levels nothing is drawn by
     parts: list[tuple[str | None, tuple, dict[tuple, list[int]]]] = []
@@ -299,12 +197,12 @@ def _plan_data(rows: pl.DataFrame, drawn: list[SubplotData], values: list[tuple[
                ) -> tuple[pl.DataFrame, list[list[str]], list[Subplot]]:
     """The ``frame``, ``series`` and ``subplots`` of a plan with the row labels *rows* and the subplots *drawn*, whose labels
     on the subplot levels are *values*: one series per item of each subplot, subplot after subplot."""
-    frame = [column.alias(f'r{i}') for i, column in enumerate(rows.iter_columns())]
+    columns: list[np.ndarray] = []
     series: list[list[str]] = []
     subplots = []
     for sub, value in zip(drawn, values, strict=True):
         subplots.append(Subplot(sub.title, list(value), list(range(len(series), len(series) + len(sub.items)))))
         for item, column in zip(sub.items, sub.values.T, strict=True):
-            frame.append(pl.Series(f's{len(series)}', column, dtype=pl.Float64))
+            columns.append(column)
             series.append(list(item))
-    return pl.DataFrame(frame).with_columns(pl.col(pl.Float64).fill_nan(None)), series, subplots
+    return _plan_frame(rows, columns), series, subplots

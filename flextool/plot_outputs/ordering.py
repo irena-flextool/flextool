@@ -84,11 +84,11 @@ def listed_first(labels: Sequence[str], listed: Sequence[str], key: Callable[[st
 
 
 def ordered_keys(keys: Iterable[tuple[str, ...]], levels: Sequence[str], orders: Mapping[str, Sequence[str]],
-                 ) -> list[tuple[str, ...]]:
+                 scenario_first: bool = True) -> list[tuple[str, ...]]:
     """The distinct *keys* (label tuples over *levels*) in the order they are shown, with the labels of each level in the
     order *orders* gives: by the first level, then within each of its labels by the next; the scenario goes before the
-    other levels."""
-    by = sorted(range(len(levels)), key=lambda i: levels[i] != SCENARIO_LEVEL)
+    other levels, unless *scenario_first* is off (bar labels, which are read from the first level to the last)."""
+    by = sorted(range(len(levels)), key=lambda i: scenario_first and levels[i] != SCENARIO_LEVEL)
     rank = [{label: n for n, label in enumerate(orders[level])} for level in levels]
     return sorted(set(keys), key=lambda key: tuple(rank[i][key[i]] for i in by))
 

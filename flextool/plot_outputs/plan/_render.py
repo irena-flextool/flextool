@@ -5,13 +5,12 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-import pandas as pd
 import polars as pl
 
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
-from flextool.plot_outputs.format_helpers import DrawnTable, frame_table
+from flextool.plot_outputs.format_helpers import DrawnTable
 from flextool.plot_outputs.plan._model import PlotPlan
-from flextool.plot_outputs.plan._selectors import _select_bar_rows, _select_columns
+from flextool.plot_outputs.plot_bars import BarSubplot, _build_bar_figure
 from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _build_stack_figure, item_label
 
 if TYPE_CHECKING:
@@ -39,33 +38,33 @@ def positive_items(plan: PlotPlan) -> set[str]:
     return {item_label(item) for item, value in zip(plan.series, largest, strict=True) if value is not None and value > 0}
 
 
-def subplot_tables(plan: PlotPlan, spec_indices: list[int], window: slice = slice(None)) -> list[DrawnTable]:
-    """The data drawn in the subplots at the positions *spec_indices* of *plan*, for its CSV.  A series of a time chart is
-    named by its item; the one line of a subplot without a line level by the subplot.  *window*: the rows of a time
-    chart."""
-    if plan.chart_type == 'bar':
-        out = []
-        for title, frame in subplot_frames(plan, spec_indices):
-            if isinstance(frame.columns, pd.MultiIndex) and 0 < len(plan.sub_levels) < frame.columns.nlevels:
-                frame = frame.droplevel(plan.sub_levels, axis=1)        # it is in the title
-            out.append(frame_table(title, frame))
-        return out
-    rows = plan.row_labels()[window].rows()
-    return [DrawnTable(sub.title, plan.row_levels, rows,
-                       [' | '.join(item or plan.subplots[idx].values) for item in sub.items], sub.values.T.tolist())
-            for idx, sub in zip(spec_indices, subplot_data(plan, spec_indices, window), strict=True)]
-
-
-def subplot_frames(plan: PlotPlan, spec_indices: list[int]) -> list[tuple[str | None, pd.DataFrame]]:
-    """``(title, frame)`` of the subplots at the positions *spec_indices* of the bar chart *plan*."""
-    frames: list[tuple[str | None, pd.DataFrame]] = []
+def bar_subplots(plan: PlotPlan, spec_indices: list[int]) -> list[BarSubplot]:
+    """The subplots at the positions *spec_indices* of the bar chart *plan*."""
+    n_outer = len(plan.expand_axis_level_names)
+    labels = plan.row_labels()
+    out = []
     for idx in spec_indices:
-        title, selector = plan.effective_plot_specs[idx]
-        df_sub = _select_columns(_select_bar_rows(plan.processed_df, selector.get('rows', [])), selector.get('cols'))
-        if plan.joined_members:
-            df_sub = df_sub.droplevel(0, axis=1)
-        frames.append((title, df_sub))
-    return frames
+        sub = plan.subplots[idx]
+        out.append(BarSubplot.of(
+            sub.title, labels[sub.rows].rows(),
+            [(tuple(plan.series[i][:n_outer]), tuple(plan.series[i][n_outer:])) for i in sub.series],
+            plan.frame[sub.rows].select([f's{i}' for i in sub.series]).to_numpy(), sub.color_label))
+    return out
+
+
+def subplot_tables(plan: PlotPlan, spec_indices: list[int], window: slice = slice(None)) -> list[DrawnTable]:
+    """The data drawn in the subplots at the positions *spec_indices* of *plan*, for its CSV.  A series is named by the
+    labels it is drawn by; the one series of a subplot without such a level by the subplot, or ``value``.  *window*: the rows of a time
+    chart."""
+    out = []
+    for idx in spec_indices:
+        sub = plan.subplots[idx]
+        rows = plan.frame[window if sub.rows is None else sub.rows]
+        out.append(DrawnTable(
+            sub.title, plan.row_levels, rows.select(plan.row_labels().columns).rows(),
+            [' | '.join(plan.series[i] or sub.values) or 'value' for i in sub.series],
+            [rows.get_column(f's{i}').to_list() for i in sub.series]))
+    return out
 
 
 def file_title(plan: PlotPlan, file_index: int) -> str:
@@ -165,24 +164,21 @@ def build_figure_from_plan(
             **more,
         )
 
-    from flextool.plot_outputs.plot_bars import _build_bar_figure
-
-    value_fmt = bar_value_format(plan)
+    n_outer = len(plan.expand_axis_level_names)
     return _build_bar_figure(
-        subplot_frames(plan, batch_indices), plan.processed_df.droplevel(0, axis=1) if plan.joined_members else plan.processed_df,
-        title, '',
-        plan.stack_levels, plan.stack_level_names,
-        plan.expand_axis_levels, plan.expand_axis_level_names,
-        plan.sub_levels,
-        plan.grouped_bar_levels, plan.grouped_bar_level_names,
-        plan.legend_position, subplots_per_row,
+        bar_subplots(plan, batch_indices), title,
+        subplots_per_row, plan.legend_position,
         xlabel, ylabel,
-        plan.bar_orientation, plan.base_bar_length,
-        value_fmt,
         axis_bounds, plan.axis_tick_format,
         plan.always_include_zero_in_axis,
         layout, plan.shared_color_map,
-        plan.skip_data_with_only_zeroes,
+        bar_levels=plan.row_levels,
+        group_levels=plan.expand_axis_level_names,
+        item_levels=plan.item_level_names[n_outer:],
+        stacked=not plan.grouped_bar_level_names,
+        bar_orientation=plan.bar_orientation,
+        value_fmt=bar_value_format(plan),
+        skip_data_with_only_zeroes=plan.skip_data_with_only_zeroes,
         color_bar_level=plan.color_bar_level,
         category=plan.color_category,
     )

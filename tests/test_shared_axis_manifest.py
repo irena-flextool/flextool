@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import polars as pl
 
 from flextool.plot_outputs.plan import PlotPlan, Subplot
 from flextool.plot_outputs.shared_manifest import (
@@ -69,16 +70,14 @@ def _make_time_plan(
 
 def _make_bar_plan() -> PlotPlan:
     """A bar plan — should be ignored by the accumulator."""
-    df = pd.DataFrame(
-        {"x": [1.0, 2.0]},
-        index=pd.Index(["a", "b"], name="bar"),
-    )
     return PlotPlan(
         chart_type="bar",
         plot_name="bar_plan",
         total_file_count=1,
-        processed_df=df,
-        effective_plot_specs=[("only", {"rows": [["a"], ["b"]], "cols": None})],
+        frame=pl.DataFrame({"r0": ["a", "b"], "s0": [1.0, 2.0]}),
+        row_levels=["bar"],
+        series=[[]],
+        subplots=[Subplot("only", [], [0], rows=[0, 1])],
         file_batches=[[0]],
         layout_type="bar",
         layout_params={

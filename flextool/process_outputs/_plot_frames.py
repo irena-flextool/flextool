@@ -56,15 +56,6 @@ def long_table(df: pd.DataFrame, name: str = "a result") -> LongTable:
         LongTable(to_long(wide, layout, value_name=VALUE), labels.row_levels, labels.column_levels), name)
 
 
-def held_labels(df: pd.DataFrame) -> dict[str, list[str]]:
-    """``{level: its distinct labels}`` of the frame *df* of a bar subplot, columns before rows."""
-    out: dict[str, list[str]] = {}
-    for index in (df.columns, df.index):
-        for name, texts in zip(_level_names(index, "level"), _level_texts(index), strict=True):
-            out.setdefault(name, list(dict.fromkeys(texts)))
-    return out
-
-
 def period_weights(weights: "pd.Series | pd.DataFrame | None") -> pl.DataFrame | None:
     """The years each period represents, as the 'y' / 'z' rules on a long table join them: ``period``, ``weight`` and,
     for a table with one column per compared scenario, ``scenario``.  Without the scenario level a plot takes the

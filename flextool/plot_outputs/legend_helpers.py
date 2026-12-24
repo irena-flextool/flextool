@@ -1,10 +1,12 @@
 """Legend sizing, positioning, and label formatting utilities."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 
 import matplotlib.pyplot as plt
-import pandas as pd
+
+from flextool.plot_outputs.long_table import distinct
+from flextool.plot_outputs.ordering import SCENARIO_LEVEL, ordered_keys
 
 
 def estimate_legend_width(labels, title: str = '', base_width: float = 1.5) -> float:
@@ -187,69 +189,54 @@ def _scenario_shades(base: tuple, n: int) -> list[tuple]:
     return [tuple(d + (lt - d) * i / (n - 1) for d, lt in zip(dark, light)) for i in range(n)]
 
 
-def bar_legend_color_map(
-    effective_plots, grouped_bar_level_names: list, stack_level_names: list, legend_position: str, *,
-    color_template: dict | None, category: str | None, entity_class: str | None, columns: pd.Index | None = None,
-) -> dict | None:
-    """The colour of each legend item of a grouped- or stacked-bar plot over all its subplots (*effective_plots*,
-    ``(title, frame)``), or ``None`` when the plot colours each subplot on its own (no shared legend, colour category,
-    entity class or scenario in the legend; or neither grouped nor stacked bars).  The grouped levels are coloured
-    when there are any, else the stacked levels.
+def item_color_map(labels: list[str], item_levels: Sequence[str], category: str | None, entity_class: str | None,
+                   template: dict) -> dict[str, tuple]:
+    """The colour of each of *labels*, the names of the lines, stack parts or bars over *item_levels* (in the order of the
+    ordering rule), in legend order: those that the *category* or *entity_class* of the plot lists, then the others.
+    Items that are the scenarios take the scenarios' colours."""
+    from flextool.plot_outputs.color_template import order_labels_by_template
 
-    * The scenario as the only coloured level: the ``scenarios`` colours of the plot settings.
-    * The scenario with other grouped levels (e.g. ``scenario | period``): each scenario its colour, the members of
-      the other levels (over all scenarios, in the order of the levels of *columns*, the plot's whole frame) shaded
-      from dark (first) to light (last) (:func:`_scenario_shades`): a period has the same shade in every scenario.
-    * Otherwise the colour category / entity class, then the palette (:func:`build_shared_color_map`).
+    scenario = list(item_levels) == [SCENARIO_LEVEL]
+    hints = {'category': None if scenario else category, 'entity_class': None if scenario else entity_class,
+             'scenario': scenario}
+    return build_shared_color_map(order_labels_by_template(labels, template, **hints), color_template=template, **hints)
+
+
+def bar_legend_color_map(
+    items: Iterable[tuple[str, ...]], item_levels: list[str], orders: Mapping[str, Sequence[str]], legend_position: str, *,
+    color_template: dict, category: str | None, entity_class: str | None,
+) -> dict[str, tuple] | None:
+    """The colour of each of *items* (label tuples over *item_levels*) of a grouped- or stacked-bar chart in legend order,
+    or ``None`` when the plot colours each subplot on its own (no shared legend, colour category, entity class or
+    scenario in the legend; or no items).  *orders*: the labels of each level in the order of the ordering rule.
+
+    The scenario with other levels (e.g. ``scenario | period``): each scenario its colour, the members of the other levels
+    (over all scenarios) shaded from dark (first) to light (last) (:func:`_scenario_shades`): a period has the same shade
+    in every scenario.  Otherwise as :func:`item_color_map`.
     """
     from flextool.plot_outputs.color_template import order_labels_by_template
 
-    names = list(grouped_bar_level_names or stack_level_names or [])
-    with_scenario = 'scenario' in [str(n) for n in names]
-    if not names or not (legend_position == 'shared' or category or entity_class or with_scenario):
+    if not item_levels or not (legend_position == 'shared' or category or entity_class or SCENARIO_LEVEL in item_levels):
         return None
-    items: list = []
-    for _, df_sub in effective_plots:
-        multi = isinstance(df_sub.columns, pd.MultiIndex)
-        if len(names) == 1:
-            values = (df_sub.columns.get_level_values(names[0]) if multi else df_sub.columns).unique().tolist()
-        else:
-            values = [tuple(row) for row in df_sub.columns.to_frame()[names].drop_duplicates().values]
-        items.extend(v for v in values if v not in items)
-    template = color_template or {}
-    if with_scenario and len(names) > 1:
-        k = [str(n) for n in names].index('scenario')
-        scenarios = order_labels_by_template(sorted({str(item[k]) for item in items}), template,
-                                             scenario=True)
-        base = build_shared_color_map(scenarios, color_template=template, scenario=True)
-        # A level's order is that of the frame's index level, which keeps the values of the columns left out
-        # (all-zero columns of one scenario): a period keeps its shade whatever columns that scenario has.
-        rank: list[dict] = []
-        for name in names:
-            values: list = []
-            if isinstance(columns, pd.MultiIndex) and name in columns.names:
-                values = list(columns.levels[list(columns.names).index(name)])
-            rank.append({v: i for i, v in enumerate(values)})
-        # The members of the other levels over all scenarios, in order: a member has one shade in every scenario.
-        def rest(item):
-            return tuple(v for i, v in enumerate(item) if i != k)
-        rest_rank = [r for i, r in enumerate(rank) if i != k]
-        others = sorted(dict.fromkeys(rest(item) for item in items),
-                        key=lambda o: tuple(r.get(v, len(r)) for r, v in zip(rest_rank, o)))
-        shade_of = {o: i for i, o in enumerate(others)}
-        result: dict = {}
-        for scen in scenarios:
-            shades = _scenario_shades(base[scen], len(others))
-            for item in sorted((item for item in items if str(item[k]) == scen), key=lambda item: shade_of[rest(item)]):
+    items = ordered_keys(items, item_levels, orders)
+    if SCENARIO_LEVEL not in item_levels or len(item_levels) == 1:
+        return item_color_map(sorted(_format_legend_labels(items)), item_levels, category, entity_class, color_template)
+    k = item_levels.index(SCENARIO_LEVEL)
+
+    def rest(item: tuple) -> tuple:
+        return item[:k] + item[k + 1:]
+
+    others = ordered_keys(map(rest, items), item_levels[:k] + item_levels[k + 1:], orders)
+    shade_of = {other: i for i, other in enumerate(others)}
+    scenarios = order_labels_by_template(distinct(item[k] for item in items), color_template, scenario=True)
+    base = build_shared_color_map(scenarios, color_template=color_template, scenario=True)
+    result = {}
+    for scenario in scenarios:
+        shades = _scenario_shades(base[scenario], len(others))
+        for item in items:
+            if item[k] == scenario:
                 result[_format_legend_labels([item])[0]] = shades[shade_of[rest(item)]]
-        return result
-    cat = None if with_scenario else category
-    ent = None if with_scenario else entity_class
-    # Listed labels first in file order; unlisted appended alphabetically.
-    labels = order_labels_by_template(sorted(set(_format_legend_labels(items))), template,
-                                      category=cat, entity_class=ent, scenario=with_scenario)
-    return build_shared_color_map(labels, color_template=template, category=cat, entity_class=ent,
-                                  scenario=with_scenario)
+    return result
 
 
 # Two colors closer than this (CIE76 colour difference in CIELAB) read as one in a stacked plot.  tab20's closest

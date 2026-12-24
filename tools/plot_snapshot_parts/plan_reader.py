@@ -1,23 +1,22 @@
 """Today's plot plans as :class:`~plot_snapshot_parts.plan_form.PlanForm`, and as figures.
 
-The one file of ``tools/plot_snapshot.py`` that knows how a plan is stored (time charts: a polars frame with one column
-per series and a catalogue of the series and subplots; bar charts: a pandas frame with selectors) and how
+The one file of ``tools/plot_snapshot.py`` that knows how a plan is stored (a polars frame with one column
+per series, and a catalogue of the series and subplots) and how
 ``build_figure_from_plan`` is called.  A change of the plan's storage replaces the bodies of
 :func:`read_plans`, :func:`plan_form` and :func:`plan_figures`, not their results: the forms of an unchanged plan stay
 equal to a snapshot taken before the change.
 
 The order of the series in a form is the order the renderers draw them in: legend colours first
-(``shared_color_map``), the others after them in column order.  In a bar chart, columns that no drawn level tells apart are
-summed as the renderer sums them, except that a sum without any value stays empty.
+(``shared_color_map``), the others after them in column order.
 """
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 from .plan_form import PlanForm
 
@@ -50,60 +49,6 @@ def read_plans(plan_dir: Path) -> Iterator[tuple[str, str, object]]:
         raise RuntimeError(f"plans of {plan_dir} not in _availability.json: {sorted(unread)}")
 
 
-def _names(index: pd.Index) -> list[str]:
-    return [str(n) if n is not None else f"level_{i}" for i, n in enumerate(index.names)]
-
-
-def _keys(index: pd.Index) -> list[tuple]:
-    return list(index) if isinstance(index, pd.MultiIndex) else [(v,) for v in index]
-
-
-def _labels(index: pd.Index) -> list[list[str]]:
-    return [[str(v) for v in key] for key in _keys(index)]
-
-
-def _picked(columns: pd.Index, levels: list) -> list[tuple]:
-    """Per column its values of *levels* (names); a single-level axis is that level whatever it is called."""
-    if not isinstance(columns, pd.MultiIndex):
-        return [(v,) if levels else () for v in columns]
-    at = [list(columns.names).index(level) for level in levels]
-    return [tuple(key[i] for i in at) for key in columns]
-
-
-def _drawn_bars(frame: pd.DataFrame, plan) -> tuple[list[tuple], np.ndarray]:
-    """The series of one bar subplot in drawing order and their values."""
-    outer = _picked(frame.columns, plan.expand_axis_level_names)
-    inner = _picked(frame.columns, plan.grouped_bar_level_names or plan.stack_level_names)
-
-    def label(item: tuple) -> str:                      # the label the renderer looks up in the colour map
-        return " | ".join(str(v) for v in item)
-
-    rank = {k: i for i, k in enumerate(plan.shared_color_map or {})}
-    first = {item: i for i, item in reversed(list(enumerate(inner)))}
-    group = {g: i for i, g in enumerate(dict.fromkeys(outer))}
-    series = sorted(dict.fromkeys(zip(outer, inner, strict=True)),
-                    key=lambda s: (group[s[0]], rank.get(label(s[1]), len(rank)), first[s[1]]))
-    data = frame.to_numpy(dtype=float)
-    columns: dict[tuple, list[int]] = {}
-    for i, key in enumerate(zip(outer, inner, strict=True)):
-        columns.setdefault(key, []).append(i)
-    out = np.full((len(frame), len(series)), np.nan)
-    for c, key in enumerate(series):
-        part = data[:, columns[key]]
-        out[:, c] = part[:, 0] if part.shape[1] == 1 else np.where(
-            np.isnan(part).all(axis=1), np.nan, np.nansum(part, axis=1))
-    return [(*g, *item) for g, item in series], out
-
-
-def _level_names(plan, levels: list) -> list[str]:
-    """The names of the column *levels* of the bar chart *plan*, which names them by position when its columns have one
-    level."""
-    columns = plan.processed_df.columns
-    if isinstance(columns, pd.MultiIndex):
-        return [str(n) for n in levels]
-    return [_names(columns)[0] for _ in levels]
-
-
 def plan_form(key: str, sub: str, plan) -> PlanForm:
     file_of = {i: f for f, batch in enumerate(plan.file_batches) for i in batch}
     own, values = (_bar_form if plan.chart_type == "bar" else _time_form)(f"{key}/{sub}", plan)
@@ -119,40 +64,58 @@ def plan_form(key: str, sub: str, plan) -> PlanForm:
     return PlanForm(json.loads(json.dumps(info)), values)
 
 
-def _bar_form(name: str, plan) -> tuple[dict, list[np.ndarray]]:
-    """The part of the form that comes from the data of a bar chart, and its matrices."""
-    from flextool.plot_outputs.plan._render import subplot_frames
+def _checked_frame(name: str, plan) -> list[str]:
+    """The label columns of the plan's frame.  What the frame holds beside them and the series of the subplots raises: it
+    would not be in the form."""
+    labels = [f"r{i}" for i in range(len(plan.row_levels))]
+    shown = {i for sub in plan.subplots for i in sub.series}
+    if shown != set(range(len(plan.series))) or plan.frame.columns != [
+            *labels, *(f"s{i}" for i in range(len(plan.series)))]:
+        raise RuntimeError(f"{name}: the frame has the columns {plan.frame.columns}, the subplots the series {shown}")
+    return labels
 
-    # a joined plan has the file member as an outer column level, which subplot_frames takes off
-    names = _names(plan.processed_df.columns)[int(plan.joined_members):]
+
+def _level(name: str) -> str:
+    """The form's name of a level: a column level without a name is ``level_<i>``, as a row level is."""
+    return re.sub(r"^column_(level_\d+)$", r"\1", name)
+
+
+def _bar_form(name: str, plan) -> tuple[dict, list[np.ndarray]]:
+    """The part of the form that comes from the data of a bar chart, and its matrices.  The drawing order of the series: the
+    outer bar labels as they come, then the items in the order of the colour map (the others after them).  A bar label
+    that is empty in every subplot is shown nowhere and is not in the form."""
+    labels = _checked_frame(name, plan)
+    outer, inner = plan.expand_axis_level_names, plan.grouped_bar_level_names or plan.stack_level_names
+    if plan.item_level_names != [*outer, *inner]:
+        raise RuntimeError(f"{name}: the series have the levels {plan.item_level_names}, not {outer} and {inner}")
+    rank = {k: i for i, k in enumerate(plan.shared_color_map or {})}
     subplots, values = [], []
-    for i, (title, frame) in enumerate(subplot_frames(plan, list(range(len(plan.effective_plot_specs))))):
-        held = {tuple(str(c[lvl]) for lvl in plan.sub_levels) for c in _keys(frame.columns)}
-        if len(held) != 1:
-            raise RuntimeError(f"{name}: subplot {i} ({title}) holds {len(held)} subplot values: {sorted(held)}")
-        series, data = _drawn_bars(frame, plan)
-        subplots.append({"title": title, "sub": list(held.pop()), "rows": _labels(frame.index),
-                         "series": [[str(v) for v in s] for s in series]})
-        values.append(data)
+    for sub in plan.subplots:
+        groups = list(dict.fromkeys(tuple(plan.series[i][:len(outer)]) for i in sub.series))
+        order = sorted(sub.series, key=lambda i: (
+            groups.index(tuple(plan.series[i][:len(outer)])), rank.get(" | ".join(plan.series[i][len(outer):]), len(rank))))
+        part = plan.frame[sub.rows]
+        subplots.append({"title": sub.title, "sub": sub.values, "rows": [list(row) for row in part.select(labels).iter_rows()],
+                         "series": [plan.series[i] for i in order]})
+        values.append(part.select([f"s{i}" for i in order]).to_numpy())
     return {
-        "row_levels": _names(plan.processed_df.index),
+        "row_levels": [_level(n) for n in plan.row_levels],
         "rows": None,
-        "series_levels": _level_names(
-            plan, [*plan.expand_axis_level_names, *(plan.grouped_bar_level_names or plan.stack_level_names)]),
-        "subplot_levels": [names[lvl] for lvl in plan.sub_levels],
+        "series_levels": [_level(n) for n in plan.item_level_names],
+        "subplot_levels": [_level(n) for n in plan.subplot_levels],
         "subplots": subplots,
-        "meta": {name: _level_names(plan, getattr(plan, name)) for name in META if name.endswith("_level_names")},
+        "meta": {"item_level_names": [],        # they are the series levels
+                 **{name: [_level(n) for n in getattr(plan, name)] for name in META if name.endswith("_level_names")
+                    and name != "item_level_names"}},
     }, values
 
 
 def _time_form(name: str, plan) -> tuple[dict, list[np.ndarray]]:
-    """The part of the form that comes from the data of a time chart, and its matrices.  What the frame holds beside the
-    series of the subplots, or a series that two subplots show, raises: it would not be in the form."""
-    labels = [f"r{i}" for i in range(len(plan.row_levels))]
-    shown = [i for sub in plan.subplots for i in sub.series]
-    if sorted(shown) != list(range(len(plan.series))) or plan.frame.columns != [
-            *labels, *(f"s{i}" for i in range(len(plan.series)))]:
-        raise RuntimeError(f"{name}: the frame has the columns {plan.frame.columns}, the subplots the series {shown}")
+    """The part of the form that comes from the data of a time chart, and its matrices.  A series that two subplots show
+    raises."""
+    labels = _checked_frame(name, plan)
+    if sum(len(sub.series) for sub in plan.subplots) != len(plan.series):
+        raise RuntimeError(f"{name}: some series are in two subplots")
     rank = {k: i for i, k in enumerate(plan.shared_color_map or {})}
 
     def label(item: list[str]) -> str:                  # the label the renderer looks up in the colour map

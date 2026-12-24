@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.plan import PlotPlan, compute_live_plan, load_plot_plan, save_plot_plan
+from flextool.plot_outputs.plan import compute_live_plan, load_plot_plan, save_plot_plan
 
 STEPS = [f"t{i:02d}" for i in range(6)]
 PERIODS = ["p1", "p1", "p1", "p2", "p2", "p2"]
@@ -35,32 +35,16 @@ def test_labels_survive_save_and_load(tmp_path: Path, levels, index, periods) ->
 
 class TestBarChartNoTimeFields:
     def test_bar_chart_time_fields_remain_none_after_roundtrip(self, tmp_path: Path):
-        # Build a minimal bar plan by hand — _compute_bar_plan requires
-        # more setup than we need for this serialization check.
-        df = pd.DataFrame(
-            {"x": [1.0, 2.0, 3.0]},
-            index=pd.Index(["a", "b", "c"], name="bar"),
-        )
-        plan = PlotPlan(
-            chart_type="bar",
-            plot_name="bar_test",
-            total_file_count=1,
-            processed_df=df,
-            effective_plot_specs=[(None, {"rows": [["a"], ["b"], ["c"]], "cols": None})],
-            file_batches=[[0]],
-            layout_type="bar",
-            layout_params={
-                "bar_label_width": 1.0,
-                "total_label_width": 1.0,
-                "legend_width": 2.0,
-                "legend_height": 1.0,
-                "base_bar_length": 4.0,
-                "value_axis_width": 1.0,
-            },
-        )
+        df = pd.DataFrame({"x": [1.0, float("nan"), 0.0], "y": [4.0, 5.0, 6.0]},
+                          index=pd.Index(["p1", "p2", "p3"], name="period")).rename_axis(columns="unit")
+        plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["d_e", "b_g"]), "bars")
         save_plot_plan(plan, tmp_path, "rk", "bar")
         loaded = load_plot_plan(tmp_path, "rk", "bar")
-        assert loaded is not None
         assert loaded.chart_type == "bar"
-        assert loaded.time_index_values is None
-        assert loaded.period_labels is None
+        for shown in (plan, loaded):
+            assert shown.time_index_values is None
+            assert shown.period_labels is None
+        # The empty cell stays apart from the zero.
+        assert loaded.frame["s0"].to_list() == [1.0, None, 0.0]
+        assert loaded.frame.equals(plan.frame)
+        assert (loaded.series, loaded.subplots, loaded.level_orders) == (plan.series, plan.subplots, plan.level_orders)
