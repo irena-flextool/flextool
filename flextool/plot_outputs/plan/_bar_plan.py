@@ -164,22 +164,23 @@ def _bar_parts(title: str | None, rows: list[int], groups: list[tuple], max_item
 
     A subplot over the limit (counted with the *n_groups* outer labels of the whole file member) is split by the outer
     labels first (titles ``title_1``), then by rows (``title_1``, within a part of the outer labels ``title_1.1``); the bars
-    at a label stay together."""
+    at a label stay together.  The parts of a subplot without a title are ``1/2``, ``2/2``."""
     if not max_items or len(rows) * n_groups * n_items <= max_items:
         return [(title, rows, groups)]
     row_parts = _chunks(rows, max(1, max_items // n_items))
-    if n_groups == 1:
-        if len(row_parts) == 1:
-            return [(title, rows, groups)]
-        return [(f'{title}_{n}' if title else None, part, groups) for n, part in enumerate(row_parts, start=1)]
-    out = []
-    outer_parts = _chunks(distinct(group[0] for group in groups), max(1, max_items // (len(rows) * n_items)))
-    for g, outer in enumerate(outer_parts, start=1):
-        own = [group for group in groups if group[0] in outer]
+    if n_groups == 1 and len(row_parts) == 1:
+        return [(title, rows, groups)]
+    parts: list[tuple[str, list[int], list[tuple]]] = []
+    group_parts = [groups]
+    if n_groups > 1:
+        outer_parts = _chunks(distinct(group[0] for group in groups), max(1, max_items // (len(rows) * n_items)))
+        group_parts = [[group for group in groups if group[0] in outer] for outer in outer_parts]
+    for g, own in enumerate(group_parts, start=1):
         for r, part in enumerate(row_parts, start=1):
-            number = f'{g}.{r}' if len(row_parts) > 1 else str(g)
-            out.append((f'{title}_{number}' if title else number if len(row_parts) > 1 else None, part, own))
-    return out
+            number = str(r) if n_groups == 1 else f'{g}.{r}' if len(row_parts) > 1 else str(g)
+            parts.append((number, part, own))
+    return [(f'{title}_{number}' if title else f'{n}/{len(parts)}' if len(parts) > 1 else None, part, own)
+            for n, (number, part, own) in enumerate(parts, start=1)]
 
 
 def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color_level: str | None,

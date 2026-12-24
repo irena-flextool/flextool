@@ -41,9 +41,9 @@ class TestBarChunks:
         assert drawn[-1] == {"g2 | r4": 124}
 
     def test_a_subplot_without_a_title_is_split_too(self):
-        """Without a subplot level, the 5 bars of each outer label g1, g2 (over A and B) are a part each: no titles."""
+        """Without a subplot level, the 5 bars of each outer label g1, g2 (over A and B) are a part each, numbered."""
         plan = self._plan(5, dims=("d_eee", "b_mes"))
-        assert [(sub.title, len(sub.rows), len(sub.series)) for sub in plan.subplots] == [(None, 5, 1), (None, 5, 1)]
+        assert [(sub.title, len(sub.rows), len(sub.series)) for sub in plan.subplots] == [("1/2", 5, 1), ("2/2", 5, 1)]
 
     def test_subplots_are_ordered_without_case(self):
         assert [sub.title for sub in self._plan(10, ("zeta", "alpha", "Beta")).subplots] == ["alpha", "Beta", "zeta"]

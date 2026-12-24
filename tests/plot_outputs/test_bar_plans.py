@@ -359,3 +359,25 @@ def test_a_time_chart_shows_the_unit_of_its_steps_only() -> None:
     assert label("mt_lu") is None
     assert label("yt_lu") is None
     assert label("tt_lu", multiply_by=0.001) is None
+
+
+# ---------------------------------------------------------------------------
+#  Titles of parts
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("rules", "titles"), [
+    ("b_e", ["1/3", "2/3", "3/3"]),             # 3 units x 2 periods, 2 bars at most: a part per unit
+    ("g_b", ["1/3", "2/3", "3/3"]),             # 3 units with 2 bars side by side: a part per unit
+])
+def test_the_parts_of_an_untitled_split_bar_chart_are_numbered(rules, titles) -> None:
+    df = _table({"a": [1, 1], "b": [1, 1], "c": [1, 1]}, ["unit"])
+    assert [sub.title for sub in _plan(df, "d_e", rules, max_items_per_plot=2).subplots] == titles
+
+
+def test_parts_of_outer_labels_and_rows_are_numbered_through() -> None:
+    """2 units x 2 periods with one bar at most: 4 parts.  With a subplot level the titles keep their numbers."""
+    df = _table({("a", "n"): [1, 1], ("b", "n"): [1, 1]}, ["unit", "node"])
+    assert [sub.title for sub in _plan(df, "d_ee", "b_em", max_items_per_plot=1).subplots] == ["1/4", "2/4", "3/4", "4/4"]
+    assert [sub.title for sub in _plan(df, "d_ee", "b_eu", max_items_per_plot=1).subplots] == [
+        "n_1.1", "n_1.2", "n_2.1", "n_2.2"]
+    assert [sub.title for sub in _plan(df, "d_ee", "b_em").subplots] == [None]
