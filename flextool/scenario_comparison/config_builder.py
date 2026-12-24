@@ -9,6 +9,7 @@ file the renderers read); the legacy ``config.yaml`` system has been removed.
 import matplotlib
 import matplotlib.pyplot as plt
 
+from flextool.plot_outputs.ordering import ENTITY, ordered_labels
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import DispatchMappings
 
@@ -41,9 +42,11 @@ def discover_dispatch_entities(
     composite string.  Nodes are deliberately not discovered (node colors are
     dataset-coupled and are not seeded into the portable settings file).
 
-    Returns a mapping ``{class -> sorted list of names}`` with the keys
-    ``nodeGroup``, ``flowGroup``, ``unit``, ``connection`` and ``scenarios``;
-    empty lists when a class has no members.
+    Returns a mapping ``{class -> names}`` with the keys ``nodeGroup``,
+    ``flowGroup``, ``unit``, ``connection`` and ``scenarios``, the names in the
+    order of entities in plots (:mod:`flextool.plot_outputs.ordering`): written to
+    the settings in this order they stay where the plots showed them.  Empty
+    lists when a class has no members.
     """
     node_groups: set[str] = set()
     flow_groups: set[str] = set()
@@ -120,13 +123,9 @@ def discover_dispatch_entities(
 
     scenario_names = [str(s) for s in scenarios if s]
 
-    return {
-        'nodeGroup': sorted(node_groups),
-        'flowGroup': sorted(flow_groups),
-        'unit': sorted(units),
-        'connection': sorted(connections),
-        'scenarios': sorted(dict.fromkeys(scenario_names)),
-    }
+    names = {'nodeGroup': node_groups, 'flowGroup': flow_groups, 'unit': units, 'connection': connections,
+             'scenarios': scenario_names}
+    return {section: ordered_labels(list(found), ENTITY) for section, found in names.items()}
 
 
 #: The palette of each ``entities`` class whose default colors must not repeat those of the other classes: a
