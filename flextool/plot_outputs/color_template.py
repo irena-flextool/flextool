@@ -548,10 +548,9 @@ def _order_composite_labels(
     Bands follow :data:`_NODEGROUP_TYPE_ORDER`.  Within an entity-routed
     band items follow their ``entities`` class file order (honoring the
     picker's reordering); within a special band they follow
-    ``categories.<category>`` file order.  Labels that don't parse as a
-    composite, and items not listed anywhere, sort to the tail by name.
-    The result is a permutation of *labels* (stable on ties via the
-    original index).
+    ``categories.<category>`` file order.  Items not listed anywhere come
+    after them in their band, and labels that don't parse as a composite at
+    the end, both in the order of *labels*.
     """
     band_index = {t: i for i, t in enumerate(_NODEGROUP_TYPE_ORDER)}
     n_band = len(_NODEGROUP_TYPE_ORDER)
@@ -569,7 +568,7 @@ def _order_composite_labels(
         idx, label = item
         parts = _split_composite_label(label)
         if parts is None:
-            return (n_band, 0, str(label), idx)
+            return (n_band + 1, 0, idx)
         type_key, item_key = parts
         band = band_index.get(type_key, n_band)
         entity_cls = _NODEGROUP_TYPE_TO_ENTITY_CLASS.get(type_key)
@@ -581,7 +580,7 @@ def _order_composite_labels(
                 f"{type_key}_{item_key}",
                 special_index.get(type_key, n_special),
             )
-        return (band, within, str(item_key), idx)
+        return (band, within, idx)
 
     return [lbl for _, lbl in sorted(enumerate(labels), key=sort_key)]
 
@@ -593,12 +592,12 @@ def order_labels_by_template(
     entity_class: str | None = None,
     scenario: bool = False,
 ) -> list[str]:
-    """Order *labels* by template file order, appending unlisted tail sorted.
+    """Order *labels* by template file order, the unlisted ones after them.
 
     Labels present in the template section (per
     :func:`template_label_order`) come first in **file order**; labels not
-    in the section are appended **sorted alphabetically** (the historical
-    fallback for the tail).
+    in the section follow **in the order given** (the caller has them in the
+    order of :mod:`~flextool.plot_outputs.ordering`).
 
     Matching mirrors :func:`resolve_label_color`:
 
@@ -619,7 +618,7 @@ def order_labels_by_template(
     file_order = template_label_order(
         template, category=category, entity_class=entity_class, scenario=scenario)
     if not file_order:
-        return sorted(labels, key=str)
+        return list(labels)
 
     remaining = list(labels)
     ordered: list[str] = []
@@ -641,7 +640,7 @@ def order_labels_by_template(
                 consumed.add(lid)
                 ordered.append(lbl)
         tail = [lbl for lbl in remaining if id(lbl) not in consumed]
-        return ordered + sorted(tail, key=str)
+        return ordered + tail
 
     # Category path (exact + composite split).
     composite = bool(category) and category in _COMPOSITE_CATEGORIES
@@ -674,7 +673,7 @@ def order_labels_by_template(
         for lbl in matched.get(key, []):
             ordered.append(lbl)
     tail = [lbl for i, lbl in enumerate(remaining) if i not in consumed_idx]
-    return ordered + sorted(tail, key=str)
+    return ordered + tail
 
 
 # ---------------------------------------------------------------------------

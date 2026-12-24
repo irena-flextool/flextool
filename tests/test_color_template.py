@@ -1188,18 +1188,16 @@ class TestTemplateLabelOrder:
 
 
 class TestOrderLabelsByTemplate:
-    def test_listed_first_then_alpha_tail(self):
+    def test_listed_first_then_the_others_as_given(self):
         tpl = {"categories": {"costs": {"b": 1, "a": 2, "c": 3}}}
         labels = ["z", "a", "y", "c", "b"]  # z,y not listed
         out = ct.order_labels_by_template(labels, tpl, category="costs")
-        # listed in file order b,a,c then unlisted alpha y,z
-        assert out == ["b", "a", "c", "y", "z"]
+        # listed in file order b,a,c then the unlisted ones as given
+        assert out == ["b", "a", "c", "z", "y"]
 
-    def test_no_section_falls_back_to_alpha(self):
+    def test_no_section_keeps_the_order_given(self):
         labels = ["c", "a", "b"]
-        assert ct.order_labels_by_template(labels, {}, category="costs") == [
-            "a", "b", "c",
-        ]
+        assert ct.order_labels_by_template(labels, {}, category="costs") == labels
 
     def test_entity_case_insensitive_returns_data_label(self):
         # File lists canonical 'Solar','Wind'; data labels differ in case.
@@ -1247,11 +1245,11 @@ class TestOrderLabelsByTemplate:
             "to_unitGroup | Solar",
         ]
 
-    def test_all_unlisted_is_pure_alpha(self):
+    def test_all_unlisted_keep_the_order_given(self):
         tpl = {"categories": {"costs": {"x": 1}}}
         labels = ["c", "a", "b"]
         assert ct.order_labels_by_template(labels, tpl, category="costs") == [
-            "a", "b", "c",
+            "c", "a", "b",
         ]
 
     def test_no_label_dropped_or_duplicated(self):

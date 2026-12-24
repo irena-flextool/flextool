@@ -202,12 +202,15 @@ class RenderMixin:
         When the plan carries color hints, rebuild its color map + order in
         place (cheap — no parquet reload).  Legacy hintless plans whose
         config nonetheless asks for template coloring are recomputed from
-        scratch so the edit is honored.  Plans that don't colour by template
-        are returned untouched.
+        scratch so the edit is honored, and so is a plan whose entities the
+        settings now list in another order (the order decides its subplots).
+        Other plans that don't colour by template are returned untouched.
         """
-        from flextool.plot_outputs.plan import rebuild_plan_color_map
+        from flextool.plot_outputs.plan import plan_order_is_current, rebuild_plan_color_map
 
         color_path = resolve_plot_settings_path(self._project_path)
+        if not plan_order_is_current(plan, color_path):
+            return self._compute_scenario_live_plan(scenario, df, config, plot_name, break_times, result_key)
         if plan.shared_color_map and (
             plan.color_category is not None
             or plan.color_entity_class is not None
@@ -246,7 +249,7 @@ class RenderMixin:
             _clear_cache,
             resolve_plot_settings_path,
         )
-        from flextool.plot_outputs.plan import rebuild_plan_color_map
+        from flextool.plot_outputs.plan import plan_order_is_current, rebuild_plan_color_map
         _clear_cache()
 
         # Dispatch plots don't use ``_live_plan``: they freeze their column
@@ -275,6 +278,8 @@ class RenderMixin:
         # ``categories`` template and revert to palette colors.  For those —
         # and when nothing is rendered yet — force a from-scratch recompute
         # against the freshly read template (bypassing the stale disk plan).
+        # So does a plan whose entities the edit lists in another order: the
+        # order decides its subplots and the lines of a split subplot.
         plan = self._live_plan
         can_rebuild_in_place = (
             plan is not None
@@ -283,6 +288,7 @@ class RenderMixin:
                 plan.color_category is not None
                 or plan.color_entity_class is not None
             )
+            and plan_order_is_current(plan, resolve_plot_settings_path(self._project_path))
         )
         if can_rebuild_in_place:
             try:

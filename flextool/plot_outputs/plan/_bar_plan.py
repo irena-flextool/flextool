@@ -171,7 +171,7 @@ def build_simple_bar_color_map(
     else:
         cls = classes[0]
         all_labels = order_labels_by_template(
-            all_labels, color_template or {}, category=None, entity_class=cls,
+            sorted(all_labels), color_template or {}, category=None, entity_class=cls,
         )
         shared_color_map = build_shared_color_map(
             all_labels, color_template=color_template, category=None, entity_class=cls,

@@ -11,7 +11,7 @@ The bars still take the pandas rules of ``orchestrator._apply_dimension_rules``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -37,11 +37,15 @@ class RuledTable:
     """A result after the dimension rules: ``values[i, j]`` (NaN = empty) is the value of series *j* at row *i*.
 
     *rows* has one text column per level of the time axis, in time order.  A series is a tuple of labels over
-    *series_levels*, whose rule letters are *roles*.  *summed* and *averaged* are the levels the title names."""
+    *series_levels*, whose rule letters are *roles*; the series come in no particular order (see :meth:`ordered_keys`).
+    *orders* has the labels of each series level in the order of the ordering rule, and *kinds* its kind.  *summed* and
+    *averaged* are the levels the title names."""
 
     rows: pl.DataFrame
     series_levels: tuple[str, ...]
     roles: str
+    orders: dict[str, list[str]]
+    kinds: dict[str, str]
     series: tuple[tuple[str, ...], ...]
     values: np.ndarray
     summed: tuple[str, ...] = ()
@@ -54,6 +58,13 @@ class RuledTable:
     def keys(self, positions: list[int]) -> list[tuple[str, ...]]:
         """The labels of the series levels at *positions*, per series."""
         return [tuple(s[i] for i in positions) for s in self.series]
+
+    def ordered_keys(self, positions: list[int], first: Sequence[str] = ()) -> list[tuple[str, ...]]:
+        """The distinct labels at *positions* in the order they are shown; on every level the labels in *first* (a plot's
+        ``subplot_order``) go before the others."""
+        levels = [self.series_levels[i] for i in positions]
+        orders = {level: ordering.listed_first(self.orders[level], first) for level in levels}
+        return ordering.ordered_keys(self.keys(positions), levels, orders)
 
     def taking(self, columns: list[int]) -> RuledTable:
         """This table with the series at *columns* only."""
@@ -92,14 +103,15 @@ def level_letters(cfg: PlotConfig, row_levels: Collection[str], column_levels: C
 
 def apply_dimension_rules(
     table: LongTable, cfg: PlotConfig, period_weights: pl.DataFrame | None = None,
-    breaks: Collection[tuple[str, str]] = (),
+    breaks: Collection[tuple[str, str]] = (), template: Mapping | None = None,
 ) -> RuledTable | None:
     """*table* after the rules of the time chart *cfg*, or ``None`` when the configuration does not fit it or no row is
     left.
 
     *period_weights*: the years each period represents (``period``, ``scenario``, ``weight``) for 'y' and 'z'; without
     them every period is one year.  *breaks*: the ``(period, step)`` pairs at which a new time block starts, where the
-    chunks of ``time_average_duration`` restart.  A sum or mean over cells that are all empty stays empty.
+    chunks of ``time_average_duration`` restart.  *template*: the plot settings, whose listed labels come first in the
+    order of a level.  A sum or mean over cells that are all empty stays empty.
     """
     if not cfg.map_dimensions_for_plots or len(cfg.map_dimensions_for_plots) < 2:
         return None
@@ -136,12 +148,12 @@ def apply_dimension_rules(
         rows, values, has_value = rows.filter(pl.Series(used)), values[used], has_value[used]
     if not len(rows):
         return None
-    out = RuledTable(rows, tuple(on_series), "".join(rule[level] for level in on_series), tuple(series), values,
-                     tuple(summed), tuple(averaged))
-    ranks = {level: ordering.label_ranks(table.labels.values_of(level), kinds[level]) for level in on_series}
-    by_entity = [(i, ranks[level]) for i, level in enumerate(on_series) if letters[levels.index(level)] in "eg"]
-    return out.taking(sorted(np.flatnonzero(has_value.any(axis=0)).tolist(),
-                             key=lambda c: tuple(rank[series[c][i]] for i, rank in by_entity)))
+    orders = {level: ordering.ordered_labels(table.labels.values_of(level), kinds[level],
+                                             ordering.settings_labels(template, level)) for level in on_series}
+    ruled = RuledTable(rows, tuple(on_series), "".join(rule[level] for level in on_series), orders,
+                       {level: kinds[level] for level in on_series}, tuple(series), values, tuple(summed),
+                       tuple(averaged))
+    return ruled.taking(np.flatnonzero(has_value.any(axis=0)).tolist())
 
 
 # ---------------------------------------------------------------------------

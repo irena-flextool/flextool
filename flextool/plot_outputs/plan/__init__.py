@@ -26,6 +26,7 @@ from flextool.plot_outputs.plan._compute import (
     compute_live_plan,
     compute_member_plans,
     compute_plot_plans_for_result,
+    plan_order_is_current,
     rebuild_plan_color_map,
 )
 
@@ -39,6 +40,7 @@ __all__ = [
     'compute_member_plans',
     'compute_plot_plans_for_result',
     'load_plot_plan',
+    'plan_order_is_current',
     'rebuild_plan_color_map',
     'resolve_color_bar_level',
     'save_plot_plan',

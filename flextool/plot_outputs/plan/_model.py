@@ -72,6 +72,15 @@ class Subplot:
 
 
 @dataclass
+class LevelOrder:
+    """The labels a level has in the result table, in the order of the ordering rule, and the level's kind (``ordering``).
+    The plot settings can list the labels in another order later (:func:`~flextool.plot_outputs.plan.plan_order_is_current`)."""
+
+    kind: str
+    labels: list[str]
+
+
+@dataclass
 class PlotPlan:
     """Pre-computed plan for rendering a set of figures.
 
@@ -95,6 +104,8 @@ class PlotPlan:
     series: list[list[str]] = field(default_factory=list)
     subplot_levels: list[str] = field(default_factory=list)
     subplots: list[Subplot] = field(default_factory=list)
+    # The order of the labels of each subplot and item level (subplot_order not counted).
+    level_orders: dict[str, LevelOrder] = field(default_factory=dict)
 
     # -- bar charts --
     # The frame after the dimension rules (index = bar labels, columns = data), and per subplot its title with the row
@@ -221,7 +232,9 @@ def save_plot_plan(
     if plan.frame is not None:
         plan.frame.write_parquet(parquet_path)
         data: dict[str, Any] = {'row_levels': plan.row_levels, 'series': plan.series,
-                                'subplot_levels': plan.subplot_levels, 'subplots': [asdict(s) for s in plan.subplots]}
+                                'subplot_levels': plan.subplot_levels, 'subplots': [asdict(s) for s in plan.subplots],
+                                'level_orders': {level: asdict(order) for level, order
+                                                 in plan.level_orders.items()}}
     else:
         write_lean_parquet(plan.processed_df, parquet_path)
         data = {'effective_plot_specs': [[title, _json_safe(selector)] for title, selector in plan.effective_plot_specs]}
@@ -314,7 +327,8 @@ def load_plot_plan(
             # From memory, so that no handle on the file stays open (a rerun replaces it).
             data = {'frame': pl.read_parquet(io.BytesIO(parquet_path.read_bytes())),
                     'row_levels': meta['row_levels'], 'series': meta['series'],
-                    'subplot_levels': meta['subplot_levels'], 'subplots': [Subplot(**s) for s in meta['subplots']]}
+                    'subplot_levels': meta['subplot_levels'], 'subplots': [Subplot(**s) for s in meta['subplots']],
+                    'level_orders': {level: LevelOrder(**order) for level, order in meta['level_orders'].items()}}
 
         return PlotPlan(
             chart_type=chart_type,

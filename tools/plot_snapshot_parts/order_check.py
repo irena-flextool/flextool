@@ -204,10 +204,13 @@ def check_plan(form: PlanForm, rule: PlotRule) -> list[dict]:
     if info["rows"] is not None:
         rows = [tuple(r) for r in info["rows"]]
         note("rows", None, info["row_levels"], rows, expected_order(rule, rows, info["row_levels"]))
-    subs = [tuple(s["sub"]) for s in info["subplots"]]
     if info["subplot_levels"]:
-        note("subplots", None, info["subplot_levels"], subs,
-             expected_order(rule, subs, info["subplot_levels"], rule.subplot_order))
+        # a plan joined from several file members shows the subplots of one member after those of the other
+        titles = info.get("batch_titles")
+        for _, member in groupby(info["subplots"], key=lambda s: titles and titles[s["file"]]):
+            subs = [tuple(s["sub"]) for s in member]
+            note("subplots", None, info["subplot_levels"], subs,
+                 expected_order(rule, subs, info["subplot_levels"], rule.subplot_order))
     n_outer = len(info["meta"]["expand_axis_level_names"]) if info["chart_type"] == "bar" else 0
     outer_levels, item_levels = info["series_levels"][:n_outer], info["series_levels"][n_outer:]
     items_seen: dict[tuple, None] = {}

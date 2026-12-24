@@ -204,7 +204,7 @@ def bar_legend_color_map(
     template = color_template or {}
     if with_scenario and len(names) > 1:
         k = [str(n) for n in names].index('scenario')
-        scenarios = order_labels_by_template(list(dict.fromkeys(str(item[k]) for item in items)), template,
+        scenarios = order_labels_by_template(sorted({str(item[k]) for item in items}), template,
                                              scenario=True)
         base = build_shared_color_map(scenarios, color_template=template, scenario=True)
         # A level's order is that of the frame's index level, which keeps the values of the columns left out
@@ -231,7 +231,7 @@ def bar_legend_color_map(
     cat = None if with_scenario else category
     ent = None if with_scenario else entity_class
     # Listed labels first in file order; unlisted appended alphabetically.
-    labels = order_labels_by_template(list(dict.fromkeys(_format_legend_labels(items))), template,
+    labels = order_labels_by_template(sorted(set(_format_legend_labels(items))), template,
                                       category=cat, entity_class=ent, scenario=with_scenario)
     return build_shared_color_map(labels, color_template=template, category=cat, entity_class=ent,
                                   scenario=with_scenario)

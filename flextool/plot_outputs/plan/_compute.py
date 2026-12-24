@@ -8,12 +8,16 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from flextool.plot_outputs.color_template import load_color_template, order_labels_by_template
 from flextool.plot_outputs.dimension_rules import is_time_chart
 from flextool.plot_outputs.format_helpers import break_pairs
 from flextool.plot_outputs.long_table import LongTable
+from flextool.plot_outputs.ordering import ordered_labels, settings_labels
 from flextool.plot_outputs.plan._bar_plan import _compute_bar_plan
 from flextool.plot_outputs.plan._model import PlotPlan, logger, save_plot_plan
-from flextool.plot_outputs.plan._time_plan import plot_title as rules_title, time_member_plans
+from flextool.plot_outputs.plan._time_plan import (
+    items_in_order, legend_colors, plot_title as rules_title, time_member_plans,
+)
 from flextool.plot_outputs.unit_labels import AxisLabeler
 
 if TYPE_CHECKING:
@@ -267,7 +271,27 @@ def compute_live_plan(
     plans = compute_member_plans(df, cfg, plot_name, break_times, period_weights, color_path, result_key, unit_ctx)
     if not plans:
         return None
-    return plans[0] if len(plans) == 1 else join_member_plans(plans)
+    if len(plans) == 1:
+        return plans[0]
+    plan = join_member_plans(plans)
+    if plan.chart_type != 'bar' and plan.shared_color_map:
+        # The members have their own legends: one legend order for all pages, each label in its colour.
+        colors = _time_legend_colors(plan, load_color_template(color_path))
+        plan.shared_color_map = {label: plan.shared_color_map[label] for label in colors}
+    return plan
+
+
+def _time_legend_colors(plan: PlotPlan, template: dict) -> dict[str, tuple]:
+    return legend_colors(items_in_order(plan), plan.item_level_names, plan.color_category, plan.color_entity_class,
+                         template)
+
+
+def plan_order_is_current(plan: PlotPlan, color_path: Path | None = None) -> bool:
+    """Whether the plot settings still give the labels of the time chart *plan* the order it shows them in.  When not,
+    the plan has to be computed again: the order decides the subplots, and the lines of a split subplot."""
+    template = load_color_template(color_path)
+    return all(ordered_labels(order.labels, order.kind, settings_labels(template, level)) == order.labels
+               for level, order in plan.level_orders.items())
 
 
 def compute_member_plans(
@@ -293,13 +317,9 @@ def rebuild_plan_color_map(
     ``color_entity_class`` hints and its existing color-map label keys —
     without touching dimension rules, layout, or the processed DataFrame.
 
-    The label set is taken from the plan's current ``shared_color_map``
-    keys: ``build_shared_color_map`` returns exactly one entry per input
-    label, so those keys are precisely the label set the compute path
-    produced.  Running them back through ``order_labels_by_template`` +
-    ``build_shared_color_map`` with the same ``category`` / ``entity_class``
-    arguments yields a result identical to a full ``compute_live_plan``
-    recompute for a color/order-only template change.
+    A time chart's legend is made again from its series and their order, as the planner makes it; the caller has checked
+    with :func:`plan_order_is_current` that the settings do not change that order.  A simple-bar plan takes its labels
+    from the current map, which has one entry per label.
 
     A grouped- or stacked-bar plan is recoloured from its subplots as the compute path colours it
     (:func:`~flextool.plot_outputs.legend_helpers.bar_legend_color_map`: scenario colours, the
@@ -310,19 +330,17 @@ def rebuild_plan_color_map(
     unchanged when the plan has no ``shared_color_map`` to rebuild (e.g. a
     non-shared legend) — the caller falls back gracefully.
     """
-    from flextool.plot_outputs.color_template import (
-        load_color_template,
-        order_labels_by_template,
-    )
     from flextool.plot_outputs.legend_helpers import bar_legend_color_map, build_shared_color_map
     from flextool.plot_outputs.plan._render import subplot_frames
 
     if not plan.shared_color_map:
         return None
 
-    labels = list(plan.shared_color_map.keys())
     template = load_color_template(color_path)
-    if plan.chart_type == 'bar' and (plan.grouped_bar_levels or plan.stack_levels):
+    if plan.chart_type != 'bar':
+        plan.shared_color_map = _time_legend_colors(plan, template)
+        return plan.shared_color_map
+    if plan.grouped_bar_levels or plan.stack_levels:
         new_map = bar_legend_color_map(
             subplot_frames(plan, list(range(len(plan.effective_plot_specs)))),
             plan.grouped_bar_level_names if plan.grouped_bar_levels else [], plan.stack_level_names,
@@ -333,7 +351,7 @@ def rebuild_plan_color_map(
             plan.shared_color_map = new_map
             return new_map
     ordered = order_labels_by_template(
-        labels,
+        sorted(plan.shared_color_map),
         template,
         category=plan.color_category,
         entity_class=plan.color_entity_class,
