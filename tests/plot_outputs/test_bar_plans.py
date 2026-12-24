@@ -247,3 +247,29 @@ def test_the_value_axis_shows_the_unit_of_the_table(orientation, value_axis, rul
         map_dimensions_for_plots=["d_ee", rules], bar_orientation=orientation, **{value_axis: "own"}), "test",
         result_key="unit_outputNode_d_ee")
     assert getattr(kept, value_axis) == "own"
+
+
+# ---------------------------------------------------------------------------
+#  Bars side by side under outer labels
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_bars_side_by_side_under_outer_labels(orientation) -> None:
+    """Scenarios A and B side by side at each period under each unit: a is 1, 2 in A and 3, 4 in B; b is 5, 6 in A only.
+    At a label A comes first (above, or left of, B), and b's place for B stays free."""
+    df = _table({("B", "a"): [3, 4], ("A", "a"): [1, 2], ("A", "b"): [5, 6]}, ["scenario", "unit"])
+    plan = _plan(df, "d_se", "b_ge", bar_orientation=orientation, value_label=".0f")
+    fig = build_figure_from_plan(plan)
+    ax = fig.axes[0]
+    assert _bar_labels(ax, orientation) == ["a | p2", "a | p10", "b | p2", "b | p10"]
+    assert _legend(ax) == ["A", "B"]
+    horizontal = orientation == "horizontal"
+    bars = {(p.get_y() + p.get_height() / 2, p.get_width()) if horizontal else (p.get_x() + p.get_width() / 2, p.get_height())
+            for p in ax.patches}
+    assert [size for _, size in sorted(bars, reverse=horizontal)] == [1, 3, 2, 4, 5, 6]
+    ticks = (ax.yaxis if horizontal else ax.xaxis).get_majorticklocs()
+    at_b = sorted(at for at, size in bars if size in (5, 6))
+    side = 1 if horizontal else -1
+    assert all((at - tick) * side > 0 for at, tick in zip(at_b, sorted(ticks)[:2] if horizontal else sorted(ticks)[2:],
+                                                         strict=True))
+    assert sorted(t.get_text() for t in ax.texts) == ["1", "2", "3", "4", "5", "6"]
