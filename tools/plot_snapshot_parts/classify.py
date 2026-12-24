@@ -84,6 +84,10 @@ def form_content(a: PlanForm, b: PlanForm) -> list[str]:
     if Counter(keys[0]) != Counter(keys[1]):
         lost, new = (sorted(k[0] for k in (Counter(x) - Counter(y))) for x, y in (keys, keys[::-1]))
         out.append(f"subplots (value, title): {lost} != {new}")
+    paint = [{k: s.get("color_label") for k, s in zip(ks, f.info["subplots"], strict=True)}
+             for f, ks in zip((a, b), keys, strict=True)]
+    if off := [k for k in paint[0] if k in paint[1] and paint[0][k] != paint[1][k]]:
+        out.append(f"label that colours the subplot {off[0][0]}: {paint[0][off[0]]} != {paint[1][off[0]]}")
     # The files are filled subplot by subplot: a new order leaves the number of subplots in each as it was.
     files = [[s["file"] for s in f.info["subplots"]] for f in (a, b)]
     if files[0] != files[1]:

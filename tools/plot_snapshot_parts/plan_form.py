@@ -12,7 +12,8 @@ A form says what a plan draws, not how the plan stores it::
      "legend": [[label, [r, g, b]], ...],               # in legend order
      "meta": {field: value}}
 
-A plan the viewer joined from several file members also has "batch_titles", the title of each file.  To the info comes
+A subplot of a bar chart also has "color_label": the label that colours all its bars (on the level "color_bar_level" of
+the meta), null when the bars have a colour each or the plot has no such level.  A plan the viewer joined from several file members also has "batch_titles", the title of each file.  To the info comes
 one float matrix (rows x series, NaN = empty) per subplot.  Rows and series are in the order they are drawn;
 labels are text.  A snapshot stores the forms its own checkout's reader made (``<name>.json`` and ``<name>.npz``), so a
 compare never reads the plan files of another version.
@@ -51,8 +52,27 @@ def save_form(form: PlanForm, folder: Path, stem: str) -> None:
     np.savez_compressed(folder / f"{stem}.npz", **{f"s{i}": m for i, m in enumerate(form.values)})
 
 
+def color_label(info: dict, i: int) -> str | None:
+    """The "color_label" of subplot *i* of the bar chart *info* as its other parts tell it: its label on the subplot level,
+    or the file member in the title of its file.  Raises for a level that is none of these."""
+    level, sub = info["meta"]["color_bar_level"], info["subplots"][i]
+    if level is None or level in (*info["row_levels"], *info["series_levels"]):
+        return None
+    if level in info["subplot_levels"]:
+        return sub["sub"][info["subplot_levels"].index(level)]
+    titles = info.get("batch_titles")
+    title = titles[sub["file"]] if titles else info["title"]
+    if " \u2014 " not in title:
+        raise ValueError(f"{info['result_key']}__{info['sub_config']}: the colour level {level!r} is drawn nowhere")
+    return title.rpartition(" \u2014 ")[2]
+
+
 def load_form(folder: Path, stem: str) -> PlanForm:
     info = json.loads((folder / f"{stem}.json").read_text(encoding="utf-8"))
+    if info["chart_type"] == "bar":
+        for i, sub in enumerate(info["subplots"]):
+            if "color_label" not in sub:            # a snapshot of an earlier tool
+                sub["color_label"] = color_label(info, i)
     with np.load(folder / f"{stem}.npz") as z:
         return PlanForm(info, [z[f"s{i}"] for i in range(len(info["subplots"]))])
 

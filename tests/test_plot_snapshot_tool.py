@@ -182,6 +182,29 @@ def test_one_changed_value_label_or_empty_cell_is_a_difference(tmp_path: Path, f
     assert len(changed(lambda f: f.info["rows"][0].__setitem__(1, "t01"))) == 1
 
 
+def test_the_label_that_colours_a_subplot_is_compared(tmp_path: Path, flows: pd.DataFrame):
+    """One file per unit, its bars in the unit's colour: the file of coal is coloured by coal.  A form without the label (of an
+    earlier tool) gets it from the title of its file."""
+    from flextool.plot_outputs.plan import compute_member_plans
+    from flextool.plot_outputs.config import PlotConfig
+
+    bars = flows.groupby(level="period").sum()
+    coal, _wind = compute_member_plans(bars, PlotConfig(map_dimensions_for_plots=["d_ee", "b_fe"], color_entity_class="unit"),
+                                       "Flows")
+    form = plan_reader.plan_form("flow_d_ee", "default", coal)
+    assert [sub["color_label"] for sub in form.info["subplots"]] == ["coal"]
+    assert plan_form.color_label(form.info, 0) == "coal"
+    plan_form.save_form(form, tmp_path, "x")
+    path = tmp_path / "x.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"color_label": "coal"', '"color_label": "wind"'), encoding="utf-8")
+    other = plan_form.load_form(tmp_path, "x")
+    assert len(plan_form.diff_forms(form, other)) == len(classify.form_content(form, other)) == 1
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    del stored["subplots"][0]["color_label"]
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    assert plan_form.diff_forms(form, plan_form.load_form(tmp_path, "x")) == []
+
+
 def test_infinite_values_and_number_types_are_exact(tmp_path: Path, flows: pd.DataFrame):
     inf, nan = np.inf, np.nan
     a = np.array([[inf, -inf, nan, 5.0, inf, inf, inf]])

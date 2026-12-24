@@ -96,7 +96,7 @@ def _bar_form(name: str, plan) -> tuple[dict, list[np.ndarray]]:
             groups.index(tuple(plan.series[i][:len(outer)])), rank.get(" | ".join(plan.series[i][len(outer):]), len(rank))))
         part = plan.frame[sub.rows]
         subplots.append({"title": sub.title, "sub": sub.values, "rows": [list(row) for row in part.select(labels).iter_rows()],
-                         "series": [plan.series[i] for i in order]})
+                         "series": [plan.series[i] for i in order], "color_label": sub.color_label})
         values.append(part.select([f"s{i}" for i in order]).to_numpy())
     return {
         "row_levels": [_level(n) for n in plan.row_levels],
