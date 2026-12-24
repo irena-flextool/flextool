@@ -15,6 +15,8 @@ from flextool.plot_outputs.plan._model import PlotPlan
 from flextool.plot_outputs.plot_bars import BarSubplot, _build_bar_figure
 from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _build_stack_figure, item_label
 
+from flextool.plot_outputs.subplot_helpers import add_left_out_note
+
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
@@ -113,6 +115,15 @@ def build_figure_from_plan(
     free vertical length than configured (:func:`fit_to_area`; page the plan
     with :func:`page_to_area` first).
     """
+    fig = _figure(plan, file_index, plot_rows, area)
+    if fig is not None and plan.left_out:
+        add_left_out_note(fig, plan.left_out)
+    return fig
+
+
+def _figure(plan: PlotPlan, file_index: int, plot_rows: tuple[int, int] | None,
+            area: tuple[float | None, float | None] | None) -> Figure | None:
+    """:func:`build_figure_from_plan` without the note on scenarios left out."""
     from flextool.plot_outputs.subplot_helpers import LineLayoutParams, BarLayoutParams
 
     if file_index >= plan.total_file_count or file_index < 0:

@@ -22,6 +22,11 @@ def _char_width(char: str) -> float:
     return text_to_path.get_text_width_height_descent(char, FontProperties(size=10), False)[0] / 72
 
 
+def text_width(text: str, font_size: float = 10) -> float:
+    """The width in inches of *text* at *font_size* points."""
+    return sum(map(_char_width, text)) * font_size / 10
+
+
 def estimate_legend_width(labels, title: str = '', base_width: float = 1.5, font_size: float = 10) -> float:
     """The width in inches to reserve for a legend.
 
@@ -43,8 +48,8 @@ def estimate_legend_width(labels, title: str = '', base_width: float = 1.5, font
     title_width = title_len * char_width
     estimated_width = max(label_width, title_width, base_width) + 0.8
     # Wide characters (capitals) need more.  The key and the padding are 3.6 times the font size, of the title 0.8 times.
-    widest = max(sum(map(_char_width, str(label))) for label in labels) * font_size / 10 + 3.6 * font_size / 72
-    return max(estimated_width, widest, sum(map(_char_width, str(title or ''))) + 0.8 * 10 / 72)
+    widest = max(text_width(str(label), font_size) for label in labels) + 3.6 * font_size / 72
+    return max(estimated_width, widest, text_width(str(title or '')) + 0.8 * 10 / 72)
 
 
 def estimate_legend_height(n_entries: int, has_title: bool = True) -> float:

@@ -199,7 +199,7 @@ def union_raw_data(
     *member_dirs*: the result folder of each scenario.  The name of the folder is the scenario's label (``scenario_key``), not
     the scenario name in its files, so two folders with results of one scenario stay apart.  A scenario without the table
     is left out; ``None`` when none has it.  A scenario whose table cannot stand beside the others' (:func:`common_levels`) or
-    cannot be read is left out too, and named in the ``note`` of the table, which the plots have in their title.
+    cannot be read is left out too, and named in ``left_out`` of the table, which the plots show under their title.
 
     The rows are those of all scenarios in one order that keeps the order of every scenario (:class:`RowMerges`), and every
     scenario has a cell at every row: an empty one where it does not have the row.  *shown*: only the columns of these
@@ -255,19 +255,12 @@ def union_raw_data(
         values.append(part.rename({name: f"{i}_{j}" for j, name in enumerate(part.columns)}))
     columns = pl.concat([piece.labels.columns for piece in drawn])
     table = WideTable(TableLabels(row_levels, column_levels, rows, columns), pl.concat(values, how="horizontal")).long()
-    return replace(table, note="; ".join(text for text in (
-        others and f"without {_names(others)}: other dimensions", unreadable and f"without {_names(unreadable)}: cannot be read")
-        if text))
+    return replace(table, left_out=tuple(
+        (why, tuple(names)) for why, names in (("other dimensions", others), ("cannot be read", unreadable)) if names))
 
 
 #: What is said of the scenarios (``{}``) whose table cannot stand beside the others'.
 LEFT_OUT = "left out {}, whose table has another number of dimensions than that of the other scenarios"
-
-
-def _names(scenarios: Sequence[str], shown: int = 3) -> str:
-    """The *scenarios* for the title of a plot: at most *shown* of them by name."""
-    more = len(scenarios) - shown
-    return ", ".join(scenarios[:shown]) + (f" and {more} more" if more > 0 else "")
 
 
 def common_levels(levels: Mapping[str, tuple[Sequence, Sequence]]) -> tuple[tuple[tuple, tuple], list[str]]:

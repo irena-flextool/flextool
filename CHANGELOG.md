@@ -59,7 +59,7 @@
   (`_axis_bounds.json`) is reported too; it was only a line in the log.
 - A scenario comparison matches the dimensions of the scenarios' tables by name when they come in another order, as they
   can in results of different FlexTool versions; before, they were matched by position.  A scenario whose table has
-  another number of dimensions is left out, and the title of the plot and the end of the comparison say so.
+  another number of dimensions is left out; a line under the title of the plot and the end of the comparison say so.
 - A scenario that is not ticked in the result viewer's comparison is hidden in *Costs discounted* too.
 - `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
   the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's

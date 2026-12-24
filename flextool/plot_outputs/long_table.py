@@ -50,13 +50,13 @@ class TableLabels:
 @dataclass(frozen=True)
 class LongTable:
     """A result table in long form: *frame* has the row levels, the column levels, :data:`ROW` and :data:`VALUE`, each
-    row label once (:meth:`WideTable.without_repeated_rows`).  *note*: what the reader of its plots has to know, for their
-    title (a comparison: the scenarios left out)."""
+    row label once (:meth:`WideTable.without_repeated_rows`).  *left_out*: the compared scenarios that are not in
+    it, as ``(why, scenarios)``, for the plots to say so."""
 
     frame: pl.DataFrame
     row_levels: tuple[str, ...]
     column_levels: tuple[str, ...]
-    note: str = ""
+    left_out: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @cached_property
     def labels(self) -> TableLabels:

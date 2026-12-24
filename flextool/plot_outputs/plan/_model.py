@@ -162,6 +162,9 @@ class PlotPlan:
     expand_axis_level_names: list[str] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
 
+    # The compared scenarios that are not in the plot, [why, scenarios] each (LongTable.left_out): said under the title.
+    left_out: list[list] = field(default_factory=list)
+
     # A plan paged to a plot area (page_to_area, on screen only; never saved): per file, the position of its first
     # subplot in the planned file it came from.  None: the planned files.
     page_offsets: list[int] | None = None
@@ -258,6 +261,7 @@ def save_plot_plan(
         'skip_data_with_only_zeroes': plan.skip_data_with_only_zeroes,
         'time_bars': plan.time_bars,
         'fixed_layout': plan.fixed_layout,
+        'left_out': plan.left_out,
         'stack_level_names': plan.stack_level_names,
         'expand_axis_level_names': plan.expand_axis_level_names,
         'grouped_bar_level_names': plan.grouped_bar_level_names,

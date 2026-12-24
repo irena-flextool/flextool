@@ -1,7 +1,14 @@
 """The grid of the subplots of a figure, the layout measurements of the figures, and the split of bar subplots into
 files."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from matplotlib.figure import Figure
+
+from flextool.plot_outputs.legend_helpers import text_width
 
 
 @dataclass
@@ -44,6 +51,41 @@ class LineLayoutParams:
     subplot_height: float
     legend_height: float = 0.0
     shared_legend: bool = False
+
+
+#: The height in inches of the line under the title that names the scenarios left out (:func:`add_left_out_note`).
+NOTE_HEIGHT = 0.2
+_NOTE_FONT_SIZE = 8
+
+
+def left_out_text(left_out: Sequence[Sequence], width: float) -> str:
+    """What the plot says of the compared scenarios that are not in it, *left_out* as ``(why, scenarios)``, in at most *width*
+    inches: as many of them by name as fit, and the number of the others."""
+    def text(shown: int) -> str:
+        parts = []
+        for why, names in left_out:
+            more = len(names) - shown
+            who = ", ".join(names[:shown]) + (f" and {more} more" if more > 0 else "") if shown else f"{len(names)} scenarios"
+            parts.append(f"without {who} ({why})")
+        return "; ".join(parts)
+
+    longest = max(len(names) for _, names in left_out)
+    return next((text(n) for n in range(longest, 0, -1) if text_width(text(n), _NOTE_FONT_SIZE) <= width), text(0))
+
+
+def add_left_out_note(fig: Figure, left_out: Sequence[Sequence]) -> None:
+    """Make *fig* higher by :data:`NOTE_HEIGHT` for a line under its title that names the scenarios *left_out*."""
+    width, height = fig.get_size_inches()
+    higher = height + NOTE_HEIGHT
+    fig.set_size_inches(width, higher)
+    for ax in fig.axes:         # as far from the bottom as before
+        x0, y0, w, h = ax.get_position(original=True).bounds
+        ax.set_position([x0, y0 * height / higher, w, h * height / higher])
+    title = fig._suptitle
+    from_top = (1 - title.get_position()[1]) * height
+    title.set_y(1 - from_top / higher)
+    fig.text(0.5, 1 - (from_top + 0.2) / higher, left_out_text(left_out, width - 0.2), ha="center", va="top",
+             fontsize=_NOTE_FONT_SIZE)
 
 
 def _calculate_grid_layout(n_subs: int, subplots_per_row: int) -> tuple[int, int]:

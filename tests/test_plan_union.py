@@ -419,7 +419,7 @@ def test_the_same_levels_in_another_order_are_matched_by_name(tmp_path: pathlib.
         _write_per_scenario_raw(tmp_path, scenario, "cap", df)
     row, column = (("coal", "p1"), ("west", "total")) if order == "AB" else (("p1", "coal"), ("total", "west"))
     plotted = union_raw_data(_folders(tmp_path, list(order)), "cap")
-    assert plotted.labels.rows.rows() == [row] and plotted.note == ""
+    assert plotted.labels.rows.rows() == [row] and not plotted.left_out
     assert _wide(plotted) == {("A", *column): [5.0], ("B", *column): [7.0]}
     table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}))["cap"]
     assert table.index.tolist() == [row] and table.loc[row].to_dict() == {("A", *column): 5.0, ("B", *column): 7.0}
@@ -441,10 +441,58 @@ def test_most_scenarios_say_which_levels_a_table_has(tmp_path: pathlib.Path, cap
         assert table.row_levels == ("period", "time")
         assert set(_wide(table)) == {(s, "u") for s in "ACD"} and all(v == [0, 1] for v in _wide(table).values())
         plan = compute_live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_lu"]), "Capacity")
-        assert plan.plot_name == "Capacity \u2014 without B: other dimensions"
+        assert plan.plot_name == "Capacity" and plan.left_out == [["other dimensions", ["B"]]]
         left_out: dict = {}
         combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}), left_out=left_out)
         assert left_out == {"cap": ["B"]} and "left out B" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["dt_se", "d_se"])
+@pytest.mark.parametrize("area", [None, (9.0, 5.0)])
+def test_the_scenarios_left_out_are_named_inside_the_picture(tmp_path: pathlib.Path, kind, area):
+    """Five left-out scenarios with names of 38 characters, in a time chart and in bars: the title is the plot's own name; the
+    line under it names as many as fit and counts the others, off the title and the subplots, and the figure stays in the
+    plot area; also from a saved plan."""
+    import dataclasses
+
+    from flextool.plot_outputs.fit_area import page_to_area
+    from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan, load_plot_plan, save_plot_plan
+
+    names = [f"scenario_with_a_rather_long_name_{i:05d}" for i in range(5)]
+    assert {len(name) for name in names} == {38}
+    folders = _write_steps(tmp_path, dict.fromkeys("ABCDEF", ["t1", "t2"]), "cap")
+    for name in names:
+        _write_per_scenario_raw(tmp_path, name, "cap", _one_row(name, total=1.0))
+    table = union_raw_data({**folders, **_folders(tmp_path, names)}, "cap")
+    assert table.left_out == (("other dimensions", tuple(names)),)
+    rules = ["dt_se", "tt_lu"] if kind == "dt_se" else ["dt_se", "bm_gu"]
+    plan = compute_live_plan(table, PlotConfig(map_dimensions_for_plots=rules), "Capacity")
+    save_plot_plan(plan, tmp_path, "cap", "default")
+    for shown in (plan, load_plot_plan(tmp_path, "cap", "default")):
+        shown = page_to_area(shown, *area) if area else shown
+        fig = build_figure_from_plan(shown, 0, None, area)
+        fig.draw_without_rendering()
+        title, note = fig._suptitle, fig.texts[-1]
+        assert title.get_text().startswith("Capacity") and "scenario" not in title.get_text()
+        assert note.get_text().startswith(f"without {names[0]}") and note.get_text().endswith(" more (other dimensions)")
+        box = note.get_window_extent()
+        assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y1 <= title.get_window_extent().y0 + 1
+        assert all(ax.title.get_window_extent().y1 <= box.y0 + 1 and ax.get_window_extent().y1 <= box.y0 for ax in fig.axes)
+        assert area is None or fig.get_size_inches()[1] <= area[1] + 1e-6
+    # Otherwise the figure is the one without the note.
+    plain = build_figure_from_plan(dataclasses.replace(plan, left_out=[]))
+    noted = build_figure_from_plan(plan)
+    assert noted.get_size_inches()[1] == pytest.approx(plain.get_size_inches()[1] + 0.2)
+    for a, b in zip(plain.axes, noted.axes, strict=True):
+        assert (a.get_window_extent().bounds == pytest.approx(b.get_window_extent().bounds))
+
+
+def test_a_note_that_fits_no_name_counts_the_scenarios():
+    from flextool.plot_outputs.subplot_helpers import left_out_text
+
+    left_out = [("other dimensions", ["S1", "S2"]), ("cannot be read", ["S3"])]
+    assert left_out_text(left_out, 9.0) == "without S1, S2 (other dimensions); without S3 (cannot be read)"
+    assert left_out_text([("other dimensions", ["S" * 60, "T"])], 3.0) == "without 2 scenarios (other dimensions)"
 
 
 def test_only_the_last_merges_are_kept():

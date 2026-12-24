@@ -148,6 +148,13 @@ def _horizontal_bar_page_height(plan: PlotPlan, file_index: int) -> Callable[[li
         bar_legend_heights([entries[i] for i in positions], plan.legend_position, n_cols))
 
 
+def _height_without_note(plan: PlotPlan, max_height_in: float | None) -> float | None:
+    """The height of the plot area without the line on the scenarios left out, when *plan* has one."""
+    from flextool.plot_outputs.subplot_helpers import NOTE_HEIGHT
+
+    return max_height_in - NOTE_HEIGHT if max_height_in is not None and getattr(plan, 'left_out', None) else max_height_in
+
+
 def fit_to_area(
     plan: PlotPlan, file_index: int, max_width_in: float | None, max_height_in: float | None,
 ) -> AreaFit:
@@ -172,6 +179,7 @@ def fit_to_area(
 
     A plan with ``fixed_layout`` keeps its columns (the drawing width still shrinks, then the area scrolls).
     """
+    max_height_in = _height_without_note(plan, max_height_in)
     spr = max(plan.subplots_per_row, 1)
     if (max_width_in is None and max_height_in is None) or not 0 <= file_index < len(plan.file_batches):
         return AreaFit(spr, None, None)
@@ -244,6 +252,7 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
     """
     if max_height_in is None or getattr(plan, 'fixed_layout', False):
         return plan
+    max_height_in = _height_without_note(plan, max_height_in)
     pages: list[list[int]] = []
     offsets: list[int] = []
     sources: list[int] = []
