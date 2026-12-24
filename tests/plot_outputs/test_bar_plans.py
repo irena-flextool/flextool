@@ -153,3 +153,46 @@ def test_a_shared_legend_stands_beside_the_subplot_at_its_place() -> None:
     fig.canvas.draw()
     legend = ax.get_legend().get_window_extent().x0 - ax.get_window_extent().x1
     assert legend / fig.dpi == pytest.approx(0.15, abs=0.01)
+
+
+# ---------------------------------------------------------------------------
+#  Slots without a value
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_an_empty_slot_stays_and_is_not_a_zero(orientation) -> None:
+    """Unit a has 5 in p2 and nothing in p10; b 0 and 3.  All four labels are drawn, bars and value labels at 5 and 3."""
+    plan = _plan(_table({"a": [5, EMPTY], "b": [0, 3]}, ["unit"]), "d_e", "b_e", bar_orientation=orientation,
+                 value_label="dynamic")
+    ax = build_figure_from_plan(plan).axes[0]
+    assert _bar_labels(ax, orientation) == ["a | p2", "a | p10", "b | p2", "b | p10"]
+    assert sorted(t.get_text() for t in ax.texts) == ["3.0", "5.0"]
+    assert plan.frame.rows() == [("p2", 5.0, 0.0), ("p10", None, 3.0)]
+
+
+def test_the_sum_of_empty_cells_is_an_empty_slot() -> None:
+    """Over the periods a = 5, b = 0 + 0 and c has no value at all: the slots of b and c stay, c empty."""
+    df = _table({"a": [5, EMPTY], "b": [0, 0], "c": [EMPTY, EMPTY]}, ["unit"])
+    plan = _plan(df, "d_e", "y_b")
+    assert plan.frame.rows() == [("a", 5.0), ("b", 0.0), ("c", None)]
+    assert _bar_labels(build_figure_from_plan(plan).axes[0], "horizontal") == ["a", "b", "c"]
+
+
+def test_only_slots_with_a_value_when_zeroes_are_skipped() -> None:
+    df = _table({"a": [5, EMPTY], "b": [0, 0], "c": [EMPTY, EMPTY]}, ["unit"])
+    assert _plan(df, "d_e", "y_b", skip_data_with_only_zeroes=True).frame.rows() == [("a", 5.0)]
+
+
+def test_a_label_pair_that_the_table_does_not_have_gets_no_row_of_its_own() -> None:
+    """The table has (a, n1) and (b, n2): node n1 lists unit a only, n2 unit b only."""
+    df = _table({("a", "n1"): [1, 2], ("b", "n2"): [EMPTY, EMPTY]}, ["unit", "node"])
+    plan = _plan(df, "d_ee", "y_bu")
+    assert [(sub.title, [plan.frame["r0"][r] for r in sub.rows]) for sub in plan.subplots] == [("n1", ["a"]), ("n2", ["b"])]
+
+
+def test_the_plot_data_csv_tells_empty_from_zero() -> None:
+    from flextool.plot_outputs.format_helpers import plot_data_rows
+    from flextool.plot_outputs.plan._render import subplot_tables
+
+    plan = _plan(_table({"a": [5, EMPTY], "b": [0, 3]}, ["unit"]), "d_e", "b_e")
+    assert plot_data_rows(subplot_tables(plan, [0])) == [["period", "a", "b"], ["p2", "5", "0"], ["p10", "", "3"]]

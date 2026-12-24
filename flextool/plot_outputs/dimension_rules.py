@@ -39,7 +39,10 @@ class RuledTable:
     drawn.  A series is a tuple of labels over *series_levels*, whose rule letters are *roles*; the series come in no
     particular order (see :meth:`ordered_keys`).  *orders* has the labels of each series level, and of the levels of the
     bar labels, in the order of the ordering rule, and *kinds* its kind.  *summed* and *averaged* are the levels the title
-    names."""
+    names.
+
+    *slots* (bar charts): the cells that have a slot; a bar label or a series without any is not drawn.  A slot can be
+    empty: it shows that there is no value, which is not a zero."""
 
     rows: pl.DataFrame
     series_levels: tuple[str, ...]
@@ -50,6 +53,7 @@ class RuledTable:
     values: np.ndarray
     summed: tuple[str, ...] = ()
     averaged: tuple[str, ...] = ()
+    slots: np.ndarray | None = None
 
     def levels_with(self, role: str) -> list[int]:
         """The positions of the series levels with rule letter *role*."""
@@ -68,12 +72,13 @@ class RuledTable:
 
     def taking(self, columns: list[int]) -> RuledTable:
         """This table with the series at *columns* only."""
-        return replace(self, series=tuple(self.series[c] for c in columns), values=self.values[:, columns])
+        return replace(self, series=tuple(self.series[c] for c in columns), values=self.values[:, columns],
+                       slots=None if self.slots is None else self.slots[:, columns])
 
     def with_rows(self, rows: np.ndarray) -> RuledTable:
         """This table with the *rows* that are true (or at these positions) only."""
         return replace(self, rows=self.rows.filter(pl.Series(rows)) if rows.dtype == bool else self.rows[rows],
-                       values=self.values[rows])
+                       values=self.values[rows], slots=None if self.slots is None else self.slots[rows])
 
 
 def is_time_chart(cfg: PlotConfig) -> bool:
@@ -116,7 +121,8 @@ def apply_dimension_rules(
     *period_weights*: the years each period represents (``period``, ``scenario``, ``weight``) for 'y' and 'z'; without
     them every period is one year.  *breaks*: the ``(period, step)`` pairs at which a new time block starts, where the
     chunks of ``time_average_duration`` restart.  *template*: the plot settings, whose listed labels come first in the
-    order of a level.  A sum or mean over cells that are all empty stays empty in a time chart, and is 0 in a bar chart.
+    order of a level.  A sum or mean over cells that are all empty stays empty.  In a bar chart, a sum keeps its slot also
+    when it is empty; without a sum, a bar label or series that is empty throughout has none.
     """
     if not cfg.map_dimensions_for_plots or len(cfg.map_dimensions_for_plots) < 2:
         return None
@@ -129,7 +135,7 @@ def apply_dimension_rules(
     kinds = {level: ordering.level_kind(level, letter) for level, letter in zip(levels, letters, strict=True)}
 
     bars = not is_time_chart(cfg)
-    frame, summed = _summed(table, rule, period_weights, pl.col(VALUE).sum() if bars else _sum_or_empty())
+    frame, summed = _summed(table, rule, period_weights)
     averaged = [level for level in levels if rule[level] == _MEAN_RULE]
     if averaged:
         frame = _collapsed(frame, [level for level in levels if level in frame.columns and level not in averaged],
@@ -150,12 +156,14 @@ def apply_dimension_rules(
     # The series levels in the order they are named in titles: the table's column levels, then its row levels.
     on_series.sort(key=lambda level: level in table.row_levels)
     on_axis = [level for level in kept if level not in on_series]
-    rows, series, values = _pivoted(frame, on_axis, on_series,
-                                    [level for level in on_axis if level in table.row_levels], table.labels.rows)
-    has_value = ~np.isnan(values)
+    rows, series, values, is_cell = _pivoted(frame, on_axis, on_series,
+                                             [level for level in on_axis if level in table.row_levels], table.labels.rows)
+    # In a bar chart every sum has a slot, also an empty one; the label pairs that the table does not have get none.
+    summed_bars = bars and any(rule[level] in _SUM_RULES for level in levels)
+    shown = is_cell if summed_bars else ~np.isnan(values)
     if column_on_axis:
-        used = has_value.any(axis=1)
-        rows, values, has_value = rows.filter(pl.Series(used)), values[used], has_value[used]
+        used = shown.any(axis=1)
+        rows, values, shown = rows.filter(pl.Series(used)), values[used], shown[used]
     if not len(rows):
         return None
     # The steps of a time chart are in time order already.
@@ -164,11 +172,11 @@ def apply_dimension_rules(
               for level in ([*on_axis, *on_series] if bars else on_series)}
     ruled = RuledTable(rows, tuple(on_series), "".join(rule[level] for level in on_series), orders,
                        {level: kinds[level] for level in orders}, tuple(series), values, tuple(summed),
-                       tuple(averaged))
+                       tuple(averaged), shown if bars else None)
     if bars and on_axis:
         place = {label: i for i, label in enumerate(ordering.ordered_keys(rows.rows(), on_axis, orders, scenario_first=False))}
         ruled = ruled.with_rows(np.argsort([place[label] for label in rows.iter_rows()]))
-    return ruled.taking(np.flatnonzero(has_value.any(axis=0)).tolist())
+    return ruled.taking(np.flatnonzero(shown.any(axis=0)).tolist())
 
 
 # ---------------------------------------------------------------------------
@@ -187,10 +195,9 @@ def _sum_or_empty() -> pl.Expr:
     return pl.when(pl.col(VALUE).is_not_null().any()).then(pl.col(VALUE).sum())
 
 
-def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None, total: pl.Expr,
-            ) -> tuple[pl.DataFrame, list[str]]:
+def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None) -> tuple[pl.DataFrame, list[str]]:
     """The table's cells after the 'm', 'y' and 'z' rules, and the summed levels a title names: every one but an 'm'
-    row level with one member, whose sum changes nothing (a 'y' / 'z' level is weighted, so it is named).  *total*: the sum."""
+    row level with one member, whose sum changes nothing (a 'y' / 'z' level is weighted, so it is named)."""
     frame, labels = table.frame, table.labels
     over = [level for level in labels.levels if rule[level] in _SUM_RULES]
     if not over:
@@ -200,7 +207,7 @@ def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None
     # 'y' and 'z' weight the periods; on another level (one that is a total already) they are a plain sum.
     if "period" in table.row_levels and rule["period"] in "yz":
         frame = _weighted(table, weights, mean=rule["period"] == "z")
-    return _collapsed(frame, [level for level in labels.levels if level not in over], total), named
+    return _collapsed(frame, [level for level in labels.levels if level not in over], _sum_or_empty()), named
 
 
 def _weighted(table: LongTable, weights: pl.DataFrame | None, *, mean: bool) -> pl.DataFrame:
@@ -276,8 +283,8 @@ def _table_labels(table: LongTable, level: str, kind: str) -> list[str]:
 
 
 def _pivoted(frame: pl.DataFrame, on_axis: list[str], on_series: list[str], row_levels: list[str], table_rows: pl.DataFrame,
-             ) -> tuple[pl.DataFrame, list[tuple[str, ...]], np.ndarray]:
-    """``(rows, series, values)`` of the cells *frame*: the rows in the order the levels *row_levels* have in the table's
+             ) -> tuple[pl.DataFrame, list[tuple[str, ...]], np.ndarray, np.ndarray]:
+    """``(rows, series, values, is a cell)`` of the cells *frame*: the rows in the order the levels *row_levels* have in the table's
     rows *table_rows*, the series as they come.  Without a level on one side there is one row, or one series, without a
     label."""
     cells = frame.with_columns(pl.lit("").alias("sum")) if not on_axis else frame
@@ -296,8 +303,11 @@ def _pivoted(frame: pl.DataFrame, on_axis: list[str], on_series: list[str], row_
     else:
         cells, series = cells.with_columns(pl.lit(0).alias("__j")), [()]
     values = np.full((len(rows), len(series)), np.nan)
-    values[cells["__i"].to_numpy(), cells["__j"].to_numpy()] = cells[VALUE].fill_null(np.nan).to_numpy()
-    return rows, series, values
+    at = cells["__i"].to_numpy(), cells["__j"].to_numpy()
+    values[at] = cells[VALUE].fill_null(np.nan).to_numpy()
+    is_cell = np.zeros(values.shape, dtype=bool)
+    is_cell[at] = True
+    return rows, series, values, is_cell
 
 
 def with_timeline_gaps(ruled: RuledTable, breaks: Collection[tuple[str, str]], gap_rows: int,

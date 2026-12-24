@@ -187,7 +187,7 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, templ
     row_labels = ruled.rows.rows()
     for sub in subs:
         own = [i for i, key in enumerate(drawn) if key[0] == sub]
-        rows = np.flatnonzero(~np.isnan(values[:, own]).all(axis=1)).tolist()
+        rows = np.flatnonzero(ruled.slots[:, [c for i in own for c in columns[drawn[i]]]].any(axis=1)).tolist()
         if not rows:
             continue
         color_label = None if at_color is None else ruled.series[min(c for i in own for c in columns[drawn[i]])][at_color]
