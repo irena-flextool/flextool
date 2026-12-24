@@ -5,16 +5,16 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import pandas as pd
 import polars as pl
 
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
-from flextool.plot_outputs.format_helpers import DrawnTable
+from flextool.plot_outputs.format_helpers import DrawnTable, frame_table
 from flextool.plot_outputs.plan._model import PlotPlan
 from flextool.plot_outputs.plan._selectors import _select_bar_rows, _select_columns
 from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _build_stack_figure, item_label
 
 if TYPE_CHECKING:
-    import pandas as pd
     from matplotlib.figure import Figure
 
 
@@ -40,8 +40,16 @@ def positive_items(plan: PlotPlan) -> set[str]:
 
 
 def subplot_tables(plan: PlotPlan, spec_indices: list[int], window: slice = slice(None)) -> list[DrawnTable]:
-    """The data drawn in the subplots at the positions *spec_indices* of the time chart *plan*, for its CSV.  A series is
-    named by its item; the one line of a subplot without a line level by the subplot."""
+    """The data drawn in the subplots at the positions *spec_indices* of *plan*, for its CSV.  A series of a time chart is
+    named by its item; the one line of a subplot without a line level by the subplot.  *window*: the rows of a time
+    chart."""
+    if plan.chart_type == 'bar':
+        out = []
+        for title, frame in subplot_frames(plan, spec_indices):
+            if isinstance(frame.columns, pd.MultiIndex) and 0 < len(plan.sub_levels) < frame.columns.nlevels:
+                frame = frame.droplevel(plan.sub_levels, axis=1)        # it is in the title
+            out.append(frame_table(title, frame))
+        return out
     rows = plan.row_labels()[window].rows()
     return [DrawnTable(sub.title, plan.row_levels, rows,
                        [' | '.join(item or plan.subplots[idx].values) for item in sub.items], sub.values.T.tolist())

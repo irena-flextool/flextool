@@ -179,21 +179,12 @@ def plan_figures(plan, window: tuple[int, int] | None) -> Iterator[tuple[object,
 
     The rows are the ones ``write_plot_data_csv`` writes for a PNG: the subplot's level is in the title, not in the
     column headers, and the all-empty bar rows of a subplot are left out."""
-    from flextool.plot_outputs.format_helpers import frame_table, plot_data_rows
+    from flextool.plot_outputs.format_helpers import plot_data_rows
     from flextool.plot_outputs.plan import build_figure_from_plan
-    from flextool.plot_outputs.plan._render import subplot_frames, subplot_tables
+    from flextool.plot_outputs.plan._render import subplot_tables
 
+    rows = slice(None) if window is None else slice(*window)
     for index in range(plan.total_file_count):
         figure = build_figure_from_plan(plan, index, window)
-        if figure is None:
-            continue
-        if plan.chart_type != "bar":
-            rows = slice(None) if window is None else slice(*window)
+        if figure is not None:
             yield figure, plot_data_rows(subplot_tables(plan, plan.file_batches[index], rows))
-            continue
-        batch = []
-        for title, frame in subplot_frames(plan, plan.file_batches[index]):
-            if isinstance(frame.columns, pd.MultiIndex) and 0 < len(plan.sub_levels) < frame.columns.nlevels:
-                frame = frame.droplevel(plan.sub_levels, axis=1)
-            batch.append(frame_table(title, frame))
-        yield figure, plot_data_rows(batch)

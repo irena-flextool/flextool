@@ -6,12 +6,9 @@ Entry point for the plot_outputs module.
 
 plot_dict_of_dataframes() — public entry point
   - Parses settings into PlotConfig
-  - Draws the time charts from their plans (the plan package)
-  - Applies the dimension rules of the bar charts (sum, average, stack, unstack) and dispatches to plot_bars
+  - Computes the plans of every plot (the plan package) and draws the image files from them
 
 prepare_plot_data() — public, returns Figures without saving
-  - Processes one DataFrame + PlotConfig
-  - Returns list of (filename_stem, Figure) pairs
 """
 import os
 from pathlib import Path
@@ -23,16 +20,11 @@ import matplotlib.pyplot as plt
 import logging
 from flextool import project_paths
 from flextool.common_utils.viewer_failures import ViewerFailures
-from flextool.plot_outputs.dimension_rules import is_time_chart
 from flextool.plot_outputs.format_helpers import generate_split_filename, write_plot_data_csv
 from flextool.plot_outputs.config import (
-    PLOT_FIELD_NAMES, REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, default_axis_label_for, flatten_new_format,
+    PLOT_FIELD_NAMES, REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, flatten_new_format,
 )
-from flextool.plot_outputs.unit_labels import AxisLabeler, fill_default
-from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
-from flextool.plot_outputs.plot_bars import build_bar_figures
-from flextool.plot_outputs.plan._time_plan import plot_title as rules_title
-from flextool.plot_outputs.color_template import load_color_template, plot_settings_write_plot_data
+from flextool.plot_outputs.color_template import plot_settings_write_plot_data
 
 logger = logging.getLogger(__name__)
 logging.getLogger('matplotlib.category').disabled = True
@@ -595,156 +587,24 @@ def prepare_plot_data(
     result_key: str | None = None,
     unit_ctx=None,
 ) -> tuple[list[tuple[str, plt.Figure]], int]:
-    """Process one result DataFrame through dimension rules and build Figures.
+    """The figures of the plans of one result with one plot configuration, as the result viewer draws them; the time
+    charts over the rows *plot_rows*.
 
-    Returns (figures, total_file_count) where figures is a list of
-    (filename_stem, Figure) pairs -- one per file split.
-    When only_file_index is None, figures has all file splits.
-    When only_file_index is set, figures has at most 1 element.
-    Figures are NOT saved or closed; the caller is responsible for that.
-    With *keep_plot_data*, each Figure carries the data drawn into it as
-    ``flextool_plot_batch`` (see :func:`format_helpers.write_plot_data_csv`).
-    The unit tokens of the axis labels are filled for MWh, or per subplot from
-    the nodes of *result_key*'s data when *unit_ctx* (a
-    :class:`~flextool.process_outputs._output_meta.UnitContext`, or one per
-    compared scenario) has a node in another unit
-    (:mod:`flextool.plot_outputs.unit_labels`).
+    Returns ``(figures, number of files)`` where figures is a list of (title, Figure) pairs, one per file; with
+    *only_file_index*, that file only.  Figures are NOT saved or closed; the caller is responsible for that.
+    With *keep_plot_data*, each Figure carries the data drawn into it as ``flextool_plot_batch`` (see
+    :func:`format_helpers.write_plot_data_csv`).  The unit tokens of the axis labels are filled for MWh, or per subplot
+    from the nodes of *result_key*'s data when *unit_ctx* (a :class:`~flextool.process_outputs._output_meta.UnitContext`,
+    or one per compared scenario) has a node in another unit (:mod:`flextool.plot_outputs.unit_labels`).
     """
-    if df.empty:
-        return [], 0
-
-    cfg = plot_config
-    if is_time_chart(cfg):
-        return _time_figures(df, cfg, plot_name or cfg.plot_name or 'plot', plot_rows, break_times, only_file_index,
-                             period_weights, color_path, keep_plot_data, result_key, unit_ctx)
-    from flextool.process_outputs._plot_frames import table_labels
-
-    labeler = AxisLabeler.build(result_key, unit_ctx, lambda: table_labels(df), cfg)
-    xlabel_cfg = cfg.xlabel if labeler is not None else fill_default(cfg.xlabel)
-    ylabel_cfg = cfg.ylabel if labeler is not None else fill_default(cfg.ylabel)
-    result_name = plot_name or cfg.plot_name or 'plot'
-    axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
-
-    # Load color template once so build_*_figures can apply template colors
-    # consistently (matching what the plan package's _compute_*_plan path does).
-    color_tmpl = load_color_template(color_path)
-    color_category = cfg.color_category if cfg is not None else None
-    color_entity_class = cfg.color_entity_class if cfg is not None else None
-
-    dim_result = _apply_dimension_rules(df, cfg, period_weights=period_weights)
-    if dim_result is None:
-        return [], 0
-    df_processed, rules, summed_dimensions, averaged_dimensions = dim_result
-
-    # Level indices for each plot role (in the column MultiIndex)
-    col_rules = rules[df_processed.index.nlevels:]
-    grouped_bar_levels = [i for i, c in enumerate(col_rules) if c == 'g']
-    stack_levels = [i for i, c in enumerate(col_rules) if c == 's']
-    expand_axis_levels = [i for i, c in enumerate(col_rules) if c == 'e']
-    subplot_levels = [i for i, c in enumerate(col_rules) if c == 'u']
-    file_levels = [i for i, c in enumerate(col_rules) if c == 'f']
-
-    plot_title = rules_title(result_name, summed_dimensions, averaged_dimensions)
-
-    # Determine file-dimension members (outer split)
-    if file_levels:
-        if len(file_levels) == 1:
-            all_file_members: list = (
-                df_processed.columns.get_level_values(file_levels[0]).unique().tolist()
-            )
-        else:
-            fm_df = (
-                df_processed.columns.to_frame().iloc[:, file_levels].drop_duplicates()
-            )
-            all_file_members = [tuple(row) for row in fm_df.values]
-    else:
-        all_file_members = [None]
-
-    # Resolve shared axis bounds
-    axis_bounds = _resolve_shared_axis_bounds(
-        df_processed, axis_bounds, stack_levels, subplot_levels,
-        cfg.always_include_zero_in_axis,
-    )
-
-    figures: list[tuple[str, plt.Figure]] = []
-    total_file_count = 0
-
-    for file_member in all_file_members:
-        fm_result = _process_file_member(
-            df_processed, file_member, file_levels, plot_title,
-            grouped_bar_levels, stack_levels, expand_axis_levels, subplot_levels,
-        )
-        if fm_result is None:
-            continue
-        (df_fm, effective_plot_name, member_str,
-         fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels, fm_subplot_levels) = fm_result
-        fm_labeler = (labeler.for_file_member(
-            file_member, [df_processed.columns.names[i] for i in file_levels])
-            if labeler is not None else None)
-
-        # Simple bar colored by the file-split entity: restore the file
-        # member's value so the whole file gets that group's color.
-        if color_entity_class:
-            file_level_names = [df_processed.columns.names[i] for i in file_levels]
-            df_fm = reattach_file_level_for_color(
-                df_fm, file_member, file_level_names, color_entity_class)
-
-        # Drop all-zero columns and rows when skip_data_with_only_zeroes is enabled (solver noise is exactly 0)
-        if cfg.skip_data_with_only_zeroes:
-            df_fm = df_fm.loc[:, (df_fm.abs() > 0).any()]
-            df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
-            if df_fm.empty:
-                continue
-
-        # Apply unit conversion multiplier
-        if cfg.multiply_by is not None:
-            df_fm = df_fm * cfg.multiply_by
-
-        # Determine max items
-        default_max_items = 10
-        max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else default_max_items
-
-        figs, count = build_bar_figures(
-            df_fm, effective_plot_name, '',
-            fm_stack_levels, fm_expand_axis_levels,
-            fm_subplot_levels, fm_grouped_bar_levels,
-            legend_position=cfg.legend,
-            subplots_per_row=cfg.subplots_per_row,
-            xlabel=xlabel_cfg, ylabel=ylabel_cfg,
-            bar_orientation=cfg.bar_orientation,
-            base_bar_length=cfg.base_length,
-            value_label=cfg.value_label,
-            axis_bounds=axis_bounds,
-            axis_tick_format=cfg.axis_tick_format,
-            always_include_zero_in_axis=cfg.always_include_zero_in_axis,
-            max_items_per_plot=max_items,
-            max_subplots_per_file=cfg.max_subplots_per_file,
-            max_items_per_subplot_column=cfg.max_items_per_subplot_column,
-            skip_data_with_only_zeroes=cfg.skip_data_with_only_zeroes,
-            only_file_index=only_file_index,
-            color_template=color_tmpl,
-            category=color_category,
-            entity_class=color_entity_class,
-            keep_plot_data=keep_plot_data,
-            axis_units=fm_labeler,
-            subplot_order=cfg.subplot_order,
-        )
-        total_file_count += count
-        figures.extend(figs)
-
-    return figures, total_file_count
-
-
-def _time_figures(
-    df: pd.DataFrame, cfg: PlotConfig, plot_name: str, plot_rows: tuple[int, int], break_times,
-    only_file_index: int | None, period_weights, color_path: Path | None, keep_plot_data: bool, result_key: str | None,
-    unit_ctx,
-) -> tuple[list[tuple[str, plt.Figure]], int]:
-    """:func:`prepare_plot_data` of a time chart: the figures of its plans, the hourly ones over the rows *plot_rows*."""
     from flextool.plot_outputs.plan import compute_member_plans
     from flextool.plot_outputs.plan._render import build_figure_from_plan, file_title, subplot_tables
 
-    plans = compute_member_plans(df, cfg, plot_name, break_times, period_weights, color_path, result_key, unit_ctx)
+    if df.empty:
+        return [], 0
+    cfg = plot_config
+    plans = compute_member_plans(df, cfg, plot_name or cfg.plot_name or 'plot', break_times, period_weights, color_path,
+                                 result_key, unit_ctx)
     files = [(plan, i) for plan in plans for i in range(plan.total_file_count)]
     window = rows_window(cfg, plot_rows)
     figures = []
@@ -752,6 +612,8 @@ def _time_figures(
         if only_file_index is not None and number != only_file_index:
             continue
         fig = build_figure_from_plan(plan, i, window)
+        if fig is None:
+            continue
         if keep_plot_data:
             fig.flextool_plot_batch = subplot_tables(
                 plan, plan.file_batches[i], slice(None) if window is None else slice(*window))
@@ -852,21 +714,6 @@ def plot_dict_of_dataframes(results_dict, plot_dir, plot_settings,
                 del filtered['axis_scale_min_max']
             variant = filtered.pop('variant', None)
             cfg = PlotConfig(**filtered)
-
-            # Variant letter for the value-axis unit: an explicit ``variant``
-            # override wins, else derive from the sub-config name so the ``a``
-            # (sum_periods → total, ``/a`` stripped) and ``w`` (chunks →
-            # weekly) variants get the adjusted unit rather than the base.
-            variant_letter = variant
-            if variant_letter is None:
-                variant_letter = {
-                    'chunks': 'w', 'sum_periods': 'a',
-                }.get(setting_name)
-
-            # Default the y-axis label to the output's unit (single source:
-            # the metadata catalog) when the user has not set one explicitly.
-            if cfg.ylabel is None:
-                cfg.ylabel = default_axis_label_for(key, variant_letter)
 
             # Plot title: explicit plot_name > entry name > result key
             plot_name = cfg.plot_name or entry_name or key

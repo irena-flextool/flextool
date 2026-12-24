@@ -135,13 +135,15 @@ def test_result_viewer_plan_draws_the_same_legend(tmp_path) -> None:
     _assert_colors(_legend_colors(build_figure_from_plan(plan, 0, (0, 2)).axes[0]), EXPECTED_G1)
 
 
-def test_period_bars_use_the_names_and_colors() -> None:
-    from flextool.plot_outputs.plot_bars import build_bar_figures
+def test_period_bars_use_the_names_and_colors(tmp_path) -> None:
+    from flextool.plot_outputs.config import PlotConfig
+    from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
 
-    df = _frame().groupby(level="period").sum()
-    figs, _ = build_bar_figures(df, "NodeGroup dispatch", "", [1, 2], [], sub_levels=[0], legend_position="all",
-                                bar_orientation="vertical", color_template=_template(), category="nodegroup_flows")
-    ax = figs[0][1].axes[0]
+    cfg = PlotConfig(map_dimensions_for_plots=["d_gpe", "b_uss"], color_category="nodegroup_flows", legend="all",
+                     bar_orientation="vertical")
+    plan = compute_live_plan(_frame().groupby(level="period").sum(), cfg, "NodeGroup dispatch",
+                             color_path=_settings(tmp_path))
+    ax = build_figure_from_plan(plan).axes[0]
     assert ax.get_legend().get_title().get_text() == ""
     _assert_colors(_legend_colors(ax), EXPECTED_G1)
 

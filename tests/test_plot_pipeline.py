@@ -413,15 +413,9 @@ class TestPeriodOrdering:
         )
 
     def test_horizontal_periods_top_to_bottom(self):
-        from flextool.plot_outputs.plot_bars import build_bar_figures
-
         periods = ["y2019", "y2020", "y2030", "y2040", "y2050"]
         df = self._period_df(periods)
-        figs, _ = build_bar_figures(
-            df, "test", "",
-            stack_levels=[], expand_axis_levels=[],
-            bar_orientation="horizontal", base_bar_length=4,
-        )
+        figs, _ = prepare_plot_data(df, PlotConfig(map_dimensions_for_plots=["d_x", "b_x"], bar_orientation="horizontal"), "test")
         ax = figs[0][1].axes[0]
         pairs = sorted(
             zip([t.get_text() for t in ax.get_yticklabels()], ax.get_yticks()),
@@ -431,15 +425,9 @@ class TestPeriodOrdering:
         assert ordered_labels == periods
 
     def test_vertical_periods_left_to_right(self):
-        from flextool.plot_outputs.plot_bars import build_bar_figures
-
         periods = ["y2019", "y2020", "y2030", "y2040", "y2050"]
         df = self._period_df(periods)
-        figs, _ = build_bar_figures(
-            df, "test", "",
-            stack_levels=[], expand_axis_levels=[],
-            bar_orientation="vertical", base_bar_length=4,
-        )
+        figs, _ = prepare_plot_data(df, PlotConfig(map_dimensions_for_plots=["d_x", "b_x"], bar_orientation="vertical"), "test")
         ax = figs[0][1].axes[0]
         pairs = sorted(
             zip([t.get_text() for t in ax.get_xticklabels()], ax.get_xticks()),
@@ -451,8 +439,6 @@ class TestPeriodOrdering:
     def test_vertical_expand_axis_groups_left_to_right(self):
         """Groups should be placed left-to-right; periods within each group
         should also be left-to-right."""
-        from flextool.plot_outputs.plot_bars import build_bar_figures
-
         periods = ["y2019", "y2020", "y2030"]
         cols = pd.MultiIndex.from_product(
             [["scA", "scB"], ["e1", "e2"]], names=["scen", "item"],
@@ -462,11 +448,8 @@ class TestPeriodOrdering:
             index=pd.Index(periods, name="period"),
             columns=cols,
         )
-        figs, _ = build_bar_figures(
-            df, "test", "",
-            stack_levels=[1], expand_axis_levels=[0],
-            bar_orientation="vertical", base_bar_length=4,
-        )
+        figs, _ = prepare_plot_data(
+            df, PlotConfig(map_dimensions_for_plots=["d_ge", "b_es"], bar_orientation="vertical"), "test")
         ax = figs[0][1].axes[0]
         # Tick labels in ascending x order
         pairs = sorted(
@@ -484,8 +467,6 @@ class TestPeriodOrdering:
         assert group_parts[3:] == ["scB"] * 3
 
     def test_horizontal_expand_axis_groups_top_to_bottom(self):
-        from flextool.plot_outputs.plot_bars import build_bar_figures
-
         periods = ["y2019", "y2020", "y2030"]
         cols = pd.MultiIndex.from_product(
             [["scA", "scB"], ["e1", "e2"]], names=["scen", "item"],
@@ -495,11 +476,8 @@ class TestPeriodOrdering:
             index=pd.Index(periods, name="period"),
             columns=cols,
         )
-        figs, _ = build_bar_figures(
-            df, "test", "",
-            stack_levels=[1], expand_axis_levels=[0],
-            bar_orientation="horizontal", base_bar_length=4,
-        )
+        figs, _ = prepare_plot_data(
+            df, PlotConfig(map_dimensions_for_plots=["d_ge", "b_es"], bar_orientation="horizontal"), "test")
         ax = figs[0][1].axes[0]
         pairs = sorted(
             zip([t.get_text() for t in ax.get_yticklabels()], ax.get_yticks()),
