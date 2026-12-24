@@ -94,3 +94,50 @@ def test_an_item_without_values_keeps_its_place_in_the_legend() -> None:
     """Unit b has only zeroes in subplot n1: no bar, but the legend stays a, b, c."""
     df = _table({("a", "n1"): [1, 1], ("b", "n1"): [0, 0], ("c", "n1"): [2, 2]}, ["unit", "node"])
     assert _legend(build_figure_from_plan(_plan(df, "d_ee", "b_gu")).axes[0]) == ["a", "b", "c"]
+
+
+# ---------------------------------------------------------------------------
+#  Stacks
+# ---------------------------------------------------------------------------
+
+#: One period with the parts a = 1 and b = 2 above zero, m = 4 in subplot n1 and -4 in n2, c = -3 and d = -5 below.
+STACK = {("n1", "a"): [1.0], ("n1", "b"): [2.0], ("n1", "m"): [4.0], ("n1", "c"): [-3.0], ("n1", "d"): [-5.0],
+         ("n2", "m"): [-4.0], ("n2", "a"): [1.0]}
+
+
+def _parts(ax, orientation: str) -> list[tuple[float, float]]:
+    """``(from, to)`` of the drawn parts along the value axis, in reading order (from the left, or from the top down)."""
+    drawn = [p for p in ax.patches if p.get_width() and p.get_height()]         # not the legend entries
+    if orientation == "horizontal":
+        parts = [(p.get_x(), p.get_x() + p.get_width()) for p in drawn]
+    else:
+        parts = [(p.get_y(), p.get_y() + p.get_height()) for p in drawn]
+    parts = [(min(p), max(p)) for p in parts]
+    return sorted(parts, reverse=orientation == "vertical")
+
+
+@pytest.mark.parametrize("legend", ["all", "shared"])
+def test_the_legend_of_a_vertical_stack_reads_from_the_top_down(legend) -> None:
+    """The table order is a, b, m, c, d: a on top (6..7), then b (4..6), m (0..4); below zero c (-3..0), then d."""
+    plan = _plan(_table(STACK, ["node", "part"], ["p1"]), "d_ep", "b_us", legend=legend, bar_orientation="vertical")
+    first, second = build_figure_from_plan(plan).axes
+    if legend == "all":
+        # With a palette per subplot the first part is the one nearest zero: m, b, a from the top down.
+        assert _legend(first) == ["m", "b", "a", "d", "c"]
+        assert _legend(second) == ["a", "m"]
+    else:
+        assert _parts(first, "vertical") == [(6, 7), (4, 6), (0, 4), (-3, 0), (-8, -3)]
+        assert _legend(second) == ["a", "b", "m", "c", "d"]     # m is positive in one subplot
+
+
+@pytest.mark.parametrize("legend", ["all", "shared"])
+def test_the_legend_of_a_horizontal_stack_reads_from_left_to_right(legend) -> None:
+    """From the left: c (-8..-5), d (-5..0); then a (0..1), b (1..3), m (3..7)."""
+    plan = _plan(_table(STACK, ["node", "part"], ["p1"]), "d_ep", "b_us", legend=legend)
+    first, second = build_figure_from_plan(plan).axes
+    assert _parts(first, "horizontal") == [(-8, -5), (-5, 0), (0, 1), (1, 3), (3, 7)]
+    if legend == "all":
+        assert _legend(first) == ["c", "d", "a", "b", "m"]
+        assert _legend(second) == ["m", "a"]
+    else:
+        assert _legend(second) == ["c", "d", "a", "b", "m"]

@@ -101,6 +101,13 @@ def stack_legend_order(outward: Iterable[tuple[str, bool]]) -> list[tuple[str, b
     return list(entries.items())
 
 
+def stacked_bar_legend_order(outward: Iterable[tuple[str, bool]], horizontal: bool) -> list[tuple[str, bool]]:
+    """:func:`stack_legend_order` of stacked bars, read as the bars are: a vertical bar from the top down, a *horizontal*
+    one from left to right, so from the outermost negative item to zero and on to the outermost positive one."""
+    entries = stack_legend_order(outward)
+    return entries[::-1] if horizontal else entries
+
+
 def build_shared_color_map(
     labels: list[str],
     *,

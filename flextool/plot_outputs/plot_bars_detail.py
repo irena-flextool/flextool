@@ -2,6 +2,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from flextool.plot_outputs.format_helpers import format_value_label
+from flextool.plot_outputs.legend_helpers import stacked_bar_legend_order
 
 # Bar geometry (inches), the single source for this module and plot_bars.py (which imports the drawing functions
 # from here, so the constants live here).
@@ -179,11 +180,12 @@ def _plot_stacked_bars(
                 _draw_bars(ax, horizontal, centres[seen], part[seen, i], SOLO_BAR_THICKNESS, start[seen, i],
                            color=colors[i])
 
-    # Legend entries (invisible bars) in the order of the stack: from left to right, or from the top down.
-    positive = [i for i in range(n_items) if (pos[:, i] > 0).any()]
-    negative = [i for i in range(n_items) if (neg[:, i] < 0).any() and i not in positive]
-    for i in negative + positive if horizontal else positive[::-1] + negative[::-1]:
-        ax.bar(0, 0, color=colors[i], label=labels[i])
+    # Legend entries (invisible bars) in the order of the parts along the bar
+    outward = [(labels[i], False) for i in range(n_items) if pos[:, i].any()]
+    outward += [(labels[i], True) for i in reversed(range(n_items)) if neg[:, i].any()]
+    color_of = dict(zip(labels, colors, strict=True))
+    for label, _ in stacked_bar_legend_order(outward, horizontal):
+        ax.bar(0, 0, color=color_of[label], label=label)
 
 
 def _plot_simple_bars(

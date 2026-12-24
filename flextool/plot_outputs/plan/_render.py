@@ -34,9 +34,11 @@ def subplot_data(plan: PlotPlan, spec_indices: list[int], window: slice = slice(
 
 
 def positive_items(plan: PlotPlan) -> set[str]:
-    """The labels of the items of the stack chart *plan* that have a positive value at some step of some subplot."""
+    """The labels of the items (stack parts) of *plan* that have a positive value at some row of some subplot."""
     largest = plan.frame.select(pl.col(pl.Float64).max()).row(0)
-    return {item_label(item) for item, value in zip(plan.series, largest, strict=True) if value is not None and value > 0}
+    n_outer = len(plan.expand_axis_level_names)
+    label = item_label if plan.chart_type != 'bar' else ' | '.join
+    return {label(item[n_outer:]) for item, value in zip(plan.series, largest, strict=True) if value is not None and value > 0}
 
 
 def bar_items_in_order(plan: PlotPlan) -> list[tuple[str, ...]]:
@@ -191,4 +193,5 @@ def build_figure_from_plan(
         skip_data_with_only_zeroes=plan.skip_data_with_only_zeroes,
         color_bar_level=plan.color_bar_level,
         category=plan.color_category,
+        positive_items=positive_items(plan),
     )

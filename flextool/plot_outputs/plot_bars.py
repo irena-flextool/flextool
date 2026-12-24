@@ -4,7 +4,7 @@ A figure is drawn from its subplots as plain data (:class:`BarSubplot`): the bar
 parts, or bars side by side) and their values.  The plans (``plan/_bar_plan.py``) say what the subplots are."""
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import NamedTuple
 
 import matplotlib.pyplot as plt
@@ -18,7 +18,7 @@ from flextool.plot_outputs.axis_helpers import (
 from flextool.plot_outputs.color_template import composite_display_label, is_composite_category
 from flextool.plot_outputs.format_helpers import _get_value_formatter, format_value_label
 from flextool.plot_outputs.legend_helpers import (
-    _format_legend_labels, _should_show_legend, estimate_legend_height, estimate_legend_width,
+    _format_legend_labels, _should_show_legend, estimate_legend_height, estimate_legend_width, stacked_bar_legend_order,
 )
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plot_bars_detail import (
@@ -491,13 +491,15 @@ def _build_bar_figure(
     skip_data_with_only_zeroes: bool = False,
     color_bar_level: str | None = None,
     category: str | None = None,
+    positive_items: Collection[str] = (),
 ) -> Figure | None:
     """Build a bar-chart Figure and return it (without saving or closing); ``None`` when its one subplot has no bars.
 
     *bar_levels*, *group_levels* and *item_levels* are the levels of the bar labels, the outer labels and the items; the items
     are *stacked* or side by side, and without item levels a label has one bar, coloured by its label on
     *color_bar_level*.  The legend of a composite color *category* (``nodegroup_flows``) shows readable names without a
-    title (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
+    title (:func:`~flextool.plot_outputs.color_template.composite_display_label`).  *positive_items*: the labels of the
+    stack parts that a shared legend lists on the positive side (those with a positive value somewhere in the plot).
     """
     composite = is_composite_category(category)
     horizontal = bar_orientation == 'horizontal'
@@ -569,8 +571,15 @@ def _build_bar_figure(
     # One legend per file, at the top-right subplot
     if legend_position == 'shared' and shared_color_map and item_levels:
         from matplotlib.patches import Patch
-        texts = [composite_display_label(label) if composite else label for label in shared_color_map]
-        _draw_bar_legend(axes[min(n_cols, n_subs) - 1], [Patch(facecolor=c) for c in shared_color_map.values()], texts,
+        entries = [(label, False) for label in shared_color_map]
+        if stacked:
+            # The order of a stack of all items: the colour map lists them from left to right, or from the top down.
+            upward = entries if horizontal else entries[::-1]
+            entries = stacked_bar_legend_order(
+                [(label, False) for label, _ in upward if label in positive_items]
+                + [(label, True) for label, _ in reversed(upward) if label not in positive_items], horizontal)
+        texts = [composite_display_label(label, negative=negative) if composite else label for label, negative in entries]
+        _draw_bar_legend(axes[min(n_cols, n_subs) - 1], [Patch(facecolor=shared_color_map[label]) for label, _ in entries], texts,
                          legend_title, layout.base_bar_length if horizontal else extent if extent > 0 else 1.0)
     fig.suptitle(plot_name, y=1 - 0.14 / fig.get_size_inches()[1], va='top')
     return fig
