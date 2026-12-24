@@ -153,6 +153,10 @@ class PlotPlan:
     # Used by the result viewer to keep y-axis stable when scrolling.
     subplot_y_ranges: list[tuple[float, float]] = field(default_factory=list)
 
+    # subplot_y_ranges as planned, kept when the ranges of other scenarios are added to them
+    # (shared_manifest.apply_manifest_to_plan; never saved).
+    own_y_ranges: list[tuple[float, float]] | None = None
+
     # Bar-specific: the levels of the stack parts, of the outer bar labels, and of the bars side by side
     stack_level_names: list[str] = field(default_factory=list)
     expand_axis_level_names: list[str] = field(default_factory=list)

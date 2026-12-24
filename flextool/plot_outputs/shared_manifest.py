@@ -21,6 +21,7 @@ Schema
 .. code-block:: json
 
     {
+      "plan_version": <PLAN_SCHEMA_VERSION>,
       "<result_key>": {
         "<sub_config>": {
           "<subplot_key>": {
@@ -31,9 +32,11 @@ Schema
       }
     }
 
-``<subplot_key>`` is chosen as the subplot *title*.  See the comment on
-:meth:`ManifestAccumulator.add_plan` for the rationale and the fallback
-used for untitled (single-subplot) plans.
+``<subplot_key>`` (:func:`_subplot_key`) is the subplot *title*; for a part of a
+split subplot (``n1_1``) also the items it shows, since another scenario, or an
+edit of the order in the plot settings, can put other items in the part of that
+name.  A file of another plan version is ignored without a message: its plots
+could show something else under the same title.
 
 Bar-chart plans are intentionally skipped — bars don't use time-scrolling
 so cross-scenario y-axis stability isn't a concern for them.
@@ -43,13 +46,6 @@ Atomicity
 :meth:`ManifestAccumulator.write` serialises via a temp-file + rename so
 concurrent readers (e.g. the viewer polling the file) never observe a
 half-written JSON document.
-
-Backward compatibility
-----------------------
-An older version of this module stored bounds as 2-element lists directly
-under the subplot title (``{"subplot": [min, max]}``).  Such entries are
-silently ignored on load — the next batch run rewrites the file in the
-new per-scenario schema.
 """
 
 from __future__ import annotations
@@ -73,6 +69,20 @@ logger = logging.getLogger(__name__)
 # subplot levels are present).  These plans always have exactly one
 # subplot, so a single sentinel per (result_key, sub_config) is safe.
 _UNTITLED_KEY = "<untitled>"
+
+#: The key beside the result keys that holds the version of the plans the ranges come from.
+_VERSION_KEY = "plan_version"
+
+
+def _subplot_key(plan: "PlotPlan", index: int) -> str:
+    """The key of subplot *index* of *plan* in the manifest: its title, and for a part of a split subplot the items it
+    shows too."""
+    subplot = plan.subplots[index]
+    if subplot.title is None:
+        return _UNTITLED_KEY
+    if subplot.title == " | ".join(subplot.values) or not any(plan.series[i] for i in subplot.series):
+        return subplot.title
+    return f"{subplot.title} [{', '.join(sorted(' | '.join(plan.series[i]) for i in subplot.series))}]"
 
 
 class ManifestAccumulator:
@@ -122,7 +132,7 @@ class ManifestAccumulator:
     ) -> None:
         """Record one plan's subplot_y_ranges under *scenario_name*.
 
-        Subplot keying: we use the subplot *title*.  Rationale:
+        Subplot keying (:func:`_subplot_key`): we use the subplot *title*.  Rationale:
 
         - ``title`` is a plain string or ``None`` — directly JSON-safe.
         - When the same entity is present in two scenarios, the title is
@@ -178,8 +188,8 @@ class ManifestAccumulator:
         result_entry = self._data.setdefault(result_key, {})
         sub_entry = result_entry.setdefault(sub_config, {})
 
-        for subplot, (lo, hi) in zip(plan.subplots, ranges):
-            key = _UNTITLED_KEY if subplot.title is None else subplot.title
+        for i, (lo, hi) in enumerate(ranges):
+            key = _subplot_key(plan, i)
             try:
                 lo_f = float(lo)
                 hi_f = float(hi)
@@ -243,16 +253,13 @@ class ManifestAccumulator:
     def _load_existing(self) -> None:
         """Seed the accumulator from an on-disk manifest if present.
 
-        Tolerant of malformed files and the legacy flat schema — anything
-        that doesn't fit the four-level per-scenario layout is silently
-        dropped.  A corrupt previous write can't permanently break the
-        next batch run; a legacy manifest is simply ignored and will be
-        rewritten in the new schema on the next :meth:`write`.
+        Tolerant of malformed files — anything that doesn't fit the
+        four-level per-scenario layout is silently dropped.  A corrupt
+        previous write can't permanently break the next batch run.
         """
         loaded = load_axis_bounds_manifest(self.project_path)
         if loaded is None:
             return
-        saw_legacy = False
         # Shape-validate as we copy in so downstream code can trust the structure.
         for rk, rk_val in loaded.items():
             if not isinstance(rk_val, dict):
@@ -263,12 +270,6 @@ class ManifestAccumulator:
                     continue
                 sc_entry: dict[str, dict[str, list[float]]] = {}
                 for sp, sp_val in sc_val.items():
-                    # Legacy schema: sp_val is a 2-element list [lo, hi].
-                    # Ignore (and flag) — the per-scenario attribution is
-                    # missing, so there's no safe way to retain it.
-                    if isinstance(sp_val, (list, tuple)):
-                        saw_legacy = True
-                        continue
                     if not isinstance(sp_val, dict):
                         continue
                     scen_entry: dict[str, list[float]] = {}
@@ -291,13 +292,6 @@ class ManifestAccumulator:
                     rk_entry[str(sc)] = sc_entry
             if rk_entry:
                 self._data[str(rk)] = rk_entry
-        if saw_legacy:
-            logger.warning(
-                "Shared axis manifest %s uses the legacy (pre-per-scenario) "
-                "schema; those entries are being dropped and will be "
-                "rewritten on the next batch run.",
-                self._manifest_path,
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -307,8 +301,8 @@ class ManifestAccumulator:
 def load_axis_bounds_manifest(project_path: Path) -> dict | None:
     """Load the shared axis-bounds manifest for *project_path*.
 
-    Returns the parsed JSON object (a nested ``dict``) or ``None`` when the
-    manifest does not exist, cannot be read, or is malformed.  The function
+    Returns the ranges (a nested ``dict`` by result key) or ``None`` when the
+    manifest does not exist, is of another plan version, cannot be read, or is malformed.  The function
     never raises — a corrupt or missing manifest simply means "no
     cross-scenario axis data available", and the viewer falls back to the
     per-plan y-ranges.
@@ -336,7 +330,18 @@ def load_axis_bounds_manifest(project_path: Path) -> dict | None:
             manifest_path,
         )
         return None
+    from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION
+
+    if loaded.pop(_VERSION_KEY, None) != PLAN_SCHEMA_VERSION:
+        return None
     return loaded
+
+
+def manifest_document(data: dict) -> dict:
+    """The ranges *data* as they are written to the file: with the version of the plans they come from."""
+    from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION
+
+    return {_VERSION_KEY: PLAN_SCHEMA_VERSION, **data}
 
 
 def apply_manifest_to_plan(
@@ -346,80 +351,43 @@ def apply_manifest_to_plan(
     sub_config: str,
     scenarios: set[str] | list[str] | None = None,
 ) -> bool:
-    """Override ``plan.subplot_y_ranges`` with values from *manifest*.
+    """Set ``plan.subplot_y_ranges`` to ranges that hold the plan's own data and that of the scenarios *scenarios* in
+    *manifest*.
 
-    Mutates *plan* in-place.  Returns ``True`` when at least one subplot
-    range was replaced, ``False`` when nothing changed (missing manifest,
-    bar plan, no matching entry, filtered-out scenarios, etc.).
+    Mutates *plan* in-place, and keeps its own ranges in ``plan.own_y_ranges``, so that a later call with other scenarios
+    starts from them again.  Returns ``True`` when the ranges differ from before the call.  Bar-chart plans are skipped
+    (matching the writer).
 
     *scenarios* controls which scenarios contribute to the union:
 
-    - ``None`` — union over *all* scenarios present in the manifest (the
+    - ``None`` — *all* scenarios present in the manifest (the
       full cross-scenario fallback).  Use this only when the caller has
       no explicit scope; in the result viewer's comparison mode the
       caller should always pass the **viewer scenarios** set so the y-axis
       stays frozen while the user toggles individual scenarios.
-    - A non-empty ``set``/``list`` — union only over the named scenarios.
-    - An empty ``set``/``list`` — no scenarios to union from; the call
-      becomes a no-op (the plan's per-scenario y-ranges remain in effect).
+    - A non-empty ``set``/``list`` — only the named scenarios.
+    - An empty ``set``/``list`` — none: the plan's own ranges.
 
-    Subplot keying: for the title of each of ``plan.subplots``, if the manifest has a per-scenario map
-    keyed by that title (with ``None`` mapped to ``_UNTITLED_KEY`` exactly
-    as the writer does), the entries for the active scenarios are unioned
-    and written to ``plan.subplot_y_ranges`` at the matching index.
-    Subplots without a manifest entry keep their per-scenario range.
-
-    Bar-chart plans are skipped (matching the writer).  Legacy flat-schema
-    entries (``list``/``tuple`` instead of per-scenario ``dict``) are
-    ignored — the next batch run rewrites them.  Extra entries in the
-    manifest that don't correspond to any subplot in *plan* are ignored.
+    An entry of the manifest is used only for a subplot that shows the same (:func:`_subplot_key`); a subplot without one keeps
+    its own range, as all do without a manifest.
     """
-    if manifest is None or plan is None:
+    if plan is None or plan.chart_type == "bar" or not plan.subplots:
         return False
-    if plan.chart_type == "bar":
-        return False
-    if not plan.subplots:
-        return False
-    # Normalise scenarios into a set (or None) for fast membership checks.
-    scenarios_set: set[str] | None
-    if scenarios is None:
-        scenarios_set = None
-    else:
-        scenarios_set = set(scenarios)
-        if not scenarios_set:
-            return False
-    sub_entry = manifest.get(result_key)
-    if not isinstance(sub_entry, dict):
-        return False
-    title_map = sub_entry.get(sub_config)
-    if not isinstance(title_map, dict):
-        return False
-
-    # Pad subplot_y_ranges if shorter than the subplots so we can
-    # overwrite any index.  (In practice they are parallel lists, but the
-    # plan file format is JSON — defend against asymmetric loads.)
-    ranges: list[tuple[float, float]] = [
-        tuple(r) for r in plan.subplot_y_ranges
-    ]
-    while len(ranges) < len(plan.subplots):
-        ranges.append((0.0, 0.0))
-
-    changed = False
-    for i, subplot in enumerate(plan.subplots):
-        key = _UNTITLED_KEY if subplot.title is None else subplot.title
-        scen_map = title_map.get(key)
-        if not isinstance(scen_map, dict) or not scen_map:
-            # Missing, legacy (list/tuple), or empty — no override.
-            continue
-        new_range = _union_scenarios(scen_map, scenarios_set)
-        if new_range is None:
-            continue
-        if ranges[i] != new_range:
-            ranges[i] = new_range
-            changed = True
-
-    if changed:
-        plan.subplot_y_ranges = ranges
+    if plan.own_y_ranges is None:
+        plan.own_y_ranges = [tuple(r) for r in plan.subplot_y_ranges]
+    scenarios_set = None if scenarios is None else set(scenarios)
+    sub_entry = (manifest or {}).get(result_key)
+    title_map = sub_entry.get(sub_config) if isinstance(sub_entry, dict) else None
+    ranges = list(plan.own_y_ranges)
+    if isinstance(title_map, dict):
+        ranges += [(0.0, 0.0)] * (len(plan.subplots) - len(ranges))     # a range for every subplot, whatever the plan has
+        for i, (lo, hi) in enumerate(ranges):
+            scen_map = title_map.get(_subplot_key(plan, i))
+            others = _union_scenarios(scen_map, scenarios_set) if isinstance(scen_map, dict) else None
+            if others is not None:
+                ranges[i] = (min(lo, others[0]), max(hi, others[1]))
+    changed = ranges != plan.subplot_y_ranges
+    plan.subplot_y_ranges = ranges
     return changed
 
 
@@ -456,8 +424,7 @@ def _union_scenarios(
 def filter_manifest_to_scenarios(data: dict, keep) -> dict:
     """A copy of the manifest *data* with only the scenarios (run folders) in *keep*.
 
-    Empty subplot / sub_config / result_key entries are pruned, and legacy flat entries (no scenario dimension,
-    so no telling which run they came from) are dropped.  Used by the project export, so a package does not carry
+    Empty subplot / sub_config / result_key entries are pruned.  Used by the project export, so a package does not carry
     the names and value ranges of runs left out of it.
     """
     keep = set(keep)
@@ -515,7 +482,6 @@ def remove_scenario_from_manifest(
                 continue
             for subplot_key in list(subplot_map.keys()):
                 scen_map = subplot_map.get(subplot_key)
-                # Legacy flat entries have no scenario dimension; skip.
                 if not isinstance(scen_map, dict):
                     continue
                 if scenario_name in scen_map:
@@ -572,7 +538,7 @@ def _atomic_write_manifest(manifest_path: Path, data: dict) -> None:
         tmp_path = Path(tmp_path)
         try:
             with open(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, sort_keys=True)
+                json.dump(manifest_document(data), f, indent=2, sort_keys=True)
             tmp_path.replace(manifest_path)
         except BaseException:
             tmp_path.unlink(missing_ok=True)

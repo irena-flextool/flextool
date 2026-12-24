@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from flextool.plot_outputs.plan import PlotPlan, Subplot
+from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION, PlotPlan, Subplot
 from flextool.plot_outputs.shared_manifest import (
     ManifestAccumulator,
     _UNTITLED_KEY,
@@ -269,7 +269,7 @@ class TestWrite:
         assert not (tmp_path / "output_parquet" / "_shared").exists()
 
         data = json.loads(manifest_path.read_text())
-        assert data == {"rk": {"cfg": {"A": {"s1": [0.0, 10.0]}}}}
+        assert data == {"plan_version": PLAN_SCHEMA_VERSION, "rk": {"cfg": {"A": {"s1": [0.0, 10.0]}}}}
 
     def test_write_is_atomic(self, tmp_path: Path, monkeypatch):
         """Temp file should never be left behind after a successful write."""
@@ -323,6 +323,7 @@ class TestWrite:
         manifest_path = tmp_path / "output_parquet" / "_axis_bounds.json"
         data = json.loads(manifest_path.read_text())
         assert data == {
+            "plan_version": PLAN_SCHEMA_VERSION,
             "rk": {
                 "d": {
                     "A": {"s1": [0.0, 5.0], "s2": [-3.0, 4.0]},
@@ -350,6 +351,7 @@ class TestSeedingFromDisk:
         parquet = tmp_path / "output_parquet"
         parquet.mkdir(parents=True)
         payload = {
+            "plan_version": PLAN_SCHEMA_VERSION,
             "rk": {
                 "cfg": {
                     "good": {"s1": [0.0, 1.0]},
@@ -377,35 +379,6 @@ class TestSeedingFromDisk:
             },
         }
 
-    def test_legacy_flat_entries_are_dropped_with_warning(
-        self, tmp_path: Path, caplog,
-    ):
-        """Old-format manifest (value is a 2-tuple/list instead of a dict)
-        should be treated as missing — the next write rewrites it in the
-        new schema."""
-        parquet = tmp_path / "output_parquet"
-        parquet.mkdir(parents=True)
-        payload = {
-            "rk": {
-                "cfg": {
-                    "A": [0.0, 10.0],            # legacy
-                    "B": {"s1": [-1.0, 1.0]},    # new
-                },
-            },
-        }
-        (parquet / "_axis_bounds.json").write_text(json.dumps(payload))
-
-        with caplog.at_level(
-            "WARNING", logger="flextool.plot_outputs.shared_manifest",
-        ):
-            acc = ManifestAccumulator(tmp_path)
-        # Legacy A is silently dropped; new B survives.
-        assert acc.data == {"rk": {"cfg": {"B": {"s1": [-1.0, 1.0]}}}}
-
-
-# ---------------------------------------------------------------------------
-# remove_scenario_from_manifest
-# ---------------------------------------------------------------------------
 
 class TestRemoveScenarioFromManifest:
     def test_missing_file_returns_false(self, tmp_path: Path):
@@ -547,11 +520,11 @@ class TestLoadAxisBoundsManifest:
     def test_valid_file_parses(self, tmp_path: Path):
         parquet = tmp_path / "output_parquet"
         parquet.mkdir(parents=True)
-        payload = {"rk": {"cfg": {"A": {"s1": [0.0, 10.0]}}}}
+        payload = {"plan_version": PLAN_SCHEMA_VERSION, "rk": {"cfg": {"A": {"s1": [0.0, 10.0]}}}}
         (parquet / "_axis_bounds.json").write_text(json.dumps(payload))
 
         data = load_axis_bounds_manifest(tmp_path)
-        assert data == payload
+        assert data == {"rk": payload["rk"]}
 
     def test_malformed_json_returns_none(self, tmp_path: Path, caplog):
         parquet = tmp_path / "output_parquet"
@@ -569,10 +542,21 @@ class TestLoadAxisBoundsManifest:
         (parquet / "_axis_bounds.json").write_text(json.dumps([1, 2, 3]))
         assert load_axis_bounds_manifest(tmp_path) is None
 
+    def test_ranges_of_another_plan_version_are_ignored_without_a_message(self, tmp_path: Path, caplog):
+        """4.8.1 wrote no version; its ranges can be those of other items.  The next run starts a new file."""
+        parquet = tmp_path / "output_parquet"
+        parquet.mkdir(parents=True)
+        for old in ({}, {"plan_version": PLAN_SCHEMA_VERSION - 1}):
+            (parquet / "_axis_bounds.json").write_text(json.dumps({**old, "rk": {"cfg": {"A": {"s1": [0.0, 1.0]}}}}))
+            with caplog.at_level("WARNING"):
+                assert load_axis_bounds_manifest(tmp_path) is None
+                assert ManifestAccumulator(tmp_path).data == {}
+        assert not caplog.records
+
     def test_accepts_str_path(self, tmp_path: Path):
         parquet = tmp_path / "output_parquet"
         parquet.mkdir(parents=True)
-        (parquet / "_axis_bounds.json").write_text("{}")
+        (parquet / "_axis_bounds.json").write_text(json.dumps({"plan_version": PLAN_SCHEMA_VERSION}))
         assert load_axis_bounds_manifest(str(tmp_path)) == {}
 
 
@@ -760,16 +744,6 @@ class TestApplyManifestToPlan:
         assert changed is False
         assert plan.subplot_y_ranges == [(0.0, 1.0), (-1.0, 1.0)]
 
-    def test_legacy_flat_schema_entry_is_skipped(self):
-        """If the manifest on disk is still in the legacy flat schema
-        (value is a 2-element list rather than a per-scenario dict), the
-        reader should treat it as missing and not crash."""
-        plan = _make_time_plan([("A", (0.0, 1.0))])
-        manifest = {"rk": {"cfg": {"A": [-5.0, 5.0]}}}
-        changed = apply_manifest_to_plan(plan, manifest, "rk", "cfg")
-        assert changed is False
-        assert plan.subplot_y_ranges == [(0.0, 1.0)]
-
     def test_a_plan_without_subplots_is_noop(self):
         plan = PlotPlan(
             chart_type="lines",
@@ -839,12 +813,12 @@ class TestApplyManifestToPlan:
             "applied on re-render."
         )
 
-        # Drop s2 too — s1 alone.
+        # Drop s2 too — s1 alone, and the 0..10 that the plan itself draws.
         apply_manifest_to_plan(
             plan, manifest, "rk", "cfg",
             scenarios={"s1"},
         )
-        assert plan.subplot_y_ranges == [(-5.0, 5.0)]
+        assert plan.subplot_y_ranges == [(-5.0, 10.0)]
 
     def test_subset_strictly_narrower_than_full_union(self):
         """Given a manifest with 3 scenarios where one has an obviously
@@ -1151,3 +1125,54 @@ class TestViewerActiveScenarioWiring:
             "scenarios set; got "
             f"{plan.subplot_y_ranges}."
         )
+
+
+# ---------------------------------------------------------------------------
+# The parts of a split subplot
+# ---------------------------------------------------------------------------
+
+def _pv_plan(tmp_path: Path, largest: dict[str, float], listed: tuple[str, ...] = ()):
+    """The hourly plan of pv1 .. pv14 at node n1: 1 in every step, but the units in *largest* reach that value; the plot
+    settings list the units *listed* first.  At most 10 lines: n1_1 has the first ten units, n1_2 the last four."""
+    from flextool.plot_outputs.color_template import _clear_cache
+    from flextool.plot_outputs.config import PlotConfig
+    from tests._support.plot_figures import live_plan
+
+    settings = tmp_path / "plot_settings.yaml"
+    settings.write_text("entities:\n  unit: {" + ", ".join(f"{u}: '#112233'" for u in listed) + "}\n", encoding="utf-8")
+    _clear_cache()
+    units = [f"pv{i}" for i in range(1, 15)]
+    df = pd.DataFrame({(u, "n1"): [0.0, largest.get(u, 1.0)] for u in units},
+                      index=pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"]))
+    df.columns = pd.MultiIndex.from_tuples(df.columns, names=["unit", "node"])
+    return live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_lu"], max_items_per_plot=10), "flows",
+                     color_path=settings)
+
+
+def _ranges(plan) -> dict[str, tuple[float, float]]:
+    return dict(zip((s.title for s in plan.subplots), plan.subplot_y_ranges, strict=True))
+
+
+def test_a_part_that_now_shows_other_items_keeps_all_it_draws(tmp_path: Path):
+    """pv13 = 1000 stands in n1_2 (range 0..1000 with 5 % of room on either side: -50..1050).  With pv13 listed first it is in
+    n1_1: the saved ranges of both parts are of other items and are not used."""
+    saved = _pv_plan(tmp_path, {"pv13": 1000.0})
+    assert _ranges(saved) == {"n1_1": (-0.05, 1.05), "n1_2": (-50.0, 1050.0)}
+    acc = ManifestAccumulator(tmp_path)
+    acc.add_plan("k", "default", saved, "S")
+    acc.write()
+    manifest = load_axis_bounds_manifest(tmp_path)
+    edited = _pv_plan(tmp_path, {"pv13": 1000.0}, listed=("pv13",))
+    apply_manifest_to_plan(edited, manifest, "k", "default", scenarios={"S"})
+    assert _ranges(edited) == {"n1_1": (-50.0, 1050.0), "n1_2": (-0.05, 1.05)}
+
+
+def test_the_same_part_of_two_scenarios_shares_its_range_while_both_are_ticked(tmp_path: Path):
+    """S2 reaches 100 with pv1, S1 1: n1_1 of S1 goes to -5..105 with S2 ticked, and back to -0.05..1.05 without."""
+    acc = ManifestAccumulator(tmp_path)
+    acc.add_plan("k", "default", _pv_plan(tmp_path, {"pv1": 100.0}), "S2")
+    plan = _pv_plan(tmp_path, {})
+    acc.add_plan("k", "default", plan, "S1")
+    for ticked, expected in (({"S1", "S2"}, (-5.0, 105.0)), ({"S1"}, (-0.05, 1.05)), (set(), (-0.05, 1.05))):
+        apply_manifest_to_plan(plan, acc.data, "k", "default", scenarios=ticked)
+        assert _ranges(plan) == {"n1_1": expected, "n1_2": (-0.05, 1.05)}

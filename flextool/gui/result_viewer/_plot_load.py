@@ -201,11 +201,10 @@ class PlotLoadMixin:
     def _apply_axis_manifest(
         self, plan, result_key: str, sub_config: str,
     ) -> None:
-        """Override a plan's subplot_y_ranges from the shared manifest.
+        """Widen a plan's subplot_y_ranges to the shared manifest's.
 
-        No-op when the manifest is missing or has no matching entry.
-        Safe to call on every render — the override is a cheap dict
-        lookup.  Mutates the plan in place before handing it to
+        A subplot without a matching entry keeps the plan's own range.
+        Safe to call on every render — it is a cheap dict lookup.  Mutates the plan in place before handing it to
         ``build_figure_from_plan`` so the call site doesn't need a new
         parameter.
 
@@ -230,8 +229,6 @@ class PlotLoadMixin:
         if plan is None:
             return
         manifest = self._get_axis_manifest()
-        if manifest is None:
-            return
         active = self._get_axis_active_scenarios()
         if active is None:
             # Non-supported mode (or active-set lookup failed): the
