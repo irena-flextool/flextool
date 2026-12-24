@@ -111,7 +111,8 @@ def plan_form(key: str, sub: str, plan) -> PlanForm:
 
     bar = plan.chart_type == "bar"
     frames = subplot_frames(plan, list(range(len(plan.effective_plot_specs))))
-    names = _names(plan.processed_df.columns)
+    # a joined plan has the file member as an outer column level, which subplot_frames takes off
+    names = _names(plan.processed_df.columns)[int(plan.joined_members):]
     file_of = {i: f for f, batch in enumerate(plan.file_batches) for i in batch}
     subplots, values = [], []
     for i, (title, frame) in enumerate(frames):
@@ -137,6 +138,8 @@ def plan_form(key: str, sub: str, plan) -> PlanForm:
         "meta": {name: _level_names(plan, getattr(plan, name)) if name.endswith("_level_names") else getattr(plan, name)
                  for name in META},
     }
+    if plan.batch_titles is not None:
+        info["batch_titles"] = plan.batch_titles
     return PlanForm(json.loads(json.dumps(info)), values)
 
 

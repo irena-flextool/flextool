@@ -17,7 +17,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools"))
 
-from plot_snapshot_parts import images, order_check, plan_form, plan_reader  # noqa: E402
+from plot_snapshot_parts import classify, images, order_check, plan_form, plan_reader  # noqa: E402
 from plot_snapshot_parts.fixtures import relabel  # noqa: E402
 from plot_snapshot_parts.order_check import CATEGORY, ENTITY, SCENARIO, TIME, PlotRule, ResultTable  # noqa: E402
 
@@ -66,7 +66,7 @@ def test_categories_keep_the_order_of_the_table():
 def test_listed_labels_come_first_and_the_rule_orders_the_rest():
     assert _order(["u10", "coal", "u2"], "unit", listed=["u10"]) is None
     assert _order(["coal", "u10", "u2"], "unit", listed=["u10"]) == [("u10",), ("coal",), ("u2",)]
-    rule = PlotRule([TABLE], CLASSES, scenario_order=["wind"], listed=lambda item: {"U3": 0}.get(item[0]))
+    rule = PlotRule([TABLE], CLASSES, settings={"scenario": ["wind"]}, listed=lambda item: {"U3": 0}.get(item[0]))
     assert _order(["wind", "a2", "a10"], "scenario", rule=rule) is None
     assert order_check.expected_items(rule, [("U3",), ("u2",), ("u10",)], ["unit"]) is None
     assert order_check.expected_items(rule, [("u2",), ("U3",), ("u10",)], ["unit"]) == [("U3",), ("u2",), ("u10",)]
@@ -77,6 +77,24 @@ def test_levels_are_ordered_one_within_the_other():
     # u2 is not in one piece
     assert _order([("u2", "starts"), ("u10", "starts"), ("u2", "co2")], "unit", "kind") == [
         ("u2", "starts"), ("u2", "co2"), ("u10", "starts")]
+
+
+def test_labels_of_the_plot_settings_come_first_on_rows_groups_and_subplots():
+    # the settings list U10 (found without regard to case) and coal; the others follow by the rule: u2, U3
+    rule = PlotRule([TABLE], CLASSES, settings={"unit": ["U10", "coal"]})
+    listed, by_rule = ["u10", "coal", "u2", "U3"], ["coal", "u2", "U3", "u10"]
+
+    def findings(units: list[str]) -> set[str]:
+        labels = [[u] for u in units]
+        info = {"result_key": "k", "sub_config": "s", "chart_type": "bar", "title": "", "row_levels": ["unit"],
+                "rows": None, "series_levels": ["unit"], "subplot_levels": ["unit"], "legend": [],
+                "subplots": [{"title": u, "file": 0, "sub": [u], "rows": labels, "series": labels} for u in units],
+                "meta": {"expand_axis_level_names": ["unit"]}}
+        return {f["axis"] for f in order_check.check_plan(plan_form.PlanForm(info), rule)}
+    assert findings(listed) == set()
+    assert findings(by_rule) == {"rows", "groups", "subplots"}
+    # subplot_order goes before the settings
+    assert _order(["U3", "u10", "coal", "u2"], "unit", listed=["U3"], rule=rule) is None
 
 
 def _plans(tmp_path: Path, frame: pd.DataFrame, setting: dict) -> plan_form.PlanForm:
@@ -120,15 +138,92 @@ def test_one_changed_value_label_or_empty_cell_is_a_difference(tmp_path: Path, f
     assert len(changed(lambda f: f.values[1].__setitem__((1, 1), 0.0))) == 1                # empty is not 0
     assert len(changed(lambda f: f.info["rows"][0].__setitem__(1, "t01"))) == 1
 
-    def swap(f):
-        sub = f.info["subplots"][1]
-        sub["series"].reverse()
-        f.values[1] = f.values[1][:, ::-1]
-    swapped = plan_form.load_form(tmp_path, "x")
-    swap(swapped)
-    assert plan_form.diff_forms(form, swapped) and plan_form.same_content(form, swapped)
-    swapped.values[1][0, 0] = 99.0
-    assert not plan_form.same_content(form, swapped)
+
+def test_infinite_values_and_number_types_are_exact(tmp_path: Path, flows: pd.DataFrame):
+    inf, nan = np.inf, np.nan
+    a = np.array([[inf, -inf, nan, 5.0, inf, inf, inf]])
+    b = np.array([[inf, -inf, nan, inf, 5.0, -inf, nan]])
+    assert plan_form.diff_values(a, b).tolist() == [[0, 3], [0, 4], [0, 5], [0, 6]]
+    assert [plan_form.close(x, y) for x, y in zip(a[0], b[0], strict=True)] == [True] * 3 + [False] * 4
+    assert plan_form.diff_tree({"n": 3}, {"n": 3.0}) == ["n: 3 != 3.0"]
+    assert plan_form.diff_tree({"n": True}, {"n": 1}) == ["n: True != 1"]
+    assert plan_form.diff_tree({"n": 3}, {"n": 3}) == [] == plan_form.diff_tree({"n": 3.0}, {"n": 3.0 * (1 + 1e-15)})
+
+
+def test_an_order_hides_no_other_difference(tmp_path: Path, flows: pd.DataFrame):
+    """The subplots, series and legend turned round are an order; anything else is told beside it."""
+    form = _plans(tmp_path, flows, {"map_dimensions_for_plots": ["dt_ee", "tt_lu"], "legend": "shared"})
+    plan_form.save_form(form, tmp_path, "x")
+    assert form_axes(form, lambda f: None, tmp_path) == {}
+
+    def turned(change=lambda f: None):
+        def turn(f):
+            f.info["subplots"].reverse()
+            f.values.reverse()
+            f.info["meta"]["subplot_y_ranges"].reverse()
+            f.info["subplots"][0]["series"].reverse()
+            f.values[0] = f.values[0][:, ::-1]
+            f.info["legend"].reverse()
+            change(f)
+        return form_axes(form, turn, tmp_path)
+
+    order = {"ORDER": ["subplots, series, legend; NOT in BASE's order findings: subplots, legend"]}
+    assert turned() == order
+    # coal had the first colour of the palette and wind the second; now each label keeps its place's colour
+    palette = turned(lambda f: [x.__setitem__(1, y) for x, y in zip(
+        f.info["legend"], [c for _, c in form.info["legend"]], strict=True)])
+    assert palette.keys() == {"PALETTE", "ORDER"} and palette["ORDER"] == order["ORDER"]
+    for change, text in (
+            (lambda f: f.info["subplots"][0].__setitem__("title", "elsewhere"), "elsewhere"),
+            (lambda f: f.info["subplots"][1].__setitem__("file", 1), "file of each subplot"),
+            (lambda f: f.info["meta"].__setitem__("ylabel", "MW"), "meta.ylabel"),
+            (lambda f: f.info["meta"]["subplot_y_ranges"][0].__setitem__(1, 99.0), "y range of subplot"),
+            (lambda f: f.info["legend"][0].__setitem__(1, [0.0, 0.0, 0.0]), "legend colours"),
+            (lambda f: f.values[0].__setitem__((0, 0), 99.0), "1 cells differ")):
+        found = turned(change)
+        assert "ORDER" in found and len(found["CONTENT"]) == 1 and text in found["CONTENT"][0], (text, found)
+
+
+def form_axes(form, change, folder: Path) -> dict[str, list[str]]:
+    """The kinds of difference of a changed copy of *form* (kept as ``x`` in *folder*), with a finding on series."""
+    other = plan_form.load_form(folder, "x")
+    change(other)
+    return dict(classify.classify_forms(form, other, {"series"}, set()))
+
+
+def _figure(subplots: list[str], colors=("#111111ff",), legend=("a", "b"), title="Flows (1/2)") -> dict:
+    return {"title": title, "size": [6.0, 4.0], "subplots": [
+        {"title": t, "xlabel": "", "ylabel": "MW" if i == 0 else "", "xlim": [0.0, 1.0], "ylim": [0.0, 1.0],
+         "xticks": ["t1"], "yticks": ["0"], "legend": list(legend) if i == 0 else None, "shapes": 1,
+         "colors": list(colors)} for i, t in enumerate(subplots)]}
+
+
+def test_the_csvs_of_a_plot_are_compared_cell_by_cell_whatever_their_order():
+    base = {"f_01.csv": b"subplot,period,u2,u10\nwest,p2,1,2\nwest,p10,3,\n", "f_02.csv": b"period,u2\np2,7\n"}
+    figures = {"f_01.png": _figure(["west", "north"]), "f_02.png": _figure(["east"], title="Flows (2/2)")}
+
+    def verdict(new: dict, new_figures=figures) -> str:
+        return classify.classify_csvs([base, new], [figures, new_figures], 1, {})
+    # rows and columns turned round, and the subplots in the other file
+    moved = {"f_01.csv": b"period,u2\np2,7\n", "f_02.csv": b"subplot,period,u10,u2\nwest,p10,,3\nwest,p2,2,1\n"}
+    assert verdict(moved, {"f_01.png": figures["f_02.png"], "f_02.png": figures["f_01.png"]}).startswith("ORDER")
+    for old, new, text in ((b"west,p2,1,2", b"west,p2,2,1", "2 cells differ"),      # values under the other label
+                           (b"west,p10,3,", b"west,p10,3.0,", "1 cells differ"),
+                           (b"3,\n", b"3,\njunk,line\n", "a line of 2 instead of 4 cells"),
+                           (b"west,p10,3,\n", b"", "1 cells only in BASE"),
+                           (b"\n", b"\r\n", "written differently")):
+        found = verdict({**base, "f_01.csv": base["f_01.csv"].replace(old, new)})
+        assert found.startswith("CONTENT") and text in found, found
+
+
+def test_the_figures_of_a_plot_are_compared_whatever_their_order():
+    base = [_figure(["west", "north"])]
+    assert classify.classify_figures(base, [_figure(["north", "west"], legend=("b", "a"))], {}).startswith("ORDER")
+    for new, text in ((_figure(["west", "south"]), "subplot titles"), (_figure(["west", "north"], legend=("a", "c")),
+                      "legend entries"), (_figure(["west", "north"], colors=("#222222ff",)), "colours"),
+                      (_figure(["west", "north"]), "the drawing, with the same description")):
+        found = classify.classify_figures(base, [new], {})
+        assert found.startswith("CONTENT") and text in found, found
 
 
 def test_one_pixel_is_a_difference(tmp_path: Path):
@@ -157,6 +252,21 @@ def _tool(*args) -> subprocess.CompletedProcess:
                           cwd=str(REPO), capture_output=True, text=True, encoding="utf-8")
 
 
+def test_a_replay_that_does_not_take_the_tables_of_the_run_fails(tmp_path: Path, monkeypatch):
+    import pickle
+
+    import flextool.process_outputs.write_outputs as writer
+    import plot_snapshot
+
+    solved = tmp_path / "solved" / "coal"
+    (solved / "results").mkdir(parents=True)
+    (solved / "tables.pickle").write_bytes(pickle.dumps({}))
+    monkeypatch.setattr(writer, "_replay_table", writer._replay_table)      # put back after the tool's own patch
+    monkeypatch.setattr(writer, "write_outputs", lambda *args, **kwargs: None)
+    with pytest.raises(RuntimeError, match="did not call _replay_table"):
+        plot_snapshot._plot_scenario("coal", tmp_path / "solved", tmp_path / "out")
+
+
 @pytest.mark.solver
 def test_a_snapshot_repeats_itself_and_catches_one_changed_value(tmp_path: Path):
     base, new = tmp_path / "base", tmp_path / "new"
@@ -170,6 +280,15 @@ def test_a_snapshot_repeats_itself_and_catches_one_changed_value(tmp_path: Path)
     done = _tool("compare", base, new)
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.count(": identical") == 2
+
+    one = tmp_path / "one"                                      # a snapshot of one of the two fixtures
+    done = _tool("snapshot", one, "--fixtures", "stoch_recourse", "--solved", base / "solved")
+    assert done.returncode == 0, done.stdout + done.stderr
+    done = _tool("compare", base, one)
+    assert done.returncode == 1 and "stoch_two_period: NOT IN NEW" in done.stdout
+    assert _tool("compare", base, one, "--fixtures", "stoch_recourse").returncode == 0
+    done = _tool("snapshot", one, "--fixtures", "stoch_two_period", "--solved", base / "solved")      # and then both
+    assert done.returncode == 0 and _tool("compare", base, one).returncode == 0
 
     plan = new / "plots" / "stoch_two_period" / "plans" / "unit_capacity_ed_p__default"
     shutil.copy(plan.with_suffix(".npz"), tmp_path / "kept.npz")

@@ -127,7 +127,7 @@ python tools/lp_snapshot.py current --install _audit_reports/lp_new             
 
 ### Plot snapshot gate (plot code)
 
-A change to `flextool/plot_outputs/` or its consumers that should not change the plots is checked with `tools/plot_snapshot.py`: it runs a fixed set of fixtures and scenario comparisons and keeps every plot plan (in a form that does not depend on how plans are stored), PNG and plot-data CSV. `compare` checks the plans within `rtol 1e-12` and in the order they are drawn, the PNGs pixel by pixel and the CSVs byte by byte, and writes a picture of the differing pixels. The solved results are kept with the snapshot, so the snapshot after the change needs no solver.
+A change to `flextool/plot_outputs/` or its consumers that should not change the plots is checked with `tools/plot_snapshot.py`: it runs a fixed set of fixtures and scenario comparisons and keeps every plot plan (in a form that does not depend on how plans are stored), PNG and plot-data CSV. `compare` checks the plans within `rtol 1e-12` and in the order they are drawn, the PNGs pixel by pixel and the CSVs byte by byte, and writes a picture of the differing pixels. Each difference gets its kind: content, palette (colours moved with the legend order) or order. For the comparisons it also keeps the plans the result viewer computes in memory. The solved results are kept with the snapshot, so the snapshot after the change needs no solver.
 
 ```bash
 python tools/plot_snapshot.py snapshot _audit_reports/plots_base                                               # before the change

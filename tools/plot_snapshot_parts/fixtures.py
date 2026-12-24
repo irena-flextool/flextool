@@ -11,7 +11,7 @@ import json
 import re
 
 from lp_snapshot_fixtures import PATCHES, Fixture, _fixture_by_name
-from lp_snapshot_fixtures._common import CANONICAL_PREFIX
+from lp_snapshot_fixtures._common import CANONICAL_PREFIX, REPO
 
 _TESTS = "tests/fixtures/tests.json"
 _HOWTO = CANONICAL_PREFIX + "howto_"
@@ -125,6 +125,45 @@ COMPARISONS: dict[str, tuple[str, ...]] = {
 REPLOTS: dict[str, str] = {"relabelled_replot": "relabelled"}
 
 
+#: The results of a fixture plotted in a project whose ``plot_settings.yaml`` is :data:`SETTINGS`: name -> the fixture.
+WITH_SETTINGS: dict[str, str] = {"relabelled_settings": "relabelled"}
+
+#: What ``plot_settings.yaml`` lists beside the shipped categories, in an order that is neither the rule's, nor by text,
+#: nor the order of the result tables or of the scenarios in the comparison.  Some entities and one compared scenario are left out: they come after the listed ones.  (A
+#: comparison adds every name it finds to the end of the file before it plots, as it does in a project.)
+SETTINGS: dict[str, dict[str, dict]] = {
+    "relabelled_settings": {
+        "unit": {"water_pump": "#1565c0", "u10": "#212121", "U3": "#e64a19"},
+        "node": {"west": "#4fc3f7", "heat": "#e53935", "n10": "#43a047"}, "nodeGroup": {"west_north": "#7b1fa2"}},
+    "comparison_relabelled": {
+        "unit": {"water_pump": "#1565c0", "u10": "#212121", "U3": "#e64a19"},
+        "node": {"west": "#4fc3f7", "heat": "#e53935", "n10": "#43a047"}, "nodeGroup": {"west_north": "#7b1fa2"},
+        "scenarios": {"relabelled_multi_year": "#2ca02c", "relabelled_two_days": "#1f77b4"}},
+}
+
+
+def write_plot_settings(name: str, project) -> None:
+    """The ``plot_settings.yaml`` of fixture *name* in the folder *project*; nothing for a fixture without one."""
+    if name not in SETTINGS:
+        return
+    import yaml
+
+    from flextool._yaml_file import load_yaml_file
+
+    settings = load_yaml_file(REPO / "flextool" / "schemas" / "default_plot_settings.yaml")
+    for section, labels in SETTINGS[name].items():
+        if section == "scenarios":
+            settings["scenarios"] = dict(labels)
+        else:
+            settings["entities"][section] = dict(labels)
+    (project / "plot_settings.yaml").write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
+
+
+def source(name: str) -> str:
+    """The single-scenario fixture whose results the fixture *name* plots."""
+    return REPLOTS.get(name) or WITH_SETTINGS.get(name, name)
+
+
 def fixture(name: str) -> Fixture:
     """The single-scenario fixture *name* (see the module text)."""
     if name in _OWN:
@@ -140,4 +179,4 @@ def folder(name: str) -> str:
 
 def needed_solves(names: list[str]) -> list[str]:
     """The single-scenario fixtures to solve for *names* (a comparison needs its members), each once."""
-    return list(dict.fromkeys(m for n in names for m in COMPARISONS.get(n, (REPLOTS.get(n, n),))))
+    return list(dict.fromkeys(m for n in names for m in COMPARISONS.get(n, (source(n),))))

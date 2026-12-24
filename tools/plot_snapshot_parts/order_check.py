@@ -2,8 +2,8 @@
 
 The rule, by the letter of the level in ``map_dimensions_for_plots``:
 
-* an explicit setting first: ``subplot_order`` and the labels listed in the plot settings, in their order; the rules
-  below order the labels it does not list, after the listed ones;
+* an explicit setting first, on every axis: ``subplot_order`` for the subplots, then the entities and scenarios listed
+  in the plot settings, in their order; the rules below order the labels it does not list, after the listed ones;
 * time-like levels (``d``, ``t``, ``s``): the order of the result table, also when several of them share an axis; over
   compared scenarios their own orders or, where those interleave, the order in which the scenarios first have a label;
 * entities (``e``, ``g``) and scenarios: alphabetical without regard to case, numbers as numbers (:func:`natural_key`);
@@ -46,13 +46,14 @@ class ResultTable:
 @dataclass
 class PlotRule:
     """What orders one plot: the *tables* it draws (one per scenario), the class of each level (:data:`TIME`, ...),
-    ``subplot_order``, and *listed*: the key of a drawn item (a label tuple over the item levels) among the listed
-    labels, ``None`` for an unlisted one."""
+    ``subplot_order``, *settings*: the labels the plot settings list for a level, in their order, and *listed*: the key of
+    a drawn item (a label tuple over the item levels) among the labels of the plot's own colour section, ``None`` for an
+    unlisted one."""
     tables: list[ResultTable]
     classes: dict[str, str]
     subplot_order: list[str] = field(default_factory=list)
     listed: Callable[[tuple], object] = lambda item: None
-    scenario_order: list[str] = field(default_factory=list)
+    settings: dict[str, list[str]] = field(default_factory=dict)
     _cache: dict = field(default_factory=dict, repr=False)
 
     # -- the table's own orders ------------------------------------------------------------------------------------
@@ -98,18 +99,20 @@ def _monotone(values: list, key: Callable) -> bool:
 
 
 def _level_key(rule: PlotRule, level: str, listed: list[str]) -> Callable[[tuple], tuple]:
-    """The sort key of the 1-tuples of an entity, scenario or category *level*; the *listed* labels first."""
-    place = {label: i for i, label in enumerate(listed)}
-    cls = rule.classes[level]
-    if cls == SCENARIO:
-        place = {**{s: i for i, s in enumerate(rule.scenario_order)}, **place}
-    seen = rule.first_seen((level,)) if cls == CATEGORY else {}
+    """The sort key of the 1-tuples of an entity, scenario or category *level*: the *listed* labels, then those of the
+    plot settings (found without regard to case, as their colours are), then the others."""
+    first = {label: i for i, label in enumerate(listed)}
+    second = {label.lower(): i for i, label in reversed(list(enumerate(rule.settings.get(level, ()))))}
+    category = rule.classes[level] == CATEGORY
+    seen = rule.first_seen((level,)) if category else {}
 
     def key(value: tuple) -> tuple:
         label = value[0]
-        if label in place:
-            return 0, place[label]
-        return 1, (seen.get(value, len(seen)) if cls == CATEGORY else natural_key(label))
+        if label in first:
+            return 0, first[label]
+        if label.lower() in second:
+            return 1, second[label.lower()]
+        return 2, (seen.get(value, len(seen)) if category else natural_key(label))
     return key
 
 
@@ -266,6 +269,14 @@ def level_classes(table: ResultTable, dimension_letters: str) -> dict[str, str]:
     return out
 
 
+def _section(template: dict, *path: str) -> list[str]:
+    """The labels a section of the plot settings lists, in file order (read here, not with the plot code's reader, so
+    a plot code that ignores the section does not also blind the check)."""
+    for name in path:
+        template = template.get(name) or {}
+    return [str(label) for label in template]
+
+
 def listed_labels(template: dict, category: str | None, entity_class: str | None) -> Callable[[tuple], object]:
     """The key of a drawn item among the labels listed in the plot settings *template* (``None``: not listed).
 
@@ -274,11 +285,11 @@ def listed_labels(template: dict, category: str | None, entity_class: str | None
     from flextool.plot_outputs import color_template as ct
 
     if entity_class:
-        place = {k.lower(): i for i, k in enumerate(ct.template_label_order(template, entity_class=entity_class))}
+        place = {k.lower(): i for i, k in enumerate(_section(template, "entities", entity_class))}
         return lambda item: place.get(item[0].lower()) if len(item) == 1 else None
     if not category:
         return lambda item: None
-    section = {k: i for i, k in enumerate(ct.template_label_order(template, category=category))}
+    section = {k: i for i, k in enumerate(_section(template, "categories", category))}
     if not ct.is_composite_category(category):
         return lambda item: section.get(item[0]) if len(item) == 1 else None
     bands = {kind: i for i, kind in enumerate(ct._NODEGROUP_TYPE_ORDER)}
@@ -290,6 +301,24 @@ def listed_labels(template: dict, category: str | None, entity_class: str | None
         cls = ct._NODEGROUP_TYPE_TO_ENTITY_CLASS.get(kind)
         if cls is None:
             return bands.get(kind, len(bands)), section.get(f"{kind}_{name}", section.get(kind, len(section)))
-        place = {k.lower(): i for i, k in enumerate(ct.template_label_order(template, entity_class=cls))}
+        place = {k.lower(): i for i, k in enumerate(_section(template, "entities", cls))}
         return bands[kind], place.get(name.lower(), len(place))
     return composite
+
+
+#: The sections of the plot settings that can list the labels of a level, by the level's name.
+_SECTIONS = {
+    "unit": ("unit",), "connection": ("connection",), "process": ("unit", "connection"),
+    "node": ("node", "storage"), "source": ("node", "storage"), "sink": ("node", "storage"), "storage": ("storage",),
+    "group": ("nodeGroup", "flowGroup"), "node_group": ("nodeGroup",), "nodeGroup": ("nodeGroup",),
+    "flow_group": ("flowGroup",), "flowGroup": ("flowGroup",),
+}
+
+
+def level_settings(template: dict) -> dict[str, list[str]]:
+    """The labels the plot settings *template* list for each level: its entity classes one after the other, and the
+    scenarios."""
+    out = {level: [label for section in sections for label in _section(template, "entities", section)]
+           for level, sections in _SECTIONS.items()}
+    out[SCENARIO] = _section(template, "scenarios")
+    return {level: labels for level, labels in out.items() if labels}

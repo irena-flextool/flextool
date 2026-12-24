@@ -10,6 +10,7 @@ Usage::
 
     # plans within rtol 1e-12, PNGs pixel by pixel, CSVs byte by byte; exit 1 on any difference
     python tools/plot_snapshot.py compare BASE NEW [--fixtures a,b]
+    # a fixture on one side only fails, unless --fixtures names what to compare; -v lists every single difference
     # NEW draws the PNGs of these chart types from the plans: compare those with BASE's figures drawn from plans
     python tools/plot_snapshot.py compare BASE NEW --png-from-plans lines,stack[,bar]
 
@@ -18,7 +19,13 @@ Usage::
     # where the plans of a snapshot break the ordering rule (exit 1 when they do)
     python tools/plot_snapshot.py order OUT
 
+    # plot some fixtures again, or new ones, into a snapshot of the same version
+    python tools/plot_snapshot.py snapshot OUT --solved OUT/solved --fixtures a,b
+
     python tools/plot_snapshot.py list
+
+``compare`` names the kind of every difference: ``CONTENT``, ``PALETTE`` (labels swapped colours because the legend order
+changed) or ``ORDER`` (``plot_snapshot_parts/classify.py``).
 
 What a snapshot holds
 ---------------------
@@ -37,6 +44,8 @@ What a snapshot holds
     ``plan/``: the same plots drawn from the saved plans by ``build_figure_from_plan``, under the same file names; a
     time chart shows the PNGs' row window (``PLOT_ROWS``).
     ``figures.json`` in both: size, titles, limits, ticks and legend of every figure, to say why two PNGs differ.
+    ``viewer/`` (comparisons): the plans the result viewer computes in memory, by its own methods
+    (``plot_snapshot_parts/viewer_plans.py``), in the same form, and the messages it shows in place of a plot.
     ``available.json`` (the viewer's plan list), ``axis_bounds.json`` (its shared axis bounds), ``order.json`` (the
     findings of the ordering rule) and ``plots.json`` (which plan each file of ``plan/`` shows).
 
@@ -74,8 +83,18 @@ from lp_snapshot import (  # noqa: E402  (puts this checkout first on sys.path)
 )
 from lp_snapshot_fixtures._common import REPO, TESTS_DIR  # noqa: E402
 from output_snapshot import OUTPUT_CONFIG, _run_cli_like  # noqa: E402
-from plot_snapshot_parts import images, order_check, plan_form, plan_reader  # noqa: E402
-from plot_snapshot_parts.fixtures import COMPARISONS, REPLOTS, SCENARIOS, fixture, folder, needed_solves  # noqa: E402
+from plot_snapshot_parts import classify, images, order_check, plan_form, plan_reader, viewer_plans  # noqa: E402
+from plot_snapshot_parts.fixtures import (  # noqa: E402
+    COMPARISONS,
+    REPLOTS,
+    SCENARIOS,
+    WITH_SETTINGS,
+    fixture,
+    folder,
+    needed_solves,
+    source,
+    write_plot_settings,
+)
 
 #: The time rows a PNG shows (the default of ``write_outputs``).
 PLOT_ROWS = (0, 167)
@@ -151,14 +170,21 @@ def _keep_tables(path: Path) -> None:
     module.hide_internal_entities = finish_and_keep
 
 
-def _use_tables(path: Path) -> None:
-    """Make this process's ``write_outputs`` replay use the tables of :func:`_keep_tables` instead of the parquets."""
+def _use_tables(path: Path) -> list[str]:
+    """Make this process's ``write_outputs`` replay use the tables of :func:`_keep_tables` instead of the parquets.
+    The returned list gets the name of every table it takes: empty after the replay, it read them in another way."""
     from flextool.process_outputs import write_outputs as module
 
     tables = pickle.loads(path.read_bytes())
     if not callable(getattr(module, "_replay_table", None)):
         raise RuntimeError("write_outputs has no _replay_table: the tables of a run cannot be plotted again")
-    module._replay_table = lambda file: tables[Path(file).stem]
+    taken: list[str] = []
+
+    def table(file):
+        taken.append(Path(file).stem)
+        return tables[taken[-1]]
+    module._replay_table = table
+    return taken
 
 
 def _solve(name: str, out: Path) -> None:
@@ -181,7 +207,7 @@ def _solve(name: str, out: Path) -> None:
                 "plot_rows": PLOT_ROWS, "write_plot_data": True})
         project = work / "out"
         results = project / "output_parquet" / fx.scenario
-        _keep_plots(name, results, project / "output_plots" / fx.scenario, log.figures, out / "native", settings,
+        _keep_plots(results, project / "output_plots" / fx.scenario, log.figures, out / "native", settings,
                     {name: results}, project, draw_plans=False)
         shutil.copytree(results, out / "results", ignore=shutil.ignore_patterns("plot_plans"))
 
@@ -198,41 +224,73 @@ def _project_copy(solved: Path, names: list[str], project: Path) -> dict[str, Pa
 def _plot_scenario(name: str, solved: Path, out: Path) -> None:
     from flextool.process_outputs.write_outputs import write_outputs
 
-    settings = _plot_settings()
-    if name in REPLOTS:
-        name = REPLOTS[name]
-    else:
-        _use_tables(solved / name / "tables.pickle")
+    settings, origin = _plot_settings(), source(name)
+    taken = None if name in REPLOTS else _use_tables(solved / origin / "tables.pickle")
     with tempfile.TemporaryDirectory(prefix="plot_snapshot_") as tmp:
         project = Path(tmp) / "project"
-        results = _project_copy(solved, [name], project)
+        results = _project_copy(solved, [origin], project)
+        write_plot_settings(name, project)
         with _FigureLog() as log:
-            write_outputs(folder(name), output_config_path=str(OUTPUT_CONFIG), output_location=str(project),
-                          subdir=folder(name), read_parquet_dir=str(results[name]), write_methods=["plot"],
+            write_outputs(folder(origin), output_config_path=str(OUTPUT_CONFIG), output_location=str(project),
+                          subdir=folder(origin), read_parquet_dir=str(results[origin]), write_methods=["plot"],
                           active_configs=_all_configs(settings), plot_rows=PLOT_ROWS, write_plot_data=True)
-        _keep_plots(name, results[name], project / "output_plots" / folder(name), log.figures, out, settings, results,
+        if taken == []:
+            raise RuntimeError("write_outputs did not call _replay_table: it plotted the parquet files, not the tables "
+                               "of the run")
+        _keep_plots(results[origin], project / "output_plots" / folder(origin), log.figures, out, settings, results,
                     project)
 
 
 def _plot_comparison(name: str, solved: Path, out: Path) -> None:
+    from flextool.process_outputs.write_outputs import write_outputs
     from flextool.scenario_comparison.orchestrator import _derive_comparison_settings, run
 
     single = _plot_settings()
     with tempfile.TemporaryDirectory(prefix="plot_snapshot_") as tmp:
         project = Path(tmp) / "project"
+        members = [folder(m) for m in COMPARISONS[name]]
         results = _project_copy(solved, list(COMPARISONS[name]), project)
+        write_plot_settings(name, project)
         combined, plots = project / "output_parquet_comparison", project / "output_plot_comparisons"
         with _FigureLog() as log:
             run(db_url=None, parquet_subdir="output_parquet", plot_dir=str(plots),
                 output_config_path=str(OUTPUT_CONFIG), active_configs=_all_configs(single), plot_rows=list(PLOT_ROWS),
                 write_to_xlsx=False, write_dispatch_xlsx=False, dispatch_plots=True,
-                scenario_folders={folder(m): str(project) for m in COMPARISONS[name]}, write_plot_data=True,
+                scenario_folders={m: str(project) for m in members}, write_plot_data=True,
                 comparison_parquet_dir=str(combined))
-        _keep_plots(name, combined, plots, log.figures, out, _derive_comparison_settings(_plot_settings()), results,
-                    project)
+        _keep_plots(combined, plots, log.figures, out, _derive_comparison_settings(_plot_settings()), results, project)
+        # The viewer reads the scenarios' own plans and shared axis bounds, which their runs write.
+        for member in members:
+            write_outputs(member, output_config_path=str(OUTPUT_CONFIG), output_location=str(project), subdir=member,
+                          read_parquet_dir=str(project / "output_parquet" / member), write_methods=[],
+                          active_configs=["default"], plot_rows=PLOT_ROWS)
+        _keep_viewer_plans(project, members, results, out)
 
 
-def _keep_plots(name: str, plan_home: Path, plot_dir: Path, figures: dict, out: Path, settings: dict,
+def _keep_viewer_plans(project: Path, members: list[str], results: dict[str, Path], out: Path) -> None:
+    """``viewer/`` (module text); the order findings of its plans are added to ``order.json``."""
+    from flextool.scenario_comparison.orchestrator import _derive_comparison_settings
+
+    single, compared = _plot_settings(), _derive_comparison_settings(_plot_settings())
+    messages: dict[str, dict[str, str]] = {}
+    findings = _read_json(out / "order.json")
+    for kind, key, sub, plan in viewer_plans.viewer_plans(project, members, OUTPUT_CONFIG):
+        if isinstance(plan, str):
+            if plan.startswith("Plot error"):
+                raise RuntimeError(f"the viewer cannot build {kind} {key}/{sub}: {plan}")
+            messages.setdefault(kind, {})[f"{key}__{sub}"] = plan
+            continue
+        form = plan_reader.plan_form(key, sub, plan)
+        plan_form.save_form(form, out / "viewer" / kind, form.name)
+        member = kind.removesuffix("_saved")
+        shown = results if kind == "comparison" else {member: project / "output_parquet" / member}
+        rule = _rule(key, (compared if kind == "comparison" else single)[key][sub], shown, project)
+        findings += [{**f, "plan": f"viewer/{kind}/{f['plan']}"} for f in order_check.check_plan(form, rule)]
+    _write_json(out / "viewer" / "messages.json", messages)
+    _write_json(out / "order.json", findings)
+
+
+def _keep_plots(plan_home: Path, plot_dir: Path, figures: dict, out: Path, settings: dict,
                 results: dict[str, Path], project: Path, *, draw_plans: bool = True) -> None:
     """Write the ``plots/<name>`` part of a snapshot (module text) from a finished run: the plans in
     ``plan_home/plot_plans``, the PNGs and CSVs in *plot_dir*, the result folders *results* the plots draw."""
@@ -266,7 +324,7 @@ def _keep_plots(name: str, plan_home: Path, plot_dir: Path, figures: dict, out: 
 
 def _rule(key: str, setting: dict, results: dict[str, Path], project: Path) -> order_check.PlotRule:
     """What orders the plot *setting* of result table *key* (:class:`order_check.PlotRule`)."""
-    from flextool.plot_outputs.color_template import load_color_template, resolve_plot_settings_path, template_label_order
+    from flextool.plot_outputs.color_template import load_color_template, resolve_plot_settings_path
 
     template = load_color_template(resolve_plot_settings_path(project)) or {}
     tables = [order_check.result_table(p) for d in results.values() if (p := d / f"{key}.parquet").is_file()]
@@ -274,7 +332,7 @@ def _rule(key: str, setting: dict, results: dict[str, Path], project: Path) -> o
         tables, order_check.level_classes(tables[0], setting["map_dimensions_for_plots"][0]),
         subplot_order=[str(v) for v in setting.get("subplot_order") or []],
         listed=order_check.listed_labels(template, setting.get("color_category"), setting.get("color_entity_class")),
-        scenario_order=template_label_order(template, scenario=True))
+        settings=order_check.level_settings(template))
 
 
 def _member_order(key: str, config: str, subs: list[str], rule: order_check.PlotRule, setting: dict) -> list[dict]:
@@ -397,12 +455,25 @@ def _provenance(names: list[str], solved: Path, engine: str) -> dict:
                              encoding="utf-8", check=True).stdout.strip()
     return {**state, "flextool_tree": package, "engine": engine, "python": sys.version.split()[0], "matplotlibrc": matplotlib.matplotlib_fname(),
             "solved": str(solved), "plot_rows": list(PLOT_ROWS), "fixtures": names,
+            "plotted_at": dict.fromkeys(names, state["commit"]),
             "fixture_input_sha256": {n: fixture_input_hash(fixture(n)) for n in needed_solves(names)},
             "snapshot_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
 def _names(args: argparse.Namespace) -> list[str]:
-    return [n.strip() for n in args.fixtures.split(",") if n.strip()] or [*SCENARIOS, *REPLOTS, *COMPARISONS]
+    return ([n.strip() for n in args.fixtures.split(",") if n.strip()]
+            or [*SCENARIOS, *REPLOTS, *WITH_SETTINGS, *COMPARISONS])
+
+
+#: What has to be the same for fixtures plotted at different times to make one snapshot.
+_ONE_VERSION = ("flextool_tree", "versions", "python", "matplotlibrc", "plot_rows")
+
+
+def _extended(old: dict, new: dict) -> dict:
+    """The provenance of a snapshot *old* after some of its fixtures were plotted again, or others added (*new*)."""
+    return {**new, "fixtures": list(dict.fromkeys([*old["fixtures"], *new["fixtures"]])),
+            "fixture_input_sha256": old["fixture_input_sha256"] | new["fixture_input_sha256"],
+            "plotted_at": {n: old["commit"] for n in old["fixtures"]} | old.get("plotted_at", {}) | new["plotted_at"]}
 
 
 def cmd_snapshot(args: argparse.Namespace) -> int:
@@ -410,6 +481,16 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     out.mkdir(parents=True, exist_ok=True)
     solved = Path(args.solved).resolve() if args.solved else out / "solved"
     t0 = time.monotonic()
+    record = _provenance(names, solved, str(REPO / "flextool"))
+    if (out / "provenance.json").is_file():
+        old = _read_json(out / "provenance.json")
+        kept = [n for n in old["fixtures"] if n not in names]
+        if kept and (other := [f for f in _ONE_VERSION if old[f] != record[f]] + ["changed files in flextool/"] * any(
+                p.startswith("flextool/") for r in (old, record) for p in r["dirty"])):
+            print(f"{out} holds {len(kept)} other fixtures of another version ({', '.join(other)} differ): plot all of "
+                  f"them, or into another folder", file=sys.stderr)
+            return 2
+        record = _extended(old, record) if kept else record
     failed: list[str] = []
     solves = needed_solves(names)
     if not args.solved:
@@ -422,22 +503,22 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
                     input_sha256=fixture_input_hash(fx), engine=engine))
     else:
         for name in solves:
-            record = current_corpus.read_provenance(solved / name)
-            if record is None:
+            solve = current_corpus.read_provenance(solved / name)
+            if solve is None:
                 failed.append(name)
                 print(f"{name}: no solved results in {solved}", file=sys.stderr)
-            elif record["fixture_input_sha256"] != fixture_input_hash(fixture(name)):
-                print(f"NOTE {name}: its input has changed since it was solved ({record['commit'][:12]})")
+            elif solve["fixture_input_sha256"] != fixture_input_hash(fixture(name)):
+                print(f"NOTE {name}: its input has changed since it was solved ({solve['commit'][:12]})")
     print(f"solved results: {time.monotonic() - t0:.1f}s", flush=True)
     todo = [n for n in names if not set(needed_solves([n])) & set(failed)]
     t1 = time.monotonic()
     bad, engine = _run_stage("plot", todo, out / "plots", solved, args.jobs)
     failed += bad
-    _write_json(out / "provenance.json", _provenance(names, solved, engine))
+    _write_json(out / "provenance.json", {**record, "engine": engine})
     unfaithful = 0
     if not args.solved:
         for name in todo:
-            if name not in COMPARISONS and name not in REPLOTS:
+            if name not in COMPARISONS and source(name) == name:
                 found = [] if name in bad else _compare_fixture(solved / name / "native", out / "plots" / name, None,
                                                                  (), native=True)
                 unfaithful += bool(found)
@@ -471,62 +552,122 @@ def _plot_of(file: str, plots: dict) -> str | None:
     return stem if stem in bases else numbered.group(1) if numbered and numbered.group(1) in bases else None
 
 
-def _compare_drawn(base: Path, new: Path, pictures: Path | None, *, keep=lambda file: True,
-                   note=lambda file: "") -> list[str]:
-    """The differing PNGs and CSVs (names passing *keep*) of two folders, with what differs in the figure; *note* adds
-    to a differing file's line."""
+def _plot_values(base: Path, new: Path, plots: dict) -> tuple[dict[str, dict], dict[str, int]]:
+    """Per plot of ``plots.json``: the subplot value each subplot title stands for (the parts of a split subplot share
+    it), and the number of its row levels."""
+    values: dict[str, dict] = {}
+    levels: dict[str, int] = {}
+    for plot, stem in sorted({(p["plot"], p["plan"]) for p in plots.values()}):
+        for folder_ in (base, new):
+            if (file := folder_ / "plans" / f"{stem}.json").is_file():
+                info = _read_json(file)
+                values.setdefault(plot, {}).update((s["title"] or "", tuple(s["sub"])) for s in info["subplots"])
+                levels[plot] = max(1, len(info["row_levels"]))
+    return values, levels
+
+
+def _compare_drawn(base: Path, new: Path, pictures: Path | None, plots: dict, *, keep=lambda file: True) -> list[str]:
+    """The differing PNGs and CSVs (names passing *keep*) of two folders, with what differs in the figure, and per plot
+    the kind of the difference (:mod:`plot_snapshot_parts.classify`)."""
     names = [{p.name for p in d.iterdir() if p.suffix in (".png", ".csv") and keep(p.name)} for d in (base, new)]
     out = _one_sided(*names, f"{base.name}/ file")
     figures = [_read_json(d / "figures.json") for d in (base, new)]
+    differing: dict[tuple[str, str], None] = {}         # (plot, suffix)
+    lines = []
     for name in sorted(names[0] & names[1]):
+        found = ""
         if name.endswith(".csv"):
             if (base / name).read_bytes() != (new / name).read_bytes():
-                out.append(f"{base.name}/{name}: the plotted data differ{note(name)}")
-        elif found := images.diff_pngs(base / name, new / name, pictures and pictures / name):
+                found = "the plotted data differ"
+        elif pixels := images.diff_pngs(base / name, new / name, pictures and pictures / name):
             reasons = images.figure_reasons(*(f[name] for f in figures)) or ["only the drawing"]
-            out.append(f"{base.name}/{name}: {found} ({', '.join(reasons)}){note(name)}")
+            found = f"{pixels} ({', '.join(reasons)})"
+        if found:
+            lines.append(f"{base.name}/{name}: {found}")
+            if plot := _plot_of(name, plots):
+                differing[plot, name[-4:]] = None
+    if not differing:
+        return out + lines
+    values, levels = _plot_values(base.parent, new.parent, plots)
+    for plot, suffix in differing:
+        files = [sorted(n for n in side if n.endswith(suffix) and _plot_of(n, plots) == plot) for side in names]
+        if suffix == ".csv":
+            verdict = classify.classify_csvs([{n: (d / n).read_bytes() for n in side}
+                                              for d, side in zip((base, new), files, strict=True)], figures,
+                                             levels[plot], values[plot])
+        else:
+            verdict = classify.classify_figures(*([f[n] for n in side] for f, side in zip(figures, files, strict=True)),
+                                                values[plot])
+        out.append(f"{base.name}/ {'CSV' if suffix == '.csv' else 'PNG'}s of {plot!r}: {verdict}")
+    return out + lines
+
+
+def _compare_plans(base: Path, new: Path, prefix: str, axes: list[dict[str, set]], full: bool) -> list[str]:
+    """The differing plans of two folders of forms, every kind of difference on a line of its own.  *axes*: per side
+    the axes with an order finding of each plan (its name after *prefix*)."""
+    stems = [{p.stem for p in d.glob("*.json") if p.name != "messages.json"} for d in (base, new)]
+    out = _one_sided(*stems, f"plan {prefix}".rstrip())
+    for stem in sorted(stems[0] & stems[1]):
+        a, b = (plan_form.load_form(d, stem) for d in (base, new))
+        if not (found := plan_form.diff_forms(a, b)):
+            continue
+        kinds = classify.classify_forms(a, b, *(x.get(prefix + a.name, set()) for x in axes))
+        # a difference no kind covers is one of content
+        for kind, details in kinds or [(classify.CONTENT, found)]:
+            more = len(details) - 3
+            out.append(f"plan {prefix}{stem}: {kind}: " + "; ".join(details if full else details[:3])
+                       + (f"; ... {more} more (-v)" if more > 0 and not full else ""))
+        if full:
+            out += [f"plan {prefix}{stem}, in drawing order: {d}" for d in found]
+    return out
+
+
+def _compare_available(a: dict, b: dict, axes: list[dict[str, set]]) -> list[str]:
+    """The differences of the viewer's plan lists; the file members of a plot in another order are one of order."""
+    out = []
+    for key in sorted(a.keys() | b.keys()):
+        if a.get(key) == b.get(key):
+            continue
+        if sorted(a.get(key, [])) != sorted(b.get(key, [])):
+            out.append(f"available.json: {classify.CONTENT}: {key}: {a.get(key)} != {b.get(key)}")
+            continue
+        sides = [{"files"} if any("files" in x.get(f"{key}__{sub}", ()) for sub in a[key]) else set() for x in axes]
+        out.append(f"available.json: {classify.ORDER}: {key}: {classify.order_text(['files'], *sides)}")
     return out
 
 
 def _compare_fixture(base: Path, new: Path, pictures: Path | None, from_plans: tuple[str, ...], *,
-                     native: bool = False) -> list[str]:
-    """The differences between the ``plots/<fixture>`` folders *base* and *new*, one line each.  *from_plans*: the
-    chart types whose PNGs *new* draws from the plans.  *native*: *base* is the plot output of a run itself, which has
-    no figures drawn from plans."""
-    out: list[str] = []
-    order_findings = {f["plan"] for f in _read_json(base / "order.json")}
-    stems = [{p.stem for p in (d / "plans").glob("*.json")} for d in (base, new)]
-    out += _one_sided(*stems, "plan")
-    for stem in sorted(stems[0] & stems[1]):
-        a, b = (plan_form.load_form(d / "plans", stem) for d in (base, new))
-        found = plan_form.diff_forms(a, b)
-        if found:
-            kind = "CONTENT"
-            if plan_form.same_content(a, b):
-                kind = f"ORDER ONLY, {'' if a.name in order_findings else 'NOT '}in BASE's order findings"
-            out.append(f"plan {stem}: {kind}; {len(found)} differences: {'; '.join(found[:3])}")
-    for file in ("available.json",) if native else ("available.json", "axis_bounds.json"):
-        a, b = ((_read_json(d / file) if (d / file).is_file() else None) for d in (base, new))
-        out += [f"{file}: {d}" for d in plan_form.diff_tree(a, b)]
+                     native: bool = False, full: bool = False) -> list[str]:
+    """The differences between the ``plots/<fixture>`` folders *base* and *new*, one line each (*full*: with every
+    detail).  *from_plans*: the chart types whose PNGs *new* draws from the plans.  *native*: *base* is the plot output
+    of a run itself, which has no figures drawn from plans."""
+    axes: list[dict[str, set]] = [{}, {}]
+    for side, folder_ in zip(axes, (base, new), strict=True):
+        for finding in _read_json(folder_ / "order.json"):
+            side.setdefault(finding["plan"], set()).add(finding["axis"])
+    out = _compare_plans(base / "plans", new / "plans", "", axes, full)
+    out += _compare_available(*(_read_json(d / "available.json") for d in (base, new)), axes)
     if native:
-        return out + _compare_drawn(base / "live", new / "live", pictures)
+        return out + _compare_drawn(base / "live", new / "live", pictures, _read_json(new / "plots.json"))
+    others = [{p.name for p in d.glob("viewer/*") if p.is_dir()} for d in (base, new)]
+    for kind in sorted(others[0] | others[1]):
+        out += _compare_plans(base / "viewer" / kind, new / "viewer" / kind, f"viewer/{kind}/", axes, full)
+    for file in ("axis_bounds.json", "viewer/messages.json"):
+        a, b = ((_read_json(d / file) if (d / file).is_file() else None) for d in (base, new))
+        out += [f"{file}: {classify.CONTENT}: {d}" for d in plan_form.diff_tree(a, b)]
 
     plots = {**_read_json(new / "plots.json"), **_read_json(base / "plots.json")}
     moved = {p["plot"] for p in plots.values() if p["chart_type"] in from_plans}
-    reordered = {p["plot"] for p in plots.values() if p["plan"] in order_findings}
-
-    def note(file: str) -> str:
-        return " [plot in BASE's order findings]" if _plot_of(file, plots) in reordered else ""
 
     def is_moved(file: str) -> bool:
         return _plot_of(file, plots) in moved
 
-    out += _compare_drawn(base / "plan", new / "plan", pictures and pictures / "plan", note=note)
-    out += _compare_drawn(base / "live", new / "live", pictures and pictures / "live", note=note,
+    out += _compare_drawn(base / "plan", new / "plan", pictures and pictures / "plan", plots)
+    out += _compare_drawn(base / "live", new / "live", pictures and pictures / "live", plots,
                           keep=lambda file: not is_moved(file))
     if moved:
         out += [f"PNGs drawn from plans: {line}" for line in _compare_drawn(
-            base / "plan", new / "live", pictures and pictures / "from_plans", note=note, keep=is_moved)]
+            base / "plan", new / "live", pictures and pictures / "from_plans", plots, keep=is_moved)]
     return out
 
 
@@ -540,7 +681,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
     for field in ("versions", "matplotlibrc", "python"):
         if records[0][field] != records[1][field]:
             print(f"NOTE {field} differ: BASE {records[0][field]}, NEW {records[1][field]}")
-    names = _names(args) if args.fixtures else records[1]["fixtures"]
+    # without --fixtures every fixture of either side: one that NEW was not taken of is not a fixture without change
+    names = _names(args) if args.fixtures else list(dict.fromkeys(f for r in records for f in r["fixtures"]))
     pictures = Path(args.pictures) if args.pictures else new / "diff"
     if pictures.exists():
         shutil.rmtree(pictures)
@@ -555,7 +697,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
         else:
             todo.append(name)
     with cf.ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        jobs = [(n, pool.submit(_compare_fixture, base / "plots" / n, new / "plots" / n, pictures / n, from_plans))
+        jobs = [(n, pool.submit(_compare_fixture, base / "plots" / n, new / "plots" / n, pictures / n, from_plans,
+                                full=args.verbose))
                 for n in todo]
         for name, job in jobs:
             found = job.result()
@@ -637,7 +780,7 @@ def cmd_order(args: argparse.Namespace) -> int:
     rows, kinds, plans = [], Counter(), 0
     for folder_ in _plotted(root):
         findings = _read_json(folder_ / "order.json")
-        n = len(list((folder_ / "plans").glob("*.json")))
+        n = len([p for p in folder_.glob("**/*.json") if p.with_suffix(".npz").is_file()])
         plans += n
         print(f"{folder_.name:45s} {len({f['plan'] for f in findings}):4d} of {n:4d} plans")
         for f in findings:
@@ -656,8 +799,10 @@ def cmd_list(_args: argparse.Namespace) -> int:
     for name in SCENARIOS:
         fx = fixture(name)
         print(f"{name:45s} {fx.json}:{fx.scenario}{'' if fx.patch == 'none' else f'  patch={fx.patch}'}")
-    for name, source in REPLOTS.items():
-        print(f"{name:45s} {source} plotted from its parquet files")
+    for name, origin in REPLOTS.items():
+        print(f"{name:45s} {origin} plotted from its parquet files")
+    for name, origin in WITH_SETTINGS.items():
+        print(f"{name:45s} {origin} in a project with its own plot_settings.yaml")
     for name, members in COMPARISONS.items():
         print(f"{name:45s} comparison of {', '.join(members)}")
     return 0
@@ -682,11 +827,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("compare", help="compare two snapshots (exit 1 on any difference)")
     p.add_argument("base", metavar="BASE")
     p.add_argument("new", metavar="NEW")
-    p.add_argument("--fixtures", default="", help="comma-separated names (default: those NEW was taken of)")
+    p.add_argument("--fixtures", default="", help="comma-separated names (default: all of BASE and NEW; one missing on a side fails)")
     p.add_argument("--png-from-plans", default="", metavar="TYPES",
                    help="chart types (lines,stack,bar) whose PNGs NEW draws from the plans: compared with BASE's plan/")
     p.add_argument("--pictures", default="", metavar="DIR", help="where the difference pictures go (default: NEW/diff)")
-    p.add_argument("-v", "--verbose", action="store_true", help="list every difference")
+    p.add_argument("-v", "--verbose", action="store_true", help="list every difference, also each one of a plan in drawing order")
     p.add_argument("-j", "--jobs", type=int, default=jobs)
     p.set_defaults(func=cmd_compare)
 

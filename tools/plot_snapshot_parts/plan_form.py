@@ -12,7 +12,8 @@ A form says what a plan draws, not how the plan stores it::
      "legend": [[label, [r, g, b]], ...],               # in legend order
      "meta": {field: value}}
 
-plus one float matrix (rows x series, NaN = empty) per subplot.  Rows and series are in the order they are drawn;
+A plan the viewer joined from several file members also has "batch_titles", the title of each file.  To the info comes
+one float matrix (rows x series, NaN = empty) per subplot.  Rows and series are in the order they are drawn;
 labels are text.  A snapshot stores the forms its own checkout's reader made (``<name>.json`` and ``<name>.npz``), so a
 compare never reads the plan files of another version.
 """
@@ -20,7 +21,6 @@ from __future__ import annotations
 
 import json
 import math
-from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -62,19 +62,19 @@ def load_form(folder: Path, stem: str) -> PlanForm:
 # ---------------------------------------------------------------------------
 
 def close(a: float, b: float) -> bool:
-    if math.isnan(a) or math.isnan(b):
-        return math.isnan(a) and math.isnan(b)
-    return a == b or abs(a - b) <= RTOL * max(abs(a), abs(b))
+    """Equal within :data:`RTOL`; an infinite or empty (NaN) value only equals itself."""
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return a == b or math.isnan(a) and math.isnan(b)
+    return abs(a - b) <= RTOL * max(abs(a), abs(b))
 
 
 def diff_tree(a, b, where: str = "") -> list[str]:
-    """The differences of two JSON trees: floats within :data:`RTOL`, everything else exact."""
-    number = (int, float)
-    if isinstance(a, number) and isinstance(b, number) and not isinstance(a, bool) and not isinstance(b, bool):
-        return [] if (a == b if isinstance(a, int) and isinstance(b, int) else close(a, b)) else [
-            f"{where}: {a!r} != {b!r}"]
+    """The differences of two JSON trees: floats within :data:`RTOL`, everything else exact, the type included (an
+    integer is not the float of the same value)."""
     if type(a) is not type(b):
         return [f"{where}: {_short(a)} != {_short(b)}"]
+    if isinstance(a, float):
+        return [] if close(a, b) else [f"{where}: {a!r} != {b!r}"]
     if isinstance(a, dict):
         out = [f"{where}.{k}: only in {'BASE' if k in a else 'NEW'}" for k in sorted(a.keys() ^ b.keys())]
         for k in a:
@@ -94,11 +94,12 @@ def _short(value, limit: int = 160) -> str:
 
 
 def diff_values(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The positions where two equally shaped matrices differ (empty against a number included)."""
-    empty_a, empty_b = np.isnan(a), np.isnan(b)
-    with np.errstate(invalid="ignore"):
-        off = (a != b) & ~(np.abs(a - b) <= RTOL * np.maximum(np.abs(a), np.abs(b)))
-    return np.argwhere((empty_a != empty_b) | (off & ~empty_a & ~empty_b))
+    """The positions where two equally shaped matrices differ: numbers within :data:`RTOL`, infinite and empty
+    values exactly."""
+    finite = np.isfinite(a) & np.isfinite(b)
+    with np.errstate(invalid="ignore", over="ignore"):
+        near = np.abs(a - b) <= RTOL * np.maximum(np.abs(a), np.abs(b))
+    return np.argwhere(~np.where(finite, near, (a == b) | (np.isnan(a) & np.isnan(b))))
 
 
 def diff_forms(a: PlanForm, b: PlanForm) -> list[str]:
@@ -123,25 +124,3 @@ def diff_forms(a: PlanForm, b: PlanForm) -> list[str]:
             out.append(f"{at}: {len(cells)} of {ma.size} values differ, first at row {label!r}, series "
                        f"{sa['series'][c]}: {ma[r, c]!r} != {mb[r, c]!r}")
     return out
-
-
-def same_content(a: PlanForm, b: PlanForm) -> bool:
-    """Whether the plans draw the same cells under the same titles, whatever the order of rows, series, subplots and
-    legend and whatever the palette: the difference is one of order only.  Subplots split by item count (``x_1``,
-    ``x_2``) and the files are not told apart, since a new order moves items between them."""
-    def cells(form: PlanForm) -> Counter:
-        out: Counter = Counter()
-        for i, sub in enumerate(form.info["subplots"]):
-            rows = [tuple(r) for r in form.rows_of(i)]
-            seen: Counter = Counter()
-            keys = []
-            for row in rows:                    # a timeline-gap row repeats the label before it
-                keys.append((row, seen[row]))
-                seen[row] += 1
-            for c, series in enumerate(sub["series"]):
-                for r, v in enumerate(form.values[i][:, c]):
-                    out[tuple(sub["sub"]), keys[r], tuple(series), "" if np.isnan(v) else float(f"{v:.11e}")] += 1
-        return out
-    return (sorted(x[0] for x in a.info["legend"]) == sorted(x[0] for x in b.info["legend"])
-            and all(a.info[k] == b.info[k] for k in ("chart_type", "title", "row_levels", "series_levels"))
-            and cells(a) == cells(b))
