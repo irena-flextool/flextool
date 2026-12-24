@@ -138,11 +138,9 @@ class ResultViewer(
         # One-shot flag: when set, the next single-mode render bypasses any
         # pre-computed DISK plot-plan and recomputes the live plan from the
         # freshly-read template.  Set by :meth:`_on_change_colors` after a
-        # color edit when the cached/disk plan cannot be recolored in place
-        # (e.g. a legacy disk plan written before the plan carried
-        # ``color_category`` / ``color_entity_class`` hints — an in-place
-        # rebuild there silently reverts to palette colors and ignores the
-        # edited ``plot_settings.yaml``).  Cleared once consumed.
+        # color edit when the plan shown cannot be recolored in place (it has
+        # no color hints, or the edit changed the order of its entities).
+        # Cleared once consumed.
         self._force_plan_recompute: bool = False
 
         # Cross-scenario axis-bounds manifest.  Loaded lazily on first

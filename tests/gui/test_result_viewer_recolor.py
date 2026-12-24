@@ -2,10 +2,10 @@
 
 Reproduces and guards the bug where editing an entity color in the
 "Colors, order..." editor and saving did NOT recolor the currently
-displayed single-mode plot, because the viewer was showing a *legacy*
-on-disk plot-plan (written before plans carried
-``color_category`` / ``color_entity_class`` hints — these deserialize as
-``None``).  An in-place ``rebuild_plan_color_map`` on such a plan ignores
+displayed single-mode plot, because the viewer was showing an on-disk
+plot-plan without the ``color_category`` / ``color_entity_class`` hints
+(the plot configuration got its ``color_entity_class`` after the run).  An
+in-place ``rebuild_plan_color_map`` on such a plan ignores
 the edited ``plot_settings.yaml`` ``entities`` section and silently
 reverts to palette colors, so the displayed colors never change.
 
@@ -188,10 +188,10 @@ def _collect_fill_colors(fig):
     return colors
 
 
-def _make_project(tmp_path, *, legacy_plan, empty_initial):
+def _make_project(tmp_path, *, without_hints, empty_initial):
     """Build a project dir with a storage-state parquet + a pre-computed disk
-    plan.  ``legacy_plan`` strips the color hints from the saved plan json
-    (simulating a pre-stage-3.4 on-disk plan).  ``empty_initial`` leaves the
+    plan.  ``without_hints`` empties the color hints of the saved plan (the plot
+    configuration got its ``color_entity_class`` after the run).  ``empty_initial`` leaves the
     project ``plot_settings.yaml`` with no entity colors at compute time."""
     from flextool.plot_outputs import color_template as ct
     from tests._support.plot_figures import save_plans
@@ -238,11 +238,11 @@ def _make_project(tmp_path, *, legacy_plan, empty_initial):
     plan_dir = save_plans({"storage_state_dt_e": df}, plot_cfg, pdir, color_path=settings_path)
     assert (plan_dir / "storage_state_dt_e__default_plan.json").is_file()
 
-    if legacy_plan:
+    if without_hints:
         jp = plan_dir / "storage_state_dt_e__default_plan.json"
         meta = json.loads(jp.read_text())
-        meta.pop("color_category", None)
-        meta.pop("color_entity_class", None)
+        assert meta["color_entity_class"] == "storage"
+        meta.update(color_category=None, color_entity_class=None)
         jp.write_text(json.dumps(meta))
 
     return proj, settings_path, plot_cfg
@@ -287,18 +287,18 @@ _EDITED_RGB = {
 
 
 @pytest.mark.parametrize(
-    "legacy_plan,empty_initial",
+    "without_hints,empty_initial",
     [
         (False, False),  # fresh hinted disk plan (in-place rebuild path)
-        (True, False),   # legacy disk plan, colors set at compute time
-        (True, True),    # legacy disk plan, no initial colors — user symptom
+        (True, False),   # disk plan without hints, colors set at compute time
+        (True, True),    # disk plan without hints, no initial colors — user symptom
     ],
 )
 def test_recolor_updates_displayed_plot(
-    tk_root, tmp_path, monkeypatch, legacy_plan, empty_initial
+    tk_root, tmp_path, monkeypatch, without_hints, empty_initial
 ):
     proj, settings_path, plot_cfg = _make_project(
-        tmp_path, legacy_plan=legacy_plan, empty_initial=empty_initial
+        tmp_path, without_hints=without_hints, empty_initial=empty_initial
     )
 
     viewer = _RecolorViewer(tk_root, proj, plot_cfg, settings_path)
@@ -318,7 +318,7 @@ def test_recolor_updates_displayed_plot(
     # The displayed figure must now contain exactly the EDITED entity colors.
     assert _EDITED_RGB.issubset(after), (
         f"displayed colors did not update to the edit "
-        f"(legacy_plan={legacy_plan}, empty_initial={empty_initial}): {sorted(after)}"
+        f"(without_hints={without_hints}, empty_initial={empty_initial}): {sorted(after)}"
     )
     # And the live plan now carries the edited colors (so subsequent
     # in-place rebuilds work too).
@@ -333,9 +333,9 @@ def test_recolor_updates_displayed_plot(
     }
 
 
-@pytest.mark.parametrize("legacy_plan", [False, True])
+@pytest.mark.parametrize("without_hints", [False, True])
 def test_disk_plan_reapplies_current_template_on_load(
-    tk_root, tmp_path, monkeypatch, legacy_plan
+    tk_root, tmp_path, monkeypatch, without_hints
 ):
     """A disk plan baked with OLD colors must adopt the CURRENT
     ``plot_settings.yaml`` when it is loaded (e.g. on a scenario switch) —
@@ -349,7 +349,7 @@ def test_disk_plan_reapplies_current_template_on_load(
 
     # Disk plan baked with red/green/blue.
     proj, settings_path, plot_cfg = _make_project(
-        tmp_path, legacy_plan=legacy_plan, empty_initial=False,
+        tmp_path, without_hints=without_hints, empty_initial=False,
     )
     # Simulate an edit saved in ANOTHER scenario session: the file now holds
     # the EDITED colors, but THIS scenario's disk plan is still the old bake.
@@ -367,8 +367,29 @@ def test_disk_plan_reapplies_current_template_on_load(
     after = _collect_fill_colors(viewer._plot_canvas.figure)
     assert _EDITED_RGB.issubset(after), (
         f"disk plan was not recolored from the current template on load "
-        f"(legacy_plan={legacy_plan}): {sorted(after)}"
+        f"(without_hints={without_hints}): {sorted(after)}"
     )
+
+
+def test_plan_saved_by_an_earlier_version_is_computed_again_without_a_message(tk_root, tmp_path, caplog):
+    """A result folder of FlexTool 4.8.1 (plan schema 5: other fields, the table in ``processed_df``) opens as a new one:
+    the viewer computes the plot from the result table, says nothing in the log, and leaves the old plan as it is."""
+    import logging
+
+    proj, settings_path, plot_cfg = _make_project(tmp_path, without_hints=False, empty_initial=False)
+    plan_json = proj / "output_parquet" / SCEN / "plot_plans" / "storage_state_dt_e__default_plan.json"
+    old = json.dumps({"schema_version": 5, "chart_type": "stack", "plot_name": "Storage state", "total_file_count": 1,
+                      "file_batches": [[[["scenario"], "S1"]]], "shared_color_map": {"node_a": [0.0, 0.0, 0.0]},
+                      "time_index_values": ["0"], "color_entity_class": "storage"})
+    plan_json.write_text(old, encoding="utf-8")
+    viewer = _RecolorViewer(tk_root, proj, plot_cfg, settings_path)
+    with caplog.at_level(logging.WARNING):
+        viewer._display_from_parquet(SCEN, None, _Variant())
+    assert viewer._plot_canvas.figure is not None, viewer._plot_canvas.message
+    # The colours of the settings (red, green, blue), not the old plan's black.
+    assert _collect_fill_colors(viewer._plot_canvas.figure) >= {(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)}
+    assert [r.getMessage() for r in caplog.records] == []
+    assert plan_json.read_text(encoding="utf-8") == old
 
 
 def test_disk_plan_is_computed_again_when_the_settings_reorder_its_entities(tmp_path):
@@ -529,7 +550,7 @@ def test_a_plot_without_a_plan_shows_why(tk_root, tmp_path, monkeypatch, plan_re
 
     import flextool.plot_outputs.plan as plan_mod
 
-    proj, settings_path, plot_cfg = _make_project(tmp_path, legacy_plan=False, empty_initial=False)
+    proj, settings_path, plot_cfg = _make_project(tmp_path, without_hints=False, empty_initial=False)
     shutil.rmtree(proj / "output_parquet" / SCEN / "plot_plans")      # no saved plan: computed live
 
     def _live_plan(*args, **kwargs):

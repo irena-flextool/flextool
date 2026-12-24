@@ -19,11 +19,9 @@ from flextool.safe_names import safe_file_component
 logger = logging.getLogger(__name__)
 
 
-# Bump when the on-disk PlotPlan schema or pagination semantics change so
-# stale plans get recomputed instead of silently mis-applied. Old JSONs
-# without a schema_version (or with a lower one) are ignored by
-# load_plot_plan and the GUI's compute_live_plan path takes over.
-PLAN_SCHEMA_VERSION = 5
+# Bump when the saved form of a PlotPlan or what it shows changes: load_plot_plan ignores a plan with another version,
+# without a message, and the result viewer computes the plot from the result table instead.
+PLAN_SCHEMA_VERSION = 6
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +271,8 @@ def save_plot_plan(
 def load_plot_plan(
     plan_dir: Path, result_key: str, sub_config: str,
 ) -> PlotPlan | None:
-    """Load a PlotPlan from disk. Returns None if files don't exist."""
+    """Load a PlotPlan from disk.  ``None`` when there is none, when it was saved with another
+    :data:`PLAN_SCHEMA_VERSION` (a normal state after an update, so nothing is logged), or when it cannot be read."""
     plan_dir = Path(plan_dir)
     prefix = _plan_prefix(result_key, sub_config)
 
@@ -286,58 +285,15 @@ def load_plot_plan(
     try:
         with open(json_path, 'r', encoding='utf-8') as f:
             meta = json.load(f)
-
-        # Reject stale schemas so a code change that affects pagination
-        # or plan content does not silently re-use plans saved before
-        # the change. compute_live_plan will rebuild from current code.
-        if meta.get('schema_version', 0) != PLAN_SCHEMA_VERSION:
+        if meta.pop('schema_version', None) != PLAN_SCHEMA_VERSION:
             return None
-
-        # Reconstruct color map tuples
-        color_map = None
-        if meta.get('shared_color_map'):
-            color_map = {k: tuple(v) for k, v in meta['shared_color_map'].items()}
-
-        return PlotPlan(
-            chart_type=meta['chart_type'],
-            plot_name=meta['plot_name'],
-            total_file_count=meta['total_file_count'],
-            file_batches=meta['file_batches'],
-            # From memory, so that no handle on the file stays open (a rerun replaces it).
-            frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())),
-            row_levels=meta['row_levels'],
-            series=meta['series'],
-            subplot_levels=meta['subplot_levels'],
-            subplots=[Subplot(**s) for s in meta['subplots']],
-            level_orders={level: LevelOrder(**order) for level, order in meta['level_orders'].items()},
-            shared_color_map=color_map,
-            color_category=meta.get('color_category'),
-            color_entity_class=meta.get('color_entity_class'),
-            color_bar_level=meta.get('color_bar_level'),
-            axis_bounds=meta.get('axis_bounds'),
-            layout_type=meta.get('layout_type', ''),
-            layout_params=meta.get('layout_params', {}),
-            item_level_names=meta.get('item_level_names', []),
-            subplot_y_ranges=[tuple(r) for r in meta.get('subplot_y_ranges', [])],
-            subplots_per_row=meta.get('subplots_per_row', 2),
-            legend_position=meta.get('legend_position', 'right'),
-            xlabel=meta.get('xlabel'),
-            ylabel=meta.get('ylabel'),
-            batch_xlabels=meta.get('batch_xlabels'),
-            batch_ylabels=meta.get('batch_ylabels'),
-            bar_orientation=meta.get('bar_orientation', 'horizontal'),
-            axis_tick_format=meta.get('axis_tick_format', 'dynamic'),
-            always_include_zero_in_axis=meta.get('always_include_zero_in_axis', True),
-            value_label=meta.get('value_label'),
-            base_bar_length=meta.get('base_bar_length', 4.0),
-            skip_data_with_only_zeroes=meta.get('skip_data_with_only_zeroes', False),
-            time_bars=meta.get('time_bars', False),
-            fixed_layout=meta.get('fixed_layout', False),
-            stack_level_names=meta.get('stack_level_names', []),
-            expand_axis_level_names=meta.get('expand_axis_level_names', []),
-            grouped_bar_level_names=meta.get('grouped_bar_level_names', []),
-        )
-
+        if meta['shared_color_map']:
+            meta['shared_color_map'] = {label: tuple(color) for label, color in meta['shared_color_map'].items()}
+        meta['subplots'] = [Subplot(**s) for s in meta['subplots']]
+        meta['level_orders'] = {level: LevelOrder(**order) for level, order in meta['level_orders'].items()}
+        meta['subplot_y_ranges'] = [tuple(r) for r in meta['subplot_y_ranges']]
+        # The frame from memory, so that no handle on the file stays open (a rerun replaces it).
+        return PlotPlan(frame=pl.read_parquet(io.BytesIO(parquet_path.read_bytes())), **meta)
     except Exception as exc:
         logger.warning("Failed to load plot plan %s/%s: %s", result_key, sub_config, exc)
         return None

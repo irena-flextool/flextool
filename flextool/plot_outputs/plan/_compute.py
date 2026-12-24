@@ -122,7 +122,7 @@ def rebuild_plan_color_map(
     ONLY the color map (new colors AND new file order) from the freshly
     loaded template, reusing the plan's stored ``color_category`` /
     ``color_entity_class`` hints and its existing color-map label keys —
-    without touching dimension rules, layout, or the processed DataFrame.
+    without touching dimension rules, layout, or the data.
 
     The legend is made again from the plan's items and their order, as the planner makes it; the caller has checked with
     :func:`plan_order_is_current` that the settings do not change that order.

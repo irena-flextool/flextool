@@ -201,8 +201,9 @@ class RenderMixin:
         each scenario loads its own stale disk plan.
 
         When the plan carries color hints, rebuild its color map + order in
-        place (cheap — no parquet reload).  Legacy hintless plans whose
-        config nonetheless asks for template coloring are recomputed from
+        place (cheap — no parquet reload).  A plan without them whose
+        config asks for template coloring (its legends are not shared, or the
+        plot configuration was edited after the run) is recomputed from
         scratch so the edit is honored, and so is a plan whose entities the
         settings now list in another order (the order decides its subplots).
         Other plans that don't colour by template are returned untouched.
@@ -271,13 +272,10 @@ class RenderMixin:
         # figures hold the OLD colors so they must be dropped (but the live
         # plan is preserved).
         #
-        # A plan WITHOUT color hints cannot be recolored in place: that path
-        # is hit by a legacy DISK plan written before plans carried the hints
-        # (they deserialize as ``None``), whose baked color map AND an
-        # in-place rebuild both silently ignore the edited ``entities`` /
-        # ``categories`` template and revert to palette colors.  For those —
-        # and when nothing is rendered yet — force a from-scratch recompute
-        # against the freshly read template (bypassing the stale disk plan).
+        # A plan WITHOUT color hints cannot be recolored in place (its colors
+        # do not come from the template).  For those — and when nothing is
+        # rendered yet — force a from-scratch recompute against the freshly
+        # read template and plot configuration, bypassing the disk plan.
         # So does a plan whose entities the edit lists in another order: the
         # order decides its subplots and the lines of a split subplot.
         plan = self._live_plan
@@ -307,7 +305,7 @@ class RenderMixin:
                 return
             self._trigger_replot()
         else:
-            # No usable hints (legacy disk plan / no live plan) → recompute
+            # No usable hints, or no live plan → recompute
             # from scratch so the edited template is actually honored.
             self._force_plan_recompute = True
             self._clear_live_plan()
@@ -421,11 +419,9 @@ class RenderMixin:
                 plan = self._live_plan
             else:
                 # Try the pre-computed DISK plan first (instant), then
-                # compute on-the-fly.  On a forced recompute we skip the
-                # disk plan entirely: a legacy disk plan carries no color
-                # hints, so its baked colors AND an in-place rebuild both
-                # ignore the freshly edited template — only a recompute
-                # against the new template honors the edit.
+                # compute on-the-fly: there is no disk plan, or another
+                # version of FlexTool saved it.  A forced recompute skips the
+                # disk plan, whose colors or order the edit has outdated.
                 plan = None
                 if not force_recompute:
                     plan_dir = (
