@@ -10,6 +10,7 @@ from typing import NamedTuple
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.figure import Figure
+from matplotlib.legend import Legend
 from matplotlib.ticker import FixedFormatter, FixedLocator, MaxNLocator
 
 from flextool.plot_outputs.axis_helpers import (
@@ -26,7 +27,7 @@ from flextool.plot_outputs.plot_bars_detail import (
     BAR_GAP, BAR_HEIGHT, DEFAULT_SIMPLE_BAR_COLOR, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
     _plot_grouped_bars, _plot_simple_bars, _plot_stacked_bars, label_length, labels_wider_than, mark_zeroes,
 )
-from flextool.plot_outputs.subplot_helpers import BarLayoutParams, _calculate_grid_layout
+from flextool.plot_outputs.subplot_helpers import BarLayoutParams, _calculate_grid_layout, clear_tick_labels
 
 # ── Layout constants (inches) ──
 CHAR_WIDTH = 0.081          # Approximate width per character at font-size 9
@@ -569,6 +570,7 @@ def _build_bar_figure(
     else:
         return None
 
+    legends: list[Legend] = []
     for idx, (ax, sub, slots) in enumerate(zip(axes, subplots, slots_of, strict=True)):
         if not slots:
             ax.set_visible(False)
@@ -601,7 +603,8 @@ def _build_bar_figure(
             if composite:
                 positive = {label for i, label in enumerate(labels) if (sub.values[:, :, i] > 0).any()}
                 texts = [composite_display_label(text, negative=stacked and text not in positive) for text in texts]
-            _draw_bar_legend(ax, handles, texts, legend_title, layout.base_bar_length if horizontal else extent)
+            legends.append(_draw_bar_legend(ax, handles, texts, legend_title,
+                                            layout.base_bar_length if horizontal else extent))
         _finish_value_axis(ax, idx, horizontal, layout, axis_bounds, axis_tick_format, always_include_zero_in_axis,
                            value_fmt, upright, values if labelled else values[:0])
         mark_zeroes(ax, zeroes, lane, layout.base_bar_length, horizontal, value_fmt, upright)
@@ -629,8 +632,12 @@ def _build_bar_figure(
                 + [(label, True) for label, _ in reversed(upward) if label not in positive_items], horizontal)
         texts = [composite_display_label(label, negative=negative) if composite else label for label, negative in entries]
         at = min(n_cols, n_subs) - 1
-        _draw_bar_legend(axes[at], [Patch(facecolor=shared_color_map[label]) for label, _ in entries], texts, legend_title,
-                         layout.base_bar_length if horizontal else extents[at])
+        legends.append(_draw_bar_legend(axes[at], [Patch(facecolor=shared_color_map[label]) for label, _ in entries], texts,
+                                        legend_title,
+                                        layout.base_bar_length if horizontal else extents[at]))
+    if horizontal:              # the bar labels of a vertical chart end with their bars
+        for legend in legends:
+            clear_tick_labels(fig, legend, estimate_legend_height(len(legend.get_texts())))
     fig.suptitle(plot_name, y=1 - 0.14 / fig.get_size_inches()[1], va='top')
     return fig
 
@@ -641,6 +648,6 @@ def _slot_positions(n: int, slot: float) -> tuple[list[float], float]:
     return (edges[:-1] + slot / 2).tolist(), float(edges[-1])
 
 
-def _draw_bar_legend(ax, handles: list, labels: list[str], title: str | None, axes_width: float) -> None:
-    ax.legend(handles, labels, title=title, bbox_to_anchor=(1 + LEGEND_GAP / axes_width, 1), loc='upper left',
-              borderaxespad=0)
+def _draw_bar_legend(ax, handles: list, labels: list[str], title: str | None, axes_width: float) -> Legend:
+    return ax.legend(handles, labels, title=title, bbox_to_anchor=(1 + LEGEND_GAP / axes_width, 1), loc='upper left',
+                     borderaxespad=0)

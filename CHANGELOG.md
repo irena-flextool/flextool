@@ -38,7 +38,8 @@
 - In a plot with one legend at the end of each row of subplots, a subplot that shows other items than its neighbour, as
   the parts of a split plot do (*Loss of load* or *Connection losses* with many nodes or connections), has its own
   legend.  Before, its lines or bars had no legend, or seemed to belong to the neighbour's, which had the same
-  colours.  Legends no longer overlap or reach over the edge of the picture.
+  colours.  Legends no longer overlap, reach over the edge of the picture, or cover the end of the last label
+  on a value or time axis (`4,000,000`).
 - In a stacked time plot, an item with positive and negative values has the colour of the legend on both sides of zero.
 - The value axis of a time plot in the result viewer always holds all that is drawn.  Lines could be outside it when a
   part of a split plot showed other items than the scenario results it shared its axis with.

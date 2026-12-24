@@ -27,7 +27,7 @@ from flextool.plot_outputs.legend_helpers import (
     stack_legend_order,
 )
 from flextool.plot_outputs.long_table import distinct
-from flextool.plot_outputs.subplot_helpers import LineLayoutParams, _calculate_grid_layout
+from flextool.plot_outputs.subplot_helpers import LineLayoutParams, _calculate_grid_layout, clear_tick_labels
 
 
 # ── Layout constants (inches) ──
@@ -239,6 +239,10 @@ def _finish_axes(ax, idx: int, n_rows: int, n_cols: int, layout: LineLayoutParam
 
 
 def _figure_title(fig: Figure, title: str) -> None:
+    """The title of *fig*, whose subplots and legends are complete."""
+    for ax in fig.axes:
+        if (legend := ax.get_legend()) is not None:
+            clear_tick_labels(fig, legend, len(legend.get_texts()) * LEGEND_ENTRY_HEIGHT + LEGEND_PADDING)
     fig.suptitle(title, y=1 - 0.14 / fig.get_size_inches()[1], va='top')
 
 

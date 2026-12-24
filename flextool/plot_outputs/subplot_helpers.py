@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from matplotlib.figure import Figure
+from matplotlib.legend import Legend
 
 from flextool.plot_outputs.legend_helpers import text_width
 
@@ -73,18 +74,48 @@ def left_out_text(left_out: Sequence[Sequence], width: float) -> str:
     return next((text(n) for n in range(longest, 0, -1) if text_width(text(n), _NOTE_FONT_SIZE) <= width), text(0))
 
 
+def _resize(fig: Figure, wider: float = 0.0, higher: float = 0.0) -> None:
+    """Make *fig* larger by so many inches at the right and at the top; what it shows keeps its size and its distance from the
+    left and the bottom (the title: from the top)."""
+    width, height = fig.get_size_inches()
+    new_width, new_height = width + wider, height + higher
+    fig.set_size_inches(new_width, new_height)
+    for ax in fig.axes:
+        x0, y0, w, h = ax.get_position(original=True).bounds
+        ax.set_position([x0 * width / new_width, y0 * height / new_height, w * width / new_width, h * height / new_height])
+    if fig._suptitle is not None:
+        fig._suptitle.set_y(1 - (1 - fig._suptitle.get_position()[1]) * height / new_height)
+
+
+def clear_tick_labels(fig: Figure, legend: Legend, height: float) -> None:
+    """Move *legend*, about *height* inches high, to the right when it covers the end of a value or time label: that of the
+    last tick of a horizontal axis stands half beyond it, beside a legend that reaches below the subplot.  The figure
+    becomes wider when it has no room."""
+    ax, dpi = legend.axes, fig.dpi
+    if height <= ax.get_window_extent().height / dpi:
+        return
+    box, gap = legend.get_window_extent(), 0.05 * dpi
+    shift = 0.0
+    for other in fig.axes:
+        frame = other.get_window_extent()
+        if other.get_visible() and frame.x1 <= box.x0 + 1 and box.y0 < frame.y0 < box.y1:
+            ends = [label.get_window_extent() for label in other.get_xticklabels()[-2:] if label.get_text()]
+            shift = max([shift, *(end.x1 + gap - box.x0 for end in ends if end.y1 > box.y0)])
+    if shift <= 0:
+        return
+    width = ax.get_window_extent().width
+    x = legend.get_bbox_to_anchor().transformed(ax.transAxes.inverted()).x0
+    legend.set_bbox_to_anchor((x + shift / width, 1), transform=ax.transAxes)
+    beyond = box.x1 + shift + gap - fig.bbox.width
+    if beyond > 0:
+        _resize(fig, wider=beyond / dpi)
+
+
 def add_left_out_note(fig: Figure, left_out: Sequence[Sequence]) -> None:
     """Make *fig* higher by :data:`NOTE_HEIGHT` for a line under its title that names the scenarios *left_out*."""
+    _resize(fig, higher=NOTE_HEIGHT)
     width, height = fig.get_size_inches()
-    higher = height + NOTE_HEIGHT
-    fig.set_size_inches(width, higher)
-    for ax in fig.axes:         # as far from the bottom as before
-        x0, y0, w, h = ax.get_position(original=True).bounds
-        ax.set_position([x0, y0 * height / higher, w, h * height / higher])
-    title = fig._suptitle
-    from_top = (1 - title.get_position()[1]) * height
-    title.set_y(1 - from_top / higher)
-    fig.text(0.5, 1 - (from_top + 0.2) / higher, left_out_text(left_out, width - 0.2), ha="center", va="top",
+    fig.text(0.5, fig._suptitle.get_position()[1] - 0.2 / height, left_out_text(left_out, width - 0.2), ha="center", va="top",
              fontsize=_NOTE_FONT_SIZE)
 
 

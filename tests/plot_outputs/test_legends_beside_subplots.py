@@ -123,3 +123,30 @@ def test_a_shared_legend_taller_than_the_area_does_not_split_the_pages():
     """Forty entries are 7.6 inches, more than the area whatever the pages: both subplots stay on one."""
     df = _table([(f"u{i}", n) for i in range(40) for n in "ab"], ["unit", "node"])
     assert len(_figures(df, (9.0, 5.0), map_dimensions_for_plots=["dt_ee", "tt_lu"], legend="shared", max_items_per_plot=0)) == 1
+
+
+def _tick_labels(ax) -> list:
+    return [t.get_window_extent() for t in ax.get_xticklabels() if t.get_text()]
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("legend", ["right", "all", "shared"])
+@pytest.mark.parametrize("chart", ["bars", "lines"])
+def test_a_tall_legend_does_not_cover_the_labels_of_the_last_tick(area, legend, chart):
+    """The last tick of a horizontal axis is at its end (6,000,000; the date of the last step), its label stands half beyond
+    it.  The legend of the 30 lines, or of the 3 bars of a flat subplot, reaches below the axis."""
+    if chart == "bars":
+        df = _periods([(u, n) for n in "abcd" for u in ("u1", "u2", "u3")], ["unit", "node"]).iloc[:1] * 0 + 5_000_000.0
+        cfg = dict(map_dimensions_for_plots=["t_ee", "b_gu"], axis_bounds=[0, 6_040_000], xlabel="MWh")
+    else:
+        df = _table([(f"u{i}", n) for i in range(30) for n in "abcd"], ["unit", "node"], steps=9)
+        df.index = pd.MultiIndex.from_tuples([("p1", f"2030-01-0{i}T00:00:00") for i in range(1, 10)], names=df.index.names)
+        cfg = dict(map_dimensions_for_plots=["dt_ee", "tt_lu"], max_items_per_plot=0, base_length=2)
+    for fig in _figures(df, area, legend=legend, **cfg):
+        _assert_in_place(fig)
+        boxes = [ax.get_legend().get_window_extent() for ax in fig.axes if ax.get_legend()]
+        labels = [label for ax in fig.axes for label in _tick_labels(ax)]
+        assert any(label.x1 > ax.get_window_extent().x1 for ax in fig.axes for label in _tick_labels(ax))
+        for box in boxes:
+            for label in labels:
+                assert min(box.x1, label.x1) - max(box.x0, label.x0) <= 1 or min(box.y1, label.y1) - max(box.y0, label.y0) <= 1
