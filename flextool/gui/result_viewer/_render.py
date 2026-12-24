@@ -237,8 +237,7 @@ class RenderMixin:
     def _apply_color_settings(self) -> None:
         """Re-render the displayed plot from the edited ``plot_settings.yaml``.
 
-        The
-        color-template cache is cleared so the edited file is re-read, then
+        The color-template cache is cleared so the edited file is re-read, then
         the live plan's color map is rebuilt in place when it carries color
         hints, else the plan is recomputed from scratch.  Invoked on every
         picker Apply / Save / Cancel.

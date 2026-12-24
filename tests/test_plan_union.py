@@ -239,6 +239,14 @@ def test_a_folder_without_the_table_is_left_out(tmp_path: pathlib.Path, caplog):
     assert "damaged" in caplog.text
 
 
+def test_a_scenario_without_columns_adds_none(tmp_path: pathlib.Path):
+    """B has the table but no parameter: only A's cells, on the rows of both."""
+    _write_per_scenario_raw(tmp_path, "A", "rk", _one_row("A", p1=1.0))
+    _write_per_scenario_raw(tmp_path, "B", "rk", pd.DataFrame(
+        index=pd.Index(["x", "y"], name="entity"), columns=pd.MultiIndex.from_tuples([], names=["scenario", "param"])))
+    assert _wide(union_raw_data(_folders(tmp_path, ["A", "B"]), "rk")) == {("A", "p1"): [1.0, None]}
+
+
 def test_a_table_per_scenario_only_has_the_scenario_level(tmp_path: pathlib.Path):
     """A table without a column level of its own (the discounted costs): its one column is the scenario, and a scenario that
     is not shown has no column, as in every other table."""

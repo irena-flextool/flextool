@@ -214,7 +214,7 @@ def union_raw_data(
             continue
         first = next(iter(pieces.values()), piece).labels
         levels = tuple(level for level in piece.labels.column_levels if level != SCENARIO_LEVEL)
-        columns = piece.labels.columns.select(pl.lit(scenario).alias(SCENARIO_LEVEL), *levels)
+        columns = piece.labels.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(SCENARIO_LEVEL, *levels)
         if len(first.row_levels) != len(piece.labels.row_levels) or (pieces and first.columns.width != columns.width):
             logger.warning("%s: the table of %s has other levels than that of %s: left out", result_key, scenario,
                            next(iter(pieces)))
