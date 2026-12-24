@@ -291,19 +291,48 @@ def test_scenarios_with_contradicting_steps_are_logged(tmp_path: pathlib.Path, c
 def test_tables_with_the_same_steps_are_merged_once(tmp_path: pathlib.Path, monkeypatch):
     """A comparison has many tables over the same steps: the order is worked out for the first of them."""
     from flextool.scenario_comparison import plan_union
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
 
     merged = []
     real = plan_union.merged_rows
     monkeypatch.setattr(plan_union, "merged_rows", lambda sequences: merged.append(1) or real(sequences))
-    monkeypatch.setattr(plan_union, "_MERGES", plan_union.deque(maxlen=8))
     steps = {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]}
     for key in ("flow", "price"):
         for name in steps:
             _write_per_scenario_raw(tmp_path, name, key, _steps_table(name, steps[name]))
+    merges = plan_union.RowMerges()             # as the result viewer keeps them
     for key in ("flow", "price"):
-        assert list(union_raw_data(tmp_path, ["A", "B"], key).index) == [("p1", t) for t in ("t1", "t2", "t3")]
+        assert list(union_raw_data(tmp_path, ["A", "B"], key, merges).index) == [("p1", t) for t in ("t1", "t2", "t3")]
     assert len(merged) == 1
     _write_per_scenario_raw(tmp_path, "A", "other", _steps_table("A", ["t1", "t4"]))
     _write_per_scenario_raw(tmp_path, "B", "other", _steps_table("B", ["t1", "t2", "t4"]))
-    assert list(union_raw_data(tmp_path, ["A", "B"], "other").index) == [("p1", t) for t in ("t1", "t2", "t4")]
+    assert list(union_raw_data(tmp_path, ["A", "B"], "other", merges).index) == [("p1", t) for t in ("t1", "t2", "t4")]
     assert len(merged) == 2
+
+    merged.clear()
+    files = collect_parquet_files({name: str(tmp_path) for name in steps})
+    assert {key: len(table) for key, table in combine_parquet_files(files).items()} == {"flow": 3, "price": 3, "other": 3}
+    assert len(merged) == 2
+
+
+def test_a_merge_lives_as_long_as_its_comparison(tmp_path: pathlib.Path):
+    """Nothing in the process keeps the row orders (tens of MB for long timelines) once a comparison is done."""
+    import gc
+
+    from flextool.scenario_comparison.plan_union import _Merge
+
+    for union in _both_unions(tmp_path, {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]}):
+        assert len(union) == 3
+    del union
+    gc.collect()
+    assert not [o for o in gc.get_objects() if isinstance(o, _Merge)]
+
+
+def test_only_the_last_merges_are_kept():
+    from flextool.scenario_comparison.plan_union import RowMerges
+
+    merges = RowMerges(keep=2)
+    for n in range(4):
+        a, b = (pd.Index([f"t{n}", f"t{n}{end}"], name="time") for end in ("a", "b"))
+        assert list(merges.of(a.union(b), [a, b]).index) == [f"t{n}", f"t{n}a", f"t{n}b"]
+    assert len(merges) == 2

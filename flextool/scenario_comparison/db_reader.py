@@ -21,7 +21,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
-from flextool.scenario_comparison.plan_union import in_merged_order
+from flextool.scenario_comparison.plan_union import RowMerges, in_merged_order
 from flextool.scenario_key import recorded_runs
 
 
@@ -208,6 +208,7 @@ def combine_parquet_files(
         Dictionary mapping filename (without extension) to combined dataframe
     """
     combined_dfs: dict[str, pd.DataFrame] = {}
+    merges = RowMerges()
 
     for filename, scenario_files in files_by_name.items():
         variable_name = filename.replace('.parquet', '')
@@ -259,7 +260,7 @@ def combine_parquet_files(
                 continue
 
         if dfs_to_append:
-            combined_df = in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name)
+            combined_df = in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name, merges)
             combined_dfs[variable_name] = combined_df
             if row_order is not None:
                 row_order[variable_name] = own_rows

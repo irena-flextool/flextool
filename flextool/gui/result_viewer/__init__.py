@@ -141,6 +141,9 @@ class ResultViewer(
         self._period_weights_cache: dict = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
         self._unit_ctx_cache: dict = {}
+        # The row orders merged for the comparison: the step tables and the period tables share one each.
+        from flextool.scenario_comparison.plan_union import RowMerges
+        self._row_merges = RowMerges(keep=2)
         self._parquet_cache_key: tuple = ("", "")
         self._parquet_cache_df: pd.DataFrame | None = None
 
@@ -614,6 +617,7 @@ class ResultViewer(
         self._break_times_cache.clear()
         self._period_weights_cache.clear()
         self._unit_ctx_cache.clear()
+        self._row_merges.clear()
         self._current_availability = set()
         self._clear_live_plan()
         self._dispatch_scenario = ""

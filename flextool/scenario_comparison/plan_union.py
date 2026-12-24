@@ -192,6 +192,7 @@ def union_raw_data(
     project_path: Path,
     scenarios: list[str],
     result_key: str,
+    merges: RowMerges | None = None,
 ) -> pd.DataFrame | None:
     """Read each scenario's raw result parquet and union them.
 
@@ -202,6 +203,8 @@ def union_raw_data(
     level.  This handles the case where a scenario folder name differs from
     the embedded scenario name (e.g. sensitivity replicas where the folder
     is ``scenario_test_6h_2`` but the embedded name is ``scenario_test_6h``).
+
+    *merges*: the row orders merged for other tables of the comparison, to reuse.
 
     Returns ``None`` when no raw parquet exists for any of *scenarios*.
     Missing files for a subset are silently skipped — the union proceeds
@@ -235,17 +238,18 @@ def union_raw_data(
         found.append(s)
     if not pieces:
         return None
-    return in_merged_order(pd.concat(pieces, axis=1, keys=found, names=["scenario"]), pieces, result_key)
+    return in_merged_order(pd.concat(pieces, axis=1, keys=found, names=["scenario"]), pieces, result_key, merges)
 
 
-def in_merged_order(union: pd.DataFrame, pieces: "list[pd.DataFrame | pd.Series]", name: str) -> pd.DataFrame:
+def in_merged_order(union: pd.DataFrame, pieces: "list[pd.DataFrame | pd.Series]", name: str,
+                    merges: RowMerges | None = None) -> pd.DataFrame:
     """*union* (the scenarios' tables *pieces* of the result *name* side by side) with its rows in one order that keeps the
     order of every scenario: a common step stands at the same place for all, and a step that only some scenarios have at its
     place in the timeline (:func:`~flextool.plot_outputs.ordering.merged_rows`).  Rows that the scenarios order differently
-    are in the order first seen, with a log line."""
+    are in the order first seen, with a log line.  *merges*: the merges of the comparison, which its tables share."""
     if all(piece.index.equals(union.index) for piece in pieces):
         return union
-    merge = _merge_of(union.index, [piece.index for piece in pieces])
+    merge = (RowMerges() if merges is None else merges).of(union.index, [piece.index for piece in pieces])
     if merge.contradicted:
         logger.warning("%s: the compared scenarios have some rows in different orders (%s ...): they are shown in the "
                        "order first seen", name, ", ".join(" | ".join(map(str, row)) for row in merge.contradicted[:3]))
@@ -265,24 +269,34 @@ class _Merge(NamedTuple):
     contradicted: list[tuple]
 
 
-#: The merges made last.  The tables of a comparison mostly have the same few row orders (its steps, its periods), and the
-#: merge of long timelines takes much longer than telling that they are the same.
-_MERGES: deque[_Merge] = deque(maxlen=8)
+class RowMerges:
+    """The row orders merged last in one comparison, at most *keep*.  Its tables mostly have the same few (its steps, its
+    periods), and the merge of long timelines takes much longer than telling that they are the same.  A merge holds the
+    labels of all its rows, so the owner is the comparison run or the result viewer, not the module."""
 
+    def __init__(self, keep: int = 8) -> None:
+        self._last: deque[_Merge] = deque(maxlen=keep)
 
-def _merge_of(union: pd.Index, pieces: list[pd.Index]) -> _Merge:
-    for merge in tuple(_MERGES):
-        if len(merge.pieces) == len(pieces) and _same(merge.union, union) and all(map(_same, merge.pieces, pieces)):
-            return merge
-    multi = isinstance(union, pd.MultiIndex)
-    rows, contradicted = merged_rows([list(p) if multi else [(label,) for label in p] for p in pieces])
-    index = (pd.MultiIndex.from_tuples(rows, names=union.names) if multi
-             else pd.Index([label for label, in rows], name=union.name))
-    # A row of n labels says where the orders part: at the level n.  Only time-like levels have an order to contradict.
-    merge = _Merge(union, pieces, index, union.get_indexer(index),
-                   [row for row in contradicted if str(union.names[len(row) - 1]).lower() in TIME_LEVELS])
-    _MERGES.append(merge)
-    return merge
+    def __len__(self) -> int:
+        return len(self._last)
+
+    def clear(self) -> None:
+        self._last.clear()
+
+    def of(self, union: pd.Index, pieces: list[pd.Index]) -> _Merge:
+        """The merge of the rows *pieces* of the scenarios, whose side-by-side table has the rows *union*."""
+        for merge in self._last:
+            if len(merge.pieces) == len(pieces) and _same(merge.union, union) and all(map(_same, merge.pieces, pieces)):
+                return merge
+        multi = isinstance(union, pd.MultiIndex)
+        rows, contradicted = merged_rows([list(p) if multi else [(label,) for label in p] for p in pieces])
+        index = (pd.MultiIndex.from_tuples(rows, names=union.names) if multi
+                 else pd.Index([label for label, in rows], name=union.name))
+        # A row of n labels says where the orders part: at the level n.  Only time-like levels have an order to contradict.
+        merge = _Merge(union, pieces, index, union.get_indexer(index),
+                       [row for row in contradicted if str(union.names[len(row) - 1]).lower() in TIME_LEVELS])
+        self._last.append(merge)
+        return merge
 
 
 def _same(a: pd.Index, b: pd.Index) -> bool:

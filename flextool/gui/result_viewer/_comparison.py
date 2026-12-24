@@ -20,6 +20,9 @@ from flextool.gui.result_viewer._helpers import _scenario_unit_context, logger, 
 class ComparisonMixin:
     """The result viewer's comparison mode."""
 
+    #: The row orders merged for the comparison shown (``plan_union.RowMerges``, made by the window).
+    _row_merges = None
+
     # ------------------------------------------------------------------
     # Comparison mode
     # ------------------------------------------------------------------
@@ -59,7 +62,7 @@ class ComparisonMixin:
         checked = set(self._get_comparison_scenarios())
 
         df = union_raw_data(
-            self._project_path, list(viewer_scenarios), variant.result_key,
+            self._project_path, list(viewer_scenarios), variant.result_key, self._row_merges,
         )
         if df is None:
             self._plot_canvas.show_message(
@@ -417,6 +420,7 @@ class ComparisonMixin:
         self._break_times_cache.clear()
         self._period_weights_cache.clear()
         self._unit_ctx_cache.clear()
+        self._row_merges.clear()
         self._clear_live_plan()
         self._current_availability = set()
         # Drop the unioned plan-parquet cache; the viewer
