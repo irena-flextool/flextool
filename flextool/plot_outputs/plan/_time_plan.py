@@ -234,13 +234,15 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, temp
         for name, items in _subplot_parts(' | '.join(sub) if at_sub else None, list(of_item), max_items, largest):
             parts.append((name, sub, {item: of_item[item] for item in items}))
 
+    # What is drawn: an item is the sum of its columns.
+    drawn = [SubplotData(name, list(of_item), np.column_stack([_summed_columns(ruled.values[:, at])
+                                                               for at in of_item.values()]))
+             for name, _, of_item in parts]
     held_columns = [[c for at in of_item.values() for c in at] for _, _, of_item in parts]
-    drawn = [SubplotData(name, list(of_item), ruled.values[:, held]) for (name, _, of_item), held
-             in zip(parts, held_columns, strict=True)]
     layout = _compute_line_layout(drawn, cfg.legend, _DRAWING_WIDTH, cfg.base_length, cfg.axis_tick_format)
     y_ranges = [_y_range(sub.values, bool(at_stack), cfg.always_include_zero_in_axis) for sub in drawn]
 
-    frame, series, subplots = _plan_data(ruled, parts)
+    frame, series, subplots = _plan_data(ruled.rows, drawn, [sub for _, sub, _ in parts])
     file_batches = _chunks(list(range(len(subplots))), cfg.max_subplots_per_file)
 
     def held(i: int) -> dict[str, list[str]]:
@@ -280,15 +282,16 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, temp
     )
 
 
-def _plan_data(ruled: RuledTable, parts: list) -> tuple[pl.DataFrame, list[list[str]], list[Subplot]]:
-    """The ``frame``, ``series`` and ``subplots`` of a plan: one series per item of each subplot (the sum of its columns),
-    subplot after subplot."""
-    frame = [column.alias(f'r{i}') for i, column in enumerate(ruled.rows.iter_columns())]
+def _plan_data(rows: pl.DataFrame, drawn: list[SubplotData], values: list[tuple[str, ...]],
+               ) -> tuple[pl.DataFrame, list[list[str]], list[Subplot]]:
+    """The ``frame``, ``series`` and ``subplots`` of a plan with the row labels *rows* and the subplots *drawn*, whose labels
+    on the subplot levels are *values*: one series per item of each subplot, subplot after subplot."""
+    frame = [column.alias(f'r{i}') for i, column in enumerate(rows.iter_columns())]
     series: list[list[str]] = []
     subplots = []
-    for name, sub, of_item in parts:
-        subplots.append(Subplot(name, list(sub), list(range(len(series), len(series) + len(of_item)))))
-        for item, at in of_item.items():
-            frame.append(pl.Series(f's{len(series)}', _summed_columns(ruled.values[:, at]), dtype=pl.Float64))
+    for sub, value in zip(drawn, values, strict=True):
+        subplots.append(Subplot(sub.title, list(value), list(range(len(series), len(series) + len(sub.items)))))
+        for item, column in zip(sub.items, sub.values.T, strict=True):
+            frame.append(pl.Series(f's{len(series)}', column, dtype=pl.Float64))
             series.append(list(item))
     return pl.DataFrame(frame).with_columns(pl.col(pl.Float64).fill_nan(None)), series, subplots
