@@ -246,6 +246,7 @@ def seed_input_entity_colors(
         _default_path,
         resolve_plot_settings_path,
     )
+    from flextool.plot_outputs.ordering import ENTITY, ordered_labels
     from flextool.scenario_comparison.plot_settings_seed import (
         seed_colors_into_plot_settings,
     )
@@ -268,14 +269,14 @@ def seed_input_entity_colors(
     if not distinct_urls:
         return False
 
-    # Union all entities across the distinct input DBs (one fetch each).
+    # Union all entities across the distinct input DBs (one fetch each), written in the order the plots show them in.
     union: dict[str, set[str]] = {cls: set() for cls in RELEVANT_ENTITY_CLASSES}
     for url in distinct_urls:
         per_db = fetch_entities_by_class(url)
         for cls, names in per_db.items():
             union[cls].update(names)
 
-    entity_names: dict[str, list[str]] = {cls: sorted(union[cls]) for cls in RELEVANT_ENTITY_CLASSES}
+    entity_names: dict[str, list[str]] = {cls: ordered_labels(list(union[cls]), ENTITY) for cls in RELEVANT_ENTITY_CLASSES}
     # Every source read: the union is the AUTHORITATIVE full entity set per class, so prune any entity in the file
     # that no source has.  Pass the full (possibly empty) lowercased name set for every relevant class so a class
     # that lost all its entities is fully cleared.
