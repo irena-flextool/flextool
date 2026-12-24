@@ -59,13 +59,18 @@
 #     'dynamic' adapts to data range: commas for thousands, decimals for small values,
 #     engineering notation (×10⁹) for values > 990M. Shows ~2 significant digits.
 #     Single string applies to all subplots; list applies per subplot, e.g. [',.0f', '.2%']
-# - value_label: Show value labels on bar charts. Options:
+# - value_label: Show value labels on bar charts, at the tip of each bar (not on stacked bars, 's'). Options:
 #     true or 'dynamic' — show labels using dynamic formatting (adapts to data range)
-#     A Python format spec string (e.g. '.2f') — show labels with that format
+#     A Python format spec string (e.g. '.2f') — show labels with that format; a value that it would round to zero gets
+#       more decimals
 #     false or omitted — no value labels (default)
-#     When enabled, the axis is extended by 10% to make room for labels within the plot area.
+#     When enabled, the axis is extended to make room for the labels within the plot area.
+#     With or without value labels, a bar (or a whole stack) whose value is zero is marked "0" (in the format of the value
+#     labels), and a place without a value stays blank.
 # - always_include_zero_in_axis: true/false (default true). Zero will always be within the axis bounds (preventing automatic behaviour where it can be hard to see the scale of the plot)
-# - skip_data_with_only_zeroes: true/false (default false). Drops all-zero columns (and all-zero rows for bar charts) before plotting
+# - skip_data_with_only_zeroes: true/false (default false). Leaves out what is zero or empty throughout (an empty value counts
+#     like a zero): every line, stack part or bar of a legend entry, and in a bar chart also every bar label. They get no place in
+#     the chart and no "0". A zero beside other bars of the same label stays, marked "0"
 # - fixed_layout: true/false (default false). In the result viewer the plot keeps subplots_per_row and all subplot rows
 #   of a file on one page: the drawing width and the subplot height shrink to fit the plot area (to 3 and 2 inches),
 #   then the plot area scrolls. Without it a narrow viewer drops subplot columns and a short one pages the rows.
@@ -123,13 +128,13 @@ plots:
     node_slack_up_d_e:
       default:
         variant: p
-        value_label: dynamic
         map_dimensions_for_plots: [d_e, s_b]
         xlabel: '{A} (annualized)'
         ylabel: Node
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [d_se, b_ge]
+          value_label: dynamic
           legend: shared
           max_items_per_plot: 40
           max_subplots_per_file: 2
@@ -182,13 +187,13 @@ plots:
     node_slack_down_d_e:
       default:
         variant: p
-        value_label: dynamic
         map_dimensions_for_plots: [d_e, s_b]
         xlabel: '{A} (annualized)'
         ylabel: Node
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [d_se, b_ge]
+          value_label: dynamic
           legend: shared
           max_items_per_plot: 40
           max_subplots_per_file: 2
