@@ -8,9 +8,11 @@ plot_dict_of_dataframes() — public entry point
   - Parses settings into PlotConfig
   - Computes the plans of every plot (the plan package) and draws the image files from them
 
-prepare_plot_data() — public, returns Figures without saving
+compute_all_plot_plans() — the plans of every plot, saved for the result viewer
 """
 import os
+from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 import pandas as pd
 import matplotlib
@@ -24,6 +26,8 @@ from flextool.plot_outputs.config import (
     PLOT_FIELD_NAMES, REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, flatten_new_format,
 )
 from flextool.plot_outputs.color_template import plot_settings_write_plot_data
+from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan, compute_member_plans, compute_plot_plans_for_result
+from flextool.plot_outputs.plan._render import file_title, subplot_tables
 
 logger = logging.getLogger(__name__)
 logging.getLogger('matplotlib.category').disabled = True
@@ -69,51 +73,22 @@ def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int
     return None
 
 
-def prepare_plot_data(
-    df: pd.DataFrame,
-    plot_config: PlotConfig,
-    plot_name: str = '',
-    plot_rows: tuple[int, int] = (0, 167),
-    break_times: pd.MultiIndex | None = None,
-    only_file_index: int | None = None,
-    period_weights=None,
-    color_path: Path | None = None,
-    keep_plot_data: bool = False,
-    result_key: str | None = None,
-    unit_ctx=None,
-) -> tuple[list[tuple[str, plt.Figure]], int]:
-    """The figures of the plans of one result with one plot configuration, as the result viewer draws them; the time
-    charts over the rows *plot_rows*.
+def file_figures(plans: list[PlotPlan], window: tuple[int, int] | None = None, keep_plot_data: bool = False,
+                 ) -> Iterator[tuple[str, plt.Figure]]:
+    """``(title, figure)`` of every image file of *plans* (the plans of one plot, one per file member) that has something to
+    draw; time charts over the rows *window* (:func:`rows_window`).  The caller saves and closes the figures.
 
-    Returns ``(figures, number of files)`` where figures is a list of (title, Figure) pairs, one per file; with
-    *only_file_index*, that file only.  Figures are NOT saved or closed; the caller is responsible for that.
-    With *keep_plot_data*, each Figure carries the data drawn into it as ``flextool_plot_batch`` (see
-    :func:`format_helpers.write_plot_data_csv`).  The unit tokens of the axis labels are filled for MWh, or per subplot
-    from the nodes of *result_key*'s data when *unit_ctx* (a :class:`~flextool.process_outputs._output_meta.UnitContext`,
-    or one per compared scenario) has a node in another unit (:mod:`flextool.plot_outputs.unit_labels`).
-    """
-    from flextool.plot_outputs.plan import compute_member_plans
-    from flextool.plot_outputs.plan._render import build_figure_from_plan, file_title, subplot_tables
-
-    if df.empty:
-        return [], 0
-    cfg = plot_config
-    plans = compute_member_plans(df, cfg, plot_name or cfg.plot_name or 'plot', break_times, period_weights, color_path,
-                                 result_key, unit_ctx)
-    files = [(plan, i) for plan in plans for i in range(plan.total_file_count)]
-    window = rows_window(cfg, plot_rows)
-    figures = []
-    for number, (plan, i) in enumerate(files):
-        if only_file_index is not None and number != only_file_index:
-            continue
-        fig = build_figure_from_plan(plan, i, window)
-        if fig is None:
-            continue
-        if keep_plot_data:
-            fig.flextool_plot_batch = subplot_tables(
-                plan, plan.file_batches[i], slice(None) if window is None else slice(*window))
-        figures.append((file_title(plan, i), fig))
-    return figures, len(files)
+    With *keep_plot_data*, each figure carries the data drawn into it as ``flextool_plot_batch`` (see
+    :func:`~flextool.plot_outputs.format_helpers.write_plot_data_csv`)."""
+    rows = slice(None) if window is None else slice(*window)
+    for plan in plans:
+        for i, batch in enumerate(plan.file_batches):
+            fig = build_figure_from_plan(plan, i, window)
+            if fig is None:
+                continue
+            if keep_plot_data:
+                fig.flextool_plot_batch = subplot_tables(plan, batch, rows)
+            yield file_title(plan, i), fig
 
 
 def plot_data_wanted(write_plot_data: bool, color_path: Path | None) -> bool:
@@ -220,25 +195,16 @@ def plot_dict_of_dataframes(results_dict, plot_dir, plot_settings,
             else:
                 file_name = plot_name
 
-            # Use prepare_plot_data for the core logic
-            figures, _total_count = prepare_plot_data(
-                df_orig, cfg,
-                plot_name=plot_name,
-                plot_rows=plot_rows,
-                break_times=break_times,
-                period_weights=period_weights,
-                color_path=color_path,
-                keep_plot_data=write_plot_data,
-                result_key=key,
-                unit_ctx=unit_ctx,
-            )
-
-            if only_first_file and len(figures) > 1:
-                skipped_files += len(figures) - 1
-                figures = figures[:1]
+            plans = compute_member_plans(df_orig, cfg, plot_name, break_times, period_weights, color_path, key, unit_ctx)
+            drawn = file_figures(plans, rows_window(cfg, plot_rows), write_plot_data)
+            if only_first_file:
+                figures = list(islice(drawn, 1))
+                skipped_files += max(0, sum(plan.total_file_count for plan in plans) - 1)
+            else:
+                figures = list(drawn)
 
             # Save each figure to disk
-            for fig_idx, (fig_title, fig) in enumerate(figures, start=1):
+            for fig_idx, (_title, fig) in enumerate(figures, start=1):
                 filepath = generate_split_filename(
                     file_name, plot_dir, plot_file_format,
                     file_idx=fig_idx if len(figures) > 1 else None,
@@ -292,7 +258,6 @@ def compute_all_plot_plans(
     import json
     import tempfile
     from pathlib import Path
-    from flextool.plot_outputs.plan import compute_plot_plans_for_result
     from flextool.plot_outputs.shared_manifest import ManifestAccumulator
 
     # Flatten new-format entries (entry-name grouping) to flat result_key mapping

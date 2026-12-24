@@ -113,9 +113,7 @@ def compute_plot_plans_for_result(
         if not cfg.map_dimensions_for_plots or len(cfg.map_dimensions_for_plots) < 2:
             continue
 
-        # Title: explicit plot_name > settings-group entry name > result key.
-        # Mirrors the live-render path in orchestrator.py so disk plans don't
-        # fall back to the raw parquet file name (result_key) as the title.
+        # Title: explicit plot_name > settings-group entry name > result key, as for the image files.
         plot_name = cfg.plot_name or raw_setting.get('_entry_name') or result_key
 
         # The plans cover the full timeline, so that they can be drawn at any start / duration; a variant is

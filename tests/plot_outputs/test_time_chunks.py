@@ -16,7 +16,7 @@ import pandas as pd
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.orchestrator import prepare_plot_data
+from tests._support.plot_figures import result_figures
 from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan, load_plot_plan, save_plot_plan
 from flextool.plot_outputs.plot_lines import ISOLATED_POINT_MARKERSIZE, isolated_points
 
@@ -68,7 +68,7 @@ def test_time_only_rows_chunk_per_block() -> None:
 def test_chunk_plot_draws_every_chunk_on_its_own_time_axis() -> None:
     """The drawn lines hold one point per chunk and the time axis spans the chunks, not the plot_rows window
     of the hourly plots (which only cut the hourly rows)."""
-    figs, _ = prepare_plot_data(_frame(), _cfg(), "chunks", plot_rows=(0, 339), break_times=_BREAKS)
+    figs = result_figures(_frame(), _cfg(), "chunks", plot_rows=(0, 339), break_times=_BREAKS)
     ax = figs[0][1].axes[0]
     lines = {ln.get_label(): np.asarray(ln.get_ydata(), dtype=float) for ln in ax.get_lines()}
     np.testing.assert_allclose(lines["n1"], _EXPECTED_N1)
@@ -85,7 +85,7 @@ def _week_plot(n_steps: int, break_steps: list[int]):
     index = pd.MultiIndex.from_tuples([("p1", t) for t in times], names=["period", "time"])
     df = pd.DataFrame({"n1": np.arange(1.0, n_steps + 1)}, index=index).rename_axis(columns="node")
     breaks = pd.MultiIndex.from_tuples([("p1", f"t{i:02d}") for i in break_steps], names=["period", "time"])
-    figs, _ = prepare_plot_data(df, _cfg(), "weeks", plot_rows=(0, 339), break_times=breaks)
+    figs = result_figures(df, _cfg(), "weeks", plot_rows=(0, 339), break_times=breaks)
     (line,) = figs[0][1].axes[0].get_lines()
     return line
 
@@ -175,7 +175,7 @@ def _check_stack_bars(ax) -> None:
 
 
 def test_chunked_stack_is_drawn_as_touching_bars_with_gaps_between_blocks() -> None:
-    figs, _ = prepare_plot_data(_stack_frame(), _stack_cfg(), "stack", plot_rows=(0, 167),
+    figs = result_figures(_stack_frame(), _stack_cfg(), "stack", plot_rows=(0, 167),
                                 break_times=_STACK_BREAKS)
     _check_stack_bars(figs[0][1].axes[0])
 

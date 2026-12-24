@@ -1,7 +1,7 @@
-"""Tests for the plot pipeline: prepare_plot_data() and plot_dict_of_dataframes().
+"""Tests for the plot pipeline: the figures of a result and plot_dict_of_dataframes().
 
 Verifies that:
-- prepare_plot_data() produces Figures from synthetic DataFrames
+- the figures of synthetic DataFrames
 - plot_dict_of_dataframes() writes PNG files to disk
 - Both bar and time-series chart types work end-to-end
 - File splitting produces the expected number of files
@@ -20,8 +20,8 @@ from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
 from flextool.plot_outputs.orchestrator import (
     plot_dict_of_dataframes,
-    prepare_plot_data,
 )
+from tests._support.plot_figures import result_figures
 from flextool.process_outputs._plot_frames import long_table, period_weights
 
 
@@ -74,7 +74,7 @@ def _one_series(name: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Tests for prepare_plot_data
+# The figures of a result
 # ---------------------------------------------------------------------------
 
 def _ruled(df: pd.DataFrame, cfg: PlotConfig, weights=None):
@@ -176,8 +176,8 @@ class TestSummedTitleLevels:
         assert self._summed("period", ["p1"], "y_b") == ["period"]
 
 
-class TestPreparePlotData:
-    """Test that prepare_plot_data produces Figures for various chart types."""
+class TestResultFigures:
+    """Every chart type draws a figure."""
 
     def test_bar_chart_produces_figure(self):
         """A simple bar config produces at least one Figure."""
@@ -186,9 +186,8 @@ class TestPreparePlotData:
             plot_name="Test bar",
             map_dimensions_for_plots=["d_e", "s_b"],
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test bar")
-        assert total >= 1
-        assert len(figures) >= 1
+        figures = result_figures(df, cfg, plot_name="Test bar")
+        assert figures
         _name, fig = figures[0]
         assert fig is not None
 
@@ -199,9 +198,8 @@ class TestPreparePlotData:
             plot_name="Test lines",
             map_dimensions_for_plots=["t_e", "t_l"],
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test lines")
-        assert total >= 1
-        assert len(figures) >= 1
+        figures = result_figures(df, cfg, plot_name="Test lines")
+        assert figures
         _name, fig = figures[0]
         assert fig is not None
 
@@ -212,29 +210,8 @@ class TestPreparePlotData:
             plot_name="Test stack",
             map_dimensions_for_plots=["t_e", "t_s"],
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test stack")
-        assert total >= 1
-        assert len(figures) >= 1
-
-    def test_only_file_index_returns_single_figure(self):
-        """With only_file_index, at most one Figure is returned."""
-        df = _make_time_df(n_cols=20)
-        cfg = PlotConfig(
-            plot_name="Test split",
-            map_dimensions_for_plots=["t_e", "t_l"],
-            max_items_per_plot=5,
-            max_subplots_per_file=2,
-        )
-        # Get total count
-        _, total = prepare_plot_data(df, cfg, plot_name="Test split")
-        assert total > 1, "Expected multiple file splits"
-
-        # Request specific page
-        figures, total2 = prepare_plot_data(
-            df, cfg, plot_name="Test split", only_file_index=0
-        )
-        assert total2 == total
-        assert len(figures) == 1
+        figures = result_figures(df, cfg, plot_name="Test stack")
+        assert figures
 
     def test_empty_dataframe_returns_empty(self):
         """An empty DataFrame produces no Figures."""
@@ -243,9 +220,8 @@ class TestPreparePlotData:
             plot_name="Empty",
             map_dimensions_for_plots=["d_e", "s_b"],
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Empty")
+        figures = result_figures(df, cfg, plot_name="Empty")
         assert figures == []
-        assert total == 0
 
     def test_subplot_config(self):
         """A config with 'u' (subplot) dimension works."""
@@ -254,9 +230,8 @@ class TestPreparePlotData:
             plot_name="Test subplots",
             map_dimensions_for_plots=["t_se", "t_ul"],
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test subplots")
-        assert total >= 1
-        assert len(figures) >= 1
+        figures = result_figures(df, cfg, plot_name="Test subplots")
+        assert figures
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +260,18 @@ class TestPlotDictOfDataframes:
         )
         pngs = list(plot_dir.glob("*.png"))
         assert len(pngs) >= 1, f"Expected PNG files, got: {list(plot_dir.iterdir())}"
+
+    @pytest.mark.parametrize("only_first", [False, True])
+    def test_only_the_first_file_is_drawn_when_asked(self, tmp_path, caplog, only_first):
+        """20 lines, 5 per subplot, 2 subplots per file: 2 files; with one file per plot only the first, not numbered."""
+        settings = {"test_dt_e": {"plot_name": "Split", "map_dimensions_for_plots": ["t_e", "t_l"],
+                                  "max_items_per_plot": 5, "max_subplots_per_file": 2}}
+        with caplog.at_level("WARNING", logger="flextool.plot_outputs"):
+            plot_dict_of_dataframes({"test_dt_e": _make_time_df(n_cols=20)}, str(tmp_path), settings,
+                                    only_first_file=only_first)
+        assert sorted(p.name for p in tmp_path.glob("*.png")) == (
+            ["Split.png"] if only_first else ["Split_01.png", "Split_02.png"])
+        assert ("1 file(s) not plotted" in caplog.text) == only_first
 
     def test_line_chart_writes_png(self, tmp_path):
         """Line chart config writes at least one PNG."""
@@ -414,7 +401,7 @@ class TestPeriodOrdering:
     def test_horizontal_periods_top_to_bottom(self):
         periods = ["y2019", "y2020", "y2030", "y2040", "y2050"]
         df = self._period_df(periods)
-        figs, _ = prepare_plot_data(df, PlotConfig(map_dimensions_for_plots=["d_x", "b_x"], bar_orientation="horizontal"), "test")
+        figs = result_figures(df, PlotConfig(map_dimensions_for_plots=["d_x", "b_x"], bar_orientation="horizontal"), "test")
         ax = figs[0][1].axes[0]
         pairs = sorted(
             zip([t.get_text() for t in ax.get_yticklabels()], ax.get_yticks()),
@@ -426,7 +413,7 @@ class TestPeriodOrdering:
     def test_vertical_periods_left_to_right(self):
         periods = ["y2019", "y2020", "y2030", "y2040", "y2050"]
         df = self._period_df(periods)
-        figs, _ = prepare_plot_data(df, PlotConfig(map_dimensions_for_plots=["d_x", "b_x"], bar_orientation="vertical"), "test")
+        figs = result_figures(df, PlotConfig(map_dimensions_for_plots=["d_x", "b_x"], bar_orientation="vertical"), "test")
         ax = figs[0][1].axes[0]
         pairs = sorted(
             zip([t.get_text() for t in ax.get_xticklabels()], ax.get_xticks()),
@@ -447,7 +434,7 @@ class TestPeriodOrdering:
             index=pd.Index(periods, name="period"),
             columns=cols,
         )
-        figs, _ = prepare_plot_data(
+        figs = result_figures(
             df, PlotConfig(map_dimensions_for_plots=["d_ge", "b_es"], bar_orientation="vertical"), "test")
         ax = figs[0][1].axes[0]
         # Tick labels in ascending x order
@@ -475,7 +462,7 @@ class TestPeriodOrdering:
             index=pd.Index(periods, name="period"),
             columns=cols,
         )
-        figs, _ = prepare_plot_data(
+        figs = result_figures(
             df, PlotConfig(map_dimensions_for_plots=["d_ge", "b_es"], bar_orientation="horizontal"), "test")
         ax = figs[0][1].axes[0]
         pairs = sorted(
@@ -670,11 +657,8 @@ class TestPlotPlan:
 
 
 class TestColorTemplateForwardedToBuildFigures:
-    """The batch render path in orchestrator.prepare_plot_data must forward
-    ``color_template``/``category``/``entity_class`` into the underlying
-    build_*_figures functions so batch-rendered PNGs pick up template colors
-    just like the plan-based path.
-    """
+    """The colours of the image files come from the plot settings: the colour category or entity class of the plot and the
+    settings reach the colour map."""
 
     def _spy(self, monkeypatch):
         """Install a spy on build_shared_color_map in legend_helpers (the legend colours of time and bar charts).
@@ -715,8 +699,8 @@ class TestColorTemplateForwardedToBuildFigures:
             legend="shared",
             color_category="costs",
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test line colors")
-        assert total >= 1
+        figures = result_figures(df, cfg, plot_name="Test line colors")
+        assert figures
         assert len(calls) >= 1, "build_shared_color_map should have been called"
         last = calls[-1]
         assert last["category"] == "costs"
@@ -739,8 +723,8 @@ class TestColorTemplateForwardedToBuildFigures:
             legend="shared",
             color_entity_class="group",
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test stack colors")
-        assert total >= 1
+        figures = result_figures(df, cfg, plot_name="Test stack colors")
+        assert figures
         assert len(calls) >= 1
         last = calls[-1]
         assert last["entity_class"] == "group"
@@ -769,8 +753,8 @@ class TestColorTemplateForwardedToBuildFigures:
             legend="shared",
             color_category="costs",
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test bar colors")
-        assert total >= 1
+        figures = result_figures(df, cfg, plot_name="Test bar colors")
+        assert figures
         assert len(calls) >= 1
         last = calls[-1]
         assert last["category"] == "costs"
@@ -787,8 +771,8 @@ class TestColorTemplateForwardedToBuildFigures:
             map_dimensions_for_plots=["t_e", "t_l"],
             legend="shared",
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="Test default colors")
-        assert total >= 1
+        figures = result_figures(df, cfg, plot_name="Test default colors")
+        assert figures
         assert len(calls) >= 1
         last = calls[-1]
         assert last["category"] is None
@@ -817,10 +801,10 @@ class TestColorTemplateForwardedToBuildFigures:
             legend="shared",
             color_category="costs",
         )
-        figures, total = prepare_plot_data(
+        figures = result_figures(
             df, cfg, plot_name="Test template applied", color_path=tmpl_path,
         )
-        assert total >= 1
+        assert figures
         # Collect all line colors across subplots of the first figure.
         _, fig = figures[0]
         found = False
@@ -1169,7 +1153,7 @@ class TestWritePlotData:
         self._plot_time(tmp_path)
         assert sorted(p.name for p in tmp_path.iterdir()) == ["T_01.png", "T_02.png"]
         cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tt_l"], max_items_per_plot=5)
-        figures, _ = prepare_plot_data(self._time_df(), cfg, plot_name="T", plot_rows=(0, 19))
+        figures = result_figures(self._time_df(), cfg, plot_name="T", plot_rows=(0, 19))
         assert figures and not any(hasattr(fig, "flextool_plot_batch") for _, fig in figures)
 
     def test_split_time_plot_one_csv_per_file(self, tmp_path):

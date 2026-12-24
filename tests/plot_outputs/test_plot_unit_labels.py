@@ -22,7 +22,7 @@ import yaml  # noqa: E402
 from flextool import units_of_measure as uom  # noqa: E402
 from flextool._resources import package_data_path  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig, default_axis_label_for, default_ylabel_for  # noqa: E402
-from flextool.plot_outputs.orchestrator import prepare_plot_data  # noqa: E402
+from tests._support.plot_figures import result_figures  # noqa: E402
 from flextool.plot_outputs.plan import compute_live_plan, load_plot_plan, save_plot_plan  # noqa: E402
 from flextool.plot_outputs.unit_labels import fill_default, merged_context  # noqa: E402
 from flextool.process_outputs._output_meta import DEFAULT_UNITS_ONLY, UNIT_SOURCE, UnitContext  # noqa: E402
@@ -228,7 +228,7 @@ def test_subplot_per_node_takes_the_nodes_unit() -> None:
     plan = compute_live_plan(FLOWS, FLOWS_CFG, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     by_title = dict(zip([sub.title for sub in plan.subplots], plan.ylabel))
     assert by_title == {"elec": "MWh/h", "water": "m3/h"}
-    figures, _n = prepare_plot_data(FLOWS, FLOWS_CFG, "flows", plot_rows=(0, 4),
+    figures = result_figures(FLOWS, FLOWS_CFG, "flows", plot_rows=(0, 4),
                                     result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert sorted(_figure_labels(figures)) == ["MWh/h", "m3/h"]
 
@@ -284,7 +284,7 @@ def test_capacity_bars_by_row() -> None:
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_g"], xlabel="{R}")
     plan = compute_live_plan(df, cfg, "cap", result_key="unit_capacity_ed_p", unit_ctx=CTX)
     assert plan.xlabel == "MW; m3/h"
-    figures, _n = prepare_plot_data(df, cfg, "cap", result_key="unit_capacity_ed_p", unit_ctx=CTX)
+    figures = result_figures(df, cfg, "cap", result_key="unit_capacity_ed_p", unit_ctx=CTX)
     texts = [ax.get_xlabel() for _t, fig in figures for ax in fig.axes if ax.get_xlabel()]
     for _t, fig in figures:
         plt.close(fig)
@@ -303,7 +303,7 @@ def test_file_batches_keep_their_labels(tmp_path) -> None:
     fig = build_figure_from_plan(loaded, 1, (0, 4))
     assert [ax.get_ylabel() for ax in fig.axes if ax.get_ylabel()] == ["m3/h"]
     plt.close(fig)
-    figures, _n = prepare_plot_data(FLOWS, cfg, "flows", plot_rows=(0, 4), result_key="unit_outputNode_dt_ee",
+    figures = result_figures(FLOWS, cfg, "flows", plot_rows=(0, 4), result_key="unit_outputNode_dt_ee",
                                     unit_ctx=CTX)
     assert _figure_labels(figures) == ["MWh/h", "m3/h"]
 

@@ -59,7 +59,6 @@ HORIZONTAL_SLOT_FLOOR_MULT = 0.70   # horizontal bars: ~30% tighter than baselin
 SUBPLOT_VPAD = 0.3          # Space above axes for subplot title
 INTER_COL_GAP = 0.4         # Horizontal gap between subplot columns
 INTER_ROW_GAP = 0.6         # Vertical gap between subplot rows
-VALUE_LABEL_MARGIN = 0.2    # Extra right margin when value labels are shown
 YLABEL_WIDTH = 0.4          # Space reserved for y-axis label text
 XLABEL_HEIGHT = 0.2         # Space reserved for x-axis label text
 LEGEND_GAP = 0.15           # Gap between drawing area and legend box

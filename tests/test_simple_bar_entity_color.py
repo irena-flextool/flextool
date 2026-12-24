@@ -16,7 +16,7 @@ from matplotlib.colors import to_rgb
 from matplotlib.patches import Rectangle
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.orchestrator import prepare_plot_data
+from tests._support.plot_figures import result_figures
 from flextool.plot_outputs.plan._bar_plan import resolve_color_bar_level, simple_bar_colors
 from flextool.plot_outputs.plot_bars import BarSubplot, _bar_colors
 from flextool.plot_outputs.plot_bars_detail import DEFAULT_SIMPLE_BAR_COLOR
@@ -160,10 +160,10 @@ class TestEndToEndColoring:
             map_dimensions_for_plots=["d_ee", "b_eu"],
             color_entity_class="unit",
         )
-        figures, total = prepare_plot_data(
+        figures = result_figures(
             df, cfg, plot_name="unit to node", color_path=_write_template(tmp_path)
         )
-        assert total >= 1
+        assert figures
         colors = _bar_facecolors(figures)
         assert tuple(round(c, 3) for c in to_rgb(RED)) in colors
         assert tuple(round(c, 3) for c in to_rgb(GREEN)) in colors
@@ -177,11 +177,11 @@ class TestEndToEndColoring:
             map_dimensions_for_plots=["d_ee", "y_be"],
             color_entity_class="unit",
         )
-        figures, total = prepare_plot_data(
+        figures = result_figures(
             df, cfg, plot_name="unit to node total",
             color_path=_write_template(tmp_path),
         )
-        assert total >= 1
+        assert figures
         colors = _bar_facecolors(figures)
         assert tuple(round(c, 3) for c in to_rgb(RED)) in colors
         assert tuple(round(c, 3) for c in to_rgb(GREEN)) in colors
@@ -193,7 +193,7 @@ class TestEndToEndColoring:
             plot_name="unit to node",
             map_dimensions_for_plots=["d_ee", "b_eu"],
         )
-        figures, _ = prepare_plot_data(
+        figures = result_figures(
             df, cfg, plot_name="unit to node", color_path=_write_template(tmp_path)
         )
         colors = _bar_facecolors(figures)
@@ -219,8 +219,8 @@ class TestEndToEndColoring:
             plot_name="reserve", map_dimensions_for_plots=["d_eeg", "y_bbu"],
             color_entity_class="group",
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="reserve", color_path=p)
-        assert total >= 1
+        figures = result_figures(df, cfg, plot_name="reserve", color_path=p)
+        assert figures
         colors = _bar_facecolors(figures)
         assert tuple(round(c, 3) for c in to_rgb(RED)) in colors
         assert tuple(round(c, 3) for c in to_rgb(GREEN)) in colors
@@ -244,8 +244,8 @@ class TestEndToEndColoring:
             plot_name="indicators", map_dimensions_for_plots=["gd_p", "fb_u"],
             color_entity_class="group",
         )
-        figures, total = prepare_plot_data(df, cfg, plot_name="indicators", color_path=p)
-        assert total == 2  # one file per group
+        figures = result_figures(df, cfg, plot_name="indicators", color_path=p)
+        assert len(figures) == 2  # one file per group
         colors = _bar_facecolors(figures)
         assert tuple(round(c, 3) for c in to_rgb(RED)) in colors
         assert tuple(round(c, 3) for c in to_rgb(GREEN)) in colors
@@ -273,10 +273,10 @@ class TestEndToEndColoring:
             map_dimensions_for_plots=["d_eeee", "b_xbxx"],
             color_entity_class="process",
         )
-        figures, total = prepare_plot_data(
+        figures = result_figures(
             df, cfg, plot_name="process co2", color_path=p
         )
-        assert total >= 1
+        assert figures
         colors = _bar_facecolors(figures)
         assert tuple(round(c, 3) for c in to_rgb(RED)) in colors      # unit u1
         assert tuple(round(c, 3) for c in to_rgb(GREEN)) in colors    # connection c1

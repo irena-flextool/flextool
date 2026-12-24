@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.orchestrator import prepare_plot_data
+from tests._support.plot_figures import result_figures
 from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
 
 INDEX = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
@@ -28,7 +28,7 @@ def _figures(cfg: PlotConfig, df: pd.DataFrame | None = None, key: str | None = 
     df = _table() if df is None else df
     plan = compute_live_plan(df, cfg, "Flows", result_key=key)
     shown = [build_figure_from_plan(plan, i, (0, 2)) for i in range(plan.total_file_count)]
-    written = [fig for _, fig in prepare_plot_data(df, cfg, "Flows", result_key=key)[0]]
+    written = [fig for _, fig in result_figures(df, cfg, "Flows", result_key=key)]
     assert [_texts(f) for f in shown] == [_texts(f) for f in written]
     return written
 

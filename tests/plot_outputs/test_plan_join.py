@@ -118,7 +118,7 @@ def test_an_item_has_one_colour_on_every_page_and_png():
     C they take the first three palette colours, tab10 blue, orange and green, on the viewer's pages and in the PNGs."""
     import matplotlib.pyplot as plt
 
-    from flextool.plot_outputs.orchestrator import prepare_plot_data
+    from tests._support.plot_figures import result_figures
     from flextool.scenario_comparison.plan_union import derive_comparison_config
 
     idx = pd.MultiIndex.from_product([["gA", "gB"], ["p1"], ["t1", "t2"]], names=["group", "period", "time"])
@@ -130,7 +130,7 @@ def test_an_item_has_one_colour_on_every_page_and_png():
     plan = compute_live_plan(df, cfg, "NodeGroup indicators")
     assert plan.shared_color_map == {"A": blue, "B": orange, "C": green}
     pages = [build_figure_from_plan(plan, i) for i in range(2)]
-    written = [fig for _, fig in prepare_plot_data(df, cfg, "NodeGroup indicators")[0]]
+    written = [fig for _, fig in result_figures(df, cfg, "NodeGroup indicators")]
     for figures in (pages, written):
         drawn = [{line.get_label(): line.get_color() for line in fig.axes[0].lines} for fig in figures]
         assert drawn == [{"A": blue, "B": orange}, {"B": orange, "C": green}]

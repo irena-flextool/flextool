@@ -16,7 +16,7 @@ from matplotlib.colors import to_rgb
 
 import flextool
 from flextool.plot_outputs.config import PLOT_FIELD_NAMES, PlotConfig, flatten_new_format
-from flextool.plot_outputs.orchestrator import prepare_plot_data
+from tests._support.plot_figures import result_figures
 from flextool.plot_outputs.plan._render import bar_subplots, build_figure_from_plan
 from flextool.plot_outputs.plan._compute import compute_live_plan
 from flextool.scenario_comparison.plan_union import derive_comparison_config
@@ -52,7 +52,7 @@ def _plan_titles(plan) -> list:
 
 
 def _figure_titles(df, cfg) -> list[str]:
-    figs, _ = prepare_plot_data(df, cfg, "Capacity units")
+    figs = result_figures(df, cfg, "Capacity units")
     titles = [ax.get_title() for _, fig in figs for ax in fig.axes if ax.get_title()]
     for _, fig in figs:
         plt.close(fig)
@@ -133,10 +133,10 @@ def test_units_flow_to_next_subplot():
                max_items_per_subplot_column=40)
     plan = compute_live_plan(df, cfg, "Capacity units")
     assert plan.file_batches == [[0], [1]]
-    figs, count = prepare_plot_data(df, cfg, "Capacity units")
+    figs = result_figures(df, cfg, "Capacity units")
     for _, fig in figs:
         plt.close(fig)
-    assert count == 2
+    assert len(figs) == 2
 
 
 def _comparison_frame(periods: list[str]) -> pd.DataFrame:
@@ -162,7 +162,7 @@ def test_comparison_scenario_period_groups(tmp_path):
     plan = compute_live_plan(_comparison_frame(["p1", "p2", "p3"]), cfg, "Capacity units", color_path=tpl)
     assert plan.shared_color_map["s1 | p2"] == pytest.approx((0.85, 0.3, 0.3))
     # The PNG path colours the bars the same way.
-    figs, _ = prepare_plot_data(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
+    figs = result_figures(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
     fig = figs[0][1]
     legend_colors = {t.get_text(): to_rgb(h.get_facecolor())
                      for lg in [*fig.legends, *(ax.get_legend() for ax in fig.axes if ax.get_legend())]

@@ -108,8 +108,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/solve/_orchestration/_cascade.py": 2972,
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
     "flextool/engine/solve/_run_model/_native_run_model.py": 1589,
-    # One topic (bar figures); its bulk is one 780-line function, _build_bar_figure, so a split would not help.
-    "flextool/plot_outputs/plot_bars.py": 1543,
     # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
     # eleven lines over the limit.
     "flextool/process_inputs/read_self_describing_excel.py": 1511,

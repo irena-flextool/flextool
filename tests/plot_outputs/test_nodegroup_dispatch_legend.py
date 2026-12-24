@@ -120,9 +120,9 @@ def _cfg():
 
 
 def test_png_legend_names_and_colors_are_distinct_in_a_panel_and_alike_across_panels(tmp_path) -> None:
-    from flextool.plot_outputs.orchestrator import prepare_plot_data
+    from tests._support.plot_figures import result_figures
 
-    figs, _ = prepare_plot_data(_frame(), _cfg(), "NodeGroup dispatch", color_path=_settings(tmp_path))
+    figs = result_figures(_frame(), _cfg(), "NodeGroup dispatch", color_path=_settings(tmp_path))
     ax1, ax2 = figs[0][1].axes[:2]
     _assert_colors(_legend_colors(ax1), EXPECTED_G1)
     _assert_colors(_legend_colors(ax2), {k: EXPECTED_G1[k] for k in ("PV", "b1 discharge", "Demand")})

@@ -80,7 +80,7 @@ def derive_comparison_config(single_cfg: Any) -> Any:
     so we prepend ``s`` to ``index_types``'s column part and prepend
     ``scenario_rule`` to the rules string's column part.  The single-mode
     rules string is otherwise unchanged, which means
-    ``_apply_dimension_rules`` will reshape the data exactly as it does in
+    ``dimension_rules.apply_dimension_rules`` will reshape the data exactly as it does in
     single mode, with one extra column dim representing scenario.
 
     ``comparison_overrides`` (also on the single config) provides per-mode

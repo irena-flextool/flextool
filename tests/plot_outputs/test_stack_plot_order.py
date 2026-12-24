@@ -33,12 +33,12 @@ def _legend(fig) -> list[str]:
 
 def test_png_and_plan_order_the_stack_alike() -> None:
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.orchestrator import prepare_plot_data
+    from tests._support.plot_figures import result_figures
     from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
 
     expected = ["From units", "From storages", "To storages", "To units"]
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], color_category="node_flows", legend="all")
-    figs, _ = prepare_plot_data(_frame(), cfg, "Node")
+    figs = result_figures(_frame(), cfg, "Node")
     assert _legend(figs[0][1]) == expected
     assert _legend(build_figure_from_plan(compute_live_plan(_frame(), cfg, "Node"), 0, (0, 2))) == expected
 

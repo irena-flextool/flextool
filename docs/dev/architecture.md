@@ -602,11 +602,12 @@ saves precomputed *plot plans* (one parquet per result key) so the GUI's
 
 | File | Purpose |
 |---|---|
-| `orchestrator.py` | `plot_dict_of_dataframes`, `prepare_plot_data`, `compute_all_plot_plans`. |
+| `orchestrator.py` | `plot_dict_of_dataframes` (the image files, drawn from the plans), `compute_all_plot_plans`. |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
-| `plan/` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_selectors`, `_render` (`build_figure_from_plan`), `_time_plan` / `_bar_plan` (the planners), `_compute` (per result). |
+| `plan/` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table, the plot's rules applied to it, the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
-| `plot_bars.py` / `plot_bars_detail.py` | Bar chart orchestration and rendering. |
+| `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
 | `color_template.py` | Stable color assignment across scenarios. |
 | `shared_manifest.py`, `plan_union.py` | Per-scenario plan availability + cross-scenario union. |
