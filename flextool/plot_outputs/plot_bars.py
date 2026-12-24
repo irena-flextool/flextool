@@ -236,8 +236,10 @@ def _horizontal_bar_figure_height(layout: BarLayoutParams, extents: list[float],
     bottom pad (and x-label), and the part of the legend that is taller than the shortest subplot.  A row whose
     *legends* are taller than itself is as high as they are (:func:`_horizontal_bar_row_pitches`)."""
     sizes = [extent + SUBPLOT_VPAD for extent in extents]
+    row_heights = [max(sizes[i:i + n_cols]) for i in range(0, len(sizes), n_cols)]
     pitches = _horizontal_bar_row_pitches(extents, n_cols, legends)
-    content_height = sum(pitches[:-1]) + max(sizes[(len(pitches) - 1) * n_cols:])
+    content_height = sum(row_heights) + INTER_ROW_GAP * (len(row_heights) - 1) + sum(
+        max(0, pitch - height - INTER_ROW_GAP - 1e-9) for pitch, height in zip(pitches[:-1], row_heights))
     bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
     total_height = content_height + TITLE_PAD + bottom_pad
     if layout.legend_height > 0:
