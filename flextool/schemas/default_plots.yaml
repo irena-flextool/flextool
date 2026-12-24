@@ -1854,7 +1854,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 4
         ylabel: MWs
-        scenario_rule: l
+        scenario_rule: u
       chunks:
         plot_name: 'NodeGroup inertia of unit flows weekly avg'
         variant: w
@@ -1864,7 +1864,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 4
         ylabel: MWs
-        scenario_rule: l
+        scenario_rule: u
   'NodeGroup inflow':
     group: 6
     order: 6
@@ -2441,7 +2441,7 @@ plots:
         max_subplots_per_file: 6
         legend: all
         ylabel: MWh/h
-        scenario_rule: l
+        scenario_rule: u
       chunks:
         plot_name: 'Reserve from process to node weekly avg'
         variant: w
@@ -2453,7 +2453,7 @@ plots:
         legend: all
         ylabel: MWh/h
         comparison_overrides:
-          map_dimensions_for_plots: [dt_seepe, ti_gullu]
+          map_dimensions_for_plots: [dt_seepe, ti_lullu]
     process_reserve_average_d_eppe:
       default:
         variant: p
@@ -2526,7 +2526,7 @@ plots:
         max_subplots_per_file: 6
         legend: all
         ylabel: '{A}/h'
-        scenario_rule: g
+        scenario_rule: l
   'Extras discount factors':
     group: 9
     order: 3

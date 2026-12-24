@@ -141,18 +141,47 @@ def test_the_configs_name_every_level_of_their_table() -> None:
     assert not bad, "\n".join(bad)
 
 
-def test_bars_show_or_sum_every_level_on_purpose() -> None:
-    """A bar chart draws nothing for lines ('l') and for stack parts ('s') beside bars side by side ('g'): their values would be
-    added up unseen.  Checked with the scenario of a comparison ('x' says that the values of the level are added up)."""
+#: Levels with 'x' whose values a bar chart adds up on purpose: (table, level) -> why.
+_SUMMED_WITH_X = {
+    ("CO2_d", "scope"): "one label, the whole model",
+    ("process_co2_d_eee", "type"): "a process is a unit or a connection",
+    ("process_co2_d_eee", "commodity"): "the emissions of a process from all its fuels",
+    ("process_co2_d_eee", "node"): "the emissions of a process at all its nodes",
+}
+
+
+def _undrawn(rules: str) -> set[str]:
+    """The rule letters among *rules* that the chart draws nothing for, so that it could only add the labels up.  ('m', 'y' and 'z'
+    sum on purpose.)  A time chart draws files, subplots and either stack parts or lines; bars draw files, subplots, outer
+    labels and either bars side by side or stack parts."""
+    if set("ti") & set(rules):
+        return set("eg") | ({"l"} if "s" in rules else set())
+    return {"l"} | ({"s"} if "g" in rules else set())
+
+
+def test_every_level_is_drawn_or_summed_on_purpose() -> None:
+    """Bars and time charts, single plots and comparisons: the scenarios above all."""
+    from flextool.process_outputs._output_meta import OUTPUT_DIMS
     from flextool.scenario_comparison.plan_union import derive_comparison_config
 
     bad = []
-    for where, _table, cfg in _configs():
-        views = [cfg["map_dimensions_for_plots"][1]]
-        if cfg.get("scenario_rule") and "(comparison)" not in where:
-            views.append(derive_comparison_config(cfg)["map_dimensions_for_plots"][1])
-        bad += [f"{where}: {rules}" for rules in views
-                if not set("ti") & set(rules) and ("l" in rules or {"g", "s"} <= set(rules))]
+    for where, table, cfg in _configs():
+        if "(comparison)" in where:
+            continue
+        views = {"": cfg}
+        if cfg.get("scenario_rule") or "map_dimensions_for_plots" in (cfg.get("comparison_overrides") or {}):
+            views[" (comparison)"] = derive_comparison_config(cfg)
+        for view, shown in views.items():
+            letters, rules = shown["map_dimensions_for_plots"]
+            columns = [*OUTPUT_DIMS[table].columns] or [None]
+            if len(letters.split("_")[1]) > len(columns):
+                columns.insert(0, "scenario")
+            levels, rules = [*OUTPUT_DIMS[table].rows, *columns], rules.replace("_", "")
+            time_chart = bool(set("ti") & set(rules))
+            for level, rule in zip(levels, rules, strict=True):
+                on_purpose = time_chart or level in OUTPUT_DIMS[table].rows or (table, level) in _SUMMED_WITH_X
+                if rule in _undrawn(rules) or rule == "x" and not on_purpose:
+                    bad.append(f"{where}{view}: {rules}, nothing is drawn by {level} ('{rule}')")
     assert not bad, "\n".join(bad)
 
 
