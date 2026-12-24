@@ -10,7 +10,8 @@
 #     Each character in index_types maps 1:1 to a character in plot_type. An underscore separates
 #     row index dimensions from column index dimensions in both strings (underscore is obligatory only for index_types).
 #     index_types characters: 'd' period, 't' time, 'e' entity, 'p' parameter, 'g' group, 's' scenario, 'm' method
-#       - please not that 'e' and 'g' will be automatically sorted - others will not be - and they are not really used in other ways, they just help to map correctly
+#       - the character also decides the order of the labels that plot_settings.yaml does not list: 'e' and 'g' (and the
+#         scenarios of a comparison) alphabetically with numbers as numbers, the others as in the result table
 #     plot_type characters:
 #     - 't' marks the dimension as x-axis for line plots
 #     - 'i' average the dimension in chunks of 'time_average_duration' and make the dimension x-axis for line plots
@@ -42,7 +43,7 @@
 # - max_items_per_subplot_column: Maximum bars in one subplot column of a horizontal-bar file before the next subplot
 #     row starts a new file (default 40); grouped bars count one by one
 # - subplot_order: The subplot ('u') values shown first, in this order, e.g. [existing, invested, total]; the
-#     others follow alphabetically (the default order). With several subplot dimensions it orders each of them.
+#     others follow in the default order (see index_types). With several subplot dimensions it orders each of them.
 # - time_average_duration: Duration of time blocks that are averaged (in time steps)
 # - xlabel: Label for x axis (string or list of strings for per-subplot labels)
 # - ylabel: Label for y axis (string or list of strings for per-subplot labels)

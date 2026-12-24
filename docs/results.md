@@ -786,6 +786,21 @@ The final solve needs the memory of the whole model. It runs like the run's othe
 
 If the final solve fails (infeasible, stopped by a time limit without a solution, the separate solver process of `--save-memory` stopped, or the whole model does not fit in memory while FlexTool builds it), the run says so (warning W-0572) and goes on: the Benders solve writes its investment results as with `off` (whether other solves follow, precede it or not). If the final solve's objective is outside the Benders bounds, W-0572 says so too and the final solve's results are written. The Benders investments are a feasible plan of the whole model, so either case points to numerical trouble or a fault in the decomposition.
 
+## Order in plots
+
+The result viewer and the image files show the labels of a plot (rows, lines, bars, subplots, files, legend) in one order:
+
+- What `plot_settings.yaml` lists comes first, in the order of the file; **Colors, order...** in the result viewer edits it.
+- Other units, nodes, connections, storages, groups and scenarios follow alphabetically. Upper and lower case count as
+  the same, and numbers are compared as numbers (`node2` before `node10`).
+- Periods, time steps and solves always stand in the order of the timeline. FlexTool's own categories (cost types,
+  existing / invested / total, …) keep the order of the result table.
+- A scenario comparison merges the timelines of the scenarios: a time step they share is at the same place for all, and a
+  step that only some of them have stands at its place in the timeline. The combined tables and the comparison
+  workbook have their rows in the same order.
+- The legend of a stacked plot lists the items as they are on the stack: for areas and vertical bars from the top down to
+  zero, then the negative ones from zero down; for horizontal bars from left to right.
+
 ## Zero and empty in bar plots
 
 In a bar plot, in the result viewer and in the image files alike:

@@ -611,7 +611,28 @@ saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) 
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
 | `color_template.py` | Stable color assignment across scenarios. |
 | `shared_manifest.py` | The value ranges of the plots across scenarios. |
-| `perf.py` | Internal timing. |
+| `unit_labels.py` | Axis labels whose unit follows the nodes' `unit_of_measure`. |
+| `fit_area.py`, `plan_join.py` | The result viewer only: a plan fitted to its plot area, the files of an 'f' plot joined into one plan. |
+
+Rules that hold across these modules:
+
+- **One producer.** A plot is planned once (`compute_all_plot_plans`); the image files and the viewer both draw that
+  plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
+  same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
+- **Polars inside.** The package does not import pandas (guard test). A table comes in from its parquet file or
+  through `process_outputs/_plot_frames.py`; an empty cell is null all the way, never 0.
+- **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
+  periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
+  alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.
+- **Compared scenarios** keep their own timelines, merged into one (`ordering.merged_rows`, through
+  `plan_union.RowMerges`): a common step has one place, a step that only some scenarios have stands at its place among
+  them; where the scenarios give no common order, the first seen comes first. The combined tables and the workbook of
+  a comparison use the same row order.
+- **Units.** A label is a template filled from the nodes of each subplot; without a configured label the table's unit
+  stands on the value axis, and only where every drawn value has it.
+- **Saved plans have a version** (`PLAN_SCHEMA_VERSION`). Raise it when the saved form changes, or what a plan shows. A
+  plan with another version is ignored without a message, and the viewer computes the plot from the result table; the
+  file is replaced when the scenario's outputs are written again.
 
 ### `flextool/scenario_comparison/` — multi-scenario analysis
 
@@ -622,7 +643,7 @@ renders comparison plots.
 |---|---|
 | `data_models.py` | `TimeSeriesResults`, `DispatchMappings`. |
 | `db_reader.py` | Load scenario parquet files into `TimeSeriesResults`. |
-| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) for the plots. |
+| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) on the merged rows (`RowMerges`) for the plots. |
 | `step_frames.py` | Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
