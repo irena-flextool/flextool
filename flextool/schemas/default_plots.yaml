@@ -174,7 +174,7 @@ plots:
         xlabel: '{A}'
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [dt_sp, ti_lu]
+          map_dimensions_for_plots: [dt_se, ti_lu]
           max_items_per_plot: 10
           legend: shared
           ylabel: '{A}'
@@ -237,7 +237,7 @@ plots:
         ylabel: Node
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [dt_sp, ti_lu]
+          map_dimensions_for_plots: [dt_se, ti_lu]
           legend: shared
           max_items_per_plot: 10
           ylabel: '{A}'
@@ -247,21 +247,21 @@ plots:
     nodeGroup_slack_reserve_dt_eeg:
       default:
         variant: h
-        map_dimensions_for_plots: [dt_eeg, tt_ssu]
+        map_dimensions_for_plots: [dt_epg, tt_ssu]
         max_subplots_per_file: 6
         subplots_per_row: 2
         xlabel: MWh/h
         ylabel: NodeGroup
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [dt_seeg, tt_luuu]
+          map_dimensions_for_plots: [dt_sepg, tt_luuu]
           max_items_per_plot: 10
           legend: shared
           ylabel: MWh/h
       chunks:
         plot_name: 'Lack of reserves weekly avg'
         variant: w
-        map_dimensions_for_plots: [dt_eeg, ti_ssu]
+        map_dimensions_for_plots: [dt_epg, ti_ssu]
         time_average_duration: 168
         max_subplots_per_file: 6
         subplots_per_row: 2
@@ -269,27 +269,27 @@ plots:
         ylabel: NodeGroup
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [dt_seeg, ti_luuu]
+          map_dimensions_for_plots: [dt_sepg, ti_luuu]
           max_items_per_plot: 10
           legend: shared
           ylabel: MWh/h
     nodeGroup_slack_reserve_d_eeg:
       default:
         variant: p
-        map_dimensions_for_plots: [d_eeg, s_bbu]
+        map_dimensions_for_plots: [d_epg, s_bbu]
         max_subplots_per_file: 6
         subplots_per_row: 2
         xlabel: MWh (annualized)
         ylabel: NodeGroup
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [d_seeg, b_essu]
+          map_dimensions_for_plots: [d_sepg, b_essu]
           max_items_per_plot: 40
           ylabel: MWh (annualized)
       sum_periods:
         plot_name: 'Lack of reserves total'
         variant: a
-        map_dimensions_for_plots: [d_eeg, y_bbu]
+        map_dimensions_for_plots: [d_epg, y_bbu]
         color_entity_class: group
         max_subplots_per_file: 6
         subplots_per_row: 2
@@ -297,7 +297,7 @@ plots:
         ylabel: NodeGroup
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [d_seeg, y_essu]
+          map_dimensions_for_plots: [d_sepg, y_essu]
           max_items_per_plot: 40
           ylabel: MWh (horizon total)
   'Lack of inertia':
@@ -1132,7 +1132,7 @@ plots:
     # `costs_discounted_p_` is a per-category-vs-scenario table (no period
     # or entity dim).  Single mode: one stacked bar with categories shown
     # as stacks.  Comparison: one stacked bar per scenario, side by side.
-    # The rules ``[d_s, s_b]`` already name 'scenario' in the column part
+    # The rules ``[p_s, s_b]`` already name 'scenario' in the column part
     # (the ``s`` after ``_``); ``derive_comparison_config`` detects this
     # and skips the auto-prepend, so the same rules drive both modes.
     costs_discounted_p_:
@@ -1140,7 +1140,7 @@ plots:
         variant: a
         bar_orientation: vertical
         base_length: 6
-        map_dimensions_for_plots: [d_s, s_b]
+        map_dimensions_for_plots: [p_s, s_b]
         ylabel: M CUR (discounted, horizon total)
         xlabel: Cost category
         skip_data_with_only_zeroes: true
@@ -1582,19 +1582,19 @@ plots:
       default:
         variant: p
         # One bar per process, its periods stacked.
-        map_dimensions_for_plots: [d_eeee, s_xbxx]
+        map_dimensions_for_plots: [d_peee, s_xbxx]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
         xlabel: t CO2 (annualized)
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [d_seeee, u_gxbxe]
+          map_dimensions_for_plots: [d_speee, u_gxbxe]
           legend: shared
       sum_periods:
         plot_name: 'Process CO2 emissions total'
         variant: a
-        map_dimensions_for_plots: [d_eeee, y_xbxx]
+        map_dimensions_for_plots: [d_peee, y_xbxx]
         color_entity_class: process
         subplots_per_row: 2
         max_items_per_plot: 40
@@ -1602,7 +1602,7 @@ plots:
         xlabel: t CO2 (horizon total)
         skip_data_with_only_zeroes: true
         comparison_overrides:
-          map_dimensions_for_plots: [d_seeee, y_gxbxe]
+          map_dimensions_for_plots: [d_speee, y_gxbxe]
           legend: shared
   'CO2 period limited shadow price':
     group: 5
@@ -2474,7 +2474,7 @@ plots:
     process_reserve_upDown_node_dt_eppe:
       reserve:
         variant: h
-        map_dimensions_for_plots: [dt_eppe, tt_ussu]
+        map_dimensions_for_plots: [dt_eepe, tt_ussu]
         subplots_per_row: 2
         max_items_per_plot: 10
         max_subplots_per_file: 6
@@ -2484,7 +2484,7 @@ plots:
       chunks:
         plot_name: 'Reserve from process to node weekly avg'
         variant: w
-        map_dimensions_for_plots: [dt_eppe, ti_ussu]
+        map_dimensions_for_plots: [dt_eepe, ti_ussu]
         time_average_duration: 168
         subplots_per_row: 2
         max_items_per_plot: 10
@@ -2492,22 +2492,22 @@ plots:
         legend: all
         ylabel: MWh/h
         comparison_overrides:
-          map_dimensions_for_plots: [dt_seppe, ti_gullu]
+          map_dimensions_for_plots: [dt_seepe, ti_gullu]
     process_reserve_average_d_eppe:
       default:
         variant: p
-        map_dimensions_for_plots: [d_eppe, z_esse]
+        map_dimensions_for_plots: [d_eepe, z_esse]
         max_items_per_plot: 40
         xlabel: MW (weighted average)
         scenario_rule: u
       sum_periods:
         plot_name: 'Reserve from process to node average'
         variant: a
-        map_dimensions_for_plots: [d_eppe, z_bssb]
+        map_dimensions_for_plots: [d_eepe, z_bssb]
         max_items_per_plot: 40
         xlabel: MW (weighted average)
         comparison_overrides:
-          map_dimensions_for_plots: [d_seppe, z_uesse]
+          map_dimensions_for_plots: [d_seepe, z_uesse]
   'Reserve price in NodeGroups':
     group: 9
     order: 1
@@ -2515,7 +2515,7 @@ plots:
       chunks:
         plot_name: 'Reserve price in NodeGroups weekly avg'
         variant: w
-        map_dimensions_for_plots: [sdt_ppg, mui_llu]
+        map_dimensions_for_plots: [sdt_epg, mui_llu]
         time_average_duration: 168
         subplots_per_row: 2
         max_items_per_plot: 10
@@ -2525,7 +2525,7 @@ plots:
         scenario_rule: l
       default:
         variant: h
-        map_dimensions_for_plots: [sdt_ppg, mtt_llu]
+        map_dimensions_for_plots: [sdt_epg, mtt_llu]
         subplots_per_row: 2
         max_items_per_plot: 10
         max_subplots_per_file: 6
@@ -2581,7 +2581,7 @@ plots:
     entity_annuity_d_p:
       debug:
         variant: p
-        map_dimensions_for_plots: [d_p, b_e]
+        map_dimensions_for_plots: [d_e, b_e]
         max_items_per_plot: 40
         xlabel: 'CUR/{R}/a'
         scenario_rule: g

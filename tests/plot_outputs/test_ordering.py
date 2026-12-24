@@ -145,3 +145,33 @@ def test_steps_of_periods_shown_as_lines_are_merged():
     assert plan.time_index_values == ["t1", "t2", "t3"]
     assert plan.series == [["p1"], ["p2"]]
     assert plan.frame["s0"].to_list() == [1, None, 2] and plan.frame["s1"].to_list() == [3, 4, 5]
+
+
+#: The levels of the plotted tables that FlexTool names itself; the other levels are time-like or entities.
+_OWN_CATEGORIES = {"category", "parameter", "param", "type", "updown", "scope", "param_CO2", "horizon"}
+
+
+def test_the_shipped_plots_declare_every_level_as_what_it_is() -> None:
+    """The letters of ``map_dimensions_for_plots`` decide the order of the labels, so an entity level is ``e`` or ``g`` and a
+    level with FlexTool's own labels is not, in the plots of one scenario and of a comparison."""
+    from flextool._resources import package_data_path
+    from flextool.plot_outputs.config import _is_single_config, flatten_new_format
+    from flextool.process_outputs._output_meta import OUTPUT_DIMS
+    from flextool.scenario_comparison.orchestrator import _derive_comparison_settings
+
+    plots = flatten_new_format(yaml.safe_load(package_data_path("schemas/default_plots.yaml").read_text("utf-8"))["plots"])
+    wrong, checked = [], 0
+    for mode, settings in (("single", plots), ("comparison", _derive_comparison_settings(plots))):
+        for table, entry in settings.items():
+            dims = OUTPUT_DIMS.get(table)
+            for name, setting in ({"default": entry} if _is_single_config(entry) else entry).items():
+                letters = setting["map_dimensions_for_plots"][0].split("_")
+                columns = letters[1][1:] if dims and len(letters[1]) == len(dims.columns) + 1 else letters[1]
+                if dims is None or len(columns) != len(dims.columns) or len(letters[0]) != len(dims.rows):
+                    continue
+                for level, letter in zip([*dims.rows, *dims.columns], letters[0] + columns, strict=True):
+                    checked += 1
+                    expected = CATEGORY if level in _OWN_CATEGORIES else level_kind(level, "e")
+                    if level_kind(level, letter) != expected:
+                        wrong.append(f"{mode} {table}/{name}: {level} is {letter!r}")
+    assert checked > 300 and not wrong, wrong
