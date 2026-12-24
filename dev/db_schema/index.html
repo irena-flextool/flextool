@@ -2924,9 +2924,8 @@ in <a href="https://github.com/irena-flextool/flextool/blob/main/flextool/update
 The same constant is read at write time by
 <code>flextool/process_inputs/write_to_input_db.py</code>, so the schema version a
 fresh write announces matches the migration target.</p>
-<p>Output-side databases use a parallel set of templates:</p>
+<p>Output-side settings databases are seeded from their own templates:</p>
 <ul>
-<li><code>flextool_template_results_master.json</code> — output DB schema</li>
 <li><code>output_settings_template.json</code>, <code>output_info_template.json</code> — output config seeds</li>
 <li><code>comparison_settings_template.json</code> — scenario-comparison config seed</li>
 </ul>
@@ -3061,13 +3060,21 @@ database from a JSON template (defaults to
 <a href="https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/self_update.py"><code>flextool/update_flextool/self_update.py</code></a>.
 On each run it:</p>
 <ol>
-<li><code>git pull</code> the FlexTool source tree</li>
-<li><code>pip install --upgrade</code> to refresh Python dependencies</li>
-<li>Run <code>migrate_database</code> against every <code>.sqlite</code> under <code>templates/</code>
-   and against the user's <code>input_data.sqlite</code> if present</li>
-<li>Initialise the input DB from the master template if it doesn't exist</li>
+<li>In an editable git checkout (not with <code>--skip-git</code>): put back the shipped
+   tracked files under <code>.spinetoolbox/</code> that Spine Toolbox rewrote (the tool
+   specifications; <code>project.json</code> only when the update runs in the checkout, the
+   user's copy is merged back afterwards) and <code>git pull --ff-only</code> (a branch
+   that follows the unrelated FlexTool 3.x <code>master</code> gets the <code>git switch main</code>
+   instruction); then
+   <code>pip install --upgrade [-e]</code> to refresh the dependencies.  Elsewhere (a PyPI
+   install) it says how to upgrade FlexTool and goes on with the folder's files.</li>
+<li>Seed the missing runtime files and rebuild stale template and example
+   databases (<code>ensure_runtime_files</code>)</li>
+<li>Run <code>migrate_database</code> against <code>input_data.sqlite</code> and the Spine Toolbox
+   project's <em>Input data</em> database; one that cannot be migrated is listed and
+   the update exits with 1</li>
 </ol>
-<p>This is what the GUI's <em>Update</em> button invokes.</p>
+<p>The window's <em>Update FlexTool</em> button runs <code>install_info.upgrade_steps</code> instead.</p>
 <h2 id="adding-a-schema-change">Adding a schema change</h2>
 <p>A typical workflow when introducing a new parameter or entity class:</p>
 <ol>

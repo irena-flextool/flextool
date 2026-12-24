@@ -1608,6 +1608,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cost_group_annualized_d_ec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cost_group_annualized_d_ec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cost_group_discounted_d_ec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cost_group_discounted_d_ec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cost_node_annualized_d_ec" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4735,6 +4757,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cost_group_annualized_d_ec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cost_group_annualized_d_ec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cost_group_discounted_d_ec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        cost_group_discounted_d_ec
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cost_node_annualized_d_ec" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6669,6 +6713,22 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>every column: M CUR, discounted</li>
 <li>Results database: <code>connection</code> entity <code>cost_discounted</code> parameter</li>
 </ul>
+<h3 id="cost_group_annualized_d_ec"><code>cost_group_annualized_d_ec</code></h3>
+<p>Annualized cost of each group and period by cost category: its reserve, inertia, non-synchronous and capacity margin penalties.</p>
+<ul>
+<li>Files: <code>cost_group_annualized_d_ec.parquet</code>, <code>cost_group_annualized__d.csv</code></li>
+<li>Rows: <code>period</code>, <code>group</code>; column levels: <code>category</code></li>
+<li>every column: M CUR/a, annualized</li>
+<li>Results database: <code>group</code> entity <code>cost_annualized</code> parameter</li>
+</ul>
+<h3 id="cost_group_discounted_d_ec"><code>cost_group_discounted_d_ec</code></h3>
+<p>Discounted cost of each group and period by cost category (its reserve, inertia, non-synchronous and capacity margin penalties).</p>
+<ul>
+<li>Files: <code>cost_group_discounted_d_ec.parquet</code>, <code>cost_group_discounted__d.csv</code></li>
+<li>Rows: <code>period</code>, <code>group</code>; column levels: <code>category</code></li>
+<li>every column: M CUR, discounted</li>
+<li>Results database: <code>group</code> entity <code>cost_discounted</code> parameter</li>
+</ul>
 <h3 id="cost_node_annualized_d_ec"><code>cost_node_annualized_d_ec</code></h3>
 <p>Annualized cost of each node and period by cost category: its balance slack penalties.</p>
 <ul>
@@ -6702,7 +6762,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Results database: <code>storage</code> entity <code>cost_discounted</code> parameter</li>
 </ul>
 <h3 id="cost_unit_annualized_d_ec"><code>cost_unit_annualized_d_ec</code></h3>
-<p>Annualized cost of each unit and period by cost category; summed over units, connections, nodes and storages it gives the system annualized costs.</p>
+<p>Annualized cost of each unit and period by cost category; summed over units, connections, nodes, storages and groups it gives the system annualized costs.</p>
 <ul>
 <li>Files: <code>cost_unit_annualized_d_ec.parquet</code>, <code>cost_unit_annualized__d.csv</code></li>
 <li>Rows: <code>period</code>, <code>unit</code>; column levels: <code>category</code></li>
@@ -6710,7 +6770,7 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Results database: <code>unit</code> entity <code>cost_annualized</code> parameter</li>
 </ul>
 <h3 id="cost_unit_discounted_d_ec"><code>cost_unit_discounted_d_ec</code></h3>
-<p>Discounted cost of each unit and period by cost category; summed over units, connections, nodes and storages it gives the system discounted costs.</p>
+<p>Discounted cost of each unit and period by cost category; summed over units, connections, nodes, storages and groups it gives the system discounted costs.</p>
 <ul>
 <li>Files: <code>cost_unit_discounted_d_ec.parquet</code>, <code>cost_unit_discounted__d.csv</code></li>
 <li>Rows: <code>period</code>, <code>unit</code>; column levels: <code>category</code></li>
@@ -6935,10 +6995,10 @@ see <a href="../results/">Model outputs</a> for what the results mean and how th
 <li>Counterpart at the other time resolution: <code>storage_flow_d_ep</code></li>
 </ul>
 <h3 id="storage_plan_dt_ep"><code>storage_plan_dt_ep</code></h3>
-<p>What the plan of an upper solve set for each storage at the horizon ends and period ends of the solves it contains (the target, the floor of follow_quantity, the level reached, the shortfall below the target and the part above the solve's capacity), at those steps only, most of them look-ahead steps of a roll.</p>
+<p>What the plan of an upper solve set for each storage at the horizon ends and period ends of each solve it contains (the target, the floor of follow_quantity, the level reached, the shortfall below the target and the part above the solve's capacity), at those steps only, most of them look-ahead steps of a roll (a row per solve: two rolls can plan the same step).</p>
 <ul>
 <li>Files: <code>storage_plan_dt_ep.parquet</code>, <code>storage_plan__dt.csv</code></li>
-<li>Rows: <code>period</code>, <code>time</code>; column levels: <code>storage</code>, <code>parameter</code></li>
+<li>Rows: <code>solve</code>, <code>period</code>, <code>time</code>; column levels: <code>storage</code>, <code>parameter</code></li>
 <li>every column: MWh, level</li>
 <li>Results database: not written there</li>
 </ul>

@@ -2514,6 +2514,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#developer-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Developer tools
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#process-level" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2804,6 +2815,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#developer-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Developer tools
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#process-level" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2840,7 +2862,8 @@ interface, their names and meaning can change between releases, and user pages d
 users set — the twins of <code>run_flextool</code> flags and the process / GUI settings — are on the user page
 <a href="../../env_vars/">Environment variables</a>. Test-suite switches are in <a href="../testing/">Testing</a>.</p>
 <p>Every variable FlexTool reads is registered in <code>flextool/run_options.py</code>: the twin of a flag in <code>OPTIONS</code>, every
-other one in <code>ENV_KNOBS</code> with its audience (<code>user</code>, <code>dev</code>, <code>test</code>) and its page. Developer variables keep their
+other one in <code>ENV_KNOBS</code> with its audience (<code>user</code>, <code>dev</code>, <code>test</code>) and its page; a variable only a developer
+script under <code>tools/</code> reads is a <code>dev</code> entry with <code>read_by="tools"</code>. Developer variables keep their
 names (no <code>FLEXTOOL_DEV_*</code> prefix); the registry and this page mark them developer-only.
 <code>tests/test_env_knob_registry.py</code> fails when FlexTool reads a variable that is not registered, when a registered
 variable is missing from its page, or when a page lists one that is no longer read. A new variable therefore
@@ -2991,22 +3014,10 @@ environment) is in <a href="../architecture/#runtime-options">architecture.md, "
 <td>Experimental axis-Enum mode for the whole run (axes typed as polars Enums instead of Utf8). Development and tests only.</td>
 </tr>
 <tr>
-<td><code>FLEXTOOL_FORCE_ROW_SCALING</code></td>
-<td>unset</td>
-<td><code>1</code> / <code>true</code> / <code>yes</code> / <code>on</code></td>
-<td>Turn on the legacy node / group balance row scaling (<code>p_use_row_scaling=1</code>); every solve has it off otherwise. Used by the un-scaling benchmark.</td>
-</tr>
-<tr>
 <td><code>FLEXTOOL_SKIP_SOLVER_PROBE</code></td>
 <td>unset</td>
 <td><code>1</code></td>
 <td>Skip the start-up probe of commercial solver licences (avoids the FICO Xpress Community licence warning). The test conftest sets it.</td>
-</tr>
-<tr>
-<td><code>FLEXTOOL_NATIVE_SCENARIO</code></td>
-<td>unset</td>
-<td>scenario name</td>
-<td>Scenario of <code>run_chain</code> when neither the work folder name (<code>work_&lt;scenario&gt;</code>) nor an argument gives it.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_AUDIT_SOURCES</code></td>
@@ -3033,12 +3044,6 @@ environment) is in <a href="../architecture/#runtime-options">architecture.md, "
 <td>Under <code>--save-memory</code>, keep the data provider between cold solves instead of rebuilding it (less database reading, higher steady memory).</td>
 </tr>
 <tr>
-<td><code>FLEXTOOL_RSS_BUDGET_MB</code></td>
-<td>unset (no eviction)</td>
-<td>MB</td>
-<td>RSS above which the data provider evicts cached frames (subject to their lifetime).</td>
-</tr>
-<tr>
 <td><code>FLEXTOOL_WARM_AB_MARGIN</code></td>
 <td><code>0.10</code></td>
 <td>float</td>
@@ -3049,12 +3054,6 @@ environment) is in <a href="../architecture/#runtime-options">architecture.md, "
 <td>unset</td>
 <td><code>1</code></td>
 <td>Recompute the autoscale plan in every roll instead of reusing it (A/B check).</td>
-</tr>
-<tr>
-<td><code>FLEXTOOL_DISABLE_OUTPUT_HOIST</code></td>
-<td>unset</td>
-<td><code>1</code></td>
-<td>Fetch the solution arrays once per output instead of once per solve (A/B check).</td>
 </tr>
 </tbody>
 </table>
@@ -3142,12 +3141,6 @@ environment) is in <a href="../architecture/#runtime-options">architecture.md, "
 <td><code>1</code></td>
 <td>One <code>[layer2-bucket profile]</code> line per term of the autoscale Layer 2 coefficient walk. Read by FlexTool's <code>engine/autoscale/_layer2.py</code>, not by polar-high.</td>
 </tr>
-<tr>
-<td><code>POLAR_HIGH_RANGES_MAX_FAMILY_ROWS</code></td>
-<td><code>1000000</code></td>
-<td>integer</td>
-<td>Only with a polar-high that has no bounded coefficient walk: constraint families with more rows are skipped in Layer 2 bucketing. Read by FlexTool's <code>_layer2.py</code>.</td>
-</tr>
 </tbody>
 </table>
 <p>Example — find a transient RSS peak the per-phase recorder misses:</p>
@@ -3205,6 +3198,26 @@ the platform's user config and cache folders, found with <code>platformdirs</cod
 <td>unset (the platform's folders)</td>
 <td>folder</td>
 <td>FlexTool's user config folder becomes <code>&lt;folder&gt;/config</code> and its user cache folder <code>&lt;folder&gt;/cache</code>. The test suite sets it for every test process and every process a test starts (<code>tests/user_dirs_guard.py</code>), so no test reads or writes the real user folders.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="developer-tools">Developer tools</h2>
+<p>Read by the developer scripts under <code>tools/</code>, which are not part of the installed package.</p>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Default</th>
+<th>Set to</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FLEXTOOL_LPSNAP_CURRENT</code></td>
+<td><code>&lt;FlexTool user cache folder&gt;/lpsnap/current</code></td>
+<td>folder</td>
+<td>Where <code>tools/lp_snapshot.py</code> keeps the "current" LP corpus (the latest plain snapshot of every fixture); <code>--current-dir</code> overrides it. See <code>CONTRIBUTING.md</code>.</td>
 </tr>
 </tbody>
 </table>

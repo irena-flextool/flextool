@@ -2651,7 +2651,8 @@ item 6.</p>
   files and flags warn on an unlisted name and pass it. Project import screens shipped files with the run's own
   rule for an untrusted file (<code>_solver_dispatch.untrusted_option_file_problems</code>: <code>validate_solver_option</code> +
   <code>check_database_solver_option</code> per line) and holds a refused one back as <code>&lt;solver&gt;.opt.review</code>; export's
-  privacy screen is the engine-free <code>flextool/_solver_option_rules.py</code>.</li>
+  privacy screen (<code>_solver_dispatch.screen_solver_option_file</code>) reads the same path and server tables as a run
+  (<code>is_path_option</code> / <code>is_server_option</code>, built from the catalogue).</li>
 <li><strong>Trust follows the source, per folder of the ladder (so per file).</strong> A folder the run found by itself (ladder tiers
   2-4, and the GUI's <code>--workspace-solver-config-dir</code> folders) is trusted only when its parent (the workspace, or
   the project for <code>projects/&lt;P&gt;/solver_config</code>) is in <code>trusted_workspaces</code> of the settings file
@@ -2664,8 +2665,7 @@ item 6.</p>
 <li><strong>Adding and removing trust.</strong> Only <code>ensure_runtime_files</code> (when it creates <code>solver_config/</code> or finds only
   unedited templates, <code>holds_only_flextool_defaults</code>), the GUI's project create / open
   (<code>note_project_set_up_here</code>: only with nothing received waiting, <code>awaits_review</code>) and the GUI's explicit "trust
-  this workspace / project" add to the list; project import, the first-open rename of <code>imported_solver_config/</code>
-  and project deletion take the path off (<code>forget_trusted_folder</code>); nothing inside a workspace
+  this workspace / project" add to the list; project import and project deletion take the path off (<code>forget_trusted_folder</code>); nothing inside a workspace
   (<code>templates/project_folder.txt</code> included) is a trust anchor. An entry is bound to the folder trusted
   (<code>folder_identity</code>: device + inode + birth time, Windows volume serial + file ID + creation time, <code>st_ctime</code>
   before Python 3.12; ext4 reuses a deleted folder's inode at once, so the birth time is needed, and a stored one

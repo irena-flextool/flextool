@@ -3617,7 +3617,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>network</td>
-<td>Per-unit reactance of the line for DC power flow.<br>• <strong>Works only</strong> in a group with <code>transfer_method</code> <code>dc_power_flow_with_angles</code>.<br>• The susceptance in the flow equation is <code>base_MVA</code> <strong>divided by</strong> the reactance.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Per-unit reactance of the line for DC power flow.<br>• <strong>Works only</strong> in a group with <code>transfer_method</code> <code>dc_power_flow_with_angles</code>.<br>• The susceptance in the flow equation is <code>base_MVA</code> <strong>divided by</strong> the reactance.<br>• A DC power-flow line needs a value <strong>above 0</strong>: no value, 0 or a negative value is an input error.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>retire_max_period</code></td>
@@ -4191,7 +4191,7 @@ group labels.</p>
 <td></td>
 <td></td>
 <td>network</td>
-<td>Reference node of DC power flow, whose angle is fixed to zero.<br>• <strong>No value</strong> picks the node with the largest existing capacity in each connected part of the network.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Reference node of DC power flow, whose angle is fixed to zero.<br>• Each <strong>connected network</strong> of DC power-flow lines has one reference node.<br>• Groups that share a node are one network: two reference nodes named in one network are an error.<br>• <strong>No value</strong> picks the node with the largest existing capacity in the network.<br>• A node outside the group is ignored with a warning.<br>• Constant.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>retire_max_period</code></td>
@@ -4263,7 +4263,7 @@ group labels.</p>
 <td>use_connection_transfer_methods</td>
 <td>use_connection_transfer_methods, no_losses_no_variable_cost, regular, exclusive_mip, variable_cost_only, dc_power_flow_with_angles, unidirectional</td>
 <td>network</td>
-<td>Transfer method of all connections between the group's nodes, over their own.<br>• <code>use_connection_transfer_methods</code> (default): the group sets <strong>no override</strong>.<br>• <code>regular</code>, <code>exclusive_mip</code>, <code>variable_cost_only</code>, <code>no_losses_no_variable_cost</code>: <strong>every</strong> member uses it.<br>• <code>unidirectional</code>: every member flows <strong>one way</strong>, from the first node to the second.<br>• <code>dc_power_flow_with_angles</code>: the members use <strong>DC power flow</strong>, and each needs a <code>reactance</code>.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
+<td>Transfer method of all connections between the group's nodes, over their own.<br>• <code>use_connection_transfer_methods</code> (default): the group sets <strong>no override</strong>.<br>• <code>regular</code>, <code>exclusive_mip</code>, <code>variable_cost_only</code>, <code>no_losses_no_variable_cost</code>: <strong>every</strong> member uses it.<br>• <code>unidirectional</code>: every member flows <strong>one way</strong>, from the first node to the second.<br>• <code>dc_power_flow_with_angles</code>: the members use <strong>DC power flow</strong>, each with a <code>reactance</code> above 0.<br>• <code>is_DC</code> connections keep their own method.<br>• Groups that set different overrides for one connection are an input error.<br>Needs the database extension <em>Transfer physics</em> (<code>transfer_physics</code>, see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</td>
 </tr>
 <tr>
 <td><code>use_for_representative_periods</code></td>
@@ -4376,7 +4376,7 @@ group labels.</p>
 <td><code>version</code></td>
 <td></td>
 <td>a constant</td>
-<td>88</td>
+<td>89</td>
 <td></td>
 <td>model</td>
 <td>Data version of the database.<br>• Constant.</td>
@@ -5114,15 +5114,6 @@ group labels.</p>
 <td></td>
 <td>investment</td>
 <td>Overnight investment cost of new flow capacity, on top of <code>invest_cost_energy</code>.<br>• With <strong>one</strong> of the two costs, energy and flow are invested together.<br>• With <strong>both</strong>, they are invested separately, unless <code>tie_energy_power_ratio_method</code> ties them.<br>• Constant or period.</td>
-</tr>
-<tr>
-<td><code>invest_forced</code></td>
-<td>MWh</td>
-<td>a constant, or a map over periods (1 level)</td>
-<td></td>
-<td></td>
-<td>investment</td>
-<td>New energy capacity that must come online in the period.<br>• The model <strong>must build</strong> exactly this much instead of choosing.<br>• Constant or period.</td>
 </tr>
 <tr>
 <td><code>invest_max_period</code></td>

@@ -772,20 +772,29 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#exporting-an-excel-template">
+<a class="md-nav__link" href="#exporting-to-excel">
 <span class="md-ellipsis">
       
-        Exporting an Excel template
+        Exporting to Excel
       
     </span>
 </a>
-<nav aria-label="Exporting an Excel template" class="md-nav">
+<nav aria-label="Exporting to Excel" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#from-the-flextool-gui">
+<a class="md-nav__link" href="#your-model-from-the-flextool-gui">
 <span class="md-ellipsis">
       
-        From the FlexTool GUI
+        Your model, from the FlexTool GUI
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#an-empty-template-from-the-flextool-gui">
+<span class="md-ellipsis">
+      
+        An empty template, from the FlexTool GUI
       
     </span>
 </a>
@@ -822,7 +831,7 @@
 <nav aria-label="Importing edited data back" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#from-the-flextool-gui_1">
+<a class="md-nav__link" href="#from-the-flextool-gui">
 <span class="md-ellipsis">
       
         From the FlexTool GUI
@@ -1266,20 +1275,29 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#exporting-an-excel-template">
+<a class="md-nav__link" href="#exporting-to-excel">
 <span class="md-ellipsis">
       
-        Exporting an Excel template
+        Exporting to Excel
       
     </span>
 </a>
-<nav aria-label="Exporting an Excel template" class="md-nav">
+<nav aria-label="Exporting to Excel" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#from-the-flextool-gui">
+<a class="md-nav__link" href="#your-model-from-the-flextool-gui">
 <span class="md-ellipsis">
       
-        From the FlexTool GUI
+        Your model, from the FlexTool GUI
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#an-empty-template-from-the-flextool-gui">
+<span class="md-ellipsis">
+      
+        An empty template, from the FlexTool GUI
       
     </span>
 </a>
@@ -1316,7 +1334,7 @@
 <nav aria-label="Importing edited data back" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#from-the-flextool-gui_1">
+<a class="md-nav__link" href="#from-the-flextool-gui">
 <span class="md-ellipsis">
       
         From the FlexTool GUI
@@ -1410,11 +1428,22 @@ any spreadsheet, then import it into a fresh or existing Spine DB. Sheets
 that were dropped during export — for example because their parameter group
 was unchecked — simply remain absent from the workbook and are not touched
 on import.</p>
-<h2 id="exporting-an-excel-template">Exporting an Excel template</h2>
-<h3 id="from-the-flextool-gui">From the FlexTool GUI</h3>
+<h2 id="exporting-to-excel">Exporting to Excel</h2>
+<h3 id="your-model-from-the-flextool-gui">Your model, from the FlexTool GUI</h3>
+<p>Select a <code>.sqlite</code> input source and press <strong>Convert</strong> (or right-click it →
+<strong>Convert</strong>). FlexTool exports the database to <code>&lt;name&gt;.xlsx</code> in the
+project's <code>input_sources</code> folder, and the workbook takes the database's
+place in the input sources: the database is <strong>moved</strong> to the project's
+<code>converted</code> folder, so nothing is lost, but it is no longer listed. To keep
+the database as the input source and get a workbook beside it, use the
+<a href="#from-the-terminal">terminal export</a> instead.</p>
+<h3 id="an-empty-template-from-the-flextool-gui">An empty template, from the FlexTool GUI</h3>
 <p>In the <strong>Add input source</strong> dialog, choose <strong>Add empty FlexTool input
-Excel</strong>. The GUI initialises a temporary template DB from the master JSON
-template, reads its parameter groups, and opens the <strong>group picker</strong>:</p>
+Excel</strong>. This makes a new, empty workbook from FlexTool's template; it does
+not export an existing model. The GUI asks which
+<a href="../flextool_gui_interface/#database-extensions">extensions</a> the workbook
+gets, then reads the template's parameter groups and opens the <strong>group
+picker</strong>:</p>
 <ul>
 <li>The picker is <strong>DB-driven</strong> — the checkbox list is built from the input
   DB's actual schema, so it always matches the parameters the running
@@ -1436,7 +1465,8 @@ groups later — the underlying DB is unchanged.</p>
 <p>After clicking <strong>OK</strong>, the workbook is saved into your project's
 <code>input_sources</code> directory.</p>
 <h3 id="from-the-terminal">From the terminal</h3>
-<p>The same export is available without the GUI:</p>
+<p><code>cmd_export_to_tabular</code> exports any FlexTool database (your model or a
+template) and leaves the database where it is:</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>flextool.cli.cmd_export_to_tabular<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>sqlite:///input_data.sqlite<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>input_template.xlsx
@@ -1459,16 +1489,12 @@ groups later — the underlying DB is unchanged.</p>
 <td>Include advanced sheets (solve sequences, periods available, stochastic data) even when empty.</td>
 </tr>
 <tr>
-<td><code>--old-format</code></td>
-<td>Emit the legacy v1 layout instead of v2 self-describing — only needed for tooling pinned to the older format.</td>
-</tr>
-<tr>
 <td><code>--omit-empty-columns</code></td>
-<td>Leave out the parameter columns that have no value on their sheet, for a narrower workbook of an existing model. The reference list to the right of each sheet still names every parameter: to add one, insert a column before the blank column and type its name in the parameter row and its data type in the data type row. A sheet with no values at all keeps its columns. Not with <code>--old-format</code>.</td>
+<td>Leave out the parameter columns that have no value on their sheet, for a narrower workbook of an existing model. The reference list to the right of each sheet still names every parameter: to add one, insert a column before the blank column and type its name in the parameter row and its data type in the data type row. A sheet with no values at all keeps its columns.</td>
 </tr>
 <tr>
 <td><code>--units-row</code></td>
-<td>Show only each parameter's unit (MW, CUR/MWh, <code>-</code> for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled <code>unit</code>, instead of the description bracket (<code>[MW]</code>, <code>[choice]</code>). The full description is in the notes as without it. Not with <code>--old-format</code>.</td>
+<td>Show only each parameter's unit (MW, CUR/MWh, <code>-</code> for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled <code>unit</code>, instead of the description bracket (<code>[MW]</code>, <code>[choice]</code>). The full description is in the notes as without it.</td>
 </tr>
 </tbody>
 </table>
@@ -1500,7 +1526,30 @@ embeds its own header describing what it contains:</p>
 <li>The <code>index:</code> column holds the index of the sheet's maps (period, time step, solver argument, ...). When the
   parameters of one sheet have different index names, an <code>index name</code> row under the data types gives each
   column's own.</li>
-<li>A parameter that takes a ladder of tiers, each with a <code>price</code> and a <code>quantity</code> (the commodity price ladders, the
+<li>The rows of a map or an array are in its order, and the import keeps the row order: the order of the time steps
+  of a timeline, of a solve's periods and of <code>market_stages</code> is the order of their rows, whatever the names (<code>t1</code>,
+  <code>t2</code>, …, <code>t10</code>). The maps and arrays of one entity in one alternative share rows; one whose order differs from
+  the others' (or an array that repeats an element) is on rows of its own below them. One exception on import: a
+  level of a ladder or of a multi-index map whose keys are all whole numbers (the tiers <code>1</code>, <code>2</code>, …, <code>10</code>) is put
+  in numeric order.</li>
+<li>
+<p>Two cell texts stand for values that have no cells of their own:</p>
+<ul>
+<li><code>(null)</code> is a null value, which clears the value of a lower-ranked alternative of the scenario. In a row
+  with an index it is a null entry of that map; in a row without one (or whose index cell is <code>(null)</code> too,
+  as on the time-series sheets) it is the whole value.</li>
+<li><code>(empty)</code> is an empty array or map (<code>solve.contains_solves</code> with no solves, <code>solve.fixes</code> that fixes
+  nothing), in a row without an index or whose index cell is <code>(empty)</code>.</li>
+</ul>
+<p>A column with a dropdown list accepts only its choices when typed: paste <code>(null)</code> there. The export writes
+each whole null or empty value once, on the first sheet of its parameter. A null entry at an outer level of a
+multi-index map (a whole period of a period-and-time map) cannot be written and is left out. A null or empty
+value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
+message: remove it in the database.
+- The sheet with a class's <code>entity existence</code> column (its first constant sheet, a link sheet, or for <code>timeline</code>
+  its periodic sheet) has an <code>entity description</code> column next to it: the description is on the entity's first
+  row. The <code>scenario</code> sheet has a <code>description</code> row below the alternative rows.
+- A parameter that takes a ladder of tiers, each with a <code>price</code> and a <code>quantity</code> (the commodity price ladders, the
   compliance fees <code>fee_above</code> / <code>fee_below</code> of a user constraint and of a profile, the four compliance fees of a
   flow group and the two of a CO2 cap), has a ladder sheet of its own: an <code>index: tier</code>
   column (with an <code>index: period</code> column before it when the ladder changes by period), the columns <code>price</code> and
@@ -1513,15 +1562,14 @@ embeds its own header describing what it contains:</p>
   given as a number, a period map or a time series is on the class's own sheets (<code>constraint_sense_c</code>, <code>_p</code>, <code>_t</code>;
   <code>group_c</code> / <code>group_p</code> for the CO2 fees),
   a fee over period and time on a multi-index sheet (<code>constraint_sense_s_fee_above</code>), which an export makes when the
-  database holds such a fee.</li>
-<li>A map of several index levels is on a multi-index sheet with one <code>index:</code> column per level, <code>&lt;class&gt;_s</code> (with
+  database holds such a fee.
+- A map of several index levels is on a multi-index sheet with one <code>index:</code> column per level, <code>&lt;class&gt;_s</code> (with
   <code>_&lt;parameter&gt;</code> added when the class has several such parameters, or for some parameters always, such as
   <code>node_s_inflow</code>). One sheet holds maps of one number of levels: the
   period + time maps of a parameter that also takes stochastic maps (branch, analysis time, time) are on
   <code>&lt;class&gt;_pt</code> (<code>_pt_&lt;parameter&gt;</code>). For a class with several dimensions (such as <code>reserve__upDown__group</code>), the
-  entity takes one header row per dimension.</li>
-<li>
-<p>The description row shows the unit of each parameter, the bracket its description starts with (<code>[MW]</code>,
+  entity takes one header row per dimension.
+- The description row shows the unit of each parameter, the bracket its description starts with (<code>[MW]</code>,
   <code>[choice]</code>). The full description is in the note (comment) on that cell and on the parameter name: hover over
   either to read it. The parameter reference right of the data shows each description in full, formatted.</p>
 </li>
@@ -1565,7 +1613,7 @@ LibreOffice reads back such values rounded to 15 digits.</p>
 cells as part of the entity names, so it loses the memberships and their activity. Import such a workbook
 with FlexTool 4.7.1 or later.</p>
 </div>
-<h3 id="from-the-flextool-gui_1">From the FlexTool GUI</h3>
+<h3 id="from-the-flextool-gui">From the FlexTool GUI</h3>
 <p>Add the edited <code>.xlsx</code> as an input source via the <strong>Add input source</strong>
 dialog. The GUI treats a workbook the same way it treats a Spine DB input
 — when a scenario runs, FlexTool reads the workbook and feeds the merged
@@ -1581,6 +1629,11 @@ keep editing the DB directly.</p>
 <p>This import first deletes the data of the target database (entities, alternatives, scenarios and parameter
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give <code>--no-purge</code>:
 see <a href="../how_to/outputs/#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative">How to replace a dataset and keep the old one as an alternative</a>.</p>
+<p>Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
+FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
+definition rows (the rows above the data that the export wrote) were changed.  When the database
+refuses a value (a parameter name it does not have, say after a header was edited, or a row without an
+alternative), the import writes everything else and then ends with an error that lists each refused value.</p>
 <p>For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x <code>.xlsm</code> —
 <code>cmd_read_tabular_input</code> does what the FlexTool window does: it builds the database from the matching template,
 migrates it to the current version and replaces the target database's data with it (Spine Toolbox's <strong>Read input
@@ -1591,8 +1644,7 @@ spreadsheet</strong> step runs this):</p>
 </code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">v2 is the canonical format</p>
-<p>New code paths and the GUI's <strong>Add empty FlexTool input Excel</strong> action
-always produce v2 workbooks. The v1 reader stays available for files
+<p>FlexTool writes only v2 workbooks. The v1 reader stays available for files
 produced before the self-describing layout was introduced, and a
 separate reader handles legacy <code>.xlsm</code> files from very old FlexTool
 releases — but no new features are being added to either of them.</p>
@@ -1615,6 +1667,9 @@ Workbooks from before FlexTool 4.8.0 import with every extension.</p>
 <li>Very large time-series sheets (tens of thousands of rows) render slowly
   in both Excel and LibreOffice. Consider editing them as CSV or keeping
   them in the database when bulk data is involved.</li>
+<li>The export stops with a message naming the sheet when Excel could not open the workbook: a sheet over
+  1 048 576 rows or 16 384 columns (a time-series sheet has a column per entity, parameter and alternative), or a
+  dropdown list of choices over 255 characters or with a choice that holds a comma or a double quote.</li>
 <li>The <code>--groups</code> flag drops sheets whose columns are <em>all</em> filtered out;
   if you need a structural sheet to stay around even when empty, add it
   to <code>always_include_with_groups</code> in <code>export_settings.yaml</code>.</li>

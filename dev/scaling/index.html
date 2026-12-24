@@ -2346,17 +2346,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#legacy-lp-row-scaling" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Legacy LP row-scaling
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#input-values-are-not-rounded" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2882,17 +2871,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#legacy-lp-row-scaling" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Legacy LP row-scaling
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#input-values-are-not-rounded" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2965,8 +2943,7 @@ audit so you can see what it did:</p>
 are <strong>memory-bounded</strong>. Rather than materialise the whole coefficient
 product just to read a statistic, they walk the constraint / column
 spine in fixed row-batches — only one batch's coefficients are ever
-held in memory at once. This requires <code>polar-high &gt;= 2.4.0</code>, which
-FlexTool now depends on; on the large RETO-Africa DES scenario it cuts
+held in memory at once. On a large continental-scale scenario this cuts
 the autoscale peak working set roughly in half. There is no longer a
 size cap that skips very large families: every family's coefficients are
 read and folded into the scaling decision, so no family is silently
@@ -3005,11 +2982,12 @@ equilibration only), <code>basic</code> (Layer 1 + Layer 3 bound-scale, no Layer
 <p>When the auto-pick for Layer 3 misses a value you know works better
 (e.g. HiGHS itself nudged with "<em>Consider setting the
 <code>user_bound_scale</code> option to N</em>"), pin it explicitly:</p>
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>run_flextool.py<span class="w"> </span>...<span class="w"> </span>--user-bound-scale<span class="w"> </span><span class="m">6</span>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>run_flextool.py<span class="w"> </span>...<span class="w"> </span>--user-bound-scale<span class="w"> </span>-6
 </code></pre></div>
-<p>Or per-solve in the DB via <code>solve.user_bound_scale</code>. A non-zero
-integer disables the auto-pick and the value is clamped to the
-HiGHS-safe range.</p>
+<p>The value is an operator HiGHS option (<code>_highs_options._operator_highs_overrides</code>, above <code>highs.opt</code> and the solve's
+<code>solver_arguments</code>), clamped to <code>[-10, 0]</code> with a warning (<code>autoscale.clamp_user_bound_scale</code>).  Layer 3 keeps an
+option already set (<code>bound_source: external</code>) and picks no bound scale of its own.  The database has no
+<code>user_bound_scale</code> parameter.</p>
 <h2 id="the-scaling-guard">The scaling guard</h2>
 <p>After FlexTool's scaling, some models still have limits too far apart for
 the solver: a period CO2 cap of <code>1e18</code> used as "no limit" next to a
@@ -3151,9 +3129,9 @@ acceptance policy in <code>_solve_acceptance.py</code>.)</p>
   run.  The guard reads the LP as built: a later roll of a rolling solve
   is rechecked, but a solve that reuses an already built LP (warm reuse)
   is not.</li>
-<li><strong>Help when the Rivendell guard fires.</strong> Layer 2 has a guard that
+<li><strong>Help when the mixed-magnitude guard fires.</strong> Layer 2 has a guard that
   refuses to over-shrink columns carrying mixed-magnitude coefficients
-  on a single row (the <em>Rivendell case</em>). When the guard activates,
+  on a single row. When the guard activates,
   Layer 2 leaves those columns alone — the YAML records that the
   scaler was clamped.</li>
 </ul>
@@ -3261,18 +3239,6 @@ invest_noise_floors</code>) as <code>v_noise_floor_d</code> of its investment pe
 report's consistency check (<code>REPORT_TOLERANCE</code>), the assistant's at-limit hint (<code>REL_TOL</code>) and its 1 % cost display
 cut, and <code>calc_piecewise.EXCESS_RTOL</code>: they compare two computations or decide what to show, not whether a value
 is 0.</p>
-<h2 id="legacy-lp-row-scaling">Legacy LP row-scaling</h2>
-<p>Separate from the autoscale package, FlexTool still ships an LP
-row-scaling family that multiplies node-balance / group-balance rows by
-<code>node_capacity_for_scaling</code> / <code>group_capacity_for_scaling</code> derived from
-connected-entity unitsizes (rounded to powers of 10 to preserve HiGHS
-symmetry detection). The former per-solve <code>solve.use_row_scaling</code> DB
-parameter was <strong>removed</strong>; row scaling is now controlled by the
-<code>--scaling</code> CLI flag (env var <code>FLEXTOOL_SCALING</code>) alongside the rest of
-the autoscaler. Every solve emits <code>p_use_row_scaling=0</code> by default, so
-the legacy family is off unless forced via the
-<code>FLEXTOOL_FORCE_ROW_SCALING</code> test hook. Output un-scaling is wired into
-<code>process_outputs/read_highs_solution/_extract.py</code> either way.</p>
 <h2 id="input-values-are-not-rounded">Input values are not rounded</h2>
 <p>FlexTool passes every input value to the model at full double
 precision; nothing rounds parameter values before the LP is built.
@@ -3299,11 +3265,6 @@ significant figures, but it never reached a normal run; it was removed.)</p>
   the composite case. The autoscaler will record the wide
   cross-group ratio but cannot fix it numerically — aggregate the
   small-side units or stage the subsystems sequentially.</li>
-<li><strong>"I want the legacy row-scaling on top of autoscale."</strong> The
-  <code>solve.use_row_scaling</code> DB knob no longer exists; the legacy family is
-  off by default and only reachable via the <code>FLEXTOOL_FORCE_ROW_SCALING</code>
-  test hook. For production scaling use the <code>--scaling</code> CLI flag; the
-  output writer un-scales whatever was applied.</li>
 </ul>
 
 

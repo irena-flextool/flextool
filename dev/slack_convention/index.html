@@ -2820,12 +2820,12 @@ CSV.</p>
 editing an existing one.</p>
 <h2 id="one-line-summary">One-line summary</h2>
 <p><strong>Single-variable slacks; the user-supplied penalty is the valve.</strong>
-Every <code>vq_*</code> is a single non-negative variable (with a scaler-relative
-<code>&lt;= 1</code> upper bound where that was historically natural).  The penalty
-coefficient already keeps the slack quiescent on well-posed inputs and
-also lets the solver absorb pathological inputs without returning false
-infeasibility.  Outputs un-scale row-scaled slacks back to the user's
-absolute units so downstream consumers see no change.</p>
+Every <code>vq_*</code> is a single non-negative variable (with a <code>&lt;= 1</code> upper
+bound where the slack is a fraction of its row's requirement).  The
+penalty coefficient already keeps the slack quiescent on well-posed
+inputs and also lets the solver absorb pathological inputs without
+returning false infeasibility.  Outputs write every slack in absolute
+units.</p>
 <h2 id="rationale">Rationale</h2>
 <p>An earlier design split each slack into a bounded primary (<code>&lt;= K_rel</code>)
 plus an unbounded escape at 1000x penalty, with the idea that the
@@ -2838,7 +2838,8 @@ coefficients but different objective weights are also a degeneracy
 generator; removing the escape tier eliminates that.</p>
 <h2 id="convention">Convention</h2>
 <p>For a slack <code>vq_foo</code> whose row appears in constraint <code>R[i, ...]</code> with
-row-scaler <code>S[i, ...]</code>:</p>
+scaler <code>S[i, ...]</code> (the row's requirement for a slack measured as a
+fraction of it; 1 for a slack in absolute units):</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># Declaration — single variable</span>
 <span class="kd">var</span><span class="w"> </span><span class="nv">vq_foo</span><span class="w"> </span><span class="p">{</span><span class="o">..</span>.indices<span class="o">..</span>.<span class="p">}</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w">                </span><span class="c1"># unbounded</span>
 <span class="c1"># or, where historically bounded ``&lt;= 1`` makes physical sense</span>
@@ -2869,7 +2870,7 @@ dimension).</p>
 <tr>
 <th>Slack</th>
 <th>Index set</th>
-<th>Row scaler (internal)</th>
+<th>Scaler</th>
 <th>Upper bound</th>
 </tr>
 </thead>
@@ -2877,13 +2878,13 @@ dimension).</p>
 <tr>
 <td><code>vq_state_up</code></td>
 <td><code>(n, d, t)</code> for <code>n</code> in <code>nodeBalance ∪ nodeBalancePeriod</code></td>
-<td><code>node_capacity_for_scaling[n, d]</code></td>
+<td>1 (MW)</td>
 <td>none</td>
 </tr>
 <tr>
 <td><code>vq_state_down</code></td>
 <td><code>(n, d, t)</code> for <code>n</code> in <code>nodeBalance ∪ nodeBalancePeriod</code></td>
-<td><code>node_capacity_for_scaling[n, d]</code></td>
+<td>1 (MW)</td>
 <td>none</td>
 </tr>
 <tr>
@@ -2901,43 +2902,34 @@ dimension).</p>
 <tr>
 <td><code>vq_non_synchronous</code></td>
 <td><code>(g, d, t)</code> for <code>g</code> in <code>groupNonSync</code></td>
-<td><code>group_capacity_for_scaling[g, d]</code></td>
+<td>1 (MW)</td>
 <td>none</td>
 </tr>
 <tr>
 <td><code>vq_capacity_margin</code></td>
 <td><code>(g, d)</code> for <code>g</code> in <code>groupCapacityMargin</code> — no t</td>
-<td><code>group_capacity_for_scaling[g, d]</code></td>
+<td>1 (MW)</td>
 <td>none</td>
 </tr>
 </tbody>
 </table>
 <h2 id="output-csv-convention">Output CSV convention</h2>
 <p>For every slack, the written value per row is the single-variable value
-expressed in <strong>absolute units</strong> — multiplied by the row scaler and
-step duration where the writer does so.  The file name, column
-headers, row structure, and numerical scale are identical to the
-pre-scaling-project output so downstream pandas readers
-(<code>process_outputs/read_variables.py</code>, scenario analysis, plotting)
-work unchanged.  Row scaling un-scaling (<code>× node_cap</code> or <code>× group_cap</code>)
-is applied by the writer when <code>p_use_row_scaling=1</code> (the legacy LP
-row-scaling family — independent of the <code>autoscale/</code> package; the
-former <code>solve.use_row_scaling</code> DB parameter was removed, so this is now
-only forced via the <code>FLEXTOOL_FORCE_ROW_SCALING</code> test hook); in Mode A
-the scaler defaults to 1 so the factor is a no-op.</p>
+expressed in <strong>absolute units</strong> — multiplied by its scaler and
+step duration where the writer does so.  The autoscaler's Layer 2
+factors (<code>flextool/engine/autoscale/</code>) are undone before the writers
+read the solution.</p>
 <h2 id="editing-checklist-when-adding-a-new-slack">Editing checklist when adding a new slack</h2>
 <ol>
 <li><strong>Declaration</strong> — one <code>var</code> line, <code>&gt;= 0</code> and optionally <code>&lt;= 1</code> where
    the historic row structure justifies a relative cap.</li>
 <li><strong>Every constraint row</strong> that includes the slack — add a term
-   multiplied by the row scaler.</li>
+   multiplied by its scaler.</li>
 <li><strong>Objective</strong> — one sum term with the user-supplied penalty.</li>
-<li><strong>Output writer</strong> — write <code>vq_foo.val</code> multiplied by whatever
-   row-scaler factors are in effect so the CSV stays in absolute units.</li>
+<li><strong>Output writer</strong> — write <code>vq_foo.val</code> multiplied by its scaler so
+   the CSV stays in absolute units.</li>
 <li><strong>Parquet registry</strong> — add a <code>VariableSpec</code> in
-   <code>flextool/process_outputs/read_highs_solution/_specs.py</code>; set
-   <code>unscale_by="node_cap"</code> or <code>"group_cap"</code> if the slack appears in a
-   row-scaled constraint.</li>
+   <code>flextool/process_outputs/read_highs_solution/_specs.py</code>.</li>
 <li><strong>Baseline comparison</strong> — run the engine gate and confirm
    no material delta on objective, slack totals, matrix range.</li>
 </ol>

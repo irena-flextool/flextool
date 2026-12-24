@@ -2923,10 +2923,12 @@ step: user constraints with rows per time step, instant flow limits, profiles), 
   row, MW of average flow on a cumulative flow limit, tCO2/a on <code>co2_max_period</code>, tCO2 on <code>co2_max_total</code>.</li>
 <li>Name the tier level of the map <code>tier</code>: that tells a ladder from a period + time map.</li>
 </ul>
-<p><strong>Special values.</strong> Not set, or <code>inf</code> as a constant or a period value: no fee (the side keeps its sense). A time map
-must not contain <code>inf</code>. A fee of 0 on a hard side removes the limit there, and FlexTool warns (W-0597 user
-constraints, W-0653 flow groups, W-0654 profiles, W-0656 CO2 caps); a dead band (a free first tier with a finite
-quantity) does not warn. A negative fee, a tier quantity of 0 or less and a decreasing ladder are errors.</p>
+<p><strong>Special values.</strong> Not set, or <code>inf</code> as a constant or a period value: no fee (the side keeps its sense). A period
+map or a per-period ladder that leaves out a period of the solve gives that period no fee, so a fee can start in a
+later period; a key that is no period (a typing mistake such as <code>y2030</code>) stops the run. A time map must not
+contain <code>inf</code>. A fee of 0 on a hard side removes the limit there, and FlexTool warns (W-0597 user constraints,
+W-0653 flow groups, W-0654 profiles, W-0656 CO2 caps); a dead band (a free first tier with a finite quantity) does
+not warn. A negative fee, a tier quantity of 0 or less and a decreasing ladder are errors.</p>
 <p>In Excel, a number fee is on the class's constant / period / time sheets and a ladder on its own sheet (see
 <a href="../excel_interface/">Excel as input/output</a>).</p>
 <h2 id="duals-and-prices">Duals and prices</h2>

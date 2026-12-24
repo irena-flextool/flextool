@@ -2835,8 +2835,8 @@ read (for example <code>FLEXTOOL_HIGHS_THREADS=many</code>) is ignored with one 
 <tr>
 <td><code>FLEXTOOL_USER_BOUND_SCALE</code></td>
 <td><code>--user-bound-scale</code></td>
-<td>integer in <code>[-10, 0]</code></td>
-<td>Pins HiGHS' <code>user_bound_scale</code> exponent; unset lets the autoscaler choose.</td>
+<td>integer in <code>[-10, 0]</code> (a value outside is clamped, with a warning)</td>
+<td>Pins HiGHS' <code>user_bound_scale</code> exponent, above <code>user_bound_scale</code> in <code>highs.opt</code> and <code>solver_arguments</code>, with any <code>--scaling</code>; unset lets the autoscaler choose.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_SAVE_MEMORY</code></td>
@@ -2909,7 +2909,7 @@ read (for example <code>FLEXTOOL_HIGHS_THREADS=many</code>) is ignored with one 
 <tr>
 <td><code>MALLOC_ARENA_MAX</code></td>
 <td>integer</td>
-<td>Linux: cap on glibc's malloc arenas. The FlexTool engine (what <code>flextool-run</code> runs) sets <code>4</code>, which keeps memory from fragmenting over long runs, unless you set a value.</td>
+<td>Linux (glibc) only: cap on the number of glibc malloc arenas, which limits how much freed memory glibc keeps per thread (HiGHS, Python; polars has its own allocator). glibc reads it when a process starts, so FlexTool puts <code>4</code> in the environment of the engine it starts from <code>flextool-run</code>, the FlexTool window, the workflow runner (<code>execute_flextool_workflow.py</code>), the calibrator and the representative-period iteration. A value you set wins and is passed on unchanged. An engine started directly (<code>python -m flextool.cli.cmd_run_flextool</code>, <code>run_flextool.py</code>, Spine Toolbox) runs with the environment it was started with: set the variable yourself there. The engine's own child processes (a <code>--save-memory</code> HiGHS solve, a commercial solver) inherit the engine's value.</td>
 </tr>
 <tr>
 <td><code>FLEXTOOL_RUN_LOG_MAX_BYTES</code></td>

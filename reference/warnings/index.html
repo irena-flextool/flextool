@@ -1440,17 +1440,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#w-0404" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        W-0404
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#w-0405" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3068,6 +3057,17 @@
     <span class="md-ellipsis">
       
         W-0668
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#w-0710" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W-0710
       
     </span>
   </a>
@@ -5853,17 +5853,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#w-0404" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        W-0404
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#w-0405" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7487,6 +7476,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#w-0710" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        W-0710
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -8313,20 +8313,14 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 <p><strong>DC power flow reference node outside the group</strong> (warning). Console line:</p>
 <div class="highlight"><pre><span></span><code>Warning: reference_node is not a member of its DC power-flow group; ignored (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0402]
 </code></pre></div>
-<p>The group's <code>reference_node</code> is not a member node of the group, so the reference node is chosen automatically (the node with the largest existing capacity of each connected part). The case is named as (group, node).</p>
+<p>The group's <code>reference_node</code> is not a member node of the group, so it is ignored: the network gets the <code>reference_node</code> of another group in it, or the node with the largest existing capacity. The case is named as (group, node).</p>
 <p><strong>How to fix:</strong> name a member node of the group, or remove <code>reference_node</code>.</p>
 <h3 id="w-0403">W-0403</h3>
 <p><strong>DC power flow reference node chosen automatically</strong> (note). Console line:</p>
 <div class="highlight"><pre><span></span><code>Note: reference node of a DC power-flow network chosen automatically (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0403]
 </code></pre></div>
-<p>The group has no <code>reference_node</code>, so each connected part of its network gets the node with the largest existing capacity as its reference (voltage angle 0). The case is named as (group, node).</p>
+<p>No DC power-flow group of the network names a <code>reference_node</code>, so the connected network (the lines of every <code>dc_power_flow_with_angles</code> group: groups that share a node are one network) gets the node with the largest existing capacity as its reference (voltage angle 0; on a tie the first by name). The case is named as (the network's groups, node).</p>
 <p><strong>How to fix:</strong> nothing; set <code>reference_node</code> to choose it yourself.</p>
-<h3 id="w-0404">W-0404</h3>
-<p><strong>DC power-flow line without reactance</strong> (warning). Console line:</p>
-<div class="highlight"><pre><span></span><code>Warning: line of a DC power-flow group has no or zero reactance; no susceptance (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0404]
-</code></pre></div>
-<p>A line of a <code>dc_power_flow_with_angles</code> group needs a non-zero <code>reactance</code> for its susceptance; without it the line gets no power-flow equation. The debug log says which.</p>
-<p><strong>How to fix:</strong> give the connection a non-zero <code>reactance</code>.</p>
 <h3 id="w-0405">W-0405</h3>
 <p><strong>DC power-flow line without existing capacity</strong> (warning). Console line:</p>
 <div class="highlight"><pre><span></span><code>Warning: line of a DC power-flow group has zero existing capacity; big-M needed (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0405]
@@ -8771,7 +8765,7 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 </code></pre></div>
 <p>After a Benders solve, FlexTool solves the whole model once with the Benders investments fixed (the final solve) and writes the solve's results from it. The line says what went wrong:</p>
 <ul>
-<li><strong>failed</strong>: the final solve did not end with an accepted solution (infeasible, unbounded, a time limit, the solver process stopped or was killed, or the whole model did not fit in memory: then the line says <em>out of memory</em>). The run still ends normally, since the Benders result itself is valid. A configuration, licence or internal error in the final solve (an option the solver refuses, a missing solver or licence) is not this warning: it stops the run with an error, as without Benders. The Benders solve writes its investments and their costs (as with <code>--benders-final-solve off</code>, see W-0570): later solves give the dispatch of the periods they realize; a period only the Benders solve realizes has no dispatch rows, and a run whose only solve it is writes the investment results only.</li>
+<li><strong>failed</strong>: the final solve did not end with an accepted solution (infeasible, unbounded, a time limit, the separate solver process of <code>--save-memory</code> stopped or was killed, or the whole model did not fit in memory while FlexTool built it: then the line says <em>out of memory</em>). The run still ends normally, since the Benders result itself is valid. A solver that runs in FlexTool's own process (without <code>--save-memory</code>) and is stopped by the operating system for lack of memory stops the run: use <code>--save-memory</code> when the whole model is close to the memory available. A configuration, licence or internal error in the final solve (an option the solver refuses, a missing solver or licence) is not this warning: it stops the run with an error, as without Benders. The Benders solve writes its investments and their costs (as with <code>--benders-final-solve off</code>, see W-0570): later solves give the dispatch of the periods they realize; a period only the Benders solve realizes has no dispatch rows, and a run whose only solve it is writes the investment results only.</li>
 <li><strong>objective outside the Benders bounds</strong>: the final solve's objective is not between the lower and upper bound of the Benders solve (the line gives the three values). The results of the final solve are written. The decomposed and the whole model then do not agree on the cost of the same investments.</li>
 </ul>
 <p>The Benders incumbent is a feasible plan of the whole model, so the final solve should always find a solution at most the upper bound. A failure points to numerical trouble (scaling) or to a problem in the decomposition.</p>
@@ -8832,6 +8826,7 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 <div class="highlight"><pre><span></span><code>Note: solve '&lt;solve&gt;' not certified optimal by HiGHS; its feasible solution is used (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0542]
 </code></pre></div>
 <p>HiGHS ended the solve with model status <code>Unknown</code>: after an interior-point solve without crossover, postsolve left the dual objective slightly inconsistent, so HiGHS cannot certify the optimum. FlexTool checked the solution itself: the primal solution (the flows, storage levels and investments the results are made of) is feasible within the tolerances, and the gap between the primal and dual objectives is within the accepted optimality gap (<code>FLEXTOOL_ACCEPT_PD_GAP</code>, by default 1 %), so the solution is used as near-optimal. The objective can be off the true optimum by at most that gap. The debug log and the run record (<code>_run_status.json</code>) give the numbers. A solve that fails these checks stops the run with an error instead. Each solve is noted once.</p>
+<p>In a Benders solve the master problem is judged the same way (the debug line names the <code>Benders master</code>). Its objective is the decomposition's lower bound, so a near-optimal master can make the lower bound, and with it the reported optimality gap, off by up to its primal-dual gap. The node-group subproblems are not accepted near-optimal: their cuts come from their duals, which these checks do not judge.</p>
 <p><strong>How to fix:</strong> usually nothing. If the exact optimum or the prices matter: add <code>run_crossover</code> = <code>on</code> to the solve's <code>solver_arguments</code> to run crossover (or set <code>solver</code> = <code>simplex</code> there). Crossover turns the interior point into a vertex solution that HiGHS certifies against the absolute tolerances; it takes extra time, which on a large model can be much more than the interior point itself. Scaling problems (see the <code>Coefficient ranges</code> HiGHS prints and the autoscale line) make the outcome more likely: fixing the units of very large or very small numbers helps too.</p>
 <h2 id="solves-and-realization">Solves and realization</h2>
 <h3 id="w-0500">W-0500</h3>
@@ -9008,7 +9003,7 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 <p><strong>Storage start energy can be used up (an endowment)</strong> (warning). Console line:</p>
 <div class="highlight"><pre><span></span><code>Warning: storage ends free in '&lt;solve&gt;'; its storage_state_start energy is usable (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0534]
 </code></pre></div>
-<p>The storages start the solve at <code>storage_state_start</code> on capacity the solve cannot change (existing capacity, no investment or life extension in the start period) and chain forward to a free end: <code>bind_forward_only</code>, no <code>fix_end</code>, no <code>use_reference_value</code> and no end fixed by an upper-level solve. The run may then use this start energy without producing it. This is a valid model of an initial stock (an endowment). The warning is given in the first solve of each level (a start carried from an earlier solve is not an endowment). The debug log gives the energy per node and in total (MWh, on the existing capacity before any retirement in the solve).</p>
+<p>The storages start the solve at <code>storage_state_start</code> on capacity the solve cannot change (existing capacity, no investment or life extension in the start period) and chain forward to a free end: <code>bind_forward_only</code>, no <code>fix_end</code>, no <code>use_reference_value</code>, no end fixed by an upper-level solve and, in a rolling solve, no roll end held at a level (the carried level, or the <code>storage_state_start</code> share where a nested roll ends in a period the upper solve does not plan). The run may then use this start energy without producing it. This is a valid model of an initial stock (an endowment). The warning is given in the first solve of each level (a start carried from an earlier solve is not an endowment). The debug log gives the energy per node and in total (MWh, on the existing capacity before any retirement in the solve).</p>
 <p><strong>How to fix:</strong> nothing, if the initial stock is meant. If the storage should return it, use <code>storage_start_end_method</code> <code>fix_start_end</code>, a cyclic <code>storage_binding_method</code> or <code>storage_solve_horizon_method</code> <code>use_reference_value</code>.</p>
 <h3 id="w-0535">W-0535</h3>
 <p><strong>Start of investable storage not matched at the end</strong> (warning). Console line:</p>
@@ -9124,6 +9119,12 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 </code></pre></div>
 <p>These storages have a max holding time, and this solve continues their state from an earlier solve that handed over no holding history for them (for example an earlier solve without the holding time). Their carried deviation from the baseline is treated as shifted just before this solve: it must be paid back within the holding time from the start of the solve.</p>
 <p><strong>How to fix:</strong> give the solves the same <code>storage_max_advance_time</code> / <code>storage_max_delay_time</code>.</p>
+<h3 id="w-0710">W-0710</h3>
+<p><strong>Storage binding method replaced under fix_start_end</strong> (note). Console line:</p>
+<div class="highlight"><pre><span></span><code>Note: storage_binding_method not used with fix_start_end in '&lt;solve&gt;' (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0710]
+</code></pre></div>
+<p>These storages have <code>storage_start_end_method</code> <em>fix_start_end</em>, which pins the start and the end separately, so their <code>storage_binding_method</code> is not used (except <em>bind_forward_only</em>): a cyclic method (<em>bind_within_timeblock</em>, <em>bind_within_period</em>, <em>bind_within_solve</em>) chains forward instead (<em>bind_forward_only</em>; a <em>_blended_weights</em> method, and in a solve on representative periods every cyclic method, as <em>bind_forward_only_blended_weights</em>; in a solve that mixes periods with and without representative periods it cycles within each timeblock), and the timeset blocks of <em>bind_intraperiod_blocks</em> chain forward from period to period instead of looping within each period (on representative periods it takes the base-period chain, and in a mixed solve it cycles within each timeblock, as the cyclic methods). The debug log gives the method each storage uses.</p>
+<p><strong>How to fix:</strong> nothing, if the start and the end should be pinned. To keep the binding method, use <em>fix_start</em> or <em>fix_end</em> (or <em>fix_nothing</em>).</p>
 <h2 id="time-series-and-period-keys">Time series and period keys</h2>
 <h3 id="w-0308">W-0308</h3>
 <p><strong>Time series on another scenario's timeline</strong> (warning). Console line:</p>
@@ -9324,7 +9325,7 @@ of each code. <code>Note:</code> lines are information, not problems.</p>
 <p><strong>User constraint without variables in a solve</strong> (warning). Console line:</p>
 <div class="highlight"><pre><span></span><code>Warning: user constraint has no variable in solve '&lt;solve&gt;'; left out (&lt;N&gt; cases, e.g. '&lt;name&gt;') [W-0004]
 </code></pre></div>
-<p>Every coefficient of the user constraint refers to something the solve does not have (for example the invested capacity of a unit that cannot invest in this solve, or a flow outside the solve's periods), so each of its rows reads <code>constant sense constant</code>. Those rows always hold, so the constraint is left out of the solve. (Rows that cannot hold, such as <code>0 &gt;= 600</code>, stop the run with an error instead.) Each constraint is named once per run; the debug log gives the rows per period.</p>
+<p>Every coefficient of the user constraint refers to something the solve does not have (for example the invested capacity of a unit that cannot invest in this solve, or a flow outside the solve's periods), so each of its rows reads <code>constant sense constant</code>. Those rows always hold, so the constraint is left out of the solve. (Rows that cannot hold, such as <code>0 &gt;= 600</code>, stop the run with an error instead.) Each constraint is named once per run; the debug log gives the rows per period. A constraint with no coefficient in the solve's data at all (its coefficients are on entities the scenario leaves out, or it has none) is left out without this warning.</p>
 <p><strong>How to fix:</strong> usually nothing: the constraint is meant for other solves. If it should bind in this solve, give it a coefficient on something the solve has (check the entities' <code>invest_method</code>, the solve's periods and the constraint's <code>sense</code> / <code>constant</code>).</p>
 <h2 id="warm-start-and-memory">Warm start and memory</h2>
 <h3 id="w-0550">W-0550</h3>

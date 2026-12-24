@@ -1775,17 +1775,38 @@ region's operational cost in the master objective.</p>
     E --&gt; M
     M --&gt; F{gap ≤ tol?}
     F -- iterate --&gt; C
-    F -- stop --&gt; G[BendersResult<br/>region_objectives, LB/UB, log]
+    F -- stop --&gt; G[BendersResult<br/>region_costs, LB/UB, gap]
 </code></pre>
 <h3 id="22-region-declaration">2.2 Region declaration</h3>
 <p>Regions are <code>group</code> entities whose <code>decomposition_method</code> parameter
 equals the string <code>benders_regional</code>. The group's
 <code>group__node</code> / <code>group__unit</code> / <code>group__connection</code> memberships list
 the entities belonging to that region; a built-in storage's state node joins its node's regions through the
-storage view's <code>group__follow_node</code> (<code>structural_group_node</code>), so its internal connection is region-local. The
+storage view's <code>group__follow_node</code> (<code>structural_group_node</code>), so its internal connection is region-local.
+Listing units and connections is optional: <code>load_region_membership</code> puts a process that no region lists in the
+region of its nodes (<code>process_region_by_nodes</code>); one with nodes in two regions is cut into half-flows or held by
+the master, and a process without a region node or a master node is refused (<code>_validate_processes_have_a_side</code>):
+a copy in every region would count its costs once per region. A cut process (its flows, capacity and investment)
+is the master's: no region keeps its rows, only the half-flows of its arcs. The
 coordinator requires at
 least two such groups in the active scenario; one is treated as an
-error (use the monolithic path instead).</p>
+error (use the monolithic path instead).  The regions are the groups whose
+scenario value is <code>benders_regional</code> (<code>_region_filter.benders_regions</code>, sorted by
+name): the alternatives layer it like any other parameter, so a value in an
+unused alternative is ignored and <code>none</code> in a higher alternative switches a
+region off (its nodes become master-hosted).</p>
+<p>Every <code>FlexData</code> field has a region rule (<code>_region_filter/_field_rules.py</code>, <code>REGION_FIELD_RULES</code>, pinned by
+<code>test_every_flexdata_field_has_a_region_rule</code>): the columns whose values must be in the region's keep sets —
+its nodes, its processes (without the cut arcs), its entities, its groups (a membership row in the region) and its
+user constraints (a term in the region; a constraint without any entity term is kept everywhere) — or <code>()</code> for a
+field carried whole (time and solve data, lookup tables by commodity, profile or reserve). A reserve requirement is
+in the region of its group's nodes; the master has none (master-hosted mode: the groups whose nodes are all
+master-hosted). A group whose requirement or limit sums over members on two sides (two regions, or a region and the
+master) is refused before any solve (<code>_checks._validate_feature_groups_in_one_region</code>): a capacity margin, inertia,
+non-synchronous, reserve-requirement or storage-window group by its nodes, a CO2 cap by the processes of its capped
+flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity price ladder by
+the processes trading at its node, an investment limit group by its entities. A user constraint over two sides is
+held by the master (§2.3); one that a node term keeps on two sides is refused (<code>_validate_user_constraints</code>).</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># Spine input DB fixture sketch.</span>
 <span class="n">entities</span> <span class="o">+=</span> <span class="p">[(</span><span class="s2">"group"</span><span class="p">,</span> <span class="s2">"region_A"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"group"</span><span class="p">,</span> <span class="s2">"region_B"</span><span class="p">)]</span>
 <span class="n">parameter_values</span> <span class="o">+=</span> <span class="p">[</span>
@@ -1801,9 +1822,9 @@ error (use the monolithic path instead).</p>
 <code>benders_regional</code> (the <code>_region</code> suffix makes the geographic flavour
 explicit, leaving naming room for any future temporal variant). The
 source of truth is
-<code>flextool/engine/solve/_region_filter/_regions.py:load_decomposition_method</code>, which
-reads the sub-solve provider's <code>input/p_group_decomposition</code> frame (a
-provider is required; the work folder is never read).</p>
+<code>flextool/engine/solve/_region_filter/_regions.py:benders_regions</code>, which
+reads the sub-solve provider's <code>input/p_group_decomposition</code> frame (the
+scenario's values; the work folder is never read).</p>
 <h3 id="23-half-flow-rewriting">2.3 Half-flow rewriting</h3>
 <p>Every connection whose endpoints straddle two region groups is
 rewritten into a pair of <strong>import / export half-flows</strong> through a
@@ -1834,13 +1855,20 @@ forward one; the master holds both directions and the capacity
 (<code>maxFlow</code> / <code>maxFlow_back</code>). A back arc's <code>_ArcMaster.key</code> is its direction
 of travel <code>(p, sink, source)</code> (so <code>BendersResult.trade_flow</code> reads as for a
 <code>regular</code> connection's reverse arc), its <code>dim_tuples</code> the original arc (the
-master's <code>v_flow_back</code> index). The hand master and the pin diagnostic refuse
-back arcs. A DC power-flow line between regions is refused by <code>split</code>: the
+master's <code>v_flow_back</code> index). The pin diagnostic refuses back arcs. A DC power-flow line between regions is refused by <code>split</code>: the
 half-flows cannot carry its voltage angles.</p>
 <p>A unit with an arc through itself (<code>(u, n, u)</code> input, <code>(u, u, n)</code> output: several inputs or outputs, or a
 piecewise curve) whose nodes or start-up nodes are on more than one side — two regions, or a region and the
 master-hosted nodes — is held whole by the master (<code>_region_filter.master_units</code>), whether a region group lists it
-or not. It counts as a master-side endpoint in <code>_classify_arcs</code>: each of its arcs at a region node is a
+or not. So is every unit and connection with a flow, capacity or online term in a user constraint whose terms are on
+two sides (<code>_arcs._constraint_processes</code>, repeated until no constraint gains a side): the constraint then has all its
+terms in the master, which keeps it (<code>_master_side_constraint_ids</code>). An arc of a held process is classified by the
+process (<code>_classify_arcs</code>): with one region end it is a region↔master coupling, with both ends in regions it gets two
+half-flows (both in one region for a process inside a region, coupled to the same master <code>v_flow</code>), with none it is
+master-local; the master keeps every such arc whole, its CO2 rows included (<code>held_arc_split</code>). A per-step constraint
+couples each step's flows, so convergence can need many iterations (a 168-step test case: gap 4.4 % at 50
+iterations, 1.4 % at 400; as <code>period_total</code> it converges in one); the user docs recommend a period total or one
+constraint per region. It counts as a master-side endpoint in <code>_classify_arcs</code>: each of its arcs at a region node is a
 region↔master coupling (one half-flow in that region, keeping the arc's unitsize and eff/noEff class, pinned per
 <code>(d, t)</code> to the master's <code>v_flow</code>), its other arcs are master-local, it joins the master-local processes (no region
 carries its rows; <code>master_network_data</code> keeps its arcs, conversion, capacity, invest, costs and online rows), and its
@@ -1887,7 +1915,12 @@ rows. The loop:</p>
 primitives <code>WarmProblem.add_recourse_col</code> and <code>WarmProblem.add_cut_row</code>;
 each region subproblem is solved with <code>WarmProblem.solve(retry_on_unknown=
 …)</code> so a transient HiGHS <code>kUnknown</code> is retried rather than aborting the
-run. Each <code>η_r</code> is lower-bounded by a large-NEGATIVE finite floor (NOT a
+run; a region that still ends other than optimal stops the loop (its cut
+would come from uncertified duals).  The master is judged by the run's
+acceptance rule (architecture.md "Solve acceptance"): a <code>kUnknown</code> with a
+feasible primal and a small primal-dual error is used near-optimal (W-0542); its objective, and with it the
+lower bound and the gap, can be off by up to that error, so the run log's summary then labels the bound "from
+a near-optimal master" with the largest such error instead of "valid". Each <code>η_r</code> is lower-bounded by a large-NEGATIVE finite floor (NOT a
 hard <code>η ≥ 0</code>): FlexTool region costs can be negative, so a blind zero floor
 could cut off the optimum; the finite floor is a provably valid global
 under-estimate that keeps the cut-less iter-0 master optimal.</p>
@@ -1939,10 +1972,9 @@ incumbent <code>UB</code>, and the current gap; the orchestrator also prints a f
 convergence + LB/UB sandwich summary. The same data is available on the
 returned <code>BendersResult</code>:</p>
 <ul>
-<li><code>BendersResult.iteration_log</code> — per-iteration dicts (LB / UB / gap
-  trajectory)</li>
+<li><code>BendersResult.iterations</code> — the number of outer iterations</li>
 <li><code>BendersResult.lower_bound</code> / <code>upper_bound</code> / <code>gap</code> — final values</li>
-<li><code>BendersResult.region_objectives</code> — per-region recourse cost at the
+<li><code>BendersResult.region_costs</code> — per-region recourse cost at the
   incumbent</li>
 <li><code>BendersResult.converged</code> — True iff the gap dropped below <code>tol</code>
   before the iteration cap</li>
@@ -2027,10 +2059,11 @@ through to the monolithic path</strong> under the same solve name and the same
   region <code>WarmProblem</code>s are gone) and two console lines,
   <code>[benders &lt;s&gt;] final solve: the whole model with these investments fixed</code>
   and the <code>--benders-final-solve off</code> hint.</li>
-<li>Cold build only (<code>warm_active = False</code>); on HiGHS forced through the
-  MPS subprocess (<code>_save_memory = True</code>), so a killed or out-of-memory
-  child is a failed final solve, not a lost run; commercial solvers take
-  their normal cold path with the solve's own options.</li>
+<li>Cold build only (<code>warm_active = False</code>), solved on the solve's own path:
+  in process, or with <code>--save-memory</code> (HiGHS) in the MPS subprocess, where a
+  killed or out-of-memory child is a failed final solve, not a lost run;
+  commercial solvers take their normal cold path with the solve's own
+  options.</li>
 <li><code>pin_invest_decisions(pb, bres.invest_solution_vars)</code>
   (<code>engine/solve/_benders_final.py</code>) right after <code>build_flextool</code>, before
   Layer 2: <code>v_invest</code> / <code>v_divest</code> / <code>v_divest_built</code> / <code>v_extend</code> (<code>_p</code>,
@@ -2089,7 +2122,7 @@ through to the monolithic path</strong> under the same solve name and the same
 </tr>
 <tr>
 <td><code>none</code></td>
-<td>No incumbent, or the slice write failed (logged at ERROR)</td>
+<td>No incumbent (a failed slice write stops the run)</td>
 <td>Nothing. As the last step, the CLI records <code>outputs_skipped</code> (<code>parquet_state = "skipped"</code>), exit 0</td>
 </tr>
 </tbody>
@@ -2118,9 +2151,6 @@ dispatch plot groups and every table with a <code>time</code> level are left out
 <code>summary_solve_text(..., investment_only=True)</code> writes the objective (the
 Benders upper bound) with the investment and fixed cost lines only.  A run
 without such Benders periods writes every table, empty ones too.</p>
-<p>The <code>--region &lt;GROUP_NAME&gt;</code> flag is a separate, filter-only entry
-point that emits a per-region input directory and exits without
-solving — useful for inspecting how the rewriter sees a given region.</p>
 <h3 id="210-reference-implementation">2.10 Reference implementation</h3>
 <table>
 <thead>
@@ -2179,7 +2209,7 @@ solving — useful for inspecting how the rewriter sees a given region.</p>
 <td><code>flextool/engine/solve/_region_filter/_split.py</code></td>
 </tr>
 <tr>
-<td><code>load_decomposition_method</code> (reads <code>decomposition_method</code> from the provider's <code>input/p_group_decomposition</code>)</td>
+<td><code>benders_regions</code> (the scenario's <code>benders_regional</code> groups, from the provider's <code>input/p_group_decomposition</code>)</td>
 <td><code>flextool/engine/solve/_region_filter/_regions.py</code></td>
 </tr>
 <tr>
@@ -2269,17 +2299,19 @@ and a <code>bind_intraperiod_blocks</code> node in a coarse group raise
 <code>FlexToolConfigError</code>; a group step shorter than the solve's step is
 ignored with a warning.</p>
 <h3 id="33-block-layout-and-coarse-steps">3.3 Block layout and coarse steps</h3>
-<p><code>emit/_blocks.py</code> (production) and its port <code>BlockLayout.build</code> (in
-<code>_block_layout.py</code>) emit the per-solve block frames:</p>
+<p><code>emit/_blocks.py</code> emits the per-solve block frames, and
+<code>params/_block_layout.BlockLayout.load_from_solve_data</code> loads them:</p>
 <ul>
 <li><code>entity_block</code> — <code>(entity, block)</code>: each node's group, else <code>default</code></li>
-<li><code>block_step_duration</code> — <code>(block, period, step, step_duration)</code></li>
-<li><code>overlap_set</code>, <code>block_step_previous</code>, <code>block_period_time_first/_last</code></li>
+<li><code>block_duration</code> — <code>(block, step_duration)</code>: each block's nominal step</li>
+<li><code>block_step_duration</code> — <code>(block, period, step, step_duration)</code>: the
+  default block's steps (the solve's own)</li>
+<li><code>block_period_time_last</code> — the default block's last step of each period</li>
 </ul>
 <p>The model reads the node → group map and the group step durations from
 these frames and the default block's period boundaries
-(<code>nodeState_last_dt</code>).  The per-block aggregated timelines of the coarse
-blocks are a plain chunking of each period and do not feed the model.</p>
+(<code>nodeState_last_dt</code>).  No per-group timeline is written: a coarse node's
+steps are cut from the solve's own steps (below).</p>
 <p>The coarse steps come from one place, <code>params._coarse.coarse_node_frames</code>,
 called at the end of <code>load_flextool</code> for every solve, roll, nested and
 stochastic sub-solve.  It takes the solve's own steps (<code>dt</code> in order, step

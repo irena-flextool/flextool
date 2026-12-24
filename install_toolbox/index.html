@@ -3239,7 +3239,8 @@ python<span class="w"> </span>update_flextool.py
 </code></pre></div>
 <h3 id="update-troubleshooting">Update troubleshooting</h3>
 <ul>
-<li>If git reports merge conflicts, it is almost always because the template files were modified locally. Restore the tree with <code>git restore .</code> and re-run <code>git pull</code>, then <code>python update_flextool.py</code>.</li>
+<li><code>update_flextool.py</code> keeps your edits to FlexTool's own files: it puts back only the files under <code>.spinetoolbox/</code> that Spine Toolbox rewrites (the tool specifications, and <code>project.json</code>, whose settings are merged back into it) and runs <code>git pull --ff-only</code>. If git stops because a file you edited also changed upstream, or your branch has commits of its own, commit or set aside those edits (for example with <code>git stash</code>), then run <code>python update_flextool.py</code> again.</li>
+<li>A FlexTool 3.x git checkout (branch <code>master</code>) does not update to FlexTool 4: FlexTool 4 started a new git history on the branch <code>main</code>, which shares no commit with 3.x, and the 3.x updater keeps pulling <code>master</code>. Install FlexTool 4 in a new folder as above, next to the 3.x one. If <code>update_flextool.py</code> says the checkout follows <code>origin/master</code>, run <code>git switch main</code> in the FlexTool folder and update again.</li>
 <li><code>results.sqlite</code> only ever receives additive changes (to protect data), which leaves old parameter definitions lingering. To clear them, replace the database with a copy of the up-to-date <code>templates/results_template.sqlite</code>.</li>
 </ul>
 <h2 id="troubleshooting">Troubleshooting</h2>

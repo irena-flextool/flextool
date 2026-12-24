@@ -2871,6 +2871,16 @@ reserve_duration</code>, corrected by the provider's efficiency:</p>
   (with the same invest/divest capacity replication as the storage state
   bound).</li>
 </ul>
+<p>A unit with several inputs or outputs (an indirect unit) is a provider of the
+same kind when one of its inputs (upward reserve) or outputs (downward reserve)
+is a storage node. The floor then takes the whole change of the unit's input
+(output) from (into) that storage node, the safe side: the energy is
+<code>reservation_MW × reserve_duration ÷ η</code> (upward) or <code>× η</code> (downward), multiplied
+by the ratio of the <code>conversion_flow_coeff</code> of the reserve node's flow to that
+of the storage node's flow (upward: output coefficient ÷ input coefficient;
+downward: input coefficient ÷ output coefficient; 1 with the defaults). An
+input or output with a <code>conversion_flow_coeff</code> of 0 is not part of the
+conversion and is not paired.</p>
 <p>The coupling is storage-only: reserve provided by non-storage units (e.g. a
 gas turbine drawing on a fuel commodity) is unaffected. The obligation uses the
 provider's full committed MW — the trust derating (<code>reliability</code>) is
