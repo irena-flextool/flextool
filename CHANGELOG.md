@@ -1,5 +1,21 @@
 ## Unreleased
 
+### Fixes
+- Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
+  `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
+  plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period
+  as one year there: a total over periods representing 2 and 3 years showed 10 + 20 = 30 instead of
+  10 × 2 + 20 × 3 = 80.  The PNG files were weighted, except that in a scenario comparison an average over periods
+  divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
+  first one's got a wrong average in the comparison plots.  Both since 4.0.
+
+### Improvements
+- Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
+  scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
+  byte), so a change of the plotting code shows every plot it changes.
+
+## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
+
 Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
 value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
 `invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
@@ -61,13 +77,6 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
-- Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
-  `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
-  plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period
-  as one year there: a total over periods representing 2 and 3 years showed 10 + 20 = 30 instead of
-  10 × 2 + 20 × 3 = 80.  The PNG files were weighted, except that in a scenario comparison an average over periods
-  divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
-  first one's got a wrong average in the comparison plots.  Both since 4.0.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.
@@ -757,9 +766,6 @@ a parameter of your own uses stays).
 - The plot configuration (`default_plots.yaml`, 100 kB) is read with the C YAML reader and once per file version:
   0.013 s instead of 0.12 s, which a run paid twice and the Result viewer up to six times per session.
 - Developers: the `[dev]` extra includes `networkx`, so CI tests the Result viewer's network view.
-- Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
-  scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
-  byte), so a change of the plotting code shows every plot it changes.
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 
