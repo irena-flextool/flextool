@@ -2289,6 +2289,7 @@ class TestApplyColorSettings:
         preserved, the plan kept."""
         from flextool.plot_outputs import color_template
         from flextool.plot_outputs.plan import PlotPlan, Subplot
+        from flextool.plot_outputs.plan._model import LevelOrder
         import polars as pl
 
         project = tmp_path / "proj"
@@ -2307,6 +2308,7 @@ class TestApplyColorSettings:
             series=[['coal']],
             item_level_names=['unit'],
             subplots=[Subplot(None, [], [0])],
+            level_orders={'unit': LevelOrder('entity', ['coal'])},
             file_batches=[[0]],
             shared_color_map={'coal': (1.0, 0.0, 0.0)},  # old red
             color_entity_class='unit',
