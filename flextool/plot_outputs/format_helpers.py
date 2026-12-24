@@ -436,7 +436,7 @@ class DrawnTable(NamedTuple):
 
 
 def frame_table(title: str | None, frame: pd.DataFrame) -> DrawnTable:
-    """The :class:`DrawnTable` of a pandas *frame* (bars, dispatch and ramp plots); the values of a column key are
+    """The :class:`DrawnTable` of a pandas *frame* (dispatch and ramp plots); the values of a column key are
     joined by ``" | "``."""
     multi = isinstance(frame.index, pd.MultiIndex)
     names = [str(n) if n is not None else f"level_{i}" if multi else "index" for i, n in enumerate(frame.index.names)]

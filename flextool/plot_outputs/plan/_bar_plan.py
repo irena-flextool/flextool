@@ -111,8 +111,8 @@ def _multiclass_color_map(
 
 
 def simple_bar_colors(labels: list[str], entity_class: str, template: dict) -> dict[str, tuple]:
-    """The colour of each of *labels* (in the order of the ordering rule) on the colour level of a simple (non-stacked, non-grouped) bar chart, those that the
-    plot settings list first.
+    """The colour of each of *labels* (in the order of the ordering rule) on the colour level of a simple bar chart, neither
+    stacked nor with bars side by side; those that the plot settings list come first.
 
     *entity_class* may name a mixed level: a ``process`` is a unit or a connection, so each label is looked up as the one,
     then as the other."""
@@ -192,6 +192,7 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color
     level_names = ruled.series_levels
     subplot_levels, group_levels, item_levels = ([level_names[i] for i in at] for at in (at_sub, at_group, at_item))
     max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
+
     # The series that are drawn, {(subplot, outer label, item): its columns in ruled}; the columns of a series differ in
     # levels nothing is drawn by
     columns: dict[tuple[tuple, tuple, tuple], list[int]] = {}
@@ -202,7 +203,6 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color
     place = [{key: i for i, key in enumerate(keys)} for keys in (subs, groups, items)]
     drawn = sorted(columns, key=lambda key: tuple(rank[part] for rank, part in zip(place, key, strict=True)))
     values = np.column_stack([_summed_columns(ruled.values[:, columns[key]]) for key in drawn])
-
     at_color = level_names.index(color_level) if color_level in level_names and color_level not in group_levels else None
 
     subplots: list[Subplot] = []
@@ -228,7 +228,8 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color
         colors = {label: color for label, color in colors.items() if label in own_labels}
     layout = _compute_bar_layout(drawings, item_levels, stacked, cfg.legend, cfg.base_length)
     file_batches = batch_bar_subplots(
-        [len(sub.bars) * len(sub.groups) * (1 if stacked else len(sub.items)) for sub in drawings], cfg.subplots_per_row, cfg.max_subplots_per_file or len(drawings),
+        [len(sub.bars) * len(sub.groups) * (1 if stacked else len(sub.items)) for sub in drawings],
+        cfg.subplots_per_row, cfg.max_subplots_per_file or len(drawings),
         cfg.max_items_per_subplot_column if cfg.bar_orientation == 'horizontal' else 0)
 
     def held(i: int) -> dict[str, list[str]]:

@@ -26,7 +26,7 @@ from flextool.plot_outputs.config import (
     PLOT_FIELD_NAMES, REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, flatten_new_format,
 )
 from flextool.plot_outputs.color_template import plot_settings_write_plot_data
-from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan, compute_member_plans, compute_plot_plans_for_result
+from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan, compute_member_plans
 from flextool.plot_outputs.plan._render import file_title, subplot_tables
 
 logger = logging.getLogger(__name__)
@@ -258,6 +258,7 @@ def compute_all_plot_plans(
     import json
     import tempfile
     from pathlib import Path
+    from flextool.plot_outputs.plan import compute_plot_plans_for_result
     from flextool.plot_outputs.shared_manifest import ManifestAccumulator
 
     # Flatten new-format entries (entry-name grouping) to flat result_key mapping
