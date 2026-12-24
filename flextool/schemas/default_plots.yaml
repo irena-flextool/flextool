@@ -946,7 +946,7 @@ plots:
         skip_data_with_only_zeroes: true
         subplots_per_row: 2
         xlabel: '{A} (annualized)'
-        scenario_rule: l
+        scenario_rule: g
       sum_periods:
         plot_name: 'Connection rightward total'
         variant: a
@@ -956,7 +956,7 @@ plots:
         skip_data_with_only_zeroes: true
         subplots_per_row: 2
         xlabel: '{A} (horizon total)'
-        scenario_rule: l
+        scenario_rule: g
     connection_rightward_dt_eee:
       debug:
         variant: h

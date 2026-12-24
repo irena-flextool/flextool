@@ -139,3 +139,18 @@ def test_the_configs_name_every_level_of_their_table() -> None:
                 rules.replace("_", "")) != len(rows) + len(columns):
             bad.append(f"{where}: {letters} {rules}, the table has {dims}")
     assert not bad, "\n".join(bad)
+
+
+def test_bars_show_or_sum_every_level_on_purpose() -> None:
+    """A bar chart draws nothing for lines ('l') and for stack parts ('s') beside bars side by side ('g'): their values would be
+    added up unseen.  Checked with the scenario of a comparison ('x' says that the values of the level are added up)."""
+    from flextool.scenario_comparison.plan_union import derive_comparison_config
+
+    bad = []
+    for where, _table, cfg in _configs():
+        views = [cfg["map_dimensions_for_plots"][1]]
+        if cfg.get("scenario_rule") and "(comparison)" not in where:
+            views.append(derive_comparison_config(cfg)["map_dimensions_for_plots"][1])
+        bad += [f"{where}: {rules}" for rules in views
+                if not set("ti") & set(rules) and ("l" in rules or {"g", "s"} <= set(rules))]
+    assert not bad, "\n".join(bad)
