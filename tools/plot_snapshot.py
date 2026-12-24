@@ -49,6 +49,10 @@ What a snapshot holds
     ``available.json`` (the viewer's plan list), ``axis_bounds.json`` (its shared axis bounds), ``order.json`` (the
     findings of the ordering rule) and ``plots.json`` (which plan each file of ``plan/`` shows).
 
+A run touches none of the user's own folders: home, settings and cache are temporary folders for the whole run, as in the
+tests (``tests/user_dirs_guard.py``), and a snapshot or difference pictures inside FlexTool's user folders are refused
+(BASE may lie there: it is only read).
+
 Every fixture is plotted in its own process with a random ``PYTHONHASHSEED``, so two snapshots of one version also show
 that the plots do not depend on hash order.  The tool plots with the checkout it is in (as ``tools/lp_snapshot.py``).
 Only ``plot_snapshot_parts/plan_reader.py`` knows how a plan is stored.
@@ -83,6 +87,7 @@ from lp_snapshot import (  # noqa: E402  (puts this checkout first on sys.path)
     own_tree_env,
 )
 from lp_snapshot_fixtures._common import REPO, TESTS_DIR  # noqa: E402
+from tests import user_dirs_guard  # noqa: E402
 from output_snapshot import OUTPUT_CONFIG, _run_cli_like  # noqa: E402
 from plot_snapshot_parts import classify, images, order_check, plan_form, plan_reader, viewer_plans  # noqa: E402
 from plot_snapshot_parts.fixtures import (  # noqa: E402
@@ -856,7 +861,21 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_worker)
 
     args = parser.parse_args(argv)
-    return int(args.func(args) or 0)
+    if args.cmd == "_worker":
+        user_dirs_guard.forbid_real_user_dirs()
+        return int(args.func(args) or 0)
+    own = user_dirs_guard.real_user_dirs()              # before the variables point elsewhere
+    written = (getattr(args, "pictures", "") or getattr(args, "new", "") or getattr(args, "out_dir", ""))
+    if written and any(Path(written).resolve().is_relative_to(d.resolve()) for d in own):
+        print(f"{written} lies in a user folder of FlexTool, which holds the user's settings and cache: name another folder"
+              + (" with --pictures" if args.cmd == "compare" else ""), file=sys.stderr)
+        return 2
+    home, sandbox = user_dirs_guard.redirect()
+    try:
+        return int(args.func(args) or 0)
+    finally:
+        for folder_ in filter(None, (home, sandbox)):
+            user_dirs_guard.remove(folder_)
 
 
 if __name__ == "__main__":

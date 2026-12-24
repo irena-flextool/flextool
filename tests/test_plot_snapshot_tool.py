@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -312,10 +313,35 @@ def test_relabelling_renames_steps_periods_and_entities_only():
     assert "coal_chp" in {row[0] for row in data["alternatives"]}       # an alternative of the same name keeps it
 
 
-def _tool(*args) -> subprocess.CompletedProcess:
+def _tool(*args, home: Path | None = None) -> subprocess.CompletedProcess:
+    """The tool in a process of its own; with *home* as a user starts it, whose home folder that is."""
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    if home is not None:
+        env = {k: v for k, v in env.items() if not k.startswith(("XDG_", "FLEXTOOL_"))}
+        env |= {"HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home / "AppData/Roaming"),
+                "LOCALAPPDATA": str(home / "AppData/Local")}
     return subprocess.run([sys.executable, str(REPO / "tools" / "plot_snapshot.py"), *map(str, args)], env=env,
                           cwd=str(REPO), capture_output=True, text=True, encoding="utf-8")
+
+
+def _tree(folder: Path) -> dict[str, tuple]:
+    return {str(p.relative_to(folder)): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else b"")
+            for p in [folder, *folder.rglob("*")]}
+
+
+def test_the_tool_refuses_to_write_into_the_user_folders(tmp_path: Path):
+    """The folders FlexTool keeps the user's settings and cache in; what lies there can be read."""
+    if sys.platform != "linux":
+        pytest.skip("the folders are found through HOME on Linux only")
+    folder = tmp_path / ".cache" / "flextool" / "plotsnap"
+    (folder / "old" / "plots").mkdir(parents=True)
+    before = _tree(tmp_path)
+    for args in (["snapshot", folder / "new"], ["order", folder / "old"], ["live-vs-plan", folder / "old"],
+                 ["compare", tmp_path / "a", tmp_path / "b", "--pictures", folder / "diff"],
+                 ["compare", tmp_path / "a", folder / "old"]):
+        done = _tool(*args, home=tmp_path)
+        assert done.returncode == 2 and "user folder" in done.stderr, (args, done.stderr)
+    assert _tree(tmp_path) == before
 
 
 def test_a_replay_that_does_not_take_the_tables_of_the_run_fails(tmp_path: Path, monkeypatch):
@@ -335,33 +361,38 @@ def test_a_replay_that_does_not_take_the_tables_of_the_run_fails(tmp_path: Path,
 
 @pytest.mark.solver
 def test_a_snapshot_repeats_itself_and_catches_one_changed_value(tmp_path: Path):
+    home = tmp_path / "home"                                    # a user's, with settings the runs must not touch
+    for file in (".config/flextool/solver_settings.json", ".cache/flextool/assistant/model_lists.json"):
+        (home / file).parent.mkdir(parents=True)
+        (home / file).write_text("{}", encoding="utf-8")
+    kept, tool = _tree(home), partial(_tool, home=home)
     base, new = tmp_path / "base", tmp_path / "new"
     names = "--fixtures", "stoch_two_period,stoch_recourse"
-    done = _tool("snapshot", base, *names, "-j", 2)
+    done = tool("snapshot", base, *names, "-j", 2)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "0 fixtures differ" in done.stdout                   # the plots kept are the plots of the run
-    done = _tool("snapshot", new, *names, "-j", 2, "--solved", base / "solved")
+    done = tool("snapshot", new, *names, "-j", 2, "--solved", base / "solved")
     assert done.returncode == 0, done.stdout + done.stderr
     assert str(REPO / "flextool") == json.loads((new / "provenance.json").read_text(encoding="utf-8"))["engine"]
-    done = _tool("compare", base, new)
+    done = tool("compare", base, new)
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.count(": identical") == 2
 
     one = tmp_path / "one"                                      # a snapshot of one of the two fixtures
-    done = _tool("snapshot", one, "--fixtures", "stoch_recourse", "--solved", base / "solved")
+    done = tool("snapshot", one, "--fixtures", "stoch_recourse", "--solved", base / "solved")
     assert done.returncode == 0, done.stdout + done.stderr
-    done = _tool("compare", base, one)
+    done = tool("compare", base, one)
     assert done.returncode == 1 and "stoch_two_period: NOT IN NEW" in done.stdout
-    assert _tool("compare", base, one, "--fixtures", "stoch_recourse").returncode == 0
-    done = _tool("snapshot", one, "--fixtures", "stoch_two_period", "--solved", base / "solved")      # and then both
-    assert done.returncode == 0 and _tool("compare", base, one).returncode == 0
+    assert tool("compare", base, one, "--fixtures", "stoch_recourse").returncode == 0
+    done = tool("snapshot", one, "--fixtures", "stoch_two_period", "--solved", base / "solved")      # and then both
+    assert done.returncode == 0 and tool("compare", base, one).returncode == 0
 
     plan = new / "plots" / "stoch_two_period" / "plans" / "unit_capacity_ed_p__default"
     shutil.copy(plan.with_suffix(".npz"), tmp_path / "kept.npz")
     form = plan_form.load_form(plan.parent, plan.name)
     form.values[0][0, 0] += 1e-6
     plan_form.save_form(form, plan.parent, plan.name)
-    done = _tool("compare", base, new)
+    done = tool("compare", base, new)
     assert done.returncode == 1
     assert "stoch_two_period: 1 differences" in done.stdout and "plan unit_capacity_ed_p__default: CONTENT" in done.stdout
     assert "stoch_recourse: identical" in done.stdout
@@ -372,6 +403,7 @@ def test_a_snapshot_repeats_itself_and_catches_one_changed_value(tmp_path: Path)
     pixels = images.read_pixels(picture)
     pixels[0, 0, :3] = 7
     imsave(picture, pixels)
-    done = _tool("compare", base, new)
+    done = tool("compare", base, new)
     assert done.returncode == 1
     assert f"live/{picture.name}: 1 pixels differ" in done.stdout and "stoch_two_period: identical" in done.stdout
+    assert _tree(home) == kept
