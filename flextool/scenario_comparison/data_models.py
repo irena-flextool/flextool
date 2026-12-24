@@ -222,7 +222,7 @@ class TimeSeriesResults:
     scenario_rows: dict[str, dict[str, pd.Index]] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> dict[str, pd.DataFrame]:
-        """All non-None DataFrames as a dict, for plot_dict_of_dataframes()."""
+        """All non-None DataFrames by name."""
         return {
             f.name: getattr(self, f.name)
             for f in fields(self)

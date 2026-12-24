@@ -597,14 +597,14 @@ extraction step.
 ### `flextool/plot_outputs/` — PNG / SVG plots and plot plans
 
 Static plots (lines, bars, stacked area) plus a persistence layer that
-saves precomputed *plot plans* (one parquet per result key) so the GUI's
+saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) so the GUI's
 `ResultViewer` can re-render without recomputing pivots / pagination.
 
 | File | Purpose |
 |---|---|
 | `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
-| `plan/` | `result_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
+| `plan/` | `config_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
 | `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`read_wide_table` from its parquet file; the pandas results of a run through `process_outputs/_plot_frames.py`), the plot's rules applied to it, the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
 | `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |

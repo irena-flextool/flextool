@@ -280,9 +280,10 @@ def unit_differences(sheets, unit_ctx) -> list[str]:
 
 def _plot_tables(combined: dict[str, pd.DataFrame], member_dirs: dict[str, Path], merges: RowMerges) -> dict:
     """The compared tables as ``compute_all_plot_plans`` takes them: per result of *combined* a function that puts the scenarios
-    side by side.  The years of the periods are always among them and have to be readable in every folder that has them: a
+    side by side (``None`` for a table without rows in every folder, which is a result all the same).  The years of the periods are always among them and have to be readable in every folder that has them: a
     weighted plot without the years of a scenario would be wrong."""
-    tables = {name: partial(union_raw_data, member_dirs, name, merges) for name, df in combined.items() if not df.empty}
+    tables = {name: (lambda: None) if df.empty else partial(union_raw_data, member_dirs, name, merges)
+              for name, df in combined.items()}
     return tables | {YEARS_TABLE: partial(union_raw_data, member_dirs, YEARS_TABLE, required=True)}
 
 

@@ -806,6 +806,7 @@
  "tests/plot_outputs/test_split_titles.py": 2.0,
  "tests/plot_outputs/test_fit_to_area.py": 1.5,
  "tests/plot_outputs/test_nodegroup_dispatch_legend.py": 3.0,
+ "tests/plot_outputs/test_plan_failures.py": 3.0,
  "tests/plot_outputs/test_plan_join.py": 2.0,
  "tests/plot_outputs/test_plot_unit_labels.py": 0.9,
  "tests/plot_outputs/test_process_co2_plot.py": 1.0,

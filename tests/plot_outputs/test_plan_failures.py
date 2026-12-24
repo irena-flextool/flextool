@@ -139,3 +139,17 @@ def test_a_refused_plot_is_named(tmp_path, caplog):
     compute_all_plot_plans(plot_tables({"c_d_ee": table}), settings, active_settings=["per_period"])
     message, = [r.getMessage() for r in caplog.records if "added up" in r.getMessage()]
     assert "'Flows'" in message and "c_d_ee" in message and "per_period" in message
+
+
+def test_an_empty_table_is_a_result_of_the_run(tmp_path, monkeypatch):
+    """The compared scenarios wrote ``b_d_e``, without rows, and no ``c_d_e``: the note about plots without results counts c."""
+    from flextool import run_warnings
+    from flextool.scenario_comparison.orchestrator import _plot_tables
+    from flextool.scenario_comparison.plan_union import RowMerges
+
+    noted = []
+    monkeypatch.setattr(run_warnings, "note", lambda code, keys: noted.append((code, list(keys))))
+    empty = pd.DataFrame({("S", "x"): [1.0]}, index=PERIODS[:1]).iloc[:0]
+    tables = _plot_tables({"b_d_e": empty}, {"S": tmp_path / "S"}, RowMerges())
+    assert compute_all_plot_plans(tables, {**_settings(default=BARS), "a_d_e": {}, "c_d_e": BARS}, active_settings=["default"]) == []
+    assert noted == [("W-0406", ["a_d_e", "c_d_e"])]
