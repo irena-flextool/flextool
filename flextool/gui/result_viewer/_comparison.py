@@ -109,6 +109,7 @@ class ComparisonMixin:
                 color_path=resolve_plot_settings_path(self._project_path),
                 result_key=variant.result_key,
                 unit_ctx={s: _scenario_unit_context(self, s) for s in viewer_scenarios},
+                period_weights=self._load_period_weights(viewer_scenarios),
             )
             self._live_plan = plan
             self._live_plan_key = plan_key
@@ -414,6 +415,7 @@ class ComparisonMixin:
         """After the viewer-scenarios set was written: refreshes caches, refreshes the comparison tree (to reflect
         the new viewer scenarios), and triggers a replot."""
         self._break_times_cache.clear()
+        self._period_weights_cache.clear()
         self._unit_ctx_cache.clear()
         self._clear_live_plan()
         self._current_availability = set()

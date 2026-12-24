@@ -61,6 +61,13 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
+  `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
+  plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period
+  as one year there: a total over periods representing 2 and 3 years showed 10 + 20 = 30 instead of
+  10 × 2 + 20 × 3 = 80.  The PNG files were weighted, except that in a scenario comparison an average over periods
+  divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
+  first one's got a wrong average in the comparison plots.  Both since 4.0.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

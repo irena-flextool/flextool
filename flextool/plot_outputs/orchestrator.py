@@ -17,6 +17,7 @@ prepare_plot_data() — public, returns Figures without saving
 """
 import os
 from pathlib import Path
+import numpy as np
 import pandas as pd
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend
@@ -133,15 +134,23 @@ def _weight_rows_by_period(df: pd.DataFrame, period_weights, period_level: int) 
     return df.mul(w_aligned, axis=0)
 
 
-def _sum_period_weights(period_weights, periods) -> float:
-    """Sum weights across the given periods (scalar); used as 'z' denominator."""
+def _divide_by_period_weights(df: pd.DataFrame, period_weights, periods) -> pd.DataFrame:
+    """The 'z' average: the weighted sum *df* divided by the summed weights of *periods*.
+
+    With weights per scenario (a DataFrame) and a 'scenario' column level in *df*, each scenario is divided by
+    the sum of its own weights; otherwise by one sum (the first weight column, or the number of periods without
+    weights).  A zero sum leaves the values as they are.
+    """
+    if isinstance(period_weights, pd.DataFrame) and 'scenario' in df.columns.names:
+        sums = period_weights.reindex(periods).sum()
+        denom = sums.reindex(df.columns.get_level_values('scenario')).to_numpy(dtype=float)
+        return df / np.where(denom == 0, 1.0, denom)
     if period_weights is None:
-        return float(len(periods))
-    if isinstance(period_weights, pd.DataFrame):
-        w = period_weights.iloc[:, 0]
+        denom = float(len(periods))
     else:
-        w = period_weights
-    return float(w.reindex(periods).sum())
+        w = period_weights.iloc[:, 0] if isinstance(period_weights, pd.DataFrame) else period_weights
+        denom = float(w.reindex(periods).sum())
+    return df / denom if denom != 0 else df
 
 
 def time_chunked(cfg: PlotConfig) -> bool:
@@ -319,9 +328,7 @@ def _apply_dimension_rules(
 
     # For 'z': divide the (weighted) sum by the total weight → weighted average.
     if mean_weight_level is not None:
-        denom = _sum_period_weights(period_weights, periods_for_denom)
-        if denom != 0:
-            df = df / denom
+        df = _divide_by_period_weights(df, period_weights, periods_for_denom)
 
     # Sum column levels marked 'm'
     nr_column_levels = df.columns.nlevels

@@ -300,3 +300,18 @@ class PlotLoadMixin:
         result = breaks if len(breaks) else None
         self._break_times_cache[scenario] = result
         return result
+
+    def _load_period_weights(self, scenarios: list[str]):
+        """The years each period represents (``years_represented__d``) in the scenario folders *scenarios*, as the
+        'y' / 'z' plot rules take them: a period × scenario frame, or ``None`` when no scenario has the table (each
+        period is then one year).  A single-scenario plot takes its scenario's column.  Cached per scenario list."""
+        key = tuple(scenarios)
+        if key in self._period_weights_cache:
+            return self._period_weights_cache[key]
+        from flextool.plot_outputs.orchestrator import _extract_period_weights
+        from flextool.scenario_comparison.plan_union import union_raw_data
+
+        union = union_raw_data(self._project_path, list(scenarios), 'years_represented__d')
+        weights = None if union is None else _extract_period_weights({'years_represented__d': union})
+        self._period_weights_cache[key] = weights
+        return weights

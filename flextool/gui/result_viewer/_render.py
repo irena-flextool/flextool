@@ -177,9 +177,20 @@ class RenderMixin:
             self, project_file, on_apply=self._apply_color_settings,
         )
 
-    def _reapply_template_to_plan(
-        self, plan, df, config, plot_name, break_times, result_key=None, unit_ctx=None,
-    ):
+    def _compute_scenario_live_plan(self, scenario, df, config, plot_name, break_times, result_key):
+        """The plan of *scenario*'s result *df* computed in memory (no disk plan, or a recompute for the edited
+        ``plot_settings.yaml``), with the scenario's units and the years its periods represent."""
+        from flextool.plot_outputs.plan import compute_live_plan
+
+        return compute_live_plan(
+            df, config, plot_name, break_times,
+            period_weights=self._load_period_weights([scenario]),
+            color_path=resolve_plot_settings_path(self._project_path),
+            result_key=result_key,
+            unit_ctx=_scenario_unit_context(self, scenario),
+        )
+
+    def _reapply_template_to_plan(self, plan, scenario, df, config, plot_name, break_times, result_key):
         """Re-apply the current ``plot_settings.yaml`` to a loaded disk plan.
 
         Disk plot-plans are baked at solve time, so their colors/order
@@ -194,10 +205,8 @@ class RenderMixin:
         scratch so the edit is honored.  Plans that don't colour by template
         are returned untouched.
         """
-        from flextool.plot_outputs.plan import (
-            compute_live_plan,
-            rebuild_plan_color_map,
-        )
+        from flextool.plot_outputs.plan import rebuild_plan_color_map
+
         color_path = resolve_plot_settings_path(self._project_path)
         if plan.shared_color_map and (
             plan.color_category is not None
@@ -213,10 +222,8 @@ class RenderMixin:
                 )
         if config.color_category is not None or config.color_entity_class is not None:
             try:
-                return compute_live_plan(
-                    df, config, plot_name, break_times, color_path=color_path,
-                    result_key=result_key, unit_ctx=unit_ctx,
-                )
+                return self._compute_scenario_live_plan(
+                    scenario, df, config, plot_name, break_times, result_key)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "Recompute of disk plan failed; using disk plan as-is",
@@ -395,9 +402,7 @@ class RenderMixin:
         #     The plan caches dimension rules, layout, and colors; only the
         #     time slice and matplotlib rendering run on each slider change.
         try:
-            from flextool.plot_outputs.plan import (
-                load_plot_plan, compute_live_plan,
-            )
+            from flextool.plot_outputs.plan import load_plot_plan
             plan_key = (scenario, variant.result_key, variant.sub_config)
             # A pending color edit may demand a from-scratch recompute that
             # bypasses any cached/disk plan (see _force_plan_recompute).
@@ -432,17 +437,10 @@ class RenderMixin:
                         # viewing one scenario shows on every scenario (and
                         # when navigating back), not just the edited one.
                         plan = self._reapply_template_to_plan(
-                            plan, df, config, plot_name, break_times,
-                            result_key=variant.result_key,
-                            unit_ctx=_scenario_unit_context(self, scenario),
-                        )
+                            plan, scenario, df, config, plot_name, break_times, variant.result_key)
                 if plan is None:
-                    plan = compute_live_plan(
-                        df, config, plot_name, break_times,
-                        color_path=resolve_plot_settings_path(self._project_path),
-                        result_key=variant.result_key,
-                        unit_ctx=_scenario_unit_context(self, scenario),
-                    )
+                    plan = self._compute_scenario_live_plan(
+                        scenario, df, config, plot_name, break_times, variant.result_key)
                 self._live_plan = plan
                 self._live_plan_key = plan_key
 

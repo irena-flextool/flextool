@@ -109,6 +109,7 @@ class _RecolorViewer(ResultViewer):
         self._parquet_cache_key = ("", "")
         self._parquet_cache_df = None
         self._break_times_cache = {}
+        self._period_weights_cache = {}
         self._start_var = _FakeVar(0)
         self._duration_var = _FakeVar(24)
         self._file_index = 0

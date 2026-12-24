@@ -114,6 +114,27 @@ class TestPeriodWeightingRules:
         w = pd.Series({"p1": 2.0, "p2": 3.0})
         assert self._collapse("z_b", w) == (10.0 * 2 + 20.0 * 3) / (2 + 3)
 
+    @staticmethod
+    def _comparison_collapse(rules: str) -> dict[str, float]:
+        """Two scenarios with the values of :meth:`_period_df`: A represents 2 and 3 years, B one year each."""
+        one = TestPeriodWeightingRules._period_df()
+        df = pd.concat({"A": one, "B": one}, axis=1, names=["scenario"])
+        weights = pd.DataFrame({"A": [2.0, 3.0], "B": [1.0, 1.0]}, index=pd.Index(["p1", "p2"], name="period"))
+        cfg = PlotConfig(plot_name="weight test", map_dimensions_for_plots=["d_se", rules])
+        out = _apply_dimension_rules(df, cfg, (0, 100), period_weights=weights)
+        assert out is not None
+        frame = out[0]
+        return {s: float(frame.loc[:, frame.columns.get_level_values("scenario") == s].sum().sum())
+                for s in ("A", "B")}
+
+    def test_y_weights_each_scenario_by_its_own_years(self):
+        # A: 10*2 + 20*3 = 80; B: 10 + 20 = 30
+        assert self._comparison_collapse("y_gb") == {"A": 80.0, "B": 30.0}
+
+    def test_z_divides_each_scenario_by_its_own_years(self):
+        # A: 80 / (2 + 3) = 16; B: 30 / (1 + 1) = 15
+        assert self._comparison_collapse("z_gb") == {"A": 16.0, "B": 15.0}
+
     def test_no_warning_when_weights_absent(self, caplog):
         import logging
         with caplog.at_level(logging.WARNING, logger="flextool.plot_outputs.orchestrator"):

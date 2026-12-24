@@ -137,6 +137,8 @@ class ResultViewer(
         # parquets.  The key prefix disambiguates the two flavours so
         # cache lookups never alias.
         self._break_times_cache: "dict[str, pd.MultiIndex | None]" = {}
+        # Per tuple of scenario folders: the years each period represents (the 'y' / 'z' plot rules), None without.
+        self._period_weights_cache: dict = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
         self._unit_ctx_cache: dict = {}
         self._parquet_cache_key: tuple = ("", "")
@@ -610,6 +612,7 @@ class ResultViewer(
         # Clear caches that depend on scenario contents — both the
         # rebuild-and-no-rebuild paths benefit from a fresh slate.
         self._break_times_cache.clear()
+        self._period_weights_cache.clear()
         self._unit_ctx_cache.clear()
         self._current_availability = set()
         self._clear_live_plan()
