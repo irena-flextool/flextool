@@ -141,14 +141,15 @@ def apply_dimension_rules(
     # The series levels in the order they are named in titles: the table's column levels, then its row levels.
     on_series.sort(key=lambda level: level in table.row_levels)
     on_axis = [level for level in kept if level not in on_series]
-    rows, series, values = _pivoted(frame, on_axis, on_series)
+    rows, series, values = _pivoted(frame, on_axis, on_series,
+                                    [level for level in on_axis if level in table.row_levels], table.labels.rows)
     has_value = ~np.isnan(values)
     if column_on_axis:
         used = has_value.any(axis=1)
         rows, values, has_value = rows.filter(pl.Series(used)), values[used], has_value[used]
     if not len(rows):
         return None
-    orders = {level: ordering.ordered_labels(table.labels.values_of(level), kinds[level],
+    orders = {level: ordering.ordered_labels(_table_labels(table, level, kinds[level]), kinds[level],
                                              ordering.settings_labels(template, level)) for level in on_series}
     ruled = RuledTable(rows, tuple(on_series), "".join(rule[level] for level in on_series), orders,
                        {level: kinds[level] for level in on_series}, tuple(series), values, tuple(summed),
@@ -237,13 +238,41 @@ def _shown_periods(frame: pl.DataFrame, levels: list[str]) -> list[str] | None:
 #  Rows and series
 # ---------------------------------------------------------------------------
 
-def _pivoted(frame: pl.DataFrame, on_axis: list[str], on_series: list[str],
+def _table_order(rows: pl.DataFrame, levels: list[str]) -> list[tuple[str, ...]]:
+    """The distinct labels of *levels* in the table rows *rows*, in one order that keeps the order they have for every
+    label tuple of the other levels (the steps of every roll, period or group; :func:`ordering.merged_rows`)."""
+    others = [level for level in rows.columns if level not in levels]
+    keys = rows.select(levels)
+    if not others:
+        return keys.unique(maintain_order=True).rows()
+    merged, contradicted = ordering.merged_rows(
+        part.select(levels).rows() for part in rows.partition_by(others, maintain_order=True))
+    if contradicted:
+        logger.info("The rows of a result have %s in different orders (%s ...): shown in the order first seen",
+                    " | ".join(levels), ", ".join(" | ".join(label) for label in contradicted[:3]))
+    return merged
+
+
+def _table_labels(table: LongTable, level: str, kind: str) -> list[str]:
+    """The distinct labels of *level* in table order."""
+    if kind == ordering.TIME and level in table.row_levels:
+        return [label for label, in _table_order(table.labels.rows, [level])]
+    return table.labels.values_of(level)
+
+
+def _pivoted(frame: pl.DataFrame, on_axis: list[str], on_series: list[str], row_levels: list[str], table_rows: pl.DataFrame,
              ) -> tuple[pl.DataFrame, list[tuple[str, ...]], np.ndarray]:
-    """``(rows, series, values)`` of the cells *frame*: the rows in table order, the series as they come.  Without a
-    level on one side there is one row, or one series, without a label."""
+    """``(rows, series, values)`` of the cells *frame*: the rows in the order the levels *row_levels* have in the table's
+    rows *table_rows*, the series as they come.  Without a level on one side there is one row, or one series, without a
+    label."""
     cells = frame.with_columns(pl.lit("").alias("sum")) if not on_axis else frame
     on_axis = on_axis or ["sum"]
     rows = cells.group_by(on_axis, maintain_order=True).agg(pl.col(ROW).min()).sort(ROW, maintain_order=True).drop(ROW)
+    if row_levels and len(row_levels) < len(table_rows.columns):
+        places = pl.DataFrame(_table_order(table_rows, row_levels), schema=dict.fromkeys(row_levels, pl.String),
+                              orient="row").with_row_index("__place")
+        rows = rows.join(places, on=row_levels, how="left", maintain_order="left").sort(
+            "__place", maintain_order=True).drop("__place")
     cells = cells.join(rows.with_row_index("__i"), on=on_axis, how="left", maintain_order="left")
     if on_series:
         keys = cells.select(on_series).unique(maintain_order=True)

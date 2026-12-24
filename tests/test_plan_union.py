@@ -252,3 +252,37 @@ def test_union_raw_skips_missing_scenarios(tmp_path: pathlib.Path):
     out = union_raw_data(tmp_path, ["scenA", "missing_scenario"], "rk")
     assert out is not None
     assert list(out.columns.get_level_values("scenario").unique()) == ["scenA"]
+
+
+def _steps_table(scenario: str, steps: list[str]) -> pd.DataFrame:
+    """Period p1 with *steps*; the value is the position of the step in the scenario."""
+    index = pd.MultiIndex.from_tuples([("p1", t) for t in steps], names=["period", "time"])
+    return pd.DataFrame({(scenario, "u"): [float(i) for i in range(len(steps))]}, index=index).rename_axis(
+        columns=["scenario", "unit"])
+
+
+def _both_unions(tmp_path: pathlib.Path, tables: dict[str, list[str]]) -> list[pd.DataFrame]:
+    """The union the viewer makes and the one the comparison makes of the scenarios *tables* (their steps)."""
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
+
+    for name, steps in tables.items():
+        _write_per_scenario_raw(tmp_path, name, "rk", _steps_table(name, steps))
+    files = collect_parquet_files({name: str(tmp_path) for name in tables})
+    return [union_raw_data(tmp_path, list(tables), "rk"), combine_parquet_files(files)["rk"]]
+
+
+def test_steps_of_the_scenarios_are_merged(tmp_path: pathlib.Path, caplog):
+    """A has t1, t3, t10 and B t1, t2, t10: t2 and t3 stand between t1 and t10, t3 first (seen first).  A cell of a step
+    that a scenario does not have is empty."""
+    for union in _both_unions(tmp_path, {"A": ["t1", "t3", "t10"], "B": ["t1", "t2", "t10"]}):
+        assert list(union.index) == [("p1", t) for t in ("t1", "t3", "t2", "t10")]
+        assert union[("A", "u")].tolist() == pytest.approx([0, 1, float("nan"), 2], nan_ok=True)
+        assert union[("B", "u")].tolist() == pytest.approx([0, float("nan"), 1, 2], nan_ok=True)
+    assert not caplog.records
+
+
+def test_scenarios_with_contradicting_steps_are_logged(tmp_path: pathlib.Path, caplog):
+    for union in _both_unions(tmp_path, {"A": ["t1", "t2", "t3"], "B": ["t2", "t1", "t3"]}):
+        assert list(union.index) == [("p1", t) for t in ("t1", "t2", "t3")]
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2 and all("rk: the compared scenarios" in m and "p1 | t1, p1 | t2" in m for m in messages)

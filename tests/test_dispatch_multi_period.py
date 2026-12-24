@@ -196,7 +196,7 @@ def _write_combined(tmp_path, data):
 
 
 # Sampled weeks (A: steps 1-2 and 5-6, a break before t05) against the full timeline (B: t01-t06); the
-# combined row index is A's steps, then t03, t04 at the end.
+# combined rows are the merged timeline, so B's, for both.
 SAMPLED = [("y2030", "t01"), ("y2030", "t02"), ("y2030", "t05"), ("y2030", "t06")]
 FULL = [("y2030", f"t0{i}") for i in range(1, 7)]
 SHARED = {
@@ -208,7 +208,7 @@ SHARED = {
 
 def test_scenarios_sharing_steps_keep_their_own_order(tmp_path):
     res = _write_combined(tmp_path, SHARED)
-    assert list(res.unit_outputNode_dt_ee.index) == SAMPLED + FULL[2:4]  # the union order
+    assert list(res.unit_outputNode_dt_ee.index) == FULL  # the steps of A and B merged into one timeline
     maps = _mappings(SHARED)
     for sc, (steps, pv, _slack, curt, inflow) in SHARED.items():
         df, demand = prepare_dispatch_data(res, maps, sc, GROUP)

@@ -33,6 +33,7 @@ import pandas as pd
 
 from flextool import project_paths
 from flextool.lean_parquet import read_lean_parquet
+from flextool.plot_outputs.ordering import TIME_LEVELS, merged_rows
 
 
 logger = logging.getLogger(__name__)
@@ -232,4 +233,23 @@ def union_raw_data(
         found.append(s)
     if not pieces:
         return None
-    return pd.concat(pieces, axis=1, keys=found, names=["scenario"])
+    return in_merged_order(pd.concat(pieces, axis=1, keys=found, names=["scenario"]), pieces, result_key)
+
+
+def in_merged_order(union: pd.DataFrame, pieces: "list[pd.DataFrame | pd.Series]", name: str) -> pd.DataFrame:
+    """*union* (the scenarios' tables *pieces* of the result *name* side by side) with its rows in one order that keeps the
+    order of every scenario: a common step stands at the same place for all, and a step that only some scenarios have at its
+    place in the timeline (:func:`~flextool.plot_outputs.ordering.merged_rows`).  Rows that the scenarios order differently
+    are in the order first seen, with a log line."""
+    if all(piece.index.equals(union.index) for piece in pieces):
+        return union
+    multi = isinstance(union.index, pd.MultiIndex)
+    rows, contradicted = merged_rows([list(p.index) if multi else [(label,) for label in p.index] for p in pieces])
+    # A row of n labels says where the orders part: at the level n.  Only time-like levels have an order to contradict.
+    contradicted = [row for row in contradicted if str(union.index.names[len(row) - 1]).lower() in TIME_LEVELS]
+    if contradicted:
+        logger.warning("%s: the compared scenarios have some rows in different orders (%s ...): they are shown in the "
+                       "order first seen", name, ", ".join(" | ".join(map(str, row)) for row in contradicted[:3]))
+    index = (pd.MultiIndex.from_tuples(rows, names=union.index.names) if multi
+             else pd.Index([label for label, in rows], name=union.index.name))
+    return union.reindex(index)

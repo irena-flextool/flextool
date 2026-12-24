@@ -21,6 +21,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
+from flextool.scenario_comparison.plan_union import in_merged_order
 from flextool.scenario_key import recorded_runs
 
 
@@ -198,8 +199,7 @@ def combine_parquet_files(
     row_order : dict, optional
         Filled with ``{variable: {scenario: row index}}``: each scenario's own rows in
         the order of its file.  The combined row index is the union of the scenarios'
-        rows in first-seen order, so a row that only a later scenario has comes after
-        the first scenario's rows; pass this to ``TimeSeriesResults.from_dict`` so a
+        rows in one merged order (``plan_union.in_merged_order``); pass this to ``TimeSeriesResults.from_dict`` so a
         per-scenario slice keeps its own rows and order.
 
     Returns
@@ -259,7 +259,7 @@ def combine_parquet_files(
                 continue
 
         if dfs_to_append:
-            combined_df = pd.concat(dfs_to_append, axis=1)
+            combined_df = in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name)
             combined_dfs[variable_name] = combined_df
             if row_order is not None:
                 row_order[variable_name] = own_rows

@@ -8,7 +8,7 @@ import yaml
 
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.ordering import (
-    CATEGORY, ENTITY, TIME, level_kind, ordered_keys, ordered_labels, settings_labels,
+    CATEGORY, ENTITY, TIME, level_kind, merged_rows, ordered_keys, ordered_labels, settings_labels,
 )
 from flextool.plot_outputs.plan import compute_live_plan, plan_order_is_current
 
@@ -101,3 +101,47 @@ def test_joined_pages_share_one_legend_order():
     cfg = PlotConfig(map_dimensions_for_plots=["gdt_e", "ftt_l"], legend="shared")
     plan = compute_live_plan(df.rename_axis(columns="unit"), cfg, "x")
     assert plan.joined_members and list(plan.shared_color_map) == ["a", "b", "c", "d"]
+
+
+# ---------------------------------------------------------------------------
+#  Merging the orders of several scenarios, periods or rolls
+# ---------------------------------------------------------------------------
+
+def _steps(*sequences):
+    rows, contradicted = merged_rows([[(t,) for t in s.split()] for s in sequences])
+    return " ".join(t for t, in rows), " ".join(t for t, in contradicted)
+
+
+@pytest.mark.parametrize(("sequences", "merged"), [
+    (["t1 t3", "t1 t2 t3"], "t1 t2 t3"),            # t2 at its place, not after the steps of the first scenario
+    (["t1 t10", "t2 t10"], "t1 t2 t10"),            # t10 last, though seen before t2
+    (["t9 t11", "t1 t10"], "t9 t11 t1 t10"),        # nothing in common: as first seen, never by text or number
+    (["t3", "t1 t2", "t2 t3"], "t1 t2 t3"),         # over a chain: t1 < t2 < t3
+    (["t5 t6", "t1 t5", "t3"], "t1 t5 t6 t3"),      # t3 has no place: after what was seen before it
+    (["t1 t2", "t1 t2"], "t1 t2"), (["t2 t1"], "t2 t1"), ([], ""),
+])
+def test_merged_steps(sequences, merged):
+    assert _steps(*sequences) == (merged, "")
+
+
+def test_contradicting_steps_are_as_first_seen():
+    # b and c in opposite orders: as first seen (b, c), between a and d, whose places nothing contradicts
+    assert _steps("a b c", "c b d") == ("a b c d", "b c")
+    # a cycle over three scenarios contradicts too, though no pair of them does
+    assert _steps("a b", "b c", "c a", "c d") == ("a b c d", "a b c")
+
+
+def test_a_period_stays_in_one_piece():
+    a, b = [("p2", "t1"), ("p10", "t1")], [("p2", "t1"), ("p2", "t2")]
+    assert merged_rows([a, b]) == ([("p2", "t1"), ("p2", "t2"), ("p10", "t1")], [])
+
+
+def test_steps_of_periods_shown_as_lines_are_merged():
+    """Period p1 has the steps t1 and t3, p2 has t1, t2 and t3: the shared time axis is t1, t2, t3."""
+    index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")],
+                                      names=["period", "time"])
+    df = pd.DataFrame({"u": [1.0, 2, 3, 4, 5]}, index=index).rename_axis(columns="unit")
+    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "lt_u"]), "x")
+    assert plan.time_index_values == ["t1", "t2", "t3"]
+    assert plan.series == [["p1"], ["p2"]]
+    assert plan.frame["s0"].to_list() == [1, None, 2] and plan.frame["s1"].to_list() == [3, 4, 5]

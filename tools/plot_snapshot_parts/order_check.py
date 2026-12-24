@@ -4,8 +4,10 @@ The rule, by the letter of the level in ``map_dimensions_for_plots``:
 
 * an explicit setting first, on every axis: ``subplot_order`` for the subplots, then the entities and scenarios listed
   in the plot settings, in their order; the rules below order the labels it does not list, after the listed ones;
-* time-like levels (``d``, ``t``, ``s``): the order of the result table, also when several of them share an axis; over
-  compared scenarios their own orders or, where those interleave, the order in which the scenarios first have a label;
+* time-like levels (``d``, ``t``, ``s``): the order of the result table, also when several of them share an axis.  Where
+  they come in several orders (the scenarios compared, the periods, rolls or entities of a table) the drawn order keeps
+  each of them (:func:`_time_faults`): two labels that none of them orders are in the order first seen, and so are labels
+  whose orders contradict each other;
 * entities (``e``, ``g``) and scenarios: alphabetical without regard to case, numbers as numbers (:func:`natural_key`);
 * every other level (cost types, flow kinds, ...): the order in which the result table first has them.
 
@@ -68,8 +70,8 @@ class PlotRule:
         return self._cache[levels]
 
     def timelines(self, levels: tuple[str, ...]) -> list[dict[tuple, int]]:
-        """The orders the time-like *levels* have in the tables: one per scenario and per value of the time-like
-        levels that are not in *levels* (the steps of each period, when a plot shows the steps only)."""
+        """The orders the time-like *levels* have in the tables: one per scenario and per value of the row levels that
+        are not in *levels* (the steps of each period, when a plot shows the steps only; the periods of each entity)."""
         key = ("timelines", levels)
         if key not in self._cache:
             out = []
@@ -83,11 +85,11 @@ class PlotRule:
         return self._cache[key]
 
     def _projection(self, table: ResultTable, levels: tuple[str, ...]):
-        """``(labels of levels, labels of the other time-like levels)`` per row or column of *table*."""
+        """``(labels of levels, labels of the other levels)`` per row or column of *table*."""
         for names, keys in ((table.row_levels, table.rows), (table.column_levels, table.columns)):
             if all(level in names for level in levels):
                 at = [names.index(level) for level in levels]
-                rest = [i for i, n in enumerate(names) if n not in levels and self.classes.get(n) == TIME]
+                rest = [i for i, n in enumerate(names) if n not in levels]
                 for k in keys:
                     yield tuple(k[i] for i in at), tuple(k[i] for i in rest)
                 return
@@ -96,6 +98,80 @@ class PlotRule:
 def _monotone(values: list, key: Callable) -> bool:
     keys = [key(v) for v in values]
     return all(a <= b for a, b in zip(keys, keys[1:], strict=False))
+
+
+def _leads(follows: dict[tuple, set[tuple]], a: tuple, b: tuple) -> bool:
+    """Whether a chain of *follows* (label -> the labels next to it in some order) goes from *a* to *b*."""
+    reached, todo = {a}, [a]
+    while todo:
+        for label in follows.get(todo.pop(), ()):
+            if label == b:
+                return True
+            if label not in reached:
+                reached.add(label)
+                todo.append(label)
+    return False
+
+
+def _merge_faults(drawn: list[tuple], lines: list[list[tuple]], seen: dict[tuple, int]) -> bool:
+    """Whether *drawn* is not a merge of the orders *lines*, said without computing one.
+
+    ``x`` goes before ``y`` when a chain of lines leads from ``x`` to ``y``; labels with a chain both ways contradict each
+    other.  *drawn* is a merge when no line goes backwards, contradicting labels aside, and when neighbours that no chain
+    orders (or that contradict each other) are as first *seen*: they could be swapped."""
+    follows: dict[tuple, set[tuple]] = {}
+    for line in lines:
+        for a, b in zip(line, line[1:], strict=False):
+            follows.setdefault(a, set()).add(b)
+    place = {label: i for i, label in enumerate(drawn)}
+    for line in lines:
+        shown = [label for label in line if label in place]
+        if any(place[a] > place[b] and not _leads(follows, b, a) for a, b in zip(shown, shown[1:], strict=False)):
+            return True
+    return any(seen[a] > seen[b] and (not _leads(follows, a, b) or _leads(follows, b, a))
+               for a, b in zip(drawn, drawn[1:], strict=False))
+
+
+def _time_faults(rule: PlotRule, drawn: list[tuple], names: tuple[str, ...]) -> bool:
+    """Whether the labels *drawn* of neighbouring time-like levels are not in the order of the rule.  Several levels are
+    checked one by one (the periods, then the steps within each) when every order has each period in one piece; then the
+    drawn order has to have them so too."""
+    lines, seen = [list(line) for line in rule.timelines(names)], rule.first_seen(names)
+    if len(names) == 1 or not all(_in_pieces(line) for line in lines):
+        return _merge_faults(drawn, lines, seen)
+    if not _in_pieces(drawn):
+        return True
+
+    def below(labels, head: tuple) -> list[tuple]:
+        n = len(head)
+        return list(dict.fromkeys(label[n:n + 1] for label in labels if label[:n] == head))
+    heads = {label[:n] for label in drawn for n in range(len(names))}
+    return any(_merge_faults(below(drawn, head), [below(line, head) for line in lines],
+                             {label: i for i, label in enumerate(below(seen, head))}) for head in heads)
+
+
+def _in_pieces(labels: list[tuple]) -> bool:
+    """Whether the labels under each label of the outer levels are next to each other."""
+    return all(len(runs) == len(set(runs)) for n in range(1, len(labels[0]) if labels else 0)
+               for runs in [[head for head, _ in groupby(labels, key=lambda label: label[:n])]])
+
+
+def _merge(lines: list[list[tuple]], seen: dict[tuple, int]) -> list[tuple]:
+    """The merge of the orders *lines*, for the text of a finding: again and again the label first seen of those that no
+    label still left comes before (contradictions aside)."""
+    before: dict[tuple, set[tuple]] = {}
+    follows: dict[tuple, set[tuple]] = {}
+    for line in lines:
+        for a, b in zip(line, line[1:], strict=False):
+            follows.setdefault(a, set()).add(b)
+            before.setdefault(b, set()).add(a)
+    left = sorted(seen, key=seen.__getitem__)
+    out = []
+    while left:
+        out.append(next((x for x in left if not any(a in left and not _leads(follows, x, a) for a in before.get(x, ()))),
+                        left[0]))
+        left.remove(out[-1])
+    return out
 
 
 def _level_key(rule: PlotRule, level: str, listed: list[str]) -> Callable[[tuple], tuple]:
@@ -138,24 +214,23 @@ def expected_order(rule: PlotRule, labels: list[tuple], levels: list[str], liste
             return False
         names = tuple(levels[lo:hi])
         if rule.classes[names[0]] == TIME:
-            seen = rule.first_seen(names)
-            good = (all(_monotone([v for v in values if v in line], line.__getitem__) for line in rule.timelines(names))
-                    # compared scenarios: a step only a later scenario has comes after the first one's steps
-                    or len(rule.tables) > 1 and _monotone(values, lambda v: seen.get(v, len(seen))))
+            good = not _time_faults(rule, values, names)
         else:
             good = _monotone(values, _level_key(rule, names[0], listed))
         return good and all(ordered(g, depth + 1) for _, g in runs)
 
     if ordered(labels, 0):
         return None
+    merged = {names: {label: i for i, label in enumerate(
+        _merge([list(line) for line in rule.timelines(names)], rule.first_seen(names)))}
+        for lo, hi in blocks if rule.classes[(names := tuple(levels[lo:hi]))[0]] == TIME}
 
     def key(label: tuple) -> tuple:
         out = []
         for lo, hi in blocks:
             names = tuple(levels[lo:hi])
             if rule.classes[names[0]] == TIME:
-                seen = rule.first_seen(names)
-                out.append((1, seen.get(label[lo:hi], len(seen))))
+                out.append((1, merged[names][label[lo:hi]]))
             else:
                 out.append(_level_key(rule, names[0], listed)(label[lo:hi]))
         return tuple(out)

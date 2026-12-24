@@ -58,6 +58,49 @@ def test_steps_without_their_period_keep_the_order_of_each_period():
     assert _order(["t9", "t9", "t9", "t10"], "time") is None
 
 
+def _merged_rule(*scenarios: list) -> PlotRule:
+    """The rule of a plot of several scenarios, each given by its rows: steps, or ``(period, step)`` pairs."""
+    levels = ["time"] if isinstance(scenarios[0][0], str) else ["period", "time"]
+    return PlotRule([ResultTable(levels, [r if isinstance(r, tuple) else (r,) for r in rows], ["unit"], [("u",)])
+                     for rows in scenarios], CLASSES)
+
+
+@pytest.mark.parametrize(("scenarios", "right", "wrong"), [
+    # t2 is in B only and stands between t1 and t3 there; after t3 it would be as first seen
+    ((["t1", "t3"], ["t1", "t2", "t3"]), [["t1", "t2", "t3"]], [["t1", "t3", "t2"], ["t2", "t1", "t3"]]),
+    # t1 and t2 come before t10 in one scenario each; nothing orders them, t1 is seen first
+    ((["t1", "t10"], ["t2", "t10"]), [["t1", "t2", "t10"]], [["t2", "t1", "t10"], ["t1", "t10", "t2"]]),
+    # no common step: as first seen, not by text or number
+    ((["t9", "t11"], ["t1", "t10"]), [["t9", "t11", "t1", "t10"]], [["t1", "t9", "t10", "t11"], ["t1", "t10", "t9", "t11"]]),
+    # an order over a chain: t1 < t2 in A, t2 < t3 in B, so t3 (seen first, in C) comes last
+    ((["t3"], ["t1", "t2"], ["t2", "t3"]), [["t1", "t2", "t3"]], [["t3", "t1", "t2"]]),
+    # b and c in opposite orders: as first seen, between a and d, which nothing contradicts
+    ((["a", "b", "c"], ["c", "b", "d"]), [["a", "b", "c", "d"]], [["a", "c", "b", "d"], ["b", "c", "a", "d"]]),
+])
+def test_steps_of_compared_scenarios_are_merged(scenarios, right, wrong):
+    rule = _merged_rule(*scenarios)
+    for drawn in right:
+        assert _order(drawn, "time", rule=rule) is None
+    for drawn in wrong:
+        assert _order(drawn, "time", rule=rule) == [(t,) for t in right[0]]
+
+
+def test_merged_periods_stay_in_one_piece():
+    # A has no (p2, t2) and B no p10; the step of B goes into p2, before p10
+    rule = _merged_rule([("p2", "t1"), ("p10", "t1")], [("p2", "t1"), ("p2", "t2")])
+    assert _order([("p2", "t1"), ("p2", "t2"), ("p10", "t1")], "period", "time", rule=rule) is None
+    assert _order([("p2", "t1"), ("p10", "t1"), ("p2", "t2")], "period", "time", rule=rule) is not None
+
+
+def test_periods_keep_the_order_of_every_entity():
+    # u1 has no p5; as first seen the periods would be p1, p10, p5, which u2 contradicts
+    table = ResultTable(["unit", "period"], [("u1", "p1"), ("u1", "p10"), ("u2", "p1"), ("u2", "p5"), ("u2", "p10")],
+                        ["kind"], [("x",)])
+    rule = PlotRule([table], CLASSES)
+    assert _order(["p1", "p5", "p10"], "period", rule=rule) is None
+    assert _order(["p1", "p10", "p5"], "period", rule=rule) == [("p1",), ("p5",), ("p10",)]
+
+
 def test_categories_keep_the_order_of_the_table():
     assert _order(["starts", "co2"], "kind") is None
     assert _order(["co2", "starts"], "kind") == [("starts",), ("co2",)]
