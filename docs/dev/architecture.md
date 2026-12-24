@@ -628,6 +628,13 @@ Rules that hold across these modules:
   `plan_union.RowMerges`): a common step has one place, a step that only some scenarios have stands at its place among
   them; where the scenarios give no common order, the first seen comes first. The combined tables and the workbook of
   a comparison use the same row order.
+- **Legends.** `legend_helpers.legends_shown` says which subplots have one: with `right`, the last of each row and every
+  one with other items than its neighbour. The layout functions reserve the room for them, on screen too (`fit_area`).
+- **Shared value axes.** `_axis_bounds.json` (`shared_manifest.py`) holds the ranges of each scenario's time plots by
+  subplot, with the items of a part of a split subplot, and the plan version. A plan's own range always counts; those of
+  the ticked scenarios widen it.
+- **Failures cost what failed.** Each plot, plan and file is an item of `ViewerFailures`: logged at once, raised at the
+  end, after every other output is written.
 - **Units.** A label is a template filled from the nodes of each subplot; without a configured label the table's unit
   stands on the value axis, and only where every drawn value has it.
 - **Saved plans have a version** (`PLAN_SCHEMA_VERSION`). Raise it when the saved form changes, or what a plan shows. A
