@@ -24,7 +24,7 @@ from flextool.plot_outputs.long_table import ROW, VALUE, LongTable, distinct
 logger = logging.getLogger(__name__)
 
 #: The letters of the levels that tell series apart: files, subplots, lines, stack parts, bars side by side and the outer
-#: bar labels.  A series level that the chart type draws nothing for is summed in the drawing.
+#: bar labels.  The chart type draws nothing for some of them (:func:`_hidden_levels`).
 _SERIES_RULES = frozenset("fulsge")
 _SUM_RULES, _MEAN_RULE = frozenset("myz"), "a"
 #: The names by which the rows of a period or a step are recognised.
@@ -135,9 +135,10 @@ def apply_dimension_rules(
     kinds = {level: ordering.level_kind(level, letter) for level, letter in zip(levels, letters, strict=True)}
 
     bars = not is_time_chart(cfg)
-    if bars and (hidden := _hidden_levels(table, rule)):
-        logger.warning("Plot config '%s': a bar chart draws nothing for the rule of %s, so its values would be added up: "
-                       "not plotted ('m' sums a level)", cfg.plot_name, ", ".join(f"'{h}' ('{rule[h]}')" for h in hidden))
+    if hidden := _hidden_levels(table, rule, bars):
+        logger.warning("Plot config '%s': a %s chart draws nothing for the rule of %s, so its values would be added up: "
+                       "not plotted ('m' sums a level)", cfg.plot_name, "bar" if bars else "time",
+                       ", ".join(f"'{h}' ('{rule[h]}')" for h in hidden))
         return None
     frame, summed = _summed(table, rule, period_weights)
     averaged = [level for level in levels if rule[level] == _MEAN_RULE]
@@ -183,10 +184,14 @@ def apply_dimension_rules(
     return ruled.taking(np.flatnonzero(shown.any(axis=0)).tolist())
 
 
-def _hidden_levels(table: LongTable, rule: dict[str, str]) -> list[str]:
-    """The levels of *table* with several labels that a bar chart with the rules *rule* does not tell apart: lines, and stack
-    parts beside bars side by side.  ('x' says that the values of a level are added up.)"""
-    hidden = "ls" if "g" in rule.values() else "l"
+def _hidden_levels(table: LongTable, rule: dict[str, str], bars: bool) -> list[str]:
+    """The levels of *table* with several labels that the chart with the rules *rule* does not tell apart.  *bars*: lines, and
+    stack parts beside bars side by side ('x' says that the values of a level are added up); a time chart: the two bar
+    roles, and lines beside stack parts."""
+    if bars:
+        hidden = "ls" if "g" in rule.values() else "l"
+    else:
+        hidden = "gel" if "s" in rule.values() else "ge"
     return [level for level in table.labels.levels if rule[level] in hidden and len(table.labels.values_of(level)) > 1]
 
 

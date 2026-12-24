@@ -25,8 +25,9 @@
 #     - 'f' splits the dimension into separate files (member name appended to filename)
 #     - 'm' sums the dimension
 #     - 'a' averages the dimension
-#     - 'x' no specific role (in a bar plot the values of a column dimension with 'x' are added up; 'l', or 's' beside 'g',
-#       is refused there, since it would do the same unseen)
+#     - 'x' no specific role (in a bar plot the values of a column dimension with 'x' are added up)
+#       A role the plot does not draw is refused with a warning, since it would add the values up unseen: 'l', or 's'
+#       beside 'g', in a bar plot; 'g', 'e', or 'l' beside 's', in a time plot.  Use 'm' to sum.
 # - subplots_per_row: Number of subplots per row (default 2); in the result viewer the maximum: a line or area plot
 #   uses fewer columns when they would not fit the plot area
 # - legend: Legend placement ('right', 'all', or default)

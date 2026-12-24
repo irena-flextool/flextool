@@ -160,12 +160,12 @@ def test_stack_of_positive_negative_and_mixed_items(bars: bool) -> None:
 
 
 def test_the_axis_fits_the_sums_that_are_drawn() -> None:
-    """No rule draws the scenario ('g'), so a line is the sum of the scenarios: 1 + 2 = 3 and 4 + 6 = 10 at the top.  The
+    """The scenarios are summed ('m'), so a line is: 1 + 2 = 3 and 4 + 6 = 10 at the top.  The
     axis goes from 0 to 10 with 5 % on either side (-0.5 to 10.5), not to the largest single value 6."""
     index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
     columns = pd.MultiIndex.from_tuples([("S", "u"), ("T", "u")], names=["scenario", "unit"])
     df = pd.DataFrame([[1.0, 2.0], [4.0, 6.0]], index=index, columns=columns)
-    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_gl"]), "x")
+    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_ml"]), "x")
     assert plan.frame["s0"].to_list() == [3, 10]
     assert plan.subplot_y_ranges == [pytest.approx((-0.5, 10.5))]
 

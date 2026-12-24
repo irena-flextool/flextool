@@ -13,7 +13,7 @@ from flextool.plot_outputs.dimension_rules import RuledTable
 from flextool.plot_outputs.legend_helpers import _format_legend_labels, bar_legend_color_map, build_shared_color_map
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plan._model import (
-    DEFAULT_MAX_ITEMS, LevelOrder, PlotPlan, Subplot, _chunks, _plan_axis_labels, _plan_frame, _summed_columns,
+    DEFAULT_MAX_ITEMS, LevelOrder, PlotPlan, Subplot, _chunks, _plan_axis_labels, _plan_frame,
 )
 from flextool.plot_outputs.plot_bars import BarSubplot, _compute_bar_layout
 from flextool.plot_outputs.subplot_helpers import batch_bar_subplots
@@ -155,6 +155,13 @@ def _labels_on(ruled: RuledTable, level: str) -> list[str]:
         return ruled.rows.get_column(level).to_list()
     at = ruled.series_levels.index(level)
     return [key[at] for key in ruled.series]
+
+
+def _summed_columns(values: np.ndarray) -> np.ndarray:
+    """The sum of the columns of *values* per row, empty where every cell is empty."""
+    if values.shape[1] == 1:
+        return values[:, 0]
+    return np.where(np.isnan(values).all(axis=1), np.nan, np.nansum(values, axis=1))
 
 
 def _bar_parts(title: str | None, rows: list[int], groups: list[tuple], max_items: int, n_groups: int, n_items: int,

@@ -288,6 +288,19 @@ def test_a_level_that_bars_do_not_show_is_no_silent_sum(rules, caplog) -> None:
     assert ("scenario" if rules == "b_le" else "unit") in caplog.text
 
 
+@pytest.mark.parametrize(("rules", "hidden"), [("tt_gl", "'scenario' ('g')"), ("tt_el", "'scenario' ('e')"),
+                                               ("tt_ls", "'scenario' ('l')"), ("tt_sl", "'unit' ('l')")])
+def test_a_level_that_a_time_chart_does_not_show_is_no_silent_sum(rules, hidden, caplog) -> None:
+    df = _table({("A", "u"): [1, 1], ("B", "u"): [3, 3], ("A", "v"): [1, 1], ("B", "v"): [3, 3]}, ["scenario", "unit"])
+    df.index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+    with caplog.at_level("WARNING", logger="flextool.plot_outputs"):
+        assert _plan(df, "dt_se", rules) is None
+    assert hidden in caplog.text
+    # One scenario needs no role, and 'm' sums them on purpose.
+    assert _plan(df[["A"]], "dt_se", "tt_gl").frame["s0"].to_list() == [1.0, 1.0]
+    assert _plan(df, "dt_se", "tt_ml").frame["s0"].to_list() == [4.0, 4.0]
+
+
 def test_a_level_with_one_label_needs_no_role() -> None:
     df = _table({("A", "u"): [1, 2]}, ["scenario", "unit"])
     assert _plan(df, "d_se", "b_le").frame.rows() == [("p2", 1.0), ("p10", 2.0)]

@@ -38,8 +38,8 @@ _GAP_POSITIONS = [2, 5, 6, 7]
 
 
 def _build(item_rule: str):
-    """The figure with the nodes as lines or stack parts; no rule draws the units ('e'), so a node's are summed."""
-    cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", f"tt_{item_rule}e"], axis_tick_format="1,.0f")
+    """The figure with the nodes as lines or stack parts; a node's units are summed ('m')."""
+    cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", f"tt_{item_rule}m"], axis_tick_format="1,.0f")
     plan = compute_live_plan(_frame(), cfg, "test", _BREAKS)
     assert plan.n_rows == 9
     return build_figure_from_plan(plan)

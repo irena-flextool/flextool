@@ -15,7 +15,6 @@ from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.ordering import SCENARIO_LEVEL, ordered_keys
 from flextool.plot_outputs.plan._model import (
     DEFAULT_MAX_ITEMS, LevelOrder, PlotPlan, Subplot, _add_y_buffer, _chunks, _plan_axis_labels, _plan_frame,
-    _summed_columns,
 )
 from flextool.plot_outputs.plot_lines import SubplotData, _compute_line_layout, item_label
 from flextool.plot_outputs.unit_labels import AxisLabeler
@@ -132,11 +131,11 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
     item_levels = [ruled.series_levels[i] for i in at_item]
     max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
 
-    # (title, subplot value, {item: its columns in ruled}); the columns of an item differ in levels nothing is drawn by
-    parts: list[tuple[str | None, tuple, dict[tuple, list[int]]]] = []
-    columns: dict[tuple, dict[tuple, list[int]]] = {}
+    # (title, subplot value, {item: its column in ruled})
+    parts: list[tuple[str | None, tuple, dict[tuple, int]]] = []
+    columns: dict[tuple, dict[tuple, int]] = {}
     for i, (sub, item) in enumerate(zip(ruled.keys(at_sub), ruled.keys(at_item), strict=True)):
-        columns.setdefault(sub, {}).setdefault(item, []).append(i)
+        columns.setdefault(sub, {})[item] = i
     all_items = ruled.ordered_keys(at_item)
     own_labels = {item_label(item) for item in all_items}
     for sub in ruled.ordered_keys(at_sub, cfg.subplot_order or ()):
@@ -147,11 +146,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
         for name, items in _subplot_parts(' | '.join(sub) if at_sub else None, list(of_item), max_items, largest):
             parts.append((name, sub, {item: of_item[item] for item in items}))
 
-    # What is drawn: an item is the sum of its columns.
-    drawn = [SubplotData(name, list(of_item), np.column_stack([_summed_columns(ruled.values[:, at])
-                                                               for at in of_item.values()]))
-             for name, _, of_item in parts]
-    held_columns = [[c for at in of_item.values() for c in at] for _, _, of_item in parts]
+    drawn = [SubplotData(name, list(of_item), ruled.values[:, list(of_item.values())]) for name, _, of_item in parts]
     layout = _compute_line_layout(drawn, cfg.legend, _DRAWING_WIDTH, cfg.base_length, cfg.axis_tick_format)
     y_ranges = [_y_range(sub.values, bool(at_stack), cfg.always_include_zero_in_axis) for sub in drawn]
 
@@ -159,7 +154,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
     file_batches = _chunks(list(range(len(subplots))), cfg.max_subplots_per_file)
 
     def held(i: int) -> dict[str, list[str]]:
-        labels = {level: distinct(ruled.series[c][k] for c in held_columns[i])
+        labels = {level: distinct(ruled.series[c][k] for c in parts[i][2].values())
                   for k, level in enumerate(ruled.series_levels) if k not in at_sub}
         return labels | {level: distinct(ruled.rows.get_column(level)) for level in ruled.rows.columns}
 

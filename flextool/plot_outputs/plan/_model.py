@@ -364,13 +364,6 @@ def _chunks(items: list, size: int) -> list[list]:
     return [items[i:i + size] for i in range(0, len(items), size)] if size and items else [items]
 
 
-def _summed_columns(values: np.ndarray) -> np.ndarray:
-    """The sum of the columns of *values* per row, empty where every cell is empty."""
-    if values.shape[1] == 1:
-        return values[:, 0]
-    return np.where(np.isnan(values).all(axis=1), np.nan, np.nansum(values, axis=1))
-
-
 def _plan_frame(rows: pl.DataFrame, columns: list[np.ndarray]) -> pl.DataFrame:
     """The ``frame`` of a plan with the row labels *rows* and the values of its series in *columns*."""
     return pl.DataFrame([*(column.alias(f'r{i}') for i, column in enumerate(rows.iter_columns())),

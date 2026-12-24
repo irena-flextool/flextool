@@ -1257,11 +1257,11 @@ class TestWritePlotData:
         assert "not true or false" in caplog.text
 
     def test_summed_lines_csv_has_the_drawn_sums(self, tmp_path):
-        # tt_le: the unit level has no rule, so each node's line is drawn as the sum over its units.
+        # Each node's line is the sum over its units.
         index = pd.MultiIndex.from_arrays([["p1"] * 3, ["t0001", "t0002", "t0003"]], names=["period", "time"])
         columns = pd.MultiIndex.from_tuples([("n1", "u1"), ("n1", "u2"), ("n2", "u1")], names=["node", "unit"])
         df = pd.DataFrame(np.arange(9, dtype=float).reshape(3, 3), index=index, columns=columns)
-        settings = {"x_dt_ee": {"plot_name": "S", "map_dimensions_for_plots": ["dt_ee", "tt_le"]}}
+        settings = {"x_dt_ee": {"plot_name": "S", "map_dimensions_for_plots": ["dt_ee", "tt_lm"]}}
         plot_dict_of_dataframes({"x_dt_ee": df}, str(tmp_path), settings, plot_rows=(0, 3), write_plot_data=True)
         frame = pd.read_csv(tmp_path / "S.csv")
         assert list(frame.columns) == ["period", "time", "n1", "n2"]
