@@ -399,10 +399,12 @@ def _bar_colors(sub: BarSubplot, slots: list[tuple[int, int]], bar_levels: Seque
     return [colors.get(label, DEFAULT_SIMPLE_BAR_COLOR) for label in labels]
 
 
-def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_fmt: str, upright: bool) -> None:
+def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_fmt: str, upright: bool,
+                                values: np.ndarray) -> None:
     """Widen the value axis so that the labels at the tips of the bars fit in the plot area: by 13 %, and where the labels
     run along the axis (on horizontal bars, or *upright*) at least by the width of the label text, which is about constant
-    in inches (a share of the range would be too little for large numbers)."""
+    in inches (a share of the range would be too little for large numbers).  *values*: those of the labelled bars, since the
+    longest label need not be that of the longest bar."""
     get_lim, set_lim = (ax.get_xlim, ax.set_xlim) if horizontal else (ax.get_ylim, ax.set_ylim)
     lo, hi = get_lim()
     new_lo, new_hi = lo * 1.13 if lo < 0 else lo, hi * 1.13 if hi > 0 else hi
@@ -418,12 +420,16 @@ def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_f
         if lo < 0:
             share, capped = room(lo)
             new_lo = min(new_lo, (lo - share * max(hi, 0)) / (1 - capped))
+        shares = [(value, room(value)[1]) for value in values[(values >= lo) & (values <= hi) & (values != 0)].tolist()]
+        for _ in range(2):          # room on one side moves the bars of the other
+            new_hi = max([new_hi, *(new_lo + (value - new_lo) / (1 - share) for value, share in shares if value > 0)])
+            new_lo = min([new_lo, *(new_hi - (new_hi - value) / (1 - share) for value, share in shares if value < 0)])
     set_lim(new_lo, new_hi)
 
 
 def _finish_value_axis(ax, idx: int, horizontal: bool, layout: BarLayoutParams, axis_bounds, axis_tick_format,
-                       always_include_zero_in_axis: bool, value_fmt, upright: bool) -> None:
-    """The scale and the ticks of the value axis of subplot *idx*."""
+                       always_include_zero_in_axis: bool, value_fmt, upright: bool, labelled: np.ndarray) -> None:
+    """The scale and the ticks of the value axis of subplot *idx*.  *labelled*: the values that have a label."""
     get_lim, set_lim = (ax.get_xlim, ax.set_xlim) if horizontal else (ax.get_ylim, ax.set_ylim)
     if always_include_zero_in_axis:
         lo, hi = get_lim()
@@ -439,7 +445,7 @@ def _finish_value_axis(ax, idx: int, horizontal: bool, layout: BarLayoutParams, 
     value_axis.set_major_locator(MaxNLocator(nbins=nbins, prune='upper' if abs(hi) >= abs(lo) else 'lower'))
     value_axis.set_major_formatter(formatter)
     if value_fmt:
-        _make_room_for_value_labels(ax, horizontal, layout.base_bar_length, value_fmt, upright)
+        _make_room_for_value_labels(ax, horizontal, layout.base_bar_length, value_fmt, upright, labelled)
 
 
 def _finish_category_axis(ax, sub: BarSubplot, slots: list[tuple[int, int]], positions: list[float], slot: float,
@@ -551,7 +557,7 @@ def _build_bar_figure(
                 texts = [composite_display_label(text, negative=stacked and text not in positive) for text in texts]
             _draw_bar_legend(ax, handles, texts, legend_title, layout.base_bar_length if horizontal else extent)
         _finish_value_axis(ax, idx, horizontal, layout, axis_bounds, axis_tick_format, always_include_zero_in_axis,
-                           value_fmt, upright)
+                           value_fmt, upright, values if labelled else values[:0])
         mark_zeroes(ax, zeroes, lane, layout.base_bar_length, horizontal, value_fmt, upright)
         row, col = divmod(idx, n_cols)
         if horizontal:

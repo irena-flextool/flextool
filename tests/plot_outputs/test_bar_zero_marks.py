@@ -146,6 +146,28 @@ def test_a_zero_has_the_format_of_the_value_labels_and_nothing_else_reads_as_zer
     assert _marks(ax, "horizontal", "0%") == ["a | p1", "b | p2"]
 
 
+@pytest.mark.parametrize("value_label, expected", [("dynamic", ["-3.2e-17", "1e-17", "0.00015"]),
+                                                  (".0%", ["-3.2e-17", "1e-17", "0.015%"]),
+                                                  (".3g", ["-3.2e-17", "1e-17", "0.00015"]),
+                                                  (".5f", ["-3.2e-17", "1e-17", "0.00015"])])
+@pytest.mark.parametrize("rules", ["b_g", "b_e"])
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_noise_has_a_short_label_inside_the_picture(orientation, rules, value_label, expected) -> None:
+    """Solver noise beside a large value: scientific notation, never "0", whatever side of the axis it is on."""
+    df = _table({"a": [-3.2e-17], "b": [1e-17], "c": [0.00015], "d": [-900.0]}, ["unit"], ["p1"])
+    for area in (None, (3.0, 2.0)):
+        ax = _figure(df, "d_e", rules, area, bar_orientation=orientation, value_label=value_label).axes[0]
+        texts = [t.get_text() for t in ax.texts]
+        assert set(expected) < set(texts) and len(texts) == 4 and "0" not in texts
+        _assert_readable(ax)
+
+
+def test_a_small_value_that_its_format_shows_is_written_in_it() -> None:
+    from flextool.plot_outputs.format_helpers import value_label_text
+
+    assert [value_label_text(2e-5, fmt) for fmt in (".5f", ".4f", "dynamic", ".3%")] == ["0.00002", "2e-05", "2e-05", "0.002%"]
+
+
 def test_a_bar_too_small_to_be_seen_gets_no_zero_without_value_labels() -> None:
     ax = _figure(_table({"a": [1000, 1e-9]}, ["unit"]), "d_e", "b_e").axes[0]
     assert [t.get_text() for t in ax.texts] == []

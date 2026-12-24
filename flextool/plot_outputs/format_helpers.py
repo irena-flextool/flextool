@@ -218,6 +218,10 @@ class SpecFormatter(Formatter):
             logging.error(f"axis_tick_format: cannot format value {x!r} with spec {spec!r}: {e}")
             return str(x)
 
+    def plain(self, x) -> str:
+        """*x* in the spec as it is, also when that hides the value."""
+        return self._format(x)
+
     def __call__(self, x, pos=None) -> str:
         label = self._format(x)
         if self._parts is None or not isinstance(x, (int, float)) or not math.isfinite(x) or x == 0:
@@ -246,13 +250,22 @@ class SpecFormatter(Formatter):
         return [self._format(v, decimals) for v in values]
 
 
+#: A bar's value nearer to zero than this is written in scientific notation, unless its format shows it as it is.
+SMALLEST_PLAIN_VALUE = 1e-4
+
+
 def value_label_text(value: float, value_fmt: str) -> str:
     """The text of a bar's value label in the format *value_fmt* ('dynamic' or a format spec).  Only a zero reads as zero:
-    another value that the spec would round to it gets more decimals (:class:`SpecFormatter`), or ``2e-20``."""
+    another value that the spec would round to it gets more decimals (:class:`SpecFormatter`), or, when it is small
+    (:data:`SMALLEST_PLAIN_VALUE`; solver noise), scientific notation: ``1e-17``."""
     if value == 0:
         value = 0.0         # no "-0"
-    text = format_value_label(value) if value_fmt == 'dynamic' else SpecFormatter(value_fmt)(value)
-    return f'{value:.0e}' if value and not any(digit in text for digit in '123456789') else text
+    if value_fmt == 'dynamic':
+        text, as_written = format_value_label(value), False
+    else:
+        formatter = SpecFormatter(value_fmt)
+        text, as_written = formatter(value), any(digit in formatter.plain(value) for digit in '123456789')
+    return f'{value:.2g}' if 0 < abs(value) < SMALLEST_PLAIN_VALUE and not as_written else text
 
 
 def generate_split_filename(
