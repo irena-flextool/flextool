@@ -30,14 +30,15 @@ def _level_texts(index: pd.Index) -> list[list[str]]:
 
 
 def table_labels(df: pd.DataFrame) -> TableLabels:
-    """The labels of the result table *df*.  A level name used twice raises ``ValueError``."""
+    """The labels of the result table *df*.  The one column of a table without a column level (a total per row) has the empty
+    label: its name (pandas' ``0``) says nothing.  A level name used twice raises ``ValueError``."""
     row_levels, column_levels = _level_names(df.index, "level"), _level_names(df.columns, "column_level")
     names = [*row_levels, *column_levels]
     if len(set(names)) != len(names):
         raise ValueError(f"a result table with two levels of the same name cannot be plotted: {names}")
-    frames = [pl.DataFrame(dict(zip(levels, _level_texts(index), strict=True)),
-                           schema=dict.fromkeys(levels, pl.String))
-              for levels, index in ((row_levels, df.index), (column_levels, df.columns))]
+    column_texts = [[""]] if len(df.columns) == 1 and list(df.columns.names) == [None] else _level_texts(df.columns)
+    frames = [pl.DataFrame(dict(zip(levels, texts, strict=True)), schema=dict.fromkeys(levels, pl.String))
+              for levels, texts in ((row_levels, _level_texts(df.index)), (column_levels, column_texts))]
     return TableLabels(row_levels, column_levels, *frames)
 
 

@@ -362,7 +362,7 @@ def test_a_time_chart_shows_the_unit_of_its_steps_only() -> None:
 
 
 # ---------------------------------------------------------------------------
-#  Titles of parts
+#  Titles of parts, and labels of totals
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("rules", "titles"), [
@@ -381,3 +381,32 @@ def test_parts_of_outer_labels_and_rows_are_numbered_through() -> None:
     assert [sub.title for sub in _plan(df, "d_ee", "b_eu", max_items_per_plot=1).subplots] == [
         "n_1.1", "n_1.2", "n_2.1", "n_2.2"]
     assert [sub.title for sub in _plan(df, "d_ee", "b_em").subplots] == [None]
+
+
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_a_total_under_outer_labels_is_named_by_them_alone(orientation) -> None:
+    """The periods are summed and the nodes are the outer labels: east, west."""
+    df = _table({("east", "in"): [1, 1], ("west", "in"): [2, 2]}, ["node", "flow"])
+    ax = build_figure_from_plan(_plan(df, "d_ep", "y_es", bar_orientation=orientation)).axes[0]
+    assert _bar_labels(ax, orientation) == ["east", "west"]
+    assert ax._flextool_bar_labels_full == (["west", "east"] if orientation == "horizontal" else ["east", "west"])
+
+
+def _categories(column) -> pd.DataFrame:
+    return pd.DataFrame({column: [1.0, 2.0]}, index=pd.Index(["fuel", "CO2"], name="category"))
+
+
+def test_the_total_bar_of_a_table_without_a_column_level_has_no_label() -> None:
+    """costs_discounted_p_ of one scenario: categories in rows, one unnamed column called 0."""
+    plan = _plan(_categories(0), "p_s", "s_b")
+    assert _bar_labels(build_figure_from_plan(plan).axes[0], "horizontal") == [""]
+    assert plan.series == [["fuel"], ["CO2"]]
+
+
+def test_an_entity_called_0_keeps_its_name() -> None:
+    for name in (0, "0"):
+        plan = _plan(_categories(name).rename_axis(columns="scenario"), "p_s", "s_b")
+        assert _bar_labels(build_figure_from_plan(plan).axes[0], "horizontal") == ["0"]
+    df = _table({("0", "n"): [1, 1], ("b", "n"): [1, 1]}, ["unit", "node"])
+    ax = build_figure_from_plan(_plan(df, "d_ee", "y_eb")).axes[0]
+    assert _bar_labels(ax, "horizontal") == ["0 | n", "b | n"]

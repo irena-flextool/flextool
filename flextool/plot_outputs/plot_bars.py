@@ -129,18 +129,21 @@ def _truncate_middle(text: str, cap: int = BAR_LABEL_MAX_CHARS) -> str:
 
 
 def _format_bar_label(bar: Sequence[str], group: Sequence[str] = (), *, truncate: bool = True) -> str:
-    """The label of a bar, outer labels first: ``group | ... | bar`` (e.g. ``node | unit``).
+    """The label of a bar, outer labels first: ``group | ... | bar`` (e.g. ``node | unit``).  A part without a text, which a
+    total over all labels of the table's levels has, names nothing: the total of a node is ``node``.
 
     With *truncate* each part is middle-ellipsised to ``BAR_LABEL_MAX_CHARS``; the full label is for the GUI's tooltip."""
-    return " | ".join(_truncate_middle(part) if truncate else part for part in (*group, *bar))
+    return " | ".join(_truncate_middle(part) if truncate else part for part in (*group, *bar) if part)
 
 
 def _bar_label_width_inches(subplots: list[BarSubplot]) -> float:
     """The width in inches of the bar labels of *subplots*: the longest group with the longest bar of a subplot, as drawn.
     Given the subplots of all files, every file has the same margin and the plot area stays put when paging."""
-    longest = max((max(len(_format_bar_label(bar)) for bar in sub.bars)
-                   + max(len(_format_bar_label((), group)) + 3 if group else 0 for group in sub.groups)
-                   for sub in subplots if sub.bars and sub.groups), default=0)
+    longest = 0
+    for sub in subplots:
+        bar = max((_format_bar_label(bar) for bar in sub.bars), key=len, default='')
+        group = max((_format_bar_label((), group) for group in sub.groups), key=len, default='')
+        longest = max(longest, len(' | '.join(filter(None, (group, bar)))))
     return longest * CHAR_WIDTH
 
 
