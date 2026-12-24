@@ -602,15 +602,15 @@ saves precomputed *plot plans* (one parquet per result key) so the GUI's
 
 | File | Purpose |
 |---|---|
-| `orchestrator.py` | `plot_dict_of_dataframes` (the image files, drawn from the plans), `compute_all_plot_plans`. |
+| `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
-| `plan/` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
-| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table, the plot's rules applied to it, the one order of the labels. |
+| `plan/` | `result_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`read_wide_table` from its parquet file; the pandas results of a run through `process_outputs/_plot_frames.py`), the plot's rules applied to it, the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
 | `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
 | `color_template.py` | Stable color assignment across scenarios. |
-| `shared_manifest.py`, `plan_union.py` | Per-scenario plan availability + cross-scenario union. |
+| `shared_manifest.py` | The value ranges of the plots across scenarios. |
 | `perf.py` | Internal timing. |
 
 ### `flextool/scenario_comparison/` — multi-scenario analysis
@@ -622,6 +622,8 @@ renders comparison plots.
 |---|---|
 | `data_models.py` | `TimeSeriesResults`, `DispatchMappings`. |
 | `db_reader.py` | Load scenario parquet files into `TimeSeriesResults`. |
+| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) for the plots. |
+| `step_frames.py` | Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
 | `dispatch_data.py` / `dispatch_plots.py` | Per-scenario dispatch DataFrame prep and stacked-area rendering. |
@@ -811,7 +813,7 @@ from flextool.spinedb_backend import SpineDBBackend
 from flextool.process_inputs import TabularReader, write_to_flextool_input_db
 from flextool.process_outputs.write_outputs import write_outputs
 from flextool.process_outputs.process_results import post_process_results
-from flextool.plot_outputs import plot_dict_of_dataframes
+from flextool.plot_outputs import compute_all_plot_plans, write_plot_files
 from flextool.scenario_comparison import get_scenario_results
 from flextool.export_to_tabular import export_to_excel
 from flextool.update_flextool import (
