@@ -147,7 +147,8 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
             parts.append((name, sub, {item: of_item[item] for item in items}))
 
     drawn = [SubplotData(name, list(of_item), ruled.values[:, list(of_item.values())]) for name, _, of_item in parts]
-    layout = _compute_line_layout(drawn, cfg.legend, _DRAWING_WIDTH, cfg.base_length, cfg.axis_tick_format)
+    layout = _compute_line_layout(drawn, cfg.legend, _DRAWING_WIDTH, cfg.base_length, cfg.axis_tick_format,
+                                  axis_bounds)
     y_ranges = [_y_range(sub.values, bool(at_stack), cfg.always_include_zero_in_axis) for sub in drawn]
 
     frame, series, subplots = _plan_data(ruled.rows, drawn, [sub for _, sub, _ in parts])

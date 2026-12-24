@@ -42,6 +42,11 @@
 - In a stacked time plot, an item with positive and negative values has the colour of the legend on both sides of zero.
 - The value axis of a time plot in the result viewer always holds all that is drawn.  Lines could be outside it when a
   part of a split plot showed other items than the scenario results it shared its axis with.
+- The result viewer draws time plots with the value axis that the plot configuration sets (`axis_bounds`), as the PNG
+  files do: the percent subplots of *NodeGroup indicators* from 0 to 100 %, and one axis for all subplots with `shared`
+  (*Costs line-plot* in a comparison).  Before, each subplot had the range of its own data.  Where a small viewer shows
+  the subplots on several pages, a unit or a tick format that is set for each subplot stays with its subplot.
+- With `multiply_by`, `axis_bounds: shared` is the range of the multiplied values.
 - A bar plot leaves the place empty where a value is not known, such as the capacity factor of a unit without
   capacity; its plotted-data CSV said 0 when the plot sums or averages over the periods.
 - The parts of a split plot without subplot titles are called `1/2`, `2/2`; they were called `None_1`, `None_2` or had no

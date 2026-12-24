@@ -368,6 +368,9 @@ def apply_manifest_to_plan(
     - A non-empty ``set``/``list`` — only the named scenarios.
     - An empty ``set``/``list`` — none: the plan's own ranges.
 
+    A value axis set in the plot configuration (``plan.axis_bounds``, also ``shared``) is drawn as it is set, whatever these
+    ranges are.
+
     An entry of the manifest is used only for a subplot that shows the same (:func:`_subplot_key`); a subplot without one keeps
     its own range, as all do without a manifest.
     """

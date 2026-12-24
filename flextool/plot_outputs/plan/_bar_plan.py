@@ -235,7 +235,7 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color
     if colors is not None:
         own_labels = set(_format_legend_labels(items) if color_level is None else _labels_on(ruled, color_level))
         colors = {label: color for label, color in colors.items() if label in own_labels}
-    layout = _compute_bar_layout(drawings, item_levels, stacked, cfg.legend, cfg.base_length)
+    layout = _compute_bar_layout(drawings, item_levels, stacked, cfg.legend, cfg.base_length, axis_bounds)
     file_batches = batch_bar_subplots(
         [len(sub.bars) * len(sub.groups) * (1 if stacked else len(sub.items)) for sub in drawings],
         cfg.subplots_per_row, cfg.max_subplots_per_file or len(drawings),

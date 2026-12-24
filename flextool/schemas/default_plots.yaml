@@ -53,10 +53,12 @@
 #     nodes they read MWh, MW, kW, kWh; with other units each subplot gets the unit of its nodes, and a sum or
 #     stack over nodes of different units reads "Mixed units of measure!". A label without tokens is shown as written.
 # - axis_bounds: Fix value-axis limits. Options:
-#     'shared' — compute global min/max across all subplots and apply to all (for visual comparability)
-#     'independent' — each subplot auto-scales independently (default)
+#     'shared' — compute global min/max across all subplots and apply to all (for visual comparability).  In the result
+#       viewer over the plot shown: the selected scenario, or in a comparison the ticked ones
+#     'independent' — each subplot auto-scales independently (default); a time plot in the result viewer has then the same
+#       axis for all ticked scenarios
 #     Single pair [min, max] applies to all subplots
-#     List of pairs [[0,1],[],[0,100]] applies per subplot (empty entry = auto-scale)
+#     List of pairs [[0,1],[],[0,100]] applies per subplot of a file (empty entry = auto-scale)
 # - axis_tick_format: Python format spec for value-axis tick labels (default 'dynamic').
 #     'dynamic' adapts to data range: commas for thousands, decimals for small values,
 #     engineering notation (×10⁹) for values > 990M. Shows ~2 significant digits.

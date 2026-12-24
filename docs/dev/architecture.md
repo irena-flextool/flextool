@@ -632,7 +632,7 @@ Rules that hold across these modules:
   one with other items than its neighbour. The layout functions reserve the room for them, on screen too (`fit_area`).
 - **Shared value axes.** `_axis_bounds.json` (`shared_manifest.py`) holds the ranges of each scenario's time plots by
   subplot, with the items of a part of a split subplot, and the plan version. A plan's own range always counts; those of
-  the ticked scenarios widen it.
+  the ticked scenarios widen it. A bound of the plot configuration (`axis_bounds`, also `shared`) wins over both.
 - **Failures cost what failed.** Each plot, plan and file is an item of `ViewerFailures`: logged at once, raised at the
   end, after every other output is written.
 - **Units.** A label is a template filled from the nodes of each subplot; without a configured label the table's unit

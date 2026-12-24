@@ -41,7 +41,7 @@ def _legend(ax) -> list[str]:
 
 def _assert_in_place(fig) -> None:
     """The legends of *fig* lie in the picture, and on no other legend or drawing area."""
-    fig.canvas.draw()
+    fig.draw_without_rendering()
     legends = [(ax, ax.get_legend().get_window_extent()) for ax in fig.axes if ax.get_legend()]
     assert legends
     for i, (ax, box) in enumerate(legends):

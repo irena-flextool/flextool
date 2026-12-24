@@ -159,6 +159,7 @@ def _bar_label_width_inches(subplots: list[BarSubplot]) -> float:
 
 def _compute_bar_layout(
     subplots: list[BarSubplot], item_levels: Sequence[str], stacked: bool, legend_position: str, base_bar_length: float,
+    axis_bounds=None,
 ) -> BarLayoutParams:
     """Layout parameters shared by every file of a plot: they come from ALL its *subplots*, so that every file uses
     identical margins.  *item_levels*: the levels of the items (none: one bar per label), *stacked* or side by side."""
@@ -178,8 +179,9 @@ def _compute_bar_layout(
         legend_height = estimate_legend_height(max(map(len, legends)), True)
 
     # The width of the tick labels on the value axis of vertical bars, from the extreme values of all subplots.
-    # An empty cell counts as zero.
+    # An empty cell counts as zero.  With the ends of the configured value axes (axis_bounds).
     extremes = [f(np.nan_to_num(sub.values)) for sub in subplots if sub.values.size for f in (np.min, np.max)]
+    extremes += [float(end) for bounds in axis_bounds or () for end in bounds or () if end is not None]
     max_val_chars = max((len(f'{value:,.6g}') for value in extremes), default=1)
     return BarLayoutParams(
         bar_label_width=bar_label_width,

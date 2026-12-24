@@ -71,9 +71,11 @@ def item_label(item: Sequence[str]) -> str:
 #  Layout computation
 # ---------------------------------------------------------------------------
 
-def _estimate_value_label_width(subplots: list[SubplotData], axis_tick_format) -> float:
-    """Estimate width needed for y-axis value tick labels across all subplots."""
+def _estimate_value_label_width(subplots: list[SubplotData], axis_tick_format, axis_bounds=None) -> float:
+    """Estimate width needed for y-axis value tick labels across all subplots, whose configured value axes are
+    *axis_bounds*."""
     finite = [part for sub in subplots if (part := sub.values[np.isfinite(sub.values)]).size]
+    finite += [np.asarray(bounds, dtype=float) for bounds in axis_bounds or () if bounds and None not in bounds]
     if not finite:
         return MIN_VALUE_LABEL_WIDTH
     lowest, highest = min(part.min() for part in finite), max(part.max() for part in finite)
@@ -105,6 +107,7 @@ def _compute_line_layout(
     base_width: float,
     subplot_height: float,
     axis_tick_format,
+    axis_bounds=None,
 ) -> LineLayoutParams:
     """Layout parameters shared by every file of a plot: they come from ALL its *subplots*, so that every file uses
     identical margins."""
@@ -117,7 +120,7 @@ def _compute_line_layout(
                            for items in legends)
         legend_height = max(map(len, legends)) * LEGEND_ENTRY_HEIGHT + LEGEND_PADDING
     return LineLayoutParams(
-        value_label_width=_estimate_value_label_width(subplots, axis_tick_format),
+        value_label_width=_estimate_value_label_width(subplots, axis_tick_format, axis_bounds),
         legend_width=legend_width,
         base_width=base_width,
         subplot_height=subplot_height,

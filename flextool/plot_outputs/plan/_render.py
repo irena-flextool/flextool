@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from flextool.plot_outputs.axis_helpers import _subplot_axis_bounds
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area, plan_legend_room
 from flextool.plot_outputs.format_helpers import DrawnTable
 from flextool.plot_outputs.ordering import ordered_keys
@@ -122,9 +123,16 @@ def build_figure_from_plan(
     if not batch_indices:
         return None
 
+    # Settings with a value per subplot count the subplots of the planned file that a page came from.
+    offset = plan.page_offsets[file_index] if plan.page_offsets else 0
+
+    def of_page(setting):
+        return setting[offset:] if isinstance(setting, list) and len(setting) > 1 else setting
+
     # The axis labels of this file (per-file labels when the units differ by file).
-    xlabel = _file_xlabel(plan, file_index)
-    ylabel = _file_ylabel(plan, file_index)
+    xlabel = of_page(_file_xlabel(plan, file_index))
+    ylabel = of_page(_file_ylabel(plan, file_index))
+    axis_tick_format = of_page(plan.axis_tick_format)
     title = file_title(plan, file_index)
 
     # Reconstruct layout
@@ -148,11 +156,11 @@ def build_figure_from_plan(
     else:
         return None
 
-    # Per-subplot bounds of a page keep the subplots of the planned file the page came from.
-    axis_bounds = plan.axis_bounds
-    offset = plan.page_offsets[file_index] if plan.page_offsets else 0
-    if offset and axis_bounds and len(axis_bounds) > 1:
-        axis_bounds = list(axis_bounds[offset:]) + [None] * offset
+    # The configured value axis of each subplot (None: not configured)
+    bounds = plan.axis_bounds
+    if offset and bounds and len(bounds) > 1:
+        bounds = [*bounds[offset:], *[None] * offset]
+    axis_bounds = [_subplot_axis_bounds(bounds, i) for i in range(len(batch_indices))]
 
     # The columns that the files of the plot make room for a legend beside
     room = plan_legend_room(plan, max(min(subplots_per_row, len(batch_indices)), 1))
@@ -160,10 +168,11 @@ def build_figure_from_plan(
     # Build the figure
     if plan.chart_type != 'bar':
         # The time axis spans the rows of the window that hold data (a window reaching past the data's end does not
-        # widen it); its value axes are those of the full timeline, so they stay when the window moves.
+        # widen it).  A value axis that is not configured is that of the full timeline, so it stays when the window moves.
         window = slice(None) if plot_rows is None else slice(*plot_rows)
         if plot_rows is not None and plan.subplot_y_ranges:
-            axis_bounds = [plan.subplot_y_ranges[i] for i in batch_indices]
+            axis_bounds = [configured if configured and configured[0] != configured[1] else plan.subplot_y_ranges[i]
+                           for configured, i in zip(axis_bounds, batch_indices, strict=True)]
         build, more = ((_build_stack_figure, {'bars': plan.time_bars, 'category': plan.color_category,
                                                 'positive_items': positive_items(plan)})
                        if plan.chart_type == 'stack' else (_build_lines_figure, {}))
@@ -172,7 +181,7 @@ def build_figure_from_plan(
             subplot_data(plan, batch_indices, window), title, plan.time_index_values[window],
             subplots_per_row, plan.legend_position,
             xlabel, ylabel,
-            axis_bounds, plan.axis_tick_format,
+            axis_bounds, axis_tick_format,
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             period_labels=periods and periods[window],
@@ -185,7 +194,7 @@ def build_figure_from_plan(
         bar_subplots(plan, batch_indices), title,
         subplots_per_row, plan.legend_position,
         xlabel, ylabel,
-        axis_bounds, plan.axis_tick_format,
+        axis_bounds, axis_tick_format,
         plan.always_include_zero_in_axis,
         layout, plan.shared_color_map,
         bar_levels=plan.row_levels,
