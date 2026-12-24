@@ -165,7 +165,7 @@ def test_reported_results_are_the_y2030_investment_and_dispatch(runs, scenario):
     assert set(cohorts["solve"]) == {INVEST_SOLVE[scenario]}
     annual = _csv(csv, "annualized_costs__d.csv")
     assert [(r["period"], float(r["investment"])) for r in annual.iter_rows(named=True)] == [("y2030", x1 * 0.1)]
-    discounted = {r["category"]: float(r["0"]) for r in _csv(csv, "costs_discounted.csv").iter_rows(named=True)}
+    discounted = {r["category"]: float(r["value"]) for r in _csv(csv, "costs_discounted.csv").iter_rows(named=True)}
     assert discounted["investment"] == pytest.approx(x1 * 0.5)
     flows = _csv(csv, "unit__outputNode__dt.csv").slice(1)          # row 1 names the node
     assert [(r["solve"], r["period"], r["time"], float(r["new_plant"])) for r in flows.iter_rows(named=True)] \

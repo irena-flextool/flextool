@@ -62,7 +62,7 @@ def reserved_sheet_names() -> set[str]:
     return set(RESERVED_SHEET_NAMES)
 
 
-def _as_frame(df) -> pd.DataFrame:
+def as_frame(df) -> pd.DataFrame:
     """A Series as a one-column frame (named ``value`` when unnamed), a frame unchanged."""
     if isinstance(df, pd.Series):
         return df.to_frame(name=df.name if df.name is not None else "value")
@@ -280,7 +280,7 @@ def write_excel_with_metadata(excel_path, sheets, ctx=None) -> None:
     for sheet_name, raw_key, df in sheets:
         if sheet_name.lower() in RESERVED_SHEET_NAMES:
             raise ValueError(f"The sheet name '{sheet_name}' is used by the workbook itself.")
-        df = _as_frame(df)
+        df = as_frame(df)
         measures = _measures(raw_key, df, ctx)
         extra = _row_unit_columns(raw_key, df, ctx) if ctx is not None else []
         prepared.append((sheet_name, raw_key, df, measures, extra))

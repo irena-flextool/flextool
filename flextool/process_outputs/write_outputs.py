@@ -15,7 +15,7 @@ from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOL
 
 from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
 from flextool.process_outputs._sheet_names import excel_sheet_name
-from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._excel_writer import as_frame, reserved_sheet_names, write_excel_with_metadata
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, period_solve_labels
 from flextool.process_outputs._output_meta import (
@@ -136,30 +136,17 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
 def _replay_table(path: str) -> "pd.DataFrame | pd.Series | pd.Index":
     """A result table read back from its parquet in the shape the solve held it (the parquet writer below
     prepends a ``scenario`` level to a frame or Series and a ``scenario`` column to an Index): a Series stays a
-    Series also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
+    Series (without a name) also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
     loses its ``scenario`` level."""
     df = read_lean_parquet(path)
     if list(df.columns.names) == ['scenario']:
-        return df.squeeze(axis='columns')
+        return df.squeeze(axis='columns').rename(None)
     if df.columns.nlevels == 1:
         dims = df.drop(columns='scenario')
         if dims.shape[1] == 1:
             return pd.Index(dims.iloc[:, 0], name=dims.columns[0])
         return pd.MultiIndex.from_frame(dims)
     return df.droplevel('scenario', axis=1)
-
-
-def _frame_axes(df) -> tuple[list, list]:
-    """Return ``(index_level_names, measure_columns)`` for a DataFrame or
-    Series — the dimension + measure axes the CSV datapackage describes.
-
-    A Series (e.g. a single-value summary row) has its ``name`` as its one
-    measure column, ``'value'`` when unnamed.
-    """
-    index_names = list(df.index.names)
-    if isinstance(df, pd.Series):
-        return index_names, [df.name if df.name is not None else 'value']
-    return index_names, list(df.columns)
 
 
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
@@ -960,10 +947,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         write_plot_files(plots, plot_dir, plot_rows, delete_existing_plots=not single_result,
                          plot_file_format=plot_file_format, only_first_file=only_first_file,
                          write_plot_data=plot_data_wanted(write_plot_data, color_path), failures=viewer_failures)
-        # The CSV and Excel files and the results database of a run with plots are written from frames only.
-        results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
 
         start = log_time('Plotted figures', start, timing_recorder)
+
+    # The CSV and Excel files and the results database are written from frames: a total per category is one column.
+    results = {k: as_frame(v) for k, v in results.items()}
 
     # Write to csv
     if 'csv' in write_methods:
@@ -987,9 +975,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         unit_rows: list[dict] = []
 
         def _describe_csv(table_name, csv_filename, frame, written):
-            index_names, measure_cols = _frame_axes(frame)
+            index_names, measure_cols = list(frame.index.names), list(frame.columns)
             header = list(written.columns)
-            rows = frame.index if isinstance(frame, pd.DataFrame) else None
+            rows = frame.index
             dp_resources.append(datapackage_resource(
                 table_name, csv_filename, index_names, measure_cols, header=header, ctx=unit_ctx, rows=rows))
             unit_rows.extend(units_rows(

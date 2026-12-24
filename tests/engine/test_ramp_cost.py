@@ -140,7 +140,7 @@ def test_both_directions_charged_first_step_free(tmp_path_factory) -> None:
     share = float(utf8(fd.p_period_share.frame).filter(pl.col("d") == "p2020")["value"][0])
     assert step.solution.obj - without.solution.obj == pytest.approx(1200.0 * infl / share, rel=1e-6)
     with open(out / "costs_discounted.csv", encoding="utf-8", newline="") as fh:
-        system = {r["category"]: float(r["0"]) for r in csv.DictReader(fh)}
+        system = {r["category"]: float(r["value"]) for r in csv.DictReader(fh)}
     with open(out / "cost_unit_discounted__d.csv", encoding="utf-8", newline="") as fh:
         unit = [r for r in csv.DictReader(fh) if r["unit"] == PLANT]
     discount = sum(system.values()) * 1e6 / step.solution.obj
