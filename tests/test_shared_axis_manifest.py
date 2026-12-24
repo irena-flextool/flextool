@@ -292,7 +292,7 @@ class TestWrite:
 
         assert len(seen_tmp_paths) == 1
         parquet = tmp_path / "output_parquet"
-        leftover = list(parquet.glob("axis_bounds_*.tmp"))
+        leftover = list(parquet.glob("*.tmp"))
         assert leftover == []
 
     def test_empty_accumulator_does_not_create_file(self, tmp_path: Path):

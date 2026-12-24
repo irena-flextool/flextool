@@ -21,6 +21,7 @@ matplotlib.use('Agg')  # Use non-interactive backend
 import matplotlib.pyplot as plt
 
 from flextool import project_paths
+from flextool._atomic_write import retry_sharing
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.plot_outputs.color_template import plot_settings_write_plot_data
 from flextool.plot_outputs.config import (
@@ -94,7 +95,9 @@ def write_plot_files(plots: Collection[PlotFiles], plot_dir: str, plot_rows: tup
                      write_plot_data: bool = False, failures: ViewerFailures | None = None) -> None:
     """Draw the image files of *plots* (:func:`compute_all_plot_plans`) into the folder *plot_dir*.
 
-    When there is no plot because their plans failed (*failures*), the image files of an earlier run stay.
+    When there is no plot because their plans failed (*failures*), the image files of an earlier run stay.  A plot that
+    cannot be drawn does not stop the others: it is collected in *failures*, as is each file of an earlier run that cannot
+    be deleted (on Windows, open in another program); without *failures* they are raised at the end.
 
     Args:
         plot_rows: The rows (steps) a time chart is cut to
@@ -102,36 +105,52 @@ def write_plot_files(plots: Collection[PlotFiles], plot_dir: str, plot_rows: tup
         only_first_file: Only the first file of each plot
         write_plot_data: Also write the data drawn in each file as a CSV with the same stem (:func:`plot_data_wanted`)
     """
-    if not plots and failures is not None and failures.failures:
-        logger.warning("No plot could be drawn (errors below); image files in %s are those of an earlier run.", plot_dir)
+    collected = failures if failures is not None else ViewerFailures(f"the plots in {plot_dir}")
+    if not plots and collected.failures:
+        logger.warning("No plot could be drawn (errors above); image files in %s are those of an earlier run.", plot_dir)
         return
+    kept: dict[Path, OSError] = {}      # the files of an earlier run that could not be deleted
     if delete_existing_plots:
-        for filename in os.listdir(plot_dir):
-            file_path = os.path.join(plot_dir, filename)
-            if filename != 'config.yaml' and os.path.isfile(file_path):
-                os.remove(file_path)
+        for path in Path(plot_dir).iterdir():
+            if path.name != 'config.yaml' and path.is_file():
+                try:
+                    retry_sharing(path.unlink, missing_ok=True)
+                except OSError as exc:
+                    kept[path] = exc
 
     skipped_files = 0
     for name, cfg, plans in plots:
-        drawn = file_figures(plans, rows_window(cfg, plot_rows), write_plot_data)
-        if only_first_file:
-            figures = list(islice(drawn, 1))
-            skipped_files += max(0, sum(plan.total_file_count for plan in plans) - 1)
-        else:
-            figures = list(drawn)
-        for fig_idx, (_title, fig) in enumerate(figures, start=1):
-            filepath = generate_split_filename(
-                name, plot_dir, plot_file_format,
-                file_idx=fig_idx if len(figures) > 1 else None,
-                needs_split=(len(figures) > 1),
-            )
-            fig.savefig(filepath)
-            if write_plot_data:
-                write_plot_data_csv(fig, filepath)
-            plt.close(fig)
+        with collected.item(f"the image files of the plot '{name}'"):
+            drawn = file_figures(plans, rows_window(cfg, plot_rows), write_plot_data)
+            if only_first_file:
+                figures = list(islice(drawn, 1))
+                skipped_files += max(0, sum(plan.total_file_count for plan in plans) - 1)
+            else:
+                figures = list(drawn)
+            for fig_idx, (_title, fig) in enumerate(figures, start=1):
+                filepath = Path(generate_split_filename(
+                    name, plot_dir, plot_file_format,
+                    file_idx=fig_idx if len(figures) > 1 else None,
+                    needs_split=(len(figures) > 1),
+                ))
+                try:
+                    fig.savefig(filepath)
+                except BaseException:
+                    if filepath not in kept:            # half a picture
+                        filepath.unlink(missing_ok=True)
+                    raise
+                kept.pop(filepath, None)
+                if write_plot_data:
+                    write_plot_data_csv(fig, filepath)
+                plt.close(fig)
+    for path, exc in kept.items():
+        with collected.item(f"a plot folder without '{path.name}' (a file of an earlier run, still beside the new ones)"):
+            raise exc
 
     if skipped_files:
         logger.warning("'Just one file per plot' active \u2014 %d file(s) not plotted.", skipped_files)
+    if failures is None:
+        collected.raise_collected()
 
 
 def _plot_files(plot_settings: dict, plans: dict[tuple[str, str], list[PlotPlan]]) -> list[PlotFiles]:

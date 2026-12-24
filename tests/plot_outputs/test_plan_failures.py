@@ -153,3 +153,38 @@ def test_an_empty_table_is_a_result_of_the_run(tmp_path, monkeypatch):
     tables = _plot_tables({"b_d_e": empty}, {"S": tmp_path / "S"}, RowMerges())
     assert compute_all_plot_plans(tables, {**_settings(default=BARS), "a_d_e": {}, "c_d_e": BARS}, active_settings=["default"]) == []
     assert noted == [("W-0406", ["a_d_e", "c_d_e"])]
+
+
+def test_a_plot_that_fails_while_it_is_drawn_costs_its_own_images(tmp_path, caplog):
+    """``axis_bounds: [0, null]`` passes the planner and fails at the axis of the figure.  The other table's images are drawn,
+    the earlier run's are gone, and the failure is in the log at once, not only when the call ends."""
+    settings = _settings(default=BARS)
+    settings["a_d_e"]["default"]["axis_bounds"] = [0, None]
+    images, failed, _ = _run(tmp_path, _tables(), settings)
+    assert images == ["b_default.png"]
+    assert failed == ["the image files of the plot 'a_default'"]
+    assert [r.levelname for r in caplog.records if "a_default" in r.getMessage()] == ["ERROR"]
+
+
+def test_an_image_of_an_earlier_run_that_cannot_be_deleted_is_named(tmp_path, monkeypatch):
+    """``old.png`` is open in another program and stays beside the new images; ``a_default.png``, open too, is written anew,
+    so nothing of the earlier run is left in it."""
+    from pathlib import Path
+
+    unlink = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: (
+        _raise() if self.name in ("old.png", "a_default.png") else unlink(self, *a, **k)))
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS), old=("old.png", "a_default.png", "gone.png"))
+    assert images == ["a_default.png", "b_default.png", "old.png"]
+    assert len(failed) == 1 and "'old.png'" in failed[0] and "earlier run" in failed[0]
+
+
+def test_without_a_collector_the_failures_are_raised_after_the_last_plot(tmp_path):
+    from flextool.common_utils.viewer_failures import ViewerFilesFailed
+
+    settings = _settings(default=BARS)
+    settings["a_d_e"]["default"]["axis_bounds"] = [0, None]
+    plots = compute_all_plot_plans(_tables(), settings, active_settings=("default",))
+    with pytest.raises(ViewerFilesFailed, match="a_default"):
+        write_plot_files(plots, str(tmp_path))
+    assert [p.name for p in tmp_path.iterdir()] == ["b_default.png"]

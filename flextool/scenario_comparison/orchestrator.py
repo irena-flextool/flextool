@@ -503,17 +503,18 @@ def run(
     if dispatch_plots:
         if combined_mapping_dfs:
             print("\nGenerating dispatch plots...")
-            create_dispatch_plots(
-                results, mappings, plot_dir,
-                scenarios=dispatch_scenarios,
-                write_xlsx=write_dispatch_xlsx,
-                break_times=scenario_break_times,
-                plot_rows=plot_rows,
-                debug=debug,
-                settings_path=color_path,
-                write_plot_data=write_plot_data,
-                unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
-            )
+            with viewer_failures.item("the dispatch plots"):
+                create_dispatch_plots(
+                    results, mappings, plot_dir,
+                    scenarios=dispatch_scenarios,
+                    write_xlsx=write_dispatch_xlsx,
+                    break_times=scenario_break_times,
+                    plot_rows=plot_rows,
+                    debug=debug,
+                    settings_path=color_path,
+                    write_plot_data=write_plot_data,
+                    unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
+                )
         else:
             print("Warning: Cannot generate dispatch plots - missing dispatch mappings")
 

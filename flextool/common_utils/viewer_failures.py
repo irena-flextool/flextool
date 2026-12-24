@@ -1,8 +1,8 @@
 """The result viewer's files (the plot plans) and the plots that could not be made: collected, then reported.
 
 They are aids: the results themselves are complete without them.  A failure in one is collected with
-:meth:`ViewerFailures.item`, the run or the comparison goes on writing everything else, and
-:meth:`ViewerFailures.raise_collected` then reports every collected failure at error level and raises
+:meth:`ViewerFailures.item`, which reports it at error level at once (so it is seen also when something later stops the
+run), the run or the comparison goes on writing everything else, and :meth:`ViewerFailures.raise_collected` then raises
 :class:`ViewerFilesFailed`, so the command ends with a non-zero exit and the GUI and the command line show the run
 as failed.
 """
@@ -28,7 +28,7 @@ class ViewerFilesFailed(RuntimeError):
 
     @property
     def summary(self) -> str:
-        """One line for a command's last message, after :meth:`ViewerFailures.raise_collected` logged each failure."""
+        """One line for a command's last message, after :meth:`ViewerFailures.item` logged each failure."""
         return (f"{self.context}: {len(self.failures)} plot(s) or result viewer file(s) could not be written (errors above); "
                 f"the other outputs were written.")
 
@@ -42,18 +42,16 @@ class ViewerFailures:
 
     @contextmanager
     def item(self, what: str) -> Iterator[None]:
-        """Run the block that writes viewer file *what*; a failure in it is collected (its traceback at DEBUG)."""
+        """Run the block that writes viewer file *what*; a failure in it is reported at error level (its traceback
+        at DEBUG) and collected."""
         try:
             yield
-        except Exception as exc:  # any failure of a viewer file: collected here, reported by raise_collected
+        except Exception as exc:  # any failure of a viewer file: collected here, raised by raise_collected
+            logger.error("%s: %s could not be written: %s: %s", self.context, what, type(exc).__name__, exc)
             logger.debug("%s: %s could not be written", self.context, what, exc_info=True)
             self.failures.append((what, exc))
 
     def raise_collected(self) -> None:
-        """Report each collected failure at error level and raise :class:`ViewerFilesFailed`; nothing collected:
-        return."""
-        if not self.failures:
-            return
-        for what, exc in self.failures:
-            logger.error("%s: %s could not be written: %s: %s", self.context, what, type(exc).__name__, exc)
-        raise ViewerFilesFailed(self.context, self.failures)
+        """Raise :class:`ViewerFilesFailed` with the collected failures, if there are any."""
+        if self.failures:
+            raise ViewerFilesFailed(self.context, self.failures)
