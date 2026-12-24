@@ -13,7 +13,7 @@ import polars as pl
 
 from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
 from flextool.plot_outputs.color_template import load_color_template
-from flextool.plot_outputs.config import PlotConfig, default_axis_label_for
+from flextool.plot_outputs.config import PlotConfig, drawn_axis_label_for
 from flextool.plot_outputs.dimension_rules import (
     RuledTable, apply_dimension_rules, file_period, is_time_chart, level_letters, with_timeline_gaps,
 )
@@ -41,7 +41,8 @@ def member_plans(
 ) -> list[tuple[str | None, PlotPlan]] | None:
     """``(file member name, plan)`` of every file member of the plot *cfg* of the result *table* ('f' rule; one
     ``(None, plan)`` without it); a time chart over the full timeline.  Members without data have no plan; ``None`` when the result
-    has nothing to plot with *cfg*.  Without a label, the value axis shows the unit of the result table.
+    has nothing to plot with *cfg*.  Without a label, the value axis shows the unit of the result table when it is
+    that of the drawn values (:func:`~flextool.plot_outputs.config.drawn_axis_label_for`).
 
     *breaks* and *period_weights* as in :func:`~flextool.plot_outputs.dimension_rules.apply_dimension_rules`; *result_key*
     and *unit_ctx* fill the unit tokens of the axis labels per subplot.
@@ -56,10 +57,9 @@ def member_plans(
     if ruled is None:
         return None
     value_axis = 'ylabel' if time_chart or cfg.bar_orientation == 'vertical' else 'xlabel'
-    if getattr(cfg, value_axis) is None and result_key:
-        # The 'y' sum over the periods of an annual amount ('a': the unit of the total) is no longer per year.
-        total = not time_chart and _sums_the_years(table, cfg)
-        cfg = replace(cfg, **{value_axis: default_axis_label_for(result_key, 'a' if total else None)})
+    if getattr(cfg, value_axis) is None and result_key and cfg.multiply_by is None:
+        _, rules = level_letters(cfg, table.row_levels, table.column_levels)
+        cfg = replace(cfg, **{value_axis: drawn_axis_label_for(result_key, dict(zip(table.labels.levels, rules)))})
     if cfg.multiply_by is not None:
         ruled = replace(ruled, values=ruled.values * cfg.multiply_by)
     title = plot_title(plot_name, ruled.summed, ruled.averaged)
@@ -96,12 +96,6 @@ def member_plans(
             plan = _bar_plan(part, own_title, cfg, bounds, color_level, colors, own_labeler)
         plans.append((name, plan))
     return plans
-
-
-def _sums_the_years(table: LongTable, cfg: PlotConfig) -> bool:
-    """Whether *cfg* sums the periods of *table* with the years they represent."""
-    _, rules = level_letters(cfg, table.row_levels, table.column_levels)
-    return any(level == 'period' and rule == 'y' for level, rule in zip(table.row_levels, rules, strict=False))
 
 
 def _with_values(ruled: RuledTable, *, rows: bool) -> RuledTable:

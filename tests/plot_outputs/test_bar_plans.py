@@ -317,3 +317,45 @@ def test_an_edit_that_reorders_the_files_makes_a_plan_stale(tmp_path, rules) -> 
     settings = _settings(tmp_path, "entities:\n  node:\n    n2: '#00ff00'\n    n1: '#ff0000'\n")
     assert not plan_order_is_current(plan, settings)
     assert _plan(df, dims, rules, settings).batch_titles == ["test \u2014 n2", "test \u2014 n1"]
+
+
+@pytest.mark.parametrize(("table", "dims", "rules", "more", "unit"), [
+    # Annual amounts (MWh/a): times the years and summed a total, averaged still per year; a plain sum is neither.
+    ("unit_outputNode_d_ee", "d_ee", "y_bu", {}, "MWh"),
+    ("unit_outputNode_d_ee", "d_ee", "z_bu", {}, "MWh/a"),
+    ("unit_outputNode_d_ee", "d_ee", "a_bu", {}, "MWh/a"),
+    ("unit_outputNode_d_ee", "d_ee", "m_bu", {}, None),
+    # Summed over the nodes they are per year still.
+    ("unit_outputNode_d_ee", "d_ee", "b_em", {}, "MWh/a"),
+    # Discounted costs (M CUR) add up over the periods, and are no amounts per year to weight.
+    ("costs_discounted_d_p", "d_p", "m_b", {}, "M CUR"),
+    ("costs_discounted_d_p", "d_p", "y_b", {}, None),
+    # Power (MW) does not add up over periods, prices add up over nothing.
+    ("unit_online_average_d_e", "d_e", "m_b", {}, None),
+    ("node_prices_d_e", "d_e", "b_m", {}, None),
+    # The columns have different units.
+    ("nodeGroup_gd_p", "d_p", "b_u", {}, None),
+    # The numbers are scaled, the unit would not be.
+    ("unit_outputNode_d_ee", "d_ee", "b_eu", {"multiply_by": 0.001}, None),
+    # The user's own label on the other axis changes nothing.
+    ("unit_outputNode_d_ee", "d_ee", "b_eu", {"ylabel": "MWh (annualized)"}, "MWh/a"),
+])
+def test_a_unit_is_shown_only_when_it_is_that_of_the_bars(table, dims, rules, more, unit) -> None:
+    df = _table(UNITS, ["unit", "node"]) if dims == "d_ee" else _table({"a": [1, 2], "b": [3, 4]}, ["item"])
+    cfg = PlotConfig(map_dimensions_for_plots=[dims, rules], **more)
+    assert compute_live_plan(df, cfg, "test", result_key=table).xlabel == unit
+
+
+def test_a_time_chart_shows_the_unit_of_its_steps_only() -> None:
+    """MW per step: summed over the periods, or scaled, it is no longer MW; a line per period and step is."""
+    index = pd.MultiIndex.from_tuples([(p, t) for p in ("p1", "p2") for t in ("t1", "t2")], names=["period", "time"])
+    df = pd.DataFrame({("u", "n"): [1.0, 2, 3, 4]}, index=index).rename_axis(columns=["unit", "node"])
+
+    def label(rules: str, **more) -> str | None:
+        cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", rules], **more)
+        return compute_live_plan(df, cfg, "test", result_key="unit_outputNode_dt_ee").ylabel
+    assert label("tt_lu") == "MW"
+    assert label("at_lu") == "MW"
+    assert label("mt_lu") is None
+    assert label("yt_lu") is None
+    assert label("tt_lu", multiply_by=0.001) is None

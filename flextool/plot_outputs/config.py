@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 # Dimension rule characters come from templates/default_plots.yaml and must remain unchanged.
@@ -146,6 +147,32 @@ def default_axis_label_for(result_key: str, variant_letter: str | None = None) -
     if unit is None:
         return None
     return _unit_template(result_key, variant_letter) or unit
+
+
+#: The kinds of quantity (``_output_meta.Semantics``) that add up over periods and steps.
+_AMOUNTS = frozenset({"per_step", "per_period", "horizon", "discounted"})
+
+
+def drawn_axis_label_for(result_key: str, rules: Mapping[str, str]) -> str | None:
+    """The unit of the values that a plot with *rules* (level -> rule letter) draws from the table *result_key*, as
+    :func:`default_axis_label_for` writes it, or ``None`` when it is not certainly the unit of the table: a missing unit is
+    better than a wrong one.
+
+    A mean keeps the unit.  Amounts add up over anything; the sum of annual amounts over the periods is a total when each
+    counts the years it represents ('y'), and nothing with a unit when not; power and stocks add up over entities, not over
+    time; prices over nothing.  The columns of a mixed table have several units."""
+    from flextool.process_outputs._output_meta import result_key_summary
+
+    summary = result_key_summary(result_key)
+    if summary is None or "; " in summary[0]:
+        return None
+    unit, semantics, _ = summary
+    over_time = {rules[level] for level in ("period", "time") if level in rules}
+    if "y" in over_time:
+        return default_axis_label_for(result_key, "a") if unit.endswith("/a") else None
+    if "m" in over_time and semantics not in _AMOUNTS or "m" in rules.values() and semantics == "price":
+        return None
+    return default_axis_label_for(result_key)
 
 
 def _unit_template(result_key: str, variant_letter: str | None) -> str | None:
