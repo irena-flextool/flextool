@@ -196,3 +196,36 @@ def test_the_plot_data_csv_tells_empty_from_zero() -> None:
 
     plan = _plan(_table({"a": [5, EMPTY], "b": [0, 3]}, ["unit"]), "d_e", "b_e")
     assert plot_data_rows(subplot_tables(plan, [0])) == [["period", "a", "b"], ["p2", "5", "0"], ["p10", "", "3"]]
+
+
+# ---------------------------------------------------------------------------
+#  Colours over the files of a plot
+# ---------------------------------------------------------------------------
+
+TAB10 = matplotlib.colormaps["tab10"].colors
+
+
+def _files(df: pd.DataFrame, dimensions: str, rules: str, **cfg) -> list:
+    from flextool.plot_outputs.plan import compute_member_plans
+
+    return compute_member_plans(df, PlotConfig(map_dimensions_for_plots=[dimensions, rules], **cfg), "test")
+
+
+def test_an_item_has_one_colour_in_all_files() -> None:
+    """File n1 has the units a and c, n2 the units b and c: a, b, c take the palette's first three colours."""
+    df = _table({("a", "n1"): [1, 1], ("c", "n1"): [1, 1], ("b", "n2"): [1, 1], ("c", "n2"): [1, 1]}, ["unit", "node"])
+    n1, n2 = _files(df, "d_ee", "b_sf", legend="shared")
+    assert n1.shared_color_map == {"a": TAB10[0], "c": TAB10[2]}
+    assert n2.shared_color_map == {"b": TAB10[1], "c": TAB10[2]}
+    joined = _plan(df, "d_ee", "b_sf", legend="shared")
+    assert joined.shared_color_map == {"a": TAB10[0], "b": TAB10[1], "c": TAB10[2]}
+
+
+def test_bars_coloured_by_the_entity_of_their_file() -> None:
+    """One file per group, each group in its own colour, also in the viewer's one plan with a page per group."""
+    df = _table({"g1": [1, 1], "g2": [2, 2]}, ["group"])
+    plans = _files(df, "d_g", "b_f", color_entity_class="group")
+    drawn = [{p.get_facecolor()[:3] for p in build_figure_from_plan(plan).axes[0].patches} for plan in plans]
+    assert drawn == [{TAB10[0]}, {TAB10[1]}]
+    joined = _plan(df, "d_g", "b_f", color_entity_class="group")
+    assert [{p.get_facecolor()[:3] for p in build_figure_from_plan(joined, i).axes[0].patches} for i in (0, 1)] == drawn

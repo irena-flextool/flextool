@@ -175,15 +175,10 @@ def compute_live_plan(
     if len(plans) == 1:
         return plans[0]
     plan = join_member_plans(plans)
-    if plan.chart_type != 'bar' and plan.shared_color_map:
+    if plan.shared_color_map:
         # One legend order for all pages; the colours are those of the members, which are given over the whole plot.
-        plan.shared_color_map = _time_legend_colors(plan, load_color_template(color_path))
+        rebuild_plan_color_map(plan, color_path)
     return plan
-
-
-def _time_legend_colors(plan: PlotPlan, template: dict) -> dict[str, tuple]:
-    return legend_colors(items_in_order(plan), plan.item_level_names, plan.color_category, plan.color_entity_class,
-                         template)
 
 
 def plan_order_is_current(plan: PlotPlan, color_path: Path | None = None) -> bool:
@@ -230,7 +225,8 @@ def rebuild_plan_color_map(
 
     template = load_color_template(color_path)
     if plan.chart_type != 'bar':
-        plan.shared_color_map = _time_legend_colors(plan, template)
+        plan.shared_color_map = legend_colors(items_in_order(plan), plan.item_level_names, plan.color_category,
+                                              plan.color_entity_class, template)
     elif plan.color_bar_level:
         labels = plan.level_orders[plan.color_bar_level].labels
         plan.shared_color_map = simple_bar_colors([label for label in labels if label in plan.shared_color_map],

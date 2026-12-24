@@ -18,7 +18,7 @@ from flextool.plot_outputs.dimension_rules import (
     RuledTable, apply_dimension_rules, file_period, is_time_chart, with_timeline_gaps,
 )
 from flextool.plot_outputs.long_table import LongTable, distinct
-from flextool.plot_outputs.plan._bar_plan import _bar_plan
+from flextool.plot_outputs.plan._bar_plan import _bar_plan, bar_colors
 from flextool.plot_outputs.plan._model import PlotPlan
 from flextool.plot_outputs.plan._time_plan import (
     _has_legend_colors, _item_positions, _stacked, _time_plan, legend_colors, timeline_gap_rows,
@@ -47,14 +47,14 @@ def member_plans(
     and *unit_ctx* fill the unit tokens of the axis labels per subplot.
     """
     template = load_color_template(color_path)
+    time_chart = is_time_chart(cfg)
     ruled = apply_dimension_rules(table, cfg, period_weights, breaks, template)
     if ruled is not None and cfg.skip_data_with_only_zeroes:
-        ruled = _with_values(ruled)
+        ruled = _with_values(ruled, rows=not time_chart)
         if not ruled.series:
             return None
     if ruled is None:
         return None
-    time_chart = is_time_chart(cfg)
     if time_chart and cfg.ylabel is None and result_key:
         cfg = replace(cfg, ylabel=default_axis_label_for(result_key))
     if cfg.multiply_by is not None:
@@ -71,6 +71,8 @@ def member_plans(
         if _has_legend_colors(cfg, item_levels):
             colors = legend_colors(ruled.ordered_keys(at_item), item_levels, cfg.color_category, cfg.color_entity_class,
                                    template)
+    else:
+        color_level, colors = bar_colors(ruled, cfg, template)
 
     at_file = ruled.levels_with('f')
     members = ruled.keys(at_file)
@@ -79,6 +81,8 @@ def member_plans(
         part = ruled.taking([i for i, m in enumerate(members) if m == member]) if at_file else ruled
         if not part.series:
             continue
+        if cfg.skip_data_with_only_zeroes and not time_chart:
+            part = _with_values(part, rows=True)
         name = '_'.join(member) if at_file else None
         own_title = f'{title} \u2014 {name}' if at_file else title
         own_labeler = labeler and labeler.for_file_member(member, [ruled.series_levels[i] for i in at_file])
@@ -86,14 +90,17 @@ def member_plans(
             part = with_timeline_gaps(part, breaks, timeline_gap_rows(cfg), file_period(ruled, at_file, member))
             plan = _time_plan(part, own_title, cfg, bounds, colors, own_labeler)
         else:
-            plan = _bar_plan(part, own_title, cfg, bounds, template, own_labeler)
+            plan = _bar_plan(part, own_title, cfg, bounds, color_level, colors, own_labeler)
         plans.append((name, plan))
     return plans
 
 
-def _with_values(ruled: RuledTable) -> RuledTable:
-    """*ruled* without the series that are zero or empty at every step (solver noise is exactly 0 in the results)."""
-    return ruled.taking(np.flatnonzero((np.abs(ruled.values) > 0).any(axis=0)).tolist())
+def _with_values(ruled: RuledTable, *, rows: bool) -> RuledTable:
+    """*ruled* without the series that are zero or empty throughout (solver noise is exactly 0 in the results), and with
+    *rows* also without such rows."""
+    filled = np.abs(ruled.values) > 0
+    ruled = ruled.taking(np.flatnonzero(filled.any(axis=0)).tolist())
+    return ruled.with_rows(filled.any(axis=1)) if rows else ruled
 
 
 def _shared_bounds(ruled: RuledTable, axis_bounds, include_zero: bool):

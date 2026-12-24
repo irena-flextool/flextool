@@ -10,7 +10,7 @@ import numpy as np
 from flextool.plot_outputs.color_template import order_labels_by_template
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import RuledTable
-from flextool.plot_outputs.legend_helpers import bar_legend_color_map, build_shared_color_map
+from flextool.plot_outputs.legend_helpers import _format_legend_labels, bar_legend_color_map, build_shared_color_map
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plan._model import (
     DEFAULT_MAX_ITEMS, LevelOrder, PlotPlan, Subplot, _chunks, _plan_axis_labels, _plan_frame, _summed_columns,
@@ -124,6 +124,39 @@ def simple_bar_colors(labels: list[str], entity_class: str, template: dict) -> d
                                   **hints)
 
 
+def _item_positions(ruled: RuledTable) -> list[int]:
+    """The series levels of the bars side by side, or without them of the stack parts."""
+    return ruled.levels_with('g') or ruled.levels_with('s')
+
+
+def bar_colors(ruled: RuledTable, cfg: PlotConfig, template: dict) -> tuple[str | None, dict[str, tuple] | None]:
+    """``(colour level, colours)`` of the bar chart *cfg* over all the files of the plot: the colour of each stack part or
+    bar side by side in legend order; for simple bars those of the labels on the level that carries the entity class of
+    the plot.  ``None`` when each subplot colours its bars on its own, or the bars have one colour."""
+    at_item, at_file = _item_positions(ruled), ruled.levels_with('f')
+    if at_item:
+        return None, bar_legend_color_map(
+            ruled.ordered_keys(at_item), [ruled.series_levels[i] for i in at_item], ruled.orders, cfg.legend,
+            color_template=template, category=cfg.color_category, entity_class=cfg.color_entity_class)
+    in_file = [ruled.series_levels[i] for i in at_file]
+    level = resolve_color_bar_level(
+        [*ruled.rows.columns, *(level for level in ruled.series_levels if level not in in_file), *in_file],
+        cfg.color_entity_class)
+    if level is None:
+        return None, None
+    present = set(_labels_on(ruled, level))
+    return level, simple_bar_colors([label for label in ruled.orders[level] if label in present], cfg.color_entity_class,
+                                    template)
+
+
+def _labels_on(ruled: RuledTable, level: str) -> list[str]:
+    """The labels of *ruled* on *level*, a level of the bar labels or of the series."""
+    if level in ruled.rows.columns:
+        return ruled.rows.get_column(level).to_list()
+    at = ruled.series_levels.index(level)
+    return [key[at] for key in ruled.series]
+
+
 def _bar_parts(title: str | None, rows: list[int], groups: list[tuple], max_items: int, n_groups: int, n_items: int,
                ) -> list[tuple[str | None, list[int], list[tuple]]]:
     """``(title, rows, groups)`` of the subplots that show the bar labels *rows* under each of the outer labels *groups*
@@ -149,19 +182,16 @@ def _bar_parts(title: str | None, rows: list[int], groups: list[tuple], max_item
     return out
 
 
-def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, template: dict,
-              axis_units: AxisLabeler | None) -> PlotPlan:
-    """The plan of *ruled* (the series of one file member of a bar chart).  *template*: the plot settings; *axis_units* fills
-    the unit tokens of the labels per subplot; without it they are filled for MWh nodes."""
-    at_sub, at_group, at_file = ruled.levels_with('u'), ruled.levels_with('e'), ruled.levels_with('f')
+def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color_level: str | None,
+              colors: dict[str, tuple] | None, axis_units: AxisLabeler | None) -> PlotPlan:
+    """The plan of *ruled* (the series of one file member of a bar chart).  *color_level* and *colors* as
+    :func:`bar_colors` gives them for the whole plot; the plan has the colours of its own labels.  *axis_units* fills the unit
+    tokens of the labels per subplot; without it they are filled for MWh nodes."""
+    at_sub, at_group, at_item = ruled.levels_with('u'), ruled.levels_with('e'), _item_positions(ruled)
     stacked = not ruled.levels_with('g')        # also without items: one bar per label
-    at_item = ruled.levels_with('s') if stacked else ruled.levels_with('g')
     level_names = ruled.series_levels
     subplot_levels, group_levels, item_levels = ([level_names[i] for i in at] for at in (at_sub, at_group, at_item))
     max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
-    if cfg.skip_data_with_only_zeroes:
-        ruled = ruled.with_rows((np.abs(ruled.values) > 0).any(axis=1))
-
     # The series that are drawn, {(subplot, outer label, item): its columns in ruled}; the columns of a series differ in
     # levels nothing is drawn by
     columns: dict[tuple[tuple, tuple, tuple], list[int]] = {}
@@ -173,12 +203,6 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, templ
     drawn = sorted(columns, key=lambda key: tuple(rank[part] for rank, part in zip(place, key, strict=True)))
     values = np.column_stack([_summed_columns(ruled.values[:, columns[key]]) for key in drawn])
 
-    color_level = None
-    if cfg.color_entity_class and not item_levels:
-        in_file = [level_names[i] for i in at_file]
-        color_level = resolve_color_bar_level(
-            [*ruled.rows.columns, *(level for level in level_names if level not in in_file), *in_file],
-            cfg.color_entity_class)
     at_color = level_names.index(color_level) if color_level in level_names and color_level not in group_levels else None
 
     subplots: list[Subplot] = []
@@ -199,16 +223,9 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, templ
                                           values[np.ix_(part, series)], color_label))
             held_columns.append([c for i in series for c in columns[drawn[i]]])
 
-    if color_level is not None:
-        labels = (ruled.rows.get_column(color_level).to_list() if color_level in ruled.rows.columns else
-                  [key[level_names.index(color_level)] for key in ruled.series])
-        present = set(labels)
-        colors = simple_bar_colors([label for label in ruled.orders[color_level] if label in present],
-                                   cfg.color_entity_class, template)
-    else:
-        colors = bar_legend_color_map(items, item_levels, ruled.orders, cfg.legend, color_template=template,
-                                      category=cfg.color_category, entity_class=cfg.color_entity_class)
-
+    if colors is not None:
+        own_labels = set(_format_legend_labels(items) if color_level is None else _labels_on(ruled, color_level))
+        colors = {label: color for label, color in colors.items() if label in own_labels}
     layout = _compute_bar_layout(drawings, item_levels, stacked, cfg.legend, cfg.base_length)
     file_batches = batch_bar_subplots(
         [len(sub.bars) * len(sub.groups) * (1 if stacked else len(sub.items)) for sub in drawings], cfg.subplots_per_row, cfg.max_subplots_per_file or len(drawings),
