@@ -114,6 +114,11 @@ def _text_size(text: str) -> tuple[float, float]:
     return box.x1, box.y1
 
 
+def label_length(value: float, value_fmt: str) -> float:
+    """How far the label of a bar that ends at *value* reaches beyond the bar, in inches along the label."""
+    return (_text_size(value_label_text(value, value_fmt))[0] + LABEL_PADDING + 2) / 72      # 2 points to the edge
+
+
 def labels_wider_than(lane: float, values: np.ndarray, value_fmt: str) -> bool:
     """Whether the label of one of *values* (NaN = empty) is wider than *lane* inches."""
     texts = {value_label_text(value, value_fmt) for value in values[~np.isnan(values)].tolist()}

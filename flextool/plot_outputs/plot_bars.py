@@ -24,7 +24,7 @@ from flextool.plot_outputs.legend_helpers import (
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plot_bars_detail import (
     BAR_GAP, BAR_HEIGHT, DEFAULT_SIMPLE_BAR_COLOR, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
-    _plot_grouped_bars, _plot_simple_bars, _plot_stacked_bars, labels_wider_than, mark_zeroes,
+    _plot_grouped_bars, _plot_simple_bars, _plot_stacked_bars, label_length, labels_wider_than, mark_zeroes,
 )
 from flextool.plot_outputs.subplot_helpers import BarLayoutParams, _calculate_grid_layout
 
@@ -453,7 +453,9 @@ def _make_room_for_value_labels(ax, horizontal: bool, bar_length: float, value_f
         if lo < 0:
             share, capped = room(lo)
             new_lo = min(new_lo, (lo - share * max(hi, 0)) / (1 - capped))
-        shares = [(value, room(value)[1]) for value in values[(values >= lo) & (values <= hi) & (values != 0)].tolist()]
+        # The other labels: by the size of their text
+        shares = [(value, min(0.9, label_length(value, value_fmt) / bar_length))
+                  for value in values[(values >= lo) & (values <= hi) & (values != 0)].tolist()]
         for _ in range(2):          # room on one side moves the bars of the other
             new_hi = max([new_hi, *(new_lo + (value - new_lo) / (1 - share) for value, share in shares if value > 0)])
             new_lo = min([new_lo, *(new_hi - (new_hi - value) / (1 - share) for value, share in shares if value < 0)])
