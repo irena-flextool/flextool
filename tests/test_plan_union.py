@@ -286,3 +286,24 @@ def test_scenarios_with_contradicting_steps_are_logged(tmp_path: pathlib.Path, c
         assert list(union.index) == [("p1", t) for t in ("t1", "t2", "t3")]
     messages = [r.getMessage() for r in caplog.records]
     assert len(messages) == 2 and all("rk: the compared scenarios" in m and "p1 | t1, p1 | t2" in m for m in messages)
+
+
+def test_tables_with_the_same_steps_are_merged_once(tmp_path: pathlib.Path, monkeypatch):
+    """A comparison has many tables over the same steps: the order is worked out for the first of them."""
+    from flextool.scenario_comparison import plan_union
+
+    merged = []
+    real = plan_union.merged_rows
+    monkeypatch.setattr(plan_union, "merged_rows", lambda sequences: merged.append(1) or real(sequences))
+    monkeypatch.setattr(plan_union, "_MERGES", plan_union.deque(maxlen=8))
+    steps = {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]}
+    for key in ("flow", "price"):
+        for name in steps:
+            _write_per_scenario_raw(tmp_path, name, key, _steps_table(name, steps[name]))
+    for key in ("flow", "price"):
+        assert list(union_raw_data(tmp_path, ["A", "B"], key).index) == [("p1", t) for t in ("t1", "t2", "t3")]
+    assert len(merged) == 1
+    _write_per_scenario_raw(tmp_path, "A", "other", _steps_table("A", ["t1", "t4"]))
+    _write_per_scenario_raw(tmp_path, "B", "other", _steps_table("B", ["t1", "t2", "t4"]))
+    assert list(union_raw_data(tmp_path, ["A", "B"], "other").index) == [("p1", t) for t in ("t1", "t2", "t4")]
+    assert len(merged) == 2

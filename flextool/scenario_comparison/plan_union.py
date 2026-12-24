@@ -26,9 +26,11 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+import numpy as np
 import pandas as pd
 
 from flextool import project_paths
@@ -243,13 +245,45 @@ def in_merged_order(union: pd.DataFrame, pieces: "list[pd.DataFrame | pd.Series]
     are in the order first seen, with a log line."""
     if all(piece.index.equals(union.index) for piece in pieces):
         return union
-    multi = isinstance(union.index, pd.MultiIndex)
-    rows, contradicted = merged_rows([list(p.index) if multi else [(label,) for label in p.index] for p in pieces])
-    # A row of n labels says where the orders part: at the level n.  Only time-like levels have an order to contradict.
-    contradicted = [row for row in contradicted if str(union.index.names[len(row) - 1]).lower() in TIME_LEVELS]
-    if contradicted:
+    merge = _merge_of(union.index, [piece.index for piece in pieces])
+    if merge.contradicted:
         logger.warning("%s: the compared scenarios have some rows in different orders (%s ...): they are shown in the "
-                       "order first seen", name, ", ".join(" | ".join(map(str, row)) for row in contradicted[:3]))
-    index = (pd.MultiIndex.from_tuples(rows, names=union.index.names) if multi
-             else pd.Index([label for label, in rows], name=union.index.name))
-    return union.reindex(index)
+                       "order first seen", name, ", ".join(" | ".join(map(str, row)) for row in merge.contradicted[:3]))
+    out = union.iloc[merge.take]
+    out.index = merge.index
+    return out
+
+
+class _Merge(NamedTuple):
+    """The merged row order of the scenarios' *pieces* and of their *union*: the *index*, the row of the union at each
+    place, and the rows whose time-like labels the scenarios order differently."""
+
+    union: pd.Index
+    pieces: list[pd.Index]
+    index: pd.Index
+    take: np.ndarray
+    contradicted: list[tuple]
+
+
+#: The merges made last.  The tables of a comparison mostly have the same few row orders (its steps, its periods), and the
+#: merge of long timelines takes much longer than telling that they are the same.
+_MERGES: deque[_Merge] = deque(maxlen=8)
+
+
+def _merge_of(union: pd.Index, pieces: list[pd.Index]) -> _Merge:
+    for merge in tuple(_MERGES):
+        if len(merge.pieces) == len(pieces) and _same(merge.union, union) and all(map(_same, merge.pieces, pieces)):
+            return merge
+    multi = isinstance(union, pd.MultiIndex)
+    rows, contradicted = merged_rows([list(p) if multi else [(label,) for label in p] for p in pieces])
+    index = (pd.MultiIndex.from_tuples(rows, names=union.names) if multi
+             else pd.Index([label for label, in rows], name=union.name))
+    # A row of n labels says where the orders part: at the level n.  Only time-like levels have an order to contradict.
+    merge = _Merge(union, pieces, index, union.get_indexer(index),
+                   [row for row in contradicted if str(union.names[len(row) - 1]).lower() in TIME_LEVELS])
+    _MERGES.append(merge)
+    return merge
+
+
+def _same(a: pd.Index, b: pd.Index) -> bool:
+    return len(a) == len(b) and a.names == b.names and a.equals(b)

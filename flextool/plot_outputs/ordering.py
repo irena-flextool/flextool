@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from heapq import heapify, heappop, heappush
-from itertools import groupby, pairwise
+from itertools import chain, groupby, pairwise
 
 from flextool.plot_outputs.color_template import template_label_order
 
@@ -137,50 +137,71 @@ def _in_blocks(sequence: Sequence[tuple]) -> bool:
 def _merged(sequences: Sequence[Sequence[tuple]]) -> tuple[list[tuple], list[tuple]]:
     """:func:`merged_rows` with the labels taken as they are: the topological order of the pairs of neighbours, the label
     first seen first among those that can come next."""
-    seen: dict[tuple, int] = {}
-    after: dict[tuple, set[tuple]] = {}
-    for sequence in sequences:
-        for label in sequence:
-            seen.setdefault(label, len(seen))
-            after.setdefault(label, set())
-        for a, b in pairwise(sequence):
+    labels = list(dict.fromkeys(chain.from_iterable(sequences)))
+    place = {label: i for i, label in enumerate(labels)}            # a label is its place in the order first seen
+    lines = [[place[label] for label in sequence] for sequence in sequences]
+    after: list[set[int]] = [set() for _ in labels]
+    for line in lines:
+        if len(line) == len(labels) and all(_ascending(line, other) for other in lines):
+            return [labels[i] for i in line], []                    # one sequence has every label, and the others agree
+        for a, b in pairwise(line):
             after[a].add(b)
-    group = {label: [label] for label in seen}
-    contradicted: list[tuple] = []
+    order = _topological(after)
+    if len(order) == len(labels):
+        return [labels[i] for i in order], []
+    # Some labels contradict each other: each such set takes one place, its labels as first seen.
+    group = list(range(len(labels)))
+    members = {}
     for component in _components(after):
-        component.sort(key=seen.__getitem__)
-        if len(component) > 1:
-            contradicted += component
-        for label in component:
-            group[label] = component
-    waits: dict[tuple, int] = {component[0]: 0 for component in group.values()}
-    links = {(group[a][0], group[b][0]) for a, bs in after.items() for b in bs if group[a] is not group[b]}
-    nexts: dict[tuple, list[tuple]] = {}
-    for a, b in links:
-        waits[b] += 1
-        nexts.setdefault(a, []).append(b)
-    ready = [(seen[label], label) for label, n in waits.items() if not n]
+        members[first := min(component)] = sorted(component)
+        for i in component:
+            group[i] = first
+    links: list[set[int]] = [set() for _ in labels]
+    for a, following in enumerate(after):
+        links[group[a]] |= {group[b] for b in following if group[b] != group[a]}
+    order = [i for first in _topological(links, members) for i in members[first]]
+    return [labels[i] for i in order], [labels[i] for i in sorted(
+        i for component in members.values() if len(component) > 1 for i in component)]
+
+
+def _ascending(line: Sequence[int], other: Sequence[int]) -> bool:
+    """Whether *other* has its labels in the order *line* has them."""
+    if line is other:
+        return True
+    at = [0] * len(line)
+    for i, label in enumerate(line):
+        at[label] = i
+    return all(at[a] < at[b] for a, b in pairwise(other))
+
+
+def _topological(after: Sequence[Collection[int]], nodes: Iterable[int] | None = None) -> list[int]:
+    """The numbers *nodes* (default: all) so that each comes before those in ``after[number]``, the smallest first among
+    those that can come next; numbers on or behind a cycle are left out."""
+    waits = [0] * len(after)
+    for following in after:
+        for b in following:
+            waits[b] += 1
+    ready = [i for i in (range(len(after)) if nodes is None else nodes) if not waits[i]]
     heapify(ready)
     out = []
     while ready:
-        _, first = heappop(ready)
-        out += group[first]
-        for label in nexts.get(first, ()):
-            waits[label] -= 1
-            if not waits[label]:
-                heappush(ready, (seen[label], label))
-    return out, sorted(contradicted, key=seen.__getitem__)
+        out.append(first := heappop(ready))
+        for b in after[first]:
+            waits[b] -= 1
+            if not waits[b]:
+                heappush(ready, b)
+    return out
 
 
-def _components(after: Mapping[tuple, Collection[tuple]]) -> list[list[tuple]]:
-    """The strongly connected components of the graph *after* (label -> the labels that follow it): labels in one
+def _components(after: Sequence[Collection[int]]) -> list[list[int]]:
+    """The strongly connected components of the graph *after* (number -> the numbers that follow it): numbers in one
     component come both before and after each other (Tarjan's algorithm, without recursion)."""
-    index: dict[tuple, int] = {}
-    low: dict[tuple, int] = {}
-    stack: list[tuple] = []
-    on_stack: set[tuple] = set()
+    index: dict[int, int] = {}
+    low: dict[int, int] = {}
+    stack: list[int] = []
+    on_stack: set[int] = set()
     out = []
-    for root in after:
+    for root in range(len(after)):
         if root in index:
             continue
         work = [(root, iter(after[root]))]
@@ -188,7 +209,7 @@ def _components(after: Mapping[tuple, Collection[tuple]]) -> list[list[tuple]]:
         stack.append(root)
         on_stack.add(root)
         while work:
-            label, following = work[-1]
+            node, following = work[-1]
             for other in following:
                 if other not in index:
                     index[other] = low[other] = len(index)
@@ -197,14 +218,14 @@ def _components(after: Mapping[tuple, Collection[tuple]]) -> list[list[tuple]]:
                     work.append((other, iter(after[other])))
                     break
                 if other in on_stack:
-                    low[label] = min(low[label], index[other])
+                    low[node] = min(low[node], index[other])
             else:
                 work.pop()
                 if work:
-                    low[work[-1][0]] = min(low[work[-1][0]], low[label])
-                if low[label] == index[label]:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
                     component = []
-                    while not component or component[-1] != label:
+                    while not component or component[-1] != node:
                         component.append(stack.pop())
                         on_stack.discard(component[-1])
                     out.append(component)
