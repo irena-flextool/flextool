@@ -275,9 +275,8 @@ def compute_live_plan(
         return plans[0]
     plan = join_member_plans(plans)
     if plan.chart_type != 'bar' and plan.shared_color_map:
-        # The members have their own legends: one legend order for all pages, each label in its colour.
-        colors = _time_legend_colors(plan, load_color_template(color_path))
-        plan.shared_color_map = {label: plan.shared_color_map[label] for label in colors}
+        # One legend order for all pages; the colours are those of the members, which are given over the whole plot.
+        plan.shared_color_map = _time_legend_colors(plan, load_color_template(color_path))
     return plan
 
 

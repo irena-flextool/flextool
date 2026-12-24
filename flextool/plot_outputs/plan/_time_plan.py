@@ -66,7 +66,11 @@ def time_member_plans(
     """
     template = load_color_template(color_path)
     ruled = apply_dimension_rules(table, cfg, period_weights, breaks, template)
-    if ruled is None or (cfg.skip_data_with_only_zeroes and not _with_values(ruled).series):
+    if ruled is not None and cfg.skip_data_with_only_zeroes:
+        ruled = _with_values(ruled)
+        if not ruled.series:
+            return None
+    if ruled is None:
         return None
     if cfg.ylabel is None and result_key:
         cfg = replace(cfg, ylabel=default_axis_label_for(result_key))
@@ -76,21 +80,30 @@ def time_member_plans(
     labeler = AxisLabeler.build(result_key, unit_ctx, lambda: table.labels, cfg)
     bounds = _shared_bounds(ruled, _normalize_axis_bounds(cfg.axis_bounds), cfg.always_include_zero_in_axis)
 
+    # An item has one colour in the whole plot, so also in all its files.
+    at_item = _item_positions(ruled)
+    item_levels = [ruled.series_levels[i] for i in at_item]
+    colors = (legend_colors(ruled.ordered_keys(at_item), item_levels, cfg.color_category, cfg.color_entity_class, template)
+              if _has_legend_colors(cfg, item_levels) else None)
+
     at_file = ruled.levels_with('f')
     members = ruled.keys(at_file)
     plans = []
     for member in ruled.ordered_keys(at_file) if at_file else [()]:
         part = ruled.taking([i for i, m in enumerate(members) if m == member]) if at_file else ruled
-        if cfg.skip_data_with_only_zeroes:
-            part = _with_values(part)
         if not part.series:
             continue
         part = with_timeline_gaps(part, breaks, timeline_gap_rows(cfg), file_period(ruled, at_file, member))
         name = '_'.join(member) if at_file else None
         own_labeler = labeler and labeler.for_file_member(member, [ruled.series_levels[i] for i in at_file])
-        plans.append((name, _time_plan(part, f'{title} \u2014 {name}' if at_file else title, cfg, bounds, template,
+        plans.append((name, _time_plan(part, f'{title} \u2014 {name}' if at_file else title, cfg, bounds, colors,
                                        own_labeler)))
     return plans
+
+
+def _item_positions(ruled: RuledTable) -> list[int]:
+    """The series levels the items are drawn by: the stack parts, or without them the lines."""
+    return ruled.levels_with('s') or ruled.levels_with('l')
 
 
 def _with_values(ruled: RuledTable) -> RuledTable:
@@ -210,12 +223,12 @@ def items_in_order(plan: PlotPlan) -> list[tuple]:
                         {level: order.labels for level, order in plan.level_orders.items()})
 
 
-def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, template: dict,
+def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colors: dict | None,
                axis_units: AxisLabeler | None) -> PlotPlan:
-    """The plan of *ruled* (the series of one file member).  *axis_units* fills the unit tokens of the labels per subplot;
+    """The plan of *ruled* (the series of one file member).  *colors*: the colours of all items of the plot in legend order;
+    the plan's legend has those of its own items.  *axis_units* fills the unit tokens of the labels per subplot;
     without it they are filled for MWh nodes."""
-    at_sub, at_stack = ruled.levels_with('u'), ruled.levels_with('s')
-    at_item = at_stack or ruled.levels_with('l')
+    at_sub, at_stack, at_item = ruled.levels_with('u'), ruled.levels_with('s'), _item_positions(ruled)
     subplot_levels = [ruled.series_levels[i] for i in at_sub]
     item_levels = [ruled.series_levels[i] for i in at_item]
     max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else _DEFAULT_MAX_ITEMS
@@ -226,6 +239,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, temp
     for i, (sub, item) in enumerate(zip(ruled.keys(at_sub), ruled.keys(at_item), strict=True)):
         columns.setdefault(sub, {}).setdefault(item, []).append(i)
     all_items = ruled.ordered_keys(at_item)
+    own_labels = {item_label(item) for item in all_items}
     for sub in ruled.ordered_keys(at_sub, cfg.subplot_order or ()):
         of_item = {item: columns[sub][item] for item in all_items if item in columns[sub]}
         largest = None
@@ -260,8 +274,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, temp
         series=series,
         subplot_levels=subplot_levels,
         subplots=subplots,
-        shared_color_map=(legend_colors(all_items, item_levels, cfg.color_category, cfg.color_entity_class, template)
-                          if _has_legend_colors(cfg, item_levels) else None),
+        shared_color_map=colors and {label: color for label, color in colors.items() if label in own_labels},
         level_orders={level: LevelOrder(ruled.kinds[level], ruled.orders[level])
                       for level in [*subplot_levels, *item_levels]},
         color_category=cfg.color_category,
