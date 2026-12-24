@@ -296,3 +296,24 @@ def test_a_level_with_one_label_needs_no_role() -> None:
 def test_x_adds_up_on_purpose() -> None:
     df = _table({("A", "u"): [1, 2], ("B", "u"): [3, 4]}, ["kind", "unit"])
     assert _plan(df, "d_pe", "b_xe").frame.rows() == [("p2", 4.0), ("p10", 6.0)]
+
+
+# ---------------------------------------------------------------------------
+#  An edit of the plot settings
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("rules", ["b_f", "tt_f"], ids=["bars", "time chart"])
+def test_an_edit_that_reorders_the_files_makes_a_plan_stale(tmp_path, rules) -> None:
+    """One file per node, n1 before n2; the plot settings then list n2: the pages are n2, n1, so the plan is out of date."""
+    from flextool.plot_outputs.plan import plan_order_is_current
+
+    df = _table({"n1": [1, 1], "n2": [2, 2]}, ["node"])
+    if rules != "b_f":
+        df.index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+    dims = "d_e" if rules == "b_f" else "dt_e"
+    settings = _settings(tmp_path, "entities:\n  node:\n    n1: '#ff0000'\n")
+    plan = _plan(df, dims, rules, settings)
+    assert plan.batch_titles == ["test \u2014 n1", "test \u2014 n2"] and plan_order_is_current(plan, settings)
+    settings = _settings(tmp_path, "entities:\n  node:\n    n2: '#00ff00'\n    n1: '#ff0000'\n")
+    assert not plan_order_is_current(plan, settings)
+    assert _plan(df, dims, rules, settings).batch_titles == ["test \u2014 n2", "test \u2014 n1"]

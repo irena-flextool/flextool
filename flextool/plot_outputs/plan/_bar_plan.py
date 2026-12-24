@@ -190,6 +190,7 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color
     at_sub, at_group, at_item = ruled.levels_with('u'), ruled.levels_with('e'), _item_positions(ruled)
     stacked = not ruled.levels_with('g')        # also without items: one bar per label
     level_names = ruled.series_levels
+    in_file = [level_names[i] for i in ruled.levels_with('f')]
     subplot_levels, group_levels, item_levels = ([level_names[i] for i in at] for at in (at_sub, at_group, at_item))
     max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
 
@@ -249,7 +250,7 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, color
         subplots=subplots,
         shared_color_map=colors,
         level_orders={level: LevelOrder(ruled.kinds[level], ruled.orders[level])
-                      for level in distinct([*ruled.rows.columns, *subplot_levels, *group_levels, *item_levels,
+                      for level in distinct([*in_file, *ruled.rows.columns, *subplot_levels, *group_levels, *item_levels,
                                              *([color_level] if color_level else [])]) if level in ruled.orders},
         color_category=cfg.color_category,
         color_entity_class=cfg.color_entity_class,

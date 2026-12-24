@@ -127,6 +127,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
     the plan's legend has those of its own items.  *axis_units* fills the unit tokens of the labels per subplot;
     without it they are filled for MWh nodes."""
     at_sub, at_stack, at_item = ruled.levels_with('u'), ruled.levels_with('s'), _item_positions(ruled)
+    in_file = [ruled.series_levels[i] for i in ruled.levels_with('f')]
     subplot_levels = [ruled.series_levels[i] for i in at_sub]
     item_levels = [ruled.series_levels[i] for i in at_item]
     max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else DEFAULT_MAX_ITEMS
@@ -174,7 +175,7 @@ def _time_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, colo
         subplots=subplots,
         shared_color_map=colors and {label: color for label, color in colors.items() if label in own_labels},
         level_orders={level: LevelOrder(ruled.kinds[level], ruled.orders[level])
-                      for level in [*subplot_levels, *item_levels]},
+                      for level in [*in_file, *subplot_levels, *item_levels]},
         color_category=cfg.color_category,
         color_entity_class=cfg.color_entity_class,
         axis_bounds=axis_bounds,

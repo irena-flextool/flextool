@@ -102,7 +102,7 @@ class PlotPlan:
     series: list[list[str]] = field(default_factory=list)
     subplot_levels: list[str] = field(default_factory=list)
     subplots: list[Subplot] = field(default_factory=list)
-    # The order of the labels of each level that is drawn: subplots, series and bar labels (subplot_order not counted).
+    # The order of the labels of each level that is drawn: files, subplots, series and bar labels (subplot_order not counted).
     level_orders: dict[str, LevelOrder] = field(default_factory=dict)
 
     # Visual config
