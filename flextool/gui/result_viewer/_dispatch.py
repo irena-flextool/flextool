@@ -5,6 +5,8 @@ A mixin of :class:`flextool.gui.result_viewer.ResultViewer`.
 """
 from __future__ import annotations
 
+import os
+
 import pandas as pd
 
 from flextool import project_paths
@@ -175,22 +177,25 @@ class DispatchMixin:
             return iid[len(_DISPATCH_GROUP_PREFIX):], None
         return None
 
-    def _results_stamp(self, scenario: str) -> tuple[int, int] | None:
-        """Which results the folder *scenario* holds: the time and size of its timeline breaks file, which a run writes after
-        all its tables; ``None`` while a run replaces them, and in results from before that file existed."""
+    def _results_stamp(self, scenario: str) -> dict[str, tuple[int, int]]:
+        """Which results the folder *scenario* holds: the time and size of each of its parquet files."""
+        folder = project_paths.parquet_dir(self._project_path) / scenario
         try:
-            stat = (project_paths.parquet_dir(self._project_path) / scenario / TIMELINE_BREAKS_FILE).stat()
-        except OSError:
-            return None
-        return stat.st_mtime_ns, stat.st_size
+            with os.scandir(folder) as entries:
+                files = [(e.name, e.stat()) for e in entries if e.name.endswith(".parquet")]
+        except OSError:                         # a file went while the folder was read: a run replaces them
+            return {}
+        return {name: (stat.st_mtime_ns, stat.st_size) for name, stat in sorted(files)}
 
     def _load_dispatch_data(self, scenario: str) -> bool:
-        """Load dispatch data for a scenario, again when it has been run again.  Returns True if successful."""
-        stamp = self._results_stamp(scenario)
-        if (self._dispatch_scenario == scenario and self._dispatch_mappings is not None
-                and stamp in (None, self._dispatch_stamps.get(scenario))):
-            return True  # Already loaded (and kept while a run replaces the files)
-        if stamp != self._dispatch_stamps.get(scenario, stamp):
+        """Load dispatch data for a scenario, again when its files have changed.  Returns True if successful."""
+        stamp, loaded = self._results_stamp(scenario), self._dispatch_stamps.get(scenario)
+        if self._dispatch_scenario == scenario and self._dispatch_mappings is not None:
+            # The timeline breaks are the last file a run writes: without them it is still replacing the files.
+            replacing = not stamp or (TIMELINE_BREAKS_FILE in loaded and TIMELINE_BREAKS_FILE not in stamp)
+            if stamp == loaded or replacing:
+                return True
+        if stamp != loaded:
             self._forget_dispatch_of(scenario)
 
         parquet_dir = project_paths.parquet_dir(self._project_path) / scenario
@@ -226,13 +231,16 @@ class DispatchMixin:
         self._dispatch_results = TimeSeriesResults.from_dict(combined)
 
         self._dispatch_scenario = scenario
-        self._dispatch_stamps[scenario] = stamp
+        if stamp != loaded:
+            self._dispatch_stamps[scenario] = stamp
         return True
 
     def _forget_dispatch_of(self, scenario: str) -> None:
-        """Drop what was kept of the earlier results of the folder *scenario*."""
+        """Drop what was kept of the earlier results of the folder *scenario*, also by the plots of the other modes."""
         for cache in (self._break_times_cache, self._unit_ctx_cache):
             cache.pop(scenario, None)
+        if scenario not in self._dispatch_stamps:
+            return                                      # its dispatch was not shown yet
         for cache in (self._dispatch_frames, self._dispatch_ylims):
             for key in [key for key in cache if key[0] == scenario]:
                 del cache[key]
@@ -242,10 +250,10 @@ class DispatchMixin:
         """``(dispatch frame, inflow)`` of the node or nodeGroup *entity* (*kind* ``"node"`` / ``"group"``) in the loaded
         scenario, stacked in the order of the plot settings.  The frames shown last are kept, at most
         :data:`_DISPATCH_FRAMES_KEPT`, so that moving the time window or going back to an item does not prepare them
-        again; results of another run or another order are another frame.  The caller must not change them."""
+        again; another order is another frame, and frames of earlier results are gone (:meth:`_load_dispatch_data`).  The
+        caller must not change them."""
         scenario = self._dispatch_scenario
-        stamp = self._dispatch_stamps.get(scenario)
-        key = (scenario, stamp, kind, entity, tuple(config_order), tuple(special_order))
+        key = (scenario, kind, entity, tuple(config_order), tuple(special_order))
         if key in self._dispatch_frames:
             self._dispatch_frames.move_to_end(key)
             return self._dispatch_frames[key]
@@ -255,10 +263,9 @@ class DispatchMixin:
         else:
             made = prepare_dispatch_data(self._dispatch_results, self._dispatch_mappings, scenario, entity,
                                          config_order=config_order, special_order=special_order)
-        if stamp is not None:               # without a stamp nothing tells other results apart
-            self._dispatch_frames[key] = made
-            if len(self._dispatch_frames) > _DISPATCH_FRAMES_KEPT:
-                self._dispatch_frames.popitem(last=False)
+        self._dispatch_frames[key] = made
+        if len(self._dispatch_frames) > _DISPATCH_FRAMES_KEPT:
+            self._dispatch_frames.popitem(last=False)
         return made
 
     def _render_first_dispatch_figure(self) -> None:

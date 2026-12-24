@@ -174,7 +174,7 @@ class ResultViewer(
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
         # Per scenario folder: which results its dispatch data were read from (_results_stamp); and the dispatch frames
         # shown last (_dispatch_frame).
-        self._dispatch_stamps: dict[str, tuple[int, int] | None] = {}
+        self._dispatch_stamps: dict[str, dict[str, tuple[int, int]]] = {}
         self._dispatch_frames: OrderedDict[tuple, tuple] = OrderedDict()
         # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
         # (_stable_dispatch_axes).

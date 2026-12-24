@@ -81,22 +81,37 @@ def test_a_scenario_that_is_run_again_is_read_again(viewer, tmp_path, meanwhile)
     assert viewer._dispatch_results.node_prices_dt_e["A", "n"].tolist() == [2.0]
     assert viewer._load_break_times("A") == [("p1", "t9")]
     assert viewer._dispatch_ylims == {("B", "g"): (0, 2)}
-    assert all(key[1] is not None for key in viewer._dispatch_frames)
 
 
-def test_results_that_nothing_dates_are_not_kept(viewer, tmp_path) -> None:
-    """Results from before the breaks file existed: nothing would tell a later run apart."""
-    (tmp_path / "output_parquet" / "A" / "timeline_breaks.parquet").unlink()
-    assert _shown(viewer, "A") is not _shown(viewer, "A") and not viewer._dispatch_frames
+def test_tables_replaced_without_a_breaks_file_are_read_again(viewer, tmp_path) -> None:
+    """Results from before the breaks file existed: the tables themselves tell a later run apart."""
+    folder = tmp_path / "output_parquet" / "A"
+    (folder / "timeline_breaks.parquet").unlink()
+    first = _shown(viewer, "A")
+    assert _shown(viewer, "A") is first
+    _write_run(tmp_path, "A", 2.0)
+    (folder / "timeline_breaks.parquet").unlink()
+    table = folder / "node_prices_dt_e.parquet"
+    os.utime(table, ns=(table.stat().st_mtime_ns + 10**9,) * 2)
+    assert _shown(viewer, "A") is not first
+    assert viewer._dispatch_results.node_prices_dt_e["A", "n"].tolist() == [2.0]
+
+
+def test_breaks_read_before_a_later_run_go_with_the_first_dispatch(viewer, tmp_path) -> None:
+    """A plot of single mode kept the breaks; the scenario is run again before its dispatch is shown for the first time."""
+    assert viewer._load_break_times("A") is None
+    _write_run(tmp_path, "A", 2.0, breaks=[("p1", "t9")])
+    _shown(viewer, "A")
+    assert viewer._load_break_times("A") == [("p1", "t9")]
 
 
 def test_the_frames_kept_are_bounded(viewer) -> None:
     for n in range(20):
         _shown(viewer, "A", entity=f"g{n}")
-    assert [key[3] for key in viewer._dispatch_frames] == [f"g{n}" for n in range(4, 20)]
+    assert [key[2] for key in viewer._dispatch_frames] == [f"g{n}" for n in range(4, 20)]
     _shown(viewer, "A", entity="g4")                          # shown again: the last to go
     _shown(viewer, "A", entity="g20")
-    assert [key[3] for key in viewer._dispatch_frames][-2:] == ["g4", "g20"] and len(viewer._dispatch_frames) == 16
+    assert [key[2] for key in viewer._dispatch_frames][-2:] == ["g4", "g20"] and len(viewer._dispatch_frames) == 16
 
 
 def test_the_shared_columns_do_not_change_the_kept_frame(viewer) -> None:
