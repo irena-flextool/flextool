@@ -9,7 +9,6 @@ write_plot_files() — the image files, drawn from those plans
 """
 import json
 import logging
-import os
 import tempfile
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from itertools import islice
