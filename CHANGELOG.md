@@ -9,32 +9,51 @@
   divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
   first one's got a wrong average in the comparison plots.  Both since 4.0.
 - **Some scenario comparison plots showed the sum of the scenarios as if it were one result.**  If you took numbers from
-  one of these pictures (PNG or result viewer), check them:
+  one of these pictures (PNG or result viewer), or from the plotted-data CSV files marked below, check them:
   - *Connection rightward* and *Connection rightward total*: one bar for all scenarios (for example 34.0 million MWh for
-    one scenario's 31.1 and another's 3.0);
-  - *NodeGroup inertia of unit flows* and *Reserve from process to node*, each hourly and as weekly averages: the
-    scenarios stacked on each other without a name;
-  - *Extras VRE potential weekly avg*: one line for all scenarios.
+    one scenario's 31.1 and another's 3.0).  The plotted-data CSV had the scenarios apart.
+  - *NodeGroup inertia of unit flows* and *NodeGroup inertia of unit flows weekly avg*: one stack, in which each unit's
+    area was its sum over the scenarios.  The plotted-data CSV had the same sums.
+  - *Reserve from process to node*: one stack, in which each reserve's area was its sum over the scenarios.  The
+    plotted-data CSV had the same sums.
+  - *Reserve from process to node weekly avg*: one line for each reserve, its sum over the scenarios.  The plotted-data
+    CSV had the same sums.
+  - *Extras VRE potential weekly avg*: one line for each unit, its sum over the scenarios.  The plotted-data CSV had the
+    same sums.
 
-  Each scenario has its own bars, subplot or line now.  The result tables, the comparison workbook and the plotted-data
-  CSV files had the scenarios apart, except the plotted-data CSV of the weekly VRE potential, which had the sum too.
+  Each scenario has its own bars, subplot or line now, and its own columns or rows in the plotted-data CSV files.  The
+  result tables and the comparison workbook always had the scenarios apart.
 - Many plots stated a wrong unit or had it on the wrong axis.  In comparisons, *Violation of capacity margin* said MWh
   for MW, and the hourly and weekly plots of unit, storage and node flows, curtailment and connection losses said MWh for
   power (now MWh/h).  In comparisons and single plots alike, the hourly and weekly plots of loss of load, excess load and
   the other slacks had the unit on the time axis (those of nodes and of non-synchronous sources also said MWh), the
   node balance bars had it beside the node names, the hourly *NodeGroup inflow* said MWh/h for MWh, and the ramp plots
-  MW/h for the change in MW from step to step.
+  MW/h for the change in MW from step to step.  *Extras annuity of entities* (a debug plot) said CUR/MW/a; its values are
+  the cost per MW over the lifetime, CUR/MW, as its result table says.
 - *Costs discounted* of one scenario shows its cost categories as a stack; it was one bar without categories, labelled `0`.
 - Periods and time steps whose names sort differently as text (`p10` before `p2`, `t10` before `t2`) stood in text order
   in some plots, such as the weekly averages, which then averaged steps that do not follow each other.
 - In a plot with one file per node group (*NodeGroup indicators*), a scenario has the same colour in every file.
 - The shared legend of a stacked plot lists the items in the order they are stacked.
+- In a plot with one legend at the end of each row of subplots, a subplot that shows other items than its neighbour, as
+  the parts of a split plot do (*Loss of load* or *Connection losses* with many nodes or connections), has its own
+  legend.  Before, its lines or bars had no legend, or seemed to belong to the neighbour's, which had the same
+  colours.  Legends no longer overlap or reach over the edge of the picture.
+- In a stacked time plot, an item with positive and negative values has the colour of the legend on both sides of zero.
+- The value axis of a time plot in the result viewer always holds all that is drawn.  Lines could be outside it when a
+  part of a split plot showed other items than the scenario results it shared its axis with.
 - A bar plot leaves the place empty where a value is not known, such as the capacity factor of a unit without
   capacity; its plotted-data CSV said 0 when the plot sums or averages over the periods.
 - The parts of a split plot without subplot titles are called `1/2`, `2/2`; they were called `None_1`, `None_2` or had no
   title.
 - A plot that cannot be drawn, for example because of an error in your own plot configuration, no longer stops the other
-  plots and the CSV and Excel files; the run names it at the end.
+  plots and the CSV and Excel files, in a run or in a scenario comparison; the log names it, and the run ends as failed.
+  The same holds for an old image that cannot be deleted because another program has it open: the log names it when it
+  stays beside the new ones.  A failure to write the value ranges that the scenarios' plots share
+  (`_axis_bounds.json`) is reported too; it was only a line in the log.
+- A scenario comparison matches the dimensions of the scenarios' tables by name when they come in another order, as they
+  can in results of different FlexTool versions; before, they were matched by position.  A scenario whose table has
+  another number of dimensions is left out, and the title of the plot and the end of the comparison say so.
 - A scenario that is not ticked in the result viewer's comparison is hidden in *Costs discounted* too.
 - `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
   the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's
@@ -47,7 +66,7 @@
 - In the result viewer's Dispatch mode, a node or node group that was shown before comes back faster (0.08 s instead of
   0.12 s), and so does a move of the time window.
 - Bar plots write "0" where a result is exactly zero and leave the place blank where there is no value.  A value label
-  no longer rounds a small value to zero (`0.10%` instead of `0%`).
+  no longer rounds a small value to zero (`0.10%` instead of `0%`), and writes a very small one as `1e-17`.
 - The result viewer shows what the image files had: `(1/2)` in the title of a time plot with several files, and the unit
   of the weekly costs.
 - In your own plot configuration, a role that the chart does not draw (`l` in a bar plot, `g` or `e` in a time plot)
