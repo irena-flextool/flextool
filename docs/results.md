@@ -800,6 +800,8 @@ The result viewer and the image files show the labels of a plot (rows, lines, ba
   workbook have their rows in the same order.
 - The legend of a stacked plot lists the items as they are on the stack: for areas and vertical bars from the top down to
   zero, then the negative ones from zero down; for horizontal bars from left to right.
+- A legend at the end of a row of subplots counts for all subplots of the row that show the same items. A subplot with
+  other items has its own legend beside it, with its own colours, unless the plot gives its items fixed colours.
 
 ## Zero and empty in bar plots
 

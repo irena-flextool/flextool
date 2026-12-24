@@ -35,11 +35,15 @@ class LineLayoutParams:
         legend_width:      Width reserved for the legend column (0 if not needed).
         base_width:        The drawing-area width.
         subplot_height:    The drawing-area height.
+        legend_height:     Height of the tallest legend (0 if there is none).
+        shared_legend:     The legend is one for the figure, not one beside a subplot.
     """
     value_label_width: float
     legend_width: float
     base_width: float
     subplot_height: float
+    legend_height: float = 0.0
+    shared_legend: bool = False
 
 
 def _calculate_grid_layout(n_subs: int, subplots_per_row: int) -> tuple[int, int]:

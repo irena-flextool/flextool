@@ -1,24 +1,35 @@
 """Legend sizing, positioning, and label formatting utilities."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from functools import lru_cache
 
 import matplotlib.pyplot as plt
+from matplotlib.font_manager import FontProperties
+from matplotlib.textpath import text_to_path
 
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.ordering import SCENARIO_LEVEL, ordered_keys
 
 
-def estimate_legend_width(labels, title: str = '', base_width: float = 1.5) -> float:
-    """Estimate the width in inches needed for a legend based on label content.
+#: Between a legend and what is below it: the legend of the next row of subplots, or the edge of the picture (inches).
+LEGEND_BOTTOM_GAP = 0.05
+
+
+@lru_cache(maxsize=None)
+def _char_width(char: str) -> float:
+    """The width in inches of *char* at 10 points."""
+    return text_to_path.get_text_width_height_descent(char, FontProperties(size=10), False)[0] / 72
+
+
+def estimate_legend_width(labels, title: str = '', base_width: float = 1.5, font_size: float = 10) -> float:
+    """The width in inches to reserve for a legend.
 
     Args:
         labels: List of label strings
         title: Legend title string
         base_width: Minimum width in inches (default: 1.5)
-
-    Returns:
-        Estimated width in inches
+        font_size: Of the labels, in points (the title has 10)
     """
     if not labels:
         return base_width
@@ -26,13 +37,14 @@ def estimate_legend_width(labels, title: str = '', base_width: float = 1.5) -> f
     max_label_len = max(len(str(label)) for label in labels)
     title_len = len(str(title)) if title else 0
 
-    # ~0.09 inches per character + base padding (accounts for typical 8-10pt font)
+    # A usual character with some room, and the colour key with the padding
     char_width = 0.07
     label_width = max_label_len * char_width
     title_width = title_len * char_width
-
     estimated_width = max(label_width, title_width, base_width) + 0.8
-    return estimated_width
+    # Wide characters (capitals) need more.  The key and the padding are 3.6 times the font size, of the title 0.8 times.
+    widest = max(sum(map(_char_width, str(label))) for label in labels) * font_size / 10 + 3.6 * font_size / 72
+    return max(estimated_width, widest, sum(map(_char_width, str(title or ''))) + 0.8 * 10 / 72)
 
 
 def estimate_legend_height(n_entries: int, has_title: bool = True) -> float:
@@ -65,27 +77,36 @@ def _format_legend_labels(items: list) -> list[str]:
     return result
 
 
-def _should_show_legend(
-    legend_position: str,
-    idx: int,
-    n_cols: int,
-    n_subs: int,
-) -> bool:
-    """Return True if the legend should be shown on subplot idx.
+def legends_shown(entries: Sequence[Collection], legend_position: str, n_cols: int) -> list[bool]:
+    """Which subplots of a figure of *n_cols* columns have a legend beside them.  *entries*: what the legend of each subplot
+    says; two that are equal say the same.
 
-    'all'    → show on every subplot.
-    'right'  → show only on the rightmost column or the last subplot.
-    'shared' → never (the caller renders one figure-level legend separately).
+    'all'    → every subplot.
+    'right'  → the last subplot of each row, and every other one whose legend would differ from that of the subplot to its
+    right, so that no line or bar stands without a legend or beside that of others.
+    'shared' → none (the caller draws one figure-level legend separately).
     """
-    if legend_position == 'shared':
-        return False
-    if legend_position == 'all':
-        return True
+    if legend_position != 'right':
+        return [legend_position == 'all'] * len(entries)
+    return [bool(entry) and (_last_in_row(i, n_cols, len(entries)) or entry != entries[i + 1])
+            for i, entry in enumerate(entries)]
+
+
+def _last_in_row(idx: int, n_cols: int, n_subs: int) -> bool:
+    return idx % n_cols == n_cols - 1 or idx == n_subs - 1
+
+
+def legend_room(files: Iterable[Sequence[Collection]], legend_position: str, n_cols: int) -> str:
+    """The legend position that the layout makes room for in every file of a plot, so that the files have the same margins:
+    'all' (beside every column) when a subplot left of another has a legend, else *legend_position*.  *files*: the entries
+    of the subplots of each file (:func:`legends_shown`)."""
     if legend_position == 'right':
-        col = idx % n_cols
-        if col == n_cols - 1 or idx == n_subs - 1:
-            return True
-    return False
+        for entries in files:
+            cols = max(min(n_cols, len(entries)), 1)
+            if any(shown and not _last_in_row(i, cols, len(entries))
+                   for i, shown in enumerate(legends_shown(entries, legend_position, cols))):
+                return 'all'
+    return legend_position
 
 
 def stack_legend_order(outward: Iterable[tuple[str, bool]]) -> list[tuple[str, bool]]:

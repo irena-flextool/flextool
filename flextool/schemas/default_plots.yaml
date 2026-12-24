@@ -31,7 +31,8 @@
 #       beside 'g', in a bar plot; 'g', 'e', or 'l' beside 's', in a time plot.  Use 'm' to sum.
 # - subplots_per_row: Number of subplots per row (default 2); in the result viewer the maximum: a line or area plot
 #   uses fewer columns when they would not fit the plot area
-# - legend: Legend placement ('right', 'all', or default)
+# - legend: Legend placement: 'right' (default), at the end of each row of subplots, and beside each subplot that shows
+#     other items than the one to its right; 'all', beside every subplot; 'shared', one for the figure
 # - bar_orientation: Orientation for bar charts only (default 'horizontal', also 'vertical')
 # - base_length: "Length" of each subplot in the orientation of the bars or height for time plots (in inches, default 4);
 #   in the result viewer a vertical length (time plots, vertical bars) is the maximum: it shrinks to fit the plot area

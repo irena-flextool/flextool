@@ -89,4 +89,5 @@ def join_member_plans(plans: list[PlotPlan]) -> PlotPlan:
         joined_members=True,
         batch_titles=titles,
         bar_extents=None,
+        legend_entries=None,
     )

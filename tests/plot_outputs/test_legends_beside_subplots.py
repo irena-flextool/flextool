@@ -1,0 +1,125 @@
+"""Every line, area and bar has its name in a legend beside its own subplot, inside the picture and off the others.
+
+With ``legend: right`` one legend at the end of a row stands for all subplots of the row that say the same; a subplot with
+other items has its own.  Without a colour for the whole plot the colours start again in each subplot."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.fit_area import page_to_area
+from flextool.plot_outputs.legend_helpers import legend_room, legends_shown
+from flextool.plot_outputs.plan import build_figure_from_plan
+from tests._support.plot_figures import live_plan
+
+#: The image file, and two plot areas of the viewer (inches).
+AREAS = [None, (9.0, 5.0), (16.0, 6.0)]
+
+
+def _table(columns: list[tuple], names: list[str], negative: bool = False, steps: int = 30) -> pd.DataFrame:
+    """Values 1 .. steps times the number of the column; with *negative* also below zero."""
+    index = pd.MultiIndex.from_tuples([("p1", f"t{i:02d}") for i in range(steps)], names=["period", "time"])
+    values = np.outer(np.arange(1, steps + 1) - (10 if negative else 0), np.arange(1, len(columns) + 1)).astype(float)
+    return pd.DataFrame(values, index=index, columns=pd.MultiIndex.from_tuples(columns, names=names))
+
+
+def _periods(columns: list[tuple], names: list[str]) -> pd.DataFrame:
+    return _table(columns, names, steps=2).droplevel("period")
+
+
+def _figures(df: pd.DataFrame, area=None, **cfg) -> list:
+    plan = live_plan(df, PlotConfig(**cfg), "plot")
+    plan = page_to_area(plan, *area) if area else plan
+    return [build_figure_from_plan(plan, f, None, area) for f in range(plan.total_file_count)]
+
+
+def _legend(ax) -> list[str]:
+    return [t.get_text() for t in ax.get_legend().get_texts()] if ax.get_legend() else []
+
+
+def _assert_in_place(fig) -> None:
+    """The legends of *fig* lie in the picture, and on no other legend or drawing area."""
+    fig.canvas.draw()
+    legends = [(ax, ax.get_legend().get_window_extent()) for ax in fig.axes if ax.get_legend()]
+    assert legends
+    for i, (ax, box) in enumerate(legends):
+        assert box.x1 <= fig.bbox.width + 1 and box.y0 >= -1, "a legend reaches over the edge"
+        for other in [b for _, b in legends[:i]] + [a.get_window_extent() for a in fig.axes if a is not ax]:
+            assert min(box.x1, other.x1) - max(box.x0, other.x0) <= 1 or min(box.y1, other.y1) - max(box.y0, other.y0) <= 1
+
+
+def test_which_subplots_have_a_legend():
+    """Rows of two: (a, a), (a, b), (nothing, b), (b)."""
+    a, b, nothing = {"a"}, {"b"}, set()
+    assert legends_shown([a, a, a, b, nothing, b, b], "right", 2) == [False, True, True, True, False, True, True]
+    assert legends_shown([a, b], "all", 2) == [True, True] and legends_shown([a, b], "shared", 2) == [False, False]
+    # Room beside every column only when the left one needs it, then in all files.
+    assert legend_room([[a, a], [b, b]], "right", 2) == "right" and legend_room([[a, a], [a, b]], "right", 2) == "all"
+    assert legend_room([[a, b]], "right", 1) == "right"
+
+
+@pytest.mark.parametrize("area", AREAS)
+def test_the_parts_of_a_split_line_chart_name_their_own_lines(area):
+    """Loss of load of 12 nodes, five lines a part: n00-n04, n05-n09, n10-n11."""
+    nodes = [f"n{i:02d}" for i in range(12)]
+    figs = _figures(_table([(n,) for n in nodes], ["node"]), area, map_dimensions_for_plots=["dt_e", "tt_l"], max_items_per_plot=5)
+    axes = [ax for fig in figs for ax in fig.axes]
+    assert [_legend(ax) for ax in axes] == [nodes[:5], nodes[5:10], nodes[10:]]
+    for ax in axes:
+        assert [line.get_color() for line in ax.get_lines()] == [line.get_color() for line in ax.get_legend().get_lines()]
+    for fig in figs:
+        _assert_in_place(fig)
+
+
+def test_subplots_with_the_same_lines_share_the_legend_at_the_end_of_the_row():
+    df = _table([(u, n) for n in "ab" for u in ("u1", "u2")], ["unit", "node"])
+    fig, = _figures(df, map_dimensions_for_plots=["dt_ee", "tt_lu"])
+    assert [_legend(ax) for ax in fig.axes] == [[], ["u1", "u2"]]
+
+
+BARS = [(f"unit_{i}", n) for i in range(9) for n in "abcde" if (i + ord(n)) % 3]      # six units at a node, not the same
+
+
+@pytest.mark.parametrize("area", AREAS)
+@pytest.mark.parametrize("orientation", ["horizontal", "vertical"])
+@pytest.mark.parametrize("rules, max_items", [("b_su", 10), ("b_gu", 0)])
+def test_bars_with_other_items_in_each_subplot(area, orientation, rules, max_items):
+    figs = _figures(_periods(BARS, ["unit", "node"]), area, map_dimensions_for_plots=["t_ee", rules], subplots_per_row=2,
+                    max_items_per_plot=max_items, bar_orientation=orientation, base_length=2)
+    axes = [ax for fig in figs for ax in fig.axes]
+    assert [sorted(_legend(ax)) for ax in axes] == [[u for u, at in BARS if at == n] for n in "abcde"]
+    for fig in figs:
+        _assert_in_place(fig)
+
+
+def test_a_stack_part_without_a_value_in_a_subplot_still_needs_a_legend_where_it_has_one():
+    """u2 is zero at node b, so the legend of b does not name it: a has its own."""
+    df = _periods([("u1", "a"), ("u2", "a"), ("u1", "b"), ("u2", "b")], ["unit", "node"])
+    df[("u2", "b")] = 0.0
+    fig, = _figures(df, map_dimensions_for_plots=["t_ee", "b_su"])
+    assert [_legend(ax) for ax in fig.axes] == [["u1", "u2"], ["u1"]]
+
+
+def test_both_areas_of_an_item_with_both_signs_have_the_colour_of_its_legend_entry():
+    fig, = _figures(_table([("u1",), ("u2",), ("u3",)], ["unit"], negative=True), map_dimensions_for_plots=["dt_e", "tt_s"])
+    ax, = fig.axes
+    assert len(ax.collections) == 6
+    drawn = {tuple(c.get_facecolor()[0]) for c in ax.collections}
+    assert drawn == {tuple(patch.get_facecolor()) for patch in ax.get_legend().get_patches()} and len(drawn) == 3
+
+
+@pytest.mark.parametrize("legend", ["shared", "right"])
+@pytest.mark.parametrize("area", AREAS)
+def test_a_long_legend_in_capitals_is_inside_the_picture(area, legend):
+    df = _table([(f"UNIT_NAME_IN_CAPITALS_{i}", n) for i in range(40) for n in "abc"], ["unit", "node"])
+    for fig in _figures(df, area, map_dimensions_for_plots=["dt_ee", "tt_lu"], legend=legend, max_items_per_plot=0):
+        assert max(len(_legend(ax)) for ax in fig.axes) == 40
+        _assert_in_place(fig)
+
+
+def test_a_shared_legend_taller_than_the_area_does_not_split_the_pages():
+    """Forty entries are 7.6 inches, more than the area whatever the pages: both subplots stay on one."""
+    df = _table([(f"u{i}", n) for i in range(40) for n in "ab"], ["unit", "node"])
+    assert len(_figures(df, (9.0, 5.0), map_dimensions_for_plots=["dt_ee", "tt_lu"], legend="shared", max_items_per_plot=0)) == 1

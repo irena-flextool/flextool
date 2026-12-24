@@ -178,6 +178,9 @@ class PlotPlan:
     # subplots, filled on screen by fit_area when a fit needs it (never saved).
     bar_extents: dict[int, float] | None = field(default=None, repr=False, compare=False)
 
+    # What the legend of each subplot says, filled by fit_area.legend_entries (never saved).
+    legend_entries: list | None = field(default=None, repr=False, compare=False)
+
     @property
     def n_rows(self) -> int:
         """The rows of the plot: the steps of a time chart (incl. the gaps at timeline breaks), the bar labels."""

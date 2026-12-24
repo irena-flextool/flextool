@@ -18,7 +18,8 @@ from flextool.plot_outputs.axis_helpers import (
 from flextool.plot_outputs.color_template import composite_display_label, is_composite_category
 from flextool.plot_outputs.format_helpers import _get_value_formatter, value_label_text
 from flextool.plot_outputs.legend_helpers import (
-    _format_legend_labels, _should_show_legend, estimate_legend_height, estimate_legend_width, stacked_bar_legend_order,
+    LEGEND_BOTTOM_GAP, _format_legend_labels, estimate_legend_height, estimate_legend_width, legend_room, legends_shown,
+    stacked_bar_legend_order,
 )
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.plot_bars_detail import (
@@ -106,6 +107,15 @@ class BarSubplot(NamedTuple):
         bars, groups, items = (np.flatnonzero(filled.any(axis=axes)) for axes in ((1, 2), (0, 2), (0, 1)))
         return self._replace(bars=[self.bars[i] for i in bars], groups=[self.groups[i] for i in groups],
                              items=[self.items[i] for i in items], values=self.values[np.ix_(bars, groups, items)])
+
+    def legend_entries(self, stacked: bool, skip_zeroes: bool, own_colors: bool) -> tuple:
+        """What the legend of the subplot says (:func:`~flextool.plot_outputs.legend_helpers.legends_shown`): the items it
+        lists, those with a value when they are *stacked*; with *own_colors* (by the place among the items of the subplot)
+        also these items.  Empty without a legend."""
+        filled = {item for i, item in enumerate(self.items) if (np.abs(self.values[:, :, i]) > 0).any()}
+        items = tuple(item for item in self.items if item in filled or not skip_zeroes)
+        listed = tuple(item for item in items if item in filled) if stacked else items
+        return (listed, items if own_colors else ()) if any(listed) else ()
 
     def slots(self, skip_zeroes: bool, reverse: bool = False) -> list[tuple[int, int]]:
         """The ``(group, bar)`` positions of the bar labels that are drawn, group after group; with *skip_zeroes* only those
@@ -204,14 +214,30 @@ def _horizontal_bar_figure_width(
     return total_width
 
 
+def bar_legend_heights(entries: Sequence[tuple], legend_position: str, n_cols: int) -> list[float]:
+    """The height in inches of the legend beside each subplot of a figure of *n_cols* columns, 0 without one.  *entries*:
+    :meth:`BarSubplot.legend_entries` of each."""
+    return [estimate_legend_height(len(entry[0])) if shown and entry else 0.0
+            for entry, shown in zip(entries, legends_shown(entries, legend_position, n_cols), strict=True)]
+
+
+def _horizontal_bar_row_pitches(extents: list[float], n_cols: int, legends: Sequence[float]) -> list[float]:
+    """The height in inches from the top of each subplot row of a horizontal-bar figure to that of the next: the tallest
+    subplot with its title and the gap, or a legend that is taller (:func:`bar_legend_heights`)."""
+    legends = legends or [0.0] * len(extents)
+    return [max(max(extents[i:i + n_cols]) + SUBPLOT_VPAD + INTER_ROW_GAP,
+                max(legends[i:i + n_cols]) + SUBPLOT_VPAD + LEGEND_BOTTOM_GAP) for i in range(0, len(extents), n_cols)]
+
+
 def _horizontal_bar_figure_height(layout: BarLayoutParams, extents: list[float], n_cols: int,
-                                  has_xlabel: bool) -> float:
+                                  has_xlabel: bool, legends: Sequence[float] = ()) -> float:
     """Height in inches of a horizontal-bar figure whose subplots' bars take *extents* (:func:`bar_subplot_extents`)
     in rows of *n_cols*: per row the tallest subplot with its title, the gaps between rows, the figure title, the
-    bottom pad (and x-label), and the part of the legend that is taller than the shortest subplot."""
+    bottom pad (and x-label), and the part of the legend that is taller than the shortest subplot.  A row whose
+    *legends* are taller than itself is as high as they are (:func:`_horizontal_bar_row_pitches`)."""
     sizes = [extent + SUBPLOT_VPAD for extent in extents]
-    row_heights = [max(sizes[i:i + n_cols]) for i in range(0, len(sizes), n_cols)]
-    content_height = sum(row_heights) + INTER_ROW_GAP * max(0, len(row_heights) - 1)
+    pitches = _horizontal_bar_row_pitches(extents, n_cols, legends)
+    content_height = sum(pitches[:-1]) + max(sizes[(len(pitches) - 1) * n_cols:])
     bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
     total_height = content_height + TITLE_PAD + bottom_pad
     if layout.legend_height > 0:
@@ -243,12 +269,19 @@ def _vertical_bar_figure_width(layout: BarLayoutParams, extents: list[float], n_
         YLABEL_WIDTH if has_ylabel else 0)
 
 
+def _vertical_bar_row_pitch(layout: BarLayoutParams) -> float:
+    """The height in inches from the top of a subplot row of a vertical-bar figure to that of the next: the subplot title, the
+    value axis, the category labels and the gap, or a legend that is taller."""
+    return max(layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD + INTER_ROW_GAP,
+               layout.legend_height + SUBPLOT_VPAD + LEGEND_BOTTOM_GAP)
+
+
 def _vertical_bar_figure_height(layout: BarLayoutParams, n_rows: int, has_xlabel: bool) -> float:
     """Height in inches of a vertical-bar figure with *n_rows* subplot rows: per row the subplot title, the value
     axis (``base_bar_length``) and the rotated category labels, the gaps between rows, the figure title, the bottom
     pad (and x-label), and the part of the legend that is taller than a value axis."""
     cell_height = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD
-    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
+    content_height = cell_height + _vertical_bar_row_pitch(layout) * (n_rows - 1)
     bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
     total_height = content_height + TITLE_PAD + bottom_pad
     if layout.legend_height > 0:
@@ -315,10 +348,10 @@ def bar_subplot_extents(
 
 
 def _horizontal_axes(layout: BarLayoutParams, extents: list[float], n_cols: int, legend_position: str, xlabel,
-                     ylabel) -> tuple[Figure, list]:
-    """The figure of several horizontal-bar subplots with their axes: the heights follow the bars, the rows are aligned at
-    their tops."""
-    total_height = _horizontal_bar_figure_height(layout, extents, n_cols, bool(xlabel))
+                     ylabel, legends: Sequence[float]) -> tuple[Figure, list]:
+    """The figure of several horizontal-bar subplots with their axes: the heights follow the bars (and the *legends* beside
+    them), the rows are aligned at their tops."""
+    total_height = _horizontal_bar_figure_height(layout, extents, n_cols, bool(xlabel), legends)
     total_width = _horizontal_bar_figure_width(layout, n_cols, legend_position, bool(ylabel))
     cell_width = _horizontal_bar_cell_width(layout, n_cols, legend_position)
     left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
@@ -326,13 +359,13 @@ def _horizontal_axes(layout: BarLayoutParams, extents: list[float], n_cols: int,
     axes = []
     sizes = [extent + SUBPLOT_VPAD for extent in extents]
     y_cursor = total_height - TITLE_PAD
-    for start in range(0, len(sizes), n_cols):
+    for start, pitch in zip(range(0, len(sizes), n_cols), _horizontal_bar_row_pitches(extents, n_cols, legends), strict=True):
         row = sizes[start:start + n_cols]
         for col, size in enumerate(row):
             x_left = (col * (cell_width + INTER_COL_GAP) + layout.total_label_width + left_edge_pad) / total_width
             axes.append(fig.add_axes([x_left, (y_cursor - size) / total_height, layout.base_bar_length / total_width,
                                       (size - SUBPLOT_VPAD) / total_height]))
-        y_cursor -= max(row) + INTER_ROW_GAP
+        y_cursor -= pitch
     return fig, axes
 
 
@@ -347,7 +380,7 @@ def _vertical_axes(layout: BarLayoutParams, extents: list[float], n_rows: int, n
     widths = [layout.value_axis_width + extent + RIGHT_PAD for extent in extents]
     for r, start in enumerate(range(0, len(widths), n_cols)):
         row = widths[start:start + n_cols]
-        y_top = total_height - TITLE_PAD - r * (cell_height + INTER_ROW_GAP)
+        y_top = total_height - TITLE_PAD - r * _vertical_bar_row_pitch(layout)
         y_bottom = (y_top - cell_height + layout.total_label_width) / total_height
         x_cursor = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
         for width in row:
@@ -491,6 +524,7 @@ def _build_bar_figure(
     color_bar_level: str | None = None,
     category: str | None = None,
     positive_items: Collection[str] = (),
+    room: str | None = None,
 ) -> Figure | None:
     """Build a bar-chart Figure and return it (without saving or closing); ``None`` when its one subplot has no bars.
 
@@ -498,7 +532,9 @@ def _build_bar_figure(
     are *stacked* or side by side, and without item levels a label has one bar, coloured by its label on
     *color_bar_level*.  The legend of a composite color *category* (``nodegroup_flows``) shows readable names without a
     title (:func:`~flextool.plot_outputs.color_template.composite_display_label`).  *positive_items*: the labels of the
-    stack parts that a shared legend lists on the positive side (those with a positive value somewhere in the plot).
+    stack parts that a shared legend lists on the positive side (those with a positive value somewhere in the plot).  *room*:
+    the legend position to make room for (:func:`~flextool.plot_outputs.legend_helpers.legend_room`), default: that of these
+    subplots.
     """
     composite = is_composite_category(category)
     horizontal = bar_orientation == 'horizontal'
@@ -513,9 +549,13 @@ def _build_bar_figure(
     extents = bar_subplot_extents(subplots, bar_orientation, value_fmt, grouped, skip_data_with_only_zeroes)
     # The first bar is at the top of a horizontal chart (y = 0 is at the bottom) and at the left of a vertical one.
     slots_of = [sub.slots(skip_data_with_only_zeroes, reverse=horizontal) for sub in subplots]
+    entries = [sub.legend_entries(stacked, skip_data_with_only_zeroes, not shared_color_map) for sub in subplots]
+    has_legend = legends_shown(entries, legend_position, n_cols)
+    room = room or legend_room([entries], legend_position, n_cols)
     if n_subs > 1:
-        fig, axes = (_horizontal_axes(layout, extents, n_cols, legend_position, xlabel, ylabel) if horizontal else
-                     _vertical_axes(layout, extents, n_rows, n_cols, legend_position, xlabel, ylabel))
+        fig, axes = (_horizontal_axes(layout, extents, n_cols, room, xlabel, ylabel,
+                                      bar_legend_heights(entries, legend_position, n_cols)) if horizontal else
+                     _vertical_axes(layout, extents, n_rows, n_cols, room, xlabel, ylabel))
     elif slots_of[0]:
         slot = _slot_height(len(subplots[0].items) if grouped else 1, slot_floor, thickness_mult)
         extents = [_slot_positions(len(slots_of[0]), slot)[1]]
@@ -550,7 +590,7 @@ def _build_bar_figure(
         _finish_category_axis(ax, sub, slots, positions, slot, extent, horizontal)
         if sub.title is not None:
             ax.set_title(sub.title, pad=2)
-        if item_levels and _should_show_legend(legend_position, idx, n_cols, n_subs):
+        if item_levels and has_legend[idx]:
             handles, texts = ax.get_legend_handles_labels()
             if composite:
                 positive = {label for i, label in enumerate(labels) if (sub.values[:, :, i] > 0).any()}

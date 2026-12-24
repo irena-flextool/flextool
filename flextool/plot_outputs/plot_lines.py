@@ -20,8 +20,10 @@ from flextool.plot_outputs.color_template import composite_display_label, is_com
 from flextool.plot_outputs.format_helpers import _get_value_formatter
 from flextool.plot_outputs.legend_helpers import (
     _format_legend_labels,
-    _should_show_legend,
+    LEGEND_BOTTOM_GAP,
     estimate_legend_width,
+    legend_room,
+    legends_shown,
     stack_legend_order,
 )
 from flextool.plot_outputs.long_table import distinct
@@ -41,6 +43,9 @@ XLABEL_HEIGHT = 0.25         # Space reserved for x-axis label text
 LEGEND_GAP = 0.15            # Gap between drawing area and legend box
 TITLE_PAD = 0.3              # Top margin for figure title
 BOTTOM_PAD = 0.6             # Bottom margin (room for time + period tick labels)
+LEGEND_FONT_SIZE = 8.33      # Of the legend labels ('small'), in points
+LEGEND_ENTRY_HEIGHT = 0.19   # Height of a legend entry at that size
+LEGEND_PADDING = 0.04        # Height of a legend beyond its entries
 MIN_VALUE_LABEL_WIDTH = 0.35 # Minimum space for y-axis value tick labels
 
 
@@ -51,6 +56,10 @@ class SubplotData(NamedTuple):
     title: str | None
     items: list[tuple[str, ...]]
     values: np.ndarray
+
+    def legend_entries(self) -> frozenset:
+        """What the legend of the subplot says (:func:`~flextool.plot_outputs.legend_helpers.legends_shown`)."""
+        return frozenset(filter(None, self.items))
 
 
 def item_label(item: Sequence[str]) -> str:
@@ -99,17 +108,21 @@ def _compute_line_layout(
 ) -> LineLayoutParams:
     """Layout parameters shared by every file of a plot: they come from ALL its *subplots*, so that every file uses
     identical margins."""
-    legend_width = 0.0
+    legend_width = legend_height = 0.0
     if any(item for sub in subplots for item in sub.items):
         # 'shared': the union of the labels of all subplots; otherwise the widest legend of a subplot
         legends = ([distinct(item for sub in subplots for item in sub.items)] if legend_position == 'shared'
                    else [sub.items for sub in subplots])
-        legend_width = max(estimate_legend_width(_format_legend_labels(items), base_width=0.6) for items in legends)
+        legend_width = max(estimate_legend_width(_format_legend_labels(items), base_width=0.6, font_size=LEGEND_FONT_SIZE)
+                           for items in legends)
+        legend_height = max(map(len, legends)) * LEGEND_ENTRY_HEIGHT + LEGEND_PADDING
     return LineLayoutParams(
         value_label_width=_estimate_value_label_width(subplots, axis_tick_format),
         legend_width=legend_width,
         base_width=base_width,
         subplot_height=subplot_height,
+        legend_height=legend_height,
+        shared_legend=legend_position == 'shared',
     )
 
 
@@ -131,14 +144,23 @@ def _line_figure_widths(
     return cell_width, left_edge, total_width
 
 
+def _line_row_pitch(layout: LineLayoutParams, has_titles: bool) -> float:
+    """The height in inches from the top of a subplot row to that of the next: the title and drawing area with the gap (time
+    and period tick labels), or a legend that is taller."""
+    title = SUBPLOT_VPAD if has_titles else 0
+    pitch = layout.subplot_height + title + INTER_ROW_GAP
+    return pitch if layout.shared_legend else max(pitch, title + layout.legend_height + LEGEND_BOTTOM_GAP)
+
+
 def _line_figure_height(layout: LineLayoutParams, n_rows: int, has_titles: bool, has_xlabel: bool) -> float:
     """Height in inches of a line or stack figure with *n_rows* subplot rows: the figure title, each row's subplot
     title (when the subplots have titles) and drawing area, the gaps between rows (time and period tick labels) and
-    the bottom pad (tick labels, the x-label)."""
-    cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
-    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
-    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
-    return TITLE_PAD + content_height + bottom_pad
+    the bottom pad (tick labels, the x-label); more when a legend would reach over the edge."""
+    title = SUBPLOT_VPAD if has_titles else 0
+    above = _line_row_pitch(layout, has_titles) * (n_rows - 1)      # the last row
+    last = layout.subplot_height + title + BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
+    legend = title + layout.legend_height + LEGEND_BOTTOM_GAP
+    return TITLE_PAD + (max(above + last, legend) if layout.shared_legend else above + max(last, legend))
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +185,7 @@ def _figure_axes(subplots: list[SubplotData], layout: LineLayoutParams, subplots
     for idx in range(n_subs):
         col = idx % n_cols
         if idx and col == 0:
-            y_cursor -= cell_height + INTER_ROW_GAP
+            y_cursor -= _line_row_pitch(layout, has_titles)
         x_left = (left_edge + col * (cell_width + INTER_COL_GAP) + layout.value_label_width) / total_width
         axes.append(fig.add_axes([x_left, (y_cursor - cell_height) / total_height, layout.base_width / total_width,
                                   layout.subplot_height / total_height]))
@@ -175,6 +197,16 @@ def _in_legend_order(sub: SubplotData, shared_color_map: dict[str, tuple] | None
     settings' file order, then the others); an item missing from the map keeps its place after the mapped ones."""
     place = {label: i for i, label in enumerate(shared_color_map or {})}
     return sorted(range(len(sub.items)), key=lambda i: place.get(item_label(sub.items[i]), len(place)))
+
+
+def _legends(subplots: list[SubplotData], subplots_per_row: int, legend_position: str, room: str | None,
+             ) -> tuple[list[bool], str]:
+    """Which of the *subplots* of a figure have a legend beside them, and the legend position its layout makes room for
+    (*room*, that of all files of the plot, when known).  An item has the same colour in two subplots with the same
+    items."""
+    entries = [sub.legend_entries() for sub in subplots]
+    n_cols = _calculate_grid_layout(len(subplots), subplots_per_row)[1]
+    return legends_shown(entries, legend_position, n_cols), room or legend_room([entries], legend_position, n_cols)
 
 
 def _draw_legend(ax, handles: list, labels: list[str], layout: LineLayoutParams) -> None:
@@ -219,12 +251,16 @@ def _build_lines_figure(
     layout: LineLayoutParams,
     shared_color_map: dict[str, tuple] | None = None,
     period_labels: list[str] | None = None,
+    room: str | None = None,
 ) -> Figure:
     """Build a line-plot Figure and return it (without saving or closing).
 
     The time axis spans the rows of *time_index* (the step of each row of the values), whatever window was asked for.
+    *room*: the legend position to make room for (:func:`~flextool.plot_outputs.legend_helpers.legend_room`), default: that of
+    these subplots.
     """
-    fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, legend_position, xlabel, ylabel)
+    has_legend, room = _legends(subplots, subplots_per_row, legend_position, room)
+    fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, room, xlabel, ylabel)
 
     # Integer x positions, so the empty rows at a timeline break take real horizontal space; set_smart_xticks labels them.
     x_positions = np.arange(len(time_index))
@@ -234,7 +270,7 @@ def _build_lines_figure(
             plot_line(ax, x_positions, sub.values[:, i], label=label, color=(shared_color_map or {}).get(label))
         if sub.title is not None:
             ax.set_title(sub.title, pad=2)
-        if any(sub.items) and _should_show_legend(legend_position, idx, n_cols, len(subplots)):
+        if any(sub.items) and has_legend[idx]:
             handles, labels = ax.get_legend_handles_labels()
             if handles:
                 _draw_legend(ax, handles, labels, layout)
@@ -361,18 +397,21 @@ def _build_stack_figure(
     bars: bool = False,
     category: str | None = None,
     positive_items: Collection[str] = (),
+    room: str | None = None,
 ) -> Figure:
     """Build a stacked-area Figure and return it (without saving or closing).
 
     With *bars*, each row is a stacked bar instead (see :func:`draw_stacked_area`).  The time axis spans the
     rows of *time_index*.  The legend of a composite color *category* (``nodegroup_flows``) shows readable
     names (:func:`~flextool.plot_outputs.color_template.composite_display_label`).  *positive_items*: the labels of the
-    items that a shared legend lists on the positive side (those with a positive value somewhere in the plot).
+    items that a shared legend lists on the positive side (those with a positive value somewhere in the plot).  *room* as in
+    :func:`_build_lines_figure`.
     """
     def text(label: str, negative: bool) -> str:
         return composite_display_label(label, negative=negative) if is_composite_category(category) else label
 
-    fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, legend_position, xlabel, ylabel)
+    has_legend, room = _legends(subplots, subplots_per_row, legend_position, room)
+    fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, room, xlabel, ylabel)
 
     for idx, (ax, sub) in enumerate(zip(axes, subplots, strict=True)):
         parts = _stack_parts(sub, _in_legend_order(sub, shared_color_map))
@@ -382,13 +421,16 @@ def _build_stack_figure(
             parts.reverse()
             colors = [shared_color_map.get(part.label, (0.5, 0.5, 0.5)) for part in parts]
         else:
-            colors = plt.colormaps['tab10' if len(parts) <= 10 else 'tab20'].colors[:len(parts)]
+            # Both areas of an item with positive and negative values have the colour that the legend shows.
+            palette = plt.colormaps['tab10' if len(sub.items) <= 10 else 'tab20'].colors
+            place = {label: i for i, label in enumerate(distinct(part.label for part in parts))}
+            colors = [palette[place[part.label] % len(palette)] for part in parts]
         if parts:
             draw_stacked_area(ax, [part.name for part in parts], np.column_stack([part.values for part in parts]),
                               colors, bars=bars)
         if sub.title is not None:
             ax.set_title(sub.title, pad=2)
-        if _should_show_legend(legend_position, idx, n_cols, len(subplots)):
+        if has_legend[idx]:
             by_name = {part.name: part for part in parts}
             handles = {}
             for handle, name in zip(*ax.get_legend_handles_labels(), strict=True):

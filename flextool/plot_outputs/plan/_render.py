@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
+from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area, plan_legend_room
 from flextool.plot_outputs.format_helpers import DrawnTable
 from flextool.plot_outputs.ordering import ordered_keys
 from flextool.plot_outputs.plan._model import PlotPlan
@@ -154,6 +154,9 @@ def build_figure_from_plan(
     if offset and axis_bounds and len(axis_bounds) > 1:
         axis_bounds = list(axis_bounds[offset:]) + [None] * offset
 
+    # The columns that the files of the plot make room for a legend beside
+    room = plan_legend_room(plan, max(min(subplots_per_row, len(batch_indices)), 1))
+
     # Build the figure
     if plan.chart_type != 'bar':
         # The time axis spans the rows of the window that hold data (a window reaching past the data's end does not
@@ -173,6 +176,7 @@ def build_figure_from_plan(
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             period_labels=periods and periods[window],
+            room=room,
             **more,
         )
 
@@ -194,4 +198,5 @@ def build_figure_from_plan(
         color_bar_level=plan.color_bar_level,
         category=plan.color_category,
         positive_items=positive_items(plan),
+        room=room,
     )

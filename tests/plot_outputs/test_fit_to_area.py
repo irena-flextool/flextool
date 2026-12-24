@@ -48,7 +48,7 @@ def _plan(chart_type: str = "lines", spr: int = 3, n_subs: int = 4, orientation:
         subplots=[Subplot(f"s{i}" if titles else None, [], []) for i in range(n_subs)],
         layout_params=layout or (BAR if bar else LINE),
         batch_xlabels=None, batch_ylabels=None, xlabel=xlabel, ylabel="MW", legend_position="right",
-        bar_orientation=orientation, page_offsets=None,
+        bar_orientation=orientation, page_offsets=None, legend_entries=[("the same",)] * n_subs,
     )
 
 
@@ -300,7 +300,7 @@ def test_built_line_figure_is_the_size_of_the_fit(builder_name, spr, max_width_i
         subplots_per_row=spr, chart_type="lines" if "lines" in builder_name else "stack", layout_type="line",
         file_batches=[[0, 1, 2]], total_file_count=1, subplots=subplots,
         layout_params=vars(layout), batch_xlabels=None, batch_ylabels=None, xlabel=None, ylabel="MW",
-        legend_position="right", page_offsets=None,
+        legend_position="right", page_offsets=None, legend_entries=[sub.legend_entries() for sub in subplots],
     )
     cols, drawing, height = fit_to_area(plan, 0, max_width_in, max_height_in)
     if drawing is not None:
