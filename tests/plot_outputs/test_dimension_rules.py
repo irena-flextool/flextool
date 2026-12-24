@@ -195,3 +195,22 @@ def test_a_shared_legend_takes_the_side_of_an_item_from_the_whole_plot() -> None
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], legend="shared", max_subplots_per_file=1)
     fig = build_figure_from_plan(compute_live_plan(df, cfg, "x"), 0, (0, 1))
     assert [t.get_text() for t in fig.axes[0].get_legend().get_texts()] == ["x", "y"]
+
+
+# ---------------------------------------------------------------------------
+#  Repeated row labels
+# ---------------------------------------------------------------------------
+
+def test_a_repeated_row_keeps_the_last_value(caplog) -> None:
+    """Two solve windows overlap at t2 and t3: a is 2 then 20 at t2, and 3 then empty at t3 (the 3 stays); b is empty then
+    7 at t2.  The sum over the units counts a step once (t2: 20 + 7).  One log line, naming the table."""
+    index = pd.MultiIndex.from_tuples([("p", t) for t in ("t1", "t2", "t3", "t2", "t3", "t4")], names=["period", "time"])
+    df = pd.DataFrame({"a": [1.0, 2, 3, 20, EMPTY, 4], "b": [EMPTY, EMPTY, EMPTY, 7, EMPTY, EMPTY]}, index=index)
+    table = long_table(df.rename_axis(columns="unit"), "flow_dt_e")
+    lines = apply_dimension_rules(table, PlotConfig(map_dimensions_for_plots=["dt_e", "tt_l"]))
+    assert lines.rows["time"].to_list() == ["t1", "t2", "t3", "t4"]
+    _same(_series(lines), {"a": [1, 20, 3, 4], "b": [EMPTY, 7, EMPTY, EMPTY]})
+    total = apply_dimension_rules(table, PlotConfig(map_dimensions_for_plots=["dt_e", "tt_m"]))
+    assert total.values[:, 0].tolist() == [1, 27, 3, 4]
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 1 and "flow_dt_e: 2 row labels" in messages[0] and "p | t2" in messages[0]

@@ -26,11 +26,11 @@ if TYPE_CHECKING:
     from flextool.plot_outputs.config import PlotConfig
 
 
-def _long_form(df: pd.DataFrame) -> Callable[[], LongTable]:
+def _long_form(df: pd.DataFrame, result_key: str | None) -> Callable[[], LongTable]:
     """The long form of *df*, made on the first call (several configurations plot one result)."""
     from flextool.process_outputs._plot_frames import long_table
 
-    return cache(lambda: long_table(df))
+    return cache(lambda: long_table(df, result_key or "a result"))
 
 
 def _member_plans(
@@ -185,7 +185,7 @@ def compute_plot_plans_for_result(
         return []
 
     succeeded: list[tuple[str, str]] = []
-    long = _long_form(df)
+    long = _long_form(df, result_key)
 
     # Collect all configs (not just active ones)
     chosen: list[tuple[str, dict]] = []
@@ -298,7 +298,7 @@ def compute_member_plans(
     color_path: Path | None = None, result_key: str | None = None, unit_ctx=None,
 ) -> list[PlotPlan]:
     """The plans of :func:`compute_live_plan`, one per file member and not joined, as the image files are drawn."""
-    plans = _member_plans(df, _long_form(df), cfg, plot_name, break_times, period_weights, color_path, result_key,
+    plans = _member_plans(df, _long_form(df, result_key), cfg, plot_name, break_times, period_weights, color_path, result_key,
                           unit_ctx)
     return [plan for _, plan in plans or []]
 
