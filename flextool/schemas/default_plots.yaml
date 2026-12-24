@@ -525,6 +525,7 @@ plots:
         max_items_per_plot: 40
         axis_bounds: shared
         axis_tick_format: '.0%'
+        xlabel: percent
         comparison_overrides:
           map_dimensions_for_plots: [d_see, b_gee]
           legend: shared
@@ -1963,13 +1964,12 @@ plots:
         max_items_per_plot: 40
         max_subplots_per_file: 8
         subplots_per_row: 2
-        ylabel: '{A} (annualized)'
+        xlabel: '{A} (annualized)'
         color_category: node_flows
         comparison_overrides:
           map_dimensions_for_plots: [d_sep, u_bes]
           base_length: 6
           axis_bounds: shared
-          xlabel: '{A} (annualized)'
       sum_periods:
         plot_name: 'Node total'
         variant: a
@@ -1977,13 +1977,12 @@ plots:
         max_items_per_plot: 40
         max_subplots_per_file: 8
         subplots_per_row: 2
-        ylabel: '{A} (horizon total)'
+        xlabel: '{A} (horizon total)'
         color_category: node_flows
         scenario_rule: b
         comparison_overrides:
           base_length: 6
           axis_bounds: shared
-          xlabel: '{A} (horizon total)'
     node_dt_ep:
       default:
         variant: h

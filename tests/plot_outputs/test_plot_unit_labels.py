@@ -29,7 +29,7 @@ from flextool.process_outputs._output_meta import DEFAULT_UNITS_ONLY, UNIT_SOURC
 
 MIXED = "Mixed units of measure!"
 
-#: The literal labels of 4.2 that are unit templates now: (table, sub-config, "" or "comparison", axis) -> label.
+#: The literal labels of 4.2 that are unit templates now (that of node_d_ep moved to the value axis): (table, sub-config, "" or "comparison", axis) -> label.
 OLD_LABELS = {
     ('connection_capacity_ed_p', 'default', '', 'xlabel'): 'MW',
     ('connection_d_eee', 'default', '', 'xlabel'): 'MWh (annualized)',
@@ -73,10 +73,8 @@ OLD_LABELS = {
     ('nodeGroup_gdt_p', 'chunks', '', 'ylabel'): ['MWh', 'MWh', 'MWh', 'MWh', 'MWh', 'percent', 'MWh', 'percent'],
     ('nodeGroup_gdt_p', 'debug', '', 'ylabel'): ['MWh', 'MWh', 'MWh', 'MWh', 'MWh', 'percent', 'MWh', 'percent'],
     ('storage_capacity_ed_p', 'default', '', 'xlabel'): 'MWh',
-    ('node_d_ep', 'default', '', 'ylabel'): 'MWh (annualized)',
-    ('node_d_ep', 'default', 'comparison', 'xlabel'): 'MWh (annualized)',
-    ('node_d_ep', 'sum_periods', '', 'ylabel'): 'MWh (horizon total)',
-    ('node_d_ep', 'sum_periods', 'comparison', 'xlabel'): 'MWh (horizon total)',
+    ('node_d_ep', 'default', '', 'xlabel'): 'MWh (annualized)',
+    ('node_d_ep', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('node_dt_ep', 'chunks', '', 'ylabel'): 'MWh/h',
     ('node_dt_ep', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('node_dt_ep', 'default', '', 'ylabel'): 'MWh/h',

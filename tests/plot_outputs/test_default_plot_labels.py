@@ -111,3 +111,11 @@ def test_labels_have_balanced_parentheses() -> None:
     bad = [f"{where}: {x!r}" for where, _t, cfg in _configs() for x in _axis_labels(cfg)
            if x.count("(") != x.count(")")]
     assert not bad, "\n".join(bad)
+
+
+def test_the_value_axis_of_bars_has_a_label() -> None:
+    """The unit stands on the value axis: x of horizontal bars, y of vertical ones.  (The discount factors have none.)"""
+    bad = [where for where, table, cfg in _configs()
+           if not set("ti") & set(cfg["map_dimensions_for_plots"][1]) and table != "discountFactors_d_p"
+           and not cfg.get("ylabel" if cfg.get("bar_orientation") == "vertical" else "xlabel")]
+    assert not bad, "\n".join(bad)

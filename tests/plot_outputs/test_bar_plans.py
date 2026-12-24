@@ -229,3 +229,21 @@ def test_bars_coloured_by_the_entity_of_their_file() -> None:
     assert drawn == [{TAB10[0]}, {TAB10[1]}]
     joined = _plan(df, "d_g", "b_f", color_entity_class="group")
     assert [{p.get_facecolor()[:3] for p in build_figure_from_plan(joined, i).axes[0].patches} for i in (0, 1)] == drawn
+
+
+# ---------------------------------------------------------------------------
+#  The unit on the value axis
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("orientation", "value_axis"), [("horizontal", "xlabel"), ("vertical", "ylabel")])
+@pytest.mark.parametrize(("rules", "unit"), [("b_eu", "MWh/a"), ("y_eu", "MWh")])
+def test_the_value_axis_shows_the_unit_of_the_table(orientation, value_axis, rules, unit) -> None:
+    """The flows of units per period are annual amounts; their sum over the represented years is not per year."""
+    cfg = PlotConfig(map_dimensions_for_plots=["d_ee", rules], bar_orientation=orientation)
+    plan = compute_live_plan(_table(UNITS, ["unit", "node"]), cfg, "test", result_key="unit_outputNode_d_ee")
+    assert getattr(plan, value_axis) == unit
+    assert getattr(plan, "ylabel" if value_axis == "xlabel" else "xlabel") is None
+    kept = compute_live_plan(_table(UNITS, ["unit", "node"]), PlotConfig(
+        map_dimensions_for_plots=["d_ee", rules], bar_orientation=orientation, **{value_axis: "own"}), "test",
+        result_key="unit_outputNode_d_ee")
+    assert getattr(kept, value_axis) == "own"
