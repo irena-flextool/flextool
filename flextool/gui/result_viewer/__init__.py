@@ -9,6 +9,7 @@ the logger and the module-level helpers they share.
 from __future__ import annotations
 
 import tkinter as tk
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import ttk
@@ -171,6 +172,10 @@ class ResultViewer(
         self._dispatch_mappings: DispatchMappings | None = None
         self._dispatch_results: TimeSeriesResults | None = None
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
+        # Per scenario folder: which results its dispatch data were read from (_results_stamp); and the dispatch frames
+        # shown last (_dispatch_frame).
+        self._dispatch_stamps: dict[str, tuple[int, int] | None] = {}
+        self._dispatch_frames: OrderedDict[tuple, tuple] = OrderedDict()
         # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
         # (_stable_dispatch_axes).
         self._dispatch_ylims: dict[tuple[str, str], tuple[float, float]] = {}
@@ -518,7 +523,6 @@ class ResultViewer(
             return
         if mode == "dispatch":
             # Re-populate dispatch tree (nodeGroups may differ per scenario)
-            self._dispatch_scenario = ""  # force reload
             self._populate_dispatch_tree()
             # Trigger replot if something is selected
             selection = self._plot_tree.selection()
@@ -603,6 +607,8 @@ class ResultViewer(
         self._current_availability = set()
         self._clear_live_plan()
         self._dispatch_scenario = ""
+        self._dispatch_stamps.clear()
+        self._dispatch_frames.clear()
         self._dispatch_mappings = None
         self._dispatch_results = None
         self._dispatch_ylims.clear()

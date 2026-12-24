@@ -10,6 +10,7 @@ import pandas as pd
 from flextool import project_paths
 from flextool.lean_parquet import read_lean_parquet
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
+from flextool.plot_outputs.format_helpers import TIMELINE_BREAKS_FILE
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
 from flextool.scenario_comparison.db_reader import (
     build_scenario_folders_from_dir,
@@ -35,6 +36,8 @@ from flextool.gui.result_viewer._helpers import (
     logger,
 )
 
+#: The most dispatch frames the window keeps (one per scenario folder, node or nodeGroup and order of the plot settings).
+_DISPATCH_FRAMES_KEPT = 16
 
 
 def show_dispatch_or_error(viewer, display, scenario: str, entity: str) -> None:
@@ -172,10 +175,23 @@ class DispatchMixin:
             return iid[len(_DISPATCH_GROUP_PREFIX):], None
         return None
 
+    def _results_stamp(self, scenario: str) -> tuple[int, int] | None:
+        """Which results the folder *scenario* holds: the time and size of its timeline breaks file, which a run writes after
+        all its tables; ``None`` while a run replaces them, and in results from before that file existed."""
+        try:
+            stat = (project_paths.parquet_dir(self._project_path) / scenario / TIMELINE_BREAKS_FILE).stat()
+        except OSError:
+            return None
+        return stat.st_mtime_ns, stat.st_size
+
     def _load_dispatch_data(self, scenario: str) -> bool:
-        """Load dispatch data for a scenario. Returns True if successful."""
-        if self._dispatch_scenario == scenario and self._dispatch_mappings is not None:
-            return True  # Already loaded
+        """Load dispatch data for a scenario, again when it has been run again.  Returns True if successful."""
+        stamp = self._results_stamp(scenario)
+        if (self._dispatch_scenario == scenario and self._dispatch_mappings is not None
+                and stamp in (None, self._dispatch_stamps.get(scenario))):
+            return True  # Already loaded (and kept while a run replaces the files)
+        if stamp != self._dispatch_stamps.get(scenario, stamp):
+            self._forget_dispatch_of(scenario)
 
         parquet_dir = project_paths.parquet_dir(self._project_path) / scenario
         if not parquet_dir.is_dir():
@@ -210,7 +226,40 @@ class DispatchMixin:
         self._dispatch_results = TimeSeriesResults.from_dict(combined)
 
         self._dispatch_scenario = scenario
+        self._dispatch_stamps[scenario] = stamp
         return True
+
+    def _forget_dispatch_of(self, scenario: str) -> None:
+        """Drop what was kept of the earlier results of the folder *scenario*."""
+        for cache in (self._break_times_cache, self._unit_ctx_cache):
+            cache.pop(scenario, None)
+        for cache in (self._dispatch_frames, self._dispatch_ylims):
+            for key in [key for key in cache if key[0] == scenario]:
+                del cache[key]
+        self._dispatch_columns.clear()
+
+    def _dispatch_frame(self, kind: str, entity: str, config_order: list[str], special_order: list[str]) -> tuple:
+        """``(dispatch frame, inflow)`` of the node or nodeGroup *entity* (*kind* ``"node"`` / ``"group"``) in the loaded
+        scenario, stacked in the order of the plot settings.  The frames shown last are kept, at most
+        :data:`_DISPATCH_FRAMES_KEPT`, so that moving the time window or going back to an item does not prepare them
+        again; results of another run or another order are another frame.  The caller must not change them."""
+        scenario = self._dispatch_scenario
+        stamp = self._dispatch_stamps.get(scenario)
+        key = (scenario, stamp, kind, entity, tuple(config_order), tuple(special_order))
+        if key in self._dispatch_frames:
+            self._dispatch_frames.move_to_end(key)
+            return self._dispatch_frames[key]
+        if kind == "node":
+            made = prepare_node_dispatch_data(self._dispatch_results, scenario, entity, config_order=config_order,
+                                              special_order=special_order)
+        else:
+            made = prepare_dispatch_data(self._dispatch_results, self._dispatch_mappings, scenario, entity,
+                                         config_order=config_order, special_order=special_order)
+        if stamp is not None:               # without a stamp nothing tells other results apart
+            self._dispatch_frames[key] = made
+            if len(self._dispatch_frames) > _DISPATCH_FRAMES_KEPT:
+                self._dispatch_frames.popitem(last=False)
+        return made
 
     def _render_first_dispatch_figure(self) -> None:
         """Render the first dispatch nodeGroup for the selected scenario.
@@ -480,11 +529,8 @@ class DispatchMixin:
         self._dispatch_ylims[(scenario, key)] = (ymin, ymax)
         columns = self._dispatch_columns.setdefault(key, [])
         columns += [c for c in df.columns if c not in columns]
-        for col in columns:
-            if col not in df.columns:
-                df[col] = 0.0
         margin = (ymax - ymin) * 0.05
-        return df[columns], (ymin - margin, ymax + margin)
+        return df.reindex(columns=columns, fill_value=0.0), (ymin - margin, ymax + margin)
 
     def _display_node_dispatch(self, scenario: str, node: str) -> None:
         """Render and display an individual node dispatch plot."""
@@ -499,8 +545,6 @@ class DispatchMixin:
             )
             return
 
-        results = self._dispatch_results
-
         # Node dispatch threads the same plot_settings.yaml colors/order the
         # group path uses, so the live node plot matches the PNG export.
         template, config_order = self._resolve_dispatch_template()
@@ -514,10 +558,7 @@ class DispatchMixin:
         special_order = list(
             template.get('categories', {}).get('dispatch', {}).keys()
         )
-        df_node, inflow = prepare_node_dispatch_data(
-            results, self._dispatch_scenario, node, config_order=config_order,
-            special_order=special_order,
-        )
+        df_node, inflow = self._dispatch_frame("node", node, config_order, special_order)
 
         if (df_node is None or df_node.empty) and (
             inflow is None or inflow.empty
@@ -570,24 +611,12 @@ class DispatchMixin:
             self._plot_canvas.show_message(f"Could not load dispatch data for {scenario}")
             return
 
-        results = self._dispatch_results
-        mappings = self._dispatch_mappings
-
         # Dispatch colors + stacking order come from the project's
         # ``plot_settings.yaml`` (``entities`` + ``categories.dispatch``),
         # identical to the PNG path, so the live viewer matches the export.
-        from flextool.plot_outputs.color_template import (
-            load_color_template,
-            resolve_dispatch_colors_and_order,
-            template_entity_names,
-        )
+        from flextool.plot_outputs.color_template import resolve_dispatch_colors_and_order
 
-        template = load_color_template(
-            resolve_plot_settings_path(self._project_path)
-        )
-        _, config_order = resolve_dispatch_colors_and_order(
-            template, template_entity_names(template),
-        )
+        template, config_order = self._resolve_dispatch_template()
         # Dispatch specials' file order (picker top-to-bottom) so the engine
         # stacks the positive/negative specials within each sign group to
         # match the picker.
@@ -597,10 +626,7 @@ class DispatchMixin:
 
         # Prepare dispatch data — slice by the in-data scenario tag, which
         # may differ from the folder name (GUI run-index suffix).
-        df_dispatch, inflow = prepare_dispatch_data(
-            results, mappings, self._dispatch_scenario, node_group,
-            config_order=config_order, special_order=special_order,
-        )
+        df_dispatch, inflow = self._dispatch_frame("group", node_group, config_order, special_order)
 
         if df_dispatch is None or df_dispatch.empty:
             self._plot_canvas.show_message(f"No dispatch data for {node_group}")
