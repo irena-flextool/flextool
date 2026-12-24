@@ -37,7 +37,7 @@ def plot_title(name: str, summed: Collection[str], averaged: Collection[str]) ->
 def member_plans(
     table: LongTable, cfg: PlotConfig, plot_name: str, *, breaks: Collection[tuple[str, str]] = (),
     weights: pl.DataFrame | None = None, color_path: Path | None = None, result_key: str | None = None,
-    unit_ctx=None,
+    unit_ctx=None, config_name: str | None = None,
 ) -> list[tuple[str | None, PlotPlan]] | None:
     """``(file member name, plan)`` of every file member of the plot *cfg* of the result *table* ('f' rule; one
     ``(None, plan)`` without it); a time chart over the full timeline.  Members without data have no plan; ``None`` when the result
@@ -45,11 +45,14 @@ def member_plans(
     that of the drawn values (:func:`~flextool.plot_outputs.config.drawn_axis_label_for`).
 
     *breaks* and *weights* as in :func:`~flextool.plot_outputs.dimension_rules.apply_dimension_rules`; *result_key*
-    and *unit_ctx* fill the unit tokens of the axis labels per subplot.
+    and *unit_ctx* fill the unit tokens of the axis labels per subplot; *result_key* and *config_name* name the plot in
+    warnings.
     """
     template = load_color_template(color_path)
+    where = [part for part in (result_key, config_name and f"configuration '{config_name}'") if part]
+    plot = f"'{plot_name}'" + (f" ({', '.join(where)})" if where else "")
     time_chart = is_time_chart(cfg)
-    ruled = apply_dimension_rules(table, cfg, weights, breaks, template)
+    ruled = apply_dimension_rules(table, cfg, weights, breaks, template, plot)
     if ruled is not None and cfg.skip_data_with_only_zeroes:
         ruled = _with_values(ruled, rows=not time_chart)
         if not ruled.series:

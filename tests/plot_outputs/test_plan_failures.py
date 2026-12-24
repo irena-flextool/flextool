@@ -129,3 +129,13 @@ def test_the_earlier_images_stay_when_nothing_could_be_planned(tmp_path, caplog)
     assert images == ["old.png"] and len(failed) == 2 and "earlier run" in caplog.text
     images, failed, _ = _run(tmp_path, _tables(), {})
     assert images == [] and not failed
+
+
+def test_a_refused_plot_is_named(tmp_path, caplog):
+    """Bars side by side beside lines ('l') would be added up: the warning names the plot, its table and configuration."""
+    table = pd.DataFrame([[1.0, 2.0]], index=PERIODS[:1], columns=pd.MultiIndex.from_tuples(
+        [("u1", "n1"), ("u2", "n2")], names=["unit", "node"]))
+    settings = {"Flows": {"group": "g", "order": 1, "c_d_ee": {"per_period": {"map_dimensions_for_plots": ["d_ee", "b_gl"]}}}}
+    compute_all_plot_plans(plot_tables({"c_d_ee": table}), settings, active_settings=["per_period"])
+    message, = [r.getMessage() for r in caplog.records if "added up" in r.getMessage()]
+    assert "'Flows'" in message and "c_d_ee" in message and "per_period" in message

@@ -87,11 +87,12 @@ def is_time_chart(cfg: PlotConfig) -> bool:
     return bool(dims) and len(dims) >= 2 and any(c in "ti" for c in dims[1] or "")
 
 
-def level_letters(cfg: PlotConfig, row_levels: Collection[str], column_levels: Collection[str],
+def level_letters(cfg: PlotConfig, row_levels: Collection[str], column_levels: Collection[str], plot: str = "",
                   ) -> tuple[str, str] | None:
     """``(dimension letters, rule letters)`` of *cfg*, one per level (rows first); ``None``, with a warning, when the
     configuration names another number of column levels than the table has.  Raises ``ValueError`` for a configuration
-    that cannot be read."""
+    that cannot be read.  *plot* names the plot in the messages."""
+    plot = plot or f"'{cfg.plot_name}'"
     dimensions, rules = cfg.map_dimensions_for_plots[:2]
     parts = dimensions.split("_")
     if len(parts) != 2:
@@ -100,20 +101,20 @@ def level_letters(cfg: PlotConfig, row_levels: Collection[str], column_levels: C
     rules = rules.replace("_", "")
     if len(rules) != len(row_levels) + len(column_levels):
         raise ValueError(f"Number of plot_type rules different from the number of index + column levels in the "
-                         f"dataframe. {cfg.plot_name}")
+                         f"dataframe. Plot {plot}")
     if len(parts[1]) != len(column_levels):
-        logger.warning("Plot config '%s': map_dimensions_for_plots column part has %d levels but the result table has "
-                       "%d column levels — skipping", cfg.plot_name, len(parts[1]), len(column_levels))
+        logger.warning("Plot %s: map_dimensions_for_plots column part has %d levels but the result table has "
+                       "%d column levels — skipping", plot, len(parts[1]), len(column_levels))
         return None
     if len(parts[0]) != len(row_levels):
         raise ValueError(f"map_dimensions_for_plots names {len(parts[0])} row levels, the result table has "
-                         f"{len(row_levels)}. {cfg.plot_name}")
+                         f"{len(row_levels)}. Plot {plot}")
     return "".join(parts), rules
 
 
 def apply_dimension_rules(
     table: LongTable, cfg: PlotConfig, weights: pl.DataFrame | None = None,
-    breaks: Collection[tuple[str, str]] = (), template: Mapping | None = None,
+    breaks: Collection[tuple[str, str]] = (), template: Mapping | None = None, plot: str = "",
 ) -> RuledTable | None:
     """*table* after the rules of the plot *cfg*, or ``None`` when the configuration does not fit it (with a
     warning) or no row is left.
@@ -121,12 +122,13 @@ def apply_dimension_rules(
     *weights*: the years each period represents (:func:`period_weights`) for 'y' and 'z'; without
     them every period is one year.  *breaks*: the ``(period, step)`` pairs at which a new time block starts, where the
     chunks of ``time_average_duration`` restart.  *template*: the plot settings, whose listed labels come first in the
-    order of a level.  A sum or mean over cells that are all empty stays empty.  In a bar chart, a sum keeps its slot also
+    order of a level.  *plot* names the plot in the messages (default: the ``plot_name`` of *cfg*).  A sum or mean over cells that are all empty stays empty.  In a bar chart, a sum keeps its slot also
     when it is empty; without a sum, a bar label or series that is empty throughout has none.
     """
     if not cfg.map_dimensions_for_plots or len(cfg.map_dimensions_for_plots) < 2:
         return None
-    found = level_letters(cfg, table.row_levels, table.column_levels)
+    plot = plot or f"'{cfg.plot_name}'"
+    found = level_letters(cfg, table.row_levels, table.column_levels, plot)
     if found is None or table.frame.is_empty():
         return None
     letters, rules = found
@@ -136,8 +138,8 @@ def apply_dimension_rules(
 
     bars = not is_time_chart(cfg)
     if hidden := _hidden_levels(table, rule, bars):
-        logger.warning("Plot config '%s': a %s chart draws nothing for the rule of %s, so its values would be added up: "
-                       "not plotted ('m' sums a level)", cfg.plot_name, "bar" if bars else "time",
+        logger.warning("Plot %s: a %s chart draws nothing for the rule of %s, so its values would be added up: "
+                       "not plotted ('m' sums a level)", plot, "bar" if bars else "time",
                        ", ".join(f"'{h}' ('{rule[h]}')" for h in hidden))
         return None
     frame, summed = _summed(table, rule, weights)

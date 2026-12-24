@@ -42,7 +42,7 @@ def config_plans(
     # Title: explicit plot_name > settings-group entry name > result key.
     title = cfg.plot_name or setting.get('_entry_name') or result_key
     return member_plans(table, cfg, title, breaks=break_pairs(break_times), weights=period_weights,
-                        color_path=color_path, result_key=result_key, unit_ctx=unit_ctx)
+                        color_path=color_path, result_key=result_key, unit_ctx=unit_ctx, config_name=config_name)
 
 
 def save_config_plans(plans: list[tuple[str | None, PlotPlan]], output_dir: Path, result_key: str, config_name: str,
@@ -77,20 +77,21 @@ def compute_live_plan(
     color_path: Path | None = None,
     result_key: str | None = None,
     unit_ctx=None,
+    config_name: str | None = None,
 ) -> PlotPlan | None:
     """The plan of the plot *cfg* of the result *table*, computed in memory.
 
     Uses the full data range so time-series plans can be rendered at any
     start/duration via :func:`build_figure_from_plan` with *plot_rows*.
     *result_key* and *unit_ctx* fill the unit tokens of the axis labels
-    (see :func:`config_plans`).  The file members of an 'f' rule are the files (pages) of one
+    (see :func:`config_plans`); *config_name* names the plot in warnings.  The file members of an 'f' rule are the files (pages) of one
     joined plan (:func:`~flextool.plot_outputs.plan_join.join_member_plans`).
     """
     from flextool.plot_outputs.plan_join import join_member_plans
 
     plans = [plan for _, plan in member_plans(
         table, cfg, plot_name, breaks=break_pairs(break_times), weights=period_weights, color_path=color_path,
-        result_key=result_key, unit_ctx=unit_ctx) or []]
+        result_key=result_key, unit_ctx=unit_ctx, config_name=config_name) or []]
     if not plans:
         return None
     if len(plans) == 1:

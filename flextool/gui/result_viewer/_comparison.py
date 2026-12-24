@@ -96,7 +96,7 @@ class ComparisonMixin:
                 plan = compute_live_plan(
                     table, cmp_cfg, plot_name, self._load_comparison_break_times(viewer_scenarios),
                     color_path=resolve_plot_settings_path(self._project_path),
-                    result_key=variant.result_key,
+                    result_key=variant.result_key, config_name=variant.sub_config,
                     unit_ctx={s: _scenario_unit_context(self, s) for s in viewer_scenarios},
                     period_weights=self._load_period_weights(viewer_scenarios) if uses_year_weights(cmp_cfg) else None,
                 )

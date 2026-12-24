@@ -177,7 +177,7 @@ class RenderMixin:
             self, project_file, on_apply=self._apply_color_settings,
         )
 
-    def _compute_scenario_live_plan(self, scenario, config, plot_name, break_times, result_key):
+    def _compute_scenario_live_plan(self, scenario, config, plot_name, break_times, result_key, config_name=None):
         """The plan of *scenario*'s result *result_key* computed in memory (no disk plan, or a recompute for the edited
         ``plot_settings.yaml``), with the scenario's units and the years its periods represent."""
         from flextool.plot_outputs.dimension_rules import uses_year_weights
@@ -187,11 +187,11 @@ class RenderMixin:
             self._load_table(scenario, result_key), config, plot_name, break_times,
             period_weights=self._load_period_weights([scenario]) if uses_year_weights(config) else None,
             color_path=resolve_plot_settings_path(self._project_path),
-            result_key=result_key,
+            result_key=result_key, config_name=config_name,
             unit_ctx=_scenario_unit_context(self, scenario),
         )
 
-    def _reapply_template_to_plan(self, plan, scenario, config, plot_name, break_times, result_key):
+    def _reapply_template_to_plan(self, plan, scenario, config, plot_name, break_times, result_key, config_name=None):
         """Re-apply the current ``plot_settings.yaml`` to a loaded disk plan.
 
         Disk plot-plans are baked at solve time, so their colors/order
@@ -211,7 +211,7 @@ class RenderMixin:
 
         color_path = resolve_plot_settings_path(self._project_path)
         if not plan_order_is_current(plan, color_path):
-            return self._compute_scenario_live_plan(scenario, config, plot_name, break_times, result_key)
+            return self._compute_scenario_live_plan(scenario, config, plot_name, break_times, result_key, config_name)
         if plan.shared_color_map and (
             plan.color_category is not None
             or plan.color_entity_class is not None
@@ -227,7 +227,7 @@ class RenderMixin:
         if config.color_category is not None or config.color_entity_class is not None:
             try:
                 return self._compute_scenario_live_plan(
-                    scenario, config, plot_name, break_times, result_key)
+                    scenario, config, plot_name, break_times, result_key, config_name)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "Recompute of disk plan failed; using disk plan as-is",
@@ -442,10 +442,12 @@ class RenderMixin:
                         # viewing one scenario shows on every scenario (and
                         # when navigating back), not just the edited one.
                         plan = self._reapply_template_to_plan(
-                            plan, scenario, config, plot_name, break_times, variant.result_key)
+                            plan, scenario, config, plot_name, break_times, variant.result_key,
+                            variant.sub_config)
                 if plan is None:
                     plan = self._compute_scenario_live_plan(
-                        scenario, config, plot_name, break_times, variant.result_key)
+                        scenario, config, plot_name, break_times, variant.result_key,
+                            variant.sub_config)
                 self._live_plan = plan
                 self._live_plan_key = plan_key
 
