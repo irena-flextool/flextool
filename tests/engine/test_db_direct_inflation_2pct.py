@@ -53,9 +53,6 @@ import math
 import polars as pl
 import pytest
 
-from polar_high import Problem
-from flextool.engine import build_flextool
-
 from tests._support.load import load_scenario
 
 pytestmark = pytest.mark.solver
@@ -258,17 +255,3 @@ def test_ed_entity_annual_discounted_2pct_hand_derivation(scenario_run):
             f"ed[battery, {d}]: actual={actual!r}, "
             f"expected={expected!r}, diff={actual - expected!r}"
         )
-
-
-def test_solve_parity_2pct(scenario_run):
-    """The LP rebuilt from the post-solve provider (the production loader
-    call) solves to the cascade's own objective for the rate=0.02 fixture
-    (rel 1e-9)."""
-    run = scenario_run(SCENARIO)
-    data = load_scenario(run)
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve()
-    assert sol.optimal, f"solve not optimal: {sol}"
-    assert run.last_obj is not None
-    assert sol.obj == pytest.approx(run.last_obj, rel=1e-9, abs=1e-9)

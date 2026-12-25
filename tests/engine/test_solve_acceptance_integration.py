@@ -242,9 +242,10 @@ def test_benders_master_left_unknown_is_accepted_near_optimal(tmp_path, monkeypa
     bound valid: it comes from a master solve HiGHS did not certify, and says by how much it can be off.
 
     Expected objective: the fixture's crossover-on Benders optimum is 1.22178811e10 minus the annuity shift of the
-    recovered pipe (33 786.88 x 0.0157, ``test_benders_trajectory_pin``) = 1.2217880e10.  The near-optimal run
-    stops at the solve's ``benders_tol`` 1e-3; the final solve's and the master's primal-dual errors (accepted up to
-    1 %, here about 3e-5) only move it inside that: within 1e-3 of 1.2217880e10."""
+    recovered pipe, 33 786.88 x 0.0157 units, = 1.2217880e10 (that optimum is from before the annuity was paid at the
+    start of the year: per 1000 MW unit 1000 x 10 CUR/kW x 0.05 / (1 - 1.05^-25) x 1000 x (1 - 1/1.05) = 33 786.88).
+    The near-optimal run stops at the solve's ``benders_tol`` 1e-3; the final solve's and the master's primal-dual
+    errors (accepted up to 1 %, here about 3e-5) only move it inside that: within 1e-3 of 1.2217880e10."""
     from flextool.engine.solve._benders import _master
 
     url = _lh2_ipm_unknown_db(tmp_path, [])

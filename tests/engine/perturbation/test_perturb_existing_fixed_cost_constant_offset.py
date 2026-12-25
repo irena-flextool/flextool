@@ -1,5 +1,5 @@
-"""Tier-6 perturbation: existing-entity fixed-cost constant — §8.1 of
-``decomposition/_components.py`` (HIGH IMPACT, currently MISSING).
+"""Tier-6 perturbation: existing-entity fixed-cost constant — ``existing_fixed_cost`` of
+``flextool/engine/model/core/_objective.py`` (HIGH IMPACT, currently MISSING).
 
 The .mod has::
 
@@ -26,7 +26,7 @@ cost).  The expected obj delta is::
 Because the perturbed term is a constant in the LP, the optimal
 v_flow does not change → the rest of the obj is unchanged.
 
-Marked ``xfail`` until §8.1 is wired into ``flextool/engine/model/core/``.  When
+Marked ``xfail`` until ``existing_fixed_cost`` is wired into ``flextool/engine/model/core/``.  When
 wired, this test flips to PASS and is the canonical regression test
 for the term.
 """
@@ -56,7 +56,7 @@ def retire_data(run):
 
 
 def _existing_fixed_cost_constant(d) -> float:
-    """Closed-form value of obj §8.1 from the (e, d) parameters."""
+    """Closed-form value of obj ``existing_fixed_cost`` from the (e, d) parameters."""
     if d.p_ed_fixed_cost is None or d.p_entity_all_existing is None:
         return 0.0
     df = (
@@ -80,7 +80,7 @@ def test_perturb_p_entity_existing_fixed_cost_constant_obj_offset(retire_data):
     base_obj = solve_obj(retire_data, include_existing_fixed_cost=True)
     term_base = _existing_fixed_cost_constant(retire_data)
     assert term_base != 0.0, (
-        "work_coal_retire should exercise §8.1 (got constant=0); "
+        "work_coal_retire should exercise ``existing_fixed_cost`` (got constant=0); "
         "check ed_fixed_cost / p_entity_all_existing fixture data")
 
     perturbed = scale_param(retire_data, "p_ed_fixed_cost", factor)

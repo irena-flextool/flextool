@@ -27,14 +27,6 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 if str(FIXTURES) not in sys.path:
     sys.path.insert(0, str(FIXTURES))
-# Under pytest --import-mode=importlib, the directory of a test file is not
-# automatically prepended to sys.path.  A private helper next to the test
-# files is imported by bare name (``from _parity_sweep import ...``).  Make
-# it resolvable.
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
-
-DATA_DIR = HERE / "data"
 
 
 @pytest.fixture(autouse=True)

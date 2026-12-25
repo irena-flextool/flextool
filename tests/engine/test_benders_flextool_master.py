@@ -1,11 +1,10 @@
 """Benders (Option C) FLEXTOOL-GENERATED master acceptance gate.
 
-The HAND-built master converges to the monolith optimum
-(``test_benders_hand_master_loop.py``).  This module SWAPS the hand master for a FlexTool-generated one
+The master is a FlexTool model
 (:func:`flextool.engine.solve._region_filter.master_network_data` +
-``build_flextool`` + appended ``η_r`` recourse columns), run through the SAME
-multi-cut loop on the SAME no-RP 3-region prototype, so the known answer
-isolates the reuse-master mechanics (the network-only producer, terminal
+``build_flextool`` + appended ``η_r`` recourse columns), run through the
+multi-cut loop on a 3-region model without representative periods, so the
+known answer isolates the master mechanics (the network-only producer, terminal
 omission, native flow / invest / capacity / cost emit) from RP / scale.
 
 GATE (spec ``benders_option_c.md`` §5):

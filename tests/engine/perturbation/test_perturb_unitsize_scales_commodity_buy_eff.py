@@ -1,7 +1,7 @@
-"""Tier-6 perturbation: commodity-buy-eff obj term — §2.2 of
-``decomposition/_components.py``.
+"""Tier-6 perturbation: commodity-buy-eff obj term — ``commodity_cost_eff`` of
+``flextool/engine/model/core/_objective.py``.
 
-The §2.2 term is::
+The ``commodity_cost_eff`` term is::
 
     + Σ_{(p, source, sink) ∈ process_source_sink_eff, (d,t) ∈ dt}
           v_flow * p_unitsize * pdtProcess_slope
@@ -22,11 +22,11 @@ penalty 900 €/MWh still dominates), so:
 
     expected_delta = (factor - 1.0) * commodity_term_baseline
 
-where ``commodity_term_baseline`` is the §2.2 sum evaluated on the
+where ``commodity_term_baseline`` is the ``commodity_cost_eff`` sum evaluated on the
 baseline v_flow.  A failure here narrows the bug to: a missing
 ``p_unitsize`` / ``p_slope`` / ``p_commodity_price`` / ``op_factor``
 factor or the ladder filter (``c not in commodity_with_ladder``) on
-the §2.2 term.
+the ``commodity_cost_eff`` term.
 """
 
 import polars as pl
@@ -55,7 +55,7 @@ def coal_data(run):
 
 
 def _commodity_buy_eff_term(d, sol) -> float:
-    """Closed-form value of obj §2.2 (commodity buy, eff) on the given
+    """Closed-form value of obj ``commodity_cost_eff`` (commodity buy, eff) on the given
     baseline solution.  Uses the .mod's factor list."""
     flow = sol.value("v_flow").rename({"value": "v_flow"})
     # join to flow_from_commodity_eff to filter to eff buys
@@ -89,7 +89,7 @@ def test_perturb_p_unitsize_scales_commodity_buy_eff(coal_data):
     pb_base, sol_base = solve_full(coal_data)
     base_obj = float(sol_base.obj)
 
-    # Closed-form value of the §2.2 term at the baseline LP solution.
+    # Closed-form value of the ``commodity_cost_eff`` term at the baseline LP solution.
     term_base = _commodity_buy_eff_term(coal_data, sol_base)
 
     perturbed = scale_param(coal_data, "p_commodity_price", factor)

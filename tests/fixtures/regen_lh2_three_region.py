@@ -408,9 +408,8 @@ def _build_trade_invest_overlay(
     :func:`_build_invest_overlay` structurally.
 
     See ``specs/benders_option_c_fixture_recipe.md`` for the numeric
-    argument; the verified ground truth (monolith trades, current
-    Lagrangian collapses to autarky) is exercised by
-    ``tests/engine/test_benders_greenfield_fixture.py``.
+    argument; that the monolith builds the pipes and trades is checked in
+    ``tests/engine/test_benders_flextool_master.py``.
     """
     new_entities: list[tuple] = []
     pv: list[tuple] = []

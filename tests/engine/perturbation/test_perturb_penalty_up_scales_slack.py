@@ -1,8 +1,8 @@
 """Tier-6 perturbation: ``p_penalty_up`` is the per-(node, period,
-time) coefficient on the upward state-slack obj term — §1.1 of
-``decomposition/_components.py``.
+time) coefficient on the upward state-slack obj term — ``balance_slack_penalty`` of
+``flextool/engine/model/core/_objective.py``.
 
-The §1.1 term is::
+The ``balance_slack_penalty`` term is::
 
     + Σ_{(n, d, t) ∈ nodeBalance_dt}
           vq_state_up[n, d, t]
@@ -16,17 +16,17 @@ slack is only used where the LP cannot route flow).  Doubling
 ``p_penalty_up`` doubles the slack obj coefficient on every (n, d,
 t) tuple; because the slack value is pinned by ``nodeBalance_eq``
 (no alternative), the LP optimum's vq_state_up doesn't move and the
-obj delta equals the baseline §1.1 term.
+obj delta equals the baseline ``balance_slack_penalty`` term.
 
 A failure here narrows the bug to: a missing ``p_penalty_up``
-factor on §1.1, or a misapplied factor in the joined chain
+factor on ``balance_slack_penalty``, or a misapplied factor in the joined chain
 (op_factor).
 
 flextool counterpart:
 ``flextool/tests/perturbation/test_perturb_penalty_up_scales_slack.py``
 (uses pure-slack ``base`` scenario where the entire obj is slack;
 polar_high's mapping table assigns ``work_coal``, so we compute the
-§1.1 term closed-form from the baseline solution rather than
+``balance_slack_penalty`` term closed-form from the baseline solution rather than
 asserting ``expected_delta == base_obj``).
 """
 
@@ -55,7 +55,7 @@ def coal_data(run):
 
 
 def _slack_up_term(d, sol) -> float:
-    """Closed-form value of obj §1.1 (state-slack up) on the baseline LP."""
+    """Closed-form value of obj ``balance_slack_penalty`` (state-slack up) on the baseline LP."""
     slack = sol.value("vq_state_up").rename({"value": "vq_up"})
     df = (
         slack

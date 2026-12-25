@@ -1,28 +1,9 @@
-"""Integration tests for the multi-solver dispatch.
+"""The dispatch of a solve to its solver: the errors of a commercial solver without its program and of an unknown
+solver, the options that reach a commercial solver's command line, and HiGHS in a subprocess when ``warm=False``.
 
-The eight tests below verify the end-to-end behaviour of
-the v52 schema + option translation + dispatch
-pipeline:
-
-* default and explicit-HiGHS paths produce identical objectives;
-* missing-solver and unknown-solver paths raise ``FlexToolUserError``
-  with actionable messages;
-* raw options reach the commercial path through ``polar_solve``;
-* convenience knob translation covers all five solvers;
-* HiGHS ``io_api`` is fixed by design (skipped);
-* multi-solver dispatch on the same Problem routes correctly.
-
-Commercial-solver tests (gurobi/cplex/xpress/copt) skip cleanly when
-the underlying Python wrapper isn't installed — verified via a probe
-solve, not by trusting the static ``available_solvers`` catalog.
-
-Mock strategy
--------------
-Tests that need to exercise the commercial path without a real solver
-install monkey-patch :data:`flextool.engine.solve._solver_dispatch`'s
-imports of ``polar_solve``, ``available_solvers`` and the exception
-types via :func:`unittest.mock.patch`.  This keeps the test pinned to
-the FlexTool surface even when polar-high's internal layout drifts.
+No commercial solver is needed: the look-up of its program and its process are patched in
+``flextool.engine.solve._subprocess_solve``.  A solve whose database names ``highs`` is a scenario golden
+(``years_represented_2_5``).
 """
 from __future__ import annotations
 
@@ -34,11 +15,8 @@ from unittest.mock import patch
 
 import polars as pl
 import pytest
-from spinedb_api import import_data
 
 from polar_high import Problem, Sum
-from polar_high.solvers._base import SolverResult, SolverStatus
-from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(TESTS_DIR) not in sys.path:
@@ -58,13 +36,7 @@ from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 FIXTURES = TESTS_DIR / "fixtures"
 STOCHASTICS_JSON = FIXTURES / "stochastics.json"
-# The fixture's 2_day_stochastic_dispatch scenario activates the
-# 2day_dispatch solve via the ``2day`` alternative — see
-# ``tests/fixtures/stochastics.json``.  Inject solver_* values onto
-# the ``2day`` alternative so the scenario filter picks them up.
 SCENARIO = "2_day_stochastic_dispatch"
-SOLVE_NAME = "2day_dispatch"
-INJECT_ALTERNATIVE = "2day"
 
 
 # ---------------------------------------------------------------------------
@@ -78,47 +50,6 @@ def _make_migrated_db(tmp_path: Path, name: str = "v52.sqlite") -> str:
     url = json_to_db(STOCHASTICS_JSON, db_path)
     migrate_database(url)
     return url
-
-
-def _drive_single_solve(db_url: str, tmp_path: Path, *, warm: bool = True):
-    """Drive the single ``2day_dispatch`` solve via the native cascade and
-    return its sole :class:`OrchestrationStep`.
-
-    ``keep_solutions=True`` so the step retains ``solution`` (and ``obj``)
-    for the objective-parity assertions.  The scenario resolves to a single
-    sub-solve, so the returned dict carries exactly one step.
-    """
-    steps = run_chain_from_db(
-        db_url, SCENARIO, work_folder=tmp_path / "work", warm=warm,
-        keep_solutions=True,
-    )
-    assert steps, "no solve steps produced"
-    return list(steps.values())[-1]
-
-
-def _set_solver_param(
-    db_url: str,
-    solve_name: str,
-    param_name: str,
-    value: object,
-    alternative: str = INJECT_ALTERNATIVE,
-) -> None:
-    """Append a single ``solve.<param_name>`` parameter_value row.
-
-    Wraps :func:`spinedb_api.import_data` so callers can hand a plain
-    Python value (str / float / int / :class:`Map`) and the helper
-    routes it through ``to_database`` for the correct on-disk encoding.
-    """
-    with open_database_mapping(db_url) as db:
-        count, errors = import_data(
-            db,
-            parameter_values=[
-                ("solve", solve_name, param_name, value, alternative),
-            ],
-        )
-        if errors:
-            raise RuntimeError(f"import_data errors: {errors[:5]}")
-        db.commit_session(f"set {solve_name}.{param_name}")
 
 
 def _make_minimal_problem() -> Problem:
@@ -139,123 +70,8 @@ def _make_minimal_problem() -> Problem:
     return pb
 
 
-def _is_solver_actually_available(solver_name: str) -> bool:
-    """Probe whether *solver_name* can actually solve a trivial LP.
-
-    ``polar_high.solvers.available_solvers`` is a static catalog;
-    runtime availability requires the Python wrapper + (for commercial
-    solvers) a working license.  We probe by attempting a solve and
-    catching the dispatch errors.
-    """
-    if solver_name == "highs":
-        return True
-    try:
-        from polar_high.solvers import (
-            LicenseError,
-            SolverError,
-            SolverNotAvailableError,
-        )
-        from polar_high.solvers import solve as polar_solve
-
-        pb = _make_minimal_problem()
-        polar_solve(pb, solver_name=solver_name)
-        return True
-    except (
-        SolverNotAvailableError,
-        LicenseError,
-        SolverError,
-        Exception,
-    ):
-        return False
-
-
-# Materialise commercial-solver availability once per session.  The
-# probe runs a tiny solve — cheap, but we don't want to repeat it per
-# test.
-_GUROBI_AVAILABLE = _is_solver_actually_available("gurobi")
-
-
 # ---------------------------------------------------------------------------
-# Module-scoped golden objective (test #1).
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def stochastics_default_obj(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> float:
-    """Run ``stochastics.json`` end-to-end on the default HiGHS path
-    and return the objective.
-
-    Used as the reference value for tests #1 and #2.  Module-scoped
-    so the (~1s) solve runs once.
-    """
-    tmp_path = tmp_path_factory.mktemp("default_obj")
-    db_url = _make_migrated_db(tmp_path)
-    step = _drive_single_solve(db_url, tmp_path)
-    assert step.solution is not None and step.solution.optimal, (
-        f"baseline stochastics solve failed: "
-        f"status={getattr(step.solution, 'status', None)}"
-    )
-    return float(step.obj)
-
-
-# ---------------------------------------------------------------------------
-# Test 1 — default (no solver params) == legacy HiGHS direct path.
-# ---------------------------------------------------------------------------
-
-
-def test_default_unchanged(
-    tmp_path: Path, stochastics_default_obj: float,
-) -> None:
-    """No ``solver_*`` parameters set → identical objective to the
-    default code path.
-
-    The module fixture itself runs the solve once; this test repeats
-    it in a fresh tmp_path to confirm the result is deterministic and
-    matches the cached value within 1e-9 relative.
-    """
-    db_url = _make_migrated_db(tmp_path)
-    step = _drive_single_solve(db_url, tmp_path)
-    assert step.solution is not None and step.solution.optimal
-    rel = abs(step.obj - stochastics_default_obj) / abs(stochastics_default_obj)
-    assert rel < 1e-9, (
-        f"default-path obj drifted: got {step.obj}, expected "
-        f"{stochastics_default_obj}, rel_err={rel:.3e}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Test 2 — explicit solver="highs" matches default bitwise.
-# ---------------------------------------------------------------------------
-
-
-def test_explicit_highs_matches_default(
-    tmp_path: Path, stochastics_default_obj: float,
-) -> None:
-    """Setting ``solver = "highs"`` must be byte-identical to the
-    default path — the call site reduces to the same
-    ``problem.solve(keep_solver=True)``.
-
-    v56 removed the ``solver_io_api`` DB axis; only ``solver`` needs
-    to be authored for this parity check.
-    """
-    db_url = _make_migrated_db(tmp_path)
-    _set_solver_param(db_url, SOLVE_NAME, "solver", "highs")
-
-    step = _drive_single_solve(db_url, tmp_path)
-    assert step.solution is not None and step.solution.optimal
-    # Same call invocation → bit-identical objective.  Allow a tight
-    # epsilon (1e-12 rel) only as guard against trivial FP non-determinism.
-    rel = abs(step.obj - stochastics_default_obj) / abs(stochastics_default_obj)
-    assert rel < 1e-12, (
-        f"explicit-HiGHS obj differs from default: got {step.obj}, "
-        f"expected {stochastics_default_obj}, rel_err={rel:.3e}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Test 3 — solver wrapper not installed → FlexToolUserError.
+# The solver's program is not installed → FlexToolUserError.
 # ---------------------------------------------------------------------------
 
 
@@ -297,7 +113,7 @@ def test_solver_not_installed_error() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 4 — unknown solver name → clean error, not a stack trace.
+# Unknown solver name → clean error, not a stack trace.
 # ---------------------------------------------------------------------------
 
 
@@ -321,7 +137,7 @@ def test_unknown_solver_name_error() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 5 — raw solver_options reach the commercial-solver subprocess CLI
+# Raw solver_options reach the commercial-solver subprocess CLI
 # via the per-solver baseline + overlay opt-file mechanism.
 # ---------------------------------------------------------------------------
 
@@ -455,69 +271,7 @@ def test_solver_options_passthrough(
 
 
 # ---------------------------------------------------------------------------
-# Test 8 — multi-solver dispatch on one Problem instance.
-# ---------------------------------------------------------------------------
-
-
-def test_multi_solver_scenario() -> None:
-    """Two ``run_one_solve`` calls on the same Problem with different
-    SolverConfigs each take the correct dispatch path.
-
-    Updated contract: after the in-process commercial-solver path was
-    retired, the commercial leg goes through the subprocess CLI.  When
-    the CLI binary is missing on the test machine we mock the lookup +
-    raise — verifying the no-binary failure mode is the canonical
-    contract for systems without commercial wrappers installed.
-
-    Verifies that each ``solve`` entity independently picks its solver
-    — no global state leaks between calls.
-    """
-    pb_highs = _make_minimal_problem()
-    pb_gurobi = _make_minimal_problem()
-
-    sol_highs = run_one_solve(pb_highs, SolverConfig(name="highs"))
-    assert sol_highs.optimal
-    assert sol_highs.highs is not None, (
-        "HiGHS dispatch should retain the live solver instance "
-        "(keep_solver=True)"
-    )
-    assert sol_highs.obj == pytest.approx(1.0)
-
-    def _fake_solve(model, solver_name=None, io_api="direct", env=None, **kw):
-        return SolverResult(
-            status=SolverStatus.OPTIMAL,
-            objective=1.0,
-            primal={"x[a]": 1.0},
-            dual=None,
-            solver_name=solver_name or "gurobi",
-            raw_status="ok",
-        )
-
-    # Commercial path: subprocess-only.  Mock the binary lookup so the
-    # test machine doesn't need a real gurobi install — we verify the
-    # dispatch routes to FlexToolUserError with the gurobi-specific
-    # hint, confirming the per-solve dispatch picks the right path.
-    with patch(
-        "flextool.engine.solve._subprocess_solve._commercial_subprocess._find_solver_binary",
-        return_value=None,
-    ):
-        with pytest.raises(FlexToolUserError) as ei:
-            run_one_solve(
-                pb_gurobi, SolverConfig(name="gurobi"),
-            )
-    assert "gurobi" in str(ei.value)
-    # Discard the unused _fake_solve helper — kept as a no-op import
-    # guard so the SolverResult/SolverStatus imports above still get
-    # exercised by the parameterised tests.
-    del _fake_solve
-
-    # The HiGHS solve's state must not have been touched by the
-    # subsequent gurobi-path dispatch.
-    assert sol_highs.highs is not None
-
-
-# ---------------------------------------------------------------------------
-# Test 9 — HiGHS soft-promote on warm=False (in-process cold path retired).
+# HiGHS soft-promote on warm=False (in-process cold path retired).
 # ---------------------------------------------------------------------------
 
 

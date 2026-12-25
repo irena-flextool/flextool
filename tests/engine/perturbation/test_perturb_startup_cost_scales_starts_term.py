@@ -1,8 +1,8 @@
 """Tier-6 perturbation: ``p_startup_cost`` is the per-(process, period)
-multiplier on the unit-startup obj term — §6 of
-``decomposition/_components.py``.
+multiplier on the unit-startup obj term — ``startup_cost`` of
+``flextool/engine/model/core/_objective.py``.
 
-The §6 startup-cost term is::
+The ``startup_cost`` term is::
 
     + Σ_{(p, d, t) ∈ pdt_online_integer ∪ pdt_online_linear}
           v_startup * p_startup_cost * p_unitsize
@@ -14,15 +14,15 @@ duration-weighted flow.)
 work_coal_min_load_MIP_wind exercises the integer branch
 (``pdt_online_integer``): the wind variability forces coal cycling
 on/off, giving non-zero ``v_startup_integer`` at the optimum.
-Doubling ``p_startup_cost`` doubles the §6 obj coefficient on every
+Doubling ``p_startup_cost`` doubles the ``startup_cost`` obj coefficient on every
 (p, d, t) startup tuple; because the cost change preserves the
 integer optimum's startup pattern (the cheaper alternative is to
 keep coal off and pay slack at 900 €/MWh, which is unchanged), the
 LP-MIP optimum's v_startup_integer doesn't move and the obj delta
-equals the baseline §6 term.
+equals the baseline ``startup_cost`` term.
 
 A failure here narrows the bug to: a missing ``p_startup_cost``
-factor on the §6 obj term, or a missed factor in the chain
+factor on the ``startup_cost`` obj term, or a missed factor in the chain
 (unitsize, timestep_weight, inflation, /period_share, or an
 inadvertent step_duration multiplier).
 
@@ -57,7 +57,7 @@ def mip_data(run):
 
 
 def _startup_term(d, sol) -> float:
-    """Closed-form value of obj §6 (startup cost) on the baseline LP/MIP.
+    """Closed-form value of obj ``startup_cost`` (startup cost) on the baseline LP/MIP.
 
     Sums the integer and linear branches; one of the two is empty
     in any given fixture.

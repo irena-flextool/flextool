@@ -1,6 +1,6 @@
 """Tier-6 perturbation: ``p_co2_price`` is the per-(group, period, time)
-multiplier on the CO2 obj term — §4.2 of
-``decomposition/_components.py`` (eff buy with slope).
+multiplier on the CO2 obj term — ``co2_price_eff`` of
+``flextool/engine/model/core/_objective.py`` (eff buy with slope).
 
 work_coal_co2_price has a single source-side eff process (coal_plant)
 that pulls flow from a CO2-priced commodity node.  Doubling
@@ -12,7 +12,7 @@ optimum's v_flow doesn't move and the obj delta equals the baseline
 CO2 term.
 
 A failure here narrows the bug to: a missing ``p_co2_price`` factor
-on the §4.2 obj term, or a missed factor in the joined chain
+on the ``co2_price_eff`` obj term, or a missed factor in the joined chain
 (unitsize, slope, co2_content, op_factor).
 
 flextool counterpart:
@@ -45,7 +45,7 @@ def co2_data(run):
 
 
 def _co2_term(d, sol) -> float:
-    """Closed-form value of obj §4.2 (CO2 eff buy) on the baseline LP."""
+    """Closed-form value of obj ``co2_price_eff`` (CO2 eff buy) on the baseline LP."""
     flow = sol.value("v_flow").rename({"value": "v_flow"})
     df = (
         d.flow_from_co2_priced

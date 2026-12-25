@@ -359,7 +359,6 @@ Opt-in switches read by the test suite only (registered with audience `test` in 
 
 | Variable | Default | Set to | What it does |
 |---|---|---|---|
-| `FLEXTOOL_NATIVE_PARITY_SWEEP` | unset (skipped) | `1` | Run the slow parity sweep of `tests/engine/test_orchestration.py` over every fixture (about 5 min per fixture). |
 | `FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN` | unset | `1` | Rewrite `tests/engine/data/solver_handoff_golden.json` from the current code (`tests/engine/test_solver_handoff_golden.py`; the test then skips). Only when a change to what the solvers are handed is intended. |
 | `FLEXTOOL_TEST_WATCHDOG_DIR` | `<temp>/flextool_test_watchdog` | folder | Where each test process writes its watchdog file (see "Hang watchdog" below). The CI workflows set it under `$RUNNER_TEMP` and upload the folder. |
 | `FLEXTOOL_TEST_SOLVER_OPTION_FILES` | unset | folder | The `*.opt` files of this folder are copied into the session's solver option folder when the suite starts, so every run of the tests takes them (default: none, FlexTool's packaged files). For a diagnostic run, e.g. a `highs.opt` that writes the solver's log and model; the CI probe sets it (see "Probing a test on one CI runner" below). |

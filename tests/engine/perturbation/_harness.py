@@ -7,7 +7,8 @@ Pattern:
   3. Build a perturbed ``FlexData`` by scaling exactly one parameter.
   4. Solve perturbed.
   5. Predict ``expected_delta`` analytically (the term-by-term
-     factors are in ``decomposition/_components.py``).
+     formulas are under the ``OBJ.`` headers of
+     ``flextool/engine/model/core/_objective.py``).
   6. Assert actual delta == expected delta within ``1e-6`` rel.
 
 A failing test names the exact missing/wrong factor.

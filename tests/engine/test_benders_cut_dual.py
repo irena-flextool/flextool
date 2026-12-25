@@ -99,8 +99,8 @@ _ATOL = 1e-3
 
 
 # ---------------------------------------------------------------------------
-# Fixtures (mirror ``test_benders_greenfield_fixture.py``: build from JSON via
-# the session DB fixture; never read a checked-in .sqlite).
+# Fixtures (built from JSON via the session DB fixture; never read a
+# checked-in .sqlite).
 # ---------------------------------------------------------------------------
 
 

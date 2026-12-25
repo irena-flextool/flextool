@@ -359,11 +359,10 @@ def test_stall_reference_includes_master_autarky(
 def test_all_grouped_never_solves_master_autarky(
     _runs, monkeypatch
 ) -> None:
-    """Byte-parity gate: with EVERY node grouped the driver must pass
+    """With EVERY node grouped the driver must pass
     ``extra_reference_cost=None`` — no autarky pin, no extra master
-    solve.  (The all-grouped trajectory itself is pinned bit-for-bit by
-    ``test_benders_trajectory_pin.py``.)  Runs on the plain trade-invest
-    fixture — the all-grouped configuration the hand-master loop proved."""
+    solve.  Runs on the plain trade-invest fixture, where every node is in
+    a region."""
     ti_data = load_scenario(_runs[1])
 
     def _boom(master):

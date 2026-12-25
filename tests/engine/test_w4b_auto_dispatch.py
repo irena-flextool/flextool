@@ -1,10 +1,11 @@
 """W4b — engine-automatic realized-dispatch sibling for a single
 top-level stochastic investment solve.
 
-W8.1 (``test_w8_realized_dispatch.py``) proved that realized operations
-can come from a SEPARATE deterministic dispatch solve whose investments
-are fixed from a stochastic solve — using an AUTHOR-DECLARED second solve.
-W4b removes the author-declared solve: a single top-level investment solve
+Realized operations can come from a SEPARATE deterministic dispatch solve
+whose investments are fixed from a stochastic solve, declared by the author
+(``stoch_realized_dispatch.json``;
+``test_chain_costs.py::test_stochastic_realization_reports_the_deterministic_twin``).
+Here the author declares no such solve: a single top-level investment solve
 with a ``realized: yes`` branch reaching its realized period (and no
 ``dispatch_realization_method``: an investment solve does not read it) causes the
 engine to AUTOMATICALLY register a deterministic realized-dispatch SIBLING
@@ -12,13 +13,14 @@ engine to AUTOMATICALLY register a deterministic realized-dispatch SIBLING
 (invest→dispatch handoff fixes committed capacity; realized last-wins
 empties the parent's realized window; the sibling owns the reported
 realized operations).  The auto-spawned sibling must be INDISTINGUISHABLE
-from W8.1's hand-declared dispatch solve.
+from a dispatch solve declared by hand.
 
 This module pins:
 
-  * the four W8.1 oracles, now against the AUTO-spawned
-    ``stoch_rd__realized_dispatch`` step
-    (``w4b_auto_dispatch`` fixture — W8.1 collapsed to one solve);
+  * four results of the AUTO-spawned ``stoch_rd__realized_dispatch`` step
+    (``w4b_auto_dispatch`` fixture: ``stoch_realized_dispatch`` with one
+    solve): both solves optimal, the capacity fixed at the investment, the
+    realized window, the objective by hand;
   * a RESERVE full-path proof — the solve carrying an
     up-reserve requirement; the sibling's LP must contain a reserve
     variable (the synthetic ``<base>_<anchor>`` fallback would silently
@@ -52,7 +54,7 @@ PARENT = "stoch_rd"
 SIBLING = "stoch_rd__realized_dispatch"
 REALIZED_STEPS = {"t0001", "t0002", "t0003"}
 
-# Hand-calc constants (identical to W8.1 — the sibling reproduces them).
+# Hand-calc constants (``build_stoch_realized_dispatch.py``).
 COMMITTED_PEAKER_MW = 60.0
 HOURS_PER_YEAR = 8760.0
 PEAKER_VAR_COST = 10.0
@@ -536,7 +538,7 @@ def test_investment_solve_then_dispatch_solve(tmp_path) -> None:
     realization of its own); ``stoch_rd_dispatch`` follows it: no invest periods, ``realized_periods`` [p2035], the
     same ``stochastic_branches`` (realized ``rlz`` weight 0, forecasts ``high`` / ``low``) and ``within_solve``.
 
-    By hand (W8.1's numbers, ``build_stoch_realized_dispatch.py``): every branch reads the same data, residual
+    By hand (``build_stoch_realized_dispatch.py``): every branch reads the same data, residual
     100 − 40 = 60 MW per step, so ``stoch_rd`` invests 60 MW of peaker; ``stoch_rd_dispatch`` starts from that
     capacity, and its engine realization ``stoch_rd_dispatch__realized_dispatch`` dispatches the realized branch:
     peaker 60 MW per step, objective 60 · 10 · 8760 = 5 256 000 (no annuity: the capacity is existing there)."""

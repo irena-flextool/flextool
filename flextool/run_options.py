@@ -409,7 +409,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("POLARS_ENGINE_AFFINITY", "polars engine; FlexTool sets in-memory, the only engine it verifies"),
         _dev("_RJEM_MALLOC_CONF", "jemalloc settings of polars' allocator; FlexTool sets page decay"),
         # --- test suite -----------------------------------------------------------------------------------
-        _test("FLEXTOOL_NATIVE_PARITY_SWEEP", "run the slow parity sweep over every fixture"),
         _test("FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN", "1 rewrites the solver hand-off golden record"),
         _test("FLEXTOOL_TEST_WATCHDOG_DIR", "folder of the test workers' watchdog files (default <temp>/"
               "flextool_test_watchdog)"),

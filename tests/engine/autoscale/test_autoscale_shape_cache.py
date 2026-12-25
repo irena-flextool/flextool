@@ -18,23 +18,17 @@ cache on the cascade solver:
 * ``FLEXTOOL_DISABLE_AUTOSCALE_CACHE=1`` forces the OLD per-roll-traversal
   behaviour (always recompute).
 
-This test runs the SAME small deterministic within-period rolling-dispatch
-scenario through the real cascade solver twice — cache ON and cache OFF —
-and asserts BOTH:
+The test runs the same small within-period rolling dispatch twice, with the cache and without it, and asserts:
 
-1. **Mechanism**: with the cache ON the autoscaler performs strictly fewer
-   range-detection Problem traversals than with the cache OFF.  We count
-   by wrapping :func:`_orchestration._autoscale_hooks._autoscale_compute_ranges` (the import
-   alias for :func:`polar_high.autoscale.detect_ranges`, the symbol used
-   for every per-roll Layer-2 pre-solve, Layer-3 pre-solve, and Layer-1
-   post-solve range read).  We separate the EXPENSIVE Problem-path walk
-   (``streamed_lp_ranges`` absent → ``_ranges_via_streaming``) from the
-   cheap post-solve Solution-path read, and assert the expensive walk
-   count drops; the total count must also drop.
+1. **Mechanism**: with the cache the autoscaler reads the ranges of fewer LPs.  Counted by wrapping
+   :func:`_orchestration._autoscale_hooks._autoscale_compute_ranges` (the import alias for
+   :func:`polar_high.autoscale.detect_ranges`, used by every pre-solve Layer 2 / Layer 3 read and every post-solve
+   Layer 1 read).  The expensive walk over the ``Problem`` (``streamed_lp_ranges`` absent) is counted apart from the
+   cheap post-solve read; both counts must drop.
+2. **Correctness**: every solve has exactly (``==``) the same objective in both runs: the cache saves memory only.
 
-2. **Correctness**: the per-solve objective values are BYTE-IDENTICAL
-   between the cache-ON and cache-OFF runs.  The fix is memory-only, so
-   every solve's objective must match exactly (``==``, not approximate).
+In both runs the data fingerprint of every solve differs, as in a real rolling dispatch, so the cache can only be hit by
+the shape of the LP.
 
 The scenario genuinely triggers the cache: ``coal_cum_within_period`` is a
 4-roll within-period rolling solve (2 periods × 2 rolls of a 2-day
@@ -148,89 +142,6 @@ class _RangeWalkCounter:
         _orchestration._autoscale_hooks._autoscale_compute_ranges = self._orig
 
 
-def _run_scenario(
-    db_url: str, workdir: Path,
-) -> tuple[dict[str, float], _RangeWalkCounter]:
-    """Run the scenario once through a FRESH cascade solver.
-
-    ``run_chain_from_db`` constructs a new orchestrator (and thus a fresh,
-    empty ``_autoscale_shape_cache``) per call, so the two runs cannot
-    leak cache state into each other.  Returns the per-solve objectives
-    and the populated range-walk counter.
-    """
-    os.chdir(workdir)
-    counter = _RangeWalkCounter()
-    with counter:
-        steps = run_chain_from_db(
-            db_url, SCENARIO, work_folder=workdir,
-            warm=True, keep_solutions=True,
-        )
-    last_step = next(reversed(list(steps.values())))
-    assert last_step.optimal, (
-        f"Scenario '{SCENARIO}' did not solve to optimality"
-    )
-    return _read_per_solve_objectives(workdir), counter
-
-
-def test_shape_cache_skips_range_walks_and_preserves_objectives(
-    shape_cache_db_url: str,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Cache ON does strictly fewer range walks than cache OFF, with
-    byte-identical per-solve objectives."""
-    # ---- Run with the cache OFF (forced per-roll traversal) ----
-    monkeypatch.setenv("FLEXTOOL_DISABLE_AUTOSCALE_CACHE", "1")
-    off_dir = tmp_path_factory.mktemp("autoscale_cache_off")
-    off_objs, off_counter = _run_scenario(shape_cache_db_url, off_dir)
-    monkeypatch.delenv("FLEXTOOL_DISABLE_AUTOSCALE_CACHE", raising=False)
-
-    # ---- Run with the cache ON (default) ----
-    monkeypatch.delenv("FLEXTOOL_DISABLE_AUTOSCALE_CACHE", raising=False)
-    on_dir = tmp_path_factory.mktemp("autoscale_cache_on")
-    on_objs, on_counter = _run_scenario(shape_cache_db_url, on_dir)
-
-    # ---- Guard: the scenario must actually be a multi-roll solve so the
-    # cache has same-shape rolls to hit, otherwise assertion (1) is
-    # vacuous. ----
-    assert len(off_objs) >= 2, (
-        f"Expected >= 2 solves to exercise the cache, got {len(off_objs)}: "
-        f"{sorted(off_objs)}"
-    )
-
-    # ---- Guard: autoscale must engage (the expensive walk must run at
-    # least once with the cache off), else the cache stores nothing to
-    # replay and assertion (1) is vacuous. ----
-    assert off_counter.problem_walk > 0, (
-        "autoscale never ran a range traversal with the cache off — "
-        "Layer 1/2 did not engage on this scenario, so the cache test is "
-        "vacuous"
-    )
-
-    # ---- (1) MECHANISM: cache ON performs strictly fewer range walks. ----
-    assert on_counter.problem_walk < off_counter.problem_walk, (
-        "autoscale shape cache did not reduce the expensive Problem-path "
-        f"range traversals: cache-off={off_counter.problem_walk}, "
-        f"cache-on={on_counter.problem_walk}"
-    )
-    assert on_counter.total < off_counter.total, (
-        "autoscale shape cache did not reduce the total detect_ranges "
-        f"calls: cache-off={off_counter.total}, cache-on={on_counter.total}"
-    )
-
-    # ---- (2) CORRECTNESS: per-solve objectives byte-identical. ----
-    assert set(on_objs) == set(off_objs), (
-        "cache-on and cache-off produced different solve sets: "
-        f"on={sorted(on_objs)} off={sorted(off_objs)}"
-    )
-    for key in off_objs:
-        assert on_objs[key] == off_objs[key], (
-            f"objective for solve {key!r} changed with the cache: "
-            f"cache-off={off_objs[key]!r}, cache-on={on_objs[key]!r} "
-            "(the fix is memory-only; results must be byte-identical)"
-        )
-
-
 class _FingerprintPerturber:
     """Force ``_fingerprint(data)`` to return a UNIQUE value per solve.
 
@@ -283,11 +194,12 @@ def _run_scenario_perturbed(
 ) -> tuple[dict[str, float], _RangeWalkCounter, _FingerprintPerturber]:
     """Run the scenario with ``_fingerprint`` perturbed to slide per solve.
 
-    Mirrors :func:`_run_scenario` but additionally installs
-    :class:`_FingerprintPerturber` for the duration of the cascade so the
-    structural fingerprint differs on every roll — disabling warm reuse and
-    making the autoscale decision cache the ONLY mechanism that can spare a
-    same-shape roll its range traversal.
+    :class:`_FingerprintPerturber` makes the structural fingerprint differ on
+    every roll — disabling warm reuse and making the autoscale decision cache
+    the ONLY mechanism that can spare a same-shape roll its range traversal.
+    ``run_chain_from_db`` constructs a new orchestrator (and thus an empty
+    ``_autoscale_shape_cache``) per call, so the two runs cannot leak cache
+    state into each other.
     """
     os.chdir(workdir)
     counter = _RangeWalkCounter()
