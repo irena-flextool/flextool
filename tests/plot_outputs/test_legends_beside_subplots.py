@@ -126,7 +126,20 @@ def test_a_shared_legend_taller_than_the_area_does_not_split_the_pages():
 
 
 def _tick_labels(ax) -> list:
-    return [t.get_window_extent() for t in ax.get_xticklabels() if t.get_text()]
+    """The labels that are drawn: matplotlib also has ticks beyond the ends of the axis."""
+    lo, hi = ax.get_xlim()
+    return [t.get_window_extent() for at, t in zip(ax.get_xticks(), ax.get_xticklabels()) if t.get_text() and lo <= at <= hi]
+
+
+def test_a_tall_legend_stays_in_its_place_when_no_label_reaches_it():
+    """Values up to 9.6 million: the last tick drawn is 8,000,000, well inside, and 16,000,000 is one beyond the axis."""
+    df = _periods([(f"c{i}", n) for i in range(4) for n in "ab"], ["item", "node"]).iloc[:1] * 0 + 2.4e6
+    df.iloc[:, ::2] *= -1
+    fig, = _figures(df, map_dimensions_for_plots=["t_ee", "b_su"], axis_bounds=[-10_600_000, 10_500_000])
+    for ax in fig.axes:
+        if ax.get_legend():
+            gap = ax.get_legend().get_window_extent().x0 - ax.get_window_extent().x1
+            assert gap == pytest.approx(0.15 * fig.dpi, abs=1)
 
 
 @pytest.mark.parametrize("area", AREAS)

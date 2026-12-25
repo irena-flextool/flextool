@@ -99,7 +99,9 @@ def clear_tick_labels(fig: Figure, legend: Legend, height: float) -> None:
     for other in fig.axes:
         frame = other.get_window_extent()
         if other.get_visible() and frame.x1 <= box.x0 + 1 and box.y0 < frame.y0 < box.y1:
-            ends = [label.get_window_extent() for label in other.get_xticklabels()[-2:] if label.get_text()]
+            lo, hi = other.get_xlim()           # there can be ticks beyond the ends of the axis, which are not drawn
+            drawn = [label for at, label in zip(other.get_xticks(), other.get_xticklabels()) if lo <= at <= hi]
+            ends = [label.get_window_extent() for label in drawn[-2:] if label.get_text()]
             shift = max([shift, *(end.x1 + gap - box.x0 for end in ends if end.y1 > box.y0)])
     if shift <= 0:
         return
