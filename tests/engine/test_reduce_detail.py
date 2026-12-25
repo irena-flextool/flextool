@@ -10,16 +10,7 @@ efficiency_at_min_load 0.4, min_load 0.5, binary startup, min_uptime 2 h, ramp_m
 ramp_cost 1 on its output), an ``exclusive_mip`` connection ``c1`` elec -> elec2 (100 MW) with a 10 MW demand at ``elec2``,
 and the user constraint ``c_online`` (units online of g1 ≥ 0.5).
 
-Hand values (design solve_relaxation_design.md, implementation brief WP1 test 3, independent of the code): with
-η_full 0.5, η_min 0.4 and min_load 0.5 the curve is section 0.5 · (1/0.4 − 1/0.5) / (1 − 0.5) = 0.5 and slope
-1/0.5 − 0.5 = 1.5 (per MW of output and per MW online).  Fuel at 100 MW: 1.5 · 100 + 0.5 · 100 = 200; at 50 MW (one
-unit online): 75 + 50 = 125.  Under ``online`` the slope is 1.5 + 0.5 = 2: 200 at 100 MW and 100 at 50 MW.  With the
-output conversion_flow_coeff 2 (k_sink 2, k_src 1) the folded slope is 1.5 · 2 = 3 and the section 0.5: fuel 350 /
-200 at 100 / 50 MW without reduction, 3.5 · output = 350 / 175 under ``online`` (the full-load input
-(slope⁰·k_sink + section⁰)/k_src is kept).  With the input conversion_flow_coeff 2 (k_src 2; units.md: input·2 =
-output·slope⁰ + section⁰·online) the fuel flow is (1.5 · output + 0.5 · 100 · online)/2: (150 + 50)/2 = 100 at 100
-MW and (75 + 50)/2 = 62.5 at 50 MW; under ``online`` 2 · output / 2 = output: 100 and 50 (folded slope 1).  The cost
-is fuel only, so objective ratios are fuel ratios.
+The fuel of the reduced units: ``test_reduce_detail_full_load.py``.
 """
 from __future__ import annotations
 
@@ -68,10 +59,10 @@ def _base_entities() -> list:
             ["unit__outputNode", ["g1", "elec"], None]]
 
 
-def _base_values(demand: float = 100.0) -> list:
+def _base_values() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
             ["solve", SOLVE, "solver_mip_gap", _f(0.0)],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-demand)],
+            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-100.0)],
             ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
             ["unit", "g1", "conversion_method", _s("min_load_efficiency")], ["unit", "g1", "efficiency", _f(0.5)],
             ["unit", "g1", "efficiency_at_min_load", _f(0.4)], ["unit", "g1", "min_load", _f(0.5)],
@@ -311,51 +302,6 @@ def test_online_from_the_database_solves(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# min_load_efficiency at full-load efficiency (online)
-
-
-def _fold_values(demand: float, k_sink: float, level: str | None, k_src: float = 1.0) -> list:
-    vals = _base_values(demand)
-    if k_sink != 1.0:
-        vals.append(["unit__outputNode", ["g1", "elec"], "conversion_flow_coeff", _f(k_sink)])
-    if k_src != 1.0:
-        vals.append(["unit__inputNode", ["g1", "fuel"], "conversion_flow_coeff", _f(k_src)])
-    if level is not None:
-        vals.append(["solve", SOLVE, "reduce_unit_detail_method", _s(level)])
-    return vals
-
-
-@pytest.mark.parametrize(
-    "k_sink, k_src, fuel_none_100, fuel_none_50, fuel_online_100, fuel_online_50, slope_online", [
-        (1.0, 1.0, 200.0, 125.0, 200.0, 100.0, 2.0),
-        (2.0, 1.0, 350.0, 200.0, 350.0, 175.0, 3.5),
-        (1.0, 2.0, 100.0, 62.5, 100.0, 50.0, 1.0),
-    ])
-def test_min_load_efficiency_folds_to_full_load(tmp_path_factory, k_sink, k_src, fuel_none_100, fuel_none_50,
-                                                fuel_online_100, fuel_online_50, slope_online) -> None:
-    """Under online the unit's fuel is output × (slope + section): the full-load fuel is kept, part load uses
-    less (hand values in the module docstring).  The objective is fuel × 20 CUR/MWh × the same weights in every
-    case, so its ratios are the fuel ratios."""
-    tag = f"k{int(k_sink)}s{int(k_src)}"
-
-    def run(level, demand, name):
-        return _solve(tmp_path_factory, f"rd_fold_{name}_{tag}", _fold_values(demand, k_sink, level, k_src),
-                      _base_entities())
-
-    none_100, none_50 = run(None, 100.0, "none_100"), run(None, 50.0, "none_50")
-    on_100, on_50 = run("online", 100.0, "on_100"), run("online", 50.0, "on_50")
-    slope = utf8(on_50.flex_data.p_slope.frame).filter(pl.col("p") == "g1")["value"]
-    section = utf8(on_50.flex_data.p_section.frame).filter(pl.col("p") == "g1")["value"]
-    assert slope.to_list() == pytest.approx([slope_online] * slope.len(), rel=1e-12)
-    assert section.to_list() == [0.0] * section.len()
-    assert on_50.flex_data.process_min_load_eff is None and on_50.flex_data.process_online is None
-    obj = {k: float(s.obj) for k, s in (("n100", none_100), ("n50", none_50), ("o100", on_100), ("o50", on_50))}
-    assert obj["o100"] / obj["n100"] == pytest.approx(fuel_online_100 / fuel_none_100, rel=1e-7)
-    assert obj["n50"] / obj["n100"] == pytest.approx(fuel_none_50 / fuel_none_100, rel=1e-7)
-    assert obj["o50"] / obj["n100"] == pytest.approx(fuel_online_50 / fuel_none_100, rel=1e-7)
-
-
-# ---------------------------------------------------------------------------
 # warm start
 
 
@@ -364,7 +310,7 @@ def test_warm_reuse_blocked_by_relax_integrality(tmp_path_factory) -> None:
     reused, and the blocker names relax_integrality."""
     from flextool.engine.solve._warm import _reuse_blocker
 
-    step = _solve(tmp_path_factory, "rd_fold_none_100_k1", _fold_values(100.0, 1.0, None), _base_entities())
+    step = _solve(tmp_path_factory, "rd_base", _base_values(), _base_entities())
     reduced, report = apply_reduce_detail(step.flex_data, "integers")
     assert report.removed == {"integer_online": ["g1"]}
     assert _reuse_blocker(step.flex_data, reduced) == "relax_integrality"

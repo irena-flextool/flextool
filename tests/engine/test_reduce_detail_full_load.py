@@ -3,13 +3,15 @@
 the fuel is the weighted output Y times slope' = (full model's fuel of one unit online at full output) / W, W the
 weighted output that unit then gives, and the input limits are the full model's.
 
-The case (``tests/model/_piecewise_oracle_db.py``, built from the schema of ``tests.json``): unit ``CHP``, gas
-(20 CUR/MWh, input ``conversion_flow_coeff`` 1) -> elec (``conversion_flow_coeff`` c) + heat (0.2), one 100-MW unit
-(``virtual_unitsize`` 100, ``existing`` 1), binary start-ups at no cost, ``min_load`` 0.3; elec demand 100 MW in t01
-and 50 MW in t02, heat demand 0, one period p2030 (weight 8760 / 2 = 4380 per step, so the objective is
-87600 × the fuel MW summed over the steps).  ``W`` fills the outputs in descending ``conversion_flow_coeff`` order up
-to the sum cap 1: W = c for c ∈ {2, 0.5, 1} (heat 0.2 is below each).  The weighted output is Y = c × elec: 100 c
-and 50 c MW on the 1 unit online (load share ℓ = Y / 100).
+The cases (``tests/model/_piecewise_oracle_db.py``, built from the schema of ``tests.json``): a unit with its own
+nodes each, gas (20 CUR/MWh, input ``conversion_flow_coeff`` 1) -> elec (``conversion_flow_coeff`` c) + heat (0.2),
+one 100-MW unit (``virtual_unitsize`` 100, ``existing`` 1), binary start-ups at no cost, ``min_load`` 0.3; elec
+demand 100 MW in t01 and 50 MW in t02, heat demand 0, one period p2030 (weight 8760 / 2 = 4380 per step, so the objective is
+87600 × the fuel MW summed over the steps and units).  The units do not interact, so they stand side by side in one
+model: a change to one unit that reaches another one (a slope rebuilt for the curves beside a ``min_load_efficiency``
+unit) then gives wrong fuel, which a model per unit cannot show.  ``W`` fills the outputs in descending
+``conversion_flow_coeff`` order up to the sum cap 1: W = c for c ∈ {2, 0.5, 1} (heat 0.2 is below each).  The weighted
+output is Y = c × elec: 100 c and 50 c MW on the 1 unit online (load share ℓ = Y / 100).
 
 Hand values (exact fractions; F = fuel MW).
 
@@ -42,11 +44,21 @@ full model at part load):
 * ``pw_peak``: (0.3, 0.30), (0.7, 0.40), (1.0, 0.38), best at load 0.7.  Fuel per 100 MW: 100 at ℓ 0.3, 175 at 0.7,
   5000/19 at 1.  Full: 5000/19 at 100 MW; at 50 MW (ℓ = 1/2, the first segment) 100 + 75/2 = 275/2.  W = 1:
   slope' = 1/0.38 = 50/19, reduced 5000/19 and 2500/19.
+
+One output (a direct unit: its only flow is gas -> elec, its fuel shows in the slope, the section and the objective),
+``min_load`` 0.5, ``efficiency`` 0.5, ``efficiency_at_min_load`` 0.4: section 0.5 · (1/0.4 − 1/0.5) / 0.5 = 1/2, slope
+2 − 1/2 = 3/2 per MW of output.  Its coefficients are folded in: slope · k_sink / k_src, section / k_src
+(units.md: input · k_src = output · k_sink · slope + section · online), W = 1.
+
+* k_sink 1, k_src 1: full 150 + 50 = 200, 75 + 50 = 125; slope' = 2: reduced 200, 100.
+* k_sink 2: slope 3, section 1/2: full 350, 200; slope' = 7/2: reduced 350, 175.
+* k_src 2: slope 3/4, section 1/4: full 100, 62.5; slope' = 1: reduced 100, 50.
 """
 from __future__ import annotations
 
 from fractions import Fraction as Fr
 from pathlib import Path
+from typing import NamedTuple
 
 import polars as pl
 import pytest
@@ -59,163 +71,164 @@ from tests.model._piecewise_oracle_db import (
 pytestmark = pytest.mark.solver
 
 RTOL = 1e-9
-#: Objective per MW of fuel in one step: 4380 h weight × 20 CUR/MWh.
-COST_PER_MW = 87600
-
-MLE = {"conversion_method": text("min_load_efficiency"), "efficiency": scalar(0.4),
-       "efficiency_at_min_load": scalar(0.25)}
-CONVERSION = {
-    "mle": MLE,
-    "pw1": {"conversion_method": text("piecewise_linear"),
-            "piecewise_linear_efficiency": curve([(0.3, 0.25), (1.0, 0.40)])},
-    "mle_neg": {"conversion_method": text("min_load_efficiency"), "efficiency": scalar(0.25),
-                "efficiency_at_min_load": scalar(0.4)},
-    "pw": {"conversion_method": text("piecewise_linear"),
-           "piecewise_linear_efficiency": curve([(0.3, 0.25), (0.6, 0.35), (1.0, 0.40)])},
-    "pw_peak": {"conversion_method": text("piecewise_linear"),
-                "piecewise_linear_efficiency": curve([(0.3, 0.30), (0.7, 0.40), (1.0, 0.38)])},
-}
-
-#: (curve family, W) -> (full fuel per step, reduced fuel per step, input limit per unit of capacity); module docstring.
-EXPECT = {
-    ("mle", 2.0): ([Fr(3050, 7), Fr(250)], [Fr(3050, 7), Fr(1525, 7)], Fr(61, 14)),
-    ("mle", 0.5): ([Fr(1100, 7), Fr(775, 7)], [Fr(1100, 7), Fr(550, 7)], Fr(11, 7)),
-    ("mle", 1.0): ([Fr(250), Fr(1100, 7)], [Fr(250), Fr(125)], Fr(5, 2)),
-    ("pw", 2.0): ([Fr(3125, 7), Fr(250)], [Fr(3125, 7), Fr(3125, 14)], Fr(125, 28)),
-    ("pw", 0.5): ([Fr(1080, 7), Fr(780, 7)], [Fr(1080, 7), Fr(540, 7)], Fr(54, 35)),
-    ("pw", 1.0): ([Fr(250), Fr(1080, 7)], [Fr(250), Fr(125)], Fr(5, 2)),
-    ("mle_neg", 1.0): ([Fr(400), Fr(1175, 7)], [Fr(400), Fr(200)], Fr(4)),
-    ("pw_peak", 1.0): ([Fr(5000, 19), Fr(275, 2)], [Fr(5000, 19), Fr(2500, 19)], Fr(50, 19)),
-}
-FAMILY = {"mle": "mle", "pw1": "mle", "pw": "pw", "mle_neg": "mle_neg", "pw_peak": "pw_peak"}
+GAS_PRICE = 20.0
 DEMAND = (100.0, 50.0)
 
-_RUNS: dict = {}
+
+def _mle(eff: float, eff_min: float) -> dict:
+    return {"conversion_method": text("min_load_efficiency"), "efficiency": scalar(eff),
+            "efficiency_at_min_load": scalar(eff_min)}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
+def _pw(points: list[tuple[float, float]]) -> dict:
+    return {"conversion_method": text("piecewise_linear"), "piecewise_linear_efficiency": curve(points)}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+def _constant(eff: float) -> dict:
+    return {"conversion_method": text("constant_efficiency"), "efficiency": scalar(eff)}
 
 
-def _case(conversion: dict, w: float, level: str | None, n_steps: int, rolling: bool, heat: bool,
-          min_load: float, demand: tuple[float, float] = DEMAND) -> tuple[list, list]:
-    extra = [["solve", "s1", "reduce_unit_detail_method", text(level)]] if level else []
-    names = [f"t{i:02d}" for i in range(1, n_steps + 1)]
-    elec = {t: -demand[i % 2] for i, t in enumerate(names)}
-    ents, vals = merge(
-        time_settings(n_steps, ["p2030"], extra_solve=extra, rolling=(2.0, 2.0) if rolling else None),
-        commodity_node("gas", "gas_node", 20.0), balance_node("elec", elec),
-        *([balance_node("heat", {t: 0.0 for t in names})] if heat else []),
-        unit("CHP", ["gas_node"], ["elec", "heat"] if heat else ["elec"], {
-            **conversion, "virtual_unitsize": scalar(100.0), "existing": scalar(1.0),
-            "startup_method": text("integer"), "startup_cost": scalar(0.0), "min_load": scalar(min_load)}))
-    vals += [["unit__outputNode", ["CHP", "elec"], "conversion_flow_coeff", scalar(w)]]
-    if heat:
-        vals += [["unit__outputNode", ["CHP", "heat"], "conversion_flow_coeff", scalar(0.2)]]
-    return ents, vals
+class Case(NamedTuple):
+    """A unit of 100 MW between the gas node and its own nodes ``elec_<name>`` and (with *heat*) ``heat_<name>``."""
+    conversion: dict
+    k_sink: float = 1.0
+    heat: bool = True
+    min_load: float = 0.3
+    demand: tuple[float, float] = DEMAND
+    k_src: float = 1.0
 
 
-def _run(tmp_path_factory, name: str, conversion: dict, w: float, level: str | None, *, rolling: bool = False,
-         heat: bool = True, min_load: float = 0.3, demand: tuple[float, float] = DEMAND) -> dict:
+class Fuel(NamedTuple):
+    """MW of gas per step in the full and in the reduced model, and the input limit per unit of capacity."""
+    full: list
+    reduced: list
+    limit: Fr | None = None
+
+
+MLE, MLE_FALLING = _mle(0.4, 0.25), _mle(0.25, 0.4)
+_MLE_FUEL = {2.0: Fuel([Fr(3050, 7), Fr(250)], [Fr(3050, 7), Fr(1525, 7)], Fr(61, 14)),
+             0.5: Fuel([Fr(1100, 7), Fr(775, 7)], [Fr(1100, 7), Fr(550, 7)], Fr(11, 7)),
+             1.0: Fuel([Fr(250), Fr(1100, 7)], [Fr(250), Fr(125)], Fr(5, 2))}
+_PW_FUEL = {2.0: Fuel([Fr(3125, 7), Fr(250)], [Fr(3125, 7), Fr(3125, 14)], Fr(125, 28)),
+            0.5: Fuel([Fr(1080, 7), Fr(780, 7)], [Fr(1080, 7), Fr(540, 7)], Fr(54, 35)),
+            1.0: Fuel([Fr(250), Fr(1080, 7)], [Fr(250), Fr(125)], Fr(5, 2))}
+_W_TAG = {2.0: "w2", 0.5: "w05", 1.0: "w1"}
+
+#: name -> (the unit, its fuel by hand); module docstring.
+CURVES: dict[str, tuple[Case, Fuel]] = {
+    **{f"mle_{_W_TAG[w]}": (Case(MLE, w), fuel) for w, fuel in _MLE_FUEL.items()},
+    # One line: handled as min_load_efficiency.
+    **{f"pw1_{_W_TAG[w]}": (Case(_pw([(0.3, 0.25), (1.0, 0.40)]), w), fuel) for w, fuel in _MLE_FUEL.items()},
+    **{f"pw_{_W_TAG[w]}": (Case(_pw([(0.3, 0.25), (0.6, 0.35), (1.0, 0.40)]), w), fuel)
+       for w, fuel in _PW_FUEL.items()},
+    "mle_neg": (Case(MLE_FALLING), Fuel([Fr(400), Fr(1175, 7)], [Fr(400), Fr(200)], Fr(4))),
+    "pw_peak": (Case(_pw([(0.3, 0.30), (0.7, 0.40), (1.0, 0.38)])),
+                Fuel([Fr(5000, 19), Fr(275, 2)], [Fr(5000, 19), Fr(2500, 19)], Fr(50, 19))),
+    "mle_neg_one_output": (Case(MLE_FALLING, heat=False), Fuel([Fr(400), Fr(1175, 7)], [Fr(400), Fr(200)])),
+    "one_output": (Case(_mle(0.5, 0.4), heat=False, min_load=0.5), Fuel([200, 125], [200, 100])),
+    "one_output_k_sink": (Case(_mle(0.5, 0.4), 2.0, heat=False, min_load=0.5), Fuel([350, 200], [350, 175])),
+    "one_output_k_src": (Case(_mle(0.5, 0.4), heat=False, min_load=0.5, k_src=2.0),
+                         Fuel([100, Fr(125, 2)], [100, 50])),
+}
+#: One-output unit -> (slope, section) of the full model and the slope of the reduced one.
+DIRECT_SLOPES = {"mle_neg_one_output": (Fr(65, 14), Fr(-9, 14), 4), "one_output": (Fr(3, 2), Fr(1, 2), 2),
+                 "one_output_k_sink": (3, Fr(1, 2), Fr(7, 2)), "one_output_k_src": (Fr(3, 4), Fr(1, 4), 1)}
+
+
+def _solve(tmp_path_factory, name: str, cases: dict[str, Case], level: str | None, *, rolling: bool = False) -> list:
+    """The solved sub-solves of one model with a unit per case: two steps, or with *rolling* the two steps twice
+    (horizon = jump = 2 h, two rolls)."""
     from flextool.engine import run_chain_from_db
 
-    name = f"{name}_w{str(w).replace('.', 'p')}_{level or 'none'}{'_roll' if rolling else ''}{'' if heat else '_1out'}"
-    if demand != DEMAND:
-        name += "_d" + "_".join(str(x).replace(".", "p") for x in demand)
-    if name not in _RUNS:
-        url, scen = make_oracle_db(tmp_path_factory, name,
-                                   *_case(conversion, w, level, 4 if rolling else 2, rolling, heat, min_load, demand))
-        _RUNS[name] = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{name}_w"),
-                                        keep_solutions=True)
-    steps = _RUNS[name]
-    assert all(s.solution is not None for s in steps.values()), list(steps)
+    n_steps = 4 if rolling else 2
+    names = [f"t{i:02d}" for i in range(1, n_steps + 1)]
+    parts = [time_settings(n_steps, ["p2030"], rolling=(2.0, 2.0) if rolling else None,
+                           extra_solve=[["solve", "s1", "reduce_unit_detail_method", text(level)]] if level else []),
+             commodity_node("gas", "gas_node", GAS_PRICE)]
+    coefficients = []
+    for tag, case in cases.items():
+        elec, heat = f"elec_{tag}", f"heat_{tag}"
+        parts.append(balance_node(elec, {t: -case.demand[i % 2] for i, t in enumerate(names)}))
+        if case.heat:
+            parts.append(balance_node(heat, {t: 0.0 for t in names}))
+            coefficients.append(["unit__outputNode", [tag, heat], "conversion_flow_coeff", scalar(0.2)])
+        parts.append(unit(tag, ["gas_node"], [elec, heat] if case.heat else [elec], {
+            **case.conversion, "virtual_unitsize": scalar(100.0), "existing": scalar(1.0),
+            "startup_method": text("integer"), "startup_cost": scalar(0.0), "min_load": scalar(case.min_load)}))
+        coefficients.append(["unit__outputNode", [tag, elec], "conversion_flow_coeff", scalar(case.k_sink)])
+        if case.k_src != 1.0:
+            coefficients.append(["unit__inputNode", [tag, "gas_node"], "conversion_flow_coeff", scalar(case.k_src)])
+    entities, values = merge(*parts)
+    url, scenario = make_oracle_db(tmp_path_factory, name, entities, values + coefficients)
+    steps = list(run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{name}_work"),
+                                   keep_solutions=True).values())
+    assert len(steps) == (2 if rolling else 1) and all(s.solution is not None for s in steps)
     return steps
 
 
-def _first(steps: dict):
-    return next(iter(steps.values()))
+def _cells(param, tag: str) -> pl.DataFrame:
+    return utf8(param.frame).filter(pl.col("p") == tag).sort(pl.all())
 
 
-def _mw(step, source: str, sink: str) -> list[float]:
-    rows = (utf8(step.solution.value("v_flow"))
-            .filter((pl.col("p") == "CHP") & (pl.col("source") == source) & (pl.col("sink") == sink)).sort("d", "t"))
-    return [v * 100.0 for v in rows["value"].to_list()]
+def _values(param, tag: str) -> list[float]:
+    values = _cells(param, tag)["value"].to_list()
+    assert len(values) == 2, tag
+    return values
 
 
-def _slack(step) -> list[float]:
-    return utf8(step.solution.value("vq_state_up")).filter(pl.col("n") == "elec")["value"].to_list()
+def _units_of(frame: pl.DataFrame | None) -> set[str]:
+    return set() if frame is None else set(utf8(frame)["p"].to_list())
 
 
-def _cells(param) -> pl.DataFrame:
-    return utf8(param.frame).filter(pl.col("p") == "CHP").sort(pl.all())
+def _check_fuel(step, cases: dict[str, Case], fuel: dict[str, list], *, rolling: bool = False) -> None:
+    """Every unit serves its demand without slack and burns the fuel of its hand values; the objective is the fuel of
+    all of them, at 8760 h over the model's steps."""
+    flow = utf8(step.solution.value("v_flow")).sort("d", "t")
+
+    def mw(tag: str, source: str, sink: str) -> list[float]:
+        rows = flow.filter((pl.col("p") == tag) & (pl.col("source") == source) & (pl.col("sink") == sink))
+        return (rows["value"] * 100.0).to_list()
+
+    assert utf8(step.solution.value("vq_state_up"))["value"].abs().max() < 1e-9
+    for tag, case in cases.items():
+        if case.heat:
+            assert mw(tag, tag, f"elec_{tag}") == pytest.approx(list(case.demand), rel=RTOL), tag
+            assert mw(tag, "gas_node", tag) == pytest.approx([float(f) for f in fuel[tag]], rel=RTOL), tag
+        else:
+            assert mw(tag, "gas_node", f"elec_{tag}") == pytest.approx(list(case.demand), rel=RTOL), tag
+    hours = 8760 / (4 if rolling else 2)
+    assert float(step.solution.obj) == pytest.approx(
+        float(sum(sum(fuel[tag]) for tag in cases)) * hours * GAS_PRICE, rel=RTOL)
 
 
-def _check_fuel(step, fuel: list, heat: bool, demand: tuple[float, float] = DEMAND) -> None:
-    """Demand served without slack, the fuel and the objective of the hand values (the cost is fuel only).  With one
-    output CHP is a direct unit: its flow is the arc gas_node -> elec."""
-    if heat:
-        assert _mw(step, "CHP", "elec") == pytest.approx(list(demand), rel=RTOL)
-        assert _mw(step, "gas_node", "CHP") == pytest.approx([float(f) for f in fuel], rel=RTOL)
-    else:
-        assert _mw(step, "gas_node", "elec") == pytest.approx(list(demand), rel=RTOL)
-    assert _slack(step) == pytest.approx([0.0, 0.0], abs=1e-9)
-    assert float(step.solution.obj) == pytest.approx(float(COST_PER_MW * sum(fuel)), rel=RTOL)
-
-
-@pytest.mark.parametrize("kind,w", [(k, w) for k in ("mle", "pw1", "pw") for w in (2.0, 0.5, 1.0)]
-                         + [("mle_neg", 1.0), ("pw_peak", 1.0)])
-def test_reduced_unit_runs_at_full_load_efficiency(tmp_path_factory, kind, w) -> None:
+@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
+def test_reduced_units_run_at_full_load_efficiency(tmp_path_factory, rolling) -> None:
     """Full and reduced serve the demand; the fuel is the hand value of each (module docstring), the same at full
-    output (t01); the reduced unit has no online variables, no part-load section and no curve lines; the input
+    output (t01); the reduced units have no online variables, no part-load section and no curve lines; the input
     limits (and the arc bounds built from them) are the full model's."""
-    full_fuel, red_fuel, cap = EXPECT[(FAMILY[kind], w)]
-    full = _first(_run(tmp_path_factory, kind, CONVERSION[kind], w, None))
-    red = _first(_run(tmp_path_factory, kind, CONVERSION[kind], w, "online"))
-    _check_fuel(full, full_fuel, True)
-    _check_fuel(red, red_fuel, True)
-    assert red_fuel[0] == full_fuel[0]
-    fd = red.flex_data
-    assert fd.process_online is None and fd.process_min_load_eff is None and fd.process_piecewise is None
-    assert fd.p_piecewise_slope is None
-    assert _cells(fd.p_indirect_input_cap).equals(_cells(full.flex_data.p_indirect_input_cap))
-    assert _cells(fd.p_flow_upper).equals(_cells(full.flex_data.p_flow_upper))
-    assert _cells(fd.p_indirect_input_cap)["value"].to_list() == pytest.approx([float(cap)] * 2, rel=RTOL)
-
-
-def test_falling_efficiency_one_output(tmp_path_factory) -> None:
-    """``mle_neg`` with elec only (a direct unit): runs at 1/0.25, reduced 400 and 200 (full 400 and 1175/7)."""
-    full_fuel, red_fuel, _cap = EXPECT[("mle_neg", 1.0)]
-    _check_fuel(_first(_run(tmp_path_factory, "mle_neg", CONVERSION["mle_neg"], 1.0, None, heat=False)),
-                full_fuel, False)
-    red = _first(_run(tmp_path_factory, "mle_neg", CONVERSION["mle_neg"], 1.0, "online", heat=False))
-    _check_fuel(red, red_fuel, False)
-    # slope + section (σ = 1/0.25 − s, then + s), one ulp from 1/0.25 for these values.
-    assert _cells(red.flex_data.p_slope)["value"].to_list() == pytest.approx([4.0, 4.0], rel=1e-15)
-
-
-@pytest.mark.parametrize("kind", ["mle", "pw"])
-def test_rolling_reduced_unit_runs_at_full_load_efficiency(tmp_path_factory, kind) -> None:
-    """A rolling solve (4 steps, horizon = jump = 2 h; demand 100, 50, 100, 50) gives every roll the W = 2 hand
-    values: per roll the fuel of the single solve and the full model's input limits."""
-    full_fuel, red_fuel, _cap = EXPECT[(FAMILY[kind], 2.0)]
-    full = _run(tmp_path_factory, kind, CONVERSION[kind], 2.0, None, rolling=True)
-    red = _run(tmp_path_factory, kind, CONVERSION[kind], 2.0, "online", rolling=True)
-    assert list(full) == list(red) and len(full) == 2, list(full)
-    for name in full:
-        f, r = full[name], red[name]
-        assert r.flex_data.process_online is None, name
-        for s, fuel in ((f, full_fuel), (r, red_fuel)):
-            assert _mw(s, "CHP", "elec") == pytest.approx(list(DEMAND), rel=RTOL), name
-            assert _slack(s) == pytest.approx([0.0, 0.0], abs=1e-9), name
-            assert _mw(s, "gas_node", "CHP") == pytest.approx([float(x) for x in fuel], rel=RTOL), name
-        assert _cells(r.flex_data.p_indirect_input_cap).equals(_cells(f.flex_data.p_indirect_input_cap)), name
+    cases = {tag: case for tag, (case, _fuel) in CURVES.items()}
+    assert all(fuel.full[0] == fuel.reduced[0] for _case, fuel in CURVES.values())
+    full, reduced = (_solve(tmp_path_factory, f"curves_{level or 'none'}", cases, level, rolling=rolling)
+                     for level in (None, "online"))
+    for f, r in zip(full, reduced, strict=True):
+        _check_fuel(f, cases, {tag: fuel.full for tag, (_case, fuel) in CURVES.items()}, rolling=rolling)
+        _check_fuel(r, cases, {tag: fuel.reduced for tag, (_case, fuel) in CURVES.items()}, rolling=rolling)
+        fd, whole = r.flex_data, f.flex_data
+        assert _units_of(whole.process_online) == set(cases)
+        assert fd.process_online is None and fd.process_min_load_eff is None and fd.process_piecewise is None
+        assert fd.p_piecewise_slope is None
+        for tag, (_case, fuel) in CURVES.items():
+            if fuel.limit is None:
+                slope, section, folded = DIRECT_SLOPES[tag]
+                assert _values(whole.p_slope, tag) == pytest.approx([float(slope)] * 2, rel=1e-12), tag
+                assert _values(whole.p_section, tag) == pytest.approx([float(section)] * 2, rel=1e-12), tag
+                # slope + section, at most one ulp from the exact value.
+                assert _values(fd.p_slope, tag) == pytest.approx([float(folded)] * 2, rel=1e-15), tag
+                assert _values(fd.p_section, tag) == [0.0, 0.0], tag
+                continue
+            assert _cells(fd.p_indirect_input_cap, tag).equals(_cells(whole.p_indirect_input_cap, tag)), tag
+            assert _cells(fd.p_flow_upper, tag).equals(_cells(whole.p_flow_upper, tag)), tag
+            assert _values(fd.p_indirect_input_cap, tag) == pytest.approx([float(fuel.limit)] * 2, rel=RTOL), tag
 
 
 # ---------------------------------------------------------------------------
@@ -229,54 +242,47 @@ def test_rolling_reduced_unit_runs_at_full_load_efficiency(tmp_path_factory, kin
 # {0.25: 0.25, 0.5: 0.4, 1: 0.5}: lines 1·ℓ + 3/4 and 3/2·ℓ + 1/2, F(1) = 2 = 1/0.5; peaking below full load
 # {0.25: 0.4, 0.5: 0.5, 1: 0.4}: lines 3/2·ℓ + 1/4 and 3·ℓ − 1/2, F(1) = 5/2 = 1/0.4.
 
-def _mle(eff: float, eff_min: float) -> dict:
-    return {"conversion_method": text("min_load_efficiency"), "efficiency": scalar(eff),
-            "efficiency_at_min_load": scalar(eff_min)}
-
-
-def _pw(points: list[tuple[float, float]]) -> dict:
-    return {"conversion_method": text("piecewise_linear"), "piecewise_linear_efficiency": curve(points)}
-
-
-#: name -> (conversion, W, heat output, min_load, the constant_efficiency twin's efficiency, slope' = 1/efficiency).
+#: name -> (the unit, the constant_efficiency twin's efficiency, slope' = 1/efficiency).
 TWINS = {
-    "mle_w1": (_mle(0.5, 0.4), 1.0, True, 0.5, 0.5, 2.0),
-    "mle_w2": (_mle(0.5, 0.4), 2.0, True, 0.5, 4.0 / 7.0, 1.75),
-    "mle_falling_one_output": (_mle(0.4, 0.5), 1.0, False, 0.5, 0.4, 2.5),
-    "mle_falling_two_outputs": (_mle(0.4, 0.5), 1.0, True, 0.5, 0.4, 2.5),
-    "pw_single_line": (_pw([(0.5, 0.4), (1.0, 0.5)]), 1.0, True, 0.5, 0.5, 2.0),
-    "pw_rising": (_pw([(0.25, 0.25), (0.5, 0.4), (1.0, 0.5)]), 1.0, True, 0.25, 0.5, 2.0),
-    "pw_peak_below_full_load": (_pw([(0.25, 0.4), (0.5, 0.5), (1.0, 0.4)]), 1.0, True, 0.25, 0.4, 2.5),
+    "mle_w1": (Case(_mle(0.5, 0.4), min_load=0.5), 0.5, 2.0),
+    "mle_w2": (Case(_mle(0.5, 0.4), 2.0, min_load=0.5), 4.0 / 7.0, 1.75),
+    "falling_one_output": (Case(_mle(0.4, 0.5), heat=False, min_load=0.5), 0.4, 2.5),
+    "falling_two_outputs": (Case(_mle(0.4, 0.5), min_load=0.5), 0.4, 2.5),
+    "pw_single_line": (Case(_pw([(0.5, 0.4), (1.0, 0.5)]), min_load=0.5), 0.5, 2.0),
+    "pw_rising": (Case(_pw([(0.25, 0.25), (0.5, 0.4), (1.0, 0.5)]), min_load=0.25), 0.5, 2.0),
+    "pw_peak_below_full_load": (Case(_pw([(0.25, 0.4), (0.5, 0.5), (1.0, 0.4)]), min_load=0.25), 0.4, 2.5),
     # Multi-line at W = 2 (elec coefficient 2, heat 0.2): F(2) = max(1·2 + 3/4, 3/2·2 + 1/2) = 7/2, slope' = 7/4,
     # the slope of the W = 2 min_load_efficiency twin (efficiency 4/7); input limit F(2) = 7/2 = 2·7/4.
-    "pw_rising_w2": (_pw([(0.25, 0.25), (0.5, 0.4), (1.0, 0.5)]), 2.0, True, 0.25, 4.0 / 7.0, 1.75),
+    "pw_rising_w2": (Case(_pw([(0.25, 0.25), (0.5, 0.4), (1.0, 0.5)]), 2.0, min_load=0.25), 4.0 / 7.0, 1.75),
 }
+FALLING = ("falling_one_output", "falling_two_outputs")
 
 
-def _mps(pb, path: Path) -> bytes:
-    pb.write_mps(path)
-    return path.read_bytes()
+def _as_constant(tags) -> dict[str, Case]:
+    return {tag: TWINS[tag][0]._replace(conversion=_constant(TWINS[tag][1])) for tag in tags}
+
+
+def _assert_same_lp(reduced: list, reference: list, tmp_path: Path) -> None:
+    """The written MPS byte for byte, and the same objective, in every sub-solve."""
+    for i, (a, b) in enumerate(zip(reduced, reference, strict=True)):
+        for step, path in ((a, tmp_path / f"a{i}.mps"), (b, tmp_path / f"b{i}.mps")):
+            build(step.flex_data).write_mps(path)
+        assert (tmp_path / f"a{i}.mps").read_bytes() == (tmp_path / f"b{i}.mps").read_bytes(), i
+        assert float(a.solution.obj) == float(b.solution.obj), i
 
 
 @pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
-@pytest.mark.parametrize("twin", list(TWINS))
-def test_reduced_unit_is_the_constant_efficiency_unit(tmp_path_factory, tmp_path, twin, rolling) -> None:
-    """Under ``online`` the unit gives the LP of the same unit authored as ``constant_efficiency`` at its full-load
-    efficiency (the written MPS byte for byte, every sub-solve), the same objective, and its slope is the hand value."""
-    conversion, w, heat, min_load, eff, slope = TWINS[twin]
-    red = _run(tmp_path_factory, twin, conversion, w, "online", rolling=rolling, heat=heat, min_load=min_load)
-    ref = _run(tmp_path_factory, f"{twin}_const", {"conversion_method": text("constant_efficiency"),
-                                                   "efficiency": scalar(eff)},
-               w, "online", rolling=rolling, heat=heat, min_load=min_load)
-    assert list(red) == list(ref) and len(red) == (2 if rolling else 1), list(red)
-    for name in red:
-        fd = red[name].flex_data
-        assert set(_cells(fd.p_slope)["value"].to_list()) == {slope}, name
-        assert fd.process_piecewise is None and fd.process_min_load_eff is None, name
-        safe = name.replace("/", "_")
-        assert _mps(build(fd), tmp_path / f"{safe}_a.mps") == _mps(build(ref[name].flex_data),
-                                                                    tmp_path / f"{safe}_b.mps"), name
-        assert float(red[name].solution.obj) == float(ref[name].solution.obj), name
+def test_reduced_units_are_the_constant_efficiency_units(tmp_path_factory, tmp_path, rolling) -> None:
+    """Under ``online`` the units give the LP of the same units authored as ``constant_efficiency`` at their full-load
+    efficiency, and their slopes are the hand values."""
+    reduced = _solve(tmp_path_factory, "twins", {tag: case for tag, (case, _, _) in TWINS.items()}, "online",
+                     rolling=rolling)
+    for step in reduced:
+        assert step.flex_data.process_piecewise is None and step.flex_data.process_min_load_eff is None
+        for tag, (_case, _eff, slope) in TWINS.items():
+            assert _values(step.flex_data.p_slope, tag) == [slope, slope], tag
+    _assert_same_lp(reduced, _solve(tmp_path_factory, "twins_constant", _as_constant(TWINS), "online", rolling=rolling),
+                    tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -285,61 +291,48 @@ def test_reduced_unit_is_the_constant_efficiency_unit(tmp_path_factory, tmp_path
 #
 # mle_neg (module docstring): s = −9/14, σ = 65/14.  Demand 10 and 5 MW, below min load: without the fold the LP sets
 # the unit online (units online ≤ 1, no floor) and the fuel is σ·Y + s·100 = 650/14 − 900/14 = −125/7 MW at 10 MW
-# and 325/14 − 900/14 = −575/14 MW at 5 MW.  With the fold slope' = σ + s = 4: fuel 40 and 20 MW, objective
-# 87600 × 60.  A rising unit (mle: 0.4 at full load, 0.25 at min load, s = 9/14) keeps its section and its units
-# online: with no floor they carry the output at the least units online, Y / 100, so the fuel is (σ + s)·Y = Y/0.4:
-# 250 and 125 MW at 100 and 50 MW.
+# and 325/14 − 900/14 = −575/14 MW at 5 MW.  With the fold slope' = σ + s = 4: fuel 40 and 20 MW.  The falling dyadic
+# twins (slope' = 5/2) burn 250 and 125 MW at 100 and 50 MW and are again the constant_efficiency units at 0.4 (whose
+# online variables have no use either).
+#
+# A rising unit (mle: 0.4 at full load, 0.25 at min load, s = 9/14) keeps its section and its units online: with no
+# floor they carry the output at the least units online, Y / 100, so the fuel is (σ + s)·Y = Y/0.4: 250 and 125 MW.
 
 MIN_LIMITS_LEVELS = ["integers_min_limits", "integers_ramps_min_limits"]
-LOW_DEMAND = (10.0, 5.0)
+BELOW_MIN_LOAD = {"low": Case(MLE_FALLING, demand=(10.0, 5.0)), "low_one_output": Case(MLE_FALLING, heat=False,
+                                                                                       demand=(10.0, 5.0))}
 
 
-@pytest.mark.parametrize("heat", [True, False], ids=["indirect", "direct"])
-@pytest.mark.parametrize("level", MIN_LIMITS_LEVELS)
-def test_min_limits_falling_unit_runs_at_full_load(tmp_path_factory, level, heat) -> None:
-    red = _first(_run(tmp_path_factory, "mle_neg", CONVERSION["mle_neg"], 1.0, level, heat=heat, demand=LOW_DEMAND))
-    _check_fuel(red, [Fr(40), Fr(20)], heat, LOW_DEMAND)
-    fd = red.flex_data
-    assert fd.process_min_load_eff is None
-    assert fd.process_online is None or "CHP" not in set(utf8(fd.process_online)["p"].to_list())
-    assert _cells(fd.p_section)["value"].to_list() == [0.0, 0.0]
-    assert _cells(fd.p_slope)["value"].to_list() == pytest.approx([4.0, 4.0], rel=1e-15)
+@pytest.mark.parametrize("level, rolling", list(zip(MIN_LIMITS_LEVELS, [False, True])))
+def test_min_limits_falling_units_run_at_full_load(tmp_path_factory, tmp_path, level, rolling) -> None:
+    cases = {tag: TWINS[tag][0] for tag in FALLING} | BELOW_MIN_LOAD
+    fuel = dict.fromkeys(FALLING, [250, 125]) | dict.fromkeys(BELOW_MIN_LOAD, [40, 20])
+    reduced = _solve(tmp_path_factory, "falling", cases, level, rolling=rolling)
+    for step in reduced:
+        _check_fuel(step, cases, fuel, rolling=rolling)
+        fd = step.flex_data
+        assert fd.process_min_load_eff is None and fd.process_online is None
+        for tag in cases:
+            assert _values(fd.p_section, tag) == [0.0, 0.0], tag
+        for tag in FALLING:
+            assert _values(fd.p_slope, tag) == [2.5, 2.5], tag
+        for tag in BELOW_MIN_LOAD:
+            assert _values(fd.p_slope, tag) == pytest.approx([4.0, 4.0], rel=1e-15), tag
+    reference = _solve(tmp_path_factory, "falling_constant", _as_constant(FALLING) | BELOW_MIN_LOAD, level,
+                       rolling=rolling)
+    _assert_same_lp(reduced, reference, tmp_path)
 
 
 @pytest.mark.parametrize("level", MIN_LIMITS_LEVELS)
 def test_min_limits_rising_unit_keeps_its_section(tmp_path_factory, level) -> None:
-    full = _first(_run(tmp_path_factory, "mle", CONVERSION["mle"], 1.0, None))
-    red = _first(_run(tmp_path_factory, "mle", CONVERSION["mle"], 1.0, level))
-    _check_fuel(red, [Fr(250), Fr(125)], True)
-    fd = red.flex_data
-    assert utf8(fd.process_min_load_eff)["p"].to_list() == ["CHP"]
-    assert "CHP" in set(utf8(fd.process_online)["p"].to_list())
-    for name in ("p_slope", "p_section"):
-        assert _cells(getattr(fd, name)).equals(_cells(getattr(full.flex_data, name))), name
-
-
-@pytest.mark.parametrize("rolling", [False, True], ids=["single", "rolling"])
-@pytest.mark.parametrize("level", MIN_LIMITS_LEVELS)
-@pytest.mark.parametrize("twin", ["mle_falling_one_output", "mle_falling_two_outputs"])
-def test_min_limits_falling_unit_is_the_constant_efficiency_unit(tmp_path_factory, tmp_path, twin, level,
-                                                                 rolling) -> None:
-    """The falling dyadic twins (efficiency 0.4, 0.5 at min load 0.5: slope' = 5/2) under the *_min_limits levels:
-    the written MPS of the constant_efficiency unit at 0.4 (whose online variables have no use either), byte for
-    byte, every sub-solve."""
-    conversion, w, heat, min_load, eff, slope = TWINS[twin]
-    red = _run(tmp_path_factory, twin, conversion, w, level, rolling=rolling, heat=heat, min_load=min_load)
-    ref = _run(tmp_path_factory, f"{twin}_const", {"conversion_method": text("constant_efficiency"),
-                                                   "efficiency": scalar(eff)},
-               w, level, rolling=rolling, heat=heat, min_load=min_load)
-    assert list(red) == list(ref) and len(red) == (2 if rolling else 1), list(red)
-    for name in red:
-        fd = red[name].flex_data
-        assert set(_cells(fd.p_slope)["value"].to_list()) == {slope}, name
-        assert fd.process_min_load_eff is None and fd.process_online is None, name
-        safe = name.replace("/", "_")
-        assert _mps(build(fd), tmp_path / f"{safe}_a.mps") == _mps(build(ref[name].flex_data),
-                                                                    tmp_path / f"{safe}_b.mps"), name
-        assert float(red[name].solution.obj) == float(ref[name].solution.obj), name
+    """Beside a falling unit, which leaves both sets."""
+    cases = {"rising": Case(MLE), "low": BELOW_MIN_LOAD["low"]}
+    step, = _solve(tmp_path_factory, "rising", cases, level)
+    _check_fuel(step, cases, {"rising": [250, 125], "low": [40, 20]})
+    fd = step.flex_data
+    assert _units_of(fd.process_min_load_eff) == _units_of(fd.process_online) == {"rising"}
+    assert _values(fd.p_slope, "rising") == pytest.approx([13 / 7] * 2, rel=1e-12)
+    assert _values(fd.p_section, "rising") == pytest.approx([9 / 14] * 2, rel=1e-12)
 
 
 # ---------------------------------------------------------------------------
