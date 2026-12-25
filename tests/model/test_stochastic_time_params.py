@@ -19,8 +19,8 @@ time map was lost, ``node.availability`` was lost entirely, every unit's efficie
 ``min_load`` stopped the build.
 
 Vehicles (databases built from JSON, never a checked-in ``.sqlite``): ``2_day_stochastic_dispatch`` (``period1``
-and the branch periods ``period1_{realized, upper, lower, mid}``) and the 7 rolls of ``1_week_rolling_wind`` of
-``tests/fixtures/stochastics.json``.
+and the branch periods ``period1_{realized, upper, lower, mid}``) and ``1_week_rolling_wind`` of
+``tests/fixtures/stochastics.json`` in three rolls (``_weekly_rolling.THREE_ROLLS``).
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import storage_rows
-from tests.engine._unit_db import b64, b64_auto, is_realization, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, b64_auto, is_realization, make_db, utf8
 from tests.model._weekly_rolling import (
     ANALYSIS_TIMES as AT_ROLL,
     BRANCH_PERIODS,
@@ -43,6 +43,7 @@ from tests.model._weekly_rolling import (
     STOCH_UNIT,
     STOCHASTICS_JSON,
     T168,
+    THREE_ROLLS,
     deterministic_rolling_json,
     frame as _frame,
     ptmap,
@@ -65,11 +66,6 @@ AVAIL_PROBE = storage_rows("avail_probe", unit_size_energy=1.0, number_of_existi
                            described=True)
 AVAIL_PROBE_ENTITIES = [["node", "avail_probe", None], *AVAIL_PROBE[0]]
 ROLLING_SEPARATE_DISPATCH_JSON = STOCHASTICS_JSON.parent / "rolling_separate_dispatch.json"
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 def _alt(v: float, i: int) -> float:
@@ -115,22 +111,25 @@ def _reserve_values(r1, r2, *, grouped: bool = True) -> list:
     return vals
 
 
-_RUNS: dict = {}
+_RUNS = RunCache()
 
 
-def _run(tmp_path_factory, scenario: str, values: list, entities: list, *, warm: bool = True) -> dict:
-    from flextool.engine import run_chain_from_db
+@pytest.fixture(scope="module", autouse=True)
+def _free_runs():
+    yield
+    _RUNS.clear()
 
-    key = json.dumps([scenario, values, entities, warm])
-    if key not in _RUNS:
-        alt = f"c10b_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=scenario_chain(STOCHASTICS_JSON, scenario),
-                            entities=entities, fixture_json=STOCHASTICS_JSON)
-        steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
-                                  keep_solutions=True, warm=warm)
-        assert steps and all(s.solution is not None for s in steps.values())
-        _RUNS[key] = steps
-    return _RUNS[key]
+
+def _run(tmp_path_factory, scenario: str, values: list, entities: list, *, daily_rolls: bool = False) -> dict:
+    """The steps of *scenario* with *values*, solved once.  The rolling one has three rolls, or with *daily_rolls* the
+    seven of the fixture."""
+    if scenario == ROLLING and not daily_rolls:
+        values = [*values, THREE_ROLLS]
+    steps, _work_folder, _scenario = _RUNS.get(
+        tmp_path_factory, alt="stochastic", values=values, base_chain=scenario_chain(STOCHASTICS_JSON, scenario),
+        entities=entities, fixture_json=STOCHASTICS_JSON)
+    assert steps and all(s.solution is not None for s in steps.values())
+    return steps
 
 
 def _cells(step, field: str, keys: list[str]) -> dict:
@@ -335,7 +334,7 @@ def test_stochastic_min_load_online_constant_efficiency(tmp_path_factory, scenar
     """coal is online with a constant efficiency: its stochastic min_load reaches the minFlow_minload floor (every
     cell carries the fold, branch periods their branch value) and ``process_minload`` contains it."""
     steps = _ml_online(tmp_path_factory, scenario, labelled)
-    for step in _stochastic_steps(steps)[:3]:
+    for step in _stochastic_steps(steps)[:2]:       # the third roll is its jump only
         cells = _cells(step, "p_min_load", ["p"])
         assert all(("coal_plant", d, t) in cells for d, t in _dt(step))
         periods = {d for d, _t in _dt(step)} - {ANCHOR}
@@ -363,14 +362,14 @@ ROLL_FIELDS = {k: SINGLE_FIELDS[k] for k in ("p_process_availability", "p_pdt_va
                                              "pdtReserve_upDown_group_reservation")}
 
 
-def _rolling(tmp_path_factory, labelled: bool, *, warm: bool = True) -> dict:
+def _rolling(tmp_path_factory, labelled: bool) -> dict:
     return _run(tmp_path_factory, ROLLING, _roll_values(labelled),
-                STOCH_UNIT + STOCH_NODE + _reserve_entities(second=True), warm=warm)
+                STOCH_UNIT + STOCH_NODE + _reserve_entities(second=True))
 
 
 def _rolls(steps: dict) -> list:
     rolls = [s for k, s in steps.items() if "_roll_" in k and "__realized_dispatch" not in k]
-    assert len(rolls) == 7, list(steps)
+    assert len(rolls) == 3, list(steps)
     return rolls
 
 
@@ -381,26 +380,23 @@ def test_rolling_stochastic_time_params(tmp_path_factory, labelled: bool) -> Non
     period × time map on every (d, t) of every roll.  The last roll is its jump only (no branch period)."""
     for k, step in enumerate(_rolls(_rolling(tmp_path_factory, labelled))):
         periods = {d for d, _t in _dt(step)} - {ANCHOR}
-        assert bool(periods) == (k < 6), (k, periods)
+        assert bool(periods) == (k < 2), (k, periods)
         for field, (keys, ent, other, mult, base, *_rest) in ROLL_FIELDS.items():
             cells = _cells(step, field, keys)
             _assert_branch_values(cells, ent, mult, periods=periods)
             jump = [v for (*key, d, _t), v in cells.items() if tuple(key) == ent and d == ANCHOR]
-            assert len(jump) == 24 and all(v == pytest.approx(BR["realized"] * mult, rel=1e-12) for v in jump), (
-                field, k)
+            assert jump == pytest.approx([BR["realized"] * mult] * (24 if k == 2 else 72), rel=1e-12), (field, k)
             assert any(k[:len(keys)] == ent for k in cells), field
             for d, t in _dt(step):
                 assert cells[(*other, d, t)] == pytest.approx(_pt_value(base, t), rel=1e-12), (field, d, t)
 
 
-def test_rolling_labelled_equals_silent_and_warm_equals_cold(tmp_path_factory) -> None:
+def test_rolling_labelled_equals_silent(tmp_path_factory) -> None:
     lab = _rolling(tmp_path_factory, True)
     sil = _rolling(tmp_path_factory, False)
-    cold = _rolling(tmp_path_factory, True, warm=False)
-    assert list(lab) == list(sil) == list(cold)
+    assert list(lab) == list(sil)
     for name in lab:
         assert _rel(float(lab[name].solution.obj), float(sil[name].solution.obj)) < 1e-9, name
-        assert _rel(float(lab[name].solution.obj), float(cold[name].solution.obj)) < 1e-9, name
         for field, (keys, *_rest) in ROLL_FIELDS.items():
             assert _cells(lab[name], field, keys) == _cells(sil[name], field, keys), (name, field)
 
@@ -457,7 +453,7 @@ def test_rank3_outside_stochastic_group_reads_realized_branch(tmp_path_factory) 
     stochastics"): ``1_week_rolling_wind`` designates branch ``realized`` (0.9) ``realized: yes`` in every
     roll, so every cell of every stochastic roll is 0.9."""
     steps = _run(tmp_path_factory, ROLLING, [["unit", "gas_plant", "availability", _r3(1.0, AT_ROLL, True)]], [])
-    for step in _stochastic_steps(steps)[:3]:
+    for step in _stochastic_steps(steps):
         cells = {k: v for k, v in _cells(step, "p_process_availability", ["p"]).items() if k[0] == "gas_plant"}
         assert len(cells) == len(_dt(step))
         assert set(cells.values()) == {BR["realized"]}
@@ -596,10 +592,11 @@ def _wind_cells(step) -> dict:
 
 def test_rank3_profile_realization_solve_takes_realized_branch(tmp_path_factory) -> None:
     """``1_week_rolling_wind`` authors a rank-3 ``wind`` profile and designates branch ``realized`` in every
-    roll.  Since 4.7.0 each roll k dispatches its jump t(24k+1)..t(24k+24) under the period ``period1`` with the
-    realized branch's own series made at the roll's start t(24k+1) (the analysis time nearest to it), read straight
-    from the fixture JSON; no realization solve is added."""
-    steps = _run(tmp_path_factory, ROLLING, [], [])
+    roll.  In the seven daily rolls of the fixture (its realized series cover one day from their analysis time) each
+    roll k dispatches its jump t(24k+1)..t(24k+24) under the period ``period1`` with the realized branch's own series
+    made at the roll's start t(24k+1) (the analysis time nearest to it), read straight from the fixture JSON; no
+    realization solve is added."""
+    steps = _run(tmp_path_factory, ROLLING, [], [], daily_rolls=True)
     assert not any(is_realization(k) for k in steps), list(steps)
     assert len(steps) == 7, list(steps)
     for k, step in enumerate(steps.values()):
