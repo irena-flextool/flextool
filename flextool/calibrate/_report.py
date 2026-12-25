@@ -125,8 +125,9 @@ def write_report(result: CalibResult, *, out_dir: Path) -> list[Path]:
         last_iteration = ordered[-1].iteration if ordered else None
         for record in ordered:
             # ``converged`` is a run-level outcome; it is true only on the
-            # final iteration of a converged run (the one that met the
-            # threshold), false on every earlier row.
+            # final iteration of a converged run, false on every earlier row.
+            # A stalled run converged too: ``total_unserved_mwh`` of that row
+            # is the energy that stays unserved.
             row_converged = result.converged and record.iteration == last_iteration
             writer.writerow(
                 [
@@ -143,6 +144,22 @@ def write_report(result: CalibResult, *, out_dir: Path) -> list[Path]:
     return [long_path, summary_path]
 
 
+def remaining_by_cause(result: CalibResult) -> str:
+    """Where the unserved energy of a stalled calibration is and why no margin of the calibration removes it, e.g.
+    ``"59.0 MWh on 1 resource-capped node(s), where a larger margin did not help: they need firm capacity, imports or
+    storage"``."""
+    left = {node: mwh for node, mwh in result.trajectory[-1].residual.items() if mwh > 0.0}
+    capped = left.keys() & set(result.guard_flagged_nodes)
+    own = left.keys() & result.own_margin_nodes.keys()
+    causes = [
+        (capped, "resource-capped node(s), where a larger margin did not help: they need firm capacity, imports or "
+                 "storage"),
+        (own, "node(s) with an energy margin of their own, which the calibration leaves as set"),
+        (left.keys() - capped - own, "node(s) with too little each to size a margin for"),
+    ]
+    return "; ".join(f"{sum(left[n] for n in nodes):,.1f} MWh on {len(nodes)} {what}" for nodes, what in causes if nodes)
+
+
 def format_summary(result: CalibResult) -> str:
     """Render a compact human-readable summary of *result* for stdout.
 
@@ -151,7 +168,8 @@ def format_summary(result: CalibResult) -> str:
     adders sorted descending with each node's final residual; and a clearly
     marked resource-capped section listing the guard-flagged nodes (the ones
     that need firm capacity / imports / storage rather than more demand
-    margin).  Pure — reads only the in-memory *result*.
+    margin).  The status of a stalled run gives the energy that stays unserved
+    and why.  Pure — reads only the in-memory *result*.
     """
     lines: list[str] = []
     lines.append("=" * 60)
@@ -166,15 +184,18 @@ def format_summary(result: CalibResult) -> str:
         )
     elif result.stop_reason == "stalled":
         lines.append(
-            f"Status: CONVERGED MODULO RESOURCE-CAPPED NODES after "
-            f"{result.iterations_run} solve(s) ({n_adjust} adjustment "
-            f"iteration(s))."
+            f"Status: CONVERGED, WITH {result.remaining_unserved:,.1f} MWh STILL UNSERVED, after "
+            f"{result.iterations_run} solve(s) ({n_adjust} adjustment iteration(s))."
         )
         lines.append(
-            "The energy-margin lever is exhausted: every remaining shedding "
-            "node is resource-capped or has an energy margin of its own, so no "
-            "further demand margin can be added and another solve would only "
-            "reproduce this one."
+            f"The calibration cannot remove it: {remaining_by_cause(result)}. "
+            f"More iterations would only repeat the last solve."
+        )
+    elif result.stop_reason == "no_step_to_size":
+        lines.append(
+            f"Status: NOT CONVERGED — stopped after {result.iterations_run} solve(s): a node is short only at time "
+            f"steps that the investment solve does not have, so 'timed' sizing has no place for a (further) margin. "
+            f"'--sizing uniform' puts one in every time step."
         )
     else:  # "budget_exhausted"
         lines.append(
@@ -247,17 +268,7 @@ def format_summary(result: CalibResult) -> str:
             resid = final_residual.get(node, 0.0)
             lines.append(f"  {node:<24} {what}   final residual={resid:>14,.1f} MWh")
 
-    if result.stop_reason == "stalled" and trajectory:
-        lines.append("")
-        lines.append(
-            f"Residual unserved energy still {trajectory[-1].total_unserved:,.1f} "
-            f"MWh at exit, but the calibration is CONVERGED MODULO the "
-            f"nodes above: that residual sits on the guard-flagged nodes, "
-            f"which need firm capacity / imports / storage — not more demand "
-            f"margin — or on nodes with a margin of their own. Raising "
-            f"--iterations will not help; the demand-margin lever is exhausted."
-        )
-    elif result.stop_reason == "budget_exhausted" and trajectory:
+    if result.stop_reason == "budget_exhausted" and trajectory:
         lines.append("")
         lines.append(
             f"Residual unserved energy still {trajectory[-1].total_unserved:,.1f} "
@@ -274,5 +285,6 @@ __all__ = [
     "SUMMARY_COLUMNS",
     "SUMMARY_FILENAME",
     "format_summary",
+    "remaining_by_cause",
     "write_report",
 ]

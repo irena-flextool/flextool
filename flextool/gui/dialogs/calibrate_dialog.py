@@ -209,7 +209,8 @@ _TIPS = {
         "shortfall barely improves — changing by less than this fraction — the "
         "calibrator treats the case as capped (e.g. a hard resource or "
         "transmission limit) and stops rather than spending more iterations "
-        "chasing a target it cannot reach."
+        "chasing a target it cannot reach. The job then counts as finished; "
+        "the last line of its log says how much energy stays unserved."
     ),
     "keep_artifacts": (
         "Keep the intermediate files (per-iteration solves, logs, warm-start "

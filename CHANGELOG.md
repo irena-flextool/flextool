@@ -309,6 +309,17 @@ same.
 - `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
   the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's
   name), and in the workbook of a run with plots.
+- A calibration that stops because no further energy margin helps is reported as converged, with the energy that stays
+  unserved.  `python -m flextool.calibrate` exits with 0, so the window shows the job as finished.
+  - The last line of the log, the status in the summary and the last row of `calibration_summary.csv` give the MWh.  The
+    first two also say why: on nodes where a larger margin did not help (they need firm capacity, imports or storage),
+    or on nodes with an energy margin of their own, which the calibration leaves as set.
+  - Before, the exit code was 4, a failed job in the window, while the summary said "converged modulo resource-capped
+    nodes".  Exit code 4 stays for a calibration that ran out of iterations.
+  - `timed` sizing can only place a margin at the time steps of the investment solve.  A calibration that stops because a
+    node is short at other steps only is not converged (exit code 4), and the summary says so.  Before, the summary
+    called the node resource-capped.
+  - `python -m flextool.calibrate --help` lists the exit codes.
 - The AI assistant says when a question ends without an answer.  A model that reaches the tool limit is asked to answer
   with what it has; some ask for another tool instead.
   - The chat shows what the model wrote before, if anything, and then "The tool limit for this question was reached

@@ -201,21 +201,24 @@ class IterRecord:
 class CalibResult:
     """Outcome of a calibration run.
 
-    ``converged``           — whether total unserved fell to/under the
-                              threshold within the iteration budget.
-    ``stop_reason``         — the finer three-way signal of WHY the loop
-                              stopped: ``"converged"`` (total unserved met
-                              the threshold), ``"stalled"`` (no further bump
-                              was possible — every remaining shedding node is
-                              resource-capped or has a margin of its own, so
-                              the demand-margin lever is exhausted — while
-                              still above threshold), or
-                              ``"budget_exhausted"`` (ran the full
-                              ``iterations`` budget without converging or
-                              stalling).  ``converged`` stays ``True`` only
-                              for the threshold case, so downstream flags keep
-                              working; ``stop_reason`` distinguishes the two
-                              non-converged exits.
+    ``stop_reason``         — why the loop stopped:
+
+                              * ``"converged"`` — total unserved met the
+                                threshold;
+                              * ``"stalled"`` — above the threshold, but no
+                                node can be bumped: every remaining shedding
+                                node is resource-capped or has a margin of
+                                its own;
+                              * ``"no_step_to_size"`` — above the threshold
+                                and nothing was bumped, but a shedding node is
+                                neither: ``timed`` sizing found no time step
+                                of the investment solve where it sheds;
+                              * ``"budget_exhausted"`` — ran the full
+                                ``iterations`` budget.
+    ``converged``           — the calibration did what it can: the threshold
+                              was met, or it stalled.  The energy that stays
+                              unserved is ``remaining_unserved``; every report
+                              of a stalled run states it.
     ``iterations_run``      — number of solves actually performed.
     ``final_adders``        — the per-node adders after the last step.
     ``trajectory``          — per-iteration :class:`IterRecord` list.
@@ -226,13 +229,21 @@ class CalibResult:
                               them, never given a calibrated margin.
     """
 
-    converged: bool
     iterations_run: int
     final_adders: dict[str, float]
     trajectory: list[IterRecord]
     guard_flagged_nodes: list[str] = field(default_factory=list)
     stop_reason: str = "budget_exhausted"
     own_margin_nodes: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def converged(self) -> bool:
+        return self.stop_reason in ("converged", "stalled")
+
+    @property
+    def remaining_unserved(self) -> float:
+        """Total unserved energy (MWh) of the last solve."""
+        return self.trajectory[-1].total_unserved if self.trajectory else 0.0
 
 
 def compute_step(
@@ -463,9 +474,8 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
     # the residual RESPONSE to a bump, not curtailment, so no baseline spill is
     # tracked.
     flagged: set[str] = set()
-    converged = False
-    # Why the loop stopped; stays "budget_exhausted" unless an exit below
-    # sets it (threshold met -> "converged"; no bump possible -> "stalled").
+    # Why the loop stopped (CalibResult); stays "budget_exhausted" unless an
+    # exit below sets it.
     stop_reason = "budget_exhausted"
     iterations_run = 0
     # How many nodes were bumped by the PRIOR iteration's step; drives the
@@ -570,7 +580,6 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
 
         # 5. Converge on total residual unserved energy.
         if record.total_unserved <= config.slack_threshold_mwh:
-            converged = True
             stop_reason = "converged"
             _emit_summary(0)
             break
@@ -596,18 +605,19 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
             flagged |= newly_flagged
             _emit_summary(len(newly_flagged))
 
-            # Early stop — STALLED.  An empty increment set means no node will
-            # be bumped this round: either every remaining shedding node is
-            # flagged resource-capped or has a margin of its own, or no single node exceeds the per-node
-            # sizing tolerance.  Since the adders are then frozen and the guard
-            # set is monotone, the next solve would run on an IDENTICAL model
-            # and no future iteration could differ.  We are above the threshold
-            # (the converge check above did not fire), so this is the
-            # "converged modulo the resource-capped nodes" stop: end the run
-            # now instead of burning the rest of the --iterations budget on
-            # identical solves.
+            # Early stop.  An empty increment set means no node will be bumped
+            # this round.  Since the adders are then frozen and the guard set is
+            # monotone, the next solve would run on an IDENTICAL model and no
+            # future iteration could differ: end the run now instead of burning
+            # the rest of the --iterations budget on identical solves.  Usually
+            # every remaining shedding node is flagged resource-capped or has a
+            # margin of its own (or sheds less than the per-node sizing
+            # tolerance): STALLED, no margin of the calibration can help.  A
+            # shedding node that is neither got no increment from the timed
+            # sizer, which another sizing could bump, so that is not a stall.
             if not increments:
-                stop_reason = "stalled"
+                unsized = {n for n, mwh in residual.items() if mwh > _SHED_TOL_MWH} - flagged - set(own_margins)
+                stop_reason = "no_step_to_size" if unsized else "stalled"
                 break
 
             for node, inc in increments.items():
@@ -620,16 +630,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
             # be newly flagged here).
             _emit_summary(0)
 
-    # Final status line reflecting how the loop terminated (streamed).
-    print(
-        f"====== calibrate[{scenario}] finished: {stop_reason} "
-        f"(converged={converged}), {iterations_run} iteration(s), "
-        f"{len(flagged)} node(s) flagged resource-capped ======",
-        flush=True,
-    )
-
-    return CalibResult(
-        converged=converged,
+    result = CalibResult(
         stop_reason=stop_reason,
         iterations_run=iterations_run,
         final_adders=dict(adders),
@@ -637,6 +638,14 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         guard_flagged_nodes=sorted(flagged),
         own_margin_nodes=own_margins,
     )
+    # Final status line reflecting how the loop terminated (streamed).
+    print(
+        f"====== calibrate[{scenario}] finished: {stop_reason} "
+        f"(converged={result.converged}), {result.remaining_unserved:,.1f} MWh still unserved, "
+        f"{iterations_run} iteration(s), {len(flagged)} node(s) flagged resource-capped ======",
+        flush=True,
+    )
+    return result
 
 
 __all__ = [
