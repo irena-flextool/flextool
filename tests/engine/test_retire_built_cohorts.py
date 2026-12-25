@@ -273,6 +273,13 @@ def test_built_retirements_carry_to_the_later_solve(tmp_path_factory) -> None:
     retire = utf8(first.handoff.realized_retire)
     assert retire.select("entity", "cohort", "period").rows() == [(PLANT, "invest:p2025", "p2025")]
     assert retire["value"][0] == pytest.approx(50.0, rel=1e-9)
+    # What a third solve would be handed: the carried 50 MW and rb_second's own 250, one row per (cohort, period).
+    # The existing cohort is named after the run's first period.
+    carried = {(cohort, period): value for _entity, cohort, period, value in
+               utf8(second.handoff.realized_retire).select("entity", "cohort", "period", "value").rows()}
+    assert second.handoff.realized_retire.height == len(carried) == 3
+    assert carried == pytest.approx({("invest:p2025", "p2025"): 50.0, ("invest:p2025", "p2030"): 150.0,
+                                     ("existing:p2020", "p2030"): 100.0}, rel=1e-9)
     cohorts = second.flex_data.cohort_divest_built.filter((pl.col("e").cast(pl.Utf8) == PLANT)
                                                           & (pl.col("cohort") == "invest:p2025"))
     assert cohorts.height == 1

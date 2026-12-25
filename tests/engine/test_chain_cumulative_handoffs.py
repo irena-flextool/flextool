@@ -13,8 +13,8 @@ actually populates:
 
 This fixture has no commodity ladder, no CO2 method, no divest, and no
 nested storage fixing, so the CO2 and ladder totals stay empty and the
-remaining ``SolveHandoff`` fields (``divest_cumulative``, ``fix_storage``)
-``None``.  Explicit ``is None`` assertions on
+remaining ``SolveHandoff`` fields (``divest_cumulative``, ``realized_retire``,
+``fix_storage``) ``None``.  Explicit ``is None`` assertions on
 those serve as a bidirectional regression guard: any future change
 that starts populating them — or stops populating the carriers
 asserted positive — surfaces here.
@@ -75,6 +75,10 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
         assert h.divest_cumulative is None, (
             f"{sub}: divest_cumulative populated unexpectedly "
             f"(fixture has no divest)")
+        assert h.realized_retire is None, (
+            f"{sub}: realized_retire populated unexpectedly "
+            f"(fixture has no divest; the rows of a chain that retires are in "
+            f"test_retire_built_cohorts)")
         assert not hasattr(h, "fix_storage"), (
             f"{sub}: wide fix_storage field unexpectedly resurrected — "
             f"data flows via the three narrow "
