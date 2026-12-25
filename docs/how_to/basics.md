@@ -3,6 +3,8 @@
 ## How to create basic temporal structures for your model
 **(time_settings_only.sqlite)**
 
+`time_settings_only.sqlite` (in the GUI: **Add… → Copy from FlexTool template**) holds only the time structure. Its *Test-scenario* does not run as it is: the model has no nodes yet, and the run says so. It is the seed of the [tutorial](../tutorial.md), which adds the rest.
+
 FlexTool allows to build models for different kinds of purposes and has therefore a flexible temporal structure, which requires some learning at first. To get you started, this how-to creates three different timelines: a full year, a 48h timeline and a timeline with five one-week periods to represent a full year. To be able to choose which of these are used in a given scenario, three alternatives are created: init, init_2day-test, init_5week-invest. 
 
 The names of these alternatives hint at the intended use of each timeline. Even when you are building a large model with a long timeline, it is better to use a short 48 hour timeline for testing purposes when building the model. Using five one-week periods, i.e. "a representative periods", in an investment model is a method to reduce the model size and consequently solve time. More about that in [How to run solves in a sequence (investment + dispatch)](solve_sequences.md#how-to-run-solves-in-a-sequence-investment-dispatch)

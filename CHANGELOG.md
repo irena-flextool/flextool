@@ -118,7 +118,7 @@ a parameter of your own uses stays).
   - With no input source ticked, Available scenarios is empty and says "Tick an input source to list its
     scenarios".  Before, it listed the scenarios of every source, so unticking the only source seemed to do nothing.
 - Input-source rows mean one thing each:
-  - The scenarios of a source open in the database editor are dark blue, with the tooltip "tests.sqlite is open in
+  - The scenarios of a source open in the database editor have a blue background, with the tooltip "tests.sqlite is open in
     the database editor."; they clear within about 2 s of the editor closing.  An editor still open when FlexTool
     starts again (or one you started yourself) is found when the project opens, so FlexTool still asks "Run with
     uncommitted changes?".  Before, the rows were the same red as a file FlexTool cannot use, without a tooltip, the
@@ -197,6 +197,19 @@ a parameter of your own uses stays).
   - **Refresh** says "Refreshed 14:05:09" in the line at the bottom of the window, and the first-start line ends with
     "done" before it goes.  The key help of Colors and order wraps in a narrow window instead of being cut, and after
     a colour edit Alt+↑ / Alt+↓ move the row without a click on it first.
+- The docs name the controls the window has.  The Png settings section describes the one-section dialog with
+  **Dispatch plots** and **Colors, order...** (before: two sections and an **Edit dispatch plots…** button that does
+  not exist); **Projects…** replaces **Manage projects…**, **File outputs** the "Outputs table".  The GUI page now
+  describes the status column and the ▽ header of the input sources, the looks of an executed scenario (orange,
+  italic, red), the variant letters `p a h w l` and the greyed plot names of the viewer, the Execution window's
+  **Force start selected**, **Copy log text** and **Memory guard**, and what the ✓ of **Gen.** says.  The tutorial
+  follows the window: **Create** opens the project, the Add dialog's line instead of a "File added" box, the run
+  button "Add 1 checked scenario to the execution list [F9]", **Edit…** from the right-click menu for a new value,
+  when *Run with uncommitted changes?* is asked, and the slack plot in place of the empty Dispatch view.
+  `install_gui.md` describes the first start (the template and example databases made in the folder, then the
+  project dialog), the how-to pages the GUI path to their databases, and `reading_results.md` which tables need a
+  feature and where `summary_solve.csv` is.  A test checks that every bold control name of the GUI page and the
+  tutorial is in the window.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.
