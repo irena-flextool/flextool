@@ -528,7 +528,7 @@
  "tests/engine/test_solve_acceptance.py": 0.5,
  "tests/engine/test_solve_acceptance_integration.py": 7.1,
  "tests/engine/test_solve_context.py": 0.1,
- "tests/engine/test_solve_copy.py": 534.2,
+ "tests/engine/test_solve_copy.py": 376.7,
  "tests/engine/test_solve_copy_completeness.py": 15.7,
  "tests/engine/test_solve_discount_base.py": 0.0,
  "tests/engine/test_solve_scaling_per_solve.py": 17.6,

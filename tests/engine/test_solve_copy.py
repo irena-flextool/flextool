@@ -33,14 +33,9 @@ independent hand calculations (oracles, from the docs):
   inv_first carried).  Before the fix inv_second lost it and re-invested.
 * ``separate_dispatch_noinvest.json`` (one period) split by a 2-D ``realized_periods``: 6 570 000 EUR and the
   realization solve's 4 380 000 EUR (the hand calculation of ``test_separate_dispatch_noinvest_capacity.py``).
-* model A's look-ahead ladder (``LOOK_AHEAD``) containing a dispatch solve ``disp`` over both periods (item
-  243): inv_p1 (over p1 + p2) invests 100 MW in p1 and pays 100 MW * 76.4215116 EUR/MW/a * 10 years + 100 MW *
-  4 steps * 10 EUR/MWh * 21 900 = 87 676 421.51 EUR (the ``one-row`` value); disp_p1, inv_p2 and disp_p2 run one
-  period on the existing 100 MW: 43 800 000 EUR each.  disp_p1 = 43.8 M (not 87.6 M) pins that the contained
-  solve runs only the period its containing solve realizes.  Before the fix the hand-written ladder ran
-  ``disp`` (not ``disp_p1``) under inv_p1 and the examples' hand-written ladder stopped with a KeyError.
-* model A with ``social_discount_rate`` 0.05: see ``test_years_represented_counts_from_the_model_start`` and the tests
-  after it (item 242: every solve discounts from the start of the run).
+* model A with ``social_discount_rate`` 0.05, also with a contained dispatch solve (item 243): see
+  ``test_years_represented_counts_from_the_model_start`` and the tests after it (item 242: every solve discounts from
+  the start of the run).
 """
 from __future__ import annotations
 
@@ -95,13 +90,13 @@ ONE_ROW = {"invest_periods": {"p1": ["p1", "p2"]}, "realized_invest_periods": {"
 PER_PERIOD = {par: {p: [p] for p in scm.PERIODS} for par in scm.SPLIT_PARAMS}
 
 
-def _nested(rows: tuple[str, str]) -> dict:
-    """Model A's per-period invest ladder (rows *rows* for p1 / p2) containing the dispatch solve ``disp``
-    (``realized_periods`` [p1, p2]), as ``invest_5weeks`` contains its storage solve in the shipped example."""
-    first, second = rows
-    return scm.model_a_ladder("split", {par: {first: ["p1"], second: ["p2"]}
+def _nested() -> dict:
+    """Model A's per-period invest ladder (rows ``first`` / ``second`` for p1 / p2, the outer index named ``solve``)
+    containing the dispatch solve ``disp`` (``realized_periods`` [p1, p2]), as ``invest_5weeks`` contains its storage
+    solve in the shipped example."""
+    return scm.model_a_ladder("split", {par: {"first": ["p1"], "second": ["p2"]}
                                         for par in ("invest_periods", "realized_invest_periods")},
-                              contains=["disp"])
+                              outer_index="solve", contains=["disp"])
 
 
 def _nested_look_ahead(mode: str) -> dict:
@@ -115,15 +110,11 @@ def _scenario(data: dict) -> str:
 
 
 CASES = [
-    pytest.param(lambda mode: scm.model_a(mode), {"inv_p1": 43_838_210.76, "inv_p2": 43_800_000.0},
-                 id="invest-ladder"),
     pytest.param(_nsd, {"inv_p1": 43_838_210.76, "inv_p2": 43_800_000.0}, id="new_stepduration"),
     pytest.param(_lead_time, {"inv_p1": 43_843_838_210.76, "inv_p2": 43_800_000.0}, id="construction_lead_time"),
     pytest.param(lambda mode: scm.model_a_ladder(mode, ONE_ROW), {"inv_p1": 87_676_421.51}, id="one-row"),
     pytest.param(lambda mode: scm.model_b(mode), {"st_p1": 6_570_000.0, "st_p2": 7_227_000.0},
                  id="stochastic_branches"),
-    pytest.param(lambda mode: scm.model_b(mode, look_ahead=True), {"st_p1": 13_797_000.0, "st_p2": 7_227_000.0},
-                 id="stochastic_branches-look-ahead"),
     pytest.param(lambda mode: scm.model_a_ladder(mode, {par: {"first": ["p1"], "second": ["p2"]}
                                                         for par in scm.SPLIT_PARAMS}),
                  {"inv_first": 43_838_210.76, "inv_second": 43_800_000.0}, id="row-names"),
@@ -134,10 +125,6 @@ CASES = [
     pytest.param(_separate_dispatch,
                  {"stoch_rd_p2035": 6_570_000.0, "stoch_rd_p2035__realized_dispatch": 4_380_000.0},
                  id="designated_single_solve"),
-    # Item 243: before, the hand-written inv_p1 stood for both periods it looks ahead to, so ``disp`` kept its
-    # name under it (steps inv_p1, disp, inv_p2, disp_p2) and the hand-written examples' ladder stopped.
-    pytest.param(_nested_look_ahead, {"inv_p1": 87_676_421.51, "disp_p1": 43_800_000.0, "inv_p2": 43_800_000.0,
-                                      "disp_p2": 43_800_000.0}, id="nested-look-ahead"),
 ]
 
 
@@ -152,34 +139,30 @@ def test_split_solve_builds_the_hand_written_lp(tmp_path_factory, build, objecti
         assert split_steps[solve].obj == pytest.approx(obj, rel=1e-9), solve
 
 
-@pytest.mark.parametrize("outer_index", ["solve", "1"])
-def test_outer_index_name_does_not_matter(tmp_path_factory, outer_index):
-    """The outer level of a 2-D period map can have any index name (the docs: the first column tells the solve).
-    Before, a name other than Spine's default ``x`` gave the split solves no investment (the reader tested for an
-    ``x`` column).  The split solves are reader solves with period arrays now."""
-    named, _ = scm.run_spec(scm.model_a_ladder("split", PER_PERIOD, outer_index=outer_index),
-                            tmp_path_factory.mktemp("named"))
-    default, _ = scm.run_spec(scm.model_a_ladder("split", PER_PERIOD), tmp_path_factory.mktemp("default"))
-    assert not scm.lp_differences(named, default)
+@pytest.mark.parametrize("outer_index", [None, "solve", "1"])
+def test_outer_index_name_does_not_matter(tmp_path, outer_index):
+    """The outer level of a 2-D period map can have any index name (the docs: the first column tells the solve): each
+    split solve has the period of its row, also with a name other than Spine's default ``x`` (None).  Before, such a
+    name gave the split solves no investment (the reader tested for an ``x`` column).  A whole run with the name
+    ``solve``: ``test_a_solve_contained_in_a_split_solve_gets_the_period_whatever_the_row_name``."""
+    config = _config(scm.model_a_ladder("split", PER_PERIOD, outer_index=outer_index), tmp_path)
+    assert config.model_solve["flextool"] == ["inv_p1", "inv_p2"]
+    for parameter in scm.SPLIT_PARAMS:
+        lists = getattr(config, parameter)
+        assert (lists["inv_p1"], lists["inv_p2"]) == ([("p1", "p1")], [("p2", "p2")]), parameter
 
 
-def test_row_names_give_the_lp_of_period_names(tmp_path_factory):
-    """Rows ``first`` / ``second`` (item 256) and, with look-ahead forecasts, ``y1`` / ``y2`` (items 256 + 257, as
-    in a year-by-year chain) build the LPs of the period-named rows."""
-    named, named_steps = scm.run_spec(scm.model_a_ladder("split", {par: {"first": ["p1"], "second": ["p2"]}
-                                                                   for par in scm.SPLIT_PARAMS}),
-                                      tmp_path_factory.mktemp("named"))
-    periods, _ = scm.run_spec(scm.model_a_ladder("split", PER_PERIOD), tmp_path_factory.mktemp("periods"))
-    assert list(named_steps) == ["inv_first", "inv_second"]
-    assert not scm.lp_differences(_renamed(named, {"inv_first": "inv_p1", "inv_second": "inv_p2"}), periods)
-
-    years, year_steps = scm.run_spec(scm.model_b("split", look_ahead=True, rows=("y1", "y2")),
-                                     tmp_path_factory.mktemp("years"))
-    stoch, _ = scm.run_spec(scm.model_b("split", look_ahead=True), tmp_path_factory.mktemp("stoch"))
-    assert list(year_steps) == ["st_y1", "st_y2"]
-    assert not scm.lp_differences(_renamed(years, {"st_y1": "st_p1", "st_y2": "st_p2"}), stoch)
-    assert year_steps["st_y1"].obj == pytest.approx(13_797_000.0, rel=1e-9)
-    assert year_steps["st_y2"].obj == pytest.approx(7_227_000.0, rel=1e-9)
+def test_look_ahead_forecasts_split_by_any_row_name_are_the_hand_written_solves(tmp_path_factory):
+    """Model B with look-ahead, split by rows named after the periods or ``y1`` / ``y2`` (items 256 + 257, as in a
+    year-by-year chain): both build the LPs of the hand-written solves."""
+    hand, hand_steps = scm.run_spec(scm.model_b("hand", look_ahead=True), tmp_path_factory.mktemp("hand"))
+    assert list(hand_steps) == ["st_p1", "st_p2"]
+    for rows in (("p1", "p2"), ("y1", "y2")):
+        split, steps = scm.run_spec(scm.model_b("split", look_ahead=True, rows=rows), tmp_path_factory.mktemp(rows[0]))
+        names = dict(zip((f"st_{row}" for row in rows), hand_steps))
+        assert list(steps) == list(names)
+        assert not scm.lp_differences([(names[solve], mps, offset) for solve, mps, offset in split], hand), rows
+        assert [step.obj for step in steps.values()] == pytest.approx([13_797_000.0, 7_227_000.0], rel=1e-9), rows
 
 
 def test_year_rows_with_a_realized_branch_run_the_documented_chain(tmp_path_factory):
@@ -198,10 +181,6 @@ def test_year_rows_with_a_realized_branch_run_the_documented_chain(tmp_path_fact
                                         "st_y2": 7_227_000.0, "st_y2__realized_dispatch": 4_380_000.0}, rel=1e-9)
 
 
-def _renamed(built: list, names: dict[str, str]) -> list:
-    return [(names.get(solve, solve), mps, offset) for solve, mps, offset in built]
-
-
 def test_a_1d_plans_to_lower_solve_periods_does_not_give_a_split_solve_the_next_fan(tmp_path_factory):
     """A 1-D ``plans_to_lower_solve_periods`` [p1, p2] is kept over every period of each split solve, so it must not make
     st_p1 stand for its look-ahead period p2 too: st_p1 keeps the p1 fan only (else item 229's "fans out only
@@ -211,25 +190,6 @@ def test_a_1d_plans_to_lower_solve_periods_does_not_give_a_split_solve_the_next_
     assert list(steps) == ["st_p1", "st_p2"]
     assert steps["st_p1"].obj == pytest.approx(13_797_000.0, rel=1e-9)
     assert steps["st_p2"].obj == pytest.approx(7_227_000.0, rel=1e-9)
-
-
-def test_a_solve_contained_in_a_split_solve_gets_the_period_whatever_the_row_name(tmp_path_factory):
-    """The docs let the first column of a 2-D map name the split solve freely.  A solve contained in a split
-    solve is renamed after the period the split solve realizes (``disp_p1`` / ``disp_p2``).  Before, the rename
-    read the row name as the period: with rows ``first`` / ``second`` the contained solve was not renamed, ran over
-    both periods' scope under one name, and the second run replaced the results of the first."""
-    lps = scm.lp_snapshot()
-    named, named_steps = scm.run_spec(_nested(("first", "second")), tmp_path_factory.mktemp("named"))
-    periods, period_steps = scm.run_spec(_nested(("p1", "p2")), tmp_path_factory.mktemp("periods"))
-    assert list(period_steps) == ["inv_p1", "disp_p1", "inv_p2", "disp_p2"]
-    assert list(named_steps) == ["inv_first", "disp_p1", "inv_second", "disp_p2"]
-    assert len(named) == len(periods) == 4
-    for (_, pa, off_a), (_, pb, off_b) in zip(named, periods):
-        assert not lps.canonical_diff(lps.parse_mps(pa), lps.parse_mps(pb), 1e-12, off_a, off_b)
-    # Hand calculation: the dispatch solves see the invested 100 MW, so they pay only operations:
-    # 100 MW * 2 h * 10 EUR/MWh * 21 900 = 43 800 000 EUR each.
-    assert named_steps["disp_p1"].obj == pytest.approx(43_800_000.0, rel=1e-9)
-    assert named_steps["disp_p2"].obj == pytest.approx(43_800_000.0, rel=1e-9)
 
 
 #: ``social_discount_rate`` 0.05 on the model.
@@ -289,29 +249,44 @@ def test_a_look_ahead_split_counts_from_the_model_start(tmp_path_factory):
     _coefficients(split[1][1], {"v_invest_p[gen,p2]": INV_P2, "v_flow[gen,gen,elec,p2,t03]": OPS_P2})
 
 
-def test_a_nested_split_counts_from_the_model_start(tmp_path_factory):
-    """The split ladder containing the dispatch solve ``disp`` (:func:`_nested`), with inflation 0.05: the split
-    solve inv_p2 discounts from the start of the run (285.813758 / 152 250.129; before 364.778830 / 194 314.032).
-    The contained ``disp_p1`` / ``disp_p2`` are sub-solves of ``disp``, which starts the run, so their operations
-    were already discounted from the run start and stay 194 314.032 / 152 250.129."""
-    built, steps = scm.run_spec(_with_inflation(_nested(("p1", "p2"))), tmp_path_factory.mktemp("nested"))
-    assert list(steps) == ["inv_p1", "disp_p1", "inv_p2", "disp_p2"] and len(built) == 4
+def test_a_solve_contained_in_a_split_solve_gets_the_period_whatever_the_row_name(tmp_path_factory):
+    """The docs let the first column of a 2-D map name the split solve freely.  A solve contained in a split
+    solve is renamed after the period the split solve realizes (``disp_p1`` / ``disp_p2``), here under the rows
+    ``first`` / ``second`` of maps whose outer index is called ``solve`` (:func:`_nested`).  Before, the rename read
+    the row name as the period: the contained solve was not renamed, ran over both periods' scope under one name, and
+    the second run replaced the results of the first.
+
+    With inflation 0.05 every solve discounts from the start of the run.  inv_second: 272.203579 / 152 250.129
+    (before 347.408409 / 194 314.032, from its own start).  The contained solves are sub-solves of ``disp``, which
+    starts the run.  Objectives: inv_first invests the 100 MW, the others find them built and pay only operations,
+    100 MW in 2 steps."""
+    built, steps = scm.run_spec(_with_inflation(_nested()), tmp_path_factory.mktemp("nested"))
+    assert list(steps) == ["inv_first", "disp_p1", "inv_second", "disp_p2"] and len(built) == 4
     mps = {solve: path for solve, (_, path, _) in zip(steps, built)}  # build order is the solve order
-    _coefficients(mps["inv_p1"], {"v_invest_p[gen,p1]": INV_P1, "v_flow[gen,gen,elec,p1,t01]": OPS_P1})
-    _coefficients(mps["inv_p2"], {"v_invest_p[gen,p2]": INV_P2, "v_flow[gen,gen,elec,p2,t03]": OPS_P2})
+    _coefficients(mps["inv_first"], {"v_invest_p[gen,p1]": INV_P1, "v_flow[gen,gen,elec,p1,t01]": OPS_P1})
+    _coefficients(mps["inv_second"], {"v_invest_p[gen,p2]": INV_P2, "v_flow[gen,gen,elec,p2,t03]": OPS_P2})
     _coefficients(mps["disp_p1"], {"v_flow[gen,gen,elec,p1,t01]": OPS_P1})
     _coefficients(mps["disp_p2"], {"v_flow[gen,gen,elec,p2,t03]": OPS_P2})
+    assert {solve: step.obj for solve, step in steps.items()} == pytest.approx({
+        "inv_first": 100 * INV_P1 + 200 * OPS_P1, "disp_p1": 200 * OPS_P1,
+        "inv_second": 200 * OPS_P2, "disp_p2": 200 * OPS_P2}, rel=1e-8)
 
 
 def test_a_nested_look_ahead_ladder_written_by_hand_is_the_split_one_with_inflation(tmp_path_factory):
     """Item 243 with inflation 0.05: the hand-written look-ahead ladder containing ``disp`` builds the split
     ladder's LPs, solve by solve, because every solve discounts from the start of the run (item 242).  Before
-    item 242 the hand-written inv_p2 discounted its operations from its own start (and before item 243 it did not
-    run)."""
+    item 242 the hand-written inv_p2 discounted its operations from its own start; before item 243 the hand-written
+    inv_p1 stood for both periods it looks ahead to, so ``disp`` kept its name under it.
+
+    Objectives: inv_p1 sees both periods and pays its 100 MW over both; the others run one period on them (disp_p1
+    only p1, the period inv_p1 realizes)."""
     split, split_steps = scm.run_spec(_with_inflation(_nested_look_ahead("split")), tmp_path_factory.mktemp("s"))
     hand, hand_steps = scm.run_spec(_with_inflation(_nested_look_ahead("hand")), tmp_path_factory.mktemp("h"))
     assert list(split_steps) == list(hand_steps) == ["inv_p1", "disp_p1", "inv_p2", "disp_p2"]
     assert not scm.lp_differences(split, hand)
+    assert {solve: step.obj for solve, step in split_steps.items()} == pytest.approx({
+        "inv_p1": 100 * INV_P1_WINDOW + 200 * (OPS_P1 + OPS_P2), "disp_p1": 200 * OPS_P1,
+        "inv_p2": 200 * OPS_P2, "disp_p2": 200 * OPS_P2}, rel=1e-8)
 
 
 def test_a_single_solve_in_rolls_realizing_different_periods_is_an_error(tmp_path):
