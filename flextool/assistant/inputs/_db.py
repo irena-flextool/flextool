@@ -378,24 +378,6 @@ def _read_markers(db: Any) -> dict[str, str]:
     return out
 
 
-def _release_abandoned_connections() -> None:
-    """Close the SQLite connection a failed ``DatabaseMapping(...)`` leaves open.
-
-    ``spinedb_api`` connects before it checks the file (``create_engine`` runs ``engine.begin()`` and the
-    revision check), and when that check raises, the engine and its pooled connection are dropped without
-    ``dispose()``.  The connection then holds the file open until the garbage collector finds it: on Windows
-    the user cannot delete or replace the unreadable file meanwhile, and Python 3.13+ reports the finalised
-    connection as an unclosed-database ``ResourceWarning`` wherever the collection happens to run.  Called
-    after the ``except`` blocks, so the exception's traceback no longer keeps the engine alive; the warning
-    is silenced because the release here is the intended close."""
-    import gc
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ResourceWarning)
-        gc.collect()
-
-
 def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str], frozenset[str]]:
     """Open *path* read-only, read ``model.version``, the behaviour-change markers and the installed extensions, fetch
     :data:`FETCHED` and close the mapping.  Returns ``(closed mapping, raw version, markers, extensions)``; raises
@@ -429,7 +411,6 @@ def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str], frozenset[str]
         else:
             refusal = ToolError("unreadable", name=name, reason=_first_line(exc))
     if refusal is not None:
-        _release_abandoned_connections()
         raise refusal
     try:
         try:

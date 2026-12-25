@@ -147,6 +147,8 @@ same.
   - A file that is not a database, or a damaged one, is reported as "FlexTool cannot read this database file", first
     saying "This file is not a FlexTool database, or it is damaged."  Before, the message said FlexTool could not tell
     whether the file was frozen, and the cause was only on its last line.
+  - Such a file is no longer kept open after FlexTool looked at it, and an empty one stays empty.  Before, Windows could
+    refuse to delete or replace the file for a while, and listing the input sources wrote 4 kB into an empty file.
 - Failure messages say what failed and what to check:
   - An infeasible or unbounded solve ends the run log with its reason, e.g. "solve for y2020_2day_dispatch is
     infeasible: no assignment of the variables satisfies all constraints. Check nodes with penalty_method off and
