@@ -12,6 +12,7 @@ from flextool import project_paths
 from flextool import run_record
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import TIMESTAMP_FORMAT, ExecutedScenarioInfo, ProjectSettings, ScenarioInfo
+from flextool.process_outputs._csv_sidecars import RUN_ONLY_CSV_FILES
 from flextool.safe_names import require_strictly_inside, result_workbook_name
 from flextool.scenario_key import (
     folder_source,
@@ -389,8 +390,9 @@ class ExecutedScenarioManager:
 
             has_excel = bool(scenario_workbooks(self.project_path, subdir, name, self._bare_owners))
 
+            # Every run writes summary_solve.csv and timings.csv there: the Scenario csvs are the other files.
             csv_dir = project_paths.csv_dir(self.project_path) / subdir
-            has_csvs = csv_dir.is_dir() and any(csv_dir.iterdir())
+            has_csvs = csv_dir.is_dir() and any(f.name not in RUN_ONLY_CSV_FILES for f in csv_dir.iterdir())
 
             result[format_key(source_number, name)] = {
                 "has_plots": has_plots,

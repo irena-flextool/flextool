@@ -27,6 +27,8 @@ from flextool.process_outputs._output_meta import (
 )
 from flextool.process_outputs._unit_context import unit_context_from
 from flextool.process_outputs._csv_sidecars import (
+    RUN_ONLY_CSV_FILES,
+    SUMMARY_SOLVE_CSV,
     reserved_csv_names,
     summary_solve_row,
     units_rows,
@@ -966,19 +968,23 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
         start = log_time('Plotted figures', start, timing_recorder)
 
+    # A run writes summary_solve.csv whatever the write methods (the CSV tables below write it with them).
+    if 'csv' not in write_methods and not read_parquet_dir:
+        os.makedirs(csv_dir, exist_ok=True)
+        write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
+
     # Write to csv
     if 'csv' in write_methods:
         os.makedirs(csv_dir, exist_ok=True)
-        if not os.path.exists(csv_dir):
-            os.makedirs(csv_dir)
 
-        # Only empty csv dir when not processing single result
+        # Only empty csv dir when not processing single result.  A replay of the parquet results keeps the files
+        # only the run writes (summary_solve.csv, timings.csv): it cannot make them again.
         if not single_result:
             # Only ever the scenario's own folder under output_csv/ (without a subdir, the folder itself).
             (require_strictly_inside if subdir else require_inside)(csv_dir, csv_root)
             for filename in os.listdir(csv_dir):
                 file_path = os.path.join(csv_dir, filename)
-                if os.path.isfile(file_path):
+                if os.path.isfile(file_path) and not (read_parquet_dir and filename in RUN_ONLY_CSV_FILES):
                     os.remove(file_path)
 
         # Accumulate the sidecars: Frictionless resources for datapackage.json and
@@ -999,6 +1005,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Different CSV writing logic depending on data source
         if read_parquet_dir:
             # Simplified CSV writing from parquet (no par,s,v,r available)
+            if os.path.isfile(os.path.join(csv_dir, SUMMARY_SOLVE_CSV)):
+                unit_rows.append(summary_solve_row())   # the run's summary, kept above
             rename_raw = settings.get('rename', {})
             used_csv_names = reserved_csv_names(with_summary=True)
             for table_name, df in results.items():

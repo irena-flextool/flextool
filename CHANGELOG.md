@@ -68,6 +68,11 @@ a parameter of your own uses stays).
   scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
   are no longer printed.
 
+- Every run writes `summary_solve.csv` into `output_csv/<scenario>/`, also with CSV output off (**Scenario csvs**
+  without **Auto-gen**, or `--write-methods` without `csv`); it is then the only result file there, next to
+  `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
+  **Gen.** deleted it.
+
 ### Fixes
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
   folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
