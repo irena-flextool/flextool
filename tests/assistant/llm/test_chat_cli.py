@@ -732,10 +732,12 @@ NOT_ANSWERED = "The tool limit for this question was reached before the model ga
 
 @pytest.mark.parametrize("before,out,message", [("Let me look.", "Let me look.\n", NOT_ANSWERED),
                                                 ("", "", "The model returned an empty answer.")])
-def test_q_at_the_tool_limit_without_an_answer_exits_1(project, fake_backends, echo_tool, before, out, message):
+@pytest.mark.parametrize("at_limit", [echo_call("d"), say("\n")], ids=["another call", "blank"])
+def test_q_at_the_tool_limit_without_an_answer_exits_1(project, fake_backends, echo_tool, at_limit, before, out,
+                                                       message):
     """Basic: three steps, a blank note (so no fresh context), then the request for an answer without tools gets
-    another call.  Stdout has what the model wrote, stderr says that it is no answer."""
-    models = Models([echo_call("a"), echo_call("b"), echo_call("c", before=before), say("\n"), echo_call("d")],
+    another call or a blank reply.  Stdout has what the model wrote, stderr says that it is no answer."""
+    models = Models([echo_call("a"), echo_call("b"), echo_call("c", before=before), say("\n"), at_limit],
                     fake_backends)
     term = terminal()
     argv = remote(project, "-q", "Q", "--tier", "basic", "--accept-data-notice")

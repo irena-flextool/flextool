@@ -629,7 +629,9 @@ def run_cell(project: Path, qset: scoring.QuestionSet, question: scoring.Questio
                        "provider": (failure_json(result.error, red) if result.error.provider_said else None)}
                       if result.error is not None else None),
             "failed_attempts": state["failed_attempts"],
-            "limit_hit": any(m.role == "user" and m.text == SESSION_MESSAGES["limit"] for m in messages),
+            # The instruction a blank reply answered is not kept in the conversation.
+            "limit_hit": (any(m.role == "user" and m.text == SESSION_MESSAGES["limit"] for m in messages)
+                          or (result.error is not None and result.error.code == "no_answer")),
             "fit_compactions": [*(live["prior"] or {}).get("notices", []), *notices].count(SESSION_MESSAGES["fit"]),
             "truncated": truncated, "seconds": state["seconds"],
             "usage": [_usage_json(u) for u in result.usage], "requests": requests,

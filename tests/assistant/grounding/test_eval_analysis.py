@@ -813,9 +813,10 @@ def test_saved_error_cell_reruns_and_graded_stop_kept(evaluator, grounding: Path
     assert [(e["cell"], e["requests"], e["code"]) for e in spent] == [("G01__small__r1", 1, "replaced")]
 
 
+@pytest.mark.parametrize("blank", [False, True], ids=["another call", "blank"])
 def test_a_cell_that_ends_at_the_tool_limit_is_graded_and_not_answered(evaluator, scoring, grounding: Path,
-                                                                       tmp_path: Path) -> None:
-    """Three steps at basic, a blank note, then a tool call in place of the answer: the model's behaviour, so the cell
+                                                                       tmp_path: Path, blank: bool) -> None:
+    """Three steps at basic, a blank note, then a tool call or a blank reply in place of the answer: the model's behaviour, so the cell
     is saved, the run goes on and --resume does not ask it again.  "Let me look." is no answer; the cell is failed in
     code."""
     from flextool.assistant.llm_adapter import Message, Reply, ToolCall, Usage
@@ -826,7 +827,8 @@ def test_a_cell_that_ends_at_the_tool_limit_is_graded_and_not_answered(evaluator
                      "tools", None, Usage(1500, 0, 0, 10))
 
     out = tmp_path / "out"
-    harness = Scripted([[look(0, "Let me look."), look(1), look(2), _answer("\n"), look(3)]])
+    harness = Scripted([[look(0, "Let me look."), look(1), look(2), _answer("\n"),
+                         _answer("\n") if blank else look(3)]])
     assert run(evaluator, grounding, out, "--questions", "G01,G03", "--levels", "basic", harness=harness,
                model=PAID) == 0
     cells = evaluator.read_cells(out)

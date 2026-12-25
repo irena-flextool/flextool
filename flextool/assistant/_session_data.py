@@ -93,6 +93,9 @@ SESSION_MESSAGES: dict[str, str] = {
 #: The kinds of the session's own user messages: the note request, the first message of a fresh context and
 #: the "tool limit reached" instruction.  One the model did not answer is dropped, never merged into a question.
 CONTROL_KINDS = frozenset({"note_request", "continuation", "limit"})
+#: The kind of a question that reached its limit without an answer: text the model wrote before ("Let me look.") is
+#: not its answer.
+UNANSWERED = "unanswered"
 
 #: The compaction rhythm without a budget.
 DEFAULT_COMPACTION_EVERY = 6

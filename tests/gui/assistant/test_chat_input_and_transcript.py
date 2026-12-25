@@ -407,14 +407,15 @@ def test_a_continuation_shows_one_line_and_the_note_stays_out(windows, backends)
     assert "A note for" not in again and "This question continues" not in again
 
 
-def test_a_question_that_ends_at_the_tool_limit_says_so_live_and_reopened(windows, backends):
+@pytest.mark.parametrize("at_limit", [tool_call(text="d"), say("\n")], ids=["another call", "blank"])
+def test_a_question_that_ends_at_the_tool_limit_says_so_live_and_reopened(windows, backends, at_limit):
     """Basic: three steps, a blank note (so no fresh context), then the request for an answer without tools gets
-    another call.  What the model wrote stays, with the line that it is no answer after it; the next question's
+    another call or a blank reply.  What the model wrote stays, with the line that it is no answer after it; the next question's
     answer has no such line."""
     line = "The tool limit for this question was reached before the model gave an answer."
     save_provider(LOCAL)
     backends.add([tool_call(text="a", say_first="Let me look."), tool_call(text="b"), tool_call(text="c"), say("\n"),
-                  tool_call(text="d"), say("Coal costs 20.")])
+                  at_limit, say("Coal costs 20.")])
     window = windows.open()
     tab = ask(window, "What does coal cost?")
     wait_idle(window, tab)

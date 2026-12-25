@@ -662,12 +662,12 @@ class Transcript(ttk.Frame):
         shown as the user typed it."""
         from flextool.assistant import prompt
         from flextool.assistant.llm_errors import render
-        from flextool.assistant.session import continuation_part, continuing_text
+        from flextool.assistant.session import UNANSWERED, continuation_part, continuing_text
 
         self.clear()
         results = {m.tool_call_id: m for m in messages if m.role == "tool"}
         first = True
-        unanswered = False              # the model was asked to answer at the limit and has written nothing since
+        unanswered = False              # the question being shown reached its limit without an answer
         for m in messages:
             if m.kind == "continuation":
                 part = continuation_part(m)
@@ -678,11 +678,10 @@ class Transcript(ttk.Frame):
                 continue                # the session's own exchange; the next part shows what came of it
             if m.role == "user":
                 if m.kind == "limit":
-                    unanswered = True
                     continue                # the session's own instruction
                 if unanswered:
                     self.error(render("no_answer"), [])
-                    unanswered = False
+                unanswered = m.kind == UNANSWERED
                 # The leading block is the question's context line; a block inside the text (a question that got no
                 # answer went on with the next one) is left out of the question shown.
                 rest = prompt.strip_context_block(m.text)
@@ -697,7 +696,6 @@ class Transcript(ttk.Frame):
                 self.set_turn(line, m.turn)
             elif m.role == "assistant":
                 if m.text.strip():
-                    unanswered = False
                     self._ensure_newline()
                     if not self._in_turn:
                         self._insert(strings.ASSISTANT + "  ", ("speaker",))

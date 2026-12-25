@@ -56,7 +56,7 @@ class Message:
     origin: Origin | None = None
     turn: int = 0
     compacted: bool = False
-    kind: str = ""                  # "" or one of MESSAGE_KINDS: the session's own messages
+    kind: str = ""                  # "" or one of MESSAGE_KINDS
 
 
 #: The message data an Anthropic answer keeps: its content blocks, replayed *instead of* the text and the tool calls
@@ -70,9 +70,9 @@ ANTHROPIC_BLOCKS_KEY = "anthropic_blocks"
 REASONING_TEXT_KEY = "reasoning_text"
 
 #: The kinds of the session's own messages (P3 §4.7): the request for the model's note, the note, the first message
-#: of a fresh context, and the "tool limit reached" instruction before the tool-less request.  Backends send them like
-#: any other message.
-MESSAGE_KINDS = ("note_request", "note", "continuation", "limit")
+#: of a fresh context, and the "tool limit reached" instruction before the tool-less request; and of the user's
+#: question that reached its limit without an answer.  Backends send them like any other message.
+MESSAGE_KINDS = ("note_request", "note", "continuation", "limit", "unanswered")
 
 
 @dataclass(frozen=True)

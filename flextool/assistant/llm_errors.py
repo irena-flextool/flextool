@@ -383,7 +383,8 @@ class Truncated(LLMError):
 
 
 class NoAnswer(LLMError):
-    """The question reached its limit, and the model, asked to answer without tools, only asked for another one."""
+    """The question reached its limit, and the model, asked to answer without tools, only asked for another one or
+    replied with nothing."""
 
     code = "no_answer"
 

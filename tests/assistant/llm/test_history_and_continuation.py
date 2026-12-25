@@ -168,17 +168,17 @@ def test_an_unanswered_earlier_question_goes_with_the_next_one(tmp_path):
 
 
 @pytest.mark.parametrize("at_limit,sent,summary", [
-    ("", [("user", "q1\n\nq2", 0)], ["Question: q1", "Question: q2", "Answer: answer 2"]),
-    ("What I have.", [("user", "q1", 0), ("assistant", "What I have.", 0), ("user", "q2", 0)],
+    (calls(call("b")), [("user", "q1\n\nq2", 0)], ["Question: q1", "Question: q2", "Answer: answer 2"]),
+    (say("\n"), [("user", "q1\n\nq2", 0)], ["Question: q1", "Question: q2", "Answer: answer 2"]),
+    (calls(call("c"), text="What I have."), [("user", "q1", 0), ("assistant", "What I have.", 0), ("user", "q2", 0)],
      ["Question: q1", "Answer: What I have.", "Question: q2", "Answer: answer 2"]),
-])
+], ids=["another call", "blank", "text and a call"])
 def test_what_was_written_before_the_limit_is_no_answer_for_the_next_question(tmp_path, at_limit, sent, summary):
-    """Question 1: "Let me look." with a call, then at the limit another call.  Without text of its own that last
-    message answers nothing: "Let me look." does not go to the model as the answer, nor into the /new carry
-    summary."""
-    script = [calls(call("a"), text="Let me look."), calls(call("b"), text=at_limit), say("answer 2")]
+    """Question 1: "Let me look." with a call, then the reply at the limit.  Without text that reply answers nothing:
+    "Let me look." does not go to the model as the answer, nor into the /new carry summary."""
+    script = [calls(call("a"), text="Let me look."), at_limit, say("answer 2")]
     session, backend, ctx = make(tmp_path, script, tier="basic", caps=TurnCaps(max_rounds=1))
-    assert ask(session, "q1").ok == bool(at_limit)
+    assert ask(session, "q1").ok == bool(at_limit.message.text.strip())
     assert ask(session, "q2").ok
     (role, first, n), *rest = sent
     assert plain(backend.requests[-1].messages) == [(role, f"{block_of(ctx)}\n\n{first}", n), *rest]

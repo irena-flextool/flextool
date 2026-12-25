@@ -576,9 +576,10 @@ assistant stops there: the model answers with what it has, and the chat ends wit
 same steps, so it stopped. A higher assistant level or a more capable model may get further." The chat shows
 one line, for example "Continuing with a fresh context (part 2 of 3)…"; Stop works as at any other time. Every
 request is counted in the usage. When no continuation is left, the model is asked to answer with what it has and to
-say what is still unknown. A model that asks for another tool instead has not answered: the chat shows what it wrote
-before, if anything, and then "The tool limit for this question was reached before the model gave an answer." (or "The
-model returned an empty answer."). A higher level, a more capable model or a narrower question may help.
+say what is still unknown. A model that asks for another tool instead, or replies with nothing, has not answered: the
+chat shows what it wrote before, if anything, and then "The tool limit for this question was reached before the model
+gave an answer." (or "The model returned an empty answer."). A higher level, a more capable model or a narrower
+question may help.
 
 What each request carries of the earlier questions depends on the level, which keeps the requests of smaller models
 short and focused. The saved conversation keeps everything.

@@ -17,6 +17,7 @@ from flextool.assistant._session_data import (
     SESSION_MESSAGES,
     SUMMARY_ANSWER_MAX,
     SUMMARY_MAX,
+    UNANSWERED,
     normalise_tool_name,
 )
 
@@ -105,14 +106,10 @@ def _answer_without_keep_line(message: Message) -> Message:
 
 def _answer(messages: list[Message]) -> Message | None:
     """The answer among the *messages* of one question: the last text the model wrote, its working notes apart.
-    ``None`` when there is none, also when the question reached its limit and the model wrote nothing after it was
-    asked to answer: an earlier "Let me look." is no answer."""
-    for m in reversed(messages):
-        if m.kind == "limit":
-            return None
-        if m.role == "assistant" and m.kind != "note" and m.text.strip():
-            return m
-    return None
+    ``None`` when there is none or the question is marked :data:`UNANSWERED`."""
+    if any(m.kind == UNANSWERED for m in messages):
+        return None
+    return next((m for m in reversed(messages) if m.role == "assistant" and m.kind != "note" and m.text.strip()), None)
 
 
 def answers_history(messages: list[Message], turns: int | None) -> tuple[list[Message], str]:

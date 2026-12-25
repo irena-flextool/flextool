@@ -230,6 +230,26 @@ def test_a_tool_call_in_place_of_the_answer_at_the_limit_is_no_answer(rig, tools
     r.validate_all()
 
 
+@pytest.mark.parametrize("steps,before,shown,code,message", [
+    (1, "Let me look.", "Let me look.", "no_answer",
+     "The tool limit for this question was reached before the model gave an answer."),
+    (1, "", "", "no_answer", "The model returned an empty answer."),
+    (2, "Let me look.", "", "other", "The model returned an empty answer."),
+], ids=["at the limit", "at the limit, nothing written", "before the limit"])
+@pytest.mark.parametrize("blank", [Reply(None, "end", None, USAGE), say("  \n")], ids=["no message", "whitespace"])
+def test_a_blank_reply_at_the_limit_is_no_answer(rig, tools, blank, steps, before, shown, code, message):
+    """A call, then a reply without text and without a call.  After one step that reply is to the request for an answer
+    without tools: the question reached its limit, as with another call.  With a step left it is a provider's error."""
+    r = rig([calls(call(text="a"), text=before), blank, say("Next.")], caps=TurnCaps(max_rounds=steps))
+    result = r.ask()
+    assert (result.ok, result.text, result.rounds) == (False, shown, 2)
+    assert (result.error.code, result.error.user_message) == (code, message)
+    assert r.backend.requests[-1].tool_choice == ("none" if steps == 1 else "auto")
+    assert roles(r.session.messages) == ["user", "assistant", "tool"]          # neither the instruction nor the blank
+    assert r.ask("second").ok
+    r.validate_all()
+
+
 def test_level_caps():
     assert TurnCaps.for_tier("basic").max_rounds == 3
     assert TurnCaps.for_tier("medium").max_rounds == 8

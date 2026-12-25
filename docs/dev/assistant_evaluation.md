@@ -253,8 +253,8 @@ Each cell gets one outcome:
 
 A missing unit next to a right value, or a true claim not marked as an assumption, does not make a cell
 incomplete: it is counted as `form_missing`. A wrong unit or a false unmarked claim fails the cell. A cell whose
-final answer is empty (for example, cut off while the model was still reasoning), or whose model asked for another tool
-instead of answering at the tool limit, is failed without asking Opus (`no_answer` in its line). The tools called and
+final answer is empty (for example, cut off while the model was still reasoning), or whose model gave no answer when it
+was asked for one at the tool limit, is failed without asking Opus (`no_answer` in its line). The tools called and
 the run's health are not items; the line keeps them as diagnostics.
 
 Each cell also gets an understandability rating, which never changes the outcome: 1 = clear (the user gets the
