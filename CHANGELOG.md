@@ -54,6 +54,9 @@ same.
   - An empty map in place of the null (the Excel import writes one for a cell marked empty), or a null in a period map,
     stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now, and a null in a
     period map counts as 0 in that period, as in FlexTool 4.7.
+  - An `existing` or `virtual_unitsize` in an alternative that no scenario has is now converted for the scenarios it could
+    be added to; where no value suits them all, the upgrade names it.  Before, a scenario made with it later could have
+    another storage capacity.
   - A database that 4.8.0 or 4.8.1 already upgraded is not corrected by a later upgrade.  The upgrade kept the file as it
     was beside it as `<database>.v84.bak` (the number is the data version it had): upgrade a copy of that file again.
     Where `existing` was null, setting `number_of_existing_storages` to 0 in that alternative gives the same.

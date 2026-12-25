@@ -26,6 +26,7 @@ import pytest
 from spinedb_api import Array, Map, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v85 import given_existing, given_unit_sizes, v85_sizes
 
 from tests.engine._unit_db import utf8
@@ -79,7 +80,7 @@ def _database(folder: Path, v84_schema_db_url: str, nodes: dict) -> Path:
                    ("node", node, "penalty_up", "lo", 1000.0), ("node", node, "penalty_down", "lo", 1000.0),
                    *(("node", node, *row) for row in rows)]
     with open_database_mapping(url_of(path)) as db:
-        for name in ("lo", "hi"):
+        for name in ("lo", "hi", "dry"):  # dry is in no scenario
             db.add_alternative(name=name)
         for scenario, alternatives in (("S_lo", ("lo",)), ("S", ("lo", "hi"))):
             db.add_scenario(name=scenario)
@@ -122,6 +123,24 @@ def test_a_scenario_costs_after_the_upgrade_what_it_did_before(v84_schema_db_url
     costs, total = _costs(path, "S_lo", tmp_path / "s_lo")
     assert costs == pytest.approx(dict.fromkeys(nodes, 0.0), abs=1e-3)
     assert total == pytest.approx(0.0, abs=1e-3)
+
+
+@pytest.mark.solver
+def test_a_cancelled_unit_size_of_an_unused_alternative_is_there_for_a_later_scenario(v84_schema_db_url,
+                                                                                    tmp_path) -> None:
+    """``dry``, in no scenario, cancels the unit size of 50.  A scenario T = [lo, dry] made after the upgrade reads
+    ``existing`` 2 as 2 MWh, as it would have before: 70.08 M CUR."""
+    path = _database(tmp_path, v84_schema_db_url, {"bat": ([*_COUNT, ("virtual_unitsize", "dry", None)], TWO_MWH)})
+    migrate(path)
+    with open_database_mapping(url_of(path)) as db:
+        db.add_scenario(name="T")
+        for rank, alternative in enumerate(("lo", "dry"), start=1):
+            db.add_scenario_alternative(scenario_name="T", alternative_name=alternative, rank=rank)
+        db.commit_session("a scenario with dry")
+    costs, _total = _costs(path, "T", tmp_path / "t")
+    assert costs == pytest.approx({"bat": TWO_MWH}, rel=1e-9)
+    costs, _total = _costs(path, "S_lo", tmp_path / "s_lo")
+    assert costs == pytest.approx({"bat": 0.0}, abs=1e-3)
 
 
 # --- the size rules, by hand ----------------------------------------------------------------------------------------
@@ -173,3 +192,26 @@ def test_a_cancelled_unit_size_that_two_scenarios_read_differently_is_reported()
                               {"s1": ["a", "c"], "s2": ["b", "c"]})
     assert u == {"a": 50.0, "b": 50.0} and n == {"a": 2.0, "b": 3.0}
     assert changed == [("s1", (2.0, 2.0), (50.0, 100.0)), ("s2", (3.0, 3.0), (50.0, 150.0))]
+
+
+def test_an_existing_of_an_unused_alternative_counts_units_where_a_scenario_gives_the_size() -> None:
+    """lo: 2 units of 50; dry, in no scenario: existing 3.  Planned as added to S_lo it is 3 units of 50, 150 MWh."""
+    u, n, changed = v85_sizes({"lo": 50.0}, {"lo": 2.0, "dry": 3.0}, ["lo"],
+                              {"S_lo": ["lo"], ("S_lo", "dry"): ["lo", "dry"]})
+    assert u == {"lo": 50.0} and n == {"lo": 2.0, "dry": 3.0} and changed == []
+
+
+def test_an_unused_alternative_that_no_value_suits_is_named(v84_schema_db_url, tmp_path, capsys) -> None:
+    """``dry`` cancels the unit size of 50; S_lo = [lo] has 2 units of 50 and S = [lo, hi] 3 units.  Added to S_lo, dry gave
+    2 MWh, added to S 3 MWh: no single value does both, so the upgrade names the two and what they get, 100 and
+    150 MWh."""
+    path = _database(tmp_path, v84_schema_db_url, {
+        "bat": ([*_COUNT, ("existing", "hi", 3.0), ("virtual_unitsize", "dry", 0.0)], None)})
+    capsys.readouterr()
+    migrate_database(url_of(path), backup=False)
+    notes = [line for line in capsys.readouterr().out.splitlines() if "alternative dry" in line]
+    assert notes == [
+        "  storage bat if alternative dry (in no scenario now) is added to scenario S_lo: unit size 2 -> 50, existing "
+        "capacity 2 -> 100",
+        "  storage bat if alternative dry (in no scenario now) is added to scenario S: unit size 3 -> 50, existing "
+        "capacity 3 -> 150"]
