@@ -37,7 +37,8 @@ if TYPE_CHECKING:
 #
 #   * ``process_source_sink_ramp_limit_source_up`` — (p, src, sink) where
 #       (p, src, m) ∈ process__node__ramp_method, m ∈ RAMP_LIMIT_METHOD
-#       AND p_process_source[p, src, 'ramp_speed_up'] > 0.
+#       AND p_process_source[p, src, 'ramp_speed_up'] is given (above 0: a
+#       ramp limit with a speed of 0 or below is an input error).
 #   * Symmetric for sink/up, source/down, sink/down.
 #   * ``process_source_sink_ramp_cost`` — the arcs whose ramp cost
 #       ``p_ramp_cost_arc`` (:func:`ramp_cost_arc_frame`) is > 0 (no speed-gate).
@@ -82,18 +83,19 @@ def _ramp_pairs(source: "InputSource",
               .select("unit", "node"))
 
 
-def _ramp_speed_positive_pairs(source: "InputSource",
-                                  relationship_class: str,
-                                  parameter_name: str) -> "pl.LazyFrame":
-    """Return ``[unit, node]`` pairs whose ``parameter_name`` value
-    (``ramp_speed_up`` / ``ramp_speed_down``) is strictly > 0.
+def _ramp_speed_pairs(source: "InputSource",
+                      relationship_class: str,
+                      parameter_name: str) -> "pl.LazyFrame":
+    """Return ``[unit, node]`` pairs that have a ``parameter_name`` value
+    (``ramp_speed_up`` / ``ramp_speed_down``).  On an arc with a ramp limit it is above 0
+    (``input_derivation._validators.validate_basic_sanity``).
     """
     df = _try_param(source, relationship_class, parameter_name)
     if df is None:
         return pl.DataFrame(
             schema={"unit": pl.Utf8, "node": pl.Utf8}).lazy()
     return (df.lazy()
-              .filter(pl.col("value").is_not_null() & (pl.col("value") > 0.0))
+              .filter(pl.col("value").is_not_null())
               .select("unit", "node"))
 
 
@@ -110,7 +112,7 @@ def _ramp_limit_set(source: "InputSource",
         rel_class = "unit__inputNode"
         ramp_pairs = _ramp_pairs(source, rel_class, _RAMP_LIMIT_METHOD) \
                         .pipe(rename_to_axis, {"unit": "p", "node": "source"})
-        speed_pairs = _ramp_speed_positive_pairs(
+        speed_pairs = _ramp_speed_pairs(
             source, rel_class, f"ramp_speed_{direction}") \
                 .pipe(rename_to_axis, {"unit": "p", "node": "source"})
         gated = ramp_pairs.join(speed_pairs, on=["p", "source"],
@@ -128,7 +130,7 @@ def _ramp_limit_set(source: "InputSource",
         rel_class = "unit__outputNode"
         ramp_pairs = _ramp_pairs(source, rel_class, _RAMP_LIMIT_METHOD) \
                         .pipe(rename_to_axis, {"unit": "p", "node": "sink"})
-        speed_pairs = _ramp_speed_positive_pairs(
+        speed_pairs = _ramp_speed_pairs(
             source, rel_class, f"ramp_speed_{direction}") \
                 .pipe(rename_to_axis, {"unit": "p", "node": "sink"})
         gated = ramp_pairs.join(speed_pairs, on=["p", "sink"],

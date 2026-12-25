@@ -28,7 +28,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import PLANT_CHAIN, b64, inactive, make_db, run
+from tests.engine._unit_db import PLANT_CHAIN, b64, inactive, make_db, run, utf8
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 INVEST_CHAIN = ["init", "west", "wind", "battery", "battery_invest", "5weeks"]
@@ -125,6 +125,39 @@ def test_ramp_speed_zero_without_a_ramp_limit_is_unused_and_fine(tmp_path_factor
     url, scen = make_db(tmp_path_factory, alt="ramp_unused", base_chain=PLANT_CHAIN, values=[
         ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.0)]])
     _derive(tmp_path_factory, url, scen)
+
+
+def _ramp_default(value: float):
+    """A *mutate* of ``make_db``: the default of ``unit__outputNode.ramp_speed_up`` is *value*."""
+    def mutate(data: dict) -> None:
+        (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["unit__outputNode", "ramp_speed_up"]]
+        row[2] = _f(value)
+
+    return mutate
+
+
+@pytest.mark.parametrize("value", [0.0, -0.1])
+def test_a_default_ramp_speed_of_zero_or_below_stops_an_arc_with_a_ramp_limit(tmp_path_factory, value) -> None:
+    """The arc has the ramp limit and no speed of its own, so it takes the parameter's default.  Before, a default
+    of 0 was read as no limit."""
+    url, scen = make_db(tmp_path_factory, alt=f"ramp_def_{value}", base_chain=PLANT_CHAIN, mutate=_ramp_default(value),
+                        values=[["unit__outputNode", ["coal_plant", "west"], "ramp_method", b64("ramp_limit", "str")]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _derive(tmp_path_factory, url, scen)
+    assert str(err.value).startswith(
+        RANGE + f"unit__outputNode 'coal_plant, west' ramp_speed_up = {value:g} (the default): ramp_speed_up "), err.value
+
+
+def test_a_default_ramp_speed_of_zero_is_fine_where_nothing_reads_it(tmp_path_factory) -> None:
+    """coal_plant's arc has the ramp limit and a speed of its own, 0.01; wind_plant's has no ramp limit, so the
+    default 0 of its speed is not read: the up-ramp rows are coal_plant's only."""
+    url, scen = make_db(tmp_path_factory, alt="ramp_def_unused", base_chain=[*PLANT_CHAIN, "wind"],
+                        mutate=_ramp_default(0.0), values=[
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_method", b64("ramp_limit", "str")],
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.01)]])
+    (step,) = run(tmp_path_factory, url, scen).values()
+    limited = utf8(step.flex_data.process_source_sink_ramp_limit_sink_up)
+    assert limited.select("p", "sink").rows() == [("coal_plant", "west")]
 
 
 # ---- names and node pairs ----------------------------------------------------------------------------------------

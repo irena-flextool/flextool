@@ -414,8 +414,8 @@ def validate_basic_sanity(src) -> None:
     * unit ``min_load`` outside [0, 1]; ``availability`` < 0 (unit, connection, node, storage); storage
       ``storage_state_start`` / ``_end`` / ``_reference_value`` outside [0, 1] (shares of the energy capacity);
     * ``ramp_speed_up`` / ``ramp_speed_down`` (unit__inputNode, unit__outputNode) below 0, or 0 on an arc whose
-      ``ramp_method`` (explicit or the default) is ``ramp_limit`` or ``both`` (the engine reads 0 as no limit, the
-      documented formula as no change at all; empty is no limit in that direction);
+      ``ramp_method`` (explicit or the default) is ``ramp_limit`` or ``both`` (no change of the flow at all; empty is
+      no limit in that direction); on such an arc also a speed that comes from the parameter's default value;
     * unit__outputNode ``capacity_max_coeff`` < 0;
     * a minimum above its maximum, both explicit, when the entity's ``invest_method`` uses the pair:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
@@ -504,11 +504,18 @@ def validate_basic_sanity(src) -> None:
         limited = {", ".join(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=cls)
                    if methods.get(tuple(ent["entity_byname"]), str(default)) in RAMP_LIMIT_METHOD}
         for name in ("ramp_speed_up", "ramp_speed_down"):
-            scan(cls, name, [(lambda v: v < 0.0, f"{name} must be above 0 (a share of the capacity per minute); "
-                              "leave it empty for no limit in that direction.", errors)])
-            scan(cls, name, [(lambda v: v == 0.0, f"{name} 0 with ramp_method ramp_limit or both is not supported "
-                              "(the flow could not change); give a positive speed (a share of the capacity per "
-                              "minute), or leave it empty for no limit in that direction.", errors)], only=limited)
+            negative = (f"{name} must be above 0 (a share of the capacity per minute); leave it empty for no limit in "
+                        "that direction.")
+            zero = (f"{name} 0 with ramp_method ramp_limit or both is not supported (the flow could not change); give "
+                    "a positive speed (a share of the capacity per minute), or leave it empty for no limit in that "
+                    "direction.")
+            scan(cls, name, [(lambda v: v < 0.0, negative, errors)])
+            scan(cls, name, [(lambda v: v == 0.0, zero, errors)], only=limited)
+            speed = parameter_definition_default(db, cls, name)
+            if isinstance(speed, (int, float)) and speed <= 0.0:
+                own = {", ".join(pv["entity_byname"]) for pv in _pv_rows(src, cls, name) if pv["type"] is not None}
+                errors.extend(f"{cls} '{arc}' {name} = {speed:g} (the default): {zero if speed == 0.0 else negative}"
+                              for arc in sorted(limited - own))
     for cls in _NEGATIVE_EXISTING:
         scan(cls, "existing", [(lambda v: v < 0.0, "", "W-0223")])
 
