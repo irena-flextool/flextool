@@ -158,7 +158,6 @@ from flextool.run_warnings._engine_specs import ENGINE_SPECS  # noqa: E402
 CHANGES_MODEL: dict[str, str] = {
     "W-0100": "the storage node's demand is left out of the capacity margin",
     "W-0101": "the group limit is ignored",
-    "W-0102": "the missing group limit is read as 0",
     "W-0103": "the CO2 cap is ignored",
     "W-0109": "increase_reserve_ratio is ignored",
     "W-0110": "the reserve link provides no reserve",
@@ -223,8 +222,8 @@ RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-
                                   "W-0406", "W-0201",
                                   # values of a method the entity does not use, and data of another timeline
                                   "W-0200", "W-0202", "W-0207", "W-0308", "W-0589", "W-0590", "W-0591",
-                                  # input that cannot be read as written: the run stops with an error
-                                  "W-0309", "W-0400", "W-0402"})
+                                  # input that cannot be read as written, or is missing: the run stops with an error
+                                  "W-0309", "W-0400", "W-0402", "W-0102"})
 
 
 def docs_url(code: str) -> str:

@@ -371,8 +371,8 @@ def test_entity_invest_max_period_inf(tmp_path_factory) -> None:
 def test_entity_min_limit_minus_inf_is_zero(tmp_path_factory, method, param, family) -> None:
     """A minimum of -inf sets no floor, as 0 does: the same LP."""
     base = _two_invest_periods() + [["unit", PLANT, "invest_method", text(method)]]
-    if method == "invest_period":
-        base.append(["unit", PLANT, "invest_max_period", num(1.0e5)])
+    base.append(["unit", PLANT, "invest_max_period", num(1.0e5)] if method == "invest_period"
+                else ["unit", PLANT, "cumulative_max_capacity", num(INF)])
     a = _steps(tmp_path_factory, f"inf_{param}_a", base + [["unit", PLANT, param, pmap(
         {"p2020": -INF, "p2025": 100.0, "p2030": 100.0, "p2035": 100.0})]], MULTI_YEAR_CHAIN)
     b = _steps(tmp_path_factory, f"inf_{param}_b", base + [["unit", PLANT, param, pmap(

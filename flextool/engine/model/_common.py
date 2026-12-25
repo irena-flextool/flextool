@@ -265,8 +265,7 @@ def check_max_cap(over: pl.DataFrame, cap: "pl.DataFrame | None", key: str, *, p
     """Raise ``FlexToolConfigError`` (FA-12) when some ``(key, d)`` row of ``over`` — the cumulative-capacity rows of
     the entities that author ``cumulative_max_capacity``, restricted to those with the variable — has no
     matching value in ``cap`` (the sparse Param supplying the RHS): a period the author's own map leaves out on the
-    investment axis would otherwise read as 0.  (A missing parameter is an input error, ``validate_basic_sanity``;
-    ``cumulative_limits`` with only a minimum has no maximum rows.)"""
+    investment axis would otherwise read as 0.  (A missing parameter is an input error, ``validate_basic_sanity``.)"""
     if cap is None:
         return
     join_keys = [key, "d"]

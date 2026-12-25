@@ -111,10 +111,12 @@ def test_retire_period_control_without_group(tmp_path_factory) -> None:
 
 
 def test_cumulative_min_capacity_limits_a_retire_only_group(tmp_path_factory) -> None:
-    """2000 MW existing, floor 1500 MW: 2000 − 2000·v_divest_p ≥ 1500 ⇒ retired ≤ 500 MW (was 1000 MW: the fixture's
+    """2000 MW existing, floor 1500 MW (maximum inf, no limit): 2000 − 2000·v_divest_p ≥ 1500 ⇒ retired ≤ 500 MW (was 1000 MW: the fixture's
     retire_max_total)."""
-    values = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", S(1500)]]
+    values = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", S(1500)],
+              ["group", "firm", "cumulative_max_capacity", S(float("inf"))]]
     step = _single(_run(tmp_path_factory, "grp_cum_min", values, RETIRE_CHAIN))
+    assert not _rows(step, "maxInvestGroup_entity_cumulative")
     assert _rows(step, "minInvestGroup_entity_cumulative") == {("firm", "p2020")}
     assert _divest(step)["p2020"] * 2000.0 == pytest.approx(500.0, abs=1e-6)
 
@@ -167,7 +169,8 @@ def test_cumulative_min_capacity_on_nested_sub_solves(tmp_path_factory) -> None:
     """Floor 450 MW on 500 MW existing: in every sub-solve the group row holds in every period where a retirement
     counts, 500 − Σ_{d′ ≤ d} v_divest_p[d′]·500 − (earlier sub-solves' retirements) ≥ 450; at the end of the chain
     at most 50 MW is retired in all.  The control retires more than 50 MW."""
-    group = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", S(450)]]
+    group = [method("group", "firm", "cumulative_limits"), ["group", "firm", "cumulative_min_capacity", S(450)],
+             ["group", "firm", "cumulative_max_capacity", S(float("inf"))]]
     steps = _run(tmp_path_factory, "grp_cum_nested", NESTED_COMMON + group, NESTED_CHAIN)
     control = _run(tmp_path_factory, "grp_ret_nested_ctl", NESTED_COMMON, NESTED_CHAIN, entities=[])
     unitsize = 500.0

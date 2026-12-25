@@ -188,7 +188,7 @@ def has_capacity_margin(d) -> bool:
     """True when some group has capacity_margin_method absolute or relative_of_peak_demand and the solve has
     an investment period in dt.
 
-    A group without a margin value has margin 0 (its capacity must cover its demand); a margin of -inf is no
+    A margin of 0 has no row in the Param (its capacity must still cover its demand); a margin of -inf is no
     requirement in that period (:func:`capacity_margin_rows`).  A solve without investment periods (dispatch) and
     a roll of a rolling solve (which builds no investment) have no capacity margin."""
     return _has_rows(getattr(d, "groupCapacityMargin", None)) and capacity_margin_rows(d) is not None
@@ -196,7 +196,8 @@ def has_capacity_margin(d) -> bool:
 
 def has_inertia(d) -> bool:
     """True when some group has has_inertia = yes, some group has an inertia limit, and the data to build
-    the row is populated.  A flagged group without a limit has no requirement (its row is Σ … ≥ 0)."""
+    the row is populated.  A limit of 0 is no requirement (its row is Σ … ≥ 0).  A flagged group without a limit is
+    an input error (``validate_basic_sanity``)."""
     return (_has_rows(getattr(d, "groupInertia", None))
             and d.pdtGroup_inertia_limit is not None and d.group_node is not None
             and d.process_source_sink is not None and d.p_unitsize is not None)
@@ -205,7 +206,7 @@ def has_inertia(d) -> bool:
 def has_non_sync(d) -> bool:
     """True when some group has has_non_synchronous = yes and the data to build its row is populated.
 
-    A flagged group without a non_synchronous_limit has limit 0; a limit of inf is no limit at that step
+    A limit of 0 allows no non-synchronous supply without the slack; a limit of inf is no limit at that step
     (:func:`non_sync_rows`)."""
     return (_has_rows(getattr(d, "groupNonSync", None))
             and d.group_node is not None
@@ -667,8 +668,8 @@ def _eq_capacity_margin(b: _Build) -> None:
     #   connection (capacity_margin_storage_slack_nodes);  v_capacity_margin_slack_energy = Σ_t vq_state_up · Δt
     #   (capacityMargin_slack_energy)
     #   demand = −inflow_real / Δt (pdtNodeInflow_per_step: the inflow before any energy margin)
-    #   M[g,d] = capacity_margin_absolute[g,d] (absolute)  |  capacity_margin_relative[g,d] · P[g,d] (relative_of_peak_demand), 0 where not
-    #   authored;  P[g,d] = max(0, max_t Σ_{n ∈ N(g)} demand[n,d,t]) over the period's original time series
+    #   M[g,d] = capacity_margin_absolute[g,d] (absolute)  |  capacity_margin_relative[g,d] · P[g,d] (relative_of_peak_demand); the
+    #   reader drops a margin of 0 (no Param row reads as 0);  P[g,d] = max(0, max_t Σ_{n ∈ N(g)} demand[n,d,t]) over the period's original time series
     #   (before representative periods and new_stepduration; _capacity_margin_peak, resolve_capacity_margin)
     #   Σ_{d′} v_invest_p[p,d′] = invested[p,d], Σ_{d′} v_divest_p[p,d′] = retired[p,d] (the capacity in service,
     #   _capacity)

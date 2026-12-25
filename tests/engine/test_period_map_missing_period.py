@@ -164,6 +164,7 @@ def test_explicit_zero_is_a_value(tmp_path_factory) -> None:
     """``cumulative_min_capacity = {p2020: 0, p2025..p2035: 100}`` covers every period: no error (the zero is
     checked before the zero filter).  A min of 0 is no floor, so p2020 has no row."""
     values = [["unit", PLANT, "invest_method", text("cumulative_limits")],
+              ["unit", PLANT, "cumulative_max_capacity", num(float("inf"))],
               ["unit", PLANT, "cumulative_min_capacity",
                pmap({"p2020": 0.0, "p2025": 100.0, "p2030": 100.0, "p2035": 100.0})]]
     step = list(_run(tmp_path_factory, "c1_cmin_zero", values, MULTI_YEAR_CHAIN).values())[-1]

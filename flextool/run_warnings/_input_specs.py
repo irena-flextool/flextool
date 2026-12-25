@@ -49,16 +49,10 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The capacity margin, inertia and non-synchronous constraints are built only for the groups that switch "
        "them on: `capacity_margin_absolute` needs `capacity_margin_method: absolute`, `capacity_margin_relative` "
        "needs `capacity_margin_method: relative_of_peak_demand`, `inertia_limit` needs `has_inertia: yes` and "
-       "`non_synchronous_limit` needs `has_non_synchronous: yes`. The group has a non-zero limit without it, so "
-       "the limit is ignored.\n\n"
+       "`non_synchronous_limit` needs `has_non_synchronous: yes`. The group has a limit but no value for the method or "
+       "flag, so the limit is ignored. A limit of 0 counts too, except an `inertia_limit` of 0, which asks for "
+       "nothing.\n\n"
        "**How to fix:** set the method or flag, or remove the limit."),
-    _w("W-0102", "group has no {limit} for its method or flag (read as 0)",
-       "Group method or flag without its limit", _GROUPS,
-       "The group switches on a capacity margin, inertia or non-synchronous constraint (see W-0101 for the pairs) "
-       "but has no value for its limit, so the model reads the limit as 0: a capacity margin of 0 (the capacity "
-       "must cover the demand), no inertia requirement, or no non-synchronous infeed allowed (violations are "
-       "penalised). An explicit 0 is a deliberate input and is not reported.\n\n"
-       "**How to fix:** give the limit a value, or switch the method or flag off."),
     _w("W-0103", "group has {limit} but its co2_method has no such cap; ignored",
        "CO2 cap without a capping co2_method", _GROUPS,
        "The group has `co2_max_period` or `co2_max_total` (any value, 0 included), but its `co2_method` "
@@ -112,6 +106,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "its whole capacity when no link of the model had a `max_share`.\n\n"
        "**How to fix:** give the link a `max_share` (1 for its whole capacity), or remove the link (or make it "
        "inactive in the alternative) if it should not provide the reserve."),
+    _w("W-0112", "group's {limit} is 0 although its method or flag is on",
+       "Switched-on group limit of 0", _GROUPS,
+       "The group switches on a capacity margin, inertia or non-synchronous limit (see W-0101 for the pairs), and the "
+       "limit is 0 in every period and time step. The 0 is used as it is: a capacity margin of 0 still asks for "
+       "capacity to cover the demand, an `inertia_limit` of 0 asks for nothing, and a `non_synchronous_limit` of 0 "
+       "allows no non-synchronous supply without the penalty. The debug log says which.\n\n"
+       "**How to fix:** nothing, if the 0 is meant. For no limit, switch the method or flag off, or give `inf` "
+       "(`non_synchronous_limit`) or `-inf` (a capacity margin)."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",
@@ -446,8 +448,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "repair tool records one.\n\n"
        "For `invest_methods` (migration from data version 21 to 22): the list should contain `not_allowed`. If "
        "it is missing, the method parameter default of `invest_method` (unit, connection, node) and any value that was "
-       "`not_allowed` before that date now read `cumulative_limits`, which since FlexTool 4.4 lets those "
-       "entities invest and retire without limit.\n\n"
+       "`not_allowed` before that date now read `cumulative_limits`. Each such entity without a "
+       "`cumulative_max_capacity` stops the run with an input error; in FlexTool 4.4 to 4.8.1 it could invest and "
+       "retire without limit, so check the results of those versions.\n\n"
        "**How to fix:** run the repair tool on the database, in a terminal:\n\n"
        "`flextool-repair-value-list \"<database>\"`\n\n"
        "or, with the Python of FlexTool's environment, "

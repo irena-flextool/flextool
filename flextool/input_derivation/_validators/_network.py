@@ -17,8 +17,10 @@ from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
+    GROUP_LIMITS,
     _arc_values,
     _arcs,
+    _effective_values,
     _has_hit,
     _entities_with_value,
     _entity_names,
@@ -108,52 +110,38 @@ def _explicit_value_alternatives(db, entity_class: str, parameter: str) -> dict[
             if pv["type"] is not None}
 
 
-# (limit parameter, method/flag parameter, value that switches the limit on)
-_GROUP_LIMIT_FLAGS: tuple[tuple[str, str, str], ...] = (
-    ("capacity_margin_absolute", "capacity_margin_method", "absolute"),
-    ("capacity_margin_relative", "capacity_margin_method", "relative_of_peak_demand"),
-    ("inertia_limit", "has_inertia", "yes"),
-    ("non_synchronous_limit", "has_non_synchronous", "yes"),
-)
-
-# What a flagged group without the limit gets (the model reads the limit as 0).
-_GROUP_LIMIT_ABSENT: dict[str, str] = {
-    "capacity_margin_absolute": "its capacity must cover its demand (margin 0)",
-    "capacity_margin_relative": "its capacity must cover its demand (margin 0)",
-    "inertia_limit": "it has no inertia requirement",
-    "non_synchronous_limit": "it reads as 0, so no non-synchronous infeed is allowed (violations are penalised)",
-}
-
-
 def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     """Warn about group limits and their method / flag that do not go together.
 
-    The capacity margin, inertia and non-synchronous constraints are built for the groups whose
+    The capacity margin, inertia and non-synchronous constraints (:data:`GROUP_LIMITS`) are built for the groups whose
     ``capacity_margin_method`` is ``absolute`` (``capacity_margin_absolute``) or ``relative_of_peak_demand``
     (``capacity_margin_relative``) / ``has_inertia`` is ``yes`` / ``has_non_synchronous`` is ``yes``, and
     nowhere else.  Warnings (``db`` is scenario-filtered):
 
-    * a non-zero limit on a group whose method / flag is not set at all (a forgotten switch): the limit is
-      ignored.  A method / flag set explicitly to another value is a choice and is not reported;
-    * the method / flag on a group with no limit value at all: the model reads the limit as 0.  An
-      explicit 0 is a deliberate input and is not reported.
+    * a limit on a group whose method / flag is not set at all and not on by the parameter's default (a forgotten
+      switch, W-0101): the limit is ignored.  A 0 counts where it would limit something (``zero_acts``: not an inertia
+      limit).  A method / flag set explicitly to another value is a choice and is not reported;
+    * a switched-on limit that is 0 throughout (W-0112, log only): the limit applies as given.  A 0 among other
+      values is a period or time step without a requirement and is not reported.  A switched-on limit without a value
+      is an error (``_sanity._missing_group_limits``);
     * ``co2_max_period`` / ``co2_max_total`` (any value, 0 included: a cap of 0 is a limit) on a group without a
       ``co2_method`` value, whose default has no period / total cap: the limit is ignored.  An explicit
       ``co2_method`` without that cap is a choice and is not reported.  The reverse (a capping method without
       the value) is an error of the parameter read (``params/_direct.require_co2_cap_values``).
     """
-    for limit, flag, on in _GROUP_LIMIT_FLAGS:
-        flagged = _entities_with_value(db, "group", flag, on)
-        flag_set = {pv["entity_byname"][0]
-                    for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=flag)
-                    if pv["type"] is not None}
-        values = _explicit_values(db, "group", limit)
-        for g in sorted(values):
-            if g not in flag_set and any(v != 0.0 for v in values[g]):
-                run_warnings.warn("W-0101", g, limit=limit, details={g: f"{flag} is not set"})
-        for g in sorted(flagged - set(values)):
-            run_warnings.warn("W-0102", g, limit=limit,
-                              details={g: f"{flag} = {on}: {_GROUP_LIMIT_ABSENT[limit]}"})
+    for row in GROUP_LIMITS:
+        switches = _effective_values(db, "group", row.switch)
+        for g, values in sorted(_explicit_values(db, "group", row.limit).items()):
+            if not values:
+                continue
+            value, default = switches.get(g, (None, True))
+            zero = all(v == 0.0 for v in values)
+            if value == row.on:
+                if zero:
+                    run_warnings.warn("W-0112", g, limit=row.limit,
+                                      details={g: f"{row.switch} {row.on}: 0 {row.zero}"})
+            elif default and (row.zero_acts or not zero):
+                run_warnings.warn("W-0101", g, limit=row.limit, details={g: f"{row.switch} is not set"})
     default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name="co2_method")

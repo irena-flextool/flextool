@@ -20,6 +20,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests._support.coded_warnings import capture_coded
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import b64, b64_auto, make_db, utf8
 
@@ -89,6 +90,14 @@ def _shortfall(tmp_path_factory, name: str, chain: list[str], values: list, enti
 def test_firm_capacity_A(tmp_path_factory) -> None:
     """A: coal 500 MW counts at capacity: 872 + 100 − 500 = 472."""
     assert _shortfall(tmp_path_factory, "A", BASE, [], [], ["west"])[0] == pytest.approx(472.0, abs=1e-4)
+
+
+def test_a_margin_of_zero_still_asks_for_the_demand(tmp_path_factory) -> None:
+    """Margin 0: 872 + 0 − 500 = 372, and the log says that the switched-on margin is 0 (W-0112)."""
+    with capture_coded() as got:
+        short, _step = _shortfall(tmp_path_factory, "A0", BASE, [], [], ["west"], margin=0.0)
+    assert short == pytest.approx(372.0, abs=1e-4)
+    assert got.names("W-0112", limit="capacity_margin_absolute") == ["cm"]
 
 
 def test_availability_derates_firm_capacity_B(tmp_path_factory) -> None:
@@ -367,8 +376,6 @@ def test_share_constant_equals_period_map_in_a_stochastic_solve(tmp_path_factory
 def test_capacity_margin_on_a_relative_of_peak_demand_group_is_a_parallel_value(tmp_path_factory) -> None:
     """``capacity_margin_absolute`` on a group whose capacity_margin_method is explicitly relative_of_peak_demand is a
     value kept for the other method: not its margin, and no warning (W-0101 is for a method that is not set)."""
-    from tests._support.coded_warnings import capture_coded
-
     with capture_coded() as got:
         _shortfall(tmp_path_factory, "P_warn", BASE, [["group", "cm", "capacity_margin_relative", sc(0.1)]], [],
                    ["west"], margin=300.0, method="relative_of_peak_demand")
