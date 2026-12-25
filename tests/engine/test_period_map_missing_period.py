@@ -276,14 +276,15 @@ def test_period_time_map_covering_the_period_is_fine(tmp_path_factory) -> None:
 
 
 def test_period_time_map_period_without_a_solve_step_says_so(tmp_path_factory) -> None:
-    """y2020_5week (p2020 + look-ahead p2025): a (period, time) map that gives p2025 only at a step t9999 the
-    solve does not have is reported as a period without a time step of the solve, not as a missing period."""
+    """y2020_5week (p2020 + look-ahead p2025, timeset 5weeks: t0001-t0004, t0009-t0016, t0025-t0028, t0037-t0040):
+    a (period, time) map that gives p2025 only at t0005, a step of timeline y2020 the solve does not have, is
+    reported as a period without a time step of the solve, not as a missing period."""
     with pytest.raises(FlexToolConfigError,
                        match=r"flowGroup 'coal_fuel', parameter 'max_instant_flow': the period map gives "
                              r"period\(s\) p2025 but none of their time steps is in solve 'y2020_5week'\."):
         _run(tmp_path_factory, "c1_pt_nostep",
              [["flowGroup", FLOW_GROUP, "max_instant_flow",
-               _period_time_map({"p2020": {t: 1000.0 for t in TIMESTEPS}, "p2025": {"t9999": 5.0}})]],
+               _period_time_map({"p2020": {t: 1000.0 for t in TIMESTEPS}, "p2025": {"t0005": 5.0}})]],
              LOOKAHEAD_CHAIN, entities=FLOW_ENTITIES)
 
 
