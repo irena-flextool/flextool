@@ -71,10 +71,14 @@ def _leaf(value: Any) -> Any:
 
 def home_marker(spec: SheetSpec, db_contents: DatabaseContents, key: tuple) -> str | None:
     """The marker of the value at *key* (class, byname, parameter, alternative) when *spec* is its parameter's home
-    sheet (:func:`sheet_config.assign_marker_homes`) and the value is null or an empty collection."""
+    sheet (:func:`sheet_config.assign_marker_homes`) and the value is null or an empty collection.  The caller writes
+    it: it counts as written."""
     if (key[0], key[2]) not in spec.marker_params or key not in db_contents.parameter_values:
         return None
-    return value_marker(db_contents.parameter_values[key])
+    marker = value_marker(db_contents.parameter_values[key])
+    if marker is not None:
+        db_contents.written_values.add(key)
+    return marker
 
 
 def add_entity_description(data_rows: list[list[tuple[int, Any]]], first_row: int, col: int,

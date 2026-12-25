@@ -95,6 +95,11 @@ python -m flextool.cli.cmd_export_to_tabular \
     input_template.xlsx
 ```
 
+The workbook holds every value of the database (with `--groups`, of the listed groups). When a value has no place in
+it, no workbook is written and the message names the value: the database is at an older data version
+([upgrade it](terminal_workflow.md#migrate-database-schema) first), or the value has a type that its parameter does not
+take. Only a Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.
+
 Useful flags:
 
 | Flag | Effect |

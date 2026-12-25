@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from flextool._yaml_file import load_yaml_file
-from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.export_to_tabular.db_reader import DatabaseContents, has_uniform_depth, map_depth, value_type
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 
 @dataclass
@@ -56,6 +57,26 @@ def load_settings() -> dict:
     """Load export_settings.yaml from the same directory as this module."""
     settings_path = Path(__file__).parent / "export_settings.yaml"
     return load_yaml_file(settings_path)
+
+
+class UnexportableValueError(ValueError):
+    """The database holds a value that the workbook has no place for; the message names it."""
+
+
+def sheet_types(db_contents: DatabaseContents, entity_classes: list[str], param_name: str) -> tuple[str, ...]:
+    """The types the sheets and data type labels of a parameter are made for: the type list of its definition in
+    *entity_classes*, with the map types of its values that the list lacks, so that such a value has a sheet too.
+
+    A definition without a type list takes any type (Spine's rule; upgraded databases had some): the types of its
+    values, else text when it has a value list, else a number."""
+    pdefs = [pdef for cls in entity_classes for pdef in db_contents.parameter_definitions.get(cls, [])
+             if pdef["name"] == param_name]
+    declared = {t for pdef in pdefs for t in pdef.get("parameter_type_list") or ()}
+    held = {t for cls in entity_classes for t in db_contents.held_types.get((cls, param_name), ())}
+    if declared:
+        return tuple(sorted(declared | {t for t in held if t.endswith("d_map")}))
+    listed = any(pdef.get("parameter_value_list_name") for pdef in pdefs)
+    return tuple(sorted(held)) or (("str",) if listed else ("float",))
 
 
 def _ladder_kind(entity_class: str, param_name: str) -> str | None:
@@ -194,17 +215,6 @@ def _has_time_indexed_values(
             if _is_time_indexed_map(value) and not is_ladder_value(cls, pname, value):
                 return True
     return False
-
-
-def map_depth(value: Any) -> int:
-    """The number of index levels of a (nested) Map, following its first values: 2 for period → time."""
-    from spinedb_api import Map
-
-    depth = 0
-    while isinstance(value, Map):
-        depth += 1
-        value = value.values[0] if value.values else None
-    return depth
 
 
 def _has_period_time_values(
@@ -422,9 +432,9 @@ def build_sheet_specs(
             "stochastic": [],
             "period_time": [],
         }
-        for pname, pdef in remaining_params.items():
+        for pname in remaining_params:
             types = classify_param_types(
-                pdef.get("parameter_type_list"),
+                sheet_types(db_contents, class_names, pname),
                 entity_class=class_names[0],
                 param_name=pname,
             )
@@ -662,7 +672,7 @@ def build_sheet_specs(
         for pdef in remaining_pdefs:
             pname = pdef["name"]
             types = classify_param_types(
-                pdef.get("parameter_type_list"),
+                sheet_types(db_contents, [cls_name], pname),
                 entity_class=cls_name,
                 param_name=pname,
             )
@@ -906,8 +916,8 @@ def assign_marker_homes(specs: list[SheetSpec], db_contents: DatabaseContents) -
     order) of a :data:`MARKER_LAYOUTS` layout that lists the parameter for that class.  Such a value has no cells
     of its own, so it is written once, as a marker, on that sheet (``SheetSpec.marker_params``).
 
-    Raises ValueError for a null or empty value of a parameter that is on the workbook's sheets but on none of
-    those layouts (a tier ladder), which the workbook could not carry.
+    Raises :class:`UnexportableValueError` for a null or empty value of a parameter that is on the workbook's sheets
+    but on none of those layouts (a tier ladder), which the workbook could not carry.
     """
     from flextool.export_to_tabular.excel_writer._common import value_marker
 
@@ -925,10 +935,39 @@ def assign_marker_homes(specs: list[SheetSpec], db_contents: DatabaseContents) -
         spec.marker_params.add(pair)
     for (cls, byname, pname, alt), value in db_contents.parameter_values.items():
         if (cls, pname) in on_sheets and (cls, pname) not in homes and value_marker(value) is not None:
-            raise ValueError(
+            raise UnexportableValueError(
                 f"The workbook cannot hold the {'null' if value is None else 'empty'} value of {cls} "
                 f"{', '.join(map(str, byname))} {pname} in alternative {alt}: its sheet has no place for one.  "
                 "Remove the value (or give it content) in the database and export again.")
+
+
+def check_every_value_written(db_contents: DatabaseContents, include_groups: set[str] | None) -> None:
+    """Raise :class:`UnexportableValueError` naming the values that no sheet writer wrote
+    (``DatabaseContents.written_values``): a workbook without them would lose them on import without a word.
+
+    Not missing: the values of the parameters that *include_groups* leaves out, and ``model.version`` (the data
+    version is on the navigate sheet)."""
+    def text(key: tuple) -> str:
+        cls, byname, pname, alt = key
+        value = db_contents.parameter_values[key]
+        depth = map_depth(value)
+        kind = value_type(value) if not depth or has_uniform_depth(value, depth) else "map with uneven branches"
+        return f"{cls} {', '.join(map(str, byname))} {pname} in alternative {alt}" + (f" ({kind})" if kind else "")
+
+    missing = [key for key in db_contents.parameter_values
+               if key not in db_contents.written_values and (key[0], key[2]) != ("model", "version")
+               and (include_groups is None or db_contents.param_to_group.get((key[0], key[2])) in include_groups)]
+    if not missing:
+        return
+    if db_contents.version is not None and db_contents.version < FLEXTOOL_DB_VERSION:
+        what_to_do = (f"The database is at data version {db_contents.version:g} and the sheets are for version "
+                      f"{FLEXTOOL_DB_VERSION}: upgrade the database first (flextool-migrate-database), then export it.")
+    else:
+        what_to_do = ("The sheets take no value of this type for the parameter, or the parameter is not FlexTool's.  "
+                      "Correct or remove the value in the database and export again.")
+    raise UnexportableValueError(
+        f"The workbook has no place for {len(missing)} value{'s' if len(missing) > 1 else ''} of the database, so it is "
+        f"not written: {'; '.join(map(text, missing[:5]))}{' and more' if len(missing) > 5 else ''}.  {what_to_do}")
 
 
 def _filter_specs_by_groups(

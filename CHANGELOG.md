@@ -55,6 +55,17 @@
   database that is already upgraded, set the entity active in that alternative yourself.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
+- **The Excel export left values out without a message.**  It writes every value now, or stops and names the values that
+  have no place in the workbook (then no file is written).
+  - Affected: databases that FlexTool upgraded from an older version.  `use_for_representative_periods` of a group
+    (a database from before data version 68, FlexTool 4.0.0) and `reserve_duration` (before version 75, FlexTool 4.3.0)
+    were on no sheet, so a workbook made from such a database lost them, and so did the database made from the workbook.
+    In some older ones a period + time `penalty_up` or `penalty_down` was also lost when another node had a stochastic
+    one.
+  - If you replaced such a database by its workbook (**Convert** in the window), compare the two parameters with the
+    database in the `converted` folder.
+  - The export of a database at an older data version stops where a parameter has a new name since (it left such a value
+    out before): upgrade the database first.
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
   folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
   it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario

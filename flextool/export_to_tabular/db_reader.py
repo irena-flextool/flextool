@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 import numpy as np
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import Array, DatabaseMapping, Map, from_database
 
 from flextool.update_flextool.data_version import db_data_version
 from flextool.update_flextool.db_handle import database_mapping
@@ -61,6 +62,51 @@ class DatabaseContents:
     (``flextool_behaviour_change:<id>``) and the installed extensions
     (``flextool_extension:<name>``); carried through xlsx so an exported and
     re-imported model keeps its behaviour-change notices and its extensions."""
+
+    written_values: set[tuple] = field(default_factory=set)
+    """The keys of ``parameter_values`` that a sheet writer has put on a sheet (:func:`export_to_excel` refuses to
+    save a workbook that lacks one)."""
+
+    @cached_property
+    def held_types(self) -> dict[tuple[str, str], set[str]]:
+        """(class_name, param_name) -> the types of its values, named as in a definition's type list; a null or an
+        empty Map or Array has none."""
+        held: dict[tuple[str, str], set[str]] = defaultdict(set)
+        for (cls, _byname, pname, _alt), value in self.parameter_values.items():
+            kind = value_type(value)
+            if kind is not None:
+                held[(cls, pname)].add(kind)
+        return dict(held)
+
+
+def map_depth(value: Any) -> int:
+    """The number of index levels of a (nested) Map, following its first values: 2 for period → time."""
+    depth = 0
+    while isinstance(value, Map):
+        depth += 1
+        value = value.values[0] if len(value.values) else None
+    return depth
+
+
+def has_uniform_depth(value: Any, depth: int) -> bool:
+    """Whether every branch of a nested Map has *depth* index levels and entries in each: a sheet with one index
+    column per level then holds all of it."""
+    if depth == 0:
+        return not isinstance(value, (Map, Array))
+    return isinstance(value, Map) and len(value.values) > 0 and all(has_uniform_depth(v, depth - 1)
+                                                                    for v in value.values)
+
+
+def value_type(value: Any) -> str | None:
+    """The type-list name of a parsed *value* (``float``, ``str``, ``array``, ``2d_map``); None for a null, an empty
+    Map or Array, and a value of a type no FlexTool parameter takes."""
+    if isinstance(value, Map):
+        return f"{map_depth(value)}d_map" if len(value.indexes) else None
+    if isinstance(value, Array):
+        return "array" if len(value.values) else None
+    if isinstance(value, str):
+        return "str"
+    return "float" if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _convert_numpy(value: Any) -> Any:

@@ -19,6 +19,7 @@ from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value
 from flextool.process_inputs.read_self_describing_excel import LADDER_ROW
 from flextool.export_to_tabular.excel_writer._common import (
     _is_map,
+    _is_scalar,
     _to_native,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
@@ -73,6 +74,16 @@ def _walk_ladder_map(
                 facets,
             ))
     return results
+
+
+def _is_whole_ladder(value: Any, depth: int, facet_keys_set: "frozenset[str]") -> bool:
+    """Whether *value* has *depth* index levels above facet leaves that hold only values of *facet_keys_set*: the
+    ladder sheet then holds all of it."""
+    if not _is_map(value) or not len(value.indexes):
+        return False
+    if depth > 0:
+        return all(_is_whole_ladder(sub, depth - 1, facet_keys_set) for sub in value.values)
+    return {str(_to_native(k)) for k in value.indexes} <= facet_keys_set and all(map(_is_scalar, value.values))
 
 
 def write_ladder_sheet_v2(
@@ -169,6 +180,8 @@ def write_ladder_sheet_v2(
 
                 # Walk to leaf, emit rows.
                 walked = _walk_ladder_map(val, depth, facet_key_set)
+                if depth <= 2 and _is_whole_ladder(val, depth, facet_key_set):
+                    db_contents.written_values.add(key)
                 for idx_tuple, facets in walked:
                     if depth == 1:
                         rows.append((alt, entity_byname, None, idx_tuple[0], facets))

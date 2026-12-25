@@ -16,7 +16,13 @@ from openpyxl import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from flextool.export_to_tabular.db_reader import DatabaseContents, read_database
-from flextool.export_to_tabular.sheet_config import SheetSpec, assign_marker_homes, build_sheet_specs, load_settings
+from flextool.export_to_tabular.sheet_config import (
+    SheetSpec,
+    assign_marker_homes,
+    build_sheet_specs,
+    check_every_value_written,
+    load_settings,
+)
 from flextool.export_to_tabular.excel_writer import (
     IndexClassifier,
     write_array_transposed_sheet_v2,
@@ -201,6 +207,9 @@ def export_to_excel(
             left out (the reference block to the right still lists it).  A sheet whose parameter columns are all
             empty keeps them.
         verbose: When True, print the progress and the summary of the written workbook.  A warning prints always.
+
+    Raises :class:`~flextool.export_to_tabular.sheet_config.UnexportableValueError`, and writes no file, when the
+    database holds a value that no sheet can carry.
     """
     with _no_cycle_collection():
         _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
@@ -321,6 +330,8 @@ def _export(
             ws.sheet_properties.tabColor = tab_color_map[spec.sheet_name]
 
         layout_counts[layout] = layout_counts.get(layout, 0) + 1
+
+    check_every_value_written(db_contents, set(include_groups) if include_groups else None)
 
     # 6. Ensure the output directory exists and save
     output_dir = Path(output_path).parent

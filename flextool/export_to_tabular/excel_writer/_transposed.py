@@ -12,7 +12,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from spinedb_api import Map
 
-from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.export_to_tabular.db_reader import DatabaseContents, has_uniform_depth, map_depth
 from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_LABEL, INDEX_NAME_ROW
 
 from flextool.export_to_tabular.formatting import (
@@ -31,7 +31,7 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value
 from flextool.export_to_tabular.excel_writer._common import (
     _leaf,
     check_sheet_size,
@@ -113,12 +113,14 @@ def write_array_transposed_sheet_v2(
                     columns.append((alt, entity_byname, arr))
                     column_index_names[(alt, entity_byname)] = index_name_of(
                         value, entity_class, pname, "constant")
+                    db_contents.written_values.add(key)
                     if len(arr) > max_array_len:
                         max_array_len = len(arr)
                 elif value is not None and _is_scalar(value):
                     # String value = single-element array
                     columns.append((alt, entity_byname, [_to_native(value)]))
                     column_index_names[(alt, entity_byname)] = array_index_name()
+                    db_contents.written_values.add(key)
                     if 1 > max_array_len:
                         max_array_len = 1
 
@@ -327,6 +329,8 @@ def write_stochastic_sheet_v2(
 
                 flat = _flatten_nested_map(value, depth)
                 columns.append((alt, entity_byname, entity_class, flat))
+                if has_uniform_depth(value, depth):
+                    db_contents.written_values.add(key)
 
     columns.sort(key=lambda c: (c[0], c[1]))
 
@@ -533,6 +537,7 @@ def write_timeseries_sheet_v2(
                         columns.append(
                             (entity_class, entity_byname, pname, alt, value)
                         )
+                        db_contents.written_values.add(key)
 
     columns.sort(key=lambda c: (c[3], c[1], c[2]))
     column_markers = [markers.get(id(c)) for c in columns]
