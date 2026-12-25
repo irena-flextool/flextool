@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from spinedb_api import Map, from_database, to_database
+from spinedb_api import Array, Map, from_database, to_database
 
 from flextool.update_flextool.db_migration.common import (
     _append_list_members,
@@ -158,15 +158,17 @@ def _is_nonzero(value) -> bool:
 
 
 def schedule_entities(db) -> list[str]:
-    """The units, connections and storages with a period map of their existing (:data:`V86_EXISTING`) in some
-    alternative and, in some alternative, a ``lifetime_technical``, an ``age_at_model_start``, a ``build_year`` or a
-    non-zero ``net_salvage_value`` (alternatives are not combined per scenario: broader than the change)."""
+    """The units, connections and storages with a period map of their existing (:data:`V86_EXISTING`; an empty map is
+    no schedule) in some alternative and, in some alternative, a ``lifetime_technical``, an ``age_at_model_start``, a
+    ``build_year`` or a non-zero ``net_salvage_value`` (alternatives are not combined per scenario: broader than the
+    change)."""
     names: set[str] = set()
     for cls, existing in V86_EXISTING.items():
         if _pdef_or_none(db, cls, existing) is None:
             continue
         mapped = {pv["entity_byname"][0] for pv in db.find_parameter_values(
-            entity_class_name=cls, parameter_definition_name=existing) if isinstance(pv["parsed_value"], Map)}
+            entity_class_name=cls, parameter_definition_name=existing)
+            if isinstance(pv["parsed_value"], Map) and len(pv["parsed_value"].indexes)}
         if not mapped:
             continue
         partnered: set[str] = set()
@@ -337,8 +339,8 @@ def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
 
     *nested* / *binding*: ``{(storage, alternative): value}`` of ``storage_nested_method`` /
     ``storage_binding_method``; *contains*: ``{(solve, alternative): [contained solve, ...]}``; *modes*: ``{(solve,
-    alternative): solve_mode}``; *handed*: ``{(solve, alternative)}`` with a non-empty plans_to_lower_solve_periods;
-    *scenarios*: ``{scenario: [alternative, ...]}`` lowest rank first.  In a scenario, a storage can restart when the
+    alternative): solve_mode}``; *handed*: ``{(solve, alternative): whether its plans_to_lower_solve_periods is
+    non-empty}``; *scenarios*: ``{scenario: [alternative, ...]}`` lowest rank first.  In a scenario, a storage can restart when the
     winning nested method is in :data:`V86_RESTART_METHODS`, the winning binding method (else the default) in
     :data:`V86_RESTART_BINDINGS`, and a solve that hands plans contains a rolling_window solve: the engine restarts
     only in a rolling lower solve (``_nested_storage._route_nested_start``)."""
@@ -351,8 +353,8 @@ def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
     out: set[str] = set()
     for alts in scenarios.values():
         hands_to_rolling = any(
-            keyed_winner(alts, {k: True for k in handed}, u) is not None
-            and any(win(modes, low, alts, mode_default) == "rolling_window" for low in win(contains, u, alts, ()))
+            win(handed, u, alts, False) and any(win(modes, low, alts, mode_default) == "rolling_window"
+                                                for low in win(contains, u, alts, ()))
             for u in solves)
         if not hands_to_rolling:
             continue
@@ -369,24 +371,29 @@ def _v86_plan_start_marker(db) -> None:
     if not (db.get_item("entity_class", name="solve") and db.get_item("entity_class", name="storage")):
         return
 
-    def table(cls, name):
-        return {(pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
-                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
-                if pv["parsed_value"] is not None}
+    def table(cls, name, default=None):
+        # A null row reads the default, and hides the value of a lower alternative.
+        return {(pv["entity_byname"][0], pv["alternative_name"]):
+                default if pv["parsed_value"] is None else pv["parsed_value"]
+                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)}
 
     def default(cls, name, fallback):
         pdef = _pdef_or_none(db, cls, name)
         return pdef["parsed_value"] if pdef is not None and pdef["default_value"] is not None else fallback
 
-    contains = {k: [str(x) for x in getattr(v, "values", [v])] for k, v in table("solve", "contains_solves").items()}
+    contains = {k: [str(x) for x in getattr(v, "values", [v])]
+                for k, v in table("solve", "contains_solves", Array([])).items()}
     if not contains:
         return
-    handed = {k for k, v in table("solve", "plans_to_lower_solve_periods").items() if len(getattr(v, "values", [v]))}
+    handed = {k: len(getattr(v, "values", [v])) > 0
+              for k, v in table("solve", "plans_to_lower_solve_periods", Array([])).items()}
+    nested = default("storage", V86_NESTED_LIST, "fix_nothing")
+    binding = default("storage", "storage_binding_method", "bind_forward_only")
+    mode = default("solve", "solve_mode", "single_solve")
     storages = plan_start_storages(
-        table("storage", V86_NESTED_LIST), table("storage", "storage_binding_method"), contains,
-        table("solve", "solve_mode"), handed, scenario_alternatives(db),
-        binding_default=default("storage", "storage_binding_method", "bind_forward_only"),
-        mode_default=default("solve", "solve_mode", "single_solve"))
+        table("storage", V86_NESTED_LIST, nested), table("storage", "storage_binding_method", binding), contains,
+        table("solve", "solve_mode", mode), handed, scenario_alternatives(db),
+        binding_default=binding, mode_default=mode)
     if storages:
         _v77_set_marker(db, V86_PLAN_START_MARKER, json.dumps({"since": 86, "storages": storages}))
 

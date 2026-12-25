@@ -12,6 +12,7 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
 * unit u5 existing map {p1: 100, p2: 50} + lifetime_technical 30 [A] → written in A; in existing_schedule
 * unit u6 existing map only                                         → nothing; not in existing_schedule
 * unit u7 existing map + net_salvage_value 0                        → not in existing_schedule (salvage 0)
+* unit u8 existing an empty map + age_at_model_start 5              → not in existing_schedule (no period, no schedule)
 * connection c1 lifetime_technical 40 [A]                           → written in A
 * storage s1 lifetime_technical 10 + storage_nested_fix_method fix_quantity [A]
   → written on the storage class; storage_nested_method fix_quantity
@@ -23,6 +24,8 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
   scenario the forward binding wins)
   → nested_storage_start_at_plan_start names s1 only (s3: fix_price restarts nothing; s4: bind_forward_only in S
   and T, so it never restarts)
+* storage s5 storage_nested_fix_method fix_quantity and bind_within_period [B], a null storage_nested_fix_method [A]
+  → not named: the null hides fix_quantity in S, so s5 follows no plan
 """
 from __future__ import annotations
 
@@ -58,6 +61,8 @@ _VALUES = (
     ("unit", "u6", "existing", "A", _MAP),
     ("unit", "u7", "existing", "A", _MAP),
     ("unit", "u7", "net_salvage_value", "A", 0.0),
+    ("unit", "u8", "existing", "A", Map([], [], index_type=str, index_name="period")),
+    ("unit", "u8", "age_at_model_start", "A", 5.0),
     ("connection", "c1", "lifetime_technical", "A", 40.0),
     ("storage", "s1", "lifetime_technical", "A", 10.0),
     ("storage", "s1", "storage_nested_fix_method", "A", "fix_quantity"),
@@ -73,6 +78,9 @@ _VALUES = (
     ("storage", "s4", "storage_nested_fix_method", "A", "fix_quantity"),
     ("storage", "s4", "storage_binding_method", "A", "bind_forward_only"),
     ("storage", "s4", "storage_binding_method", "B", "bind_within_timeblock"),
+    ("storage", "s5", "storage_nested_fix_method", "B", "fix_quantity"),
+    ("storage", "s5", "storage_binding_method", "B", "bind_within_period"),
+    ("storage", "s5", "storage_nested_fix_method", "A", None),
 )
 _U2_PRINT = ("v86: lifetime_method not written for unit u2 [A]: scenario S takes its lifetime_method from B, which A "
              "would override. Set lifetime_method in A yourself (reinvest_automatic keeps the results).")
@@ -166,7 +174,9 @@ def test_storage_plan_renames(migrated) -> None:
     with open_database_mapping(url) as db:
         assert _values(db, "storage_nested_method") == {("storage", "s1", "A"): "fix_quantity",
                                                         ("storage", "s3", "A"): "fix_price",
-                                                        ("storage", "s4", "A"): "fix_quantity"}
+                                                        ("storage", "s4", "A"): "fix_quantity",
+                                                        ("storage", "s5", "B"): "fix_quantity",
+                                                        ("storage", "s5", "A"): None}
         plans = _values(db, "plans_to_lower_solve_periods")
         assert plans[("solve", "sa", "A")] == Array(["p1"])
         assert plans[("solve", "sb", "A")] == _TWO_D
@@ -283,13 +293,16 @@ def test_plan_follows_the_winning_method_and_rewrites_null_rows() -> None:
 def test_plan_start_needs_a_rolling_lower_solve_that_gets_plans() -> None:
     """The engine restarts a storage only in a rolling lower solve of a solve that hands it plans.  Scenario X =
     [a]: solve up contains low.  st: fix_usage, bind_within_solve.  Named when low is rolling_window and up hands
-    plans; not when low is a single solve, not when up hands no plans, not with the default bind_forward_only."""
+    plans; not when low is a single solve, not when up hands no plans (also where an empty list in b hides those of
+    a, scenario Y = [a, b]), not with the default bind_forward_only."""
     from flextool.update_flextool.db_migration.v86 import plan_start_storages
 
     nested, binding = {("st", "a"): "fix_usage"}, {("st", "a"): "bind_within_solve"}
     contains, scenarios = {("up", "a"): ["low"]}, {"X": ["a"]}
-    rolling, handed = {("low", "a"): "rolling_window"}, {("up", "a")}
+    rolling, handed = {("low", "a"): "rolling_window"}, {("up", "a"): True}
     assert plan_start_storages(nested, binding, contains, rolling, handed, scenarios) == ["st"]
     assert plan_start_storages(nested, binding, contains, {}, handed, scenarios) == []
-    assert plan_start_storages(nested, binding, contains, rolling, set(), scenarios) == []
+    assert plan_start_storages(nested, binding, contains, rolling, {}, scenarios) == []
+    assert plan_start_storages(nested, binding, contains, rolling, {**handed, ("up", "b"): False},
+                               {"Y": ["a", "b"]}) == []
     assert plan_start_storages(nested, {}, contains, rolling, handed, scenarios) == []
