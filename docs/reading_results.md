@@ -2,6 +2,9 @@
 
 A FlexTool run writes many result tables. This page says where to look first, in which order, and what the main tables and their units mean. [Model outputs](results.md) describes every result, and the [Results catalogue](results_catalogue.md) lists every table with its files, columns and units.
 
+!!! warning "Before you read the results"
+    In **Executed scenarios**, an orange scenario name means that FlexTool changed or ignored part of the input to run the model; hover the name to see what. Change the input until the name is no longer orange, and skim the run log too: its other warnings do not colour the name but can still matter. See [Check the warnings](tutorial.md#check-the-warnings).
+
 ## Where the results are
 
 - **Results viewer.** In the FlexTool window, **Results viewer…** in the side menu opens the viewer for the scenarios checked in **Executed scenarios**; the ▶ of a row there opens it on that scenario, also when the row is not checked. Its **Single** button shows the plots of one scenario and **Comparison** compares several; see [Result viewer](flextool_gui_interface.md#result-viewer). The viewer lists plots by title (*Loss of load (upward slack)*, *Capacity units*, …), not by the table names this page uses.

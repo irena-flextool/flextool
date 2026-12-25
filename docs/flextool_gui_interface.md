@@ -196,7 +196,7 @@ A row appears here as soon as a scenario produces a parquet result tree under `o
 A row's look says what its latest run left; hovering the row says why:
 
 - *No mark*: the run succeeded and nothing below applies.
-- *Orange name*: the run has warnings that change what the model did (an input value it ignored, a capacity margin met only by paying its penalty, …); the tooltip lists them. The same run's row in the [Execution jobs](#jobs-table-and-progress-pane) window is orange too. Notes and warnings that do not change the model leave the row as it is; they are in the run's log.
+- *Orange name*: the run has warnings that change what the model did (an input value it ignored, a capacity margin met only by paying its penalty, …); the tooltip lists them. The same run's row in the [Execution jobs](#jobs-table-and-progress-pane) window is orange too. Notes and warnings that do not change the model leave the row as it is; they are in the run's log. Change the input until the name is no longer orange; see [Check the warnings](tutorial.md#check-the-warnings).
 - *Italic name* (in the normal colour): the run's input file changed after the run. The tooltip gives the time of the run and of the file, and says that FlexTool cannot tell which scenarios the change affects: a change to one alternative marks every run of that file.
 - *Red, with ✗ in the check column*: the latest run failed, was stopped, or its run record could not be written; a run that failed before it wrote its result folder has a row too (until FlexTool is closed). Such a row cannot be checked, and its ▶ opens the run's log.
 - *Blue, with …*: the run is still going (or its record is being written). *Grey, with –*: the run succeeded but left no results of its own.

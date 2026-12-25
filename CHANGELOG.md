@@ -173,8 +173,9 @@
   when *Run with uncommitted changes?* is asked, and the slack plot in place of the empty Dispatch view.
   `install_gui.md` describes the first start (the template and example databases made in the folder, then the
   project dialog), the how-to pages the GUI path to their databases, and `reading_results.md` which tables need a
-  feature and where `summary_solve.csv` is.  A test checks that every bold control name of the GUI page and the
-  tutorial is in the window.
+  feature and where `summary_solve.csv` is.  The tutorial (after the first run, and at each later run) and
+  `reading_results.md` say to change the input until a scenario's name is no longer orange, and to skim the run log.
+  A test checks that every bold control name of the GUI page and the tutorial is in the window.
 - Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
   `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
   plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period

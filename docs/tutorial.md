@@ -101,6 +101,10 @@ Back in the FlexTool GUI:
 
     The viewer shows the scenarios that are checked in **Executed scenarios** when you press the button; a run that finishes is checked there automatically. While the viewer is open, the side-menu button reads **Update view scenarios**: press it after each new run to bring the new scenario into the viewer.
 
+### Check the warnings
+
+Before you read the results of a run, look at its scenario name in **Executed scenarios**. An orange name means that FlexTool changed or ignored part of your input to run the model; hover the name to see what. Change the input until the name is no longer orange: otherwise the results are not those of the model you meant. Also skim the run's log (click the progress beside the run button, or **Execution jobs…**): it has further warnings that do not make the name orange but can still matter. Neither check catches every mistake in the input, so read the results with care too.
+
 !!! info "Alternative order matters"
     Lower alternatives override higher ones if they touch the same parameter. *Test-scenario* uses *init_2day-test* below *init*, so the 2-day solve wins over *init*'s full-year solve — only 48 hours are solved.
 
@@ -142,7 +146,7 @@ Commit with **Ctrl-Enter**.
 
 In the Spine database editor's **Scenario tree**, click *Type new scenario name here...*, type *coal* and give it the alternatives *init*, *init_2day-test*, *west*, *coal* (in that order). Commit. In the FlexTool GUI:
 
-1. Press **Refresh** in **Input sources**, check *coal* in **Available scenarios** and click **Add checked scenarios to the execution list**.
+1. Press **Refresh** in **Input sources**, check *coal* in **Available scenarios** and click **Add 1 checked scenario to the execution list [F9]**. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)).
 2. When the run has finished, press **Update view scenarios** in the side menu (**Results viewer…** if you closed the viewer), choose **Comparison** and select *Test-scenario* and *coal* to compare them side by side. The coal scenario should show the coal plant doing most of the work and the upward slack falling sharply.
 
 ## Step 3 — Add a wind plant
@@ -182,7 +186,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. Press **Update view scenarios** and, in the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
+Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)). With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. Press **Update view scenarios** and, in the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
 
 ## Step 4 — Connect a three-node network
 
@@ -222,7 +226,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. Press **Update view scenarios**, and in the Results viewer:
+Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)). Press **Update view scenarios**, and in the Results viewer:
 
 - Choose **Comparison** and select all four executed scenarios — *Test-scenario*, *coal*, *wind*, *network*.
 - Watch the flows shift (*Flows: unit to node*, *Flows connection* and the slack plots): with a wider network and the *north* node providing the cheapest slack, you should see the model trade off transmission limits against slack penalty at *north*.
@@ -258,7 +262,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind_invest* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*, *wind_invest*. Commit, refresh and add it to the execution list. In the results:
+Create a scenario *wind_invest* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*, *wind_invest*. Commit, refresh and add it to the execution list. Check that the scenario's name in **Executed scenarios** is not orange (see [Check the warnings](#check-the-warnings)). In the results:
 
 - **Capacity.** The unit capacity table (`unit_capacity__d`) shows the *existing* capacity of *wind_plant*, the capacity *invested* and the *total*. The model builds wind until one more MW would save less in fuel and penalties than its annuity.
 - **Costs.** The annualized costs (`annualized_costs__d`) now have an *investment* category: in this one-year period, the annuity of the new capacity for its one year in the model, in M CUR.
