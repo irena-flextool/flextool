@@ -803,7 +803,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             from flextool.engine.preprocess.params import _derived as _drv_k1
             from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
             apply_piecewise_curves(flex_data, db_reader, provider)
-            # One-variable connections: an efficiency that is not a unit conversion is ignored (W-0591).
+            # One-variable connections: an efficiency that is not a unit conversion is not used.
             _drv_k1.apply_one_variable_efficiency(flex_data, db_reader, provider)
         elif _dump_hooks is not None:
             # Reader-less CSV reload: the reload's own seeds of the fields the overlay above writes.

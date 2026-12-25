@@ -12,7 +12,6 @@ import re
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool import run_warnings
 from flextool.spinedb_backend._backend import decode_value
 from flextool.input_derivation._validators._common import _RowsView, _first_bad, _parsed_then_evict, _pv_rows, _where
 from flextool.input_derivation._validators._time_facts import (
@@ -479,7 +478,7 @@ def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict
 
 def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] | None = None,
                               whole: "DatabaseTimeFacts | None" = None) -> None:
-    """Warn about time-series keys that are not a time step of any timeline; error when none of a value's are (#205).
+    """Stop the run on time-series keys that are not a time step of any timeline of the database (#205).
 
     The readers join a time series with the solve's time steps, so a key that is not a time step of a timeline is
     dropped without a word: hourly data on a 3 h timeline, a different year's stamps, a different case.  This check
@@ -488,13 +487,14 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
     refuses it first), against the steps of **all** the scenario's timelines (a database that keeps series for two
     timelines gives no noise):
 
-    - some keys of a value are off → one coded warning (W-0309) per (class, parameter) naming the entities; the
-      number of off keys and the first 5 go to its debug details;
-    - no time key of a value is on a timeline → :class:`FlexToolConfigError` (every value of it would be dropped
-      and the parameter would fall back to its default), naming the entity, the parameter, the alternative and the
-      first keys (up to 5 values shown), with a case or year hint when one applies;
+    - some keys of a value are no time step of any timeline of the database → :class:`FlexToolConfigError`
+      naming the entity, the parameter, the alternative, the number of such keys and the first 5 (input that
+      matches nothing); keys that are time steps of another scenario's timeline are normal and not reported;
+    - no time key of a value is on a timeline of the scenario → :class:`FlexToolConfigError` (every value of it
+      would be dropped and the parameter would fall back to its default), naming the entity, the parameter, the
+      alternative and the first keys (up to 5 values shown), with a case or year hint when one applies;
     - ... unless every key is a time step of a timeline that is not one of this scenario's (another alternative's
-      ``timestep_duration``): plain data of another scenario → a warning (W-0308; the value is not used).
+      ``timestep_duration``): plain data of another scenario, not used and not reported.
 
     The time levels are classified as the readers do (:func:`_time_levels`): a stochastic branch name or a period
     key is never checked; an unnamed level keyed by periods of another scenario is a period level (no value in
@@ -543,16 +543,13 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
         return _looks_like_time_keys(keys, step_forms)
 
     period_axis = _period_axis_params()
-    errors: list[str] = []
-    other_timeline_warnings: list[tuple[str, str, str]] = []  # (parameter, entity, details): W-0308
-    warnings: list[tuple[str, list[str], str]] = []           # (parameter, entities, details): W-0309
+    errors: list[str] = []           # no key on a timeline of the scenario
+    partial_errors: list[str] = []   # some keys on no timeline of the database
+    other: set[str] | None = None    # the time steps of the database's other timelines, read when needed
     for (cls, par) in TIME_AGGREGATION:
         allowed = PARAM_ALLOWED_SHAPES.get((cls, par))
         allowed_key = frozenset(allowed) if allowed else None
         hand_off = time_like if (cls, par) in period_axis else None
-        off_entities: list[str] = []
-        all_keys: dict[str, None] = {}
-        off_keys: dict[str, None] = {}
         for pv in _pv_rows(src, cls, par):
             if pv["type"] != "map":
                 continue
@@ -580,13 +577,8 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
             where = f"{cls} {entity!r} parameter {par!r} (alternative {pv['alternative_name']!r})"
             if len(off) == len(keys):
                 first = ", ".join(list(keys)[:3]) + (" ..." if len(keys) > 3 else "")
-                others = database.other_timelines_holding(keys)
-                if others is not None:
-                    names = ", ".join(f"{name!r} (alternative {alt!r})" for name, alt in others[:2])
-                    other_timeline_warnings.append(
-                        (f"{cls}.{par}", entity, f"alternative {pv['alternative_name']!r}: keys ({first}) are time "
-                         f"steps of timeline {names}, not a timeline of this scenario"))
-                    continue
+                if database.other_timelines_holding(keys) is not None:
+                    continue    # data of another scenario's timeline
                 if lower_steps is None:
                     lower_steps = {}
                     for s in timesteps:
@@ -595,27 +587,28 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
                     f"{where}: none of its {len(keys)} time keys ({first}) is a time step of a timeline."
                     + _off_keys_hint(list(keys), lower_steps, timelines, stored_as_time_series(src, pv["id"])))
                 continue
-            off_entities.append(entity)
-            all_keys.update(keys)
-            off_keys.update(dict.fromkeys(off))
-        if off_entities:
-            first = list(off_keys)[:5]
-            rest = len(off_keys) - len(first)
-            shown = ", ".join(first) + (f" and {rest} more" if rest else "")
-            warnings.append(
-                (f"{cls}.{par}", off_entities,
-                 f"{len(off_keys)} of {len(all_keys)} distinct time keys are not time steps of any timeline "
-                 f"({shown}). {_timelines_text(timelines)}"))
+            if other is None:
+                other = set(other_steps())
+            unmatched = [k for k in off if k not in other]
+            if unmatched:
+                first = ", ".join(unmatched[:5]) + (f" and {len(unmatched) - 5} more" if len(unmatched) > 5 else "")
+                verb = "is not a time step" if len(unmatched) == 1 else "are not time steps"
+                partial_errors.append(f"{where}: {len(unmatched)} of its {len(keys)} time keys {verb} of any timeline "
+                                      f"({first}).")
+    blocks: list[str] = []
+    timeline_list = ", ".join(f"{name}: {_span(steps)}" for name, steps in list(timelines.items())[:3])
     if errors:
         more = f" (+{len(errors) - 5} more)" if len(errors) > 5 else ""
-        timeline_list = ", ".join(f"{name}: {_span(steps)}" for name, steps in list(timelines.items())[:3])
-        raise FlexToolConfigError(
+        blocks.append(
             "Time series with no key on a timeline: " + " ".join(errors[:5]) + more
             + f" (timelines {timeline_list}). Rename the keys to time steps of a timeline, or remove the value.")
-    for parameter, entity, details in other_timeline_warnings:
-        run_warnings.warn("W-0308", entity, parameter=parameter, details={entity: details})
-    for parameter, entities, details in warnings:
-        run_warnings.warn_grouped("W-0309", entities, parameter=parameter, details=f"{parameter}: {details}")
+    if partial_errors:
+        more = f" (+{len(partial_errors) - 5} more)" if len(partial_errors) > 5 else ""
+        blocks.append(
+            "Time series with keys that are not time steps: " + " ".join(partial_errors[:5]) + more
+            + f" {_timelines_text(timelines)} Rename the keys to time steps of a timeline, or remove them.")
+    if blocks:
+        raise FlexToolConfigError("\n".join(blocks))
 
 
 # A nested level in a Map's database JSON (a map value inside the outer map's data).

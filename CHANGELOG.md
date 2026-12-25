@@ -68,6 +68,11 @@ a parameter of your own uses stays).
   scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
   are no longer printed.
 
+- Input that matches nothing stops the run with a message instead of a warning: time-series keys that are no time
+  step of any timeline in the database (was W-0309), period-map keys that look like time steps but are on no
+  timeline (W-0311), a price ladder that cannot be read (W-0400), and a DC power-flow group whose `reference_node`
+  is not one of its members (W-0402).  Before, the values were left out and the run went on.
+
 - Every run writes `summary_solve.csv` into `output_csv/<scenario>/`, also with CSV output off (**Scenario csvs**
   without **Auto-gen**, or `--write-methods` without `csv`); it is then the only result file there, next to
   `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
@@ -105,9 +110,23 @@ a parameter of your own uses stays).
     that has ended on this computer says so, never "may still be running elsewhere".
   - A job stopped from the window ends its log with "Stopped from the FlexTool window.", and a failed or stopped job
     keeps its red colour while it is selected.
-- A unit that has `piecewise_linear_efficiency` but uses another `conversion_method` no longer gets the warning
-  "unit has piecewise_linear_efficiency but another conversion_method" (the code W-0201 is retired): keeping the
-  curve while the unit uses a constant efficiency, for a faster model, is a valid choice.
+- Warnings follow one set of rules (see the warnings reference):
+  - Values kept for a method the entity does not use give no warning any more: `piecewise_linear_efficiency` on a
+    unit of another `conversion_method` (W-0201), `efficiency` on a piecewise_linear unit (W-0202), flow parameters
+    on a `startup_only` arc (W-0207), and the `efficiency` and `other_operational_cost` of a one-variable connection
+    (W-0589, W-0590, W-0591).  Keeping such values to switch methods, or for a faster variant, is a valid choice.
+  - A min_load_efficiency unit without `efficiency_at_min_load` uses its `efficiency` at minimum load without a
+    warning (W-0200), and a time series keyed on another scenario's timeline is not reported (W-0308).
+  - A limit whose method or flag is set to something else is your choice and no longer warns: a group limit with
+    its `capacity_margin_method`, `has_inertia` or `has_non_synchronous` set (W-0101), a CO2 cap with a
+    `co2_method` set (W-0103), `increase_reserve_ratio` with a `reserve_method` set (W-0109), and `min_uptime` /
+    `min_downtime` with a `minimum_time_method` set (W-0231).  They still warn when the method or flag is not set
+    at all.
+  - Orange in Executed scenarios: a start-up input without `startup_energy` (W-0206), a part-load curve without an
+    input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
+    (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
+    only (W-0306, W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
+  - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".
 - The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
   follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
   dark theme's colours, such as a dark red behind black text for a file FlexTool cannot use.

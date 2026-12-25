@@ -1,11 +1,14 @@
 """A one-variable connection (``no_losses_no_variable_cost``, DC power-flow lines) has one signed flow (package K).
 
-* ``other_operational_cost`` is ignored (it would be a cost one way and a revenue the other): the LP and the
-  objective are those without it, with W-0590 once per solve.
-* ``efficiency`` ≠ 1 cannot be a loss (it would be a gain in the reverse direction).  It is ignored (slope 1,
-  W-0591) on a DC power-flow line and when the two nodes share a ``unit_of_measure`` or either has none; between
-  nodes in different units it is a conversion, the same in both directions: the forward flow takes f · slope from
-  the source and the reverse flow gives f · slope back there (W-0589).
+* ``other_operational_cost`` is not used (it would be a cost one way and a revenue the other): the LP and the
+  objective are those without it.
+* ``efficiency`` ≠ 1 cannot be a loss (it would be a gain in the reverse direction).  It is not used (slope 1) on a
+  DC power-flow line and when the two nodes share a ``unit_of_measure`` or either has none; between nodes in
+  different units it is a conversion, the same in both directions: the forward flow takes f · slope from the source
+  and the reverse flow gives f · slope back there.
+
+These values are kept for the connection's other transfer methods, so no run warns about them (W-0589, W-0590 and
+W-0591 are retired): ``_no_warning`` checks that none of them is given.
 
 The model is ``lossless_2way`` of ``tests.json``: ``ll`` (200 MW) between lw and le, lw exports 100 MW at t0001
 and imports 100 MW at t0002.
@@ -43,6 +46,10 @@ def _solve(tmp_path_factory, alt: str, efficiency: float, cost: float | None, ex
     return steps, got
 
 
+def _no_warning(got) -> None:
+    assert not [c for c in got.calls if c.code in ("W-0589", "W-0590", "W-0591")], got.calls
+
+
 def _lp(step) -> tuple[dict, dict]:
     """(nodeBalance_eq rows, objective coefficients by column) of the step's LP."""
     pb = build(step.flex_data)
@@ -52,17 +59,16 @@ def _lp(step) -> tuple[dict, dict]:
 
 def test_variable_cost_is_ignored(tmp_path_factory) -> None:
     """With other_operational_cost 5 the LP (balance rows and objective coefficients) and the objective are
-    those without a cost (before: 5 · Δt on the forward flow only, objective 2.19e9 with efficiency 0.5); one
-    W-0590 names ll, no W-0589 with efficiency 1."""
+    those without a cost (before: 5 · Δt on the forward flow only, objective 2.19e9 with efficiency 0.5); no
+    warning."""
     with_cost, got = _solve(tmp_path_factory, "k_cost", 1.0, 5.0)
     without, got0 = _solve(tmp_path_factory, "k_nocost", 1.0, None)
     a, b = list(with_cost.values())[-1], list(without.values())[-1]
     assert _lp(a) == _lp(b)
     assert a.solution.obj == pytest.approx(b.solution.obj, abs=1e-6)
     assert a.flex_data.p_pdt_varCost_process is None
-    assert [c.names for c in got.calls if c.code == "W-0590"] == [["ll"]]
-    assert not [c for c in got.calls + got0.calls if c.code == "W-0589"]
-    assert not [c for c in got0.calls if c.code == "W-0590"]
+    _no_warning(got)
+    _no_warning(got0)
 
 
 @pytest.mark.parametrize("efficiency", [0.5, 2.0])
@@ -70,7 +76,7 @@ def test_efficiency_is_the_same_conversion_both_ways(tmp_path_factory, efficienc
     """Nodes in different units: at lw (the source) the forward flow takes 200 / efficiency per unit and the reverse
     flow gives the same back; at le (the sink) both are ±200.  So the net transfer is one signed flow and sending
     the same amount both ways changes no node (before: the reverse flow gave 200 at lw, with efficiency 2 a free
-    100 MW there).  One W-0589 names ll with its efficiency."""
+    100 MW there).  No warning: the conversion is how the method reads the efficiency."""
     steps, got = _solve(tmp_path_factory, f"k_eff_{int(efficiency * 10)}", efficiency, None, UNITS)
     rows, _obj = _lp(list(steps.values())[-1])
     for t in ("t0001", "t0002"):
@@ -79,25 +85,20 @@ def test_efficiency_is_the_same_conversion_both_ways(tmp_path_factory, efficienc
         fwd, back = f"v_flow[ll,lw,le,p2020,{t}]", f"v_flow_back[ll,lw,le,p2020,{t}]"
         assert lw[fwd] == pytest.approx(-200.0 / efficiency) and lw[back] == pytest.approx(200.0 / efficiency)
         assert le[fwd] == pytest.approx(200.0) and le[back] == pytest.approx(-200.0)
-    calls = [c for c in got.calls if c.code == "W-0589"]
-    assert [c.names for c in calls] == [["ll"]]
-    assert got.detail("W-0589", "ll") == f"efficiency {efficiency:g}"
+    _no_warning(got)
 
 
-def test_warnings_once_per_rolling_solve(tmp_path_factory) -> None:
-    """A rolling solve of two rolls prints each warning once (the rolls count as one solve)."""
+def test_no_warning_in_a_rolling_solve(tmp_path_factory) -> None:
+    """A rolling solve of two rolls with efficiency 0.5 and cost 5 on ll: no warning in any roll."""
     steps, got = _solve(tmp_path_factory, "k_roll", 0.5, 5.0, ROLLING)
     assert len(steps) >= 2, list(steps)
-    for code in ("W-0591", "W-0590"):
-        lines = [line for line in got.lines() if line.endswith(f"[{code}]")]
-        assert len(lines) == 1, (code, got.lines())
-        assert "'ll'" in lines[0], lines
+    _no_warning(got)
 
 
 def test_dc_power_flow_line_cost_and_efficiency_are_ignored(tmp_path_factory) -> None:
     """A line of a dc_power_flow_with_angles group is a one-variable connection too: its other_operational_cost
-    is dropped with W-0590, and its efficiency is ignored (slope 1, W-0591) even between nodes in different
-    units.  The line has the reactance a DC power-flow line needs (0.1 p.u.)."""
+    is dropped and its efficiency is not used (slope 1) even between nodes in different units, without a warning.
+    The line has the reactance a DC power-flow line needs (0.1 p.u.)."""
     ents = [["group", "gdc", None], ["group__node", ["gdc", "west"], None], ["group__node", ["gdc", "north"], None]]
     vals = [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")],
             ["connection", "west_north", "reactance", b64(0.1, "float")],
@@ -109,8 +110,7 @@ def test_dc_power_flow_line_cost_and_efficiency_are_ignored(tmp_path_factory) ->
         url, scen = make_db(tmp_path_factory, alt="k_dcpf", values=vals, entities=ents,
                             base_chain=["init", "west", "coal", "wind", "network"])
         steps = run(tmp_path_factory, url, scen)
-    assert "west_north" in got.names("W-0590")
-    assert "west_north" in got.names("W-0591") and "west_north" not in got.names("W-0589")
+    _no_warning(got)
     for step in steps.values():
         slope = step.flex_data.p_slope.frame.filter(pl.col("p").cast(pl.Utf8) == "west_north")
         assert slope.height > 0 and (slope.get_column("value") == 1.0).all()
@@ -121,8 +121,8 @@ def test_dc_power_flow_line_cost_and_efficiency_are_ignored(tmp_path_factory) ->
 @pytest.mark.parametrize("units", [None, "same", "one"], ids=["no_units", "same_units", "one_unit"])
 def test_efficiency_without_a_unit_conversion_is_ignored(tmp_path_factory, units: str | None) -> None:
     """Efficiency 0.98 between nodes without units, in the same unit, or with a unit on one node only: the LP and
-    the objective are those of efficiency 1 (the reverse flow cannot gain what the forward flow loses); one W-0591
-    names ll with the ignored efficiency, no W-0589."""
+    the objective are those of efficiency 1 (the reverse flow cannot gain what the forward flow loses); no
+    warning."""
     extra = {None: [], "same": [["node", "lw", "unit_of_measure", b64("t", "str")],
                                 ["node", "le", "unit_of_measure", b64(" t", "str")]],
              "one": [["node", "le", "unit_of_measure", b64("t", "str")]]}[units]
@@ -131,9 +131,7 @@ def test_efficiency_without_a_unit_conversion_is_ignored(tmp_path_factory, units
     a, b = list(lossy.values())[-1], list(unit.values())[-1]
     assert _lp(a) == _lp(b)
     assert a.solution.obj == pytest.approx(b.solution.obj, abs=1e-9)
-    assert [c.names for c in got.calls if c.code == "W-0591"] == [["ll"]]
-    assert got.detail("W-0591", "ll") == "efficiency 0.98"
-    assert not [c for c in got.calls if c.code == "W-0589"]
+    _no_warning(got)
 
 
 #: A ring lw → le → lx → lw of one-variable connections (ll of the fixture, l2, l3).
@@ -160,8 +158,7 @@ def test_a_ring_cannot_circulate_energy(tmp_path_factory, efficiency: float) -> 
                 by_column[col] = by_column.get(col, 0.0) + val
     assert {col.split("[")[1].split(",")[0] for col in by_column} == {"ll", "l2", "l3"}
     assert all(v == pytest.approx(0.0, abs=1e-9) for v in by_column.values()), by_column
-    if efficiency != 1.0:
-        assert sorted(got.names("W-0591")) == ["l2", "l3", "ll"]
+    _no_warning(got)
 
 
 def test_results_match_the_objective(tmp_path_factory) -> None:

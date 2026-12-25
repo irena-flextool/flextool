@@ -4,7 +4,6 @@ and the one-variable efficiency of two-way connections."""
 from __future__ import annotations
 
 import contextvars
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -19,7 +18,6 @@ if TYPE_CHECKING:
 
 from flextool.engine.preprocess.params._derived._scope import (
     _enums,
-    _read_active_solve,
     _try_entities,
     _try_param,
     _try_param_explicit,
@@ -237,12 +235,12 @@ def process_output_flows(source: "InputSource",
 
 
 def one_variable_efficiency_ignored(source: "InputSource", classified: pl.DataFrame | None = None) -> set[str]:
-    """The one-variable connections (``method_2way_1var_off``) whose ``efficiency`` is ignored (W-0591).
+    """The one-variable connections (``method_2way_1var_off``) whose ``efficiency`` is not used.
 
     One signed flow cannot model losses: a loss one way would be a gain the other way.  So the efficiency is
     ignored on a line of a ``dc_power_flow_with_angles`` group, and on a ``no_losses_no_variable_cost``
     connection unless both its nodes have an explicit ``unit_of_measure`` and the two differ (then it is a unit
-    conversion, the same both ways: W-0589).
+    conversion, the same both ways).
     """
     if classified is None:
         classified = process_methods()
@@ -283,7 +281,8 @@ def _one_variable_slope_in_provider(provider, ignored: set[str]) -> None:
 def apply_one_variable_efficiency(flex_data: object, source: "InputSource", provider=None) -> None:
     """The load-boundary step of K-1: ``p_slope`` is 1 on the one-variable connections whose efficiency is
     ignored (:func:`one_variable_efficiency_ignored`), so the LP and the results are those of efficiency 1 on
-    every path (single, rolling, synthetic sub-solves); W-0591 once per solve names those with an efficiency ≠ 1.
+    every path (single, rolling, synthetic sub-solves).  The efficiency is a value of the connection's other
+    methods, so it is not reported.
     """
     slope = getattr(flex_data, "p_slope", None)
     if slope is None:
@@ -299,10 +298,3 @@ def apply_one_variable_efficiency(flex_data: object, source: "InputSource", prov
         return
     flex_data.p_slope = Param(slope.dims, frame.with_columns(
         value=pl.when(hit).then(pl.lit(1.0)).otherwise(pl.col("value"))), name=slope.name)
-    details = {str(p): f"efficiency {lo:g}" if lo == hi else f"efficiency {lo:g} to {hi:g}"
-               for p, lo, hi in changed.group_by(pl.col("p").cast(pl.Utf8))
-               .agg((1.0 / pl.col("value")).min().alias("lo"), (1.0 / pl.col("value")).max().alias("hi"))
-               .sort("p").iter_rows()}
-    from flextool import run_warnings
-    solve = _read_active_solve(Path("."), provider=provider) if provider is not None else None
-    run_warnings.warn_grouped("W-0591", list(details), solve=solve, details=details)

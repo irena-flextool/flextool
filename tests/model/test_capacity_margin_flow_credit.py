@@ -364,14 +364,15 @@ def test_share_constant_equals_period_map_in_a_stochastic_solve(tmp_path_factory
 # ─── input checks ────────────────────────────────────────────────────────
 
 
-def test_capacity_margin_on_a_relative_of_peak_demand_group_is_reported_ignored(tmp_path_factory) -> None:
-    """``capacity_margin`` on a relative_of_peak_demand group is not its margin; the run says so (W-0101)."""
+def test_capacity_margin_on_a_relative_of_peak_demand_group_is_a_parallel_value(tmp_path_factory) -> None:
+    """``capacity_margin_absolute`` on a group whose capacity_margin_method is explicitly relative_of_peak_demand is a
+    value kept for the other method: not its margin, and no warning (W-0101 is for a method that is not set)."""
     from tests._support.coded_warnings import capture_coded
 
     with capture_coded() as got:
         _shortfall(tmp_path_factory, "P_warn", BASE, [["group", "cm", "capacity_margin_relative", sc(0.1)]], [],
                    ["west"], margin=300.0, method="relative_of_peak_demand")
-    assert got.names("W-0101", limit="capacity_margin_absolute") == ["cm"]
+    assert "W-0101" not in got.codes()
 
 
 def test_balance_within_period_node_in_a_capacity_margin_group_is_an_error(tmp_path_factory) -> None:

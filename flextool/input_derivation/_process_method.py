@@ -338,8 +338,8 @@ def _list_lacks_min_uptime(backend) -> bool:
 
 def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gated: dict[str, list[str]],
                                methods: dict[str, str], explicit: set[str], online: set[str]) -> None:
-    """W-0231: the units with a minimum time above 0 that their ``minimum_time_method`` does not enable.  An
-    explicit ``none`` is a deliberate switch-off and gives no warning, except on a corrupted list or for a unit
+    """W-0231: the units with a minimum time above 0 and no ``minimum_time_method`` value (a forgotten switch).  An
+    explicit ``minimum_time_method`` is a choice and gives no warning, except on a corrupted list or for a unit
     the database upgrade could not decide (the marker ``minimum_time_method_written``)."""
     missing = {name: [u for u in times[name] if u not in gated[name]] for name in times}
     if not any(missing.values()):
@@ -350,7 +350,7 @@ def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gate
     corrupted = _list_lacks_min_uptime(backend)
     details: dict[str, str] = {}
     for unit in dict.fromkeys(u for name in times for u in missing[name]):
-        if methods[unit] == "none" and unit in explicit and not corrupted and unit not in undecided:
+        if unit in explicit and not corrupted and unit not in undecided:
             continue
         method = (methods[unit] if unit in explicit else "none (not set)" if methods[unit] == "none"
                   else f"{methods[unit]} (default)")

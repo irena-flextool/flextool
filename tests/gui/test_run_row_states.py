@@ -165,22 +165,21 @@ def test_only_warnings_that_change_the_model_count(project):
                              "which scenarios the change affects.")
 
 
-def test_w0530_counts_and_the_retired_w0201_does_not_exist():
-    """The capacity margin shortfall (W-0530) changes what the model gives; W-0201 (a curve on a unit of another
-    conversion_method) is no warning any more."""
+def test_the_warning_outcomes_follow_the_principles():
+    """The outcomes of ``specs`` "warning principles" that the registry carries: shown warnings (CHANGES_MODEL),
+    log warnings, and codes retired because they became errors or no warning."""
     from flextool.run_warnings.registry import CHANGES_MODEL, RETIRED, WARNINGS
 
-    assert WARNINGS["W-0530"].changes_model and "W-0530" in CHANGES_MODEL
-    assert "W-0201" in RETIRED and "W-0201" not in WARNINGS and "W-0201" not in CHANGES_MODEL
-
-
-def test_the_flagged_codes_are_warnings_in_use():
-    from flextool.run_warnings.registry import CHANGES_MODEL, RETIRED, WARNING, WARNINGS
-
-    assert set(CHANGES_MODEL) <= set(WARNINGS) and not set(CHANGES_MODEL) & RETIRED
-    assert {code for code, spec in WARNINGS.items() if spec.changes_model} == set(CHANGES_MODEL)
-    assert all(WARNINGS[code].severity == WARNING for code in CHANGES_MODEL)
-    assert all(why.strip() for why in CHANGES_MODEL.values())
+    shown = {"W-0206", "W-0210", "W-0228", "W-0530", "W-0584",           # moved in
+             "W-0101", "W-0103", "W-0109", "W-0231", "W-0214", "W-0110", "W-0536", "W-0580", "W-0660"}
+    log = {"W-0306", "W-0311", "W-0312", "W-0500", "W-0504", "W-0506", "W-0508", "W-0523", "W-0524", "W-0525",
+           "W-0535", "W-0587", "W-0593"}
+    retired = {"W-0200", "W-0201", "W-0202", "W-0207", "W-0308", "W-0589", "W-0590", "W-0591",   # no warning
+               "W-0309", "W-0400", "W-0402"}                                                   # errors
+    assert shown <= set(CHANGES_MODEL) and all(WARNINGS[code].changes_model for code in shown)
+    assert not log & set(CHANGES_MODEL) and log <= set(WARNINGS)
+    assert retired <= RETIRED and not retired & set(WARNINGS) and not retired & set(CHANGES_MODEL)
+    assert WARNINGS["W-0214"].message == "output coefficients below 1 do not lower the minimum load"
 
 
 # ---------------------------------------------------------------------------

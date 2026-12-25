@@ -262,7 +262,7 @@ def _stub_a20_passes(monkeypatch, calls: list, *,
     monkeypatch.setattr(_ex, "apply_existing_chain",
                         _record("10_existing"))
     for _reader in (_drv._scope, _drv._existing_capacity, _drv._invest_apply, _drv._ladder, _drv._process_flows,
-                    _drv._process_method, _drv._storage, _drv._time):
+                    _drv._storage, _drv._time):
         monkeypatch.setattr(_reader, "_read_active_solve",
                             lambda workdir, *, provider=None: active_solve)
 

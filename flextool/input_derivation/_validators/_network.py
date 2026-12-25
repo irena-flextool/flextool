@@ -133,19 +133,24 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     (``capacity_margin_relative``) / ``has_inertia`` is ``yes`` / ``has_non_synchronous`` is ``yes``, and
     nowhere else.  Warnings (``db`` is scenario-filtered):
 
-    * a non-zero limit on a group without its method / flag: the limit is ignored;
+    * a non-zero limit on a group whose method / flag is not set at all (a forgotten switch): the limit is
+      ignored.  A method / flag set explicitly to another value is a choice and is not reported;
     * the method / flag on a group with no limit value at all: the model reads the limit as 0.  An
       explicit 0 is a deliberate input and is not reported.
-    * ``co2_max_period`` / ``co2_max_total`` (any value, 0 included: a cap of 0 is a limit) on a group whose
-      ``co2_method`` has no period / total cap: the limit is ignored.  The reverse (a capping method without
+    * ``co2_max_period`` / ``co2_max_total`` (any value, 0 included: a cap of 0 is a limit) on a group without a
+      ``co2_method`` value, whose default has no period / total cap: the limit is ignored.  An explicit
+      ``co2_method`` without that cap is a choice and is not reported.  The reverse (a capping method without
       the value) is an error of the parameter read (``params/_direct.require_co2_cap_values``).
     """
     for limit, flag, on in _GROUP_LIMIT_FLAGS:
         flagged = _entities_with_value(db, "group", flag, on)
+        flag_set = {pv["entity_byname"][0]
+                    for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=flag)
+                    if pv["type"] is not None}
         values = _explicit_values(db, "group", limit)
         for g in sorted(values):
-            if g not in flagged and any(v != 0.0 for v in values[g]):
-                run_warnings.warn("W-0101", g, limit=limit, details={g: f"{flag} is not {on}"})
+            if g not in flag_set and any(v != 0.0 for v in values[g]):
+                run_warnings.warn("W-0101", g, limit=limit, details={g: f"{flag} is not set"})
         for g in sorted(flagged - set(values)):
             run_warnings.warn("W-0102", g, limit=limit,
                               details={g: f"{flag} = {on}: {_GROUP_LIMIT_ABSENT[limit]}"})
@@ -156,7 +161,9 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     for limit, capping, kind in (("co2_max_period", CO2_MAX_PERIOD_METHODS, "period"),
                                  ("co2_max_total", CO2_MAX_TOTAL_METHODS, "total")):
         for g, alt in sorted(_explicit_value_alternatives(db, "group", limit).items()):
-            method = methods.get(g, "none" if default is None else str(default))
+            if g in methods:
+                continue    # an explicit co2_method: a choice
+            method = "none" if default is None else str(default)
             if method not in capping:
                 run_warnings.warn("W-0103", g, limit=limit,
                                   details={g: f"{limit} {_where(alt, None)}, co2_method '{method}' (no {kind} cap)"})
@@ -771,19 +778,20 @@ def validate_connection_startup(db, provider) -> None:
 
 
 def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
-    """Warn once per reserve group with an ``increase_reserve_ratio`` but no dynamic ``reserve_method``.
+    """Warn once per reserve group with an ``increase_reserve_ratio`` but no ``reserve_method`` value.
 
     The group ratio adds the demand of the group's nodes to the dynamic requirement only
-    (``model._reserve.group_demand_requirement``); with any other method (or none) it is ignored.
+    (``model._reserve.group_demand_requirement``); with any other method it is ignored.  A ``reserve_method`` set
+    explicitly is a choice and is not reported; without one (the ratio's switch forgotten) the run warns.
     ``db`` is scenario-filtered; a ratio of 0 changes nothing and is not reported.
     """
-    from flextool.engine.preprocess._reserve_methods import RESERVE_DYNAMIC_METHODS
 
     methods = {
         tuple(pv["entity_byname"]): pv["parsed_value"]
         for pv in db.find_parameter_values(
             entity_class_name="reserve__upDown__group", parameter_definition_name="reserve_method",
         )
+        if pv["type"] is not None
     }
     for pv in db.find_parameter_values(
         entity_class_name="reserve__upDown__group", parameter_definition_name="increase_reserve_ratio",
@@ -793,9 +801,9 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         if not any(v != 0.0 for v in _numeric_values(pv["parsed_value"])):
             continue
         key = tuple(pv["entity_byname"])
-        if methods.get(key) in RESERVE_DYNAMIC_METHODS:
-            continue
-        run_warnings.warn("W-0109", key, details={key: f"reserve_method {methods.get(key)}"})
+        if key in methods:
+            continue    # an explicit reserve_method: a choice
+        run_warnings.warn("W-0109", key, details={key: "reserve_method is not set"})
 
 
 def validate_reserve_links_without_max_share(db) -> None:

@@ -18,6 +18,7 @@ emitters, solve orchestration, handoff) are in [engine.md](engine.md).
 | Scaling / solve acceptance | [Numerical scaling](#numerical-scaling), [Scaling range guard](#scaling-range-guard), [Solve acceptance](#solve-acceptance) |
 | Options, env vars, threads, solver files | [Runtime options](#runtime-options), [Solver layout](#solver-layout), [solver option trust](../solvers/option_trust_internals.md) |
 | Tests and fixtures | [Test layout](#test-layout-and-fixture-architecture), [testing.md](testing.md) |
+| Add a warning or an input check | [Run warnings: when to warn](#run-warnings-when-to-warn) |
 | GUI / AI assistant | [gui](#flextoolgui-tkinter-desktop-application), [assistant.md](assistant.md) |
 
 ## Project Purpose
@@ -981,6 +982,44 @@ folder in a session (`scenario_lists.later_results_warnings`), the assistant's r
 `results_warning` and `run_notes` adds it to every result read, and the two readers above log it.
 
 `ExecutionManager` also starts at most one job per output folder at a time (`_pick_next_pending`).
+
+## Run warnings: when to warn
+
+A check of the input or of a solve has four outcomes.  `flextool/run_warnings/registry.py` holds the codes (its
+docstring says where each range lives and how to add one); retired codes stay in `RETIRED`.
+
+| Outcome | How | The user sees |
+|---|---|---|
+| Error | `FlexToolConfigError` (no code) | the run stops with the message |
+| Shown warning | a code in `CHANGES_MODEL` (with why) | the scenario name is orange in Executed scenarios; the hover lists it |
+| Log warning | a code, not in `CHANGES_MODEL` | the line in the run log only |
+| No warning | nothing | nothing |
+
+Pick the outcome by these rules (agreed with the owner, December 2026):
+
+- **A value of a method the entity does not use → no warning.**  Values kept for another method (a curve on a
+  constant-efficiency unit, flow parameters on a `startup_only` arc, the efficiency of a one-variable connection)
+  are the user's way to switch methods.
+- **An explicit choice → no warning; the same effect from a missing input → shown warning.**  Read whether the
+  method or flag has an authored value (`find_parameter_values` with `type` not None), not only its effective
+  value: a limit whose switch is not set at all is a forgotten switch (W-0101, W-0103, W-0109, W-0231).
+- **A method without a value it needs → error**, unless a natural default exists (then no warning: a flat
+  part-load curve) or the default is 0 and changes the results (then a shown warning: W-0102, W-0206).
+- **Input that matches nothing → error**: keys that are no period or time step of any timeline in the database,
+  a reference node outside its group, a value that cannot be read in its documented shape.  Keys of another
+  scenario's periods or timelines are normal: no warning.
+- **Something the user defined is left out → shown** (a connection without nodes, a process without a method, a
+  storage without a node).  **Only slack can balance a node → shown.**  **Missing data read as 0 where it changes
+  the results → shown.**
+- **A combination that cannot have an effect → shown** when the fix is easy and makes the model clearer (W-0213,
+  W-0224, W-0505, W-0522).
+- **A natural consequence of the time structure or horizon → log** (an investment that would start after the
+  horizon, forecasts no solve fans out at, a look-back cut at a solve start).
+- **Inputs that contradict each other numerically → shown.**  **A solve that did not deliver what was asked →
+  shown** (a capacity margin paid as penalty, a Benders final solve that failed).
+- **Advice** (a likely mistake that the model follows as given, units of measure, plots, numerics) → log.
+- A message says what the run does now, never what an earlier FlexTool did.  A warning that exists only because a
+  default is impractical is a reason to change the default at the next schema change.
 
 ## AI assistant tools
 

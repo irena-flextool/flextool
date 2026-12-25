@@ -41,11 +41,9 @@ def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
     * ``efficiency_at_min_load`` not above 0 (the fuel use at minimum load would be infinite);
     * ``min_load`` not below 1 (the curve between minimum and full load would have no length).
 
-    Warning: a unit with a ``min_load`` value above 0 in any value (over the whole database, not one solve) and no
-    ``efficiency_at_min_load``.  Such a unit uses its ``efficiency`` at minimum load too (a flat curve: the fuel
-    use is output / efficiency, as with constant_efficiency, while the minimum load still applies).  Cells that an
-    ``efficiency_at_min_load`` map leaves out get the efficiency in the same way, without a warning.  ``db`` is
-    scenario-filtered.
+    A unit without ``efficiency_at_min_load`` uses its ``efficiency`` at minimum load too (a flat curve: the fuel
+    use is output / efficiency, as with constant_efficiency, while the minimum load still applies): a natural
+    default, so no warning.  ``db`` is scenario-filtered.
     """
     mle = _entities_with_value(db, "unit", "conversion_method", "min_load_efficiency")
     if not mle:
@@ -61,8 +59,6 @@ def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
                           "min_load_efficiency unit (use constant_efficiency for a unit that only runs at full load)")
     if errors:
         raise FlexToolConfigError("min_load_efficiency inputs: " + "; ".join(errors) + ".")
-    with_min_load = {u for u, vals in min_load.items() if any(v > 0.0 for v in vals)}
-    run_warnings.warn_grouped("W-0200", sorted((mle & with_min_load) - set(eta_min)))
 
 
 def _has_time_level(parsed, timesteps: set[str]) -> bool:
@@ -175,13 +171,12 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     engine reader's.
 
     Warnings: W1 a curve whose efficiency rises from the first point to the second (online variables) with a
-    ``min_load`` below its first point (none = 0); W2 ``efficiency`` / ``efficiency_at_min_load`` without a time
-    level on a piecewise_linear unit (not used); W7 a multi-line unit with an input item the input can meet by
+    ``min_load`` below its first point (none = 0); W7 a multi-line unit with an input item the input can meet by
     burning above the curve (:func:`_piecewise_w7_items`) or an input commodity with a negative price or
     co2_content (:func:`_piecewise_w7_values`).  W3 (auto start-ups) is the classifier's
-    (``_process_method.derive_process_method``), W4 :func:`validate_startup_inputs`'.  A
-    ``piecewise_linear_efficiency`` on a unit of another conversion_method is not checked: keeping the curve while
-    using a constant efficiency (a faster model) is a valid choice.
+    (``_process_method.derive_process_method``), W4 :func:`validate_startup_inputs`'.  Values of another method
+    are not reported (they are kept for that method): ``efficiency`` / ``efficiency_at_min_load`` without a time
+    level on a piecewise_linear unit, and ``piecewise_linear_efficiency`` on a unit of another conversion_method.
     """
     from flextool.engine.input._piecewise_curve import curves_by_unit, piecewise_unit_flags, rises_first, segment
     from flextool.input_derivation._piecewise import parse_piecewise_curves
@@ -201,7 +196,6 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     for unit in pw:
         errors.extend(curves.errors.get(unit, []))
     _periods, timesteps = _period_and_timestep_names(db)
-    authored_eff: dict[str, list[str]] = {}
     for par in ("efficiency", "efficiency_at_min_load"):
         for pv in db.find_parameter_values(entity_class_name="unit", parameter_definition_name=par):
             unit = pv["entity_byname"][0]
@@ -210,8 +204,6 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
             if par == "efficiency" and _has_time_level(pv["parsed_value"], timesteps):
                 errors.append(f"unit '{unit}': a piecewise_linear unit cannot have a time-varying efficiency; its "
                               "curve is piecewise_linear_efficiency (efficiency is not used)")
-            else:
-                authored_eff.setdefault(unit, []).append(par)
     only = startup_only_arcs(db)
     inputs = {u: [n for n in nodes if (u, n) not in only] for u, nodes in _arcs(db, "unit__inputNode").items()}
     outputs = _arcs(db, "unit__outputNode")
@@ -221,10 +213,6 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     if errors:
         raise FlexToolConfigError("piecewise_linear inputs: " + "; ".join(errors) + ".")
 
-    for unit in pw:
-        params = authored_eff.get(unit, [])
-        if params:
-            run_warnings.warn("W-0202", unit, details={unit: " and ".join(params)})
     by_unit = curves_by_unit(curves.frame)
     all_periods = _period_universe(db) | _branch_periods(db)
     floors = {pv["entity_byname"][0]: _min_load_floors(pv["parsed_value"], all_periods)
@@ -335,11 +323,6 @@ def _min_load_floors(parsed, periods: set[str]) -> dict[str | None, float]:
 
 #: unit__inputNode.startup_input_method values that give the arc a start-up role.
 STARTUP_ROLES: tuple[str, ...] = ("startup_and_input", "startup_only")
-#: unit__inputNode parameters that only act on an arc's flow: no effect on a startup_only arc (W2).
-_FLOW_ONLY_ARC_PARAMETERS: tuple[str, ...] = (
-    "conversion_flow_coeff", "input_share_min", "input_share_max", "ramp_method", "ramp_speed_up",
-    "ramp_speed_down", "ramp_cost", "other_operational_cost", "inertia_constant",
-)
 
 
 def startup_input_methods(db) -> dict[tuple[str, str], str]:
@@ -373,13 +356,13 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
       on a ``startup_only`` arc (it names a flow the model does not have; an output arc to the same node is
       still an arc).
 
-    Warnings: W1 a start-up role without ``startup_energy`` (or with only zeros): no draw; W2 arc parameters
-    without effect on a ``startup_only`` arc (one line per arc); W3 a start-up node of type ``commodity`` that is
+    Warnings: W1 a start-up role without ``startup_energy`` (or with only zeros): no draw; W3 a start-up node of type ``commodity`` that is
     not a node of a commodity (the draw has no price and no balance: it goes nowhere); W4 a unit whose every
     input is ``startup_only`` and that has no profile (its output costs only the start-up energy); W5 a
     ``startup_and_input`` arc with a ``constraint_flow_coeff`` or in a flow group: the start-up input is not in
     them (v1); W6 a ``min_load_efficiency`` or ``piecewise_linear`` unit whose every input is ``startup_only``
-    (its part-load section / curve has no input to draw from).
+    (its part-load section / curve has no input to draw from).  Flow parameters on a ``startup_only`` arc are
+    values of the arc's other methods and are not reported.
     """
     methods = startup_input_methods(db)
     roles = {arc: m for arc, m in methods.items() if m in STARTUP_ROLES}
@@ -430,14 +413,6 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
     for arc in sorted(roles):
         if not any(v != 0.0 for v in energy_rows.get(arc, [])):
             run_warnings.warn("W-0206", arc, details={arc: f"startup_input_method {roles[arc]}"})
-    flow_params: dict[tuple[str, str], list[str]] = {}
-    for param in _FLOW_ONLY_ARC_PARAMETERS:
-        for pv in db.find_parameter_values(entity_class_name="unit__inputNode", parameter_definition_name=param):
-            arc = (pv["entity_byname"][0], pv["entity_byname"][1])
-            if pv["type"] is not None and arc in only:
-                flow_params.setdefault(arc, []).append(param)
-    for arc, params in sorted(flow_params.items()):
-        run_warnings.warn("W-0207", arc, details={arc: ", ".join(params)})
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
     default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     commodity_nodes = {ent["entity_byname"][1] for ent in db.find_entities(entity_class_name="commodity__node")}

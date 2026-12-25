@@ -321,8 +321,8 @@ def nodeBalance_back_flow_terms(arcs: pl.DataFrame | None, v_flow_back: Var | No
     at the source node.  ``arcs`` = every arc with a reverse-flow variable (twoway1var_arcs).  The forward flow
     draws v_flow · slope from the source of an arc with an efficiency, so the reverse flow delivers
     v_flow_back · slope there: one signed flow, f at the sink and f · slope at the source in both directions
-    (the efficiency of a one-variable connection is a unit conversion between nodes in different units, W-0589;
-    otherwise it is ignored and the slope is 1, W-0591).
+    (the efficiency of a one-variable connection is a unit conversion between nodes in different units;
+    otherwise it is not used and the slope is 1).
     ``p_step_duration`` None: power terms (no step_duration).  ``group_nodes`` (g, n): each term only at its
     (g, n) pairs, open dims (g, n, d, t); ``exclude_arcs`` (g, p, source, sink): those arcs left out for that g
     (the capacity margin, :func:`flextool.engine.model._balance_terms.balance_flow_terms`).

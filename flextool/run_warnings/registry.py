@@ -40,10 +40,10 @@ Adding a warning
    100 characters.  ``body`` (Markdown) is the documentation: what it means and how to fix it.  A code that names
    no entity sets ``entityless=True`` (its line has no ``(...)`` part; the log guard checks the others name
    something).
-3. When the warning says the model differs from its input (something left out or ignored, a value replaced or
-   clipped, a method overridden), add the code to :data:`CHANGES_MODEL` with the reason: the window then shows a
-   run with it in orange, with the warning in the row's tooltip.  A warning that only advises (a likely mistake the model follows as
-   given, a units label, plots) and a note never go there.
+3. Choose the outcome by the rules of ``docs/dev/architecture.md`` "Run warnings: when to warn" (an error, a
+   shown warning, a log warning or no warning at all).  A shown warning goes into :data:`CHANGES_MODEL` with the
+   reason: the window then shows a run with it in orange, with the warning in the row's tooltip.  A warning that
+   only advises (a likely mistake the model follows as given, a units label, plots) and a note never go there.
 4. Emit it with :func:`flextool.run_warnings.warn_grouped` (or :func:`~flextool.run_warnings.note`).
 ``tests/run_warnings/test_run_warnings.py`` checks the codes, the templates and the docs fields.
 """
@@ -162,39 +162,29 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0103": "the CO2 cap is ignored",
     "W-0109": "increase_reserve_ratio is ignored",
     "W-0110": "the reserve link provides no reserve",
-    "W-0200": "the part-load curve is flat without efficiency_at_min_load",
-    "W-0202": "efficiency is ignored",
-    "W-0207": "the flow parameter is ignored on a startup_only arc",
+    "W-0206": "the start-ups draw nothing from the node",
+    "W-0210": "the part-load curve has no input to draw from",
     "W-0213": "input_share_min is ignored",
-    "W-0214": "capacity_min_coeff no longer lowers the minimum load",
+    "W-0214": "output coefficients below 1 do not lower the minimum load",
     "W-0218": "the capacity coefficient is ignored",
     "W-0219": "the connection is left out",
     "W-0220": "the connection delay is ignored",
     "W-0224": "virtual_unitsize is ignored",
     "W-0225": "the life extension is never used",
     "W-0227": "the process is left out",
+    "W-0228": "the process is left out",
     "W-0231": "min_uptime / min_downtime is ignored",
     "W-0300": "only slack can meet the node's inflow",
     "W-0302": "nothing supplies the node: only slack balances it",
     "W-0303": "nothing drains the node: only slack balances it",
-    "W-0306": "the profile is not applied",
-    "W-0309": "time-series values are not used",
     "W-0310": "a profile value of 0 is used for missing periods",
-    "W-0311": "map values are not used",
-    "W-0312": "map values are dropped",
     "W-0313": "the storage is left out",
     "W-0315": "other_operational_cost is ignored",
     "W-0317": "a storage conversion of 1 is used",
     "W-0318": "the storage is left out",
-    "W-0400": "the price ladder is skipped",
-    "W-0402": "reference_node is ignored",
-    "W-0500": "one solve's realized dispatch is dropped",
     "W-0502": "the realised state is not carried",
-    "W-0504": "the minimum up / down time look-back is cut short",
     "W-0505": "new_stepduration has no effect",
-    "W-0506": "one roll's realized dispatch is dropped",
     "W-0507": "listing the unit or connection in the group has no effect",
-    "W-0508": "the forecasts are ignored",
     "W-0510": "the scaled inflow exceeds peak_inflow",
     "W-0511": "the scaled inflow changes direction",
     "W-0513": "the limit is dropped",
@@ -203,24 +193,16 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0518": "time steps without a value are left out of the solve step",
     "W-0521": "the existing capacity is 0 in every period",
     "W-0522": "the investments are not offered",
-    "W-0523": "the life extensions are not offered",
-    "W-0524": "the investments are not offered",
-    "W-0525": "the investments are not offered",
     "W-0530": "the capacity margin is not met: its penalty is paid instead",
-    "W-0535": "the matching storage end is not applied",
     "W-0536": "storage_state_start is used instead of the reference value",
     "W-0546": "HiGHS drops or refuses coefficient terms",
     "W-0572": "the final solve of the Benders solve failed or disagrees",
     "W-0580": "the storage closes at the carried level, not at its start",
     "W-0581": "the first roll cycles the storage instead of starting from the upper level",
     "W-0582": "the storage closes at the carried level, not at the period start",
+    "W-0584": "the retirement option is not offered",
     "W-0585": "the relative capacity margin is 0",
     "W-0586": "the reserve is left out",
-    "W-0587": "the stochastic-time value is not applied",
-    "W-0589": "the connection's efficiency is used as a unit conversion",
-    "W-0590": "other_operational_cost is ignored",
-    "W-0591": "the connection's efficiency is ignored",
-    "W-0593": "the forecasts are not solved",
     "W-0595": "the storage window is not used",
     "W-0596": "the age is ignored",
     "W-0643": "the life extension is not used",
@@ -238,7 +220,11 @@ WARNINGS: dict[str, WarningSpec] = {
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
 RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598", "W-0404",
-                                  "W-0406", "W-0201"})
+                                  "W-0406", "W-0201",
+                                  # values of a method the entity does not use, and data of another timeline
+                                  "W-0200", "W-0202", "W-0207", "W-0308", "W-0589", "W-0590", "W-0591",
+                                  # input that cannot be read as written: the run stops with an error
+                                  "W-0309", "W-0400", "W-0402"})
 
 
 def docs_url(code: str) -> str:

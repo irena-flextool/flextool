@@ -98,9 +98,10 @@ def test_co2_period_cap_set_is_the_lp_capped_groups(tmp_path_factory) -> None:
     assert _groups(st.flex_data, "group_co2_max_period") == {"co2_limit"}
 
 
-def test_co2_max_period_on_a_price_group_is_ignored_with_a_warning(tmp_path_factory, coded_log) -> None:
+def test_co2_max_period_on_a_price_group_is_ignored(tmp_path_factory, coded_log) -> None:
     """co2_extra: co2_method price, co2_price 10, co2_max_period 100 → not capped, not CO2-limited in the
-    outputs, the same LP as without its co2_max_period, and one warning naming the group (W-0103), with the
+    outputs, the same LP as without its co2_max_period, and no warning (an explicit co2_method is a choice).
+    Without a co2_method the same cap is a forgotten switch: one warning naming the group (W-0103), with the
     alternative and the method in its debug details."""
     priced = [["group", "co2_extra", "co2_method", text("price")],
               ["group", "co2_extra", "co2_price", num(10.0)]]
@@ -117,11 +118,16 @@ def test_co2_max_period_on_a_price_group_is_ignored_with_a_warning(tmp_path_fact
     _assert_same_objs(steps, ref)
     tmp = tmp_path_factory.mktemp("i84a_mps")
     assert _mps(st, tmp / "a.mps") == _mps(ref_st, tmp / "b.mps")
+    assert "W-0103" not in log
+
+    _run(tmp_path_factory, "i84a_unset", [["group", "co2_extra", "co2_max_period", num(100.0)]], CO2_CHAIN,
+         entities=CO2_EXTRA_ENTITIES)
+    log = coded_log()
     warnings = [line for line in log.splitlines() if line.startswith("Warning:") and "W-0103" in line]
     assert warnings == [
         "Warning: group has co2_max_period but its co2_method has no such cap; ignored ('co2_extra') [W-0103]"]
     details = [line for line in log.splitlines() if line.startswith("W-0103 co2_extra: ")]
-    assert len(details) == 1 and "'i84a_extra'" in details[0] and "co2_method 'price' (no period cap)" in details[0]
+    assert len(details) == 1 and "'i84a_unset'" in details[0] and "co2_method 'none' (no period cap)" in details[0]
 
 
 # ---------------------------------------------------------------------------

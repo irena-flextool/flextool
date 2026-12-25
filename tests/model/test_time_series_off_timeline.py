@@ -1,15 +1,16 @@
 """Time-series keys that are not time steps of any timeline (#205).
 
 The readers join a time series with the solve's time steps, so a key that is not a time step of a timeline was
-dropped without a word.  ``validate_time_series_keys`` (``input_derivation.run``, once per run) now warns about such
-keys (one line per class and parameter) and stops the run when none of a value's time keys is on a timeline.  The
-model is unchanged: the objectives are those measured before the check (the values are dropped as before).
+dropped without a word.  ``validate_time_series_keys`` (``input_derivation.run``, once per run) stops the run on a
+value with a key that is a time step of no timeline in the database (input that matches nothing), and when none of a
+value's time keys is on a timeline of the scenario.  Keys of another alternative's timeline are data of another
+scenario: no error, no warning, and the model is the one measured before the check.
 
 Databases are ``tests/fixtures/tests.json`` + one override alternative on the chain ``init, west, coal`` (timeline
 ``y2020`` = t0001..t0072, 1 h steps; ``west.inflow`` hourly over t0001..t0072).  Key counts worked out by hand:
-- 3 h timeline t0001, t0004, ..., t0070 (24 steps) with the hourly inflow: 72 - 24 = 48 keys are off, the first
-  t0002, t0003, t0005, t0006, t0008;
-- the hourly inflow plus t0073..t0080: 8 of 80 keys are off, the first t0073..t0077.
+- 3 h timeline t0001, t0004, ..., t0070 (24 steps) with the hourly inflow: 72 - 24 = 48 keys are off this
+  scenario's timeline, but each is a step of y2020 in alternative ``init`` (hourly): no error, no warning;
+- the hourly inflow plus t0073..t0080: 8 of 80 keys are on no timeline, the first t0073..t0077.
 """
 from __future__ import annotations
 
@@ -50,17 +51,9 @@ TIMELINE_3H = [["timeline", "y2020", "timestep_duration", _map([[f"t{i:04d}", 3.
                ["timeset", "2day", "timeset_duration", _map([["t0001", 24.0]])]]
 NSD3 = ["solve", "y2020_2day_dispatch", "new_stepduration", b64(3.0, "float")]
 
-# W-0309's details (the debug log): the parameter, then the keys.
-WARN_A = ("node.inflow: 48 of 72 distinct time keys are not time steps of any timeline (t0002, t0003, t0005, t0006, "
-          "t0008 and 43 more). Timeline 'y2020': 24 steps, t0001 .. t0070.")
-WARN_C = ("node.inflow: 8 of 80 distinct time keys are not time steps of any timeline (t0073, t0074, t0075, t0076, "
-          "t0077 and 3 more). Timeline 'y2020': 72 steps, t0001 .. t0072.")
-
-
-def _off_timeline(got) -> list[tuple[list[str], str]]:
-    """The W-0309 calls of ``node.inflow``: ``(names, details)``."""
-    return [(call.names, call.details.get("", "")) for call in got.calls
-            if call.code == "W-0309" and call.fmt.get("parameter") == "node.inflow"]
+# The error of the hourly inflow plus t0073..t0080 (alternative filled in).
+ERROR_C = ("node 'west' parameter 'inflow' (alternative '{alt}'): 8 of its 80 time keys are not time steps of any "
+           "timeline (t0073, t0074, t0075, t0076, t0077 and 3 more).")
 
 
 def _db(tmp_path_factory, alt: str, values: list) -> tuple[str, str]:
@@ -75,27 +68,31 @@ def _validate(url: str, scenario: str) -> None:
         validate_time_series_keys(backend)
 
 
-@pytest.mark.parametrize("alt, values, warning, objective", [
-    ("b205_a_hourly_on_3h", TIMELINE_3H + [["node", "west", "inflow", _map(HOURLY)]], WARN_A, 92_235_500.0),
-    ("b205_c_extra_keys", [["node", "west", "inflow", _map(EXTRA)]], WARN_C, 1_144_037_750.0),
-    ("b205_b_nsd_extra_keys", [NSD3, ["node", "west", "inflow", _map(EXTRA)]], WARN_C, 1_136_436_625.0),
+def test_keys_of_another_alternatives_timeline_pass(tmp_path_factory) -> None:
+    """The hourly inflow on this scenario's 3 h timeline: its other keys are steps of y2020 in ``init``, another
+    scenario's timeline.  No error, no warning; the objective is the one measured before the check."""
+    alt = "b205_a_hourly_on_3h"
+    with capture_coded() as got:
+        steps = run(tmp_path_factory, *_db(tmp_path_factory, alt, TIMELINE_3H + [["node", "west", "inflow",
+                                                                               _map(HOURLY)]]))
+    assert set(got.codes()) <= {"W-0110"}, got.codes()   # W-0110: the chain's reserve link, unrelated
+    assert list(steps.values())[-1].solution.obj == pytest.approx(92_235_500.0, rel=1e-9)
+
+
+@pytest.mark.parametrize("alt, values", [
+    ("b205_c_extra_keys", [["node", "west", "inflow", _map(EXTRA)]]),
+    ("b205_b_nsd_extra_keys", [NSD3, ["node", "west", "inflow", _map(EXTRA)]]),
+    ("b205_rolling", [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+                      ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
+                      ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0, "float")],
+                      ["node", "west", "inflow", _map(EXTRA)]]),
 ])
-def test_off_timeline_keys_warn_once(tmp_path_factory, alt, values, warning, objective) -> None:
-    with capture_coded() as got:
-        steps = run(tmp_path_factory, *_db(tmp_path_factory, alt, values))
-    assert _off_timeline(got) == [(["west"], warning)]
-    assert list(steps.values())[-1].solution.obj == pytest.approx(objective, rel=1e-9)
-
-
-def test_rolling_solve_warns_once(tmp_path_factory) -> None:
-    rolling = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-               ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
-               ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0, "float")]]
-    with capture_coded() as got:
-        steps = run(tmp_path_factory, *_db(tmp_path_factory, "b205_rolling",
-                                           rolling + [["node", "west", "inflow", _map(EXTRA)]]))
-    assert len(steps) > 1
-    assert _off_timeline(got) == [(["west"], WARN_C)]
+def test_keys_on_no_timeline_stop_the_run(tmp_path_factory, alt, values) -> None:
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, *_db(tmp_path_factory, alt, values))
+    msg = str(err.value)
+    assert msg.startswith("Time series with keys that are not time steps: " + ERROR_C.format(alt=alt)), msg
+    assert msg.endswith("Rename the keys to time steps of a timeline, or remove them."), msg
 
 
 def test_no_key_on_a_timeline_is_an_error(tmp_path_factory) -> None:
@@ -179,9 +176,9 @@ def test_stamps_of_another_year_say_so(tmp_path_factory) -> None:
     assert "Its stamps are of year 2030, the timelines' of 2050." in msg and "case sensitive" not in msg, msg
 
 
-def test_series_on_a_timeline_of_another_scenario_warns(tmp_path_factory) -> None:
+def test_series_on_a_timeline_of_another_scenario_passes(tmp_path_factory) -> None:
     """Timeline ``y2030`` has its timestep_duration only in alternative ``b205_other_tl``, which this scenario does
-    not include: a series keyed on its steps is data of another scenario -> a warning, not an error."""
+    not include: a series keyed on its steps is data of another scenario -> no error, no warning."""
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     data["alternatives"].append(["b205_other_tl", ""])
     data["entities"].append(["timeline", "y2030", None])
@@ -194,10 +191,7 @@ def test_series_on_a_timeline_of_another_scenario_warns(tmp_path_factory) -> Non
                         values=[["node", "west", "inflow", _map([[f"h{i:04d}", 1.0] for i in range(1, 25)])]])
     with capture_coded() as got:
         _validate(url, scen)
-    assert got.names("W-0308", parameter="node.inflow") == ["west"]
-    assert got.detail("W-0308", "west") == (
-        "alternative 'b205_on_other_tl': keys (h0001, h0002, h0003 ...) are time steps of timeline 'y2030' "
-        "(alternative 'b205_other_tl'), not a timeline of this scenario")
+    assert got.codes() == [], got.codes()
 
 
 def test_series_longer_than_the_timeset_passes(tmp_path_factory) -> None:
@@ -220,27 +214,27 @@ def test_unnamed_stochastic_map_branch_names_are_not_time_keys(tmp_path_factory)
     assert got.codes() == [], got.codes()
 
 
-def test_unnamed_stochastic_map_off_time_key_warns(tmp_path_factory) -> None:
+def test_unnamed_stochastic_map_off_time_key_stops_the_run(tmp_path_factory) -> None:
     def level(data):
         return {"type": "map", "index_type": "str", "data": data}
     times = level([[k, v] for k, v in HOURLY] + [["t0099", 1.0]])
     stoch = b64({"index_type": "str", "data": [["upper", level([["t0001", times]])]]}, "map")
-    with capture_coded() as got:
+    with pytest.raises(FlexToolConfigError) as err:
         _validate(*_db(tmp_path_factory, "b205_stochastic_off", [["node", "west", "inflow", stoch]]))
-    [(names, details)] = _off_timeline(got)
-    assert names == ["west"] and "1 of 73 distinct time keys are not time steps of any timeline (t0099)" in details
+    assert ("node 'west' parameter 'inflow' (alternative 'b205_stochastic_off'): 1 of its 73 time keys is not a "
+            "time step of any timeline (t0099).") in str(err.value), str(err.value)
 
 
 def _datetime_steps(first_hour: int, n: int) -> list[str]:
     return [f"2050-01-{1 + h // 24:02d}T{h % 24:02d}:00:00" for h in range(first_hour, first_hour + n)]
 
 
-@pytest.mark.parametrize("start, warning", [
+@pytest.mark.parametrize("start, error", [
     ("2050-01-01T00:00:00", None),
     # one hour later: the last stamp 2050-01-04T00:00:00 is past the 72-step timeline
-    ("2050-01-01T01:00:00", "1 of 72 distinct time keys are not time steps of any timeline (2050-01-04T00:00:00)"),
+    ("2050-01-01T01:00:00", "1 of its 72 time keys is not a time step of any timeline (2050-01-04T00:00:00)"),
 ])
-def test_datetime_map_on_a_datetime_timeline(tmp_path_factory, start, warning) -> None:
+def test_datetime_map_on_a_datetime_timeline(tmp_path_factory, start, error) -> None:
     """A map indexed by date-time stamps (written ``2050-01-01 00:00``) on a timeline whose steps are ISO stamps: the
     stamps are compared as dates."""
     # a second timeline (the other series of the chain stay on y2020's t0001..t0072)
@@ -248,42 +242,44 @@ def test_datetime_map_on_a_datetime_timeline(tmp_path_factory, start, warning) -
     first = int(start[11:13])
     series = b64({"index_type": "date_time", "index_name": "time", "data": [
         [stamp.replace("T", " ")[:16], v] for stamp, (_k, v) in zip(_datetime_steps(first, 72), HOURLY)]}, "map")
-    with capture_coded() as got:
-        _validate(*make_db(tmp_path_factory, alt=f"b205_ts_{start[11:13]}", base_chain=PLANT_CHAIN,
-                           values=timeline + [["node", "west", "inflow", series]],
-                           entities=[["timeline", "y2050", None]]))
-    if warning is None:
+    db = make_db(tmp_path_factory, alt=f"b205_ts_{start[11:13]}", base_chain=PLANT_CHAIN,
+                 values=timeline + [["node", "west", "inflow", series]], entities=[["timeline", "y2050", None]])
+    if error is None:
+        with capture_coded() as got:
+            _validate(*db)
         assert got.codes() == [], got.codes()
     else:
-        [(names, details)] = _off_timeline(got)
-        assert names == ["west"] and details.startswith(f"node.inflow: {warning}"), details
+        with pytest.raises(FlexToolConfigError) as err:
+            _validate(*db)
+        assert error in str(err.value), str(err.value)
 
 
-def test_timeset_weight_on_a_start_that_is_not_a_step_warns(tmp_path_factory) -> None:
-    with capture_coded() as got:
+def test_timeset_weight_on_a_start_that_is_not_a_step_stops_the_run(tmp_path_factory) -> None:
+    with pytest.raises(FlexToolConfigError) as err:
         _validate(*_db(tmp_path_factory, "b205_weights", [
             ["timeset", "2day", "timeset_weights", _map([["t0001", 0.5], ["x0001", 0.5]])]]))
-    assert got.names("W-0309", parameter="timeset.timeset_weights") == ["2day"]
-    assert got.detail("W-0309", "").startswith(
-        "timeset.timeset_weights: 1 of 2 distinct time keys are not time steps of any timeline (x0001)")
+    assert ("timeset '2day' parameter 'timeset_weights' (alternative 'b205_weights'): 1 of its 2 time keys is not "
+            "a time step of any timeline (x0001).") in str(err.value), str(err.value)
 
 
-@pytest.mark.parametrize("extra, warning", [
+@pytest.mark.parametrize("extra, error", [
     ([], None),
     # one key past the end: the period key p2020 is not a time key
-    ([["t0073", 1.0]], "1 of 73 distinct time keys are not time steps of any timeline (t0073)"),
+    ([["t0073", 1.0]], "1 of its 73 time keys is not a time step of any timeline (t0073)"),
 ])
-def test_period_time_map(tmp_path_factory, extra, warning) -> None:
+def test_period_time_map(tmp_path_factory, extra, error) -> None:
     hourly = [[k, 0.9] for k, _v in HOURLY]
     value = b64({"index_type": "str", "index_name": "period", "data": [
         ["p2020", {"type": "map", "index_type": "str", "index_name": "time", "data": hourly + extra}]]}, "map")
-    with capture_coded() as got:
-        _validate(*_db(tmp_path_factory, f"b205_pt_{len(extra)}", [["unit", "coal_plant", "availability", value]]))
-    if warning is None:
+    db = _db(tmp_path_factory, f"b205_pt_{len(extra)}", [["unit", "coal_plant", "availability", value]])
+    if error is None:
+        with capture_coded() as got:
+            _validate(*db)
         assert got.codes() == [], got.codes()
     else:
-        assert got.names("W-0309", parameter="unit.availability") == ["coal_plant"]
-        assert got.detail("W-0309", "").startswith(f"unit.availability: {warning}")
+        with pytest.raises(FlexToolConfigError) as err:
+            _validate(*db)
+        assert f"unit 'coal_plant' parameter 'availability' (alternative 'b205_pt_1'): {error}." in str(err.value)
 
 
 def _fast_path(raw: bytes) -> bool:

@@ -394,7 +394,7 @@ def test_command_line_writes_the_report_and_never_overwrites(tmp_path_factory) -
 
 @pytest.mark.parametrize("case", ["signed_with_cost", "no_inflow", "units_without_efficiency"])
 def test_values_the_old_model_ignores_or_defaults(tmp_path_factory, case) -> None:
-    """A no_losses_no_variable_cost connection's cost is ignored (W-0590): none is written.  An inflow under
+    """A no_losses_no_variable_cost connection does not use its cost: none is written.  An inflow under
     inflow_method no_inflow is not read: none is written.  A unit without an efficiency has 1, as the storage's
     missing efficiency."""
     sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)

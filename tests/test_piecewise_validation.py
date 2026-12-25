@@ -1,6 +1,6 @@
 """Checks of ``piecewise_linear`` units in the input derivation (``specs/piecewise_efficiency_final.md`` §5, T3).
 
-Errors E1-E10, E12 (``validate_piecewise_linear_inputs``), warnings W1, W2, W7, the start-up warning W4
+Errors E1-E10, E12 (``validate_piecewise_linear_inputs``), warnings W1, W7, the start-up warning W4
 (``validate_startup_inputs``) and the classifier's automatic start-ups W3 with its methods (forced fork, linear
 start-ups; ``derive_process_method``).  Each test builds a small database from ``schemas/spinedb_schema.json`` (the
 session ``schema_db_url``, copied) with one alternative.  The example curves and numbers are the design's / the
@@ -252,11 +252,13 @@ def test_W1_not_for_a_falling_curve_and_per_period(tmp_path, schema_db_url, capl
     assert warnings[0].startswith("W-0203 U: min_load 0 below the first point (load 0.4) in period p2035")
 
 
-def test_W2_efficiency_not_used(tmp_path, schema_db_url, caplog) -> None:
+def test_an_efficiency_kept_for_another_method_is_not_reported(tmp_path, schema_db_url, caplog) -> None:
+    """A piecewise_linear unit with constant efficiency values (kept for when it uses another method): no warning
+    (W-0202 is retired)."""
     _, warnings = _check(tmp_path, schema_db_url, caplog, [_unit("G", curve=FLAT)],
                          extra_values=[("unit", ("G",), "efficiency", 0.4),
                                        ("unit", ("G",), "efficiency_at_min_load", 0.3)])
-    assert warnings == ["W-0202 G: efficiency and efficiency_at_min_load"]
+    assert warnings == []
 
 
 def test_a_curve_on_another_method_is_a_valid_choice(tmp_path, schema_db_url, caplog) -> None:
@@ -412,9 +414,8 @@ def test_W7_not_for_items_that_cannot_pay(tmp_path, schema_db_url, caplog) -> No
     assert warnings == []
 
 
-def test_a_clean_model_prints_no_nameless_w0200(tmp_path, schema_db_url):
-    """B1: with no unit to name, W-0200 prints no line and adds nothing to the tally (an empty name list is
-    "no case", not "a case without a name")."""
+def test_a_clean_model_prints_nothing(tmp_path, schema_db_url):
+    """B1: with no unit to name, the checks print no line and add nothing to the tally."""
     from flextool import run_warnings
     from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
 

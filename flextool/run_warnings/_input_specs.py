@@ -114,17 +114,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "inactive in the alternative) if it should not provide the reserve."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
-    _w("W-0200", "min_load_efficiency unit has no efficiency_at_min_load; flat curve",
-       "min_load_efficiency without efficiency_at_min_load", _UNITS,
-       "The unit has `conversion_method: min_load_efficiency` and a `min_load` above 0, but no "
-       "`efficiency_at_min_load`. Its `efficiency` is used at minimum load too: a flat curve (fuel use is output "
-       "/ efficiency, as with `constant_efficiency`), while the minimum load still applies.\n\n"
-       "**How to fix:** give `efficiency_at_min_load`, or use `constant_efficiency`."),
-    _w("W-0202", "efficiency not used by a piecewise_linear unit (its curve gives it)",
-       "Efficiency on a piecewise_linear unit", _UNITS,
-       "A `piecewise_linear` unit gets its efficiency from `piecewise_linear_efficiency`; its `efficiency` / "
-       "`efficiency_at_min_load` are not used. The debug log names the parameters.\n\n"
-       "**How to fix:** remove them (or keep them for another alternative that uses another method)."),
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",
        "min_load below the first point of a rising piecewise curve", _UNITS,
        "The unit's curve rises from its first point to the second (it burns fuel at zero output, so it gets "
@@ -152,10 +141,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The `unit__inputNode` arc has a `startup_input_method` that draws start-up energy, but no "
        "`startup_energy` (or only 0), so the start-ups take nothing from the node.\n\n"
        "**How to fix:** give `startup_energy`, or set `startup_input_method: just_input`."),
-    _w("W-0207", "parameter has no effect on a startup_only arc (no flow)",
-       "Flow parameter on a startup_only arc", _STARTUP,
-       "A `startup_only` arc has no flow, so flow parameters on it have no effect. The debug log names them.\n\n"
-       "**How to fix:** remove them, or use `startup_input_method: startup_and_input`."),
     _w("W-0208", "start-up node has no balance and no commodity; the draw is free",
        "Start-up node without balance or commodity", _STARTUP,
        "The start-up input's node is of type `commodity` but is not a node of a commodity, so the start-up "
@@ -186,11 +171,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`input_share_min` has no effect on an input with `conversion_flow_coeff` 0, nor on a unit with a single "
        "input (with a non-zero coefficient). The debug log says which. The case is named as (unit, input node).\n\n"
        "**How to fix:** remove the value, or give the unit the inputs the share is meant for."),
-    _w("W-0214", "capacity_min_coeff no longer lowers the minimum load",
+    _w("W-0214", "output coefficients below 1 do not lower the minimum load",
        "capacity_min_coeff below 1 on an online unit", _UNITS,
        "The minimum load is once per unit on the sum of its outputs (min_load × online capacity) and carries no "
-       "coefficient; `capacity_min_coeff` is an extra floor on one output. The unit's output coefficients are all "
-       "below 1 (0 included), the old way to lower or switch off the minimum load.\n\n"
+       "coefficient; `capacity_min_coeff` is an extra floor on one output. All of the unit's output coefficients "
+       "are below 1 (0 included), which does not lower or switch off the minimum load.\n\n"
        "**How to fix:** set `min_load` lower instead (`min_load: 0` switches it off), or remove the coefficient."),
     _w("W-0215", "per-output floors may stop the online unit from running",
        "Per-output floors above the capacity", _UNITS,
@@ -336,20 +321,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The profile limits a unit flow (`upper_limit` or `fixed`) and has values above 1.5. A profile is a share "
        "of the capacity (0.35, not 35). The debug log gives the value, the alternative and the key.\n\n"
        "**How to fix:** give the profile as a share."),
-    _w("W-0308", "time series of {parameter} on a timeline the scenario does not use",
-       "Time series on another scenario's timeline", _KEYS,
-       "Every key of the value is a time step of a timeline that is not one of this scenario's (another "
-       "alternative's `timestep_duration`), so the value is not used: plain data of another scenario. The debug "
-       "log gives the alternative, the keys and the timeline.\n\n"
-       "**How to fix:** nothing if that is intended; otherwise include the timeline's alternative in the "
-       "scenario, or re-key the value."),
-    _w("W-0309", "time keys of {parameter} are not on any timeline; not used",
-       "Time-series keys that are not time steps", _KEYS,
-       "Some keys of the values are not time steps of any timeline of the scenario (hourly data on a 3 h "
-       "timeline, another year's stamps, another letter case). The readers join a time series with the solve's "
-       "time steps, so those values are dropped. The debug log gives the number of keys, the first of them and "
-       "the timelines.\n\n"
-       "**How to fix:** re-key the values to the timeline's time steps."),
     _w("W-0310", "profile has no value for some solve periods; 0 there",
        "Profile period map without some periods", _KEYS,
        "The profile is a period map without a value for some periods of the solves that run, so the profile is "
@@ -429,25 +400,12 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        severity=NOTE),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
-    _w("W-0400", "price ladder of the commodity cannot be read; skipped",
-       "Unreadable price ladder", _COMMODITIES,
-       "The commodity's `price_ladder_cumulative` / `price_ladder_annual` is not a map of the expected shape "
-       "(tier → {price, quantity}, or period → tier → {price, quantity} for the annual ladder), or no model "
-       "periods were found to spread a 2-level annual ladder over. The ladder is skipped. The debug log gives the "
-       "reason.\n\n"
-       "**How to fix:** give the ladder in the documented shape."),
     _w("W-0401", "commodity is used by nodes with different units of measure",
        "Commodity of nodes in different units of measure", _UOM,
        "The `commodity__node` nodes of the commodity have different `unit_of_measure` values. Its price and "
        "`co2_content` are per the unit of each node, so one value cannot fit them all. The debug log lists the "
        "nodes by unit.\n\n"
        "**How to fix:** use one commodity per unit of measure."),
-    _w("W-0402", "reference_node is not a member of its DC power-flow group; ignored",
-       "DC power flow reference node outside the group", _DC,
-       "The group's `reference_node` is not a member node of the group, so it is ignored: the network gets the "
-       "`reference_node` of another group in it, or the node with the largest existing capacity. The case is "
-       "named as (group, node).\n\n"
-       "**How to fix:** name a member node of the group, or remove `reference_node`."),
     _w("W-0403", "reference node of a DC power-flow network chosen automatically",
        "DC power flow reference node chosen automatically", _DC,
        "No DC power-flow group of the network names a `reference_node`, so the connected network (the lines of "
