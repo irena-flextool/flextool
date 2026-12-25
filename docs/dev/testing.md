@@ -275,9 +275,11 @@ only when a cheaper test of the same behaviour stays in the per-commit run.
 
 `.github/workflows/ci.yml` gates every push and PR:
 
+- **changes** — on a pull request: does it change only `CHANGELOG.md`? Then the
+  other jobs are skipped.
 - **smoke** — `ruff check .` and `pytest -m smoke` (5-minute timeout).
 - **docs-check** — `tests/docs` and a strict mkdocs build.
-- **gui-tests** — a required check: the Tk tests under xvfb (see "GUI
+- **gui-tests** — the Tk tests under xvfb (see "GUI
   tests" below).
 - **enum-mode** — nightly and on a manual run, non-gating: the axis-Enum
   mode LP parity.
@@ -307,8 +309,10 @@ modules, balanced by the seconds in `tests/ci_durations.json`.
   GitHub starts them late, by hours at times.
 - A failed nightly or weekly run opens or updates an issue (label `scheduled-tests`, `.github/scripts/ci_issue.py`)
   with the failed jobs and tests; the next clean run closes it.
-- `main` requires one check, `Smoke (per-commit gate)` of `ci.yml`. A check that a path filter or a renamed job leaves
-  out never reports, and then no pull request can be merged.
+- `main` requires one check, `Smoke (per-commit gate)` of `ci.yml`. A path filter or another job name would leave it
+  pending, and then a pull request cannot be merged. A pull request that changes only `CHANGELOG.md` skips every check
+  and can be merged: the `changes` job of `ci.yml` finds that out, and a job that its own `if:` skips counts as passed.
+  When `changes` fails or cannot tell, the checks run.
 
 `tests/test_ci_shape.py` holds this table and checks it against the workflow files. It also collects the suite and fails
 for a test that is in no run. Change the table there, here and in the workflow together.

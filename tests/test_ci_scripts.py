@@ -1,6 +1,7 @@
-"""The scripts of the scheduled test workflows: the gate that skips a run with nothing new, and the issue of a failed run.
+"""The scripts that decide what CI runs and what it reports: a pull request that changes only the CHANGELOG, the gate of
+a scheduled run with nothing new, and the issue of a failed one.
 
-The scripts of ``.github/scripts`` are not part of the package, so they are loaded by path.
+The scripts of ``.github/scripts`` are not part of the package, so they are loaded or run by path.
 """
 from __future__ import annotations
 
@@ -133,3 +134,81 @@ def test_the_gate_skips_only_a_commit_already_tested(tmp_path, event, last, run)
     assert output.read_text(encoding="utf-8") == f"run={run}\n"
     asked = (tmp_path / "asked").read_text(encoding="utf-8")
     assert "--workflow tests-weekly.yml --branch main --event schedule --status success" in asked
+
+
+# --- a pull request that changes only CHANGELOG.md --------------------------------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo, check=True,
+                          capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+
+def _commit(repo: Path, message: str, files: dict[str, str | None]) -> str:
+    """Write *files* (None: delete the file), commit, and return the commit."""
+    for name, text in files.items():
+        path = repo / name
+        if text is None:
+            path.unlink()
+        else:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def pull_request(tmp_path):
+    """``pull_request(files, main=...)`` checks out the merge commit of a pull request with *files*, as GitHub makes it
+    (first parent: ``main``, which got the files of *main* meanwhile), and returns the pull request's own commit."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _commit(repo, "start", {"CHANGELOG.md": "old\n", "code.py": "x = 1\n", "docs/page.md": "page\n"})
+
+    def merge(files: dict[str, str | None], main: dict[str, str | None] | None = None) -> str:
+        _git(repo, "checkout", "-q", "-b", "branch")
+        head = _commit(repo, "pull request", files)
+        _git(repo, "checkout", "-q", "main")
+        if main:
+            _commit(repo, "meanwhile", main)
+        _git(repo, "merge", "-q", "--no-ff", "-m", "merge", "branch")
+        return head
+
+    merge.repo = repo
+    return merge
+
+
+def _only_changelog(repo: Path, head: str) -> str:
+    output = repo.parent / "output"
+    output.write_text("", encoding="utf-8")
+    subprocess.run(["bash", str(SCRIPTS / "only_changelog.sh")], cwd=repo, check=True, capture_output=True,
+                   env={**os.environ, "GITHUB_OUTPUT": str(output), "PR_HEAD": head})
+    return output.read_text(encoding="utf-8").strip().removeprefix("only_changelog=")
+
+
+@pytest.mark.parametrize(("files", "answer"), [
+    ({"CHANGELOG.md": "new\n"}, "true"),
+    ({"CHANGELOG.md": "new\n", "code.py": "x = 2\n"}, "false"),
+    ({"code.py": "x = 2\n"}, "false"),
+    ({"docs/page.md": "other\n"}, "false"),                 # another Markdown file is not the CHANGELOG
+    ({"docs/CHANGELOG.md": "new\n"}, "false"),               # nor one of the same name in a folder
+    ({"CHANGELOG.md": "new\n", "code.py": None}, "false"),   # a deleted file
+    ({"CHANGELOG.md": "x = 1\n", "code.py": None}, "false"),  # moved onto the CHANGELOG
+])
+def test_only_a_change_of_the_changelog_alone_is_one(pull_request, files, answer):
+    assert _only_changelog(pull_request.repo, pull_request(files)) == answer
+
+
+def test_what_main_got_meanwhile_is_not_the_pull_requests(pull_request):
+    head = pull_request({"CHANGELOG.md": "new\n"}, main={"code.py": "x = 3\n"})
+    assert _only_changelog(pull_request.repo, head) == "true"
+
+
+def test_a_checkout_that_is_not_the_merge_commit_gives_no_skip(pull_request):
+    """The first parent must be ``main``: if the second is not the pull request's commit, the script cannot tell."""
+    head = pull_request({"CHANGELOG.md": "new\n"})
+    assert _only_changelog(pull_request.repo, "0" * 40) == "false"
+    _git(pull_request.repo, "checkout", "-q", "branch")
+    assert _only_changelog(pull_request.repo, head) == "false"

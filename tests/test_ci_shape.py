@@ -89,7 +89,8 @@ _OPERATORS = {"&&": " and ", "||": " or ", "!=": "!=", "!": " not "}
 def _holds(condition: str, event: str, inputs: tuple[str, ...] = (), **other: object) -> bool:
     """A job's ``if`` for *event* on ``main``, with the manual *inputs* set; a name it does not know is a KeyError."""
     known = {"github.event_name": event, "github.ref": "refs/heads/main", "needs.gate.outputs.run": "true",
-             "cancelled()": False, "true": True, "inputs.only": "", "inputs.tier_only": False,
+             "needs.changes.outputs.only_changelog": "", "always()": True, "cancelled()": False, "true": True,
+             "inputs.only": "", "inputs.tier_only": False,
              **{f"inputs.{name}": True for name in inputs}, **other}
 
     def python(match: re.Match) -> str:
@@ -179,15 +180,52 @@ def test_pull_requests_and_merges_to_main_run_the_tests():
         assert on[event] == {"branches": ["main"], "paths-ignore": ["**.md"]}
 
 
+def _required_job() -> tuple[str, dict]:
+    [(name, job)] = [
+        (path.name, job) for path in WORKFLOWS.glob("*.yml") for job in _workflow(path.name)["jobs"].values()
+        if job.get("name") == "Smoke (per-commit gate)"]
+    return name, job
+
+
 def test_the_required_check_reports_on_every_pull_request():
-    """``main`` requires the check of this name.  A check that a filter or a condition leaves out never reports, and the
-    pull request cannot be merged."""
-    named = [(path.name, job) for path in WORKFLOWS.glob("*.yml") for job in _workflow(path.name)["jobs"].values()
-             if job.get("name") == "Smoke (per-commit gate)"]
-    [(name, job)] = named
+    """``main`` requires the check of this name.  When a filter keeps the whole workflow from starting, the check stays
+    pending, and the pull request cannot be merged."""
+    name, job = _required_job()
     assert _workflow(name)["on"]["pull_request"] == {"branches": ["main"]}
-    assert not {"if", "needs", "strategy", "continue-on-error"} & set(job)
+    assert not {"strategy", "continue-on-error"} & set(job)
     assert any("pytest -m smoke" in step.get("run", "") for step in job["steps"])
+
+
+ONLY_CHANGELOG = "needs.changes.outputs.only_changelog"
+
+
+def test_the_required_check_is_skipped_only_when_the_changelog_alone_changed():
+    """GitHub takes a job that its condition skips as passed.  ``always()`` keeps the check from being skipped, and so
+    passed, when the job it needs has failed or the run was cancelled."""
+    _, job = _required_job()
+    assert job["needs"] == "changes"
+    names = {token for token in _TOKEN.findall(job["if"].removeprefix("${{")) if token[0].isalpha()}
+    assert names == {"always()", ONLY_CHANGELOG}
+    for answer in ("false", ""):        # "": the job failed or did not run
+        assert _holds(job["if"], "pull_request", **{ONLY_CHANGELOG: answer, "cancelled()": True})
+    assert not _holds(job["if"], "pull_request", **{ONLY_CHANGELOG: "true"})
+
+
+def test_a_pull_request_that_changes_the_changelog_alone_starts_no_other_job():
+    jobs = _workflow("ci.yml")["jobs"]
+    for answer, running in {"true": {"changes"}, "false": {"changes", "smoke", "docs-check", "gui-tests"},
+                            "": {"changes", "smoke", "docs-check", "gui-tests"}}.items():
+        assert {key for key, job in jobs.items()
+                if _holds(job.get("if", "true"), "pull_request", **{ONLY_CHANGELOG: answer})} == running
+    for event, running in {"push": {"smoke", "docs-check", "gui-tests"},        # `changes` is skipped there
+                           "schedule": {"smoke", "docs-check", "enum-mode"}}.items():
+        assert {key for key, job in jobs.items() if _holds(job.get("if", "true"), event)} == running
+    for key in ("docs-check", "gui-tests"):     # without a status function, a failed `changes` would skip them
+        assert jobs[key]["needs"] == "changes" and "!cancelled()" in jobs[key]["if"]
+    assert "CHANGELOG.md" in _workflow("ci.yml")["on"]["push"]["paths-ignore"]
+    [run] = [step["run"] for step in jobs["changes"]["steps"] if "run" in step]
+    assert run == "bash .github/scripts/only_changelog.sh"
+    assert jobs["changes"]["outputs"] == {"only_changelog": "${{ steps.compare.outputs.only_changelog }}"}
 
 
 @pytest.mark.parametrize("name", ["tests-nightly.yml", "tests-weekly.yml"])

@@ -470,8 +470,8 @@ Which tests run on which system, and when: [docs/dev/testing.md](docs/dev/testin
   `.github/scripts/ci_issue.py`); the next clean run closes it. None is a required check.
 - **`test-shards.yml`** — the sharded run that these four call; it has no trigger of its own.
 - **`ci.yml`** — on every pull request and push to `main`: the smoke gate (`Smoke (per-commit gate)`, the only check
-  `main` requires: keep its name, and no path filter on pull requests), the docs check and the Tk tests; the
-  axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
+  `main` requires: keep its name, and no path filter on pull requests), the docs check and the Tk tests, all skipped
+  when only `CHANGELOG.md` changed; the axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
   `publish.yml` and `old-cpu.yml`.
 - **`canary.yml`** — weekly dependency canary (see below).
 - **`toolbox-flextool-bundle.yml`** — manual (*Run workflow*, inputs: the Spine Toolbox ref, empty for its latest

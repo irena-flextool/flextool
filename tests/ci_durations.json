@@ -833,7 +833,7 @@
  "tests/test_branch_weights.py": 0.1,
  "tests/test_child_python_safe_path.py": 6.1,
  "tests/test_child_run_argv.py": 0.0,
- "tests/test_ci_scheduled_runs.py": 1.0,
+ "tests/test_ci_scripts.py": 1.0,
  "tests/test_ci_shape.py": 55.0,
  "tests/test_ci_shard.py": 14.9,
  "tests/test_color_template.py": 1.0,
