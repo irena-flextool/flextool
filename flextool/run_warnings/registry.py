@@ -41,8 +41,8 @@ Adding a warning
    no entity sets ``entityless=True`` (its line has no ``(...)`` part; the log guard checks the others name
    something).
 3. When the warning says the model differs from its input (something left out or ignored, a value replaced or
-   clipped, a method overridden), add the code to :data:`CHANGES_MODEL` with the reason: the window then counts a
-   run with it as "✓ N" instead of a plain ✓.  A warning that only advises (a likely mistake the model follows as
+   clipped, a method overridden), add the code to :data:`CHANGES_MODEL` with the reason: the window then shows a
+   run with it in orange, with the warning in the row's tooltip.  A warning that only advises (a likely mistake the model follows as
    given, a units label, plots) and a note never go there.
 4. Emit it with :func:`flextool.run_warnings.warn_grouped` (or :func:`~flextool.run_warnings.note`).
 ``tests/run_warnings/test_run_warnings.py`` checks the codes, the templates and the docs fields.
@@ -81,7 +81,7 @@ class WarningSpec:
     #: How many names a line of several cases shows after "e.g." (1 for nearly every code).
     examples: int = 1
     #: The warning says the model differs from its input (set from :data:`CHANGES_MODEL`): the window shows a run
-    #: with it as "✓ N", not as a clean run.
+    #: with it in orange, not as a clean run.
     changes_model: bool = False
 
 

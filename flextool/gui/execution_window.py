@@ -12,6 +12,7 @@ from flextool.gui._menus import popup_at_pointer
 from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
 from flextool.gui.hover_tooltip import attach_tooltip
 from flextool.gui.platform_utils import resolve_theme
+from flextool.gui.row_colours import configure_row_tags
 from flextool.gui.log_view import LogView
 from flextool.gui.text_fields import accept_numbers
 
@@ -42,14 +43,16 @@ _STATUS_ICONS: dict[JobStatus, str] = {
 
 #: The jobs list's ttk style (``ExecutionWindow._paint_selection``).
 _JOBS_STYLE = "Jobs.Treeview"
-#: The text colour of the job rows by tag: failed or killed (red), forced pending (amber; they bypass the memory
-#: check), and their selected forms, lighter on the selection's blue.
-_ROW_COLOURS = {
-    "failed": "#ff3333",
-    "forced": "#e0a800",
+#: The job rows' tags: failed or killed (red), forced pending (amber; they bypass the memory check) and a finished
+#: run with warnings that change what the model did (orange), coloured per theme (``row_colours.ROW_TAG_STYLES``).
+_ROW_TAGS = ("failed", "forced", "warned")
+#: The text colour of the selected forms of the job rows' tags, lighter on the selection's blue (the same in both
+#: themes).
+_SELECTED_FG = {
     "sel": "#ffffff",
     "failed_sel": "#ffb3b3",
     "forced_sel": "#ffe08a",
+    "warned_sel": "#ffd0a0",
 }
 
 
@@ -406,7 +409,8 @@ class ExecutionWindow(tk.Toplevel):
         # The jobs list's own style maps no foreground for selected rows, so a selected failed row keeps a red
         # tint (its "_sel" tag; ``_paint_selection``) instead of the white every selected row gets elsewhere.
         ttk.Style(self).map(_JOBS_STYLE, foreground=[("disabled", "#888888")])
-        for tag, colour in _ROW_COLOURS.items():
+        configure_row_tags(self._job_tree, _ROW_TAGS)
+        for tag, colour in _SELECTED_FG.items():
             self._job_tree.tag_configure(tag, foreground=colour)
         self._job_tree.heading("status", text="")
         self._job_tree.heading("source", text="#")
@@ -707,8 +711,6 @@ class ExecutionWindow(tk.Toplevel):
         rows: list[tuple[str, tuple, tuple[str, ...]]] = []
         for job in jobs:
             icon = _STATUS_ICONS.get(job.status, "?")
-            if job.status is JobStatus.SUCCESS and job.model_warnings:
-                icon = f"{icon} {len(job.model_warnings)}"   # warnings that change what the model did
             ts = job.finish_timestamp if job.status in (JobStatus.SUCCESS, JobStatus.FAILED, JobStatus.KILLED) else ""
             if job.job_type == JobType.SCENARIO:
                 source_col = str(job.source_number)
@@ -721,6 +723,8 @@ class ExecutionWindow(tk.Toplevel):
                 tags = ("failed",)
             elif job.status == JobStatus.PENDING and getattr(job, "force_start", False):
                 tags = ("forced",)
+            elif job.status is JobStatus.SUCCESS and job.model_warnings:
+                tags = ("warned",)   # warnings that change what the model did, as in Executed scenarios
             peak_col = f"{job.peak_rss_mb / 1024:.1f}" if job.peak_rss_mb > 0 else ""
             if peak_col and getattr(job, 'killed_for_memory', False):
                 peak_col += " (!)"
@@ -749,7 +753,7 @@ class ExecutionWindow(tk.Toplevel):
             self._refreshing_list = False
 
     def _paint_selection(self) -> None:
-        """Give each selected row the selected form of its tag (``failed_sel``, ``forced_sel``, else ``sel``) and
+        """Give each selected row the selected form of its tag (``failed_sel``, ``forced_sel``, ``warned_sel``, else ``sel``) and
         every other row its own tag: the jobs list's style leaves a selected row's text colour to its tag."""
         selected = set(self._job_tree.selection())
         for iid, _values, tags in self._job_rows:

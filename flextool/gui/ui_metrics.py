@@ -722,18 +722,43 @@ def setup_fonts(root: tk.Misc, *, body_pt: int, code_pt: int) -> None:
             font.configure(**options)
         except tk.TclError:
             pass
-    if not is_x11(root):
-        return
-    for name in _OTHER_TK_FONTS:
-        try:
-            font = tkfont.nametofont(name, root=root)
-            size = int(font.cget("size"))
-            if size > 0:
-                font.configure(size=font_size(root, size))
-        except tk.TclError:
-            pass
-    from flextool.gui.platform_utils import set_theme_text_scale
-    set_theme_text_scale(root, body_pt / THEME_FONT_BODY_PT)
+    if is_x11(root):
+        for name in _OTHER_TK_FONTS:
+            try:
+                font = tkfont.nametofont(name, root=root)
+                size = int(font.cget("size"))
+                if size > 0:
+                    font.configure(size=font_size(root, size))
+            except tk.TclError:
+                pass
+        from flextool.gui.platform_utils import set_theme_text_scale
+        set_theme_text_scale(root, body_pt / THEME_FONT_BODY_PT)
+    _sync_italic_fonts(root)
+
+
+#: The suffix of the italic twin of a named font (:func:`italic_font`).
+_ITALIC_SUFFIX = ".Italic"
+
+
+def italic_font(widget: tk.Misc, base: str) -> str:
+    """The name of the italic twin of the named font *base* (made on first use): *base*'s options, slanted.
+    :func:`setup_fonts` brings every twin to its base again, so a changed font size reaches it."""
+    name = base + _ITALIC_SUFFIX
+    options = tkfont.nametofont(base, root=widget).configure()
+    options["slant"] = "italic"
+    flat = [item for key, value in options.items() for item in (f"-{key}", value)]
+    # Made with Tk's own command: a tkinter Font object would delete the font when it is collected.
+    widget.tk.call("font", "configure" if name in tkfont.names(root=widget) else "create", name, *flat)
+    return name
+
+
+def _sync_italic_fonts(root: tk.Misc) -> None:
+    for name in tkfont.names(root=root):
+        if name.endswith(_ITALIC_SUFFIX):
+            try:
+                italic_font(root, name.removesuffix(_ITALIC_SUFFIX))
+            except tk.TclError:
+                pass
 
 
 def monitor_dpi(widget: tk.Misc) -> float:

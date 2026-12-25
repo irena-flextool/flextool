@@ -83,14 +83,15 @@ a parameter of your own uses stays).
   or S goes to the viewer instead of changing Duration.  Hovering a variant letter (`p a h w l` …) shows the same
   tooltip as the plot name: each letter with its unit and scope.
 - Executed scenarios says when a result is out of date, incomplete or warned about:
-  - A row whose input file was saved after its run is amber, and its tooltip says "the input file changed after this
-    run (run 10:40, file 10:52); FlexTool cannot tell which scenarios the change affects".  The Result viewer says the
-    same under its scenario list.  The ✓ of **Comparison pngs** and **Comparison Excel** turns amber when a checked
-    scenario was run again after the comparison was made.  Before, an old result looked current.
-  - A new column shows ✓ for a run whose results are usable, and "✓ 2" for one with two warnings that change what
-    the model did (an input left out or ignored, a value replaced, a method overridden, e.g. W-0303, a node that
-    nothing drains); the tooltip lists them.  The Execution jobs window shows the same count.  Warnings that only
+  - A run with warnings that change what the model did (an input left out or ignored, a value replaced, a method
+    overridden, a capacity margin not met; e.g. W-0303, a node that nothing drains) shows its scenario name in
+    orange, and its tooltip lists them.  Its row in the Execution jobs window is orange too.  Warnings that only
     advise do not count.  Before, a run with its demand left out looked like a clean run.
+  - A scenario whose input file was saved after its run is shown in italic, and its tooltip says "the input file
+    changed after this run (run 10:40, file 10:52); FlexTool cannot tell which scenarios the change affects".  The
+    Result viewer says the same, in italic, under its scenario list.  The ✓ of **Comparison pngs** and **Comparison
+    Excel** turns italic when a checked scenario was run again after the comparison was made.  Before, an old result
+    looked current.
   - A run that failed before its result folder existed (a read-only `output_parquet`) is a red row that names the
     folder and the reason, e.g. "could not write the results: permission denied on output_parquet"; ▶ shows its job
     log.  Before, nothing showed in the main window.
@@ -102,6 +103,9 @@ a parameter of your own uses stays).
 - A unit that has `piecewise_linear_efficiency` but uses another `conversion_method` no longer gets the warning
   "unit has piecewise_linear_efficiency but another conversion_method" (the code W-0201 is retired): keeping the
   curve while the unit uses a constant efficiency, for a faster model, is a valid choice.
+- The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
+  follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
+  dark theme's colours, such as a dark red behind black text for a file FlexTool cannot use.
 - Check marks and queueing:
   - Every list and dialog draws a checked row as a tick in a box (☑) and an unchecked one as an empty box (☐).
     Before, a filled and a hollow square were hard to tell apart, worst at small sizes on the dark theme.

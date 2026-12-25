@@ -138,19 +138,17 @@ def row_check_glyph(info: ExecutedScenarioInfo, checked: bool) -> str:
     return STATE_GLYPHS.get(info.run_state or "", "\u2717")
 
 
-#: The executed-tree tag of a checkable row whose input file changed after its run (amber).
+#: The executed-tree tag of a checkable row whose input file changed after its run (italic).
 INPUT_CHANGED_TAG = "input_changed"
-#: The run column of a row whose run succeeded: ✓, followed by the number of its warnings that change what the
-#: model did.
-RUN_OK = "\u2713"
+#: The executed-tree tag of a checkable row whose run has warnings that change what the model did (orange).
+WARNED_TAG = "warned"
 
 
 @dataclass(frozen=True)
 class ExecutedRowState:
-    """What an executed row shows besides its name: its tag (colour), its run column and its tooltip."""
+    """What an executed row shows besides its name: its tags (colour and slant) and its tooltip."""
 
-    tag: str | None
-    run_mark: str
+    tags: tuple[str, ...]
     tooltip: str | None
 
 
@@ -178,28 +176,30 @@ def input_change_text(change: run_record.InputChange) -> str:
 def executed_row_state(info: ExecutedScenarioInfo) -> ExecutedRowState:
     """The state of an executed row, from its run record (and what the window knows of the run).
 
-    A row that cannot be checked takes its state's tag and says why; a usable one shows ✓ in the run column, or
-    "✓ N" with N warnings that change what the model did (``run_record.model_warnings``), listed in the tooltip,
-    and the amber tag when its input file changed after the run.  A folder without a run record shows no mark.
+    A row that cannot be checked takes its state's tag and says why.  A usable one is orange (:data:`WARNED_TAG`)
+    when its run has warnings that change what the model did (``run_record.model_warnings``) and italic
+    (:data:`INPUT_CHANGED_TAG`) when its input file changed after the run; the tooltip lists the warnings and says
+    when the file changed.  A clean run has no tag and no tooltip.
     """
     if not info.checkable:
         return ExecutedRowState(
-            STATE_TAGS.get(info.run_state or "", "run_failed"), "",
+            (STATE_TAGS.get(info.run_state or "", "run_failed"),),
             f"{info.unusable_reason or 'latest run did not succeed'}.\n"
             "Its results cannot be checked for plots or comparison; click \u25b6 to open its log.",
         )
     lines: list[str] = []
-    changed = info.input_change is not None and info.input_change.changed
-    if changed:
-        text = input_change_text(info.input_change)
-        lines.append(text[0].upper() + text[1:] + ".")
+    tags: list[str] = []
     warnings = info.model_warnings
     if warnings:
+        tags.append(WARNED_TAG)
         lines.append("1 warning that changes what the model did:" if len(warnings) == 1
                      else f"{len(warnings)} warnings that change what the model did:")
         lines.extend(f"  {line}" for line in warnings)
-    mark = "" if info.status is None else (f"{RUN_OK} {len(warnings)}" if warnings else RUN_OK)
-    return ExecutedRowState(INPUT_CHANGED_TAG if changed else None, mark, "\n".join(lines) or None)
+    if info.input_change is not None and info.input_change.changed:
+        tags.append(INPUT_CHANGED_TAG)
+        text = input_change_text(info.input_change)
+        lines.append(text[0].upper() + text[1:] + ".")
+    return ExecutedRowState(tuple(tags), "\n".join(lines) or None)
 
 
 def _folder_timestamp(folder: Path, status: dict | None) -> str:

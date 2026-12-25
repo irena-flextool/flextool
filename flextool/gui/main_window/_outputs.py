@@ -22,7 +22,7 @@ from flextool.gui.main_window._helpers import (
     logger,
 )
 
-#: The tooltip of a comparison output's amber ✓.
+#: The tooltip of a comparison output's italic ✓.
 _COMPARISON_OLDER_TIP = ("A checked scenario was run again after this comparison was made: it shows the earlier "
                          "results.  Press to make it again.")
 
@@ -234,7 +234,7 @@ class OutputsMixin:
         stale = self._comparisons_older_than_runs(checked_keys, status_map)
 
         # Status text on the button doubles as the indicator: \u2713 when the
-        # output exists (amber when a member was run again after it), \u2298 on a
+        # output exists (italic when a member was run again after it), \u2298 on a
         # recorded failure, blank otherwise. The button itself is clickable to
         # (re-)generate.
         for key, has_output in status_map.items():

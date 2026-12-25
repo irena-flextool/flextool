@@ -1,8 +1,9 @@
 """What an executed row says about its run, and what the window keeps about runs their folder cannot tell.
 
 * Input changed after the run: ``run_record.input_change`` (one check for the window, the package and the
-  assistant) and the amber row with its tooltip.
-* "✓ N": only warnings that change what the model did (``WarningSpec.changes_model``) count.
+  assistant) and the italic row with its tooltip.
+* The orange row: only warnings that change what the model did (``WarningSpec.changes_model``) count; with a
+  changed input too the row is orange and italic and its tooltip says both.
 * A failed run that never made its result folder stays a red row that says why; a run whose final record could not
   be written is failed with that reason, never "may still be running elsewhere".
 * A job stopped from the window ends its log with the reason.
@@ -18,6 +19,7 @@ import os
 import socket
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
@@ -109,12 +111,12 @@ def _row(project_dir: Path, settings: ProjectSettings):
     return info
 
 
-def test_a_run_whose_input_file_changed_is_amber_and_says_when(project):
+def test_a_run_whose_input_file_changed_is_italic_and_says_when(project):
     project_dir, settings = project
     info = _row(project_dir, settings)
     state = executed_row_state(info)
-    # Unchanged: a plain ✓, no tag, no tooltip.
-    assert (state.tag, state.run_mark, state.tooltip) == (None, "✓", None)
+    # Unchanged: no tag, no tooltip.
+    assert (state.tags, state.tooltip) == ((), None)
     unchanged = package_runs._run_is_stale(
         project_dir, "coal", {"input_source_numbers": settings.input_source_numbers, "bare_output_owners": {"coal": 1}})
     assert unchanged is False
@@ -122,7 +124,7 @@ def test_a_run_whose_input_file_changed_is_amber_and_says_when(project):
     db = project_dir / "input_sources" / "tests.sqlite"
     os.utime(db, (_stamp(2026, 11, 5, 10, 52), _stamp(2026, 11, 5, 10, 52)))
     state = executed_row_state(_row(project_dir, settings))
-    assert state.tag == "input_changed" and state.run_mark == "✓"
+    assert state.tags == ("input_changed",)
     assert state.tooltip == ("The input file changed after this run (run 10:40, file 10:52); FlexTool cannot tell "
                              "which scenarios the change affects.")
     # The package export reads the same check (its source registry as settings.yaml holds it).
@@ -148,9 +150,28 @@ def test_only_warnings_that_change_the_model_count(project):
     write_status_atomic(folder, record)
 
     state = executed_row_state(_row(project_dir, settings))
-    assert state.run_mark == "✓ 1"
+    assert state.tags == ("warned",)
     assert state.tooltip == ("1 warning that changes what the model did:\n"
                              "  W-0303 node's units and connections only bring energy into it ('west')")
+
+    # Its input file changed after the run as well: orange and italic, the tooltip says both.
+    db = project_dir / "input_sources" / "tests.sqlite"
+    os.utime(db, (_stamp(2026, 11, 5, 10, 52), _stamp(2026, 11, 5, 10, 52)))
+    state = executed_row_state(_row(project_dir, settings))
+    assert state.tags == ("warned", "input_changed")
+    assert state.tooltip == ("1 warning that changes what the model did:\n"
+                             "  W-0303 node's units and connections only bring energy into it ('west')\n"
+                             "The input file changed after this run (run 10:40, file 10:52); FlexTool cannot tell "
+                             "which scenarios the change affects.")
+
+
+def test_w0530_counts_and_the_retired_w0201_does_not_exist():
+    """The capacity margin shortfall (W-0530) changes what the model gives; W-0201 (a curve on a unit of another
+    conversion_method) is no warning any more."""
+    from flextool.run_warnings.registry import CHANGES_MODEL, RETIRED, WARNINGS
+
+    assert WARNINGS["W-0530"].changes_model and "W-0530" in CHANGES_MODEL
+    assert "W-0201" in RETIRED and "W-0201" not in WARNINGS and "W-0201" not in CHANGES_MODEL
 
 
 def test_the_flagged_codes_are_warnings_in_use():
@@ -286,7 +307,7 @@ def tk_root():
 def _host(tk_root, project_dir: Path, settings: ProjectSettings, execution_mgr):
     host = tk_root
     host.executed_tree = ttk.Treeview(
-        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp", "run"), show="headings")
+        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp"), show="headings")
     host.project_settings = settings
     host.exec_scenario_mgr = ExecutedScenarioManager(project_dir, settings)
     host.execution_mgr = execution_mgr
@@ -323,7 +344,6 @@ def test_the_executed_list_shows_window_outcomes_as_failed_rows(tk_root, manager
     assert set(rows) == {"wind", "base"}
     for name in rows:
         assert tree.set(rows[name], "check") == "✗" and "run_failed" in tree.item(rows[name], "tags")
-        assert tree.set(rows[name], "run") == ""
     tips = {name: executed_row_state(host._executed_row_info[iid]).tooltip for name, iid in rows.items()}
     assert tips["wind"].startswith(
         "latest run failed: could not write the results: permission denied on output_parquet; it has no result "
@@ -333,17 +353,24 @@ def test_the_executed_list_shows_window_outcomes_as_failed_rows(tk_root, manager
     assert "elsewhere" not in tips["base"]
 
 
-def test_the_executed_list_shows_the_run_column_and_the_amber_row(tk_root, project):
+def test_the_executed_list_has_no_run_column_and_draws_a_changed_input_in_italic(tk_root, project):
+    from flextool.gui.row_colours import configure_row_tags
+
     project_dir, settings = project
     db = project_dir / "input_sources" / "tests.sqlite"
     os.utime(db, (_stamp(2026, 11, 5, 10, 52), _stamp(2026, 11, 5, 10, 52)))
     host = _host(tk_root, project_dir, settings, None)
+    configure_row_tags(host.executed_tree, ("warned", "input_changed"))
 
     mw.MainWindow._refresh_executed_scenarios(host)
 
     (iid,) = host.executed_tree.get_children()
-    assert host.executed_tree.set(iid, "run") == "✓"
-    assert "input_changed" in host.executed_tree.item(iid, "tags")
+    assert host.executed_tree.item(iid, "values")[2] == "coal"
+    assert len(host.executed_tree.item(iid, "values")) == 5
+    assert tuple(host.executed_tree.item(iid, "tags")) == ("input_changed",)
+    font = str(host.executed_tree.tag_configure("input_changed", "font"))
+    assert tkfont.nametofont(font, root=tk_root).actual("slant") == "italic"
+    assert str(host.executed_tree.tag_configure("input_changed", "foreground")) == ""
 
 
 def test_the_viewer_says_when_the_shown_results_input_changed(tk_root, project):

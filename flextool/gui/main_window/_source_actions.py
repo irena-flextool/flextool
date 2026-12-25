@@ -482,16 +482,6 @@ class SourceActionsMixin:
         for item in self.input_sources_tree.get_children():
             self.input_sources_tree.delete(item)
 
-        # Configure tags for problem rows
-        self.input_sources_tree.tag_configure("error", background="#6b2020")
-        self.input_sources_tree.tag_configure("empty", background="#5c4a00")
-        # Retired "ghost" rows: input file gone, only results remain. Dimmed
-        # foreground signals they are informational and not runnable.
-        self.input_sources_tree.tag_configure("retired", foreground="#7a7a7a")
-        # Brief flash used when an open is refused because the file is
-        # already open elsewhere — overlays the row's normal tags.
-        self.input_sources_tree.tag_configure("flash_open", background="#aa3333")
-
         # Populate input sources tree
         saved_checked = set(self.project_settings.checked_input_sources)
         has_saved_state = len(saved_checked) > 0

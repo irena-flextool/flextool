@@ -57,11 +57,12 @@ def test_the_job_list_keeps_its_focus_row(sv_ttk_root, tmp_path: Path):
         mgr.cleanup()
 
 
-def test_a_run_with_model_changing_warnings_shows_their_count_and_a_failed_row_stays_red_when_selected(
+def test_a_run_with_model_changing_warnings_is_orange_and_a_failed_row_stays_red_when_selected(
         sv_ttk_root, tmp_path: Path):
-    """A succeeded scenario job with one warning that changes what the model did shows "✓ 1"; a clean one "✓".
-    Selecting a failed job gives it the selected red tag (the jobs style maps no selected text colour, so the tag
-    decides it); a selected clean row is white; unselected, each row has its own tag again."""
+    """A succeeded scenario job with one warning that changes what the model did shows "✓" in the orange row
+    ("warned", the dark theme's #ff9f43); a clean one "✓" without a tag.  Selecting a failed job gives it the
+    selected red tag (the jobs style maps no selected text colour, so the tag decides it); a selected clean row is
+    white; unselected, each row has its own tag again."""
     from flextool.gui.execution_manager import ExecutionJob, JobStatus
 
     mgr = ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
@@ -75,8 +76,9 @@ def test_a_run_with_model_changing_warnings_shows_their_count_and_a_failed_row_s
     try:
         window.update()
         tree = window._job_tree
-        assert tree.set("0", "status") == "✓ 1"
-        assert tree.set("1", "status") == "✓"
+        assert tree.set("0", "status") == "✓" and tree.item("0", "tags") == ("warned",)
+        assert str(tree.tag_configure("warned", "foreground")) == "#ff9f43"
+        assert tree.set("1", "status") == "✓" and tree.item("1", "tags") == ""
         # The window opens on the last job (none runs): the failed one, selected.
         assert tree.selection() == ("2",) and tree.item("2", "tags") == ("failed_sel",)
         tree.selection_set(())
@@ -92,6 +94,7 @@ def test_a_run_with_model_changing_warnings_shows_their_count_and_a_failed_row_s
         tree.selection_set(("0",))
         window.update()
         assert tree.item("2", "tags") == ("failed",) and tree.item("1", "tags") == ""
+        assert tree.item("0", "tags") == ("warned_sel",)
     finally:
         window.destroy()
         mgr.cleanup()

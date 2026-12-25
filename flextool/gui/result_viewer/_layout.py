@@ -10,7 +10,8 @@ from tkinter import ttk
 
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.plot_canvas import PlotCanvas
-from flextool.gui.ui_metrics import PLOT_TREE_STYLE
+from flextool.gui.row_colours import style_font
+from flextool.gui.ui_metrics import PLOT_TREE_STYLE, italic_font
 from flextool.gui.result_viewer._helpers import _DISPATCH_VIEWS
 
 
@@ -69,8 +70,10 @@ class LayoutMixin:
 
         self._scenario_listbox.bind("<<ListboxSelect>>", self._on_scenario_selected)
 
-        # The note under the list: the shown result's input file changed after its run (``_update_run_note``).
-        self._run_note = ttk.Label(scen_frame, text="", foreground="#e0a800", justify="left")
+        # The note under the list: the shown result's input file changed after its run (``_update_run_note``), in
+        # italic as that run's row in Executed scenarios.
+        self._run_note = ttk.Label(scen_frame, text="", justify="left",
+                                   font=italic_font(scen_frame, style_font(scen_frame, "TLabel")))
         self._run_note.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         self._run_note.grid_remove()
         scen_frame.bind("<Configure>", lambda e: self._run_note.configure(wraplength=max(e.width - 12, 50)),

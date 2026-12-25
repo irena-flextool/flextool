@@ -19,6 +19,8 @@ from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import load_global_settings
 from flextool.gui.assistant.entry import AssistantEntry
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON, CheckTreeController
+from flextool.gui.row_colours import configure_row_tags, style_font
+from flextool.gui.ui_metrics import italic_font
 from flextool.gui.data_models import DEFAULT_FONT_SIZE_PT, GlobalSettings, ProjectSettings, ScenarioInfo
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
@@ -28,9 +30,7 @@ from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
     AVAILABLE_HINT,
-    EDITING_SOURCE_BG,
     EDITING_SOURCE_TAG,
-    NEWER_SOURCE_FG,
     NEWER_SOURCE_TAG,
     UNREADABLE_RESCANS,
     _GEN_PENDING,
@@ -220,10 +220,10 @@ class MainWindow(
         # (↻ –/✓/✗) the trailing mark also stays put; centred text would shift
         # the ring whenever a row's mark is absent or a different width.
         style.configure("Gen.TButton", padding=(5, 0), anchor="w")
-        # A comparison's ✓ when a member was run again after it was made (amber, as the executed rows whose input
-        # changed after their run).
-        style.configure("Gen.Stale.TButton", padding=(5, 0), anchor="w", foreground="#e0a800")
-        style.map("Gen.Stale.TButton", foreground=[("disabled", "#888888"), ("active", "#e0a800")])
+        # A comparison's ✓ when a member was run again after it was made: italic, as the executed rows whose input
+        # changed after their run.
+        style.configure("Gen.Stale.TButton", padding=(5, 0), anchor="w",
+                        font=italic_font(self, style_font(self, "TButton")))
 
         # ── State ──────────────────────────────────────────────────
         self.current_project: str | None = None
@@ -449,6 +449,9 @@ class MainWindow(
         self.input_sources_tree.column("number", width=cw * 4, minwidth=cw * 4, stretch=False)
         self.input_sources_tree.column("status", width=cw * 3, minwidth=cw * 3, stretch=False)
         self.input_sources_tree.grid(row=0, column=0, sticky="nsew")
+        # A file FlexTool cannot use (or newer than it), one without scenarios, a retired or frozen-old row, the
+        # flash of a refused open, and a file outside the project (untinted).
+        configure_row_tags(self.input_sources_tree, ("error", "empty", "retired", "flash_open", "external"))
 
         input_scroll = ttk.Scrollbar(input_frame, orient="vertical", command=self.input_sources_tree.yview)
         input_scroll.grid(row=0, column=1, sticky="ns")
@@ -552,7 +555,7 @@ class MainWindow(
         ]
 
         self.output_status_labels: dict[str, ttk.Button] = {}
-        # The tooltips of the Gen. buttons (empty unless the ✓ is amber: a member ran again after the output).
+        # The tooltips of the Gen. buttons (empty unless the ✓ is italic: a member ran again after the output).
         self._output_status_tips: dict[str, HoverTooltip] = {}
         self.output_action_btns: dict[str, ttk.Button] = {}
         self._spinner_timer_ids: dict[str, str] = {}
@@ -815,8 +818,8 @@ class MainWindow(
             "  \u2022 Right-click for actions\n"
             "  \u2022 Click column headers to sort\n"
             "\n"
-            "\u2713 N: the run has N warnings that change what the model did.\n"
-            "Amber: the input file changed after the run.\n"
+            "Orange: the run has warnings that change what the model did.\n"
+            "Italic: the input file changed after the run.\n"
             "Hover a row for the details."
         ))
 
@@ -864,8 +867,7 @@ class MainWindow(
             on_toggle=self._on_available_toggled,
             can_check=self._available_row_checkable,
         )
-        self.available_tree.tag_configure(EDITING_SOURCE_TAG, background=EDITING_SOURCE_BG)
-        self.available_tree.tag_configure(NEWER_SOURCE_TAG, foreground=NEWER_SOURCE_FG)
+        configure_row_tags(self.available_tree, (EDITING_SOURCE_TAG, NEWER_SOURCE_TAG))
         self.available_tree.bind("<Motion>", self._on_available_motion, add="+")
         self.available_tree.bind("<Leave>", lambda _e: self._hide_available_row_tip(), add="+")
         self.available_tree.bind("<B1-Motion>", self._on_tree_drag_select)
@@ -883,7 +885,7 @@ class MainWindow(
 
         self.executed_tree = ttk.Treeview(
             exec_frame,
-            columns=("check", "source_num", "scenario_name", "view", "timestamp", "run"),
+            columns=("check", "source_num", "scenario_name", "view", "timestamp"),
             show="headings",
             selectmode="extended",
             height=8,
@@ -907,24 +909,17 @@ class MainWindow(
         self.executed_tree.column("scenario_name", width=cw * 29, minwidth=cw * 12, stretch=True)
         self.executed_tree.column("view", width=cw * 3, minwidth=cw * 3, stretch=False, anchor="center")
         self.executed_tree.column("timestamp", width=int(cw * 24.7), minwidth=int(cw * 24.7), stretch=False)
-        # The run column: ✓ for a run whose results are usable, "✓ N" with N warnings that change what the model
-        # did (the row's tooltip lists them).
-        self.executed_tree.heading("run", text="")
-        self.executed_tree.column("run", width=cw * 5, minwidth=cw * 5, stretch=False, anchor="w")
         self.executed_tree.grid(row=0, column=0, sticky="nsew")
 
         # No row-level tag for View — Treeview tags color the entire row.
-        # "orphan" tag: executed scenarios whose source number does not match
-        # any current input source (parent source was deleted). Greyed so
-        # the user can see them and decide whether to delete the outputs.
-        self.executed_tree.tag_configure("orphan", foreground="#888888")
-        # Rows whose latest run did not succeed (run record): not checkable, ▶ opens the run's log; the check
-        # column shows ✗ (failed, interrupted, killed, crashed, abandoned), … (running) or – (no parquet).
-        self.executed_tree.tag_configure("run_failed", foreground="#d9534f")
-        self.executed_tree.tag_configure("run_running", foreground="#4a90d9")
-        self.executed_tree.tag_configure("run_no_results", foreground="#888888")
-        # A usable row whose input file changed after its run (the tooltip says when).
-        self.executed_tree.tag_configure("input_changed", foreground="#e0a800")
+        # "orphan": executed scenarios whose source number does not match any current input source (its source was
+        # deleted), greyed so the user can see them and decide whether to delete the outputs.  Rows whose latest
+        # run did not succeed (run record) cannot be checked and ▶ opens the run's log; the check column shows ✗
+        # (failed, interrupted, killed, crashed, abandoned), … (running) or – (no parquet).  A usable run with
+        # warnings that change what the model did is orange; one whose input file changed after it is italic (the
+        # tooltip says which).
+        configure_row_tags(self.executed_tree, ("orphan", "run_failed", "run_running", "run_no_results", "warned",
+                                                "input_changed"))
 
         exec_scroll = ttk.Scrollbar(exec_frame, orient="vertical", command=self.executed_tree.yview)
         exec_scroll.grid(row=0, column=1, sticky="ns")

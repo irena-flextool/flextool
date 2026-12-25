@@ -375,13 +375,11 @@ class ScenarioListsMixin:
                 dropped_check = True
             view_text = "\u25b6"
             tags = ("orphan",) if info.source_number not in current_source_numbers else ()
-            state = executed_row_state(info)
-            if state.tag is not None:
-                tags = (*tags, state.tag)
+            tags = (*tags, *executed_row_state(info).tags)
             iid = self.executed_tree.insert(
                 "",
                 "end",
-                values=(check_char, info.source_number, info.name, view_text, info.timestamp, state.run_mark),
+                values=(check_char, info.source_number, info.name, view_text, info.timestamp),
                 tags=tags,
             )
             self._executed_row_info[iid] = info
