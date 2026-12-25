@@ -194,13 +194,13 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
 - `capacity_max_coeff` (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.
 
-    **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `capacity_max_coeff` adds a cap on each output. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.
+    **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `capacity_max_coeff` adds a cap on each output. On a unit with one output it is the share of the capacity that the unit can use. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.
 
     **Where it applies.** In `maxFlow`, in `maxToSource` (reverse direction of a 2-way unit), in `minToSink_1var` (reverse-direction cap of a 2-way unit with one flow variable), in the online flow cap and in the ramp constraints, up and down. The ramp limit always scales with the capacity ceiling.
 
 - `capacity_min_coeff` (unit--outputNode) - [factor 0..1, default 0] Optional extra floor on this output of a unit with several outputs. Constant.
 
-    While the unit is online, `output >= capacity_min_coeff × min_load × online capacity`. The unit's own `min_load` applies once to the sum of its outputs and is not scaled by this coefficient. The default 0 means no separate floor on this output. The coefficient has no effect on a unit with one output. Downward reserve on this output cannot take it below the floor.
+    While the unit is online, `output >= capacity_min_coeff × min_load × online capacity`. The unit's own `min_load` applies once to the sum of its outputs and is not scaled by this coefficient. The coefficient restricts how the unit splits its output between two or more outputs, so it has no effect on a unit with one output. The default 0 means no separate floor on this output. Downward reserve on this output cannot take it below the floor.
 
 - `input_share_max` (unit--inputNode) - [factor, default 1] The largest share of the unit's full-load input energy that this input may supply. Input energy is the flow × `conversion_flow_coeff`. Constant.
 
@@ -284,7 +284,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 </div>
 
 !!! note "Output coefficients do not change the caps"
-    On a unit--outputNode, `conversion_flow_coeff` acts only in the efficiency (conversion) equation. The node balance gets the flow itself. The capacity caps come from `capacity_max_coeff`. The floors come from the unit's `min_load` (on the sum of its outputs) and the optional `capacity_min_coeff` of each output.
+    On a unit--outputNode, `conversion_flow_coeff` acts only in the efficiency (conversion) equation. The node balance gets the flow itself. The capacity caps come from `capacity_max_coeff`. The floors come from the unit's `min_load` (on the sum of its outputs) and, on a unit with two or more outputs, the optional `capacity_min_coeff` of each output.
 
 ## Units constrained by profiles
 

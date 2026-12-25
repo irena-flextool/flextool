@@ -174,9 +174,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0214", "output coefficients below 1 do not lower the minimum load",
        "capacity_min_coeff below 1 on an online unit", _UNITS,
        "The minimum load is once per unit on the sum of its outputs (min_load × online capacity) and carries no "
-       "coefficient; `capacity_min_coeff` is an extra floor on one output. All of the unit's output coefficients "
-       "are below 1 (0 included), which does not lower or switch off the minimum load.\n\n"
-       "**How to fix:** set `min_load` lower instead (`min_load: 0` switches it off), or remove the coefficient."),
+       "coefficient. `capacity_min_coeff` restricts how a unit splits its output between two or more outputs: it is "
+       "an extra floor on one of them, and has no effect on a unit with one output. All of the unit's output "
+       "coefficients are below 1 (0 included), which does not lower or switch off the minimum load.\n\n"
+       "**How to fix:** to lower the minimum load, set `min_load` lower (`min_load: 0` switches it off). Remove the "
+       "coefficient from a unit with one output; keep it on a unit with several if the extra floor is meant."),
     _w("W-0215", "per-output floors may stop the online unit from running",
        "Per-output floors above the capacity", _UNITS,
        "The per-output floors of the multi-output unit (`capacity_min_coeff` × `min_load`) sum above 1, or exceed "

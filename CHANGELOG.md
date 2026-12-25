@@ -132,7 +132,9 @@ same.
     input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
     (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
     only (W-0306, W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
-  - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".
+  - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".  Its text and the
+    reference say what `capacity_min_coeff` is for: it restricts how a unit splits its output between two or more
+    outputs, and has no effect on a unit with one output.
 - The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
   follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
   dark theme's colours, such as a dark red behind black text for a file FlexTool cannot use.

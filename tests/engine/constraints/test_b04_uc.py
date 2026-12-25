@@ -256,24 +256,17 @@ def test_uptime_downtime_invest_interaction(toy_uc_3t):
 
 
 # ---------------------------------------------------------------------------
-# B4.13 — the min-load floor is per unit and carries no capacity_min_coeff.
+# B4.13 — the min-load floor is per unit; capacity_min_coeff has no effect on a unit with one output.
 
-def test_min_capacity_coef_scales_minload_floor(toy_uc_3t):
-    """``capacity_min_coeff`` no longer scales the unit's min-load floor.
+def test_capacity_min_coeff_has_no_effect_on_a_unit_with_one_output(toy_uc_3t):
+    """``capacity_min_coeff`` restricts how a unit with two or more outputs splits its minimum load between them (an
+    extra floor on one output, ``minFlow_output_floor``).  A unit with one output has nothing to split: the coefficient
+    adds no row and does not scale the unit's floor, ``v_flow ≥ v_online · min_load`` (``minFlow_minload``, one row per
+    ``(p, d, t)``).
 
-    The floor is once per unit on the sum of its outputs,
-    ``Σ outputs ≥ v_online · min_load``, with no coefficient
-    (``minFlow_minload``, one row per ``(p, d, t)``).  An output's
-    ``capacity_min_coeff`` is an optional extra per-output floor of
-    multi-output (indirect) units only (``minFlow_output_floor``); on this
-    single-output direct unit it has no effect.  (Reversal of the former
-    behaviour, where 0.5 halved the floor.)  ``toy_uc_3t`` has unit ``u``
-    (unitsize 100, min_load 0.4) feeding node ``n``.
-
-    Demand is 10 MW/step with EXPENSIVE upward slack and CHEAP downward
-    slack, so the cost-min LP runs ``u`` at its min-load floor and dumps
-    the rest: ``v_online · min_load = 1 · 0.4`` ⇒ v_flow = 0.4 (40 MW),
-    with or without the coefficient.
+    By hand: ``u`` is 100 MW with ``min_load`` 0.4, whole units online.  The demand is 10 MW; unserved energy is dear
+    (1e6) and excess cheap (0.01), so ``u`` stays online at its floor, 0.4 · 100 = 40 MW (``v_flow`` = 0.4), and 30 MW
+    is dumped.  With a coefficient of 0.5 the same; a floor scaled by it would give 0.5 · 40 = 20 MW.
     """
     # Integer commitment so v_online ∈ {0, 1} and the min-load floor actually
     # binds — under linear (fractional) commitment the unit would just
@@ -299,8 +292,7 @@ def test_min_capacity_coef_scales_minload_floor(toy_uc_3t):
     vf0 = sol0.value("v_flow").sort(["d", "t"])["value"].to_list()
     assert all(v == pytest.approx(0.4, rel=1e-6) for v in vf0), vf0
 
-    # capacity_min_coeff = 0.5 on (u, n): no effect on the unit floor and no
-    # per-output row (single-output direct unit).
+    # capacity_min_coeff = 0.5 on (u, n): the same rows and the same flow.
     coef = Param(("p", "sink"),
         pl.DataFrame({"p": ["u"], "sink": ["n"], "value": [0.5]}))
     capped = dataclasses.replace(d, p_inflow=p_inflow, p_penalty_down=p_pen_dn,
@@ -309,6 +301,7 @@ def test_min_capacity_coef_scales_minload_floor(toy_uc_3t):
     assert sol1.optimal
     assert not any(n.startswith("minFlow_output_floor")
                    for n in pb1.cstr_names())
+    assert set(pb1.cstr_names()) == set(pb0.cstr_names())
     vf1 = sol1.value("v_flow").sort(["d", "t"])["value"].to_list()
     assert all(v == pytest.approx(0.4, rel=1e-6) for v in vf1), vf1
 
