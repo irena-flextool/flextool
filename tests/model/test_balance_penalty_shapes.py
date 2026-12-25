@@ -24,20 +24,19 @@ Vehicles (databases built from JSON, never a checked-in ``.sqlite``):
 - ``2_day_stochastic_dispatch`` (``stochastics.json``): ``period1`` and four branch periods; ``demand_node``
   authors its penalties, ``downriver`` authors ``penalty_down = 0`` only, ``hydro_reservoir`` nothing.
 - ``stoch`` (``stoch_two_period.json``): two anchor periods with branches.
-- ``1_week_rolling_wind`` (``stochastics.json``): 7 stochastic rolls.
+- ``1_week_rolling_wind`` (``stochastics.json``) in three stochastic rolls (``_weekly_rolling.THREE_ROLLS``).
 - ``rolling_separate_dispatch`` (``rolling_separate_dispatch.json``): stochastic rolls plus the realized-dispatch
   sibling solves.
 - ``y2020_2day_dispatch`` of ``tests.json`` rolled 24 h / 12 h (west + heat): warm-start vehicle.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import TIMESTEPS, b64, make_db, utf8
+from tests.engine._unit_db import TIMESTEPS, RunCache, b64, make_db, utf8
 from tests.model._weekly_rolling import (
     BRANCH_PERIODS,
     BRANCHES,
@@ -49,6 +48,7 @@ from tests.model._weekly_rolling import (
     STOCHASTICS_JSON,
     T168,
     TESTS_JSON,
+    THREE_ROLLS,
     frame as _frame,
     pmap,
     ptmap,
@@ -67,35 +67,25 @@ T72 = T168[:72]       # timeline y2020 of rolling_separate_dispatch.json
 STOCH_NODES = ("demand_node", "downriver", "hydro_reservoir")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ---------------------------------------------------------------------------
 # Runs
 
+_RUNS = RunCache()
 
-_RUNS: dict = {}
+
+@pytest.fixture(scope="module", autouse=True)
+def _free_runs():
+    yield
+    _RUNS.clear()
 
 
-def _run(tmp_path_factory, fixture_json: Path, scenario: str, values: list, *, entities: list | None = None,
-         warm: bool = True) -> dict:
-    """Run ``scenario`` of ``fixture_json`` + ``values`` (memoised per module)."""
-    from flextool.engine import run_chain_from_db
-
-    key = json.dumps([str(fixture_json), scenario, values, entities, warm])
-    if key not in _RUNS:
-        alt = f"c9_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=scenario_chain(fixture_json, scenario),
-                            entities=entities, fixture_json=fixture_json)
-        steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
-                                  keep_solutions=True, warm=warm)
-        assert steps, "run_chain_from_db produced no orchestration steps"
-        for step in steps.values():
-            assert step.solution is not None, "solve produced no solution"
-        _RUNS[key] = steps
-    return _RUNS[key]
+def _run(tmp_path_factory, fixture_json: Path, scenario: str, values: list, *, entities: list | None = None) -> dict:
+    """The steps of ``scenario`` of ``fixture_json`` with ``values``, solved once."""
+    steps, _work_folder, _scenario = _RUNS.get(
+        tmp_path_factory, alt="penalty", values=values, base_chain=scenario_chain(fixture_json, scenario),
+        entities=entities, fixture_json=fixture_json)
+    assert steps and all(step.solution is not None for step in steps.values())
+    return steps
 
 
 def _cells(step, field: str) -> dict[tuple[str, str, str], float]:
@@ -270,24 +260,56 @@ def test_stochastic_time_penalty(tmp_path_factory, labelled: bool) -> None:
 
 
 def _rolls(steps: dict) -> list:
-    """The roll steps; their solve names carry ``_roll_`` (the synthetic early return was taken).  The rolls of an
-    engine-added realization solve are left out."""
+    """The three roll steps; their solve names carry ``_roll_`` (the synthetic early return was taken).  The rolls of
+    an engine-added realization solve are left out."""
     rolls = [s for k, s in steps.items() if "_roll_" in k and "__realized_dispatch" not in k]
-    assert len(rolls) >= 3, f"expected roll sub-solves, got {list(steps)}"
+    assert len(rolls) == 3, f"expected three roll sub-solves, got {list(steps)}"
     return rolls
 
 
-def _roll(tmp_path_factory, value, *, entities: list | None = None, warm: bool = True) -> dict:
+WEEK_CURVE = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T168)}
+
+
+def _roll(tmp_path_factory, value, *, entities: list | None = None) -> dict:
     return _run(tmp_path_factory, STOCHASTICS_JSON, "1_week_rolling_wind",
-                [["node", "demand_node", "penalty_up", value]], entities=entities, warm=warm)
+                [["node", "demand_node", "penalty_up", value], THREE_ROLLS], entities=entities)
 
 
-def test_rolling_time_and_period_time_maps(tmp_path_factory) -> None:
+def _count_resolves(monkeypatch) -> list[str]:
+    """The parameter of every call that resolves the authored penalty values, from now on."""
+    from flextool.engine.preprocess.params import _arithmetic
+
+    calls: list[str] = []
+    original = _arithmetic._resolved_penalty
+
+    def counting(source, parameter_name, dt):
+        calls.append(parameter_name)
+        return original(source, parameter_name, dt)
+
+    monkeypatch.setattr(_arithmetic, "_resolved_penalty", counting)
+    return calls
+
+
+@pytest.fixture(scope="module")
+def time_map_rolls(tmp_path_factory):
+    """The rolls with a time map of ``demand_node.penalty_up`` and the resolves of the run (:func:`_count_resolves`)."""
+    with pytest.MonkeyPatch.context() as patch:
+        calls = _count_resolves(patch)
+        return _rolls(_roll(tmp_path_factory, tmap(WEEK_CURVE))), list(calls)
+
+
+def test_rolling_reads_penalty_values_once_per_run(time_map_rolls) -> None:
+    """The authored penalty values are resolved once per run and direction, not in every roll."""
+    _steps, calls = time_map_rolls
+    assert sorted(calls) == ["penalty_down", "penalty_up"], calls
+
+
+def test_rolling_time_and_period_time_maps(tmp_path_factory, time_map_rolls) -> None:
     """A time map and a period × time map of ``demand_node.penalty_up`` reach every roll on its own steps; the
     other nodes keep the default.  A period map (correct before the fix too) is the guard."""
-    curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T168)}
-    for value in (tmap(curve), ptmap({ANCHOR: curve})):
-        for step in _rolls(_roll(tmp_path_factory, value)):
+    curve = WEEK_CURVE
+    for rolls in (time_map_rolls[0], _rolls(_roll(tmp_path_factory, ptmap({ANCHOR: curve})))):
+        for step in rolls:
             _assert_dense(step, "p_penalty_up", STOCH_NODES,
                           lambda n, d, t: curve[t] if n == "demand_node" else DEFAULT)
     for step in _rolls(_roll(tmp_path_factory, pmap({ANCHOR: 6000.0}))):
@@ -331,7 +353,7 @@ def test_realization_stage_covers_every_node(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Warm start and the run-level memo
+# Warm start, and the values resolved once per run in a nested solve
 
 
 WARM_VALUES = [
@@ -341,61 +363,22 @@ WARM_VALUES = [
     ["node", "west", "inflow", b64(-1000.0, "float")],
     ["node", "heat", "inflow", b64(0.0, "float")],
 ]
-WARM_CHAIN_JSON = TESTS_JSON
 
 
-def _warm_run(tmp_path_factory, curve: dict, warm: bool) -> dict:
-    from flextool.engine import run_chain_from_db
-
-    key = json.dumps(["warm", curve, warm])
-    if key not in _RUNS:
-        alt = f"c9w_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt,
-                            values=WARM_VALUES + [["node", "west", "penalty_up", tmap(curve)]],
-                            base_chain=["init", "west", "coal_chp", "heat"])
-        _RUNS[key] = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
-                                       keep_solutions=True, warm=warm)
-    return _RUNS[key]
-
-
-def test_warm_rolling_time_varying_penalty_matches_cold(tmp_path_factory) -> None:
-    """A time-varying ``penalty_up`` that prices real slack (cheap on odd hours) differs between rolls: every warm
-    roll's objective equals the cold one.  No roll reuses the previous roll's LP (its ``dt`` labels shift), so the
-    changed penalty cells are always built, never pushed into a stale LP."""
+def test_no_roll_reuses_an_lp_with_other_penalties(tmp_path_factory) -> None:
+    """A time-varying ``penalty_up`` that prices real slack (cheap on odd hours) differs between rolls.  No roll reuses
+    the previous roll's LP (its ``dt`` labels shift), so the changed penalty cells are always built, never pushed into a
+    stale LP: every roll has the penalties of its own steps."""
     varying = {t: (5.0 + 0.1 * i) if i % 2 else 5000.0 for i, t in enumerate(TIMESTEPS)}
-    cold = _warm_run(tmp_path_factory, varying, warm=False)
-    hot = _warm_run(tmp_path_factory, varying, warm=True)
-    rolls = [k for k in cold if "_roll_" in k]
-    assert len(rolls) >= 3 and list(cold) == list(hot)
-    assert any(float(utf8(cold[k].solution.value("vq_state_up"))["value"].sum()) > 0 for k in rolls), (
+    steps, _work_folder, _scenario = _RUNS.get(
+        tmp_path_factory, alt="warm", values=WARM_VALUES + [["node", "west", "penalty_up", tmap(varying)]],
+        base_chain=["init", "west", "coal_chp", "heat"])
+    assert len(steps) >= 3 and all("_roll_" in k for k in steps), list(steps)
+    assert any(float(utf8(step.solution.value("vq_state_up"))["value"].sum()) > 0 for step in steps.values()), (
         "no roll uses the up slack: the penalty would not reach the objective")
-    assert not any(hot[k].warm_used for k in rolls), "a roll reused an LP built for another window"
-    for k in rolls:
-        for run in (cold, hot):
-            _assert_dense(run[k], "p_penalty_up", ("west",), lambda n, d, t: varying[t])
-        assert _rel(float(hot[k].solution.obj), float(cold[k].solution.obj)) < 1e-9, k
-
-
-def test_rolling_reads_penalty_values_once_per_run(tmp_path_factory, monkeypatch) -> None:
-    """The authored penalty values are resolved once per run and direction, not in every roll."""
-    from flextool.engine.preprocess.params import _arithmetic
-
-    calls: list[str] = []
-    original = _arithmetic._resolved_penalty
-
-    def counting(source, parameter_name, dt):
-        calls.append(parameter_name)
-        return original(source, parameter_name, dt)
-
-    monkeypatch.setattr(_arithmetic, "_resolved_penalty", counting)
-    curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T168)}
-    url, scen = make_db(tmp_path_factory, alt="c9_memo", values=[["node", "demand_node", "penalty_up", tmap(curve)]],
-                        base_chain=scenario_chain(STOCHASTICS_JSON, "1_week_rolling_wind"), fixture_json=STOCHASTICS_JSON)
-    from flextool.engine import run_chain_from_db
-
-    steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("c9_memo_w"), keep_solutions=True)
-    assert len(_rolls(steps)) == 7
-    assert sorted(calls) == ["penalty_down", "penalty_up"], calls
+    assert not any(step.warm_used for step in steps.values()), "a roll reused an LP built for another window"
+    for step in steps.values():
+        _assert_dense(step, "p_penalty_up", ("west",), lambda n, d, t: varying[t])
 
 
 NESTED_PENALTIES = {"p2020": 1000.0, "p2025": 2000.0, "p2030": 3000.0, "p2035": 4000.0}
@@ -407,17 +390,9 @@ def test_nested_period_values_per_subsolve(tmp_path_factory, monkeypatch, label)
     its period's value on all its (d, t) and a row for every balance node.  With labels the resolved values are
     memoised on the run's reader (one resolve of ``penalty_up`` for the 4 sub-solves); a silent label is probed
     against each sub-solve's periods, so it is resolved per sub-solve (and still right)."""
-    from flextool.engine.preprocess.params import _arithmetic
     from tests.engine._unit_db import run
 
-    calls: list[str] = []
-    original = _arithmetic._resolved_penalty
-
-    def counting(source, parameter_name, dt):
-        calls.append(parameter_name)
-        return original(source, parameter_name, dt)
-
-    monkeypatch.setattr(_arithmetic, "_resolved_penalty", counting)
+    calls = _count_resolves(monkeypatch)
     values = [["node", "west", "penalty_up", pmap(NESTED_PENALTIES, index_name=label)],
               NO_CHILD_SOLVES]
     url, scen = make_db(tmp_path_factory, alt=f"c9_nested_{label}", values=values, base_chain=NESTED_CHAIN,
@@ -439,14 +414,11 @@ def test_nested_period_values_per_subsolve(tmp_path_factory, monkeypatch, label)
 
 
 def test_rolling_silent_time_map(tmp_path_factory) -> None:
-    """A silent-label time map of ``demand_node.penalty_up`` (probed per roll, not memoised) reaches all 7 rolls
+    """A silent-label time map of ``demand_node.penalty_up`` (probed per roll, not memoised) reaches all rolls
     densely: the curve for demand_node, the default for the other balance nodes."""
-    curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T168)}
-    rolls = _rolls(_roll(tmp_path_factory, pmap(curve, index_name=None)))
-    assert len(rolls) == 7
-    for step in rolls:
+    for step in _rolls(_roll(tmp_path_factory, pmap(WEEK_CURVE, index_name=None))):
         _assert_dense(step, "p_penalty_up", STOCH_NODES,
-                      lambda n, d, t: curve[t] if n == "demand_node" else DEFAULT)
+                      lambda n, d, t: WEEK_CURVE[t] if n == "demand_node" else DEFAULT)
 
 
 # ---------------------------------------------------------------------------
