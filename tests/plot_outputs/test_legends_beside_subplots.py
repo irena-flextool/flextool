@@ -163,3 +163,55 @@ def test_a_tall_legend_does_not_cover_the_labels_of_the_last_tick(area, legend, 
         for box in boxes:
             for label in labels:
                 assert min(box.x1, label.x1) - max(box.x0, label.x0) <= 1 or min(box.y1, label.y1) - max(box.y0, label.y0) <= 1
+
+
+# ---------------------------------------------------------------------------
+#  What is too small to be seen is blank in the drawing, but it has its name
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("legend", ["right", "all", "shared"])
+@pytest.mark.parametrize("colours", [{}, {"color_entity_class": "unit"}])
+@pytest.mark.parametrize("chart", ["horizontal", "vertical", "areas", "weekly"])
+def test_a_stack_part_too_small_to_be_seen_is_in_the_legend(chart, colours, legend):
+    """u2 has 1e-6 beside the 1000 of u1 at node a, and at node b, whose whole stack is 1e-6 and 2e-6, it is not alone.  Blank
+    is the drawing of bars; the legend names both units at both nodes, and the bar labels stay."""
+    df = _periods([("u1", "a"), ("u2", "a"), ("u1", "b"), ("u2", "b")], ["unit", "node"])
+    df[:] = [[1000.0, 1e-6, 1e-6, 2e-6]] * 2
+    settings = dict(legend=legend, axis_bounds="shared", skip_data_with_only_zeroes=True, **colours)
+    if chart in ("horizontal", "vertical"):
+        fig, = _figures(df, map_dimensions_for_plots=["t_ee", "b_su"], bar_orientation=chart, **settings)
+        bars = [[p for p in ax.patches if p.get_width() * p.get_height()] for ax in fig.axes]
+        assert [len(drawn) for drawn in bars] == [2, 0]                 # u1 at a in both steps
+        ticks = [ax.get_yticklabels() if chart == "horizontal" else ax.get_xticklabels() for ax in fig.axes]
+        assert [sorted(t.get_text() for t in labels) for labels in ticks] == [["t00", "t01"]] * 2
+    else:
+        df.index = pd.MultiIndex.from_tuples([("p1", "t00"), ("p1", "t01")], names=["period", "time"])
+        more = {"time_average_duration": 1} if chart == "weekly" else {}
+        fig, = _figures(df, map_dimensions_for_plots=["dt_ee", "ti_su" if more else "tt_su"], **more, **settings)
+    shown = [sorted(_legend(ax)) for ax in fig.axes]
+    assert shown == {"right": [[], ["u1", "u2"]], "all": [["u1", "u2"]] * 2, "shared": [[], ["u1", "u2"]]}[legend]
+
+
+def test_the_shipped_loss_of_load_plots_name_a_node_whose_bar_cannot_be_seen():
+    """The values of ev_battery and east in one of the test models: 11,458 MWh a period beside 8.7 million.  The bars of one scenario
+    stack the periods at the name of the node; those of a comparison name the scenarios."""
+    from pathlib import Path
+
+    import flextool
+    from flextool._yaml_file import load_yaml_file
+    from flextool.plot_outputs.config import plot_config
+    from flextool.scenario_comparison.plan_union import derive_comparison_config
+
+    plots = load_yaml_file(Path(flextool.__file__).parent / "schemas" / "default_plots.yaml")["plots"]
+    config = plot_config(plots["Loss of load (upward slack)"]["node_slack_up_d_e"]["default"])
+    index = pd.Index([f"p{y}" for y in (2020, 2025, 2030, 2035)], name="period")
+    values = pd.DataFrame({"east": 8.7e6, "ev_battery": 11458.0}, index=index)
+    fig = build_figure_from_plan(live_plan(values.rename_axis(columns="node"), config, "Loss of load"))
+    ax, = fig.axes
+    assert sorted(t.get_text() for t in ax.get_yticklabels()) == ["east", "ev_battery"]
+    assert _legend(ax) == list(index) and len([p for p in ax.patches if p.get_width() * p.get_height()]) == 4
+    both = pd.concat({"S1": values, "S2": values * [1, 0]}, axis=1, names=["scenario", "node"])
+    fig = build_figure_from_plan(live_plan(both, derive_comparison_config(config), "Loss of load"))
+    ax, = fig.axes
+    assert {t.get_text().split(" | ")[0] for t in ax.get_yticklabels()} == {"east", "ev_battery"}
+    assert _legend(ax) == ["S1", "S2"]

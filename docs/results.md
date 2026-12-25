@@ -814,6 +814,7 @@ In a bar plot, in the result viewer and in the image files alike:
   without capacity).
 - A value that is too small to be seen beside the others never gets a "0". In a plot without value labels its bar is
   a hairline or not visible at all: take the number from the [plotted data](#plotted-data-as-csv) or the result table.
+  The same holds for a part of a stack, or a whole stack. Its name is on the axis or in the legend all the same.
 
 Many plots leave out what has nothing to show. With `skip_data_with_only_zeroes: true` in the plot configuration
 (`default_plots.yaml`, or your own copy of it; the default is `false`), a bar label, a legend entry or a line whose
