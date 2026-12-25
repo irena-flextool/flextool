@@ -95,7 +95,6 @@ def _commodity_node_from_flex(
     flex_data: "FlexData",
     *,
     attrs: Sequence[tuple[str, str]],
-    extra_pieces: Sequence[pl.DataFrame] = (),
 ) -> pd.MultiIndex:
     """Derive a ``(commodity, node)`` MultiIndex from FlexData flow_* frames.
 
@@ -104,10 +103,7 @@ def _commodity_node_from_flex(
     polars frame with at least columns ``c`` and ``node_column``.  The
     union of ``(c, node_column)`` across all listed frames is returned
     as a deterministic, deduplicated ``pd.MultiIndex`` with names
-    ``("commodity", "node")``.  ``extra_pieces`` are already-projected
-    frames (columns ``commodity``, ``node``) folded into the same union —
-    used to add rows that don't come from a plain ``flex_data`` attribute
-    (e.g. a pre-filtered set).  Returns an empty MultiIndex when nothing
+    ``("commodity", "node")``.  Returns an empty MultiIndex when nothing
     is populated.
 
     All Enum columns are cast to Utf8 before crossing the pandas
@@ -128,9 +124,6 @@ def _commodity_node_from_flex(
                 pl.col(node_col).cast(pl.Utf8).alias("node"),
             )
         )
-    for fr in extra_pieces:
-        if fr is not None and fr.height > 0:
-            pieces.append(fr.select("commodity", "node"))
     if not pieces:
         return empty_multi_index(["commodity", "node"])
     df = (
@@ -1113,9 +1106,8 @@ def read_sets(
         s.process_sink = empty_multi_index(["process", "sink"])
 
     # ─── Commodity-related sets ───────────────────────────────────────────
-    # Recover the four sets that the legacy CSV path obtained from
-    # ``solve_data/commodity_node.csv`` / ``commodity_node_co2.csv`` /
-    # ``process__commodity__node.csv`` / ``process__commodity__node_co2.csv``
+    # Recover the sets that the legacy CSV path obtained from
+    # ``solve_data/commodity_node.csv`` / ``process__commodity__node_co2.csv``
     # by deriving from the FlexData flow_* frames the model already builds.
     # Each flow_* frame is a join of (p, source, sink) arcs onto either
     # ``commodity__node.csv`` (commodity-priced) or a CO2-priced/capped
@@ -1142,27 +1134,6 @@ def read_sets(
     # prices or caps it — ``_CO2_EMISSION_FLOW_ATTRS`` alone is empty in
     # that case and under-reports emissions as 0 (#see read_sets diagnosis).
     _co2_phys_pc_n = _physical_co2_emission_pieces(flex_data) + _startup_co2_emission_pieces(flex_data)
-    _co2_phys_c_n = [
-        fr.select("commodity", "node") for fr in _co2_phys_pc_n
-    ]
-    s.commodity_node_co2 = _commodity_node_from_flex(
-        flex_data,
-        attrs=(
-            ("flow_from_co2_priced", "source"),
-            ("flow_from_co2_priced_noEff", "source"),
-            ("flow_from_co2_capped", "source"),
-            ("flow_from_co2_capped_noEff", "source"),
-        ),
-        extra_pieces=_co2_phys_c_n,
-    )
-    s.process__commodity__node = _process_commodity_node_from_flex(
-        flex_data,
-        attrs=(
-            ("flow_from_commodity_eff", "source"),
-            ("flow_from_commodity_noEff", "source"),
-            ("flow_to_commodity", "sink"),
-        ),
-    )
     s.process__commodity__node_co2 = _process_commodity_node_from_flex(
         flex_data, attrs=_CO2_EMISSION_FLOW_ATTRS, extra_pieces=_co2_phys_pc_n,
     )
@@ -1229,7 +1200,6 @@ def read_sets(
 
     # ─── Group-related sets ───────────────────────────────────────────────
     s.groupInertia = _index_or_empty(flex_data.groupInertia, dim="g", name="group")
-    s.groupNonSync = _index_or_empty(flex_data.groupNonSync, dim="g", name="group")
     s.groupCapacityMargin = _index_or_empty(
         flex_data.groupCapacityMargin, dim="g", name="group",
     )

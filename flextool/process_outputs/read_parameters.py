@@ -394,12 +394,9 @@ def read_parameters(
             index=pd.Index([], name="commodity"),
         )
 
-    # process_sink_conversion_flow_coeff /
-    # process_source_conversion_flow_coeff — Series with MultiIndex
-    # (process, sink|source).  FlexData carries these as
-    # ``p_process_sink_conversion_flow_coeff`` /
-    # ``p_process_source_conversion_flow_coeff`` (dims ``(p, sink)`` /
-    # ``(p, source)``).
+    # process_sink_conversion_flow_coeff — Series with MultiIndex
+    # (process, sink).  FlexData carries it as
+    # ``p_process_sink_conversion_flow_coeff`` (dims ``(p, sink)``).
     if (flex_data.p_process_sink_conversion_flow_coeff is not None
             and flex_data.p_process_sink_conversion_flow_coeff.frame.height > 0):
         p.process_sink_conversion_flow_coeff = series_with_multi_index(
@@ -412,21 +409,6 @@ def read_parameters(
             dtype=float,
             index=pd.MultiIndex.from_arrays(
                 [[], []], names=["process", "sink"]
-            ),
-        )
-
-    if (flex_data.p_process_source_conversion_flow_coeff is not None
-            and flex_data.p_process_source_conversion_flow_coeff.frame.height > 0):
-        p.process_source_conversion_flow_coeff = series_with_multi_index(
-            flex_data.p_process_source_conversion_flow_coeff.frame,
-            dims=("p", "source"),
-            names=["process", "source"],
-        )
-    else:
-        p.process_source_conversion_flow_coeff = pd.Series(
-            dtype=float,
-            index=pd.MultiIndex.from_arrays(
-                [[], []], names=["process", "source"]
             ),
         )
 
