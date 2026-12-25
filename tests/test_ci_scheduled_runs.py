@@ -1,0 +1,135 @@
+"""The scripts of the scheduled test workflows: the gate that skips a run with nothing new, and the issue of a failed run.
+
+The scripts of ``.github/scripts`` are not part of the package, so they are loaded by path.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.dev_tools
+
+SCRIPTS = Path(__file__).resolve().parents[1] / ".github" / "scripts"
+RUN = "https://github.com/o/r/actions/runs/7"
+
+
+@pytest.fixture(scope="module")
+def ci_issue():
+    spec = importlib.util.spec_from_file_location("ci_issue", SCRIPTS / "ci_issue.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        yield module
+    finally:
+        sys.modules.pop(spec.name, None)
+
+
+@pytest.fixture
+def github(ci_issue, monkeypatch):
+    """A GitHub with the open issues ``github.issues``, the run's jobs and their logs; ``github.changes`` are the calls
+    that would change an issue: ``(verb, number or title, text)``."""
+
+    class GitHub:
+        issues = [{"number": 3, "title": "weekly: tests fail on Windows or macOS"}]
+        jobs = [
+            [11, "Linux 3.14 / shard 1/6", "success", "url11"],
+            [12, "Linux 3.14 / shard 2/6", "failure", "url12"],
+            [13, "macOS 3.14 / shard 1/2", "cancelled", "url13"],
+            [14, "Open, update or close the issue", None, "url14"],
+        ]
+        logs = {12: "2026-12-25T01:02:03.4567890Z [gw0] [ 1%] FAILED tests/a.py::t\n"
+                    "2026-12-25T01:02:04.4567890Z FAILED tests/a.py::t - assert 1 == 2\n"
+                    "2026-12-25T01:02:04.5567890Z = 1 failed, 9 passed in 3.00s =\n"}
+        changes: list[tuple[str, str, str]] = []
+
+    state = GitHub()
+    state.changes = []
+
+    def gh(*args: str, stdin: str | None = None) -> str:
+        if args[:2] == ("issue", "list"):
+            return json.dumps(state.issues)
+        if args[0] == "api" and args[-1].endswith("/logs"):
+            job = int(args[-1].split("/")[-2])
+            if job not in state.logs:
+                raise subprocess.CalledProcessError(1, "gh")
+            return state.logs[job]
+        if args[0] == "api":
+            assert "actions/runs/7/jobs" in args[2]
+            return "\n".join(json.dumps(job) for job in state.jobs)
+        if args[:2] == ("label", "create"):
+            return ""
+        assert args[0] == "issue", args
+        named = args[args.index("--title") + 1] if args[1] == "create" else args[2]
+        state.changes.append((args[1], named, stdin if stdin is not None else args[-1]))
+        return ""
+
+    monkeypatch.setattr(ci_issue, "gh", gh)
+    return state
+
+
+def _finish(ci_issue, results: str, *more: str) -> None:
+    ci_issue.main(["--run-name", "nightly", "--results", results, "--run-id", "7", "--run-url", RUN, *more])
+
+
+def test_a_failed_run_opens_an_issue_that_names_the_jobs_and_tests(ci_issue, github):
+    _finish(ci_issue, "success failure cancelled")
+    [(verb, title, body)] = github.changes
+    assert (verb, title) == ("create", "nightly: tests fail on main")
+    assert RUN in body
+    assert "**[Linux 3.14 / shard 2/6](url12)**: failure\n```\nFAILED tests/a.py::t - assert 1 == 2\n= 1 failed" in body
+    assert "**[macOS 3.14 / shard 1/2](url13)**: cancelled\n```\n(the job has no log)" in body
+    assert "url11" not in body and "url14" not in body
+
+
+def test_the_next_failed_run_updates_the_open_issue(ci_issue, github):
+    github.issues = [*github.issues, {"number": 5, "title": "nightly: tests fail on main"}]
+    _finish(ci_issue, "failure")
+    assert [(verb, number) for verb, number, _ in github.changes] == [("edit", "5"), ("comment", "5")]
+    assert "FAILED tests/a.py::t" in github.changes[0][2] and RUN in github.changes[1][2]
+
+
+def test_a_clean_run_closes_its_own_issue_only(ci_issue, github):
+    _finish(ci_issue, "success success")
+    assert github.changes == []
+    github.issues = [*github.issues, {"number": 5, "title": "nightly: tests fail on main"}]
+    _finish(ci_issue, "success success")
+    assert [(verb, number) for verb, number, _ in github.changes] == [("close", "5")]
+
+
+@pytest.mark.parametrize("results", ["success skipped", "failure skipped skipped", "success cancelled"])
+def test_only_a_run_whose_every_job_succeeded_is_clean(ci_issue, github, results):
+    _finish(ci_issue, results)
+    assert [verb for verb, _, _ in github.changes] == ["create"]
+
+
+def test_a_dry_run_changes_nothing(ci_issue, github, capsys):
+    _finish(ci_issue, "failure", "--dry-run")
+    assert github.changes == []
+    assert "FAILED tests/a.py::t" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("event", "last", "run"), [
+    ("schedule", "abc", "false"),           # the commit the last green run tested
+    ("schedule", "000", "true"),
+    ("schedule", "", "true"),               # no green run yet
+    ("workflow_dispatch", "abc", "true"),   # by hand: always
+])
+def test_the_gate_skips_only_a_commit_already_tested(tmp_path, event, last, run):
+    fake = tmp_path / "gh"
+    fake.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/asked"\necho "{last}"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", str(SCRIPTS / "new_commits.sh"), "tests-weekly.yml"], check=True, capture_output=True,
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+             "GITHUB_SHA": "abc", "GITHUB_REF_NAME": "main", "GITHUB_EVENT_NAME": event})
+    assert output.read_text(encoding="utf-8") == f"run={run}\n"
+    asked = (tmp_path / "asked").read_text(encoding="utf-8")
+    assert "--workflow tests-weekly.yml --branch main --event schedule --status success" in asked

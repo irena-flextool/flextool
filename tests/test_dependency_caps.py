@@ -1,6 +1,6 @@
 """The weekly canary's cap lifter (.github/scripts/dependency_caps.py).
 
-The script is not part of the package, so it is loaded by path.
+The script is not part of the package, so it is loaded by path; its folder is importable, as when it runs.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.dev_tools
+
 _REPO = Path(__file__).resolve().parents[1]
 _SCRIPT = _REPO / ".github" / "scripts" / "dependency_caps.py"
 
@@ -22,10 +24,12 @@ def caps_module():
     spec = importlib.util.spec_from_file_location("dependency_caps", _SCRIPT)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
+    sys.path.insert(0, str(_SCRIPT.parent))
     try:
         spec.loader.exec_module(module)
         yield module
     finally:
+        sys.path.remove(str(_SCRIPT.parent))
         sys.modules.pop(spec.name, None)
 
 
@@ -107,3 +111,12 @@ def test_lift_of_the_repository_pyproject_keeps_compat_in_step_with_core(tmp_pat
     (core,) = [r for r in project["dependencies"] if r.startswith("polars")]
     (compat,) = project["optional-dependencies"]["compat"]
     assert compat == "polars[rtcompat]" + core[len("polars"):]
+
+
+@pytest.mark.parametrize(("tests_ok", "expected"), [(True, "close"), (False, "FAILED tests/a.py::t - assert 0")])
+def test_the_canary_issue_says_what_failed(tmp_path, caps_module, capsys, tests_ok, expected):
+    log = tmp_path / "pytest.log"
+    log.write_text("FAILED tests/a.py::t - assert 0\n= 1 failed in 1.00s =\n", encoding="utf-8")
+    caps_module.issue({}, True, tests_ok, log, "https://example.test/run", dry_run=True)
+    out = capsys.readouterr().out
+    assert "'canary: dependency drift'" in out and expected in out
