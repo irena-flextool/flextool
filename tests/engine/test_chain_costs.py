@@ -215,7 +215,8 @@ def _results(tmp_path_factory, alt: str, values: list, chain: list[str], *, enti
 
 def _write_csv(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities: list | None = None,
                fixture_json=None) -> Path:
-    """Run the scenario and write its CSV results; return the CSV folder."""
+    """Run the scenario and write its CSV results; return the CSV folder.  Keep ``csv_dump=True``: the comparisons of a
+    chain with a single solve then also hold that a dump changes nothing the later solves read."""
     from flextool.engine import run_chain_from_db
     from flextool.process_outputs.write_outputs import write_outputs
 

@@ -50,7 +50,8 @@ HIGHS_NEEDLES = (
 )
 # Clean orchestrator per-iteration progress lines (emitted via ``print``,
 # independent of HiGHS' output_flag).
-CLEAN_NEEDLES = ("[benders", "LB=", "UB=", "lower bound (valid)")
+#: The banner counts the fixture's three ``benders_regional`` groups; then each iteration, then the summary.
+CLEAN_NEEDLES = ("[benders", "start: 3 regions", "LB=", "UB=", "lower bound (valid)")
 
 
 def _build_trade_invest_db(tmp_path: Path) -> str:
