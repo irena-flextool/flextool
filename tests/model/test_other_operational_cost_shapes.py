@@ -16,7 +16,7 @@ rolling, nested and stochastic solves; warm = cold in rolls (every roll builds i
 
 Vehicles (databases built from JSON, never a checked-in ``.sqlite``):
 - ``1_week_rolling_wind`` of ``stochastics.json`` without its stochastic data, plus the connection ``link``
-  (``tests/model/test_rolling_period_maps._deterministic_rolling_json``) and gas_plant capped at 200 MW (so that
+  (``tests/model/_weekly_rolling.deterministic_rolling_json``) and gas_plant capped at 200 MW (so that
   coal_plant runs and its input-side cost reaches the objective): one period ``period1`` (168 h), 7 rolls of 96 h,
   or one single solve.  Closed form of its objective: see :func:`_closed_form`.
 - ``2_day_stochastic_dispatch`` of ``stochastics.json``: ``period1`` and four branch periods.
@@ -31,13 +31,16 @@ import polars as pl
 import pytest
 
 from tests.engine._unit_db import b64, make_db, utf8
-from tests.model.test_rolling_period_maps import (
+from tests.model._weekly_rolling import (
     NESTED_CHAIN,
     NESTED_PERIODS,
+    PERIOD,
     ROLL_CHAIN,
+    SINGLE_SOLVE,
+    STOCHASTICS_JSON,
     T168,
     TESTS_JSON,
-    _deterministic_rolling_json,
+    deterministic_rolling_json,
     pmap,
     ptmap,
     scalar,
@@ -45,9 +48,7 @@ from tests.model.test_rolling_period_maps import (
 )
 
 REPO = Path(__file__).resolve().parents[2]
-STOCHASTICS_JSON = REPO / "tests" / "fixtures" / "stochastics.json"
 OUTPUT_CONFIG = str(REPO / "flextool" / "schemas" / "default_plots.yaml")
-PERIOD = "period1"
 T48 = [f"t{i:04d}" for i in range(1, 49)]
 T72 = [f"t{i:04d}" for i in range(1, 73)]      # the time steps of timeline y2020 in tests.json
 STOCH_PERIODS = (PERIOD,) + tuple(f"period1_{b}" for b in ("realized", "upper", "lower", "mid"))
@@ -96,7 +97,7 @@ def _run(tmp_path_factory, key: str, *, fixture_json, base_chain, values, warm: 
     full = json.dumps([key, str(fixture_json), base_chain, values, warm])
     if full not in _RUNS:
         alt = f"c10a_{len(_RUNS)}"
-        fj = fixture_json(tmp_path_factory, alt) if callable(fixture_json) else fixture_json
+        fj = fixture_json(tmp_path_factory) if callable(fixture_json) else fixture_json
         url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=base_chain, fixture_json=fj)
         work = tmp_path_factory.mktemp(f"{alt}_w")
         steps = run_chain_from_db(url, scen, work_folder=work, keep_solutions=True, warm=warm)
@@ -109,8 +110,8 @@ def _run(tmp_path_factory, key: str, *, fixture_json, base_chain, values, warm: 
 def _det(tmp_path_factory, values: list, *, single: bool, warm: bool = True) -> dict:
     values = LINK + list(values)
     if single:
-        values.append(["solve", "1week_rolling", "solve_mode", b64("single_solve", "str")])
-    return _run(tmp_path_factory, "det", fixture_json=_deterministic_rolling_json, base_chain=ROLL_CHAIN,
+        values.append(SINGLE_SOLVE)
+    return _run(tmp_path_factory, "det", fixture_json=deterministic_rolling_json, base_chain=ROLL_CHAIN,
                 values=values, warm=warm)
 
 

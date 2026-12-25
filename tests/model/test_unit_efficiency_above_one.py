@@ -12,7 +12,7 @@ Hand-derived oracle (direct unit ``coal_plant``: input ``coal_market``, output `
     input[d, t] = output[d, t] / efficiency          (every reported time step)
 
 Checked in the rolling solve (synthetic rolls seed ``p_slope`` from the CSV cascade) and in the single solve of
-the ``1week_rolling`` vehicle of ``test_rolling_period_maps.py``, with ``FLEXTOOL_AUTOSCALE_STRICT=1`` (an
+the ``1week_rolling`` vehicle of ``_weekly_rolling.py``, with ``FLEXTOOL_AUTOSCALE_STRICT=1`` (an
 autoscale registry gap fails instead of falling back to an unscaled LP).  The input and output flows are read
 from the written ``unit_inputNode_dt_ee`` / ``unit_outputNode_dt_ee`` parquet results
 (full precision; the CSV results round to 6 decimals).
@@ -24,8 +24,8 @@ import warnings
 import pandas as pd
 import pytest
 
-from tests.engine._unit_db import b64, make_db
-from tests.model.test_rolling_period_maps import ROLL_CHAIN, _deterministic_rolling_json, _value, scalar
+from tests.engine._unit_db import make_db
+from tests.model._weekly_rolling import ROLL_CHAIN, SINGLE_SOLVE, deterministic_rolling_json, scalar, value_set
 
 COAL = "coal_plant"
 COAL_IN = "coal_market"
@@ -45,9 +45,9 @@ def _solve_and_write(tmp_path_factory, eta: float, single: bool):
     alt = f"c6_eta{int(eta)}_{'single' if single else 'rolling'}"
     values = [["unit", COAL, "efficiency", scalar(eta)]]
     if single:
-        values.append(["solve", "1week_rolling", "solve_mode", b64("single_solve", "str")])
+        values.append(SINGLE_SOLVE)
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=ROLL_CHAIN,
-                        fixture_json=_deterministic_rolling_json(tmp_path_factory, alt))
+                        fixture_json=deterministic_rolling_json(tmp_path_factory))
     work = tmp_path_factory.mktemp(f"{alt}_w")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -71,7 +71,7 @@ def test_efficiency_above_one_gives_input_output_over_efficiency(tmp_path_factor
     assert len(steps) == (1 if single else 7)
     for name, step in steps.items():
         assert step.optimal, name
-        assert _value(step.flex_data.p_slope, p=COAL) == {round(1.0 / eta, 9)}, name
+        assert value_set(step.flex_data.p_slope, p=COAL) == {round(1.0 / eta, 9)}, name
 
     def flow(name: str, node: str) -> pd.Series:
         frame = pd.read_parquet(out_dir / f"{name}.parquet").set_index(["period", "time"])

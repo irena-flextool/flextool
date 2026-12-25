@@ -25,8 +25,7 @@ The fuel drawn at minimum load, per unit of capacity, is then min_load*slope + s
 
 Both cases are checked in a rolling solve (synthetic per-roll sub-solves, which seed their own
 ``p_slope``/``p_section`` from the CSV cascade rather than this module's direct-DB path) and in
-a single solve, reusing the ``1week_rolling`` vehicle and ``_roll`` helper of
-``test_rolling_period_maps.py``.
+a single solve of the week ``1week_rolling`` (``_weekly_rolling.py``).
 """
 from __future__ import annotations
 
@@ -34,8 +33,17 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from tests.engine._unit_db import b64
-from tests.model.test_rolling_period_maps import _canon, _roll, _value, scalar
+from tests.engine._unit_db import RunCache, b64
+from tests.model._weekly_rolling import canon, run_deterministic, scalar, value_set
+
+_RUNS = RunCache()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _free_runs():
+    yield
+    _RUNS.clear()
+
 
 COAL = "coal_plant"
 COAL_IN = "coal_market"
@@ -73,7 +81,7 @@ CASE_B_EQUIV = _case_b(441 / 275, 441 / 415, with_coeff=False)
 
 
 def _unit_rows(frame, p: str) -> pl.DataFrame:
-    return _canon(frame).filter(pl.col("p") == p)
+    return canon(frame).filter(pl.col("p") == p)
 
 
 def _assert_close(a: pl.DataFrame, b: pl.DataFrame, what, *, rel_tol: float = 1e-9, abs_tol: float = 1e-12) -> None:
@@ -93,15 +101,15 @@ def _assert_close(a: pl.DataFrame, b: pl.DataFrame, what, *, rel_tol: float = 1e
 
 @pytest.mark.parametrize("single", [False, True], ids=["rolling", "single"])
 def test_constant_efficiency_coeff_matches_equivalent_efficiency(tmp_path_factory, single) -> None:
-    coeff = _roll(tmp_path_factory, CASE_A_COEFF, single=single)
-    equiv = _roll(tmp_path_factory, CASE_A_EQUIV, single=single)
+    coeff = run_deterministic(_RUNS, tmp_path_factory, CASE_A_COEFF, single=single)
+    equiv = run_deterministic(_RUNS, tmp_path_factory, CASE_A_EQUIV, single=single)
     assert list(coeff) == list(equiv)
     for name, step in coeff.items():
         other = equiv[name]
         dc, de = step.flex_data, other.flex_data
-        assert _value(dc.p_slope, p=COAL) == {round(_SLOPE_A, 9)}, name
-        assert _value(dc.p_slope, p=COAL) == _value(de.p_slope, p=COAL), name
-        _assert_close(_canon(dc.p_slope), _canon(de.p_slope), (name, "p_slope"))
+        assert value_set(dc.p_slope, p=COAL) == {round(_SLOPE_A, 9)}, name
+        assert value_set(dc.p_slope, p=COAL) == value_set(de.p_slope, p=COAL), name
+        _assert_close(canon(dc.p_slope), canon(de.p_slope), (name, "p_slope"))
         assert step.solution.obj == pytest.approx(other.solution.obj, rel=1e-9), name
         _assert_close(_unit_rows(step.solution.value("v_flow"), COAL),
                      _unit_rows(other.solution.value("v_flow"), COAL), (name, "v_flow"))
@@ -109,21 +117,21 @@ def test_constant_efficiency_coeff_matches_equivalent_efficiency(tmp_path_factor
 
 @pytest.mark.parametrize("single", [False, True], ids=["rolling", "single"])
 def test_min_load_efficiency_coeff_matches_equivalent_efficiency(tmp_path_factory, single) -> None:
-    coeff = _roll(tmp_path_factory, CASE_B_COEFF, single=single)
-    equiv = _roll(tmp_path_factory, CASE_B_EQUIV, single=single)
+    coeff = run_deterministic(_RUNS, tmp_path_factory, CASE_B_COEFF, single=single)
+    equiv = run_deterministic(_RUNS, tmp_path_factory, CASE_B_EQUIV, single=single)
     assert list(coeff) == list(equiv)
     for name, step in coeff.items():
         other = equiv[name]
         dc, de = step.flex_data, other.flex_data
-        assert _value(dc.p_slope, p=COAL) == {round(_SLOPE_B, 9)}, name
-        assert _value(dc.p_section, p=COAL) == {round(_SECTION_B, 9)}, name
-        assert _value(dc.p_slope, p=COAL) == _value(de.p_slope, p=COAL), name
-        assert _value(dc.p_section, p=COAL) == _value(de.p_section, p=COAL), name
+        assert value_set(dc.p_slope, p=COAL) == {round(_SLOPE_B, 9)}, name
+        assert value_set(dc.p_section, p=COAL) == {round(_SECTION_B, 9)}, name
+        assert value_set(dc.p_slope, p=COAL) == value_set(de.p_slope, p=COAL), name
+        assert value_set(dc.p_section, p=COAL) == value_set(de.p_section, p=COAL), name
         # Hand-derived fuel per unit of capacity at minimum load: min_load*slope + section.
-        min_load_fuel = 0.3 * next(iter(_value(dc.p_slope, p=COAL))) + next(iter(_value(dc.p_section, p=COAL)))
+        min_load_fuel = 0.3 * next(iter(value_set(dc.p_slope, p=COAL))) + next(iter(value_set(dc.p_section, p=COAL)))
         assert round(min_load_fuel, 9) == round(_MIN_LOAD_FUEL_B, 9), name
         for field in ("p_slope", "p_section"):
-            _assert_close(_canon(getattr(dc, field)), _canon(getattr(de, field)), (name, field))
+            _assert_close(canon(getattr(dc, field)), canon(getattr(de, field)), (name, field))
         assert step.solution.obj == pytest.approx(other.solution.obj, rel=1e-9), name
         _assert_close(_unit_rows(step.solution.value("v_flow"), COAL),
                      _unit_rows(other.solution.value("v_flow"), COAL), (name, "v_flow"))

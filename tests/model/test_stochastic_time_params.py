@@ -32,28 +32,33 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import b64, b64_auto, is_realization, make_db, utf8
-from tests.model.test_balance_penalty_shapes import (
+from tests.model._weekly_rolling import (
+    ANALYSIS_TIMES as AT_ROLL,
     BRANCH_PERIODS,
     BRANCHES,
+    PERIOD as ANCHOR,
+    ROLL_CHAIN,
+    SINGLE_SOLVE,
+    STOCH_NODE,
+    STOCH_UNIT,
     STOCHASTICS_JSON,
-    T48,
     T168,
-    _chain,
+    deterministic_rolling_json,
+    frame as _frame,
+    ptmap,
     scalar,
+    scenario_chain,
     stoch_map,
 )
 
-ANCHOR = "period1"
+T48 = T168[:48]
 SINGLE = "2_day_stochastic_dispatch"
 ROLLING = "1_week_rolling_wind"
 BR = dict(zip(BRANCHES, (0.9, 0.8, 0.7, 0.6)))
 AT_SINGLE = {"t0001": T48}
-AT_ROLL = {f"t{s:04d}": T168[s - 1:] for s in range(1, 169, 24)}
 COAL_IN = ["coal_plant", "coal_market"]
 COAL_OUT = ["coal_plant", "demand_node"]
 GAS_IN = ["gas_plant", "gas_market"]
-STOCH_UNIT = [["group__unit", ["add_stochastics", "coal_plant"], None]]
-STOCH_NODE = [["group__node", ["add_stochastics", "demand_node"], None]]
 #: The second entity of the storage availability: a storage on an isolated node (a balance node's availability
 #: is a storage parameter since data version 85).
 AVAIL_PROBE = storage_rows("avail_probe", unit_size_energy=1.0, number_of_existing_storages=1.0, pack=b64_auto,
@@ -73,9 +78,7 @@ def _alt(v: float, i: int) -> float:
 
 
 def _ptmap(v: float, timesteps: list[str]) -> list:
-    return b64({"type": "map", "index_type": "str", "index_name": "period", "data": [
-        [ANCHOR, {"type": "map", "index_type": "str", "index_name": "time",
-                  "data": [[t, _alt(v, i)] for i, t in enumerate(timesteps)]}]]}, "map")
+    return ptmap({ANCHOR: {t: _alt(v, i) for i, t in enumerate(timesteps)}})
 
 
 def _pt_value(v: float, t: str) -> float:
@@ -121,21 +124,13 @@ def _run(tmp_path_factory, scenario: str, values: list, entities: list, *, warm:
     key = json.dumps([scenario, values, entities, warm])
     if key not in _RUNS:
         alt = f"c10b_{len(_RUNS)}"
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(STOCHASTICS_JSON, scenario),
+        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=scenario_chain(STOCHASTICS_JSON, scenario),
                             entities=entities, fixture_json=STOCHASTICS_JSON)
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
                                   keep_solutions=True, warm=warm)
         assert steps and all(s.solution is not None for s in steps.values())
         _RUNS[key] = steps
     return _RUNS[key]
-
-
-def _frame(x) -> pl.DataFrame:
-    assert x is not None, "parameter is None"
-    f = getattr(x, "frame", x)
-    if isinstance(f, pl.LazyFrame):
-        f = f.collect()
-    return utf8(f)
 
 
 def _cells(step, field: str, keys: list[str]) -> dict:
@@ -523,14 +518,13 @@ def test_rank3_in_deterministic_solve_raises_no_realized_branch(tmp_path_factory
     to the class default (as a pre-fix run used to, with a WARNING)."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.input._solve_state import FlexToolConfigError
-    from tests.model.test_rolling_period_maps import ROLL_CHAIN, _deterministic_rolling_json
 
     values = [["unit", "coal_plant", "availability", _r3(1.0, AT_ROLL, True)]]
     if single:
-        values.append(["solve", "1week_rolling", "solve_mode", b64("single_solve", "str")])
+        values.append(SINGLE_SOLVE)
     alt = f"det_r3_{single}"
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=ROLL_CHAIN,
-                        fixture_json=_deterministic_rolling_json(tmp_path_factory, alt))
+                        fixture_json=deterministic_rolling_json(tmp_path_factory))
     with pytest.raises(FlexToolConfigError, match="no realized branch"):
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
 
@@ -550,7 +544,7 @@ def test_rank3_realization_stage_uses_realized_branch(tmp_path_factory) -> None:
     avail = stoch_map({"realized": 0.73, "upper": 0.81, "lower": 0.62, "mid": 0.95}, at, labelled=True)
     alt = "disp_sibling_r3"
     url, scen = make_db(tmp_path_factory, alt=alt, values=[["unit", "coal_plant", "availability", avail]],
-                        base_chain=_chain(ROLLING_SEPARATE_DISPATCH_JSON, "rolling_separate_dispatch"),
+                        base_chain=scenario_chain(ROLLING_SEPARATE_DISPATCH_JSON, "rolling_separate_dispatch"),
                         entities=[["group__unit", ["add_stochastics", "coal_plant"], None]],
                         fixture_json=ROLLING_SEPARATE_DISPATCH_JSON)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),

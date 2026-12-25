@@ -353,11 +353,11 @@ def test_rejections(tmp_path_factory, extra, match) -> None:
 # at 2500.  Every roll after the first continues the history the roll before handed over.
 
 def test_h10_forecasts_hold_their_own_windows(tmp_path_factory) -> None:
-    from tests.model.test_balance_penalty_shapes import STOCHASTICS_JSON, _chain
+    from tests.model._weekly_rolling import ROLL_CHAIN, STOCHASTICS_JSON
 
     steps, _wf, _scen = _RUNS.get(
         tmp_path_factory, alt="twb_h10", fixture_json=STOCHASTICS_JSON,
-        base_chain=_chain(STOCHASTICS_JSON, "1_week_rolling_wind"),
+        base_chain=ROLL_CHAIN,
         values=[["storage", "hydro_reservoir", "storage_start_end_method", b64("fix_nothing", "str")],
                 ["storage", "hydro_reservoir", "storage_state_reference_value", b64(0.5, "float")],
                 ["storage", "hydro_reservoir", "storage_max_advance_time", b64(48.0, "float")],

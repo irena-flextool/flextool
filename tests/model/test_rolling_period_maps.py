@@ -32,22 +32,33 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import b64, is_realization, make_db, run, utf8
+from tests.engine._unit_db import RunCache, b64, is_realization, make_db, run, utf8
+from tests.model._weekly_rolling import (
+    NESTED_CHAIN,
+    NESTED_PERIODS,
+    PERIOD,
+    ROLL_CHAIN,
+    STOCH_NODE,
+    STOCH_UNIT,
+    T168,
+    TESTS_JSON,
+    canon as _canon,
+    deterministic_rolling_json,
+    frame as _frame,
+    pmap,
+    ptmap,
+    run_deterministic,
+    scalar,
+    tmap,
+    value_set as _value,
+)
 
-REPO = Path(__file__).resolve().parents[2]
-STOCHASTICS_JSON = REPO / "tests" / "fixtures" / "stochastics.json"
-TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
-
-ROLL_CHAIN = ["init", "base", "system", "1week_rolling"]
-PERIOD = "period1"
-T168 = [f"t{i:04d}" for i in range(1, 169)]
 CURVE = {t: round(0.2 + 0.001 * i, 6) for i, t in enumerate(T168)}
 
 
@@ -56,82 +67,12 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-# ---------------------------------------------------------------------------
-# Value / database helpers
-
-
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def pmap(values: dict, index_name: str | None = "period") -> list:
-    """1-D map (``index_name=None``: Spine's silent ``x`` index)."""
-    m = {"type": "map", "index_type": "str", "data": [[k, v] for k, v in values.items()]}
-    if index_name is not None:
-        m["index_name"] = index_name
-    return b64(m, "map")
-
-
-def tmap(tv: dict) -> list:
-    return pmap(tv, index_name="time")
-
-
-def ptmap(per: dict) -> list:
-    """2-D map period -> time -> value."""
-    return b64({"type": "map", "index_type": "str", "index_name": "period", "data": [
-        [d, {"type": "map", "index_type": "str", "index_name": "time",
-             "data": [[t, v] for t, v in tv.items()]}] for d, tv in per.items()]}, "map")
-
-
-def _deterministic_rolling_json(tmp_path_factory, alt: str) -> Path:
-    """``stochastics.json`` without its stochastic data, plus the connection ``link`` (activated in ``alt``)."""
-    data = json.loads(STOCHASTICS_JSON.read_text())
-    data["parameter_values"] = [
-        pv for pv in data["parameter_values"]
-        if pv[2] not in ("stochastic_branches", "include_stochastics")
-        and not (pv[0] == "profile" and pv[1] == "wind" and pv[4] in ("1week_rolling", "2day"))]
-    data["entities"] += [["connection", "link", None],
-                         ["connection__node__node", ["link", "gas_market", "coal_market"], None]]
-    data["entity_alternatives"].append(["connection", ["link"], alt, True])
-    path = tmp_path_factory.mktemp(f"{alt}_json") / "stochastics_det.json"
-    path.write_text(json.dumps(data))
-    return path
-
-
+_WEEK = RunCache()
 _RUNS: dict = {}
 
 
 def _roll(tmp_path_factory, values: list, *, single: bool = False) -> dict:
-    key = json.dumps([values, single])
-    if key not in _RUNS:
-        alt = f"c8_{len(_RUNS)}"
-        values = list(values)
-        if single:
-            values.append(["solve", "1week_rolling", "solve_mode", b64("single_solve", "str")])
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=ROLL_CHAIN,
-                            fixture_json=_deterministic_rolling_json(tmp_path_factory, alt))
-        _RUNS[key] = run(tmp_path_factory, url, scen)
-    return _RUNS[key]
-
-
-def _frame(x) -> pl.DataFrame:
-    assert x is not None, "parameter is None"
-    f = getattr(x, "frame", x)
-    if isinstance(f, pl.LazyFrame):
-        f = f.collect()
-    return utf8(f)
-
-
-def _canon(x) -> pl.DataFrame:
-    f = _frame(x)
-    return f.sort(f.columns)
-
-
-def _value(x, **keys) -> set[float]:
-    f = _frame(x)
-    for col, val in keys.items():
-        f = f.filter(pl.col(col) == val)
-    return {round(float(v), 9) for v in f["value"]}
+    return run_deterministic(_WEEK, tmp_path_factory, values, single=single)
 
 
 # ---------------------------------------------------------------------------
@@ -236,10 +177,6 @@ def test_rolls_match_single_solve_parameters(roll_map, single_map) -> None:
 
 # ---------------------------------------------------------------------------
 # Nested investment: the per-period sub-solves ``invest_5weeks_<p>``
-
-NESTED_CHAIN = ["init", "west", "coal", "coal_invest", "wind", "battery", "5weeks", "invest_solveSequence_5weeks",
-                "invest_allYears_5weeks", "invest_oneYear4Times_5weeks", "invest_twoYears4Times_5weeks"]
-NESTED_PERIODS = ["p2020", "p2025", "p2030", "p2035"]
 
 
 def _nested(tmp_path_factory, as_map: bool) -> dict:
@@ -371,7 +308,7 @@ def test_period_time_2d_maps_equal_time_maps_in_stochastic_rolling(tmp_path_fact
     map authored here is not itself stochastic — a branch period without its own ``pdt`` row must
     inherit the anchor's, exactly like the ``pd`` tier does."""
     from tests.model.test_stochastic_time_params import (
-        _reserve_entities, _roll_values, _run, ROLLING, STOCH_NODE, STOCH_UNIT,
+        _reserve_entities, _roll_values, _run, ROLLING,
     )
 
     def v(base, as_2d):
@@ -693,7 +630,7 @@ def test_node_constant_equals_equivalent_maps(tmp_path_factory, mode: str) -> No
     """A constant c authored as a scalar, as a 2-D period x time map and as a 1-D time map gives the same four
     node fields and objective, in a single solve, in rolls and in stochastic rolls."""
     if mode == "stochastic_rolling":
-        from tests.model.test_stochastic_time_params import ROLLING, STOCH_NODE, STOCH_UNIT, _run
+        from tests.model.test_stochastic_time_params import ROLLING, _run
 
         def runs(shape):
             return _run(tmp_path_factory, ROLLING, _node_values(shape, T168, [PERIOD], constant=True),
@@ -741,7 +678,7 @@ def test_node_period_time_2d_maps_equal_time_maps_in_stochastic_rolling(tmp_path
     (the anchor inheritance of ``broadcast_to_period_time``).  The stochastic-time node keeps its branch values,
     read from the ``pdtNode`` emit (``_param_shapes.STOCHASTIC_TIME_PARAMS``)."""
     from tests.model.test_stochastic_time_params import (
-        AT_ROLL, ROLLING, STOCH_NODE, STOCH_UNIT, _assert_branch_values, _cells, _r3, _run,
+        AT_ROLL, ROLLING, _assert_branch_values, _cells, _r3, _run,
     )
 
     hydro = {k: v for k, v in NODE_BASE.items() if k[0] == "hydro_reservoir"}
@@ -774,7 +711,7 @@ def _csv_dump_pdt_node(tmp_path_factory, shape: str) -> pl.DataFrame:
 
     alt = f"c8_dump_{shape}"
     url, scen = make_db(tmp_path_factory, alt=alt, values=_node_values(shape, T168, [PERIOD]), base_chain=ROLL_CHAIN,
-                        fixture_json=_deterministic_rolling_json(tmp_path_factory, alt))
+                        fixture_json=deterministic_rolling_json(tmp_path_factory))
     work = tmp_path_factory.mktemp(f"{alt}_w")
     steps = run_chain_from_db(url, scen, work_folder=work, keep_solutions=True, csv_dump=True)
     last = next(reversed(list(steps.values())))
@@ -921,7 +858,7 @@ def _input_check(tmp_path_factory, alt: str, values: list, *, nested: bool = Fal
                             fixture_json=TESTS_JSON)
     else:
         url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=ROLL_CHAIN,
-                            fixture_json=_deterministic_rolling_json(tmp_path_factory, alt))
+                            fixture_json=deterministic_rolling_json(tmp_path_factory))
     input_derivation_run(url, FlexDataProvider(), scenario_name=scen, work_folder=tmp_path_factory.mktemp(f"{alt}_in"))
 
 
@@ -972,7 +909,7 @@ def test_silent_x_profile_period_map_in_stochastic_rolling(tmp_path_factory) -> 
     """73-f (O8): in the stochastic ``1_week_rolling_wind`` (branches on, wind not in a stochastic group), wind =
     silent-x {period1: 0.35} gives 0.35 in every cell of every roll, the branch periods included; parameters and
     objective equal the scalar 0.35 run in the same stochastic setup."""
-    from tests.model.test_stochastic_time_params import ROLLING, STOCH_NODE, STOCH_UNIT, _run
+    from tests.model.test_stochastic_time_params import ROLLING, _run
 
     silent = _run(tmp_path_factory, ROLLING, _wind_value(pmap({PERIOD: 0.35}, None)), STOCH_UNIT + STOCH_NODE)
     constant = _run(tmp_path_factory, ROLLING, _wind_value(scalar(0.35)), STOCH_UNIT + STOCH_NODE)

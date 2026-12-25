@@ -335,13 +335,13 @@ def test_c5_chain_continues_a_shortened_first_window(tmp_path) -> None:
 
 def test_c6_windows_follow_the_forecast_paths(tmp_path_factory) -> None:
     from tests.engine._unit_db import RunCache, b64, build, cstr_over
-    from tests.model.test_balance_penalty_shapes import STOCHASTICS_JSON, _chain
+    from tests.model._weekly_rolling import ROLL_CHAIN, STOCHASTICS_JSON
 
     runs = RunCache()
     try:
         steps, _wf, _scen = runs.get(
             tmp_path_factory, alt="twc_c6", fixture_json=STOCHASTICS_JSON,
-            base_chain=_chain(STOCHASTICS_JSON, "1_week_rolling_wind"),
+            base_chain=ROLL_CHAIN,
             entities=[["flowGroup", "fgw", None], ["flowGroup__unit__node", ["fgw", "gas_plant", "demand_node"], None]],
             values=[["flowGroup", "fgw", "max_window_flow", b64(20.0, "float")],
                     ["flowGroup", "fgw", "flow_window", b64(48.0, "float")]])
