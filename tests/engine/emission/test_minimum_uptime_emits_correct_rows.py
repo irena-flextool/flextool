@@ -1,9 +1,9 @@
-"""Tier-7 #25: ``minimum_uptime`` is emitted on the right (p, d, t) set.
+"""``minimum_uptime``: one row per step of a unit with a minimum up-time, with the sense ``>=``.
 
-Fixture: ``work_coal_wind_min_uptime`` (linear-online unit-commitment
-on coal_plant; no integer UC).  We expect the linear-variant constraint
-to show one LP row per ``(p, d, t)`` in ``data.pdt_uptime_set`` and the
-integer-variant family to be absent entirely (count = 0).
+``coal_wind_min_uptime``, by hand from ``tests/fixtures/tests.json``: ``coal_plant`` is the only unit with a
+``min_uptime`` (5 h, ``minimum_time_method`` both) and has ``startup_method`` linear.  Its alternative
+``coal_min_updowntime`` lengthens the timeset ``2day`` to 168 h from ``t0001``; the timeline ``y2020`` ends at
+``t0072`` with 1-hour steps, so the one period of the solve has 72 steps: 1 unit x 72 steps = 72 rows.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import pytest
 
 from tests.engine.emission._helpers import (
     assert_cstr_absent,
-    assert_cstr_present,
     assert_cstr_row_count,
     build,
 )
@@ -21,25 +20,15 @@ from tests.engine.emission._helpers import (
 @pytest.mark.smoke
 @pytest.mark.emission
 def test_minimum_uptime_emits_correct_rows(scenario_run)-> None:
-    pb, data = build(scenario_run("coal_wind_min_uptime"))
+    """72 rows of the linear family and none of the integer one (``coal_plant`` is the only unit with start-ups).
 
-    assert data.pdt_uptime_set is not None and data.pdt_uptime_set.height > 0, (
-        "fixture invariant: pdt_uptime_set must be non-empty for this test"
-    )
+    The sense: the units online must be at least the start-ups of the last 5 h (v_online >= sum of v_startup);
+    with ``<=`` a unit could shut down right after its start."""
+    pb, _data = build(scenario_run("coal_wind_min_uptime"))
 
-    # Linear-online UC variant: one LP row per (p, d, t) in pdt_uptime_set.
-    assert_cstr_row_count(
-        pb, "minimum_uptime_linear", data.pdt_uptime_set.height
-    )
-
-    # Integer-online variant must NOT be emitted on a linear-only fixture.
-    # process_online_integer is empty here, so the block is skipped.
+    assert_cstr_row_count(pb, "minimum_uptime_linear", 72)
     assert_cstr_absent(pb, "minimum_uptime_integer")
 
-    # Cross-check: the prefix-match accessor returns just the linear record.
     recs = pb.cstrs_named("minimum_uptime")
     assert [r.name for r in recs] == ["minimum_uptime_linear"]
-    assert recs[0].over.height == data.pdt_uptime_set.height
-
-    # Sanity: minimum_uptime exists in cstr_names listing.
-    assert_cstr_present(pb, "minimum_uptime_linear")
+    assert recs[0].proto.sense == ">="

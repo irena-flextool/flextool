@@ -14,13 +14,14 @@ Every database is a JSON fixture plus an override alternative (canonical how-to 
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
-from tests.engine._lp_rows import coef, row_terms
+from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
@@ -97,19 +98,28 @@ def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("variant", ["net", "dc"])
 def test_rolling_rows_equal_single_solve(tmp_path_factory, variant: str) -> None:
-    """Rolling dispatch (36 h / 24 h) of the same model: every roll has the single solve's inside set and
-    non-sync row coefficients at its steps (the synthetic-solve path follows the same rule)."""
+    """Rolling dispatch (36 h / 24 h) of the same model: every roll has the single solve's inside set and its
+    non-sync rows, coefficients and bounds, at its steps (the synthetic-solve path follows the same rule).
+
+    The upper bound is the demand's share of the limit: 0.3 x (589 west + 300 east) = 266.7 MWh at t0001.  A roll
+    that loses its demand has the bound 0 and the same coefficients, so the wind it may use drops to nothing."""
     extra = DC_WN if variant == "dc" else []
     single = list(_gwe(tmp_path_factory, f"ns_{variant}_1", extra).values())[-1]
-    ref = row_terms(build(single.flex_data), "non_sync_constraint", "gwe,")
+    single_pb = build(single.flex_data)
+    ref = row_terms(single_pb, "non_sync_constraint", "gwe,")
+    ref_bounds = row_bounds(single_pb, "non_sync_constraint", "gwe,")
+    assert ref_bounds["non_sync_constraint[gwe,p2020,t0001]"] == pytest.approx((-math.inf, 266.7))
     rolls = _gwe(tmp_path_factory, f"ns_{variant}_r", extra + ROLLING)
     assert len(rolls) >= 2, list(rolls)
     for name, step in rolls.items():
         fd = step.flex_data
         assert _pairs(fd.process_group_inside_nonSync) == {("west_east", "gwe")}, name
         assert _pairs(fd.process_sink_nonSync) == _pairs(single.flex_data.process_sink_nonSync), name
-        rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
+        pb = build(fd)
+        rows = row_terms(pb, "non_sync_constraint", "gwe,")
         assert rows, name
+        for row, bounds in row_bounds(pb, "non_sync_constraint", "gwe,").items():
+            assert bounds == pytest.approx(ref_bounds[row], rel=1e-12), (name, row)
         for row, terms in rows.items():
             assert terms.keys() == ref[row].keys(), (name, row)
             for col, v in terms.items():
