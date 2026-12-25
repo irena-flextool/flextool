@@ -24,6 +24,7 @@ from flextool.update_flextool.db_migration.common import (
     _replace_text_pairs,
     entity_activity,
     scenario_alternatives,
+    winning_alternative,
     winning_value,
 )
 from flextool.update_flextool.db_migration._repair_early_examples import repair_early_examples
@@ -396,6 +397,16 @@ V87_IS_ENABLED_CLASSES: tuple[str, ...] = ("constraint", "reserve__upDown__unit_
                                            "reserve__upDown__connection__node", "reserve__upDown__storage")
 
 
+def v87_enabled(values: dict, scenarios: dict[str, list[str]]) -> dict[str, bool]:
+    """``{alternative: on}`` of the parsed ``is_enabled`` *values* ``{alternative: value}`` of one entity: yes and no as
+    they are, and a null (the engine read it as the default yes) as yes where it hides a no of a lower alternative in
+    some scenario.  Any other value, and a null that hides nothing, says nothing."""
+    given = {alt: value == "yes" for alt, value in values.items() if value in ("yes", "no")}
+    nulls = {winning_alternative(alts, values) for alts in scenarios.values()
+             if not winning_value(alts, given, True)}
+    return {**given, **{alt: True for alt in nulls if values[alt] is None}}
+
+
 def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_default: bool,
                          scenarios: dict[str, list[str]]) -> list[tuple[str, str, list[str]]]:
     """``[(is_enabled alternative, entity-alternative alternative, [scenario, ...])]`` of one entity whose on/off
@@ -420,8 +431,9 @@ def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_def
 
 def _v87_is_enabled_to_entity_alternatives(db) -> None:
     """Replace ``is_enabled`` by entity alternatives: each value becomes the ``entity_alternative`` row of its entity
-    in its alternative (yes active, no inactive), then the definition goes with its values and the class stays
-    active by default (an entity without a row is in the model, as with the default yes).
+    in its alternative (yes active, no inactive, a null that hides a no active: :func:`v87_enabled`), then the
+    definition goes with its values and the class stays active by default (an entity without a row is in the model,
+    as with the default yes).
 
     A row already in that alternative that disagrees: inactive wins.  Before, an entity was in the model only when
     both its entity alternatives and ``is_enabled`` let it, so the stricter of the two is what the alternative did.
@@ -444,14 +456,14 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
         rows = {(tuple(ea["entity_byname"]), ea["alternative_name"]): ea
                 for ea in db.find_entity_alternatives(entity_class_name=cls)}
         activity = entity_activity(db, cls)[1]
-        enabled: dict[tuple, dict[str, bool]] = {}
+        values: dict[tuple, dict[str, object]] = {}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="is_enabled"):
-            if pv["parsed_value"] in ("yes", "no"):
-                enabled.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"] == "yes"
-        for byname, by_alt in sorted(enabled.items()):
+            values.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"]
+        for byname, given in sorted(values.items()):
+            by_alt = v87_enabled(given, scenarios)
             own_rows = activity.get(byname, {})
             for ie, ea, scens in v87_switch_conflicts(by_alt, own_rows, by_default, scenarios):
-                said = (f"is_enabled {'yes' if by_alt[ie] else 'no'} in alternative {ie}" if ie != "-"
+                said = (f"is_enabled {given[ie] or 'null, read as yes,'} in alternative {ie}" if ie != "-"
                         else "no is_enabled value")
                 row = (f"{'active' if own_rows[ea] else 'inactive'} in alternative {ea}" if ea != "-"
                        else f"no entity alternative ({'active' if by_default else 'inactive'} by default)")

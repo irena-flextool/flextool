@@ -50,6 +50,9 @@
   - A database that 4.8.0 or 4.8.1 already upgraded is not corrected by a later upgrade.  The upgrade kept the file as it
     was beside it as `<database>.v84.bak` (the number is the data version it had): upgrade a copy of that file again.
     Where `existing` was null, setting `number_of_existing_storages` to 0 in that alternative gives the same.
+- The same upgrade dropped a null `is_enabled` of a constraint or a reserve link in an alternative above one with *no*:
+  the entity was in the model of FlexTool 4.7 and went out of it.  It now gets an active entity alternative there.  In a
+  database that is already upgraded, set the entity active in that alternative yourself.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result

@@ -48,13 +48,15 @@ def _members(db, list_name: str) -> set:
 
 
 def _attach_list(db, pdef, list_name: str) -> None:
-    """Attach *list_name* to *pdef* when every value of it (and its default) is a member.  spinedb_api refuses a list
-    change on a definition with values, so they are removed and written back unchanged around it (one commit)."""
+    """Attach *list_name* to *pdef* when every value of it (and its default) is a member or null.  spinedb_api refuses
+    a list change on a definition with values, so they are removed and written back unchanged around it (one
+    commit)."""
     members = _members(db, list_name)
     values = list(db.find_parameter_values(entity_class_name=pdef["entity_class_name"],
                                            parameter_definition_name=pdef["name"]))
     default = from_database(pdef["default_value"], pdef["default_type"])
-    if any(pv["parsed_value"] not in members for pv in values) or (default is not None and default not in members):
+    held = [default, *(pv["parsed_value"] for pv in values)]
+    if any(value is not None and value not in members for value in held):
         return
     saved = [(pv["entity_byname"], pv["alternative_name"], pv["value"], pv["type"]) for pv in values]
     for pv in values:

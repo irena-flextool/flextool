@@ -14,6 +14,9 @@ A database at 86 with, in alternatives B and A:
 * constraint C: no in A → (C, A, inactive);
 * constraint D: yes in A, with an inactive row in A already → (D, A, inactive) kept;
 * constraint E: no value → no row;
+* constraint F: no in B and a null in A → (F, B, inactive), (F, A, active): the null hides the no and reads the default
+  yes (FlexTool 4.7.3 has F in the model in s = [B, A]);
+* constraint H: a null in A alone → no row (it hides nothing);
 * ``unit__inputNode`` (u, n0): ``is_non_synchronous`` yes and ``inertia_constant`` 2 in A → only the inertia value
   is left;
 * group G: ``share_loss_of_load`` inflow_weighted and ``penalty_inertia`` 3000 in A → only the penalty is left, and
@@ -61,7 +64,8 @@ def _build(path, conflict: bool) -> None:
             _value(db, "constraint", ("X",), "is_enabled", "A", "yes")
         for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
                           ("node", "n0"), ("connection", "c"), ("storage", "s"), ("constraint", "C"),
-                          ("constraint", "D"), ("constraint", "E"), ("group", "G")):
+                          ("constraint", "D"), ("constraint", "E"), ("constraint", "F"), ("constraint", "H"),
+                          ("group", "G")):
             if not db.get_item("entity", entity_class_name=cls, name=name):
                 db.add_item("entity", entity_class_name=cls, name=name)
         for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
@@ -76,6 +80,9 @@ def _build(path, conflict: bool) -> None:
         _value(db, _CONN_RES, ("r", "up", "c", "n"), "is_enabled", "A", "no")
         _value(db, _STOR_RES, ("r", "up", "s"), "is_enabled", "A", "no")
         _value(db, "constraint", ("C",), "is_enabled", "A", "no")
+        _value(db, "constraint", ("F",), "is_enabled", "B", "no")
+        _value(db, "constraint", ("F",), "is_enabled", "A", None)
+        _value(db, "constraint", ("H",), "is_enabled", "A", None)
         _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
         db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
                     alternative_name="A", active=False)
@@ -116,6 +123,8 @@ def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_pat
         (_STOR_RES, ("r", "up", "s"), "A"): False,
         ("constraint", ("C",), "A"): False,
         ("constraint", ("D",), "A"): False,
+        ("constraint", ("F",), "B"): False,
+        ("constraint", ("F",), "A"): True,
     }
     assert not {(cls, "is_enabled") for cls in _GATED} & definitions
     assert by_default == {cls: True for cls in _GATED}

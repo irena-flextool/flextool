@@ -82,9 +82,10 @@ def test_migrated_early_example_matches_schema_and_rerun_changes_nothing(tmp_pat
     assert diff(snapshot(seed), snapshot(rerun)) == []
 
 
-@pytest.mark.parametrize(("value", "bound"), [("unidirectional", "transfer_methods_group"), ("not_a_method", None)])
+@pytest.mark.parametrize(("value", "bound"), [("unidirectional", "transfer_methods_group"),
+                                              (None, "transfer_methods_group"), ("not_a_method", None)])
 def test_list_attached_only_when_every_value_is_a_member(tmp_path, value, bound):
-    """A stored member value is written back unchanged around the rebind; a value outside the list keeps the
+    """A stored member value or null is written back unchanged around the rebind; a value outside the list keeps the
     definition without it (the members are added all the same)."""
     seed = _build(tmp_path, "v3_45_0_templates_examples")
     with open_database_mapping(url_of(seed)) as db:
