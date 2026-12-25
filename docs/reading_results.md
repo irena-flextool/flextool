@@ -10,7 +10,7 @@ A FlexTool run writes many result tables. This page says where to look first, in
 
 **Table names.** This page uses the names of the CSV files, which are also the sheet names of the Excel workbook. The name says what a table holds: the entity classes first (`unit`, `node`, `connection`, `group`), then the resolution. `__dt` is per period and time step, `__d` per period. For example, `unit__outputNode__dt` is the output of each unit to each node in each time step, and `unit_capacity__d` the capacity of each unit in each period. The parquet files keep FlexTool's internal names (`unit__outputNode__dt.csv` is `unit_outputNode_dt_ee.parquet`, `unit_capacity__d.csv` is `unit_capacity_ed_p.parquet`); the [Results catalogue](results_catalogue.md) gives both names of every table.
 
-**Tables that need a feature.** A table marked *(when used)* below is written only when the model has what it describes (an investment, a storage, a reserve, a capacity margin, …); a run without it has no such file.
+**Tables that need a feature.** A table marked *(when used)* below is written only when the model has what it describes (an investment, a reserve, a capacity margin, representative periods, …); a run without it has no such file.
 
 ## Check the results in this order
 
@@ -42,7 +42,7 @@ See [Costs](results.md#costs) and [Discounting between milestone years](advanced
 
 ### 4. What capacity is there?
 
-- `unit_capacity__d` and `connection_capacity__d` [MW], `storage_capacity__d` *(when used)* [MWh, storage energy]: the *existing* capacity, the capacity *invested* (coming online in the period), *divested* and the *total* in service.
+- `unit_capacity__d` and `connection_capacity__d` [MW], `storage_capacity__d` [MWh, storage energy; empty when the model has no storage]: the *existing* capacity, the capacity *invested* (coming online in the period), *divested* and the *total* in service.
 - `unit_invest_marginal__d`, `connection_invest_marginal__d` and `storage_invest_marginal__d` *(when used: with an investment)*: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off. In the results database the same value is the parameter `invest_marginal` of the unit, connection or storage.
 
 See [Capacity and investment results](results.md#capacity-and-investment-results).
@@ -51,11 +51,11 @@ See [Capacity and investment results](results.md#capacity-and-investment-results
 
 - `unit__outputNode__dt` and `unit__inputNode__dt` [MW]: the output and input of each unit in each time step; `connection__dt` the flows on connections.
 - `node__dt` [MW] and `node__d` [MWh per year]: the energy balance of each node by category (from and to units, from and to connections, from and to storages (in a run with storages), self discharge, inflow, loss of load and excess load).
-- `storage_state__dt` *(when used)* [MWh]: the content of each storage.
+- `storage_state__dt` [MWh]: the content of each storage (empty when the model has no storage).
 - `storage_state_rp__dt` *(when used)* [MWh]: with representative periods, the content of each `*_blended_weights` storage on the
   time steps of the base periods its blocks stand for (`storage_state__dt` holds each block's own level, from a
   start the solve chooses for the block, not the level of the base periods it stands for).
-- `storage_usage__dt` *(when used)* [MWh]: the net use (outflows of its node minus inflows) in each realised time step of each storage with `storage_nested_method` *fix_usage*, the quantity an upper-level solve caps.
+- `storage_usage__dt` [MWh]: the net use (outflows of its node minus inflows) in each realised time step of each storage with `storage_nested_method` *fix_usage*, the quantity an upper-level solve caps.
 - The dispatch plots of a node group with `print_dispatch` *yes* stack all flows into and out of the group.
 
 See [Energy flows](results.md#energy-flows) and [Energy balance in nodes](results.md#energy-balance-in-nodes).
