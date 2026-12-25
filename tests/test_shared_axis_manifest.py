@@ -547,7 +547,8 @@ class TestLoadAxisBoundsManifest:
         parquet = tmp_path / "output_parquet"
         parquet.mkdir(parents=True)
         for old in ({}, {"plan_version": PLAN_SCHEMA_VERSION - 1}):
-            (parquet / "_axis_bounds.json").write_text(json.dumps({**old, "rk": {"cfg": {"A": {"s1": [0.0, 1.0]}}}}))
+            (parquet / "_axis_bounds.json").write_text(json.dumps({**old, "rk": {"cfg": {"A": {"s1": [0.0, 1.0]}}}}),
+                                                      encoding="utf-8")
             with caplog.at_level("WARNING"):
                 assert load_axis_bounds_manifest(tmp_path) is None
                 assert ManifestAccumulator(tmp_path).data == {}
@@ -556,7 +557,7 @@ class TestLoadAxisBoundsManifest:
     def test_accepts_str_path(self, tmp_path: Path):
         parquet = tmp_path / "output_parquet"
         parquet.mkdir(parents=True)
-        (parquet / "_axis_bounds.json").write_text(json.dumps({"plan_version": PLAN_SCHEMA_VERSION}))
+        (parquet / "_axis_bounds.json").write_text(json.dumps({"plan_version": PLAN_SCHEMA_VERSION}), encoding="utf-8")
         assert load_axis_bounds_manifest(str(tmp_path)) == {}
 
 
