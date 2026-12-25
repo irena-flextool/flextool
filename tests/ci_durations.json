@@ -1058,6 +1058,7 @@
  "tests/update_flextool/test_v83_schema_batch.py": 126.5,
  "tests/update_flextool/test_v83_startup_method.py": 7.7,
  "tests/update_flextool/test_v84_branching.py": 30.3,
+ "tests/update_flextool/test_v85_cancelled_sizes.py": 30.0,
  "tests/update_flextool/test_v85_rp_envelope_marker.py": 0.3,
  "tests/update_flextool/test_v85_storage.py": 31.0,
  "tests/update_flextool/test_v86_schema_batch.py": 48.0,

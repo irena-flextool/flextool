@@ -678,14 +678,24 @@ def _apply_text_edits(db, edits: dict[tuple[str, str], tuple[tuple[str, str], ..
 # --- unit sizes and counts (v85, the storage flattening tool) -----------------------------------------------------
 
 def _values(v) -> list[float]:
-    return [float(x) for x in v.values] if isinstance(v, Map) else [float(v)]
+    """The numbers of a scalar or a period Map as the engine reads them: a null entry is 0, and so is a value without
+    numbers (null, or an empty Map: both cancel a lower alternative's value)."""
+    if isinstance(v, Map):
+        return [0.0 if x is None else float(x) for x in v.values] or [0.0]
+    return [0.0 if v is None else float(v)]
+
+
+def _scaled(v, scale):
+    """*v* with *scale* applied to each number; a null, a null entry and an empty Map stay as they are."""
+    if isinstance(v, Map) and len(v.indexes):
+        return Map(list(v.indexes), [None if x is None else scale(float(x)) for x in v.values],
+                   index_name=v.index_name)
+    return v if v is None or isinstance(v, Map) else scale(float(v))
 
 
 def _times(n, u: float):
     """``n × u``: the engine's existing capacity of a count ``n`` (a scalar or a period Map) and a unit size."""
-    if isinstance(n, Map):
-        return Map(list(n.indexes), [float(x) * u for x in n.values], index_name=n.index_name)
-    return float(n) * u
+    return _scaled(n, lambda x: x * u)
 
 
 def _count_of(e: float, u: float) -> float:

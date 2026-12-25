@@ -229,6 +229,24 @@ def test_scenarios_keep_their_efficiency(tmp_path_factory) -> None:
     assert objectives[1] / objectives[0] == pytest.approx(6481.25 / 6225.0, rel=1e-9)
 
 
+def test_a_cancelled_existing_is_no_capacity(tmp_path_factory) -> None:
+    """f_none (stacked on R1) cancels the capacity: ``existing`` of the connection and ``number_of_existing_storages``
+    are null.  The connection then has no capacity, as the storage, so the storage converts and both databases cost
+    the same: R1's 6225 in f_cancel, and 80 MW at 100 in f_none without the storage."""
+    sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)
+    path, scenarios = _make(tmp_path_factory, "f_cancel", _base(**R1_BASE), rt._twin(**sizes),
+                            alts=(("f_none", [["connection", "link", "existing", b64(None, None)],
+                                              ["storage", "bat", "number_of_existing_storages", b64(None, None)]]),))
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    objectives = []
+    for scenario in scenarios:
+        old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+        _assert_same_model(old, new, RT_NAMES)
+        objectives.append(_obj(new))
+    assert objectives[1] / objectives[0] == pytest.approx(8000.0 / 6225.0, rel=1e-9)
+
+
 # ── units of one flow capacity ───────────────────────────────────────────────────────────────────────────────────
 #
 # A charging and a discharging unit of the same size (22.5) and efficiency (0.9): one flow capacity with 0.9 each way,

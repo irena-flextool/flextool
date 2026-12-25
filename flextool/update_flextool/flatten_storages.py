@@ -73,7 +73,7 @@ from flextool.update_flextool.db_migration.common import (
     scenarios_text,
     winning_value,
 )
-from flextool.update_flextool.db_migration.v85 import _fmt, _old_size
+from flextool.update_flextool.db_migration.v85 import _fmt, _old_size, given_unit_sizes
 
 #: The capacity coefficients of a part (in service, invested, retired): the built-in storage's
 #: ``constraint_flow_capacity_coeff`` / ``_invested_`` / ``_retired_`` (:data:`FLOW_CAPACITY_COEFFS`), which the
@@ -311,8 +311,7 @@ class _Data:
 
 def _flow_size(cap, count, unit: float):
     """The built-in flow size F with ``count × F`` = the part's existing capacity *cap*, or a reason."""
-    counts = _values(count) if count is not None else [0.0]
-    caps = _values(cap) if cap is not None else [0.0]
+    counts, caps = _values(count), _values(cap)
     if all(n == 0.0 for n in counts) and all(c == 0.0 for c in caps):
         return unit, None
     if isinstance(cap, Map) and isinstance(count, Map) and list(map(str, cap.indexes)) != list(map(str, count.indexes)):
@@ -1004,12 +1003,10 @@ class _Plan:
                     if not _same(d.resolve(cls, b, name, alts), d.resolve("storage", (s,), name, alts)):
                         note(f"{cls} {b[0]} has another {name} than the storage (a built-in storage has one lifecycle)",
                              scen)
-                vu = {a: v for a, v in d.by_alt(cls, b, "virtual_unitsize").items()
-                      if isinstance(v, (int, float)) and v > 0}
-                ex = {a: v for a, v in d.by_alt(cls, b, "existing").items() if v is not None}
-                unit, cap = _old_size(alts, vu, ex)
+                unit, cap = _old_size(alts, given_unit_sizes(d.by_alt(cls, b, "virtual_unitsize")),
+                                      d.by_alt(cls, b, "existing"))
                 count = d.explicit("storage", (s,), "number_of_existing_storages", alts)
-                if any(x != 0.0 for v in (cap, count) if v is not None for x in _values(v)):
+                if any(x != 0.0 for v in (cap, count) for x in _values(v)):
                     self.size_free[p] = False
                 size, why = _flow_size(cap, count, unit)
                 if why:

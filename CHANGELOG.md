@@ -38,6 +38,20 @@
   - A unit more efficient at min load used too much fuel, and with several outputs it could not reach its full output.
     Its fuel goes down, and an investment solve may build more of it.
   - Run such scenarios again, also the dispatch solves that use the capacities of an affected investment solve.
+- **The upgrade of a FlexTool 4.7 or older database brought back storage capacity that an alternative had cancelled, in
+  releases 4.8.0 and 4.8.1.**  A scenario now keeps the storage capacity it had before the upgrade; the upgrade names
+  the rare scenario where that is not possible.
+  - Affected: a storage node whose `existing` was null in an alternative above one that gives it a value.  The upgrade
+    dropped the null without a message, so a scenario with both alternatives got the existing storage back and its
+    results changed.  The same happened to a `virtual_unitsize` that was null or 0 above another one: the scenario read
+    `existing` as a number of units instead of MWh.
+  - An empty map in place of the null (the Excel import writes one for a cell marked empty), or a null in a period map,
+    stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now.
+  - A database that 4.8.0 or 4.8.1 already upgraded is not corrected by a later upgrade.  The upgrade kept the file as it
+    was beside it as `<database>.v84.bak` (the number is the data version it had): upgrade a copy of that file again.
+    Where `existing` was null, setting `number_of_existing_storages` to 0 in that alternative gives the same.
+- `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
+  connection or unit as cancelled, not as the value of the lower alternative.
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
   folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
   it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario
