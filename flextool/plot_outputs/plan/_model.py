@@ -318,6 +318,12 @@ def _add_y_buffer(lo: float, hi: float, fraction: float = 0.05) -> tuple[float, 
     return (lo - span * fraction, hi + span * fraction)
 
 
+def without_y_buffer(lo: float, hi: float, fraction: float = 0.05) -> tuple[float, float]:
+    """The range of the data that :func:`_add_y_buffer` made *lo* .. *hi* of (of data without a span: a range around it)."""
+    buffer = (hi - lo) * fraction / (1 + 2 * fraction)
+    return lo + buffer, hi - buffer
+
+
 # ---------------------------------------------------------------------------
 #  Shared by the time and bar planners
 # ---------------------------------------------------------------------------

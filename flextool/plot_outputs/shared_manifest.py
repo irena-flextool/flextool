@@ -371,9 +371,14 @@ def apply_manifest_to_plan(
     A value axis set in the plot configuration (``plan.axis_bounds``, also ``shared``) is drawn as it is set, whatever these
     ranges are.
 
+    An end of the range is that of the scenarios when the data of the plan are within it: the room around the plan's data
+    does not count, since it depends on which scenarios a comparison shows and would move the axis with the ticks.
+
     An entry of the manifest is used only for a subplot that shows the same (:func:`_subplot_key`); a subplot without one keeps
     its own range, as all do without a manifest.
     """
+    from flextool.plot_outputs.plan._model import without_y_buffer
+
     if plan is None or plan.chart_type == "bar" or not plan.subplots:
         return False
     if plan.own_y_ranges is None:
@@ -388,7 +393,8 @@ def apply_manifest_to_plan(
             scen_map = title_map.get(_subplot_key(plan, i))
             others = _union_scenarios(scen_map, scenarios_set) if isinstance(scen_map, dict) else None
             if others is not None:
-                ranges[i] = (min(lo, others[0]), max(hi, others[1]))
+                data_lo, data_hi = without_y_buffer(lo, hi)
+                ranges[i] = (others[0] if data_lo >= others[0] else lo, others[1] if data_hi <= others[1] else hi)
     changed = ranges != plan.subplot_y_ranges
     plan.subplot_y_ranges = ranges
     return changed

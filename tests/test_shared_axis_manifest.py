@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import polars as pl
+import pytest
 
 from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION, PlotPlan, Subplot
 from flextool.plot_outputs.shared_manifest import (
@@ -1177,3 +1178,28 @@ def test_the_same_part_of_two_scenarios_shares_its_range_while_both_are_ticked(t
     for ticked, expected in (({"S1", "S2"}, (-5.0, 105.0)), ({"S1"}, (-0.05, 1.05)), (set(), (-0.05, 1.05))):
         apply_manifest_to_plan(plan, acc.data, "k", "default", scenarios=ticked)
         assert _ranges(plan) == {"n1_1": expected, "n1_2": (-0.05, 1.05)}
+
+
+def test_the_axis_of_a_comparison_does_not_move_with_the_ticks(tmp_path: Path):
+    """A reaches 480 and B goes down to -30: with 5 % of their own span they are saved as -24..504 and -31.5..1.5, together
+    -31.5..504.  The plot of both has 5 % of the joint span (510) around it, -55.5..505.5, but its data fit in the frozen
+    axis, as those of A alone and B alone do."""
+    from flextool.plot_outputs.config import PlotConfig
+    from tests._support.plot_figures import live_plan
+
+    index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+    values = {"A": [0.0, 480.0], "B": [-30.0, 0.0]}
+    acc = ManifestAccumulator(tmp_path)
+    for scenario, column in values.items():
+        df = pd.DataFrame({"n1": column}, index=index).rename_axis(columns="node")
+        acc.add_plan("k", "default", live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "tt_u"]), "x"), scenario)
+    for ticked in ("AB", "A", "B"):
+        df = pd.DataFrame({(s, "n1"): values[s] for s in ticked}, index=index).rename_axis(columns=["scenario", "node"])
+        plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_lu"]), "x")
+        apply_manifest_to_plan(plan, acc.data, "k", "default", scenarios={"A", "B"})
+        assert plan.subplot_y_ranges == [pytest.approx((-31.5, 504.0))]
+    # An end that the data do cross is that of the plan: 1000 with 5 % of 1000.
+    df = pd.DataFrame({("A", "n1"): [0.0, 1000.0]}, index=index).rename_axis(columns=["scenario", "node"])
+    plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_lu"]), "x")
+    apply_manifest_to_plan(plan, acc.data, "k", "default", scenarios={"A", "B"})
+    assert plan.subplot_y_ranges == [pytest.approx((-31.5, 1050.0))]
