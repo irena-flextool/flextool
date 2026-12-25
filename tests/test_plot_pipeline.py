@@ -585,36 +585,29 @@ class TestPlotPlan:
         assert loaded.color_category == 'node_flows'
         assert loaded.color_entity_class == 'unit'
 
-    def test_old_plan_without_color_hints_loads_with_none(self, tmp_path):
-        """Backward compat: a plan JSON predating the color hints loads with
-        ``color_category`` / ``color_entity_class`` defaulting to None (no
-        crash)."""
+    @pytest.mark.parametrize("version", [None, 3, 4, 5], ids=["no version", "4.7.3", "4.8.0", "4.8.1"])
+    def test_a_plan_of_an_earlier_release_is_not_read(self, tmp_path, caplog, version):
+        """Old results are run again: a plan that an earlier release saved (its number, its fields, its wide table) is
+        no plan here, and that is no error (nothing in the log).  The viewer then computes the plot from the result
+        table."""
         import json
-        from flextool.plot_outputs.plan import (
-            PlotPlan, save_plot_plan, load_plot_plan,
-        )
+        import logging
+        from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION, load_plot_plan
 
-        plan = PlotPlan(
-            chart_type='lines',
-            plot_name='p',
-            total_file_count=1,
-            **_one_series('a'),
-            file_batches=[[0]],
-        )
-        plan_dir = tmp_path / "plans"
-        save_plot_plan(plan, plan_dir, "rk", "default")
-
-        # Strip the new keys to emulate an older on-disk plan file.
-        json_path = plan_dir / "rk__default_plan.json"
-        meta = json.loads(json_path.read_text(encoding="utf-8"))
-        meta.pop("color_category", None)
-        meta.pop("color_entity_class", None)
-        json_path.write_text(json.dumps(meta), encoding="utf-8")
-
-        loaded = load_plot_plan(plan_dir, "rk", "default")
-        assert loaded is not None
-        assert loaded.color_category is None
-        assert loaded.color_entity_class is None
+        assert PLAN_SCHEMA_VERSION > 5
+        meta = {"chart_type": "lines", "plot_name": "Old", "total_file_count": 1,
+                "effective_plot_specs": [[None, [["A"]]]], "file_batches": [[[None, [["A"]]]]], "shared_color_map": None,
+                "layout_type": "line", "layout_params": {}, "sub_levels": [], "time_index_values": ["t1", "t2"],
+                "period_labels": None, "max_period_label_len": 0, "col_was_single_multi": False,
+                "idx_was_single_multi": False, "subplot_y_ranges": [[0.0, 2.0]]}
+        if version is not None:
+            meta["schema_version"] = version
+        (tmp_path / "rk__default_plan.json").write_text(json.dumps(meta), encoding="utf-8")
+        pd.DataFrame({"A": [1.0, 2.0]}, index=pd.Index(["t1", "t2"], name="time")).to_parquet(
+            tmp_path / "rk__default_plan.parquet")
+        with caplog.at_level(logging.DEBUG):
+            assert load_plot_plan(tmp_path, "rk", "default") is None
+        assert [r for r in caplog.records if r.name.startswith("flextool")] == []
 
     def test_max_items_per_subplot_column(self, tmp_path):
         """Bar plan respects max_items_per_subplot_column."""

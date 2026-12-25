@@ -70,6 +70,10 @@ assistant does not read them. Run the scenario again to get results this FlexToo
 a run status file (written before FlexTool 4.3, or by a Python call that records no run) is offered as before, since
 nothing says which FlexTool wrote it.
 
+A run also saves its plots ready to draw for the result viewer (`plot_plans/` in the result folder). The viewer reads
+those of its own version only. For results that it can use but another version saved, it makes each plot from the
+result tables when you open it, without a message.
+
 Results written by a later FlexTool (a higher results format, for example a folder from a newer FlexTool opened in
 an older one) are not refused: FlexTool shows them as far as it can, after a warning that names the FlexTool that
 wrote them and this one. Some plots or tables may then be missing or wrong; update FlexTool to see them fully. The

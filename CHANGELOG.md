@@ -330,6 +330,9 @@ same.
 - In your own plot configuration, a role that the chart does not draw (`l` in a bar plot, `g` or `e` in a time plot)
   leaves the plot out with a warning that names the dimension.  Before, the values were added up without a word; use
   `m` for a sum you want.
+- The result viewer no longer reads the plots that FlexTool 4.8.1 and older saved in a result folder (`plot_plans/`).  It
+  makes the plots of 4.8.0 and 4.8.1 results from the result tables when you open them, without a message.  Results of
+  older versions still need a new run.
 - `docs/results.md` describes the order of the labels in plots, and what "0" and a blank place mean.
 - Python library: `flextool.plot_outputs.plot_dict_of_dataframes` is replaced by `compute_all_plot_plans`, which computes
   the plots, and `write_plot_files`, which draws the image files.
