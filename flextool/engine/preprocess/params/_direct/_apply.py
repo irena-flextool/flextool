@@ -463,11 +463,8 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.p_pdt_varCost_process = v
     # The four index sets and p_pssdt_varCost the objective's variable-cost terms join on (#74); the cost of a
-    # one-variable connection is ignored (W-0590, once per solve).
-    dropped = apply_varcost_params(flex_data)
-    if dropped:
-        from flextool import run_warnings
-        run_warnings.warn_grouped("W-0590", dropped, solve=active_solve)
+    # one-variable connection is not used (its methods take none).
+    apply_varcost_params(flex_data)
 
     # ─── reserves ───────────────────────────────────────────────────────
     # pdtReserve_upDown_group_reservation routes through

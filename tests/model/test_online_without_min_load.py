@@ -271,7 +271,7 @@ def test_no_floor_for_min_load_efficiency_unit_without_min_load(tmp_path_factory
 def test_min_load_efficiency_without_efficiency_at_min_load_is_flat(tmp_path_factory, veh) -> None:
     """``min_load 0.3`` and no ``efficiency_at_min_load``: the unit uses its efficiency at minimum load too, so
     the model equals ``efficiency_at_min_load = efficiency`` given explicitly, the slope is 1/efficiency and the
-    minimum load still applies.  A warning names the unit.  Before: no fuel use (single, stoch) or a curve with
+    minimum load still applies.  A flat curve is a natural default, so no warning.  Before: no fuel use (single, stoch) or a curve with
     efficiency_at_min_load 0 (roll)."""
     u = UNIT[veh]
     with capture_coded() as got:
@@ -296,7 +296,7 @@ def test_min_load_efficiency_without_efficiency_at_min_load_is_flat(tmp_path_fac
         # solve's commitment, so its objective does not see the floor directly.
         assert float(last_stochastic(steps).solution.obj) != pytest.approx(
             float(last_stochastic(no_floor).solution.obj), rel=1e-6)
-    assert got.names("W-0200") == [u]
+    assert "W-0200" not in got.codes()
 
 
 @pytest.mark.parametrize("veh", VEHICLES)
@@ -315,35 +315,6 @@ def test_efficiency_at_min_load_map_leaves_cells_out(tmp_path_factory, veh) -> N
     _assert_same_model(steps, ref)
     for st in steps.values():
         assert _unit_rows(st.flex_data.p_slope, u).height == st.flex_data.dt.height
-
-
-def test_min_load_efficiency_warning_folds_maps(tmp_path_factory) -> None:
-    """The warning sees ``min_load > 0`` in a period map and in a stochastic-time map, and not in a map of
-    zeros or when ``efficiency_at_min_load`` is given."""
-    from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
-
-    from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
-
-    stoch = b64({"index_type": "str", "index_name": "branch", "data": [
-        ["upper", {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [
-            ["t0001", {"type": "map", "index_type": "str", "index_name": "time",
-                       "data": [["t0001", 0.0], ["t0002", 0.2]]}]]}]]}, "map")
-    period_map = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.3]]}, "map")
-    zeros = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.0]]}, "map")
-    values = (_mle("coal_plant") + [["unit", "coal_plant", "min_load", period_map]]
-              + _mle("coal_chp") + [["unit", "coal_chp", "min_load", stoch]]
-              + _mle("wind_plant") + [["unit", "wind_plant", "min_load", zeros]]
-              + _mle("fusion_plant", eta_min=0.3, min_load=0.3))
-    url, scen = make_db(tmp_path_factory, alt="c11c_warn", values=values,
-                        base_chain=["init", "west", "coal", "coal_chp", "wind", "fusion"])
-    logger = logging.getLogger("c11c_warn")
-    with capture_coded() as got:
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            scenario_filter_from_dict(db, scenario_filter_config(scen))
-            validate_min_load_efficiency_inputs(db, logger)
-    assert sorted(got.names("W-0200")) == ["coal_chp", "coal_plant"]
 
 
 # ---------------------------------------------------------------------------

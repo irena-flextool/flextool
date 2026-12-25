@@ -261,8 +261,20 @@ def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]
     return tuple(out)
 
 
+#: SQLite's own words for a file that is not a database (``SQLITE_NOTADB``) or a damaged one (``SQLITE_CORRUPT``).
+_DAMAGED_DETAILS = ("file is not a database", "database disk image is malformed")
+
+
 def unreadable_text(note: PlanningNote) -> tuple[str, tuple[str, ...]]:
-    """Title and paragraphs of a ``database_unreadable`` message (inventory L2b)."""
+    """Title and paragraphs of a ``database_unreadable`` message (inventory L2b).  A file whose read failed because
+    it is not a database or is damaged says that first; the frozen-marker wording is for a database whose marker
+    could not be read (a locked file)."""
+    if note.kind == "frozen_unreadable" and any(words in note.text.lower() for words in _DAMAGED_DETAILS):
+        return "FlexTool cannot read this database file", (
+            "This file is not a FlexTool database, or it is damaged.",
+            "Replace it with a good copy, or delete it from the input sources; this message goes away once FlexTool "
+            "can read the file.",
+            f"Details: {note.text}")
     if note.kind == "frozen_unreadable":
         return "FlexTool cannot tell whether this file is frozen", (
             "FlexTool could not read the file's frozen marker, so it did not check whether the file needs an "

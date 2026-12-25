@@ -7,6 +7,7 @@ positional, so it runs across the periods: 4 rows (y2030 t1, t2, y2050 t1, t2), 
 Must run under ``xvfb-run -a`` (creates a real Tk root).
 """
 import tkinter as tk
+from collections import OrderedDict
 
 import numpy as np
 import pandas as pd
@@ -66,6 +67,8 @@ class _FakeViewer:
         self._duration_var = tk.IntVar(root, value=10)
         self._dispatch_ylims = {}
         self._dispatch_columns = {}
+        self._dispatch_stamps = {}
+        self._dispatch_frames = OrderedDict()
         self._plot_canvas = _Canvas()
         self._file_index = 0
         self._file_count = 1
@@ -78,11 +81,14 @@ class _FakeViewer:
     def _load_dispatch_data(self, scenario):
         return True
 
+    def _dispatch_frame(self, *args):
+        return ResultViewer._dispatch_frame(self, *args)
+
     def _update_time_range(self, n):
         self.time_range = n
 
     def _load_break_times(self, scenario):
-        return pd.MultiIndex.from_tuples([("y2050", "t1")], names=["period", "time"])
+        return [("y2050", "t1")]
 
     def _update_file_nav(self):
         pass

@@ -18,7 +18,9 @@ from flextool._resources import package_data_path
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import load_global_settings
 from flextool.gui.assistant.entry import AssistantEntry
-from flextool.gui.check_tree import CheckTreeController
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON, CheckTreeController
+from flextool.gui.row_colours import configure_row_tags, style_font
+from flextool.gui.ui_metrics import italic_font
 from flextool.gui.data_models import DEFAULT_FONT_SIZE_PT, GlobalSettings, ProjectSettings, ScenarioInfo
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
@@ -27,8 +29,9 @@ from flextool.gui.execution_window import ExecutionWindow
 from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
-    CHECK_OFF,
-    CHECK_ON,
+    AVAILABLE_HINT,
+    EDITING_SOURCE_TAG,
+    NEWER_SOURCE_TAG,
     UNREADABLE_RESCANS,
     _GEN_PENDING,
     _SOLVER_DEFAULT,
@@ -43,12 +46,13 @@ from flextool.gui.main_window._source_tree import SourceTreeMixin
 from flextool.gui.main_window._source_actions import SourceActionsMixin, upgrade_one
 from flextool.gui.main_window._conversion import ConversionMixin
 from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
-from flextool.gui.main_window._execution import ExecutionMixin
+from flextool.gui.main_window._execution import ExecutionMixin, run_button_text
 from flextool.gui.main_window._outputs import OutputsMixin
 
 if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib and pandas, Calibrate the engine
     from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
     from flextool.gui.result_viewer import ResultViewer
+    from flextool.gui.hover_tooltip import HoverTooltip
 
 
 __all__ = ["CHECK_OFF", "CHECK_ON", "UNREADABLE_RESCANS", "MainWindow", "upgrade_one", "GlobalSettings"]
@@ -216,6 +220,10 @@ class MainWindow(
         # (↻ –/✓/✗) the trailing mark also stays put; centred text would shift
         # the ring whenever a row's mark is absent or a different width.
         style.configure("Gen.TButton", padding=(5, 0), anchor="w")
+        # A comparison's ✓ when a member was run again after it was made: italic, as the executed rows whose input
+        # changed after their run.
+        style.configure("Gen.Stale.TButton", padding=(5, 0), anchor="w",
+                        font=italic_font(self, style_font(self, "TButton")))
 
         # ── State ──────────────────────────────────────────────────
         self.current_project: str | None = None
@@ -239,8 +247,12 @@ class MainWindow(
         self._xlsx_pending_scenarios: list[ScenarioInfo] = []
         self._xlsx_conversion_queue: list[tuple[str, Path]] = []
 
-        # Tooltip for input source status column
+        # Tooltip for input source status column, and of the Available scenarios rows
         self._input_status_tip: tk.Toplevel | None = None
+        self._available_row_tip: tk.Toplevel | None = None
+        # The databases newer than this FlexTool already warned about, as (resolved path, data version): one
+        # warning per database in a session, project switches included.
+        self._newer_warned: set[tuple[Path, int]] = set()
         # Executed-tree rows by item id (their run record decides whether they can be checked), the tooltip of a
         # row that cannot, and the jobs whose start (run record written) already refreshed the executed list.
         self._executed_row_info: dict[str, Any] = {}
@@ -267,11 +279,12 @@ class MainWindow(
         # ── Outer frame ──────────────────────────────────────────────
         outer = ttk.Frame(self, padding=10)
         outer.grid(row=0, column=0, sticky="nsew")
-        # The start-up line of ``_start_runtime_files`` (shown only while a slow first-start seeding runs).
+        # The status line (``_show_status``): the start-up line of a slow first-start seeding
+        # (``_start_runtime_files``), "Refreshed hh:mm:ss".  Hidden until it has something to say.
         self._runtime_files_done = threading.Event()
-        self._runtime_files_label = ttk.Label(self, anchor="w", padding=(10, 0, 10, 6))
-        self._runtime_files_label.grid(row=1, column=0, sticky="ew")
-        self._runtime_files_label.grid_remove()
+        self._status_line = ttk.Label(self, anchor="w", padding=(10, 0, 10, 6))
+        self._status_line.grid(row=1, column=0, sticky="ew")
+        self._status_line.grid_remove()
 
         # We'll use a high-level grid inside `outer`.
         # Top-section column layout:
@@ -293,15 +306,15 @@ class MainWindow(
 
         # ── Row 0: Project selector ──────────────────────────────────
         row = 0
-        project_label = ttk.Label(outer, text="Project:")
+        project_label = self._project_label = ttk.Label(outer, text="Project:")
         project_label.grid(row=row, column=0, sticky="w", padx=(0, 5))
 
         # The combo shares column 0 with the label, so it starts after the label's text at any DPI and font size.
         # The list shows as many projects as fit on the monitor (at least ten), sized each time it opens.
         self.project_combo = ttk.Combobox(outer, state="readonly", width=30)
         self.project_combo.configure(postcommand=self._fit_project_combo_height)
-        self.project_combo.grid(row=row, column=0, sticky="w",
-                                padx=(max(60, project_label.winfo_reqwidth() + 5), 5))
+        self.project_combo.grid(row=row, column=0, sticky="w")
+        self._place_project_combo()
         self.project_combo.bind("<<ComboboxSelected>>", self._on_project_combo_selected)
         self.project_combo.bind("<F2>", self._on_combo_rename)
         self.project_combo.bind("<Double-Button-1>", self._on_combo_rename)
@@ -436,6 +449,9 @@ class MainWindow(
         self.input_sources_tree.column("number", width=cw * 4, minwidth=cw * 4, stretch=False)
         self.input_sources_tree.column("status", width=cw * 3, minwidth=cw * 3, stretch=False)
         self.input_sources_tree.grid(row=0, column=0, sticky="nsew")
+        # A file FlexTool cannot use (or newer than it), one without scenarios, a retired or frozen-old row, the
+        # flash of a refused open, and a file outside the project (untinted).
+        configure_row_tags(self.input_sources_tree, ("error", "empty", "retired", "flash_open", "external"))
 
         input_scroll = ttk.Scrollbar(input_frame, orient="vertical", command=self.input_sources_tree.yview)
         input_scroll.grid(row=0, column=1, sticky="ns")
@@ -445,8 +461,6 @@ class MainWindow(
         self._input_sources_check_ctrl = CheckTreeController(
             self.input_sources_tree,
             check_column="check",
-            checked_glyph=CHECK_ON,
-            unchecked_glyph=CHECK_OFF,
             on_toggle=self._on_input_sources_toggled,
             can_check=lambda iid: not _is_ghost_iid(iid),
         )
@@ -541,6 +555,8 @@ class MainWindow(
         ]
 
         self.output_status_labels: dict[str, ttk.Button] = {}
+        # The tooltips of the Gen. buttons (empty unless the ✓ is italic: a member ran again after the output).
+        self._output_status_tips: dict[str, HoverTooltip] = {}
         self.output_action_btns: dict[str, ttk.Button] = {}
         self._spinner_timer_ids: dict[str, str] = {}
 
@@ -628,6 +644,7 @@ class MainWindow(
             )
             status_btn.grid(row=row_i, column=2, padx=(0, 8), pady=0)
             self.output_status_labels[key] = status_btn
+            self._output_status_tips[key] = attach_tooltip(status_btn, "", wraplength=cw * 40)
 
             action_btn = ttk.Button(
                 self.output_frame, text=show_label, width=5,
@@ -799,7 +816,11 @@ class MainWindow(
             "  \u2022 E \u2014 check/uncheck all\n"
             "  \u2022 Space \u2014 check/uncheck selected\n"
             "  \u2022 Right-click for actions\n"
-            "  \u2022 Click column headers to sort"
+            "  \u2022 Click column headers to sort\n"
+            "\n"
+            "Orange: the run has warnings that change what the model did.\n"
+            "Italic: the input file changed after the run.\n"
+            "Hover a row for the details."
         ))
 
         # ── Row 11: Available scenarios Treeview ─────────────────────
@@ -833,6 +854,8 @@ class MainWindow(
         self.available_tree.column("source_num", width=cw * 3, minwidth=cw * 3, stretch=False)
         self.available_tree.column("scenario_name", width=cw * 25, minwidth=cw * 12, stretch=True)
         self.available_tree.grid(row=0, column=0, sticky="nsew")
+        # Over the empty list while the project has input sources and none is ticked (_update_available_scenarios).
+        self.available_hint = ttk.Label(avail_frame, text=AVAILABLE_HINT)
 
         avail_scroll = ttk.Scrollbar(avail_frame, orient="vertical", command=self.available_tree.yview)
         avail_scroll.grid(row=0, column=1, sticky="ns")
@@ -841,10 +864,12 @@ class MainWindow(
         self._available_check_ctrl = CheckTreeController(
             self.available_tree,
             check_column="check",
-            checked_glyph=CHECK_ON,
-            unchecked_glyph=CHECK_OFF,
             on_toggle=self._on_available_toggled,
+            can_check=self._available_row_checkable,
         )
+        configure_row_tags(self.available_tree, (EDITING_SOURCE_TAG, NEWER_SOURCE_TAG))
+        self.available_tree.bind("<Motion>", self._on_available_motion, add="+")
+        self.available_tree.bind("<Leave>", lambda _e: self._hide_available_row_tip(), add="+")
         self.available_tree.bind("<B1-Motion>", self._on_tree_drag_select)
         self.available_tree.bind("<Button-3>", self._on_available_right_click)
         self.available_tree.bind("<Shift-Up>", self._on_shift_arrow_up)
@@ -887,15 +912,14 @@ class MainWindow(
         self.executed_tree.grid(row=0, column=0, sticky="nsew")
 
         # No row-level tag for View — Treeview tags color the entire row.
-        # "orphan" tag: executed scenarios whose source number does not match
-        # any current input source (parent source was deleted). Greyed so
-        # the user can see them and decide whether to delete the outputs.
-        self.executed_tree.tag_configure("orphan", foreground="#888888")
-        # Rows whose latest run did not succeed (run record): not checkable, ▶ opens the run's log; the check
-        # column shows ✗ (failed, interrupted, killed, crashed, abandoned), … (running) or – (no parquet).
-        self.executed_tree.tag_configure("run_failed", foreground="#d9534f")
-        self.executed_tree.tag_configure("run_running", foreground="#4a90d9")
-        self.executed_tree.tag_configure("run_no_results", foreground="#888888")
+        # "orphan": executed scenarios whose source number does not match any current input source (its source was
+        # deleted), greyed so the user can see them and decide whether to delete the outputs.  Rows whose latest
+        # run did not succeed (run record) cannot be checked and ▶ opens the run's log; the check column shows ✗
+        # (failed, interrupted, killed, crashed, abandoned), … (running) or – (no parquet).  A usable run with
+        # warnings that change what the model did is orange; one whose input file changed after it is italic (the
+        # tooltip says which).
+        configure_row_tags(self.executed_tree, ("orphan", "run_failed", "run_running", "run_no_results", "warned",
+                                                "input_changed"))
 
         exec_scroll = ttk.Scrollbar(exec_frame, orient="vertical", command=self.executed_tree.yview)
         exec_scroll.grid(row=0, column=1, sticky="ns")
@@ -909,8 +933,6 @@ class MainWindow(
         self._executed_check_ctrl = CheckTreeController(
             self.executed_tree,
             check_column="check",
-            checked_glyph=CHECK_ON,
-            unchecked_glyph=CHECK_OFF,
             on_toggle=self._on_executed_toggled,
             can_check=self._executed_row_checkable,
         )
@@ -925,7 +947,7 @@ class MainWindow(
         # ── Row 12: Bottom action buttons ────────────────────────────
         row = 12
         bottom_left = ttk.Frame(outer)
-        bottom_left.grid(row=row, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        bottom_left.grid(row=row, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         self.select_all_btn = ttk.Button(
             bottom_left, text="Select all [A]",
@@ -940,7 +962,7 @@ class MainWindow(
         self.check_btn.grid(row=0, column=1, padx=(0, 10))
 
         self.add_to_execution_btn = ttk.Button(
-            bottom_left, text="Add checked scenarios to\nthe execution list [F9]",
+            bottom_left, text=run_button_text(0),
             command=self._on_add_to_execution,
         )
         self.add_to_execution_btn.grid(row=0, column=2, padx=(0, 10))
@@ -951,8 +973,28 @@ class MainWindow(
         )
         self.calibrate_btn.grid(row=0, column=3, padx=(0, 10))
 
+        # The progress of the execution list (``_update_progress``): the queue on the first line, the outcomes on
+        # the second, the failed count red.  A click opens the Execution jobs window.  The first line keeps room
+        # for 24 characters, so the window is wide enough for the counts before the first job (it does not
+        # resize itself when they appear).
+        progress = ttk.Frame(bottom_left, cursor="hand2")
+        progress.grid(row=0, column=4, sticky="w")
+        self._progress_queue_label = ttk.Label(progress, cursor="hand2", width=24)
+        self._progress_queue_label.grid(row=0, column=0, sticky="w")
+        ends = ttk.Frame(progress, cursor="hand2")
+        ends.grid(row=1, column=0, sticky="w")
+        self._progress_ends_label = ttk.Label(ends, cursor="hand2", padding=0)
+        self._progress_ends_label.pack(side="left")
+        self._progress_failed_label = ttk.Label(ends, cursor="hand2", foreground="#d9534f", padding=0)
+        self._progress_failed_label.pack(side="left")
+        self._progress_shown: list[tuple[str, bool]] = []
+        for widget in (progress, ends, self._progress_queue_label, self._progress_ends_label,
+                       self._progress_failed_label):
+            widget.bind("<Button-1>", lambda _e: self._on_execution_menu())
+            attach_tooltip(widget, "The jobs of the execution list.  Click to open the Execution jobs window.")
+
         bottom_right = ttk.Frame(outer)
-        bottom_right.grid(row=row, column=2, columnspan=5, sticky="e", pady=(8, 0))
+        bottom_right.grid(row=row, column=5, columnspan=2, sticky="e", pady=(8, 0))
 
         self.check_executed_btn = ttk.Button(
             bottom_right, text="Check/uncheck\nall [E]",
@@ -971,6 +1013,9 @@ class MainWindow(
         self.bind_all("<F9>", lambda e: self._on_add_to_execution())
         self.bind_all("<Control-Key-a>", self._on_ctrl_a)
         self.bind_all("<Control-Key-A>", self._on_ctrl_a)
+        # In a text field (here and in every dialog) Ctrl+A selects all of its text instead.
+        from flextool.gui.text_fields import install_select_all
+        install_select_all(self)
         # The single keys work from every widget of the main window (bound on the root's tag, which only the main
         # window's widgets carry, so other windows and dialogs never get them), except while typing in a text
         # entry (_is_text_entry): 'a' selects all available scenarios, space checks / unchecks the selected
@@ -1058,6 +1103,7 @@ class MainWindow(
         # ── Startup logic ────────────────────────────────────────────
         self._show_project_lists(False)  # until a project opens
         self._startup()
+        self._poll_progress()
 
     # ── Auto-hide scrollbar helper ──────────────────────────────────
 

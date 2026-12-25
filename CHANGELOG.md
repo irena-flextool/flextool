@@ -1,3 +1,269 @@
+## Unreleased
+
+### Behaviour changes — read before upgrading
+- **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
+  the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
+  results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
+  the session, also a single one: re-running one scenario replaced a three-scenario comparison made with **Gen.** by a
+  "comparison" of that one scenario in the same folder.  The comparison job's log starts with "Comparing N
+  scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
+  are no longer printed.
+
+- Input that matches nothing stops the run with a message instead of a warning: time-series keys that are no time
+  step of any timeline in the database (was W-0309), period-map keys that look like time steps but are on no
+  timeline (W-0311), a price ladder that cannot be read (W-0400), and a DC power-flow group whose `reference_node`
+  is not one of its members (W-0402).  Before, the values were left out and the run went on.
+
+- Every run writes `summary_solve.csv` into `output_csv/<scenario>/`, also with CSV output off (**Scenario csvs**
+  without **Auto-gen**, or `--write-methods` without `csv`); it is then the only result file there, next to
+  `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
+  **Gen.** deleted it.
+
+### Fixes
+- The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
+  folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
+  it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario
+  selected without a word.  When the folder cannot be shown, the plot area says why and no other scenario stays
+  selected.
+- Dispatch mode on a scenario without a node group to plot clears the plot and says "No node group to plot dispatch
+  for in this scenario (Dispatch shows node groups with print_dispatch); use Single", with **Prev / Next**
+  disabled.  Before, the previous scenario's figure stayed on screen, and File 1/2 with an active **Next** could stay.
+- The messages in the viewer's plot area (the Network view's "no location" message, for one) wrap to the width of
+  the area; before, a long one was cut off on both sides.
+- Enter in the viewer's **Duration** box or on the **Start** slider returns the focus to the Plots list, so the next ↓
+  or S goes to the viewer instead of changing Duration.  Hovering a variant letter (`p a h w l` …) shows the same
+  tooltip as the plot name: each letter with its unit and scope.
+- Executed scenarios says when a result is out of date, incomplete or warned about:
+  - A run with warnings that change what the model did (an input left out or ignored, a value replaced, a method
+    overridden, a capacity margin not met; e.g. W-0303, a node that nothing drains) shows its scenario name in
+    orange, and its tooltip lists them.  Its row in the Execution jobs window is orange too.  Warnings that only
+    advise do not count.  Before, a run with its demand left out looked like a clean run.
+  - A scenario whose input file was saved after its run is shown in italic, and its tooltip says "the input file
+    changed after this run (run 10:40, file 10:52); FlexTool cannot tell which scenarios the change affects".  The
+    Result viewer says the same, in italic, under its scenario list.  The ✓ of **Comparison pngs** and **Comparison
+    Excel** turns italic when a checked scenario was run again after the comparison was made.  Before, an old result
+    looked current.
+  - A run that failed before its result folder existed (a read-only `output_parquet`) is a red row that names the
+    folder and the reason, e.g. "could not write the results: permission denied on output_parquet"; ▶ shows its job
+    log.  Before, nothing showed in the main window.
+  - A run whose final run record could not be written (a full disk) is red in both windows, with "results may be
+    incomplete: the run record could not be written (no space left on the disk)".  A record left unfinished by a run
+    that has ended on this computer says so, never "may still be running elsewhere".
+  - A job stopped from the window ends its log with "Stopped from the FlexTool window.", and a failed or stopped job
+    keeps its red colour while it is selected.
+- Warnings follow one set of rules (see the warnings reference):
+  - Values kept for a method the entity does not use give no warning any more: `piecewise_linear_efficiency` on a
+    unit of another `conversion_method` (W-0201), `efficiency` on a piecewise_linear unit (W-0202), flow parameters
+    on a `startup_only` arc (W-0207), and the `efficiency` and `other_operational_cost` of a one-variable connection
+    (W-0589, W-0590, W-0591).  Keeping such values to switch methods, or for a faster variant, is a valid choice.
+  - A min_load_efficiency unit without `efficiency_at_min_load` uses its `efficiency` at minimum load without a
+    warning (W-0200), and a time series keyed on another scenario's timeline is not reported (W-0308).
+  - A limit whose method or flag is set to something else is your choice and no longer warns: a group limit with
+    its `capacity_margin_method`, `has_inertia` or `has_non_synchronous` set (W-0101), a CO2 cap with a
+    `co2_method` set (W-0103), `increase_reserve_ratio` with a `reserve_method` set (W-0109), and `min_uptime` /
+    `min_downtime` with a `minimum_time_method` set (W-0231).  They still warn when the method or flag is not set
+    at all.
+  - Orange in Executed scenarios: a start-up input without `startup_energy` (W-0206), a part-load curve without an
+    input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
+    (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
+    only (W-0306, W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
+  - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".
+- The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
+  follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
+  dark theme's colours, such as a dark red behind black text for a file FlexTool cannot use.
+- Check marks and queueing:
+  - Every list and dialog draws a checked row as a tick in a box (☑) and an unchecked one as an empty box (☐).
+    Before, a filled and a hollow square were hard to tell apart, worst at small sizes on the dark theme.
+  - The run button counts the checked scenarios: "Add 90 checked scenarios to the execution list [F9]", updated as
+    checks change, so the scenarios of a newly added source (which arrive checked) are visible before F9.  Before, the
+    button showed no count and stayed greyed after adding a source until the next click.
+  - F9 with scenarios that are already waiting or running adds only the others, without a note.  When the input
+    source of a running one was opened in the database editor from FlexTool after it started, FlexTool asks whether to
+    restart all checked scenarios, add only the ones not yet running, or cancel.
+  - With no input source ticked, Available scenarios is empty and says "Tick an input source to list its
+    scenarios".  Before, it listed the scenarios of every source, so unticking the only source seemed to do nothing.
+- Input-source rows mean one thing each:
+  - The scenarios of a source open in the database editor have a blue background, with the tooltip "tests.sqlite is open in
+    the database editor."; they clear within about 2 s of the editor closing.  An editor still open when FlexTool
+    starts again (or one you started yourself) is found when the project opens, so FlexTool still asks "Run with
+    uncommitted changes?".  Before, the rows were the same red as a file FlexTool cannot use, without a tooltip, the
+    red stayed for up to 13 s, and after a restart the open editor was forgotten.
+  - A database newer than this FlexTool is a red row whose tooltip names its data version and this FlexTool's; its
+    scenarios are listed in grey and cannot be checked.  The warning box appears once per database in a session, also
+    when you switch to another project and back.  Before, the row looked usable, its scenarios could be checked, and
+    the box came back after a project switch.
+  - A file that is not a database, or a damaged one, is reported as "FlexTool cannot read this database file", first
+    saying "This file is not a FlexTool database, or it is damaged."  Before, the message said FlexTool could not tell
+    whether the file was frozen, and the cause was only on its last line.
+- Failure messages say what failed and what to check:
+  - An infeasible or unbounded solve ends the run log with its reason, e.g. "solve for y2020_2day_dispatch is
+    infeasible: no assignment of the variables satisfies all constraints. Check nodes with penalty_method off and
+    hard constraints without slack."  The executed row's tooltip says the same.  Before, the log went on with
+    "Error: 1" and a Python traceback that read like a crash; `--debug` still shows the traceback.
+  - A scenario with no nodes stops with "This scenario has no nodes; add a node with an inflow (see the tutorial,
+    Step 1)."  A scenario whose nodes are all commodity nodes keeps its message about `node_type`.  Neither shows a
+    traceback any more.  Before, an empty scenario (the tutorial seed before Step 1) got the `node_type` message.
+  - A misspelled parameter header in an Excel file gives one line for the column: "sheet 'unit_c' column 'exisitng'
+    is not a parameter of unit (did you mean 'existing'?); 29 values not imported".  Before, there was one line for
+    each value and no suggestion.
+  - A normal run's log no longer has the note "plot settings name results this run did not write; not plotted" (the
+    code W-0406 is retired): leaving out a plot of a result the run does not write is normal.  The debug log lists
+    them.
+  - **Add** in Database extensions records "Added extensions: Reserves, Stochastics to core.sqlite" as a job in the
+    Execution window, as the documentation says.  Before, nothing in the window said what was added.
+  - The import message of a project whose shipped solver option file has an unknown option names the option first,
+    with "Did you mean 'mip_feasibility_tolerance'?" on its own line, and then says that the file is held.  Its
+    paths are relative to the workspace (`projects/teamcase/solver_config`).  Before, it was one long paragraph with
+    three full paths.
+- The project dialog, the Add dialog and project packages:
+  - **Create** in the project dialog opens the new project.  Before, it was only added to the list, and the next step
+    of the tutorial, **Add…**, needed a project.  The buttons that act on a project sit under the list, so none is
+    cut off at the dialog's default size (before, **Cancel** showed as "Canc").
+  - The project dialog has **Rename…** (a folder rename, as F2 does) and **Verify…**, which checks a package file
+    and shows what `flextool-project verify` prints: versions, warnings, and whether every file matches its checksum.
+    A project is not renamed while one of its databases is open in the database editor.
+  - The Add dialog says what it added on a line at its bottom.  Before, a "File added" box had to be closed after each
+    copy.  The **New name** field is emptied once a copy is made, also after a copy that updates or converts an
+    older Excel file: before, the old name stayed, and Ctrl+A did not select it, so a new name typed over it was put
+    in front of it (`demand_dbold_case.sqlite`).
+  - Ctrl+A selects all of the text in every text field.  Before, it moved the cursor to the start of the line.
+  - A full file path typed in the file chooser's **Location**, then Enter, chooses that file.  Before, the chooser
+    went back to its folder.
+  - A project package carries only the input sources of `input_sources/`.  Before, it carried every file there,
+    such as the copy an Excel update keeps (`old_case.v25.bak.xlsx`).  The export dialog lists the files it leaves
+    out.
+  - *Solver options → On this computer* lists a received solver option file of the project that waits for review
+    (`highs.opt.review`) with "Review this file: it came with an imported project".  Before, it said that no file
+    differed from FlexTool's defaults.
+- Windows that covered the main window, ran off the screen or opened things unasked:
+  - The Execution jobs window no longer opens by itself when a run or another job starts.  The progress shows beside
+    the run button: "4 to run · 2 running" over "3 done · 1 failed", the failed count in red; a click on it, or
+    **Execution jobs…**, opens the window.  *UI settings → Open the execution window when a run starts* brings back
+    the window opening by itself.  Before, it opened at almost the size of the screen over the main window on every
+    run and every **Gen.**, and hid a dialog that was still open.
+  - The Execution jobs window opens beside the main window when there is room, else at the right edge of the screen,
+    so the lists and the run button stay in view.  It opens on the running job, so **Progress** shows its log at
+    once (before: the last waiting job, and an empty pane).  Jobs waiting for a free thread are counted ("3 to run")
+    in the normal colour; red is kept for a memory limit and a memory guard that is off (before: "Thread limited" in
+    red for the normal queue).  **Close** closes it while jobs run, which go on.  A waiting job shows "…" instead of
+    a square that read as an empty check box.  An open dialog stays above the window when its job opens it.
+  - **Gen.** on Comparison pngs no longer opens the first comparison picture in the system's image viewer.  The ✓ and
+    **Show** of the row are the way to look.
+  - Every FlexTool window opens inside the screen: the run log (before: 1800 pixels wide, its close button off a
+    1600-pixel screen), the Png settings and Colors and order windows and the dialogs, sized to the monitor's work
+    area.
+  - After a font size change the main window grows to the size its widgets need, up to the screen, so no button or
+    name is cut (before: at 12 pt the run button was cut until the window was maximised).
+  - The Update dialog: after a check that could not tell (offline, or no answer), **Update** is off and the status
+    says it stays off until a check finds a newer version.  Before, a failed check turned **Update** on.
+  - The number fields of the Execution jobs window (Memory budget/job, Min free RAM, Allow swap, Max. parallel
+    executions, Threads per run) take only numbers as you type, like the Time limit field.  Before, `abc` could be
+    typed and was ignored without a word.
+  - **Refresh** says "Refreshed 14:05:09" in the line at the bottom of the window, and the first-start line ends with
+    "done" before it goes.  The key help of Colors and order wraps in a narrow window instead of being cut, and after
+    a colour edit Alt+↑ / Alt+↓ move the row without a click on it first.
+- The docs name the controls the window has.  The Png settings section describes the one-section dialog with
+  **Dispatch plots** and **Colors, order...** (before: two sections and an **Edit dispatch plots…** button that does
+  not exist); **Projects…** replaces **Manage projects…**, **File outputs** the "Outputs table".  The GUI page now
+  describes the status column and the ▽ header of the input sources, the looks of an executed scenario (orange,
+  italic, red), the variant letters `p a h w l` and the greyed plot names of the viewer, the Execution window's
+  **Force start selected**, **Copy log text** and **Memory guard**, and what the ✓ of **Gen.** says.  The tutorial
+  follows the window: **Create** opens the project, the Add dialog's line instead of a "File added" box, the run
+  button "Add 1 checked scenario to the execution list [F9]", **Edit…** from the right-click menu for a new value,
+  when *Run with uncommitted changes?* is asked, and the slack plot in place of the empty Dispatch view.
+  `install_gui.md` describes the first start (the template and example databases made in the folder, then the
+  project dialog), the how-to pages the GUI path to their databases, and `reading_results.md` which tables need a
+  feature and where `summary_solve.csv` is.  The tutorial (after the first run, and at each later run) and
+  `reading_results.md` say to change the input until a scenario's name is no longer orange, and to skim the run log.
+  A test checks that every bold control name of the GUI page and the tutorial is in the window.
+- Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
+  `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
+  plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period
+  as one year there: a total over periods representing 2 and 3 years showed 10 + 20 = 30 instead of
+  10 × 2 + 20 × 3 = 80.  The PNG files were weighted, except that in a scenario comparison an average over periods
+  divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
+  first one's got a wrong average in the comparison plots.  Both since 4.0.
+- **Some scenario comparison plots showed the sum of the scenarios as if it were one result.**  If you took numbers from
+  one of these pictures (PNG or result viewer), or from the plotted-data CSV files marked below, check them:
+  - *Connection rightward* and *Connection rightward total*: one bar for all scenarios (for example 34.0 million MWh for
+    one scenario's 31.1 and another's 3.0).  The plotted-data CSV had the scenarios apart.
+  - *NodeGroup inertia of unit flows* and *NodeGroup inertia of unit flows weekly avg*: one stack, in which each unit's
+    area was its sum over the scenarios.  The plotted-data CSV had the same sums.
+  - *Reserve from process to node*: one stack, in which each reserve's area was its sum over the scenarios.  The
+    plotted-data CSV had the same sums.
+  - *Reserve from process to node weekly avg*: one line for each reserve, its sum over the scenarios.  The plotted-data
+    CSV had the same sums.
+  - *Extras VRE potential weekly avg*: one line for each unit, its sum over the scenarios.  The plotted-data CSV had the
+    same sums.
+
+  Each scenario has its own bars, subplot or line now, and its own columns or rows in the plotted-data CSV files.  The
+  result tables and the comparison workbook always had the scenarios apart.
+- Many plots stated a wrong unit or had it on the wrong axis.  In comparisons, *Violation of capacity margin* said MWh
+  for MW, and the hourly and weekly plots of unit, storage and node flows, curtailment and connection losses said MWh for
+  power (now MWh/h).  In comparisons and single plots alike, the hourly and weekly plots of loss of load, excess load and
+  the other slacks had the unit on the time axis (those of nodes and of non-synchronous sources also said MWh), the
+  node balance bars had it beside the node names, the hourly *NodeGroup inflow* said MWh/h for MWh, and the ramp plots
+  MW/h for the change in MW from step to step.  *Extras annuity of entities* (a debug plot) said CUR/MW/a; its values are
+  the cost per MW over the lifetime, CUR/MW, as its result table says.
+- *Costs discounted* of one scenario shows its cost categories as a stack; it was one bar without categories, labelled `0`.
+- Periods and time steps whose names sort differently as text (`p10` before `p2`, `t10` before `t2`) stood in text order
+  in some plots, such as the weekly averages, which then averaged steps that do not follow each other.
+- In a plot with one file per node group (*NodeGroup indicators*), a scenario has the same colour in every file.
+- The shared legend of a stacked plot lists the items in the order they are stacked.
+- In a plot with one legend at the end of each row of subplots, a subplot that shows other items than its neighbour, as
+  the parts of a split plot do (*Loss of load* or *Connection losses* with many nodes or connections), has its own
+  legend.  Before, its lines or bars had no legend, or seemed to belong to the neighbour's, which had the same
+  colours.  Legends no longer overlap, reach over the edge of the picture, or cover the end of the last label
+  on a value or time axis (`4,000,000`).
+- In a stacked time plot, an item with positive and negative values has the colour of the legend on both sides of zero.
+- The value axis of a time plot in the result viewer always holds all that is drawn.  Lines could be outside it when a
+  part of a split plot showed other items than the scenario results it shared its axis with.
+- The result viewer draws time plots with the value axis that the plot configuration sets (`axis_bounds`), as the PNG
+  files do: the percent subplots of *NodeGroup indicators* from 0 to 100 %, and one axis for all subplots with `shared`
+  (*Costs line-plot* in a comparison).  Before, each subplot had the range of its own data.  Where a small viewer shows
+  the subplots on several pages, a unit or a tick format that is set for each subplot stays with its subplot.
+- With `multiply_by`, `axis_bounds: shared` is the range of the multiplied values.
+- A bar plot leaves the place empty where a value is not known, such as the capacity factor of a unit without
+  capacity; its plotted-data CSV said 0 when the plot sums or averages over the periods.
+- The parts of a split plot without subplot titles are called `1/2`, `2/2`; they were called `None_1`, `None_2` or had no
+  title.
+- A plot that cannot be drawn, for example because of an error in your own plot configuration, no longer stops the other
+  plots and the CSV and Excel files, in a run or in a scenario comparison; the log names it, and the run ends as failed.
+  So with the dispatch and ramp plots of a comparison, each named with its scenario and node group.
+  The same holds for an old image that cannot be deleted because another program has it open: the log names it when it
+  stays beside the new ones.  A failure to write the value ranges that the scenarios' plots share
+  (`_axis_bounds.json`) is reported too; it was only a line in the log.
+- A scenario comparison matches the dimensions of the scenarios' tables by name when they come in another order, as they
+  can in results of different FlexTool versions; before, they were matched by position.  A scenario whose table has
+  another number of dimensions is left out; a line under the title of the plot and the end of the comparison say so.
+- A scenario that is not ticked in the result viewer's comparison is hidden in *Costs discounted* too.
+- `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
+  the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's
+  name), and in the workbook of a run with plots.
+
+### Improvements
+- Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a
+  comparison of four scenarios in 36 s instead of 41 s.  Each plot is computed once, for the image file and the
+  result viewer alike.
+- In the result viewer's Dispatch mode, a node or node group that was shown before comes back faster (0.08 s instead of
+  0.12 s), and so does a move of the time window.
+- Bar plots write "0" where a result is exactly zero and leave the place blank where there is no value.  A value label
+  no longer rounds a small value to zero (`0.10%` instead of `0%`), and writes a very small one as `1e-17`.
+- The result viewer shows what the image files had: `(1/2)` in the title of a time plot with several files, and the unit
+  of the weekly costs.
+- In your own plot configuration, a role that the chart does not draw (`l` in a bar plot, `g` or `e` in a time plot)
+  leaves the plot out with a warning that names the dimension.  Before, the values were added up without a word; use
+  `m` for a sum you want.
+- `docs/results.md` describes the order of the labels in plots, and what "0" and a blank place mean.
+- Python library: `flextool.plot_outputs.plot_dict_of_dataframes` is replaced by `compute_all_plot_plans`, which computes
+  the plots, and `write_plot_files`, which draws the image files.
+- Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
+  scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
+  byte), so a change of the plotting code shows every plot it changes.
+- **Add → Add outside input file to the project (reference only, not copied)** copies a file of FlexTool's
+  `templates` folder into the project and says so, so that editing the input source does not change FlexTool's own
+  template.  Other files are referenced as before, and so are the templates a project already references.
+
 ## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
 
 Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
@@ -59,6 +325,7 @@ a parameter of your own uses stays).
   below the axis; its colour and place among the dispatch bands in `categories: dispatch:` of
   `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
   comparison) instead of a missing plot.
+
 
 ### Fixes
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as

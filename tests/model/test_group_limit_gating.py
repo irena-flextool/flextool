@@ -303,16 +303,20 @@ def test_flag_without_limit_next_to_unflagged_group_with_limit(tmp_path_factory)
 
 
 def test_limit_without_flag_warns(tmp_path_factory) -> None:
-    """A limit without its method / flag is ignored, and a warning (W-0101) names the group."""
+    """A limit whose method / flag is not set at all is ignored, and a warning (W-0101) names the group: a forgotten
+    switch.  The method / flag set explicitly off is a choice: no warning."""
     with capture_coded() as got:
         _run(tmp_path_factory, "single", _limits("single") + [["group", "heat", "inertia_limit", scalar(0.0)]],
              entities=None, warm=False)
     assert got.names("W-0101", limit="capacity_margin_absolute") == ["capacity_margin"]
-    assert got.detail("W-0101", "capacity_margin") == "capacity_margin_method is not absolute"
+    assert got.detail("W-0101", "capacity_margin") == "capacity_margin_method is not set"
     assert got.names("W-0101", limit="inertia_limit") == ["electricity"]
     assert got.names("W-0101", limit="non_synchronous_limit") == ["electricity"]
     # An explicit 0 without the flag has no effect and is not reported.
     assert "heat" not in got.names("W-0101")
+    with capture_coded() as explicit:
+        _run(tmp_path_factory, "single", _limits("single") + _flags("single", on=False), entities=None, warm=False)
+    assert "W-0101" not in explicit.codes()
 
 
 def test_flag_without_limit_warns_only_when_absent(tmp_path_factory) -> None:

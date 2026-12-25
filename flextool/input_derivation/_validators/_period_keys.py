@@ -269,9 +269,10 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       #76), any other key not in the universe → error;
     * a silent map of a parameter that takes a time map: a key that is a time step makes it a time series (not
       checked here); else keys hitting the periods make it a period map (the other keys → error); no key a period
-      → error, unless the keys look like time steps (:func:`_looks_like_time_keys`: ``t0099``, a date-time stamp;
-      then a warning, the value is not used; for a time-series parameter no warning:
-      :func:`validate_time_series_keys` stops the run on the value in the same stage) — ``{p2050: ...}`` is a period map with a key that is no period;
+      → error, also when the keys look like time steps (:func:`_looks_like_time_keys`: ``t0099``, a date-time
+      stamp) that no timeline of the database has (without ``whole`` a log warning W-0311: they may be another
+      scenario's; for a time-series parameter :func:`validate_time_series_keys` stops the run on the value in the
+      same stage) — ``{p2050: ...}`` is a period map with a key that is no period;
     * a ``time`` / ``t`` level on a parameter that cannot vary over time → error;
     * numeric keys (2020) → error (periods are names; such a value crashed the read);
     * ``profile.profile`` (:func:`_profile_period_finding`, items 73 / 223): an unnamed 1-D map, and the outer
@@ -413,9 +414,14 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
                               f"'p2020'.{_did_you_mean(bad[:1], [], scenario_periods, suggestable)}")
             elif (cls, par) not in TIME_AGGREGATION:
                 # (a time-series parameter's keys that look like time steps but are none: validate_time_series_keys
-                # stops the run on that value, in the same stage, so no warning that it is not used)
-                run_warnings.warn("W-0311", f"{cls} {entity}", details={
-                    f"{cls} {entity}": f"{par} (alternative '{pv['alternative_name']}'): keys {_shown(keys)}"})
+                # stops the run on that value, in the same stage)
+                if whole is not None:
+                    shape_errors.append(f"{where}: map keys {_shown(keys)} are neither periods nor time steps of "
+                                        "any timeline in the database, so the value matches nothing. Key the map "
+                                        "by period (p2020: ..., p2030: ...), or remove the value.")
+                else:   # only the scenario's time steps are known: the keys may be another scenario's
+                    run_warnings.warn("W-0311", f"{cls} {entity}", details={
+                        f"{cls} {entity}": f"{par} (alternative '{pv['alternative_name']}'): keys {_shown(keys)}"})
     unknown = _PERIOD_KEY_HEADER + "\n  ".join(errors) + _PERIOD_KEY_ESCAPE if errors else ""
     if whole is None and unknown:
         run_warnings.warn_grouped("W-0312", unknown_entities, details=unknown)

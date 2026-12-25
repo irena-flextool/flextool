@@ -1162,21 +1162,28 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
         )
     except Exception as e:
         # FlexToolUserError signals a user-visible configuration problem
-        # (unknown solver, missing license, model-level solver error), and
+        # (unknown solver, missing license, model-level solver error),
         # FlexToolConfigError one in the input data (no scenario, an empty
-        # scenario, an old database version).  The message is already
+        # scenario, an old database version), and ModelStatusError a model
+        # without a solution (infeasible, unbounded).  The message is already
         # human-readable; logging the traceback on top is just noise.
         # Other exceptions get the full traceback because they're
         # (probably) bugs in flextool.
         try:
-            from flextool.engine.input._solve_state import FlexToolConfigError
+            from flextool.engine.input._solve_state import FlexToolConfigError, ModelStatusError
             from flextool.engine.solve._solver_dispatch import (
                 FlexToolUserError,
             )
             user_errors: tuple[type[BaseException], ...] = (FlexToolConfigError, FlexToolUserError)
+            no_solution: tuple[type[BaseException], ...] = (ModelStatusError,)
         except Exception:  # noqa: BLE001
-            user_errors = ()
-        if isinstance(e, user_errors):
+            user_errors = no_solution = ()
+        if isinstance(e, no_solution):
+            # An infeasible or unbounded model: the solve loop logged its reason, which ends the log.  The
+            # traceback is for a developer (--debug).
+            if args.debug != 'off':
+                logging.error(f"Traceback:\n{traceback.format_exc()}")
+        elif isinstance(e, user_errors):
             logging.error(str(e))
         else:
             logging.error(

@@ -49,7 +49,7 @@ STOCHASTICS_JSON = REPO / "tests" / "fixtures" / "stochastics.json"
 OUTPUT_CONFIG = str(REPO / "flextool" / "schemas" / "default_plots.yaml")
 PERIOD = "period1"
 T48 = [f"t{i:04d}" for i in range(1, 49)]
-T8760 = [f"t{i:04d}" for i in range(1, 8761)]
+T72 = [f"t{i:04d}" for i in range(1, 73)]      # the time steps of timeline y2020 in tests.json
 STOCH_PERIODS = (PERIOD,) + tuple(f"period1_{b}" for b in ("realized", "upper", "lower", "mid"))
 COSTS = {"in": 3.0, "out": 2.0, "conn": 1.5}
 INDEX_SETS = ("pssdt_varCost_noEff", "pssdt_varCost_eff_unit_source", "pssdt_varCost_eff_unit_sink",
@@ -430,7 +430,7 @@ def test_period_time_cost_nested_sub_solves(tmp_path_factory) -> None:
     1 000 967 201.21)."""
     def values(shape):
         return [["unit__inputNode", ["coal_plant", "coal_market"], "other_operational_cost",
-                 _shaped(COSTS["in"], shape, NESTED_PERIODS, T8760)],
+                 _shaped(COSTS["in"], shape, NESTED_PERIODS, T72)],
                 ["solve", "invest_5weeks", "contains_solves",
                  b64({"type": "array", "value_type": "str", "data": []}, "array")]]
     pt = _run(tmp_path_factory, "nested", fixture_json=TESTS_JSON, base_chain=NESTED_CHAIN, values=values("ptmap"))

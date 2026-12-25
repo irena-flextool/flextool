@@ -5,12 +5,18 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
+#: The check-column glyphs of every list and dialog: a tick in a box and an empty box.  Both are in the fonts Tk
+#: falls back to on each platform (DejaVu Sans, Segoe UI Symbol, Apple Symbols).  Define no other copy: a static
+#: test refuses one.
+CHECK_ON = "\u2611"   # ballot box with check
+CHECK_OFF = "\u2610"  # ballot box
+
 
 class CheckTreeController:
     """Wires consistent check/uncheck behaviour onto a ttk.Treeview.
 
     The tree must have a column dedicated to a check glyph (default
-    column id ``"check"``). The controller installs:
+    column id ``"check"``) holding :data:`CHECK_ON` or :data:`CHECK_OFF`. The controller installs:
 
     - A ``<Button-1>`` handler that toggles a single row's check **only
       if the click landed inside the check column**. Clicks anywhere
@@ -31,15 +37,13 @@ class CheckTreeController:
         tree: ttk.Treeview,
         *,
         check_column: str = "check",
-        checked_glyph: str = "■",
-        unchecked_glyph: str = "□",
         on_toggle: Callable[[list[str]], None] | None = None,
         can_check: Callable[[str], bool] | None = None,
     ) -> None:
         self._tree = tree
         self._check_column = check_column
-        self._checked = checked_glyph
-        self._unchecked = unchecked_glyph
+        self._checked = CHECK_ON
+        self._unchecked = CHECK_OFF
         self._on_toggle = on_toggle
         # Optional predicate: rows for which it returns False can never be
         # checked/unchecked (e.g. informational "ghost" rows).

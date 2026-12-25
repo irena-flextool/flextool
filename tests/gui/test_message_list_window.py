@@ -433,7 +433,7 @@ def test_refresh_button_passes_the_refresh_trigger() -> None:
 
     calls: list[str] = []
     host = SimpleNamespace(input_source_mgr=object(), _refresh_input_sources=lambda trigger="other": calls.append(
-        trigger))
+        trigger), _show_status=lambda text: None)
     MainWindow._on_refresh_sources(host)
     assert calls == ["refresh"]
 

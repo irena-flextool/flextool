@@ -158,6 +158,7 @@ def derive_dc_power_flow(
     no_reactance: dict[str, str] = {}  # line -> what is wrong
     line_base_mva: dict[str, dict[str, float]] = {}  # line -> {group: its base_MVA}
     explicit_refs: dict[str, str] = {}  # group -> its reference_node (a member)
+    outside_refs: dict[str, str] = {}   # group -> a reference_node that is not one of its members
 
     group_ref_nodes: dict[str, str] = {}
     for pv in backend.find_parameter_values(
@@ -186,7 +187,7 @@ def derive_dc_power_flow(
             if ref_node in nodes_in_group:
                 explicit_refs[group_name] = ref_node
             else:
-                run_warnings.warn("W-0402", (group_name, ref_node))
+                outside_refs[group_name] = ref_node
 
         # --- Susceptance computation ---
         base_mva = 100.0
@@ -257,6 +258,12 @@ def derive_dc_power_flow(
                     conn_name: f"group '{group_name}', candidate_precapacity_to_avoid_big_m {precapacity:.3f} MW"})
 
     errors: list[str] = []
+    if outside_refs:
+        errors.append(
+            "The reference_node of a dc_power_flow_with_angles group must be one of its member nodes: "
+            + ", ".join(f"group '{g}' has reference_node '{n}'" for g, n in sorted(outside_refs.items()))
+            + ".  Choose a member node (group__node) of the group, or leave reference_node out (FlexTool then "
+            "picks one).")
     if no_reactance:
         errors.append(
             "Lines of a dc_power_flow_with_angles group need a reactance above 0 (their susceptance is base_MVA / "

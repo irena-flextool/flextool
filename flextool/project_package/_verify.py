@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 
 from flextool.project_package._common import (
+    CHECKSUM_NOTE,
     EXECUTABLE_SUFFIXES,
     MANIFEST_NAME,
     Manifest,
@@ -27,6 +28,7 @@ from flextool.project_package._common import (
     _versions,
     component_problem,
     is_newer_version,
+    pip_line,
 )
 
 
@@ -224,3 +226,34 @@ def verify_package(zip_path: str | Path) -> VerifyReport:
         version_problems, warnings = version_messages(manifest)
     return VerifyReport(manifest, problems + hash_problems + version_problems, warnings, checked)
 
+
+
+def describe_verify(report: VerifyReport) -> list[tuple[str, str]]:
+    """The report of :func:`verify_package` as ``(kind, line)`` pairs, *kind* one of ``"info"``, ``"warning"``,
+    ``"problem"`` and ``"ok"`` (the last line, only when every check passed): what the package holds and was made
+    with, the warnings, the problems.  The terminal's ``flextool-project verify`` and the window's **Verify…** say
+    the same."""
+    lines: list[tuple[str, str]] = []
+    manifest = report.manifest
+    if manifest is not None:
+        lines.append(("info", f"Project {manifest.project}, created {manifest.created} with FlexTool "
+                              f"{manifest.flextool} (polar-high {manifest.polar_high}, highspy {manifest.highspy}, "
+                              f"polars {manifest.polars}, spinedb_api {manifest.spinedb_api}, Python "
+                              f"{manifest.python}, {manifest.platform})."))
+        for path, version in sorted(manifest.db_versions.items()):
+            frozen = f", frozen ({manifest.frozen[path]})" if path in manifest.frozen else ""
+            lines.append(("info", f"  {path}: data version {version}{frozen}"))
+        lines.append(("info", "Result runs: " + (", ".join(manifest.results) if manifest.results else "none")))
+        if manifest.solver_config:
+            lines.append(("info", "Solver options: " + ", ".join(manifest.solver_config)
+                          + f" (unpacked to {SOLVER_CONFIG_DIR}/ of the project; its runs use them ahead of the "
+                            "workspace's, with the input database's rules until you trust the project's solver "
+                            "option files)"))
+        line = pip_line(manifest)
+        if line:
+            lines.append(("info", f"To run with the same FlexTool and solver libraries: {line}"))
+    lines += [("warning", warning) for warning in report.warnings]
+    lines += [("problem", problem) for problem in report.problems]
+    if report.ok:
+        lines.append(("ok", f"OK: {report.checked_files} files match their checksums. {CHECKSUM_NOTE}"))
+    return lines

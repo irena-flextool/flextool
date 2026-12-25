@@ -18,7 +18,7 @@ import pandas as pd  # noqa: E402
 
 from flextool.gui.result_viewer import ResultViewer  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
-from flextool.plot_outputs.plan import compute_live_plan  # noqa: E402
+from tests._support.plot_figures import live_plan  # noqa: E402
 
 
 class _Var:
@@ -65,7 +65,7 @@ def _plan():
     cols = pd.MultiIndex.from_tuples([(f"node{k}",) for k in range(3)], names=["node"])
     df = pd.DataFrame(np.arange(72.0).reshape(24, 3), index=pd.Index(times, name="time"), columns=cols)
     cfg = PlotConfig(map_dimensions_for_plots=["t_e", "t_u"], subplots_per_row=1, base_length=4.0)
-    return compute_live_plan(df, cfg, "Flows")
+    return live_plan(df, cfg, "Flows")
 
 
 def test_rows_that_do_not_fit_are_pages_and_a_resize_keeps_the_subplot_on_screen():

@@ -389,6 +389,19 @@ class PlotTreeMixin:
                 self._hide_tooltip()
                 return
             full_text = self._entry_tooltip_text(entry)
+        self._show_tooltip(event, full_text)
+
+    def _on_variant_grid_motion(self, event: tk.Event) -> None:
+        """Hovering a variant letter shows the tooltip of its plot's name (the letters, their units and scope)."""
+        iid = self._variant_row_at(event.y)
+        entry = self._tree_entry_map.get(iid) if iid is not None else None
+        if entry is None:
+            self._hide_tooltip()
+            return
+        self._show_tooltip(event, self._entry_tooltip_text(entry))
+
+    def _show_tooltip(self, event: tk.Event, full_text: str) -> None:
+        """Show *full_text* in the tooltip next to the pointer of *event* (moved there when it is showing)."""
         if self._tooltip is not None:
             try:
                 self._tooltip_label.configure(text=full_text)

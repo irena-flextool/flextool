@@ -415,7 +415,7 @@ class TestPickerTwoPaneLayout:
         assert picker._category_frames["unit"].winfo_manager() == "grid"
 
     def test_default_height_is_about_80pct_screen(self, tk_root, tmp_path):
-        """The dialog defaults to ~80% of the screen height."""
+        """The dialog defaults to ~80% of the work area's height (the screen less its taskbars: ``work_area``)."""
         picker, _ = _make_picker(tk_root, tmp_path)
         # The picker is transient to its parent, and a window manager never
         # maps a transient of a withdrawn window: show the parent, as the
@@ -427,9 +427,40 @@ class TestPickerTwoPaneLayout:
             picker.update()
             time.sleep(0.01)
         assert picker.winfo_ismapped()
-        expected = int(picker.winfo_screenheight() * 0.8)
+        from flextool.gui.ui_metrics import work_area
+        expected = int(work_area(tk_root)[3] * 0.8)
         actual = picker.winfo_height()
         assert abs(actual - expected) <= 10
+
+    def test_the_key_help_wraps_in_a_narrow_window(self, tk_root, tmp_path):
+        """At 300 px wide the help line under the lists wraps at the window's width (before: two fixed lines,
+        cut at the right)."""
+        picker, _ = _make_picker(tk_root, tmp_path)
+        tk_root.deiconify()
+        picker.geometry("300x600")
+        for _ in range(5):
+            picker.update()
+        hint = picker._hint_label
+        assert int(str(hint.cget("wraplength"))) <= hint.winfo_width()
+        assert hint.winfo_reqwidth() <= hint.winfo_width() + 2
+
+    def test_after_a_colour_edit_the_list_has_the_keys_again(self, tk_root, tmp_path, monkeypatch):
+        """The colour dialog closes: the picker takes the window focus back (a window manager may give it to the
+        modal Png settings dialog under it) and the list has the keyboard focus, so Alt+Up moves the edited row
+        without a click: S2 above S1."""
+        picker, _ = _make_picker(tk_root, tmp_path)
+        forced: list[bool] = []
+        monkeypatch.setattr(picker, "focus_force", lambda: forced.append(True))
+        picker._category_list.selection_set(picker._category_items["scenarios"])
+        picker._on_category_select()
+        tree = picker._category_trees["scenarios"]
+        s2 = tree.get_children("")[1]
+        _patch_dialog(monkeypatch, ("#00ff00",))
+        picker._edit_row_color(tree, s2)
+        assert forced == [True]
+        assert tree.focus() == s2 and tree.selection() == (s2,)
+        picker._on_key_move_up(types.SimpleNamespace(widget=tree))
+        assert [tree.item(r, "text") for r in tree.get_children("")] == ["S2", "S1"]
 
 
 # ---------------------------------------------------------------------------
@@ -2288,8 +2319,9 @@ class TestApplyColorSettings:
         """A cached live plan with hints recolors IN PLACE: plan identity
         preserved, the plan kept."""
         from flextool.plot_outputs import color_template
-        from flextool.plot_outputs.plan import PlotPlan
-        import pandas as pd
+        from flextool.plot_outputs.plan import PlotPlan, Subplot
+        from flextool.plot_outputs.plan._model import LevelOrder
+        import polars as pl
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -2302,8 +2334,12 @@ class TestApplyColorSettings:
             chart_type='stack',
             plot_name='p',
             total_file_count=1,
-            processed_df=pd.DataFrame({'coal': [1.0]}),
-            effective_plot_specs=[(None, ['coal'])],
+            frame=pl.DataFrame({'r0': ['t1'], 's0': [1.0]}),
+            row_levels=['time'],
+            series=[['coal']],
+            item_level_names=['unit'],
+            subplots=[Subplot(None, [], [0])],
+            level_orders={'unit': LevelOrder('entity', ['coal'])},
             file_batches=[[0]],
             shared_color_map={'coal': (1.0, 0.0, 0.0)},  # old red
             color_entity_class='unit',
@@ -2475,16 +2511,13 @@ class TestPickerFocusAndHint:
         assert unit.focus() == last
         assert last in unit.selection()
 
-    def test_hint_label_is_two_rows(self, tk_root, tmp_path):
+    def test_hint_label_says_changes_apply_live(self, tk_root, tmp_path):
+        """The key help (it wraps at the window's width: ``test_the_key_help_wraps_in_a_narrow_window``) mentions
+        live updates, not a Ctrl+Enter Apply."""
         picker, _ = _make_picker(tk_root, tmp_path)
-        labels = [
-            w for w in picker.winfo_children() if isinstance(w, ttk.Label)
-        ]
-        assert labels
-        assert "\n" in str(labels[-1].cget("text"))
-        # The hint mentions live updates, not a Ctrl+Enter Apply.
-        assert "apply live" in str(labels[-1].cget("text"))
-        assert "Ctrl+Enter" not in str(labels[-1].cget("text"))
+        text = str(picker._hint_label.cget("text"))
+        assert "apply live" in text
+        assert "Ctrl+Enter" not in text
 
 
 # ---------------------------------------------------------------------------

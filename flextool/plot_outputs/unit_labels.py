@@ -17,12 +17,13 @@ non-synchronous share, capacity margin) never follow their nodes; their default 
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-import pandas as pd
+import polars as pl
 
 from flextool import units_of_measure as uom
+from flextool.plot_outputs.long_table import TableLabels, distinct
 
 #: Plot rules that collapse a level into one value (sum, average, period-weighted sum / average) or have no
 #: role; a level under one of them is summed over in the drawn value.
@@ -81,15 +82,6 @@ def merged_context(ctx):
     )
 
 
-def _level_values(index, level: str) -> list[str] | None:
-    """The distinct values of the level *level* of *index* (first-seen order), ``None`` without that level."""
-    names = list(getattr(index, "names", None) or [])
-    if level not in names:
-        return None
-    values = index.get_level_values(level) if isinstance(index, pd.MultiIndex) else index
-    return list(dict.fromkeys(str(v) for v in values))
-
-
 def _sub_dict(sub, sub_level_names) -> dict[str, str]:
     """``{level name: value}`` of a subplot (or file member) value *sub* over the levels *sub_level_names*."""
     if sub is None or not sub_level_names:
@@ -109,9 +101,9 @@ class AxisLabeler:
     ctx: object  # UnitContext (merged, with a node that is not MWh)
     level: str
     kind: object  # UnitSourceKind
-    #: The data's column levels as a frame (``None`` when the level is a row level), to find the level's
-    #: values that a collapsed subplot sums over.
-    columns: pd.DataFrame | None
+    #: The data's column keys (``None`` when the level is a row level), to find the level's values that a collapsed
+    #: subplot sums over.
+    columns: pl.DataFrame | None
     #: The level's values in the data before the plot rules.
     values: tuple[str, ...]
     #: The level is summed, averaged or stacked in the drawn value.
@@ -121,9 +113,9 @@ class AxisLabeler:
     side: str | None = None
 
     @classmethod
-    def build(cls, result_key: str | None, ctx, df: pd.DataFrame, cfg) -> "AxisLabeler | None":
-        """The labeler of *result_key*'s data *df* plotted with the configuration *cfg*, or ``None`` when the
-        labels are the default ones (no node that is not MWh, a table that does not follow its nodes, or a
+    def build(cls, result_key: str | None, ctx, table: Callable[[], TableLabels], cfg) -> "AxisLabeler | None":
+        """The labeler of *result_key*'s data (*table* gives its labels) plotted with the configuration *cfg*, or ``None``
+        when the labels are the default ones (no node that is not MWh, a table that does not follow its nodes, or a
         level the rules cannot place): the caller then uses :func:`fill_default`."""
         from flextool.process_outputs._output_meta import DEFAULT_UNITS_ONLY, UNIT_SOURCE
 
@@ -137,17 +129,12 @@ class AxisLabeler:
         if not map_dims or len(map_dims) < 2 or not map_dims[1]:
             return None
         rules = str(map_dims[1]).replace("_", "")
-        names = [str(n) for n in list(df.index.names) + list(df.columns.names)]
-        if len(rules) != len(names) or source.level not in names:
+        labels = table()
+        if len(rules) != len(labels.levels) or source.level not in labels.levels:
             return None
-        role = rules[names.index(source.level)]
-        col_values = _level_values(df.columns, source.level)
-        values = col_values if col_values is not None else _level_values(df.index, source.level)
-        columns = None
-        if col_values is not None and isinstance(df.columns, pd.MultiIndex):
-            columns = df.columns.to_frame(index=False).astype(str)
-            columns.columns = [str(c) for c in columns.columns]
-        return cls(result_key, merged, source.level, source.kind, columns, tuple(values or ()),
+        role = rules[labels.levels.index(source.level)]
+        columns = labels.columns if source.level in labels.column_levels else None
+        return cls(result_key, merged, source.level, source.kind, columns, tuple(labels.values_of(source.level)),
                    summed=role in _COLLAPSING_RULES or role == _STACKING_RULE, side=source.side)
 
     def for_file_member(self, file_member, file_level_names) -> "AxisLabeler":
@@ -167,39 +154,33 @@ class AxisLabeler:
         if self.columns is None:
             return self.values
         frame = self.columns
-        mask = pd.Series(True, index=frame.index)
         for name, value in known.items():
             if name in frame.columns and name != self.level:
-                mask &= frame[name] == value
-        return tuple(dict.fromkeys(frame.loc[mask, self.level])) if self.level in frame.columns else self.values
+                frame = frame.filter(pl.col(name) == value)
+        return tuple(distinct(frame.get_column(self.level)))
 
-    def _sides(self, known: Mapping[str, str], df_sub: pd.DataFrame) -> tuple[str, ...]:
+    def _sides(self, known: Mapping[str, str], held: Mapping[str, list[str]]) -> list[str]:
         """The values of the side level in one subplot (all the data's when the subplot sums over it)."""
         if self.side in known:
-            return (known[self.side],)
-        found = _level_values(df_sub.columns, self.side)
-        if found is None:
-            found = _level_values(df_sub.index, self.side)
+            return [known[self.side]]
+        found = held.get(self.side)
         if found is None and self.columns is not None and self.side in self.columns.columns:
-            found = list(dict.fromkeys(self.columns[self.side]))
-        return tuple(found) if found else ("",)
+            found = distinct(self.columns.get_column(self.side))
+        return found or [""]
 
-    def subplot_label(self, template, df_sub: pd.DataFrame, sub: Mapping[str, str]):
-        """The label *template* filled for one subplot: its data *df_sub* and the values *sub* of the levels the
-        subplot (and the file) took away."""
+    def subplot_label(self, template, held: Mapping[str, list[str]], sub: Mapping[str, str]):
+        """The label *template* filled for one subplot: *held*, the distinct labels per level in its data, and the values
+        *sub* of the levels the subplot (and the file) took away."""
         if not isinstance(template, str) or not uom.has_tokens(template):
             return template
         known = {**self.fixed, **sub}
         if self.level in known:
-            values: tuple[str, ...] | list[str] = (known[self.level],)
+            values: Sequence[str] = (known[self.level],)
         else:
-            found = _level_values(df_sub.columns, self.level)
-            if found is None:
-                found = _level_values(df_sub.index, self.level)
-            values = found if found is not None else self._collapsed_values(known)
+            values = held[self.level] if self.level in held else self._collapsed_values(known)
         if self.side is not None:
-            values = [uom.side_key(v, side) for v in values for side in self._sides(known, df_sub)]
-        labels = list(dict.fromkeys(self._label_of(template, v) for v in values))
+            values = [uom.side_key(v, side) for v in values for side in self._sides(known, held)]
+        labels = distinct(self._label_of(template, v) for v in values)
         if not labels:
             return uom.fill(template, uom.DEFAULT_A)
         if len(labels) == 1:
@@ -211,29 +192,21 @@ class AxisLabeler:
 
     def batch_label(self, label, plots):
         """The label of one figure from the configured *label* (a string, a per-subplot list or ``None``) and the
-        figure's subplots *plots* (``(df_sub, {level: value})`` each, in drawing order).  A string label stays a
+        figure's subplots *plots* (the *held* and *sub* of :meth:`subplot_label` each, in drawing order).  A string label stays a
         string when every subplot resolves to the same text, else it becomes one label per subplot."""
         if label is None:
             return None
         if isinstance(label, str):
-            filled = [self.subplot_label(label, df_sub, sub) for df_sub, sub in plots]
+            filled = [self.subplot_label(label, held, sub) for held, sub in plots]
             if not filled or all(x == filled[0] for x in filled):
                 return filled[0] if filled else fill_default(label)
             return filled
         if isinstance(label, list):
             out = fill_default(label)
-            for k, (df_sub, sub) in enumerate(plots[:len(label)]):
-                out[k] = self.subplot_label(label[k], df_sub, sub)
+            for k, (held, sub) in enumerate(plots[:len(label)]):
+                out[k] = self.subplot_label(label[k], held, sub)
             return out
         return label
-
-
-def batch_labels(labeler: "AxisLabeler | None", label, batches) -> list | None:
-    """The label of every figure of a plot (one per batch of ``(df_sub, sub)`` subplots), or ``None`` when
-    *labeler* is ``None`` (the caller uses :func:`fill_default`)."""
-    if labeler is None:
-        return None
-    return [labeler.batch_label(label, plots) for plots in batches]
 
 
 #: The y-axis label template of the dispatch plots (flows in, out and stored at a node or nodeGroup).

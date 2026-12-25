@@ -23,6 +23,7 @@ from flextool.project_package import _common as pp_common
 from flextool.project_package import _import as pp_import
 from flextool import project_paths
 from flextool.cli import cmd_project_package as cli
+from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import frozen as fz
 
@@ -95,7 +96,7 @@ def workspace(tmp_path: Path, db_template: Path) -> dict:
     _run(project / "output_parquet" / "A_1", 1.0, T_OLD)
     _run(project / "output_parquet" / "B_2", 3.0, T_OLD)
     (project / "output_parquet" / "_axis_bounds.json").write_text(json.dumps({
-        "unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0], "B_2": [0.0, 6.0]}}}}), encoding="utf-8")
+        "plan_version": PLAN_SCHEMA_VERSION, "unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0], "B_2": [0.0, 6.0]}}}}), encoding="utf-8")
     config = tmp_path / "solver_config"
     config.mkdir()
     (config / "highs.opt").write_text("mip_rel_gap = 0.01\n", encoding="utf-8")
@@ -185,7 +186,7 @@ def test_results_exclusion_and_regenerated_parts(workspace: dict) -> None:
     assert "Proj/output_parquet/_axis_bounds.json" in names
     with zipfile.ZipFile(out) as zf:     # the left-out run's name and ranges do not travel
         bounds = json.loads(zf.read("Proj/output_parquet/_axis_bounds.json"))
-    assert bounds == {"unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0]}}}}
+    assert bounds == {"plan_version": PLAN_SCHEMA_VERSION, "unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0]}}}}
     assert not any(n.startswith("Proj/output_parquet/B_2/") for n in names)
     assert not any(n.startswith(("Proj/results.sqlite", "Proj/output_csv", "Proj/work", "Proj/converted"))
                    for n in names)
@@ -280,7 +281,8 @@ def test_verify_detects_a_modified_file(workspace: dict, capsys: pytest.CaptureF
     assert "input_sources/model.sqlite: the checksum does not match" in capsys.readouterr().err
 
 
-def test_cli_export_results_and_solver_hint(workspace: dict, capsys: pytest.CaptureFixture) -> None:
+def test_cli_export_results_and_solver_hint(workspace: dict, capsys: pytest.CaptureFixture,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
     out = workspace["root"] / "cli.flextool.zip"
     code = cli.main(["export", str(workspace["project"]), "-o", str(out), "--results", "B_2", "--no-external",
                      "--solver-config-dir", str(workspace["config"])])
@@ -293,16 +295,21 @@ def test_cli_export_results_and_solver_hint(workspace: dict, capsys: pytest.Capt
     assert report.solver_config == [("highs.opt", "different")]
     assert "-mip_rel_gap = 0.05" in report.solver_config_diffs["highs.opt"]
     assert "+mip_rel_gap = 0.01" in "\n".join(pp.describe_import(report))
+    # Paths relative to the workspace (the current folder, as in the GUI): projects/Other, solver_config.
+    monkeypatch.chdir(workspace["root"])
+    report = pp.import_project(out, workspace["projects"], "Other2", solver_config_dir=workspace["config"])
     hint = report.solver_config_hint
+    other = Path("projects") / "Other2"
     assert hint.startswith(
-        f"The shipped solver options are in {workspace['projects'] / 'Other' / 'solver_config'}. Runs of this project "
-        f"use them ahead of the workspace's ({workspace['config']}), file by file, with the input database's rules")
+        f"The shipped solver options are in {other / 'solver_config'}. Runs of this project use them ahead of the "
+        f"workspace's (solver_config), file by file, with the input database's rules")
+    assert pp.describe_import(report)[0] == f"Imported project 'Other2' to {other}."
     # Review b2b3 M2: the hint never sends the files to a trusted place without saying they are trusted there.
     assert "until you trust them" in hint and "Trust this project's solver option files" in hint
     assert "its file paths and server settings reach the solver, so read it first." in hint
     assert "is trusted there (a copy you make is your own edit)" in hint
     # The terminal route of the same trust (review b2b3 L6), for users without the FlexTool window.
-    assert f"flextool-trust-workspace {workspace['projects'] / 'Other'}" in hint
+    assert f"flextool-trust-workspace {other} in a terminal in the workspace" in hint
 
 
 def _status_in(zip_path: Path, run: str) -> dict:
@@ -480,12 +487,50 @@ def test_code_and_unknown_files_in_a_package_are_refused(tmp_path: Path, member:
 
 
 def test_export_leaves_out_programs_and_the_package_imports(workspace: dict) -> None:
+    """A program in input_sources/ is not an input source: left out (and named in the export dialog's list)."""
     (workspace["project"] / "input_sources" / "helper.py").write_text("print('hi')\n", encoding="utf-8")
+    assert pp.always_included(workspace["project"], [workspace["config"]])["left_out"] == ["helper.py"]
     out, manifest = _export(workspace, ["A_1"])
     assert not any(name.endswith("helper.py") for name in manifest.files)
-    assert any("helper.py is a program or script" in w for w in manifest.export_warnings)
     report = pp.import_project(out, workspace["projects"], "Recv")
     assert not (report.project_path / "input_sources" / "helper.py").exists()
+
+
+def test_export_carries_only_the_input_sources(workspace: dict) -> None:
+    """Next to model.sqlite: the copy an Excel update keeps (old.v25.bak.xlsx), a backup made by hand
+    (model.20261222_121535.bak.sqlite), a note and a file in a subfolder.  None is an input source (the list shows
+    model.sqlite only), so the package holds model.sqlite and the bundled external ext.sqlite, and the export list
+    names the four left out, sorted by path."""
+    src = workspace["project"] / "input_sources"
+    (src / "old.v25.bak.xlsx").write_bytes(b"x")
+    shutil.copy2(src / "model.sqlite", src / "model.20261222_121535.bak.sqlite")
+    (src / "notes.txt").write_text("n", encoding="utf-8")
+    (src / "data").mkdir()
+    (src / "data" / "inflow.csv").write_text("t,v\n", encoding="utf-8")
+    fixed = pp.always_included(workspace["project"], [workspace["config"]])
+    assert [name for name, _size in fixed["inputs"]] == ["model.sqlite"]
+    assert fixed["left_out"] == ["data/inflow.csv", "model.20261222_121535.bak.sqlite", "notes.txt",
+                                 "old.v25.bak.xlsx"]
+    _out, manifest = _export(workspace, [])
+    assert sorted(name for name in manifest.files if "/input_sources/" in name) == [
+        "Proj/input_sources/ext.sqlite", "Proj/input_sources/model.sqlite"]
+
+
+def test_verify_report_lines(workspace: dict) -> None:
+    """The report the window's Verify… shows: on the package of the fixture (runs A_1, B_2) the last line is
+    OK with the number of files of its manifest; with one byte of model.sqlite flipped it is a problem line for
+    that file and no OK line."""
+    out, manifest = _export(workspace, ["A_1", "B_2"])
+    lines = pp.describe_verify(pp.verify_package(out))
+    assert lines[0][0] == "info" and lines[0][1].startswith("Project Proj, created ")
+    assert ("info", "Result runs: A_1, B_2") in lines
+    assert lines[-1] == ("ok", f"OK: {len(manifest.files)} files match their checksums. {pp.CHECKSUM_NOTE}")
+    bad = out.with_name("bad.flextool.zip")
+    _rewrite(out, bad, _tamper)
+    lines = pp.describe_verify(pp.verify_package(bad))
+    assert ("problem", "Proj/input_sources/model.sqlite: the checksum does not match the manifest (the file is "
+                       "damaged).") in lines
+    assert not [line for kind, line in lines if kind == "ok"]
 
 
 @pytest.mark.parametrize("tag", ["", "v85test"])
@@ -514,8 +559,8 @@ def test_export_leaves_out_a_solver_option_folder_inside_the_project(workspace: 
     (nested / "gurobi.opt").write_text("Threads 2\n", encoding="utf-8")
     out, manifest = _export(workspace, ["A_1"])
     assert not any("input_sources/solver_config" in name for name in manifest.files)
-    assert any("input_sources/solver_config/gurobi.opt is in a solver option folder" in w
-               for w in manifest.export_warnings)
+    assert pp.always_included(workspace["project"], [workspace["config"]])["left_out"] == [
+        "solver_config/gurobi.opt"]
     assert "solver_config/highs.opt" in {name.split("/", 1)[1] for name in manifest.files}
     report = pp.import_project(out, workspace["projects"], "Recv")
     assert not (report.project_path / "input_sources" / "solver_config").exists()
@@ -619,6 +664,24 @@ def test_import_activates_clean_files_and_holds_back_path_options(workspace: dic
     # One rule with the run (item 240 B3): renaming the file back is not enough, the project must be trusted.
     assert "get the input database's rules until you trust them" in text
     assert "rename it to cplex.opt and tick \"Trust this project's solver option files\"" in text
+
+
+def test_an_unknown_option_leads_the_import_note_with_its_suggestion_on_its_own_line(workspace: dict) -> None:
+    """A shipped highs.opt whose line 2 has a HiGHS name not in FlexTool's list, one edit from a listed one: the
+    note names the option first, the suggestion on the next line, then that the file is held."""
+    own = workspace["project"] / "solver_config"
+    own.mkdir()
+    (own / "highs.opt").write_text("threads = 2\nmip_feasibility_tolerance_custom = 1e-6\n", encoding="utf-8")
+    out = workspace["root"] / "out" / "unknown.flextool.zip"
+    pp.export_project(workspace["project"], out, [], solver_config_dir=[own])
+    report = pp.import_project(out, workspace["projects"], "Unknown", solver_config_dir=workspace["config"])
+    lines = pp.held_file_line("highs.opt", report.solver_config_held["highs.opt"]).splitlines()
+    assert len(lines) == 3, lines
+    assert lines[0].startswith("Solver options highs.opt, line 2: mip_feasibility_tolerance_custom = 1e-6: it is not "
+                               "in FlexTool's list of HiGHS parameters")
+    assert lines[1] == "Did you mean 'mip_feasibility_tolerance'?"
+    assert lines[2].startswith("Solver options highs.opt: kept as solver_config/highs.opt.review and not used")
+    assert "those refuse the line above" in lines[2]
 
 
 def test_export_leaves_out_a_file_with_server_or_path_lines(

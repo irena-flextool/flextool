@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # File extensions recognised as input sources
-SUPPORTED_EXTENSIONS = {".xlsx", ".ods", ".sqlite"}
+SUPPORTED_EXTENSIONS = project_paths.INPUT_SUFFIXES
 
 
 @dataclass(frozen=True)
@@ -114,10 +114,9 @@ class InputSourceManager:
         self._check_cache: dict[tuple[str, Path], tuple[tuple[int, int], Any]] = {}
         # The notes of the latest plan_db_migrations (replaced at each plan; the message list reads them).
         self.planning_notes: list[PlanningNote] = []
-        # The sources newer than this FlexTool in the latest plan_db_migrations, and those warned about this
-        # session by (resolved path, version).
+        # The sources newer than this FlexTool in the latest plan_db_migrations (the window remembers which it
+        # warned about: newer_to_warn).
         self.newer_databases: list[NewerDatabase] = []
-        self._newer_warned: set[tuple[Path, int]] = set()
         # SHA-256 of frozen files by (path, size, mtime), for the migrated-copy check.
         self._sha_cache: dict[tuple[Path, int, int], str] = {}
         # The format of workbook sources by (path, size, mtime_ns), so a refresh opens only changed workbooks.
@@ -461,6 +460,7 @@ class InputSourceManager:
             reserved.add(source.number)
 
         # Read scenarios for each live source and determine status.
+        newer_versions = {db.path.resolve(): db.version for db in self.newer_databases}
         for source in sources:
             filepath = self.resolve_path(source)
             if not filepath.exists():
@@ -484,6 +484,10 @@ class InputSourceManager:
                 source.scenarios = scenarios
             if source.file_type == "sqlite":
                 self._apply_frozen_status(source, filepath)
+                newer = newer_versions.get(filepath.resolve())
+                if newer is not None:
+                    source.status = "newer"
+                    source.newer_version = newer
 
         # Rebuild the live path→number index from scratch so deleted files
         # drop out automatically, and refresh each live source's registry
@@ -612,7 +616,7 @@ class InputSourceManager:
         for source in self._sources:
             if selected_sources and source.key not in selected_sources:
                 continue
-            if source.status != "ok":
+            if source.status not in ("ok", "newer"):  # a newer database's scenarios are listed, not runnable
                 continue
             for scenario_name in source.scenarios:
                 result.append(
@@ -804,10 +808,11 @@ class InputSourceManager:
             if lock.is_file() and remove_if_free(lock):
                 logger.info("Removed the leftover migration lock file %s.", lock)
 
-    def newer_to_warn(self) -> list[NewerDatabase]:
-        """The newer databases of the latest plan not yet warned about this session; they count as warned now."""
-        fresh = [db for db in self.newer_databases if (db.path.resolve(), db.version) not in self._newer_warned]
-        self._newer_warned.update((db.path.resolve(), db.version) for db in fresh)
+    def newer_to_warn(self, warned: set[tuple[Path, int]]) -> list[NewerDatabase]:
+        """The newer databases of the latest plan not in *warned* (``(resolved path, version)`` pairs the window
+        keeps for the whole session, project switches included); they are added to it now."""
+        fresh = [db for db in self.newer_databases if (db.path.resolve(), db.version) not in warned]
+        warned.update((db.path.resolve(), db.version) for db in fresh)
         return fresh
 
     # ── Frozen sources ────────────────────────────────────────────────

@@ -5,7 +5,8 @@ The project: ``input_sources/model.sqlite`` (scenarios ``base``, ``high``) and t
 ``base_1``, ``high_1`` and ``base_2`` (``scenario_key.format_subdir``).  Expected values by hand from that rule:
 
 * the input-source rows are the two paths; unticking the internal one leaves only ``2|base`` available;
-* queueing ``base`` of 1, then ``base`` of 1 and of 2: the second ``base`` of 1 is refused, ``base`` of 2 queued;
+* queueing ``base`` of 1, then ``base`` of 1 and of 2: the second ``base`` of 1 is not queued again (it is
+  waiting, with no note), ``base`` of 2 queued;
 * the success of ``base_2`` ticks the row (2, base) and writes its finish time there, not on (1, base);
 * ▶ of (2, base) selects ``base_2`` in the viewer, ▶ of (1, base) ``base_1``; closing the viewer in comparison
   mode leaves the comparison record alone;
@@ -132,7 +133,7 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     jobs = [j for j in main.execution_mgr.get_jobs() if j.job_type == JobType.SCENARIO]
     assert [(j.source_number, j.scenario_name, j.output_subdir) for j in jobs] == [
         (1, "base", "base_1"), (2, "base", "base_2")]
-    assert told == ["Some scenarios were skipped"]
+    assert told == []
     assert jobs[0].source_path == project / "input_sources" / "model.sqlite"
     assert jobs[1].source_path == (tmp_path / "ext" / "model.sqlite").resolve()
 

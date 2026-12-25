@@ -2,7 +2,8 @@
 
 ``_process_min_time`` keeps a unit's ``min_uptime`` with ``minimum_time_method`` ``min_uptime`` / ``both``, its
 ``min_downtime`` with ``min_downtime`` / ``both``; an unset method is ``none``, which enables neither.  W-0231 names a
-unit whose time its method leaves out (except a deliberate, explicit ``none``).
+unit whose time its method leaves out when the method is not set (a forgotten switch); an explicit method is a
+choice and is not named.
 
 Hand-derived oracles.  T1 / T2 on ``tests.json`` (``coal_plant``: one 500 MW unit, efficiency 0.4, coal 20 €/MWh,
 so 50 €/MWh of fuel; ``west``: penalty_up 900, penalty_down 800 €/MWh; ``startup_method linear``, ``min_load 0.5``,
@@ -84,13 +85,12 @@ def _solve_plant(tmp_path_factory, alt: str, demand: list[float], times: dict[st
 def test_t1_down_time_applies_only_when_enabled(tmp_path_factory, method, expected) -> None:
     online, got = _solve_plant(tmp_path_factory, f"t1_{method}", [500.0, 0.0, 500.0], {"min_downtime": 2.0}, method)
     assert online == expected
-    # T4 inside T1: the method leaves the time out → one W-0231 naming min_downtime; an explicit none or an
-    # enabling method → none.
-    if method in ("min_uptime", UNSET):
+    # T4 inside T1: the method is not set and leaves the time out → one W-0231 naming min_downtime; any explicit
+    # method (none, min_uptime, an enabling one) → none.
+    if method == UNSET:
         assert got.names("W-0231") == [PLANT]
-        shown = "min_uptime" if method else "none (not set)"
         assert got.detail("W-0231", PLANT) == (
-            f"min_downtime 2 h, minimum_time_method {shown}; no minimum down time constraint")
+            "min_downtime 2 h, minimum_time_method none (not set); no minimum down time constraint")
     else:
         assert got.names("W-0231") == []
 
@@ -204,8 +204,8 @@ LINEAR_DOWN = {"startup_method": "linear", "min_downtime": 2.0}
 
 
 def test_t4_w0231_cases(schema_db_url: str, tmp_path: Path) -> None:
-    """One database: the user's min_uptime method (names min_downtime), an explicit none (silent), unset (named),
-    an enabling both (silent), a unit without online variables (no effect)."""
+    """One database: the user's min_uptime method (an explicit choice: silent), an explicit none (silent), unset
+    (named), an enabling both (silent), a unit without online variables (no effect)."""
     got = _w0231(schema_db_url, tmp_path, {
         "own": LINEAR_DOWN | {"minimum_time_method": "min_uptime"},
         "off": LINEAR_DOWN | {"minimum_time_method": "none"},
@@ -213,7 +213,6 @@ def test_t4_w0231_cases(schema_db_url: str, tmp_path: Path) -> None:
         "on": LINEAR_DOWN | {"minimum_time_method": "both"},
         "flow_only": {"min_downtime": 2.0}})
     assert got == {
-        "own": "min_downtime 2 h, minimum_time_method min_uptime; no minimum down time constraint",
         "unset": "min_downtime 2 h, minimum_time_method none (not set); no minimum down time constraint",
         "flow_only": ("min_downtime 2 h, minimum_time_method none (not set); the unit has no online variables, so "
                       "the time has no effect")}

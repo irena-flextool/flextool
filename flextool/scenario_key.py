@@ -173,6 +173,21 @@ def source_key(name: str, external_rel_path: str | None) -> str:
     return external_rel_path or f"{INPUT_SOURCES_DIR}/{name}"
 
 
+def source_file_of(project_dir: Path, number: int, registry_paths: Mapping[str, str],
+                   input_source_numbers: Mapping[str, int]) -> Path | None:
+    """The input file of source *number* in the project *project_dir*: its path in the source registry
+    (``str(number) -> project-relative path``), else the key of ``input_source_numbers`` that has the number;
+    ``None`` for :data:`LEGACY_SOURCE_NUMBER` or a number neither knows."""
+    if number == LEGACY_SOURCE_NUMBER:
+        return None
+    rel = registry_paths.get(str(number))
+    if not rel:
+        rel = next((key for key, value in input_source_numbers.items() if value == number), None)
+        if rel is None:
+            return None
+    return (project_dir / rel).resolve()
+
+
 def _path_key(key: str, external_refs: Mapping) -> str:
     """A source key of settings; a key without ``/`` is a file name of an earlier FlexTool and becomes the external
     reference's path when one has that name, else ``input_sources/<name>``.  (An external file in the project folder

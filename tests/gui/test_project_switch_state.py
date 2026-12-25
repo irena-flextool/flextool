@@ -88,7 +88,7 @@ def _waiting_job(main) -> None:
 
 
 def _open_viewer(main) -> weakref.ref:
-    main._open_result_viewer_no_rebuild()
+    main._open_or_raise_result_viewer()
     main.update()
     return weakref.ref(main._result_viewer)
 

@@ -15,6 +15,7 @@ matplotlib.use("Agg")
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
 
 from flextool.scenario_comparison.data_models import (  # noqa: E402
     DispatchMappings,
@@ -126,7 +127,7 @@ def test_scenario_frames_hold_only_their_own_steps():
 
 def test_figure_gap_before_the_period_that_breaks():
     df, demand = prepare_dispatch_data(_results(ONE), _mappings(ONE), "s", GROUP)
-    breaks = _index([("y2050", "t1")])
+    breaks = [("y2050", "t1")]
     fig = _build_dispatch_figure(df, demand, "g", timeline=(0, 4), break_times=breaks)
     ax = fig.axes[0]
     line = next(ln for ln in ax.get_lines() if ln.get_label() == "Demand")
@@ -196,7 +197,7 @@ def _write_combined(tmp_path, data):
 
 
 # Sampled weeks (A: steps 1-2 and 5-6, a break before t05) against the full timeline (B: t01-t06); the
-# combined row index is A's steps, then t03, t04 at the end.
+# combined rows are the merged timeline, so B's, for both.
 SAMPLED = [("y2030", "t01"), ("y2030", "t02"), ("y2030", "t05"), ("y2030", "t06")]
 FULL = [("y2030", f"t0{i}") for i in range(1, 7)]
 SHARED = {
@@ -208,7 +209,7 @@ SHARED = {
 
 def test_scenarios_sharing_steps_keep_their_own_order(tmp_path):
     res = _write_combined(tmp_path, SHARED)
-    assert list(res.unit_outputNode_dt_ee.index) == SAMPLED + FULL[2:4]  # the union order
+    assert list(res.unit_outputNode_dt_ee.index) == FULL  # the steps of A and B merged into one timeline
     maps = _mappings(SHARED)
     for sc, (steps, pv, _slack, curt, inflow) in SHARED.items():
         df, demand = prepare_dispatch_data(res, maps, sc, GROUP)
@@ -231,7 +232,7 @@ def test_each_scenario_breaks_where_its_own_timeline_does(tmp_path, monkeypatch)
 
     res = _write_combined(tmp_path, SHARED)
     (tmp_path / "plots").mkdir()
-    breaks = {"A": _index([("y2030", "t05")]), "B": _index([])}
+    breaks = {"A": [("y2030", "t05")], "B": []}
     drawn = {}
 
     def capture(df, inflow, path, **kw):
@@ -251,6 +252,44 @@ def test_each_scenario_breaks_where_its_own_timeline_does(tmp_path, monkeypatch)
     assert len(a) == 7 and np.isnan(a[2:5]).all()
     assert a[[0, 1, 5, 6]].tolist() == [1, 2, 5, 6]
     assert drawn[f"dispatch_nodeGroup_{GROUP}_B"].tolist() == [10, 20, 30, 40, 50, 60]
+
+
+def test_a_dispatch_plot_that_fails_costs_itself_only(tmp_path, monkeypatch, caplog):
+    """The plot of the group in A fails while it is drawn, and the data of the node in B cannot be prepared: both are
+    named, the plots of the group in B and of the node in A are there, and the workbook has the data of all that have some."""
+    from flextool.common_utils.viewer_failures import ViewerFailures, ViewerFilesFailed
+    from flextool.scenario_comparison import dispatch_plots
+
+    res = _write_combined(tmp_path, SHARED)
+    res.node_d_ep = pd.DataFrame(columns=pd.MultiIndex.from_tuples([("A", NODE, "x")], names=["scenario", "node", "param"]))
+    draw, prepare = dispatch_plots.plot_dispatch_area, dispatch_plots.prepare_node_dispatch_data
+
+    def failing_draw(df, inflow, path, **kw):
+        if kw["title"] == f"{GROUP} - A":
+            raise ValueError("cannot draw")
+        draw(df, inflow, path, **kw)
+
+    def failing_prepare(results, scenario, node):
+        if scenario == "B":
+            raise KeyError("no data")
+        return prepare(results, scenario, node)
+
+    monkeypatch.setattr(dispatch_plots, "plot_dispatch_area", failing_draw)
+    monkeypatch.setattr(dispatch_plots, "prepare_node_dispatch_data", failing_prepare)
+    options = dict(scenarios=["A", "B"], settings_path=tmp_path / "none.yaml", write_xlsx=True, debug=True)
+    folder, failures = tmp_path / "plots", ViewerFailures("test")
+    folder.mkdir()
+    dispatch_plots.create_dispatch_plots(res, _mappings(SHARED), folder, failures=failures, **options)
+    named = {f"the dispatch plot of nodeGroup '{GROUP}' in scenario 'A'", f"the dispatch plot of node '{NODE}' in scenario 'B'"}
+    assert {what for what, _ in failures.failures} == named
+    assert all(any(what in r.getMessage() for r in caplog.records if r.levelname == "ERROR") for what in named)
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "dispatch_data.xlsx", f"dispatch_nodeGroup_{GROUP}_B.png", f"dispatch_node_{NODE}_A.png"]
+    book = pd.ExcelFile(folder / "dispatch_data.xlsx", engine="openpyxl")
+    assert sorted(book.sheet_names) == sorted([f"{GROUP}_A", f"{GROUP}_B", f"node_{NODE}_A"])
+    book.close()
+    with pytest.raises(ViewerFilesFailed, match="scenario 'A'"):
+        dispatch_plots.create_dispatch_plots(res, _mappings(SHARED), folder, **options)
 
 
 def test_own_all_empty_step_is_kept(tmp_path):

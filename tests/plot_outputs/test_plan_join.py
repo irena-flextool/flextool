@@ -16,7 +16,8 @@ import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan  # noqa: E402
+from flextool.plot_outputs.plan import build_figure_from_plan  # noqa: E402
+from tests._support.plot_figures import live_plan  # noqa: E402
 
 GROUPS = {"gA": 1, "gB": 2}
 INDICATORS = [f"{k}. ind{k}" for k in range(1, 9)]
@@ -41,7 +42,7 @@ def _cfg(**kw) -> PlotConfig:
 
 
 def test_each_group_is_a_page_titled_with_the_group():
-    plan = compute_live_plan(_frame(), _cfg(), "NodeGroup indicators")
+    plan = live_plan(_frame(), _cfg(), "NodeGroup indicators")
     assert plan.total_file_count == 2
     assert plan.file_batches == [list(range(8)), list(range(8, 16))]
     for page, (group, g) in enumerate(GROUPS.items()):
@@ -62,7 +63,7 @@ def test_comparison_keeps_a_legend_of_the_scenarios():
     from flextool.scenario_comparison.plan_union import derive_comparison_config
 
     cfg = derive_comparison_config(_cfg(scenario_rule="l"))
-    plan = compute_live_plan(_frame(["s1", "s2"]), cfg, "NodeGroup indicators")
+    plan = live_plan(_frame(["s1", "s2"]), cfg, "NodeGroup indicators")
     assert plan.total_file_count == 2
     fig = build_figure_from_plan(plan, 1, (0, 24))
     assert fig._suptitle.get_text() == "NodeGroup indicators — gB"
@@ -75,10 +76,10 @@ def test_comparison_keeps_a_legend_of_the_scenarios():
 
 def test_one_member_plan_is_unchanged():
     df = _frame().loc[["gA"]]
-    plan = compute_live_plan(df, _cfg(), "NodeGroup indicators")
+    plan = live_plan(df, _cfg(), "NodeGroup indicators")
     assert not plan.joined_members and plan.batch_titles is None
     assert plan.plot_name == "NodeGroup indicators — gA"
-    assert np.isfinite(plan.processed_df.to_numpy()).all()
+    assert len(plan.series) == 8 and plan.frame.null_count().sum_horizontal().item() == 0
 
 
 def test_bar_members_are_pages_with_their_own_bars():
@@ -88,7 +89,7 @@ def test_bar_members_are_pages_with_their_own_bars():
                        "b share": [100.0 * GROUPS[g] + int(p[1]) for g, p in idx]}, index=idx)
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["gd_p", "fb_u"], subplots_per_row=2)
-    plan = compute_live_plan(df, cfg, "Shares")
+    plan = live_plan(df, cfg, "Shares")
     assert plan.total_file_count == 2
     for page, (group, g) in enumerate(GROUPS.items()):
         fig = build_figure_from_plan(plan, page)
@@ -101,7 +102,7 @@ def test_joined_pages_keep_the_timeline_break_gap():
     # A timeline break at t12 (a new time block starts there): every page's lines have a gap (NaN rows) between
     # t11 and t12, so the line does not run straight across the break.
     breaks = pd.MultiIndex.from_tuples([("p1", "t12")], names=["period", "time"])
-    plan = compute_live_plan(_frame(), _cfg(), "NodeGroup indicators", breaks)
+    plan = live_plan(_frame(), _cfg(), "NodeGroup indicators", breaks)
     assert plan.joined_members
     times = [str(t) for t in plan.time_index_values]
     before, after = times.index("t11"), times.index("t12")
@@ -111,3 +112,26 @@ def test_joined_pages_keep_the_timeline_break_gap():
         for ax in fig.axes:
             y = ax.lines[0].get_ydata()
             assert np.isnan(y[before + 1:after]).all() and np.isfinite(y[before]) and np.isfinite(y[after])
+
+
+def test_an_item_has_one_colour_on_every_page_and_png():
+    """Scenarios as lines, a file per group: gA has A and B, gB has B and C, none in the plot settings.  In the order A, B,
+    C they take the first three palette colours, tab10 blue, orange and green, on the viewer's pages and in the PNGs."""
+    import matplotlib.pyplot as plt
+
+    from tests._support.plot_figures import result_figures
+    from flextool.scenario_comparison.plan_union import derive_comparison_config
+
+    idx = pd.MultiIndex.from_product([["gA", "gB"], ["p1"], ["t1", "t2"]], names=["group", "period", "time"])
+    nan = np.nan
+    df = pd.DataFrame({("A", "k"): [1.0, 2, nan, nan], ("B", "k"): [3.0, 4, 5, 6], ("C", "k"): [nan, nan, 7.0, 8]},
+                      index=idx).rename_axis(columns=["scenario", "parameter"])
+    cfg = derive_comparison_config(_cfg(scenario_rule="l", legend="shared"))
+    blue, orange, green = plt.colormaps["tab10"].colors[:3]
+    plan = live_plan(df, cfg, "NodeGroup indicators")
+    assert plan.shared_color_map == {"A": blue, "B": orange, "C": green}
+    pages = [build_figure_from_plan(plan, i) for i in range(2)]
+    written = [fig for _, fig in result_figures(df, cfg, "NodeGroup indicators")]
+    for figures in (pages, written):
+        drawn = [{line.get_label(): line.get_color() for line in fig.axes[0].lines} for fig in figures]
+        assert drawn == [{"A": blue, "B": orange}, {"B": orange, "C": green}]

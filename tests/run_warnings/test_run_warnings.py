@@ -116,11 +116,11 @@ def test_one_line_with_the_full_list_and_details_in_the_debug_log(records):
 def test_an_empty_name_list_is_no_case_and_no_names_is_an_entityless_line(records):
     """B1: ``warn_grouped(code, [])`` (a check that found nothing) prints nothing and counts nothing, also inside a
     scope and for a note; leaving the names out gives the line without ``(...)``."""
-    assert not run_warnings.warn_grouped("W-0201", [])
+    assert not run_warnings.warn_grouped("W-0213", [])
     assert not run_warnings.warn_grouped("W-0004", (), solve="s")
     assert not run_warnings.note("W-0229", [])
     with run_warnings.collecting():
-        run_warnings.warn_grouped("W-0200", [])
+        run_warnings.warn_grouped("W-0224", [])
     assert records() == [] and run_warnings.tally() == {} and run_warnings.tally_lines() == []
     assert run_warnings.warn_grouped("W-0001")
     assert run_warnings.warn("W-0002", parameter="print_dispatch")
@@ -136,10 +136,10 @@ def test_capture_tells_an_empty_call_from_a_nameless_line():
     run_warnings.start_run()
     try:
         with capture_coded() as got:
-            run_warnings.warn_grouped("W-0201", [])
+            run_warnings.warn_grouped("W-0213", [])
             run_warnings.warn_grouped("W-0001")
         assert got.codes() == ["W-0001"] and got.entityless("W-0001")
-        assert [c.code for c in got.empty_calls] == ["W-0201"]
+        assert [c.code for c in got.empty_calls] == ["W-0213"]
         assert got.lines() == ["Warning: flowGroup has flow_aggregator but no flow members [W-0001]"]
     finally:
         run_warnings.start_run()
@@ -326,7 +326,7 @@ def test_run_record_keeps_one_entry_per_code(tmp_path):
         run_warnings.warn_grouped("W-0001", ["fg"])
         run_warnings.warn_grouped("W-0002", ["g1"], parameter="print_dispatch")
         run_warnings.warn_grouped("W-0002", ["g2"], parameter="print_indicators")
-        run_warnings.warn_grouped("W-0201", [])                                     # nothing found: no entry
+        run_warnings.warn_grouped("W-0213", [])                                     # nothing found: no entry
         logging.getLogger("flextool.test.uncoded").warning("an uncoded warning")
         tally = run_warnings.tally()
     rec.finish("succeeded", exit_code=0, error=None)

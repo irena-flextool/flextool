@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import glob
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from flextool import project_paths
@@ -19,9 +20,9 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.sqlite_url import sqlite_url_string
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
+from flextool.gui.data_models import InputSourceInfo
 from flextool.gui.main_window._helpers import (
-    CHECK_OFF,
-    CHECK_ON,
     STATUS_EDITING,
     STATUS_EMPTY,
     STATUS_ERR,
@@ -139,6 +140,19 @@ def upgrade_one(
                          notices, undecided, undecided_nodes, undecided_lifetime, kept[0] if kept else None)
 
 
+def status_glyph(source: InputSourceInfo) -> str:
+    """The status column of a live input-source row, as its latest refresh found it."""
+    if source.status == "ok":
+        return STATUS_FROZEN if source.frozen_label is not None else STATUS_OK
+    if source.status == "frozen_old":
+        return STATUS_FROZEN_OLD
+    if source.status == "editing":
+        return STATUS_EDITING
+    if source.status == "empty":
+        return STATUS_EMPTY
+    return STATUS_ERR
+
+
 class SourceActionsMixin:
     """The main window's input-source actions."""
 
@@ -178,7 +192,7 @@ class SourceActionsMixin:
             self._refresh_input_sources()
             self._autocheck_new_sources(old_sources)
         if dlg.old_convert_started:
-            self._open_or_raise_execution_window()
+            self._show_job()
 
     def _autocheck_new_sources(self, old_sources: set[str]) -> None:
         """Check (tick) the input sources whose keys are not in *old_sources* and their available scenarios."""
@@ -212,17 +226,19 @@ class SourceActionsMixin:
                     src_num = int(values[1])  # source_number column
                 except (ValueError, IndexError):
                     continue
-                if src_num in new_source_numbers:
+                if src_num in new_source_numbers and self._available_row_checkable(item):
                     self.available_tree.set(item, "check", CHECK_ON)
 
-        # 5. Persist the updated check states
+        # 5. Persist the updated check states; the run button counts them
         self._save_checked_available_scenarios()
+        self._update_add_to_execution_style()
 
     def _on_refresh_sources(self) -> None:
-        """Refresh input sources by re-scanning the directory."""
+        """Refresh input sources by re-scanning the directory; the status line says when ("Refreshed hh:mm:ss")."""
         if not self.input_source_mgr:
             return
         self._refresh_input_sources(trigger="refresh")
+        self._show_status(f"Refreshed {datetime.now():%H:%M:%S}")
 
     def _run_db_migrations_with_ui(self) -> tuple[list[str], list[str]]:
         """Plan, gather consent for, and run pending DB migrations with UI.
@@ -320,9 +336,7 @@ class SourceActionsMixin:
                 job_id, f"Migrating {total} database file(s) to the current version.\n" if total
                 else "Converting the storages of test copies.\n"
             )
-            self._open_or_raise_execution_window()
-            if self.execution_window is not None:
-                self.execution_window.select_job(job_id)
+            self._show_job(job_id)
 
         dialog = MigrationProgressDialog(
             self,
@@ -417,11 +431,12 @@ class SourceActionsMixin:
 
     def _warn_newer_databases(self) -> None:
         """One warning box for the input databases newer than this FlexTool that were not warned about this session
-        (the latest migration plan found them; they are left as they are)."""
+        (the latest migration plan found them; they are left as they are).  The window keeps what it warned about,
+        so a project switch does not warn again."""
         from flextool.update_flextool.data_version import newer_version_message
         from flextool.gui.dialogs import message_box
 
-        newer = self.input_source_mgr.newer_to_warn()
+        newer = self.input_source_mgr.newer_to_warn(self._newer_warned)
         if not newer:
             return
         title = ("This database is newer than this FlexTool" if len(newer) == 1
@@ -467,16 +482,6 @@ class SourceActionsMixin:
         for item in self.input_sources_tree.get_children():
             self.input_sources_tree.delete(item)
 
-        # Configure tags for problem rows
-        self.input_sources_tree.tag_configure("error", background="#6b2020")
-        self.input_sources_tree.tag_configure("empty", background="#5c4a00")
-        # Retired "ghost" rows: input file gone, only results remain. Dimmed
-        # foreground signals they are informational and not runnable.
-        self.input_sources_tree.tag_configure("retired", foreground="#7a7a7a")
-        # Brief flash used when an open is refused because the file is
-        # already open elsewhere — overlays the row's normal tags.
-        self.input_sources_tree.tag_configure("flash_open", background="#aa3333")
-
         # Populate input sources tree
         saved_checked = set(self.project_settings.checked_input_sources)
         has_saved_state = len(saved_checked) > 0
@@ -492,16 +497,10 @@ class SourceActionsMixin:
                 )
                 continue
 
-            if source.status == "ok":
-                status_char = STATUS_FROZEN if source.frozen_label is not None else STATUS_OK
-            elif source.status == "frozen_old":
-                status_char = STATUS_FROZEN_OLD
-            elif source.status == "editing":
+            if source.status == "ok" and self._open_in_database_editor(source):
                 status_char = STATUS_EDITING
-            elif source.status == "empty":
-                status_char = STATUS_EMPTY
             else:
-                status_char = STATUS_ERR
+                status_char = status_glyph(source)
 
             # Restore checkbox: if we have saved state, only check those in saved list;
             # otherwise default to CHECK_ON (first load / no saved state)
@@ -510,7 +509,7 @@ class SourceActionsMixin:
             else:
                 check_char = CHECK_ON
 
-            if source.status == "error":
+            if source.status in ("error", "newer"):
                 tags = ("error",)
             elif source.status == "frozen_old":
                 tags = ("retired",)
@@ -548,6 +547,13 @@ class SourceActionsMixin:
         self._update_input_button_states()
 
         self._messages_recompute(trigger, sources)
+
+    def _open_in_database_editor(self, source) -> bool:
+        """Whether the sqlite *source* is open in a database editor FlexTool knows of (launched, or found when the
+        project opened)."""
+        if not source.name.lower().endswith(".sqlite"):
+            return False
+        return self.db_editor_mgr.is_editor_running(self.input_source_mgr.resolve_path(source))
 
     def _messages_recompute(self, trigger: str = "other", sources: list | None = None) -> None:
         """Recompute the message list (indicator, open window, auto-show); nothing on a host without one."""
@@ -692,20 +698,15 @@ class SourceActionsMixin:
         if self.execution_mgr is not None:
             from flextool.gui.execution_manager import JobType
 
-            job = self.execution_mgr.add_auxiliary_job(
+            job = self.execution_mgr.record_finished_job(
                 JobType.DB_EDITOR,
                 f"Spine DB Editor: {source_name}",
                 f"db_editor:{db_path}",
+                [f"The Spine DB Editor exited immediately (code {proc.returncode}) when opening '{source_name}'.\n",
+                 *(details or "(no output captured)").splitlines()],
+                success=False,
                 source_path=db_path,
             )
-            self.execution_mgr.append_stdout(
-                job.job_id,
-                f"The Spine DB Editor exited immediately (code "
-                f"{proc.returncode}) when opening '{source_name}'.\n",
-            )
-            for line in (details or "(no output captured)").splitlines():
-                self.execution_mgr.append_stdout(job.job_id, line)
-            self.execution_mgr.finish_job(job.job_id, False)
             self._open_or_raise_execution_window()
             if self.execution_window is not None:
                 self.execution_window.select_job(job.job_id)

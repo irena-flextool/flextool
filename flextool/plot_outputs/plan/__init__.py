@@ -6,36 +6,39 @@ Plans are saved alongside parquet files and loaded by the viewer.
 
 File format:
   {result_key}__{sub_config}_plan.json  -- metadata, layout, colors, batch structure
-  {result_key}__{sub_config}_plan.parquet -- processed DataFrame (post dimension rules)
+  {result_key}__{sub_config}_plan.parquet -- the data after the dimension rules
 
-Modules: ``_model`` (the dataclass, save / load), ``_selectors`` (subplot row / column selectors),
-``_render`` (``build_figure_from_plan``), ``_time_plan`` / ``_bar_plan`` (the planners), ``_compute`` (per
-result: file members, saved and live plans, recolour).
+Modules: ``_model`` (the dataclass, save / load), ``_render`` (``build_figure_from_plan``), ``_members`` (the plans of
+a result, one per file member), ``_time_plan`` / ``_bar_plan`` (the planners), ``_compute`` (saved and live plans,
+recolour).
 """
 
 from flextool.plot_outputs.plan._model import (
     PLAN_SCHEMA_VERSION,
     PlotPlan,
+    Subplot,
     load_plot_plan,
     save_plot_plan,
 )
 from flextool.plot_outputs.plan._render import build_figure_from_plan
-from flextool.plot_outputs.plan._bar_plan import build_simple_bar_color_map, resolve_color_bar_level
 from flextool.plot_outputs.plan._compute import (
     compute_live_plan,
-    compute_plot_plans_for_result,
+    config_plans,
+    plan_order_is_current,
     rebuild_plan_color_map,
+    save_config_plans,
 )
 
 __all__ = [
     'PLAN_SCHEMA_VERSION',
     'PlotPlan',
+    'Subplot',
     'build_figure_from_plan',
-    'build_simple_bar_color_map',
     'compute_live_plan',
-    'compute_plot_plans_for_result',
+    'config_plans',
     'load_plot_plan',
+    'plan_order_is_current',
     'rebuild_plan_color_map',
-    'resolve_color_bar_level',
+    'save_config_plans',
     'save_plot_plan',
 ]

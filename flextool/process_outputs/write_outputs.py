@@ -15,7 +15,7 @@ from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOL
 
 from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
 from flextool.process_outputs._sheet_names import excel_sheet_name
-from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
+from flextool.process_outputs._excel_writer import as_frame, reserved_sheet_names, write_excel_with_metadata
 from flextool.safe_names import check_output_name, require_inside, require_strictly_inside, result_workbook_name
 from flextool.process_outputs.solve_order import INVESTMENT_PERIOD_TABLES, period_solve_labels
 from flextool.process_outputs._output_meta import (
@@ -27,13 +27,15 @@ from flextool.process_outputs._output_meta import (
 )
 from flextool.process_outputs._unit_context import unit_context_from
 from flextool.process_outputs._csv_sidecars import (
+    RUN_ONLY_CSV_FILES,
+    SUMMARY_SOLVE_CSV,
     reserved_csv_names,
     summary_solve_row,
     units_rows,
     write_datapackage,
     write_units_csv,
 )
-from flextool.plot_outputs.orchestrator import plot_dict_of_dataframes
+from flextool.plot_outputs.orchestrator import plot_data_wanted, write_plot_files
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 from flextool.process_outputs.out_ancillary import (
     connection, connection_wards, connection_cf,
@@ -136,30 +138,17 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
 def _replay_table(path: str) -> "pd.DataFrame | pd.Series | pd.Index":
     """A result table read back from its parquet in the shape the solve held it (the parquet writer below
     prepends a ``scenario`` level to a frame or Series and a ``scenario`` column to an Index): a Series stays a
-    Series also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
+    Series (without a name) also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
     loses its ``scenario`` level."""
     df = read_lean_parquet(path)
     if list(df.columns.names) == ['scenario']:
-        return df.squeeze(axis='columns')
+        return df.squeeze(axis='columns').rename(None)
     if df.columns.nlevels == 1:
         dims = df.drop(columns='scenario')
         if dims.shape[1] == 1:
             return pd.Index(dims.iloc[:, 0], name=dims.columns[0])
         return pd.MultiIndex.from_frame(dims)
     return df.droplevel('scenario', axis=1)
-
-
-def _frame_axes(df) -> tuple[list, list]:
-    """Return ``(index_level_names, measure_columns)`` for a DataFrame or
-    Series — the dimension + measure axes the CSV datapackage describes.
-
-    A Series (e.g. a single-value summary row) has its ``name`` as its one
-    measure column, ``'value'`` when unnamed.
-    """
-    index_names = list(df.index.names)
-    if isinstance(df, pd.Series):
-        return index_names, [df.name if df.name is not None else 'value']
-    return index_names, list(df.columns)
 
 
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
@@ -936,49 +925,53 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # The result viewer's files: a failure in one is collected, every other output is still written, and the
     # collected failures fail the call at the end (ViewerFilesFailed).
     viewer_failures = ViewerFailures(f"Scenario '{subdir or scenario_name}'")
-    # Compute plot plans for the viewer (always, when parquets exist)
-    if 'parquet' in write_methods or read_parquet_dir:
-        # The per-result plans are collected one by one inside; this item collects a failure around them.
-        with viewer_failures.item("the plot plans"):
+    # The plot plans, computed once: saved for the viewer (always, when parquets exist), and the image files are drawn from
+    # them.
+    saves_plans = 'parquet' in write_methods or read_parquet_dir
+    color_path = resolve_plot_settings_path(Path(output_location))
+    plots = []
+    if saves_plans or 'plot' in write_methods:
+        # The failures of single plots are collected one by one inside; this item collects any other.
+        with viewer_failures.item("the plot plans" + (" and the image files" if 'plot' in write_methods else "")):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-            plan_results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
-            single_plot_settings = settings.get('plots', {})
-            compute_all_plot_plans(
-                plan_results, single_plot_settings, parquet_dir,
-                active_settings=active_configs, plot_rows=plot_rows,
-                break_times=break_index,
-                color_path=resolve_plot_settings_path(Path(output_location)),
-                unit_ctx=unit_ctx,
-                failures=viewer_failures,
+            from flextool.process_outputs._plot_frames import plot_tables
+            plots = compute_all_plot_plans(
+                plot_tables(results), settings.get('plots', {}), parquet_dir if saves_plans else None,
+                active_settings=active_configs if 'plot' in write_methods else (),
+                break_times=break_index, color_path=color_path, unit_ctx=unit_ctx, failures=viewer_failures,
             )
             start = log_time("Computed plot plans", start, timing_recorder)
 
     # Plot results
     if 'plot' in write_methods:
         os.makedirs(plot_dir, exist_ok=True)
-        if not os.path.exists(plot_dir):
-            os.makedirs(plot_dir)
         # Don't delete existing plots when processing single result
-        delete_plots = not bool(single_result)
-        results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
-        # Load timeline breaks for visual gaps in time-series plots
-        plot_dict_of_dataframes(results, plot_dir, settings['plots'], active_settings=active_configs, plot_rows=plot_rows, delete_existing_plots=delete_plots, plot_file_format=plot_file_format, only_first_file=only_first_file, break_times=break_index, color_path=resolve_plot_settings_path(Path(output_location)), write_plot_data=write_plot_data, unit_ctx=unit_ctx)
+        write_plot_files(plots, plot_dir, plot_rows, delete_existing_plots=not single_result,
+                         plot_file_format=plot_file_format, only_first_file=only_first_file,
+                         write_plot_data=plot_data_wanted(write_plot_data, color_path), failures=viewer_failures)
 
         start = log_time('Plotted figures', start, timing_recorder)
+
+    # A run writes summary_solve.csv whatever the write methods (the CSV tables below write it with them).
+    if 'csv' not in write_methods and not read_parquet_dir:
+        os.makedirs(csv_dir, exist_ok=True)
+        write_summary_csv(par, s, v, r, csv_dir, text=summary_text)
+
+    # The CSV and Excel files and the results database are written from frames: a total per category is one column.
+    results = {k: as_frame(v) for k, v in results.items()}
 
     # Write to csv
     if 'csv' in write_methods:
         os.makedirs(csv_dir, exist_ok=True)
-        if not os.path.exists(csv_dir):
-            os.makedirs(csv_dir)
 
-        # Only empty csv dir when not processing single result
+        # Only empty csv dir when not processing single result.  A replay of the parquet results keeps the files
+        # only the run writes (summary_solve.csv, timings.csv): it cannot make them again.
         if not single_result:
             # Only ever the scenario's own folder under output_csv/ (without a subdir, the folder itself).
             (require_strictly_inside if subdir else require_inside)(csv_dir, csv_root)
             for filename in os.listdir(csv_dir):
                 file_path = os.path.join(csv_dir, filename)
-                if os.path.isfile(file_path):
+                if os.path.isfile(file_path) and not (read_parquet_dir and filename in RUN_ONLY_CSV_FILES):
                     os.remove(file_path)
 
         # Accumulate the sidecars: Frictionless resources for datapackage.json and
@@ -988,9 +981,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         unit_rows: list[dict] = []
 
         def _describe_csv(table_name, csv_filename, frame, written):
-            index_names, measure_cols = _frame_axes(frame)
+            index_names, measure_cols = list(frame.index.names), list(frame.columns)
             header = list(written.columns)
-            rows = frame.index if isinstance(frame, pd.DataFrame) else None
+            rows = frame.index
             dp_resources.append(datapackage_resource(
                 table_name, csv_filename, index_names, measure_cols, header=header, ctx=unit_ctx, rows=rows))
             unit_rows.extend(units_rows(
@@ -999,6 +992,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Different CSV writing logic depending on data source
         if read_parquet_dir:
             # Simplified CSV writing from parquet (no par,s,v,r available)
+            if os.path.isfile(os.path.join(csv_dir, SUMMARY_SOLVE_CSV)):
+                unit_rows.append(summary_solve_row())   # the run's summary, kept above
             rename_raw = settings.get('rename', {})
             used_csv_names = reserved_csv_names(with_summary=True)
             for table_name, df in results.items():

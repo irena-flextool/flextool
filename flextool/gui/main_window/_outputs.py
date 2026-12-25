@@ -13,14 +13,18 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app, open_folder
 from flextool.sqlite_url import sqlite_url_string
+from flextool.gui.check_tree import CHECK_ON
 from flextool.gui.main_window._helpers import (
-    CHECK_ON,
     _GEN_EXISTS,
     _GEN_FAILED,
     _GEN_PENDING,
     _SPINNER_FRAMES,
     logger,
 )
+
+#: The tooltip of a comparison output's italic ✓.
+_COMPARISON_OLDER_TIP = ("A checked scenario was run again after this comparison was made: it shows the earlier "
+                         "results.  Press to make it again.")
 
 
 class OutputsMixin:
@@ -227,10 +231,17 @@ class OutputsMixin:
             "comp_excel": comp_excel_match,
         }
 
+        stale = self._comparisons_older_than_runs(checked_keys, status_map)
+
         # Status text on the button doubles as the indicator: \u2713 when the
-        # output exists, \u2298 on a recorded failure, blank otherwise. The
-        # button itself is clickable to (re-)generate.
+        # output exists (italic when a member was run again after it), \u2298 on a
+        # recorded failure, blank otherwise. The button itself is clickable to
+        # (re-)generate.
         for key, has_output in status_map.items():
+            self.output_status_labels[key].configure(style="Gen.Stale.TButton" if key in stale else "Gen.TButton")
+            tip = self._output_status_tips.get(key)
+            if tip is not None:
+                tip.text = _COMPARISON_OLDER_TIP if key in stale else ""
             if has_output:
                 self.output_status_labels[key].configure(text=_GEN_EXISTS)
                 if key in self.output_action_btns:
@@ -246,10 +257,32 @@ class OutputsMixin:
 
         self._update_view_results_btn()
 
+    def _comparisons_older_than_runs(self, checked_keys: list[str], status_map: dict[str, bool]) -> set[str]:
+        """The comparison outputs (``comp_plots``, ``comp_excel``) of the checked set that a member's run finished
+        after (its run record's ``finished_at`` later than the output's file time)."""
+        from flextool.gui.scenario_lists import run_finished_at
+        from flextool.scenario_key import format_key
+
+        wanted = set(checked_keys)
+        finished = [
+            when for info in self._executed_row_info.values()
+            if format_key(info.source_number, info.name) in wanted
+            and (when := run_finished_at(info.status)) is not None
+        ]
+        if not finished:
+            return set()
+        newest_run = max(finished)
+        times = self.exec_scenario_mgr.comparison_output_times()
+        return {key for key, when in times.items()
+                if status_map.get(key) and when is not None and newest_run > when}
+
     def _reset_output_status(self) -> None:
         """Reset all output status indicators to the default blank state."""
         for key in self._output_display_names:
-            self.output_status_labels[key].configure(text=_GEN_PENDING)
+            self.output_status_labels[key].configure(text=_GEN_PENDING, style="Gen.TButton")
+            tip = self._output_status_tips.get(key)
+            if tip is not None:
+                tip.text = ""
             if key in self.output_action_btns:
                 self.output_action_btns[key].configure(style="Output.Grey.TButton")
 
@@ -296,8 +329,7 @@ class OutputsMixin:
         self._output_action_failed.discard(key)
         self.output_status_labels[key].configure(state="disabled")
         self._start_spinner(key)
-        # Show progress in the execution window
-        self._open_or_raise_execution_window()
+        self._show_job()
         return ids
 
     @safe_callback
@@ -578,14 +610,10 @@ class OutputsMixin:
     def _view_scenario_plots(self, source_number: int, scenario_name: str) -> None:
         """Open the ResultViewer in single mode on the result folder of ``(source_number, scenario_name)``.
 
-        The row is matched on both, so same-named scenarios from different sources don't alias, and the viewer
-        selects the row's folder (``scenario_key.resolve_subdir_for_read``): its list holds folders.
-
-        If the scenario is already part of the viewer set (its row is
-        checked in executed_tree), this is a pure single-view: the
-        viewer opens / raises without triggering a comparison rebuild.
-        If it isn't checked yet, we auto-check it and go through the
-        rebuild path so the new scenario shows up everywhere.
+        The row is matched on both, so same-named scenarios from different sources don't alias.  An unchecked row
+        is checked first (the viewer lists the checked rows); the viewer is opened or updated like the Results
+        viewer button does, then shows the row's folder (``ResultViewer.show_folder``), which says why when it
+        cannot.
         """
         from flextool.scenario_key import resolve_subdir_for_read
 
@@ -601,51 +629,11 @@ class OutputsMixin:
         if target_item is not None and not self._executed_row_checkable(target_item):
             self._open_run_log(target_item)
             return
-        was_already_checked = (
-            target_item is not None
-            and self.executed_tree.item(target_item, "values")[0] == CHECK_ON
-        )
-        if target_item is not None and not was_already_checked:
+        if target_item is not None and self.executed_tree.item(target_item, "values")[0] != CHECK_ON:
             self.executed_tree.set(target_item, "check", CHECK_ON)
             self._save_checked_executed_scenarios()
 
-        if was_already_checked:
-            self._open_result_viewer_no_rebuild()
-        else:
-            self._open_or_raise_result_viewer()
-
+        self._open_or_raise_result_viewer()
         if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.show_scenario_in_single_mode(
+            self._result_viewer.show_folder(
                 resolve_subdir_for_read(self.project_settings.bare_output_owners, source_number, scenario_name))
-
-    def _open_result_viewer_no_rebuild(self) -> None:
-        """Open or raise the ResultViewer without triggering a rebuild.
-
-        Used by the View action: the user is asking for a single-mode
-        view of one scenario, so we mustn't kick off the comparison
-        combine just because metadata.json may be out of sync. The
-        explicit "Update view scenarios" button is still the way to
-        pull main-window check changes into the comparison set.
-        """
-        if (
-            self._result_viewer is not None
-            and self._result_viewer.winfo_exists()
-        ):
-            self._result_viewer.deiconify()
-            self._result_viewer.lift()
-            self._result_viewer.focus_force()
-            self._update_view_results_btn()
-            return
-
-        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
-
-        project_path = get_projects_dir() / self.current_project
-        self._result_viewer = ResultViewer(
-            master=self,
-            project_path=project_path,
-            settings=self.project_settings,
-            scenario_db_map=self._get_scenario_db_map(),
-            desired_viewer_scenarios=None,
-        )
-        self._update_view_results_btn()
-        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn(), add="+")

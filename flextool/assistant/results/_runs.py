@@ -238,21 +238,10 @@ def _source_of(ctx: AssistantContext, folder: Path, settings, sources: list[proj
 
 def _input_changed(ctx: AssistantContext, status: dict, source: project.Source | None) -> bool | None:
     """Whether the run's input file changed after the run read it (``None`` when it cannot be told)."""
-    recorded = status.get("input") or {}
     if source is None:
         return None
-    if recorded.get("source_file"):
-        then, path = recorded.get("source_file_mtime"), source.path
-    else:
-        then, path = recorded.get("db_mtime"), source.database_path(ctx.project_path)
-    stamp = run_record.parse_iso(then)
-    if stamp is None:
-        return None
-    try:
-        now = path.stat().st_mtime
-    except OSError:
-        return None
-    return int(now) > int(stamp.timestamp())
+    change = run_record.input_change(status, source.path, source.database_path(ctx.project_path))
+    return None if change is None else change.changed
 
 
 #: States of a record that exists but whose times cannot be read (a strict read's answers).

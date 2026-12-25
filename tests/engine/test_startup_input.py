@@ -604,9 +604,6 @@ def test_input_error_stops_the_run(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("case, values, ents, methods, message", [
     ("W1", [], [], ONLINE, ("W-0206", "cp, oil_n", "startup_input_method startup_only")),
-    ("W2", [["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", _f(0.0)],
-            ["unit__inputNode", ["cp", "oil_n"], "input_share_max", _f(0.5)]], [], ONLINE,
-     ("W-0207", "cp, oil_n", "conversion_flow_coeff, input_share_max")),
     ("W3", [], [], ONLINE, ("W-0208", "cp, oil_n", "")),
     ("W4", [["unit__inputNode", ["gt", "oil_n"], "startup_input_method", _s("startup_only")],
             ["unit__inputNode", ["gt", "oil_n"], "startup_energy", _f(1.0)]],
@@ -636,6 +633,20 @@ def test_input_warnings(tmp_path_factory, case, values, ents, methods, message) 
     code, name, detail = message
     assert [n for call in got.calls if call.code == code for n in call.names] == [name], got.calls
     assert got.detail(code, name) == detail
+
+
+def test_flow_parameters_on_a_startup_only_arc_are_not_reported(tmp_path_factory) -> None:
+    """Flow parameters on a startup_only arc are values of the arc's other methods: no warning (W-0207 retired)."""
+    from flextool.input_derivation._validators import validate_startup_inputs
+
+    values = _values(energy=2.0, method="startup_only", extra=[
+        ["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", _f(0.0)],
+        ["unit__inputNode", ["cp", "oil_n"], "input_share_max", _f(0.5)]])
+    logger = logging.getLogger("su_check")
+    with capture_coded() as got:
+        _check(tmp_path_factory, "su_flow_params", values, _entities([]), ONLINE,
+               lambda db, prov: validate_startup_inputs(db, prov, logger))
+    assert got.codes() == [], got.calls
 
 
 def test_arc_checks_skip_the_startup_only_arc(tmp_path_factory) -> None:

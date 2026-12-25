@@ -368,9 +368,10 @@ def test_registry_has_explicit_coarse_families() -> None:
         assert CONSTRAINT_FAMILIES[f"{name}_coarse"] == CONSTRAINT_FAMILIES[name]
 
 
-def _tmap_lh2(fn) -> list:
-    """A ``time`` map over lh2's 168 hourly steps, value ``fn(h)`` for hour h = 0 … 167."""
-    return b64({"index_type": "str", "index_name": "time", "data": [[f"t{h + 1:04d}", fn(h)] for h in range(168)]},
+def _tmap_lh2(fn, hours: int = 168) -> list:
+    """A ``time`` map over lh2's *hours* hourly steps (168; the representative-period fixture LH2_RP has 96), value
+    ``fn(h)`` for hour h = 0 … hours - 1."""
+    return b64({"index_type": "str", "index_name": "time", "data": [[f"t{h + 1:04d}", fn(h)] for h in range(hours)]},
                "map")
 
 

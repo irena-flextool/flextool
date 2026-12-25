@@ -8,7 +8,7 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
-from flextool.gui.ui_metrics import scaled_px
+from flextool.gui.ui_metrics import fit_to_screen, scaled_px
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +26,11 @@ class UpdateDialog(tk.Toplevel):
       - ``update_available`` -- the latest known availability (possibly
         refreshed by the in-dialog Check button); ``None`` if never determined.
 
-    The **Update** button is disabled when we know there is no update; the
-    **Check** button re-queries on demand (useful when the startup check is
-    off) and re-enables Update if the situation changed.
+    ``can_update`` is the state of the **Update** button: on when a newer
+    version is known, or when nothing was checked yet (the startup check is
+    off); off when FlexTool is up to date and after a check that could not
+    tell (offline, no answer), the status line saying why.  The **Check**
+    button re-queries on demand and sets the state again.
 
     Show it by constructing it and calling ``parent.wait_window(self)``.
     """
@@ -59,6 +61,7 @@ class UpdateDialog(tk.Toplevel):
         self._toolbox_installed: bool = toolbox_installed
         self.check_on_startup: bool = check_on_startup
         self.update_available: bool | None = update_available
+        self.can_update: bool = False   # set by _render_availability below
         self._initial_check_on_startup: bool = check_on_startup
         self._check_fn = check_fn
         self._post_to_main = post_to_main
@@ -153,31 +156,25 @@ class UpdateDialog(tk.Toplevel):
 
         self._grab = ModalGrab(self)    # the grab once the dialog is viewable
         self._grab.start()
-        self.update_idletasks()
-        pw, ph = parent.winfo_width(), parent.winfo_height()
-        px, py = parent.winfo_rootx(), parent.winfo_rooty()
-        dw, dh = self.winfo_width(), self.winfo_height()
-        self.geometry(f"+{px + (pw - dw) // 2}+{py + (ph - dh) // 2}")
+        fit_to_screen(self, near=parent)
 
     # ── Availability state ──────────────────────────────────────────
 
     def _render_availability(self) -> None:
-        """Reflect ``update_available`` in the status label and Update button."""
+        """Reflect ``update_available`` in the status line and the Update button (``can_update``)."""
         if self.update_available is True:
-            self._status_var.set("Status: a newer version is available.")
-            self._set_update_enabled(True)
+            self._set_state(True, "Status: a newer version is available.")
         elif self.update_available is False:
-            self._status_var.set("Status: you are up to date.")
-            self._set_update_enabled(False)
+            self._set_state(False, "Status: you are up to date.")
         else:
-            self._status_var.set(
-                "Status: not checked — click Check to look for updates."
-            )
-            self._set_update_enabled(True)
+            self._set_state(True, "Status: not checked \u2014 click Check to look for updates.")
 
-    def _set_update_enabled(self, enabled: bool) -> None:
+    def _set_state(self, can_update: bool, status: str) -> None:
+        """Set ``can_update`` (the Update button follows it) and the status line."""
+        self.can_update = can_update
+        self._status_var.set(status)
         try:
-            self._update_btn.configure(state="normal" if enabled else "disabled")
+            self._update_btn.configure(state="normal" if can_update else "disabled")
         except tk.TclError:
             pass
 
@@ -198,12 +195,12 @@ class UpdateDialog(tk.Toplevel):
 
     def _apply_check_result(self, available: bool | None) -> None:
         """Apply a Check result on the main thread; ``None``: the check could not tell (offline, no answer), so
-        the dialog says so and Update stays available."""
+        the dialog says so and Update is off until a check finds a newer version."""
         if not self.winfo_exists():
             return
         if available is None:
-            self._status_var.set("Status: could not check for updates (offline, or no answer from the server).")
-            self._set_update_enabled(True)
+            self._set_state(False, "Status: could not check for updates (offline, or no answer from the server).  "
+                                   "Update is off until a check finds a newer version.")
         else:
             self.update_available = available
             self._render_availability()

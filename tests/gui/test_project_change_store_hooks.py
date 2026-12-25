@@ -237,6 +237,12 @@ class FakeMain:
     def _project_jobs_running(self, _name: str) -> bool:
         return False
 
+    def _project_editor_open(self, _name: str) -> bool:
+        return False
+
+    def _project_renamed(self, _old: str, _new: str) -> None:
+        pass
+
     def _before_project_change(self, name: str) -> bool:
         return self._assistant.before_project_change(name)
 

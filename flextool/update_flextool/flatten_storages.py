@@ -812,7 +812,7 @@ class _Plan:
             for src, dst in (("is_DC", "is_non_synchronous"), ("invest_cost", "invest_cost_flow"),
                              ("fixed_cost", "fixed_cost_flow")):
                 self.pointwise(conv, (*c, src), dst)
-            # no_losses_no_variable_cost ignores the cost (W-0590): none is written when every alternative says so
+            # no_losses_no_variable_cost does not use the cost: none is written when every alternative says so
             signed_only = bool(transfers) and set(transfers.values()) == {SIGNED}
             costs = {} if signed_only else self.pointwise(conv, (*c, "other_operational_cost"), "other_operational_cost")
             cost_method = "both_directions" if costs else None

@@ -7,13 +7,57 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
-from pathlib import Path
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path, PureWindowsPath
+
+import psutil
 
 from flextool._child_python import child_env
-from flextool.gui.platform_utils import spine_db_editor_argv, spine_toolbox_available
+from flextool.gui.platform_utils import SPINE_DB_EDITOR_MODULE, spine_db_editor_argv, spine_toolbox_available
+from flextool.sqlite_url import SQLITE_PREFIX
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class EditorSession:
+    """One time a database was open in the database editor.
+
+    *process* is the editor FlexTool launched; ``None`` for a session FlexTool learnt of another way (it stays open
+    until :meth:`DbEditorManager.close_session` ends it).  *found_process* is an editor that was already running
+    when the project opened (:meth:`DbEditorManager.redetect`: one an earlier FlexTool or the user started); the
+    session ends when that process does.  *closed_at* is when FlexTool saw it end (at or after the real end, as
+    the process is polled), ``None`` while it is open.
+    """
+
+    path: Path
+    opened_at: datetime
+    process: subprocess.Popen | None = None
+    closed_at: datetime | None = None
+    found_process: psutil.Process | None = None
+
+    @property
+    def pid(self) -> int | None:
+        """The editor process's id (launched or found), ``None`` without one."""
+        process = self.process if self.process is not None else self.found_process
+        return None if process is None else process.pid
+
+    def editor_alive(self) -> bool:
+        """Whether the session is open and has an editor process FlexTool can see running."""
+        if self.closed_at is not None:
+            return False
+        if self.process is not None:
+            return self.process.poll() is None
+        if self.found_process is not None:
+            return _process_alive(self.found_process)
+        return False
+
+    def open_at_or_after(self, when: datetime) -> bool:
+        """Whether the session was open at any time at or after *when*: opened then or later, or not closed
+        before it."""
+        return self.opened_at >= when or self.closed_at is None or self.closed_at >= when
 
 
 class DbEditorManager:
@@ -23,6 +67,9 @@ class DbEditorManager:
     - Warn when a user tries to execute scenarios whose source database
       is still open in an editor.
     - Open additional databases by launching new editor instances.
+    - Tell whether a database was open in an editor since a time
+      (:meth:`opened_since`), so a scenario still running from before
+      an edit can be restarted.
 
     The editor is started with the interpreter running FlexTool
     (``<sys.executable> -m spinetoolbox.spine_db_editor.main <url>...``,
@@ -35,9 +82,10 @@ class DbEditorManager:
     """
 
     def __init__(self) -> None:
-        # The database file (as the caller resolved it) -> its editor processes (a file can be opened several times).
-        # Keyed by path: an internal and an external source, or two projects' results.sqlite, may share a name.
-        self._processes: dict[Path, list[subprocess.Popen]] = {}
+        # The database file (as the caller resolved it) -> its editor sessions, open and ended, of this FlexTool
+        # process (a file can be opened several times).  Keyed by path: an internal and an external source, or two
+        # projects' results.sqlite, may share a name.
+        self._sessions: dict[Path, list[EditorSession]] = {}
         # Captured stdout/stderr per launched process, so an immediate crash
         # (e.g. an incomplete Spine Toolbox install) can be shown in the GUI
         # instead of only printing a traceback to the launching terminal.
@@ -107,9 +155,22 @@ class DbEditorManager:
 
         if log_path is not None:
             self._launch_logs[proc] = log_path
-        self._processes.setdefault(db_path, []).append(proc)
+        self.record_open(db_path, datetime.now(), proc)
         self._reap_dead(db_path)
         return proc
+
+    def record_open(self, db_path: Path, when: datetime, process: subprocess.Popen | None = None, *,
+                    found_process: psutil.Process | None = None) -> EditorSession:
+        """Record that *db_path* is open in the database editor from *when* (its *process* when FlexTool launched
+        it, its *found_process* when :meth:`redetect` found it running); returns the session."""
+        session = EditorSession(db_path, when, process, found_process=found_process)
+        self._sessions.setdefault(db_path, []).append(session)
+        return session
+
+    def close_session(self, session: EditorSession, when: datetime | None = None) -> None:
+        """End an open *session* at *when* (now by default)."""
+        if session.closed_at is None:
+            session.closed_at = when or datetime.now()
 
     def read_launch_output(self, proc: subprocess.Popen) -> str:
         """Return (and consume) the captured launch output for *proc*.
@@ -136,10 +197,66 @@ class DbEditorManager:
     # ── Status queries ────────────────────────────────────────────
 
     def is_editor_running(self, db_path: Path) -> bool:
-        """Return ``True`` if at least one editor process is alive for the database *db_path*."""
+        """Return ``True`` if at least one editor process (launched or found by :meth:`redetect`) is alive for the
+        database *db_path*."""
         self._reap_dead(db_path)
-        procs = self._processes.get(db_path, [])
-        return any(p.poll() is None for p in procs)
+        return any(s.editor_alive() for s in self._sessions.get(db_path, []))
+
+    def running_under(self, folder: Path) -> list[Path]:
+        """The tracked databases in *folder* (at any depth) that a database editor has open now: those a rename or
+        move of *folder* would leave the editor writing to a path that is gone."""
+        try:
+            root = Path(folder).resolve()
+        except OSError:
+            return []
+        found = []
+        for path in list(self._sessions):
+            try:
+                inside = Path(path).resolve().is_relative_to(root)
+            except OSError:
+                continue
+            if inside and self.is_editor_running(path):
+                found.append(path)
+        return found
+
+    def redetect(self, db_paths: Iterable[Path]) -> list[Path]:
+        """Record a session for each of *db_paths* that a running database editor has open and FlexTool does not
+        track yet (an editor left open over a FlexTool restart, or one the user started); returns those paths.
+
+        The editors are found by their command line (:func:`running_editor_databases`); a path is matched to
+        *db_paths* as a resolved path and recorded under the caller's spelling.
+        """
+        wanted: dict[Path, Path] = {}
+        for path in db_paths:
+            try:
+                wanted.setdefault(Path(path).resolve(), Path(path))
+            except OSError:
+                continue
+        if not wanted:
+            return []
+        found: list[Path] = []
+        now = datetime.now()
+        for process, path in running_editor_databases():
+            key = wanted.get(path)
+            if key is None:
+                continue
+            self._reap_dead(key)
+            if any(s.closed_at is None and s.pid == process.pid for s in self._sessions.get(key, [])):
+                continue
+            self.record_open(key, now, found_process=process)
+            found.append(key)
+        return found
+
+    def opened_since(self, when: datetime, db_paths: Iterable[Path]) -> list[Path]:
+        """The databases of *db_paths* that were open in the database editor at any time at or after *when*
+        (opened then or later, or still open then), as far as FlexTool knows: an edit made with another program
+        or a script is not seen."""
+        found: list[Path] = []
+        for path in dict.fromkeys(db_paths):
+            self._reap_dead(path)
+            if any(s.open_at_or_after(when) for s in self._sessions.get(path, [])):
+                found.append(path)
+        return found
 
     def has_uncommitted_changes(self, db_path: Path) -> bool:
         """Heuristic check for potential uncommitted changes.
@@ -178,22 +295,21 @@ class DbEditorManager:
     # ── Internals ─────────────────────────────────────────────────
 
     def _reap_dead(self, db_path: Path) -> None:
-        """Remove finished processes from the tracking list.
+        """Close the sessions of *db_path* whose editor process has ended.
 
         A process that exited cleanly has its launch log discarded here; a
         non-zero exit keeps its log so :meth:`read_launch_output` can still
         surface the failure to the user.
         """
-        procs = self._processes.get(db_path)
-        if procs is None:
-            return
-        alive: list[subprocess.Popen] = []
-        for p in procs:
-            if p.poll() is None:
-                alive.append(p)
-            elif p.returncode == 0:
-                self._drop_log(p)
-        self._processes[db_path] = alive
+        for session in self._sessions.get(db_path, []):
+            if session.closed_at is not None or (session.process is None and session.found_process is None):
+                continue
+            if session.editor_alive():
+                continue
+            self.close_session(session)
+            proc = session.process
+            if proc is not None and proc.returncode == 0:
+                self._drop_log(proc)
 
     def _drop_log(self, proc: subprocess.Popen) -> None:
         """Discard the captured launch log for *proc*, if any."""
@@ -203,3 +319,58 @@ class DbEditorManager:
                 log_path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def _process_alive(process: psutil.Process) -> bool:
+    """Whether *process* still runs (a zombie, ended but not yet reaped, does not)."""
+    try:
+        return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+
+
+def _is_editor_command(cmdline: Sequence[str]) -> bool:
+    """Whether *cmdline* runs the Spine DB editor: ``python -m spinetoolbox.spine_db_editor.main`` (how FlexTool
+    starts it) or the ``spine-db-editor`` script (how a user may)."""
+    for arg in cmdline:
+        if arg == SPINE_DB_EDITOR_MODULE:
+            return True
+        stem = PureWindowsPath(arg).name.lower()  # either separator, so a Windows path reads the same anywhere
+        for suffix in (".exe", "-script.py", ".py"):
+            stem = stem.removesuffix(suffix)
+        if stem == "spine-db-editor":
+            return True
+    return False
+
+
+def _editor_process_name(name: str | None) -> bool:
+    """Whether a process called *name* may be an editor (an interpreter or the editor script), so only those
+    processes have their command line read."""
+    lowered = (name or "").lower()
+    return "python" in lowered or "spine" in lowered
+
+
+def running_editor_databases() -> list[tuple[psutil.Process, Path]]:
+    """``(process, database file)`` of each SQLite database a running Spine DB editor was started with (its
+    ``sqlite:///`` arguments, resolved); processes FlexTool may not read are skipped."""
+    found: list[tuple[psutil.Process, Path]] = []
+    for process in psutil.process_iter(["name"]):
+        if not _editor_process_name(process.info.get("name")):
+            continue
+        try:
+            cmdline = process.cmdline()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+            continue
+        if not _is_editor_command(cmdline):
+            continue
+        for arg in cmdline:
+            if not arg.startswith(SQLITE_PREFIX):
+                continue
+            location = arg[len(SQLITE_PREFIX):].split("?", 1)[0].removeprefix("file:")
+            if not location:
+                continue
+            try:
+                found.append((process, Path(location).resolve()))
+            except OSError:
+                continue
+    return found

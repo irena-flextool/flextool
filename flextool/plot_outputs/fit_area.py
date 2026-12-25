@@ -38,8 +38,10 @@ def fitted_length(preferred: float, minimum: float, size_of: Callable[[float], f
     """The longest length, at most *preferred* and in whole tenths of an inch (rounded down, so a resize redraws only
     when the fit changes by a tenth), at which *size_of* (the figure's size for a length) is within *limit*.
 
-    ``None`` when *preferred* fits (or is not longer than *minimum*: never grown); *minimum* when nothing fits.
+    ``None`` when *preferred* fits (or is not longer than *minimum*: never grown).  When nothing fits, the longest length
+    whose size is that of *minimum*.
     """
+    limit = max(limit, size_of(minimum))        # what no length can fit (a legend, the labels) does not shrink it
     if preferred <= minimum or size_of(preferred) <= limit + 1e-9:
         return None
     for tenths in range(math.floor(preferred * 10 + 1e-9), math.ceil(minimum * 10 - 1e-9), -1):
@@ -70,7 +72,7 @@ def _height_model(plan: PlotPlan, file_index: int) -> tuple[float, Callable[[int
         from flextool.plot_outputs.subplot_helpers import LineLayoutParams
 
         layout = LineLayoutParams(**plan.layout_params)
-        has_titles = any(plan.effective_plot_specs[i][0] is not None for i in batch)
+        has_titles = any(plan.subplots[i].title is not None for i in batch)
         return layout.subplot_height, lambda rows, h: _line_figure_height(
             replace(layout, subplot_height=h), rows, has_titles, has_xlabel)
     if plan.chart_type == 'bar' and plan.layout_type == 'bar' and plan.bar_orientation == 'vertical':
@@ -93,14 +95,39 @@ def _bar_extents(plan: PlotPlan, file_index: int) -> list[float]:
         plan.bar_extents = cache
     missing = [i for i in batch if i not in cache]
     if missing:
-        from flextool.plot_outputs.plan._render import bar_value_format, subplot_frames
+        from flextool.plot_outputs.plan._render import bar_subplots, bar_value_format
         from flextool.plot_outputs.plot_bars import bar_subplot_extents
 
         cache.update(zip(missing, bar_subplot_extents(
-            subplot_frames(plan, missing), plan.bar_orientation, bar_value_format(plan),
-            plan.grouped_bar_levels, plan.grouped_bar_level_names,
-            plan.expand_axis_levels, plan.expand_axis_level_names, plan.skip_data_with_only_zeroes)))
+            bar_subplots(plan, missing), plan.bar_orientation, bar_value_format(plan),
+            bool(plan.grouped_bar_level_names), plan.skip_data_with_only_zeroes)))
     return [cache[i] for i in batch]
+
+
+def legend_entries(plan: PlotPlan) -> list:
+    """What the legend of each subplot of *plan* says (:func:`~flextool.plot_outputs.legend_helpers.legends_shown`), kept in
+    ``plan.legend_entries``."""
+    if plan.legend_entries is None:
+        from flextool.plot_outputs.plan._render import bar_subplots
+
+        if plan.legend_position == 'shared':
+            plan.legend_entries = [()] * len(plan.subplots)
+        elif plan.chart_type == 'bar':
+            plan.legend_entries = [
+                sub.legend_entries(not plan.grouped_bar_level_names, plan.skip_data_with_only_zeroes, not plan.shared_color_map)
+                for sub in bar_subplots(plan, list(range(len(plan.subplots))))]
+        else:
+            plan.legend_entries = [frozenset(tuple(plan.series[i]) for i in sub.series if plan.series[i]) for sub in plan.subplots]
+    return plan.legend_entries
+
+
+def plan_legend_room(plan: PlotPlan, n_cols: int) -> str:
+    """The legend position that the files of *plan* with *n_cols* subplot columns make room for
+    (:func:`~flextool.plot_outputs.legend_helpers.legend_room`)."""
+    from flextool.plot_outputs.legend_helpers import legend_room
+
+    entries = legend_entries(plan)
+    return legend_room(([entries[i] for i in batch] for batch in plan.file_batches), plan.legend_position, n_cols)
 
 
 def _horizontal_bar_page_height(plan: PlotPlan, file_index: int) -> Callable[[list[int], int], float] | None:
@@ -109,14 +136,23 @@ def _horizontal_bar_page_height(plan: PlotPlan, file_index: int) -> Callable[[li
     shrinks, the rows that do not fit go to pages (:func:`page_to_area`)."""
     if not (plan.chart_type == 'bar' and plan.layout_type == 'bar' and plan.bar_orientation == 'horizontal'):
         return None
-    from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_height
+    from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_height, bar_legend_heights
     from flextool.plot_outputs.subplot_helpers import BarLayoutParams
 
     layout = BarLayoutParams(**plan.layout_params)
     extents = _bar_extents(plan, file_index)
+    entries = [legend_entries(plan)[i] for i in plan.file_batches[file_index]]
     has_xlabel = bool(_file_xlabel(plan, file_index))
     return lambda positions, n_cols: _horizontal_bar_figure_height(
-        layout, [extents[i] for i in positions], n_cols, has_xlabel)
+        layout, [extents[i] for i in positions], n_cols, has_xlabel,
+        bar_legend_heights([entries[i] for i in positions], plan.legend_position, n_cols))
+
+
+def _height_without_note(plan: PlotPlan, max_height_in: float | None) -> float | None:
+    """The height of the plot area without the line on the scenarios left out, when *plan* has one."""
+    from flextool.plot_outputs.subplot_helpers import NOTE_HEIGHT
+
+    return max_height_in - NOTE_HEIGHT if max_height_in is not None and getattr(plan, 'left_out', None) else max_height_in
 
 
 def fit_to_area(
@@ -143,6 +179,7 @@ def fit_to_area(
 
     A plan with ``fixed_layout`` keeps its columns (the drawing width still shrinks, then the area scrolls).
     """
+    max_height_in = _height_without_note(plan, max_height_in)
     spr = max(plan.subplots_per_row, 1)
     if (max_width_in is None and max_height_in is None) or not 0 <= file_index < len(plan.file_batches):
         return AreaFit(spr, None, None)
@@ -156,7 +193,7 @@ def fit_to_area(
         layout = LineLayoutParams(**plan.layout_params)
 
         def width(n: int, drawing: float) -> float:
-            return _line_figure_widths(replace(layout, base_width=drawing), n, plan.legend_position,
+            return _line_figure_widths(replace(layout, base_width=drawing), n, plan_legend_room(plan, n),
                                        has_ylabel)[2]
 
         n_cols = max(min(spr, n_subs), 1)
@@ -176,10 +213,10 @@ def fit_to_area(
         if plan.bar_orientation == 'horizontal':
             def bar_width(n: int, length: float) -> float:
                 return _horizontal_bar_figure_width(replace(layout, base_bar_length=length), n,
-                                                    plan.legend_position, has_ylabel)
+                                                    plan_legend_room(plan, n), has_ylabel)
         else:
             def bar_width(n: int, length: float) -> float:
-                return _vertical_bar_figure_width(layout, _bar_extents(plan, file_index), n, plan.legend_position,
+                return _vertical_bar_figure_width(layout, _bar_extents(plan, file_index), n, plan_legend_room(plan, n),
                                                   has_ylabel)
         if max_width_in is not None:
             while n_cols > 1 and not getattr(plan, 'fixed_layout', False) and \
@@ -215,6 +252,7 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
     """
     if max_height_in is None or getattr(plan, 'fixed_layout', False):
         return plan
+    max_height_in = _height_without_note(plan, max_height_in)
     pages: list[list[int]] = []
     offsets: list[int] = []
     sources: list[int] = []
@@ -229,9 +267,10 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
         if model is not None:
             preferred, height = model
             shortest = min(preferred, MIN_FREE_LENGTH_IN)
-            if n_rows > 1 and height(n_rows, shortest) > max_height_in + 1e-9:
-                rows = next((r for r in range(n_rows - 1, 0, -1) if height(r, shortest) <= max_height_in + 1e-9),
-                            1)
+            # Pages do not help against what one row takes anyway (a legend taller than the area).
+            limit = max(max_height_in, height(1, shortest)) + 1e-9
+            if n_rows > 1 and height(n_rows, shortest) > limit:
+                rows = next(r for r in range(n_rows - 1, 0, -1) if height(r, shortest) <= limit)
                 starts = list(range(0, len(batch), rows * n_cols))
         elif page_height is not None and n_rows > 1:
             # Rows of their own heights: each page takes rows while they fit (at least one).
@@ -259,5 +298,5 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
 
 
 def page_holding(plan: PlotPlan, spec_index: int) -> int:
-    """The file (page) of *plan* that draws subplot *spec_index* of ``effective_plot_specs`` (0 when none does)."""
+    """The file (page) of *plan* that draws the subplot at position *spec_index* of the plan (0 when none does)."""
     return next((f for f, batch in enumerate(plan.file_batches) if spec_index in batch), 0)

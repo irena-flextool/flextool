@@ -614,6 +614,42 @@ def _add_value(db: DatabaseMapping, rec: dict[str, Any], problems: list[str], sh
     )
 
 
+def _known_parameters(db: DatabaseMapping, records: list[dict[str, Any]],
+                      unknown: dict[tuple[str, str], int]) -> list[dict[str, Any]]:
+    """*records* without the values of a parameter the database does not define for their entity class (a
+    misspelled column header): those are counted in *unknown* ``{(class, parameter): values}`` and reported once
+    per column by :func:`_report_unknown_parameters`, not once per cell.  A class the database does not have is
+    left to the entity's own error."""
+    defined: dict[str, frozenset[str] | None] = {}
+    kept = []
+    for rec in records:
+        name, cls = rec.get("param_name"), rec.get("entity_class")
+        if not name or not cls or name in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
+            kept.append(rec)
+            continue
+        if cls not in defined:
+            defined[cls] = (frozenset(d["name"] for d in db.find_parameter_definitions(entity_class_name=cls))
+                            if db.get_item("entity_class", name=cls) else None)
+        if defined[cls] is None or name in defined[cls]:
+            kept.append(rec)
+        else:
+            unknown[(cls, name)] = unknown.get((cls, name), 0) + 1
+    return kept
+
+
+def _report_unknown_parameters(db: DatabaseMapping, unknown: dict[tuple[str, str], int], sheet_name: str,
+                               problems: list[str]) -> None:
+    """One problem per column of *sheet_name* whose header is not a parameter of its class, with the closest
+    defined name: "sheet 'unit_c' column 'exisitng' is not a parameter of unit (did you mean 'existing'?); 29
+    values not imported"."""
+    from flextool.common_utils.did_you_mean import did_you_mean
+
+    for (cls, name), count in unknown.items():
+        names = [d["name"] for d in db.find_parameter_definitions(entity_class_name=cls)]
+        problems.append(f"sheet '{sheet_name}' column '{name}' is not a parameter of {cls}{did_you_mean(name, names)}; "
+                        f"{count} value{'' if count == 1 else 's'} not imported")
+
+
 def _write_sheet(
     sheet: SheetData,
     db: DatabaseMapping,
@@ -683,6 +719,10 @@ def _write_sheet(
 
     # -- Split records into scalars and maps --------------------------------
     scalars, maps = _group_map_records(records)
+    unknown: dict[tuple[str, str], int] = {}
+    scalars = _known_parameters(db, scalars, unknown)
+    maps = _known_parameters(db, maps, unknown)
+    _report_unknown_parameters(db, unknown, sheet.sheet_name, problems)
 
     # -- Entity existence (entity_alternative) ------------------------------
     for rec in scalars:

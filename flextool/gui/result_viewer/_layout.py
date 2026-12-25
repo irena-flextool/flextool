@@ -10,7 +10,8 @@ from tkinter import ttk
 
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.plot_canvas import PlotCanvas
-from flextool.gui.ui_metrics import PLOT_TREE_STYLE
+from flextool.gui.row_colours import style_font
+from flextool.gui.ui_metrics import PLOT_TREE_STYLE, italic_font
 from flextool.gui.result_viewer._helpers import _DISPATCH_VIEWS
 
 
@@ -69,6 +70,15 @@ class LayoutMixin:
 
         self._scenario_listbox.bind("<<ListboxSelect>>", self._on_scenario_selected)
 
+        # The note under the list: the shown result's input file changed after its run (``_update_run_note``), in
+        # italic as that run's row in Executed scenarios.
+        self._run_note = ttk.Label(scen_frame, text="", justify="left",
+                                   font=italic_font(scen_frame, style_font(scen_frame, "TLabel")))
+        self._run_note.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self._run_note.grid_remove()
+        scen_frame.bind("<Configure>", lambda e: self._run_note.configure(wraplength=max(e.width - 12, 50)),
+                        add="+")
+
         # ── Comparison scenarios tree (hidden by default) ────────────
         # A ttk.Treeview with a check column + name column replaces the
         # former list of ttk.Checkbuttons so the user gets the familiar
@@ -108,8 +118,6 @@ class LayoutMixin:
         self._comp_check_ctrl = CheckTreeController(
             self._comp_tree,
             check_column="check",
-            checked_glyph=self._COMP_CHECK_ON,
-            unchecked_glyph=self._COMP_CHECK_OFF,
             on_toggle=self._on_comp_tree_toggled,
         )
         from flextool.gui.tree_reorder import DragReorderController
@@ -183,6 +191,8 @@ class LayoutMixin:
 
         # Canvas click and keyboard bindings
         self._variant_canvas.bind("<Button-1>", self._on_variant_canvas_click)
+        self._variant_canvas.bind("<Motion>", self._on_variant_grid_motion)
+        self._variant_canvas.bind("<Leave>", self._hide_tooltip)
         self._variant_canvas.bind("<FocusIn>", self._on_canvas_focus_in)
         self._variant_canvas.bind("<FocusOut>", lambda e: self._redraw_variant_grid())
         self._variant_canvas.bind("<Left>", self._on_variant_left)
@@ -264,6 +274,10 @@ class LayoutMixin:
             textvariable=self._duration_var, width=6,
         )
         self._duration_spin.grid(row=1, column=1, sticky="w")
+        # Enter ends the edit: the focus goes back to the Plots list, so the next arrow key or S is the viewer's.
+        for widget in (self._duration_spin, self._start_scale):
+            for sequence in ("<Return>", "<KP_Enter>"):
+                widget.bind(sequence, self._focus_plot_tree)
 
         button_row = self._build_colors_and_view_row(time_frame)
         button_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))

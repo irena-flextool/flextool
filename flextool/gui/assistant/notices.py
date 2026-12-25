@@ -42,7 +42,6 @@ from flextool.gui.dialogs._modal_base import (  # noqa: F401
     ModalBase,
     ModalGrab,
     _tk_variables,
-    centre_on,
     install_shield,
     raise_parent,
     retire_variable,

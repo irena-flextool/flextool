@@ -6,13 +6,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pandas as pd
 import yaml
 
 from flextool import project_paths
 from flextool._yaml_file import load_yaml_file
-from flextool.lean_parquet import read_lean_parquet
-from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config, flatten_new_format
+from flextool.plot_outputs.config import PlotConfig, _is_single_config, flatten_new_format, plot_config, unknown_settings
+from flextool.plot_outputs.long_table import LongTable, read_wide_table
+from flextool.plot_outputs.ordering import SCENARIO_LEVEL
 from flextool.gui.result_viewer._helpers import logger
 
 
@@ -64,24 +64,9 @@ class PlotLoadMixin:
             raw = entry.get(sub_config)
             if not isinstance(raw, dict):
                 return None
-        # Filter unknown keys and handle backward-compat alias (same as orchestrator)
-        unknown_keys = [k for k in raw if k not in PLOT_FIELD_NAMES]
-        if unknown_keys:
-            logger.debug(
-                "Plot config '%s': ignoring unknown setting(s): %s",
-                result_key, ", ".join(repr(k) for k in unknown_keys),
-            )
-        filtered = {k: v for k, v in raw.items() if k in PLOT_FIELD_NAMES}
-        if "axis_scale_min_max" in filtered and "axis_bounds" not in filtered:
-            filtered["axis_bounds"] = filtered.pop("axis_scale_min_max")
-        elif "axis_scale_min_max" in filtered:
-            del filtered["axis_scale_min_max"]
-        filtered.pop("variant", None)
-        try:
-            return PlotConfig(**filtered)
-        except TypeError as exc:
-            logger.error("Failed to create PlotConfig for '%s': %s", result_key, exc)
-            return None
+        if unknown := unknown_settings(raw):
+            logger.debug("Plot config '%s': ignoring unknown setting(s): %s", result_key, ", ".join(map(repr, unknown)))
+        return plot_config(raw)
 
     def _load_plot_config(self, result_key: str, sub_config: str) -> PlotConfig | None:
         """Load PlotConfig for a result_key from the active YAML config file."""
@@ -216,11 +201,10 @@ class PlotLoadMixin:
     def _apply_axis_manifest(
         self, plan, result_key: str, sub_config: str,
     ) -> None:
-        """Override a plan's subplot_y_ranges from the shared manifest.
+        """Widen a plan's subplot_y_ranges to the shared manifest's.
 
-        No-op when the manifest is missing or has no matching entry.
-        Safe to call on every render — the override is a cheap dict
-        lookup.  Mutates the plan in place before handing it to
+        A subplot without a matching entry keeps the plan's own range.
+        Safe to call on every render — it is a cheap dict lookup.  Mutates the plan in place before handing it to
         ``build_figure_from_plan`` so the call site doesn't need a new
         parameter.
 
@@ -245,8 +229,6 @@ class PlotLoadMixin:
         if plan is None:
             return
         manifest = self._get_axis_manifest()
-        if manifest is None:
-            return
         active = self._get_axis_active_scenarios()
         if active is None:
             # Non-supported mode (or active-set lookup failed): the
@@ -270,33 +252,42 @@ class PlotLoadMixin:
                 result_key, sub_config, exc_info=True,
             )
 
-    def _load_parquet(self, scenario: str, result_key: str) -> pd.DataFrame | None:
-        """Load a parquet file for the given scenario and result_key.
+    def _result_path(self, scenario: str, result_key: str) -> Path:
+        """The parquet file of the result *result_key* of the scenario folder *scenario*."""
+        return project_paths.parquet_dir(self._project_path) / scenario / f"{result_key}.parquet"
 
-        Per-scenario parquets have 'scenario' as the top column MultiIndex
-        level (added at write time).  Strip it so the DataFrame matches the
-        dimension rules in the plot config.  Caches the last loaded DataFrame.
-        """
-        cache_key = (scenario, result_key)
-        if cache_key == self._parquet_cache_key and self._parquet_cache_df is not None:
-            return self._parquet_cache_df
-        path = project_paths.parquet_dir(self._project_path) / scenario / f"{result_key}.parquet"
-        if not path.exists():
-            return None
-        df = read_lean_parquet(path)
-        if isinstance(df.columns, pd.MultiIndex) and 'scenario' in df.columns.names:
-            df = df.droplevel('scenario', axis=1)
-        self._parquet_cache_key = cache_key
-        self._parquet_cache_df = df
-        return df
+    def _load_table(self, scenario: str, result_key: str) -> LongTable:
+        """The result table *result_key* of the scenario folder *scenario*, as the plot configurations of one scenario
+        describe it: without the ``scenario`` level that the file has above its own column levels."""
+        table = read_wide_table(self._result_path(scenario, result_key))
+        if len(table.labels.column_levels) > 1:
+            table = table.without_column_level(SCENARIO_LEVEL)
+        return table.long()
 
-    def _load_break_times(self, scenario: str) -> "pd.MultiIndex | None":
+    def _load_break_times(self, scenario: str) -> list[tuple[str, str]] | None:
         """The scenario's timeline break steps ``(period, time)``, cached per scenario; ``None`` when none."""
-        if scenario in self._break_times_cache:
-            return self._break_times_cache[scenario]
-        from flextool.plot_outputs.format_helpers import load_timeline_breaks
+        if scenario not in self._break_times_cache:
+            from flextool.plot_outputs.format_helpers import load_timeline_breaks
 
-        breaks = load_timeline_breaks(project_paths.parquet_dir(self._project_path) / scenario)
-        result = breaks if len(breaks) else None
-        self._break_times_cache[scenario] = result
-        return result
+            self._break_times_cache[scenario] = load_timeline_breaks(
+                project_paths.parquet_dir(self._project_path) / scenario) or None
+        return self._break_times_cache[scenario]
+
+    def _member_dirs(self, scenarios: list[str]) -> dict[str, Path]:
+        """The result folder of each of *scenarios*."""
+        return {scenario: project_paths.parquet_dir(self._project_path) / scenario for scenario in scenarios}
+
+    def _load_period_weights(self, scenarios: list[str]):
+        """The years each period represents (``years_represented__d``) in the scenario folders *scenarios*, as the
+        'y' / 'z' plot rules take them (:func:`~flextool.plot_outputs.dimension_rules.period_weights`), or ``None`` when no
+        scenario has the table (each period is then one year); a table that cannot be read is an error.  A single-scenario plot takes its scenario's weights.  Cached
+        per scenario list."""
+        key = tuple(scenarios)
+        if key not in self._period_weights_cache:
+            from flextool.plot_outputs.dimension_rules import period_weights
+            from flextool.plot_outputs.orchestrator import YEARS_TABLE
+            from flextool.scenario_comparison.plan_union import union_raw_data
+
+            self._period_weights_cache[key] = period_weights(
+                union_raw_data(self._member_dirs(scenarios), YEARS_TABLE, required=True))
+        return self._period_weights_cache[key]

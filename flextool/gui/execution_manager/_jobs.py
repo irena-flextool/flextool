@@ -25,7 +25,7 @@ class JobType(Enum):
     CONVERSION = auto()     # xlsx → sqlite pre-conversion
     OUTPUT_ACTION = auto()  # output generation (plots, Excel, CSV, comparison)
     OLD_CONVERT = auto()    # old FlexTool 2.0 import
-    MIGRATION = auto()      # database schema / data version migration
+    MIGRATION = auto()      # database schema / data version migration, extensions added
     UPDATE = auto()         # FlexTool self-update (git pull / pip upgrade)
     DB_EDITOR = auto()      # Spine DB Editor launch (recorded only on failure)
     ENV_REPAIR = auto()     # native-library compatibility fix (polars compat runtime, highspy pin)
@@ -86,6 +86,11 @@ class ExecutionJob:
     # The run folder whose _run_status.json / _run.log this job's engine writes, set when the engine's marker
     # arrives (its record says "running" from then on): the main window refreshes its executed list once then.
     run_record_folder: Path | None = None
+    # The first lines of the run's warnings that change what the model did (``run_record.model_warnings``), read
+    # when a successful run's record is finished: the job row is orange.
+    model_warnings: tuple[str, ...] = ()
+    # Whether the job's log already ends with why the window stopped it.
+    stop_noted: bool = False
     # Set by the job's worker thread as its very last step, after the run record is finished and the job's
     # output folder is free again.  ``cleanup`` waits for it.
     worker_done: threading.Event = field(default_factory=threading.Event)

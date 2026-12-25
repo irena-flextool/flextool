@@ -655,7 +655,7 @@ The file is UTF-8 with `,` between columns. Excel with a Finnish (or other `;`) 
 
 ### Sharing a project
 
-`flextool-project` writes a project to one file, checks such a file and imports it (the FlexTool window does the same from **Manage projects… → Export… / Import…**).
+`flextool-project` writes a project to one file, checks such a file and imports it (the FlexTool window does the same from **Projects… → Export… / Verify… / Import…**).
 
 ```bash
 flextool-project export UAE_ref --results WOM_1,WEM_1 -o UAE_ref.flextool.zip
@@ -735,7 +735,7 @@ times can differ a little from that project's runs in the window.
 Plots are off in the timed runs by default because they are the slowest part of a small model's run and an
 exercise does not need them: participants see every plot in the result viewer, which draws them from the results.
 Switch them off for an exercise project with the **Auto-gen** tick of **Scenario pngs** in the FlexTool window
-(see [Outputs](flextool_gui_interface.md#outputs-unified-table); the tick is saved in the project's
+(see [File outputs](flextool_gui_interface.md#file-outputs); the tick is saved in the project's
 `settings.yaml`, so a shared project keeps it), with `--write-methods parquet` on `flextool-run`, or with
 `output-plot` in the Spine Toolbox settings database.
 

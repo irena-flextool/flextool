@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import ttk
 
-from flextool.gui.check_tree import CheckTreeController
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON, CheckTreeController
 from flextool.gui.config_parser import parse_plot_configs
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
@@ -14,6 +14,7 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.data_models import PlotSettings, ProjectSettings
 from flextool.gui.execution_manager._commands import plot_config_path
 from flextool.gui.settings_io import save_project_settings
+from flextool.gui.text_fields import accept_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ class _PlotSection:
         self._start_var = tk.StringVar(value=str(settings.start_time))
         start_entry = ttk.Entry(self.frame, textvariable=self._start_var, width=10)
         start_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=(0, 4))
-        _register_int_validation(start_entry)
+        accept_numbers(start_entry)
 
         # ── Duration ───────────────────────────────────────────────
         row = 1
@@ -88,7 +89,7 @@ class _PlotSection:
         self._duration_var = tk.StringVar(value=str(settings.duration))
         dur_entry = ttk.Entry(self.frame, textvariable=self._duration_var, width=10)
         dur_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=(0, 4))
-        _register_int_validation(dur_entry)
+        accept_numbers(dur_entry)
 
         # ── Config file selector ───────────────────────────────────
         row = 2
@@ -184,17 +185,11 @@ class _PlotSection:
         self._config_check_ctrl = CheckTreeController(
             self._config_tree,
             check_column="check",
-            checked_glyph=self._CHECK_ON,
-            unchecked_glyph=self._CHECK_OFF,
         )
 
         self._populate_configs()
 
     # ── Public helpers ────────────────────────────────────────────
-
-    # Unicode checkbox characters (same as main window)
-    _CHECK_ON = "\u25a0"   # ■
-    _CHECK_OFF = "\u25a1"  # □
 
     def collect(self) -> PlotSettings:
         """Return a ``PlotSettings`` built from the current widget state."""
@@ -204,7 +199,7 @@ class _PlotSection:
         active: list[str] = []
         for item in self._config_tree.get_children():
             values = self._config_tree.item(item, "values")
-            if values and values[0] == self._CHECK_ON:
+            if values and values[0] == CHECK_ON:
                 active.append(values[1])
         dispatch = self._dispatch_var.get() if self._dispatch_var is not None else self._settings.dispatch_plots
         return PlotSettings(
@@ -236,9 +231,9 @@ class _PlotSection:
 
         for name in config_names:
             if is_same_file and saved_active:
-                check = self._CHECK_ON if name in saved_active else self._CHECK_OFF
+                check = CHECK_ON if name in saved_active else CHECK_OFF
             else:
-                check = self._CHECK_ON
+                check = CHECK_ON
             self._config_tree.insert("", "end", values=(check, name))
 
     def _on_change_config(self) -> None:
@@ -323,7 +318,6 @@ class PlotDialog(tk.Toplevel):
 
         # ── Dialog size ──────────────────────────────────────────
         # One section now (was two side-by-side), so roughly half-width.
-        self.geometry(f"{cw * 104}x{lh * 42}")
         self.resizable(True, True)
         self.minsize(cw * 76, lh * 28)
 
@@ -332,17 +326,9 @@ class PlotDialog(tk.Toplevel):
         # Close via window-manager "X"
         self.protocol("WM_DELETE_WINDOW", self._on_ok)
 
-        # Centre on parent
-        self.update_idletasks()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        w = self.winfo_width()
-        h = self.winfo_height()
-        x = px + (pw - w) // 2
-        y = py + (ph - h) // 2
-        self.geometry(f"+{x}+{y}")
+        # Centre on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, cw * 104, lh * 42, near=parent)
 
         # Block until closed
         parent.wait_window(self)
@@ -451,16 +437,3 @@ def _parse_int(text: str, fallback: int) -> int:
         return max(0, value)
     except (ValueError, TypeError):
         return fallback
-
-
-def _register_int_validation(entry: ttk.Entry) -> None:
-    """Register a validation callback that only allows digits."""
-    vcmd = (entry.winfo_toplevel().register(_validate_int), "%P")
-    entry.configure(validate="key", validatecommand=vcmd)
-
-
-def _validate_int(new_value: str) -> bool:
-    """Return ``True`` if *new_value* is empty or consists entirely of digits."""
-    if new_value == "":
-        return True
-    return new_value.isdigit()

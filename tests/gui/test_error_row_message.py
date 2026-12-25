@@ -45,6 +45,8 @@ class _Host(tk.Frame):
     _open_row_message = MainWindow._open_row_message
     _on_input_source_motion = MainWindow._on_input_source_motion
     _hide_input_status_tip = MainWindow._hide_input_status_tip
+    _show_row_tip = MainWindow._show_row_tip
+    _hide_row_tip = MainWindow._hide_row_tip
 
     def __init__(self, top: tk.Toplevel, folder: Path, store: Path) -> None:
         super().__init__(top)
@@ -63,7 +65,7 @@ class _Host(tk.Frame):
             self.input_sources_tree.insert("", "end", iid=_iid(name), values=("", name, number, "✗" if tag else "✓"),
                                            tags=(tag,) if tag else ())
             sources.append(SimpleNamespace(name=name, number=number, frozen_note="", version_mark="", key=_iid(name),
-                                           external_rel_path=None))
+                                           external_rel_path=None, newer_version=None))
         self.input_source_mgr = SimpleNamespace(
             _sources=sources, _last_ghosts=[], resolve_path=lambda s: folder / s.name,
             source_by_key=lambda key: next((s for s in sources if s.key == key), None))

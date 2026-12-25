@@ -16,13 +16,15 @@ from flextool.gui.settings_io import (
     solver_defaults_notice,
 )
 from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
-from flextool.gui.dialogs.project_dialog import PROJECT_JOBS_RUNNING
+from flextool.gui.dialogs.project_dialog import PROJECT_EDITOR_OPEN, PROJECT_JOBS_RUNNING
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
 from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
 from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.dialogs import message_box
+from flextool.gui.main_window._source_actions import status_glyph
 from flextool.gui.main_window._helpers import (
+    LOCK_CHECK_MS,
     STATUS_EDITING,
     STATUS_OK,
     _DOCS_EXECUTION,
@@ -61,6 +63,11 @@ class ProjectMixin:
         elif not self.current_project:
             self.project_combo.set("")
 
+    def _place_project_combo(self) -> None:
+        """Start the project drop-down after the "Project:" label's text (they share column 0); again after a font
+        size change, which makes the label wider."""
+        self.project_combo.grid_configure(padx=(max(60, self._project_label.winfo_reqwidth() + 5), 5))
+
     def _fit_project_combo_height(self) -> None:
         """The project dropdown's ``postcommand``: as many rows as fit on the monitor (``fit_combobox_height``)."""
         from flextool.gui.ui_metrics import fit_combobox_height
@@ -82,6 +89,9 @@ class ProjectMixin:
 
         if self._project_jobs_running(self.current_project):
             message_box.tell(self, "Wait for the runs to finish", PROJECT_JOBS_RUNNING)
+            return
+        if self._project_editor_open(self.current_project):
+            message_box.tell(self, "Close the database editor first", PROJECT_EDITOR_OPEN)
             return
 
         new_name = simpledialog.askstring(
@@ -128,6 +138,7 @@ class ProjectMixin:
             self._assistant.ensure_open(self.current_project)
             return
 
+        self._project_renamed(self.current_project, new_name)
         # Update global settings if the renamed project was the recent one
         if self.global_settings.recent_project == self.current_project:
             self.global_settings.recent_project = new_name
@@ -149,6 +160,8 @@ class ProjectMixin:
             self, current_project=self.current_project,
             before_project_change=self._before_project_change,
             jobs_running=self._project_jobs_running,
+            editor_open=self._project_editor_open,
+            on_renamed=self._project_renamed,
         )
 
         # The open project under the name the dialog left it with (it may
@@ -223,6 +236,20 @@ class ProjectMixin:
         self._xlsx_converting_sources.clear()
         self._xlsx_conversion_queue.clear()
         self._xlsx_pending_scenarios.clear()
+
+    def _project_editor_open(self, name: str) -> bool:
+        """Whether a database in project *name*'s folder is open in the database editor (a session this window
+        launched or found): a rename would leave that editor on a path that is gone."""
+        return bool(self.db_editor_mgr.running_under(get_projects_dir() / name))
+
+    def _project_renamed(self, old: str, new: str) -> None:
+        """Project *old* is now *new*: the databases of its folder already warned about as newer than this
+        FlexTool stay warned under their new paths (one warning per database in a session)."""
+        projects = get_projects_dir().resolve()
+        old_root, new_root = projects / old, projects / new
+        moved = {(path, version) for path, version in self._newer_warned if path.is_relative_to(old_root)}
+        self._newer_warned -= moved
+        self._newer_warned |= {(new_root / path.relative_to(old_root), version) for path, version in moved}
 
     def _project_jobs_running(self, name: str) -> bool:
         """Whether project *name* has running or pending execution jobs (only the open project can)."""
@@ -462,6 +489,8 @@ class ProjectMixin:
 
         self._clear_all_lists()
         self._show_project_lists(True)
+        # Editors left open over a FlexTool restart (or started by the user) count as open ones.
+        self.db_editor_mgr.redetect(self._project_databases())
         self._refresh_input_sources(trigger="project_open")
         self._refresh_executed_scenarios()
 
@@ -680,11 +709,19 @@ class ProjectMixin:
 
     # ── Periodic lock file checking ───────────────────────────────────
 
+    def _project_databases(self) -> list[Path]:
+        """The sqlite input sources of the open project (as :meth:`InputSourceManager.resolve_path` gives them)."""
+        mgr = self.input_source_mgr
+        if mgr is None:
+            return []
+        return [path for source in mgr.scan_input_sources()
+                if (path := mgr.resolve_path(source)).suffix.lower() == ".sqlite"]
+
     def _start_lock_check_timer(self) -> None:
         """Start (or restart) the periodic lock file check timer."""
         if self._lock_check_timer_id is not None:
             self.after_cancel(self._lock_check_timer_id)
-        self._lock_check_timer_id = self.after(5000, self._check_lock_files)
+        self._lock_check_timer_id = self.after(LOCK_CHECK_MS, self._check_lock_files)
 
     def _check_lock_files(self) -> None:
         """Periodically check lock file status for existing input sources.
@@ -709,14 +746,8 @@ class ProjectMixin:
             if not filepath.exists():
                 continue
 
-            is_locked = self.input_source_mgr._check_lock(filepath)
-            # For sqlite files, also check if a tracked editor process is running
-            if (
-                not is_locked
-                and filepath.suffix.lower() == ".sqlite"
-                and self.db_editor_mgr.is_editor_running(filepath)
-            ):
-                is_locked = True
+            # A lock file, or (sqlite) a database editor FlexTool knows of
+            is_locked = self.input_source_mgr._check_lock(filepath) or self._open_in_database_editor(source)
             # Also treat sources being pre-converted as locked
             if not is_locked and filepath in self._xlsx_converting_sources:
                 is_locked = True
@@ -724,8 +755,9 @@ class ProjectMixin:
                 self.input_sources_tree.set(item, "status", STATUS_EDITING)
                 changed = True
             elif not is_locked and old_status_char == STATUS_EDITING:
-                # Lock was released -- mark as OK (will be verified on next full refresh)
-                self.input_sources_tree.set(item, "status", STATUS_OK)
+                # Lock released: the status of the latest refresh (an editing one shows OK until the next refresh)
+                glyph = status_glyph(source)
+                self.input_sources_tree.set(item, "status", STATUS_OK if glyph == STATUS_EDITING else glyph)
                 changed = True
 
         if changed:
@@ -734,7 +766,7 @@ class ProjectMixin:
             self._update_available_scenario_tags()
 
         # Re-schedule
-        self._lock_check_timer_id = self.after(5000, self._check_lock_files)
+        self._lock_check_timer_id = self.after(LOCK_CHECK_MS, self._check_lock_files)
 
     # ── Button enable/disable during operations ───────────────────────
 

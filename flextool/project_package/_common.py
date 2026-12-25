@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from flextool import project_paths
+from flextool import _solver_config_source, project_paths
 from flextool._yaml_file import load_yaml_file
 from flextool.safe_names import windows_component_problem as component_problem  # the one copy of the Windows rules
 
@@ -31,7 +31,7 @@ INPUT_DIR = "input_sources"
 RESULTS_DIR = project_paths.PARQUET
 SOLVER_CONFIG_DIR = "solver_config"
 #: The suffix of a shipped option file kept back for the user to check (:func:`settle_shipped_solver_config`).
-HELD_SUFFIX = ".review"
+HELD_SUFFIX = _solver_config_source.HELD_SUFFIX
 
 #: ``settings.yaml`` keys that belong to one machine: left out of a package.
 DROPPED_SETTINGS = ("execution_limits", "max_workers", "scenario_resource_history", "external_refs")
@@ -320,10 +320,18 @@ def _files_under(folder: Path) -> list[Path]:
     return sorted(p for p in folder.rglob("*") if p.is_file() and not _is_lock_or_journal(p.name))
 
 
-def _input_files(project_dir: Path) -> list[Path]:
-    """The files under ``input_sources/`` a package carries: all but the test copies of a FlexTool test build
-    (``project_paths.is_test_copy``), in every build."""
-    return [p for p in _files_under(project_dir / INPUT_DIR) if not project_paths.is_test_copy(p)]
+def _input_files(project_dir: Path) -> tuple[list[Path], list[Path]]:
+    """``(carried, left out)``: the files under ``input_sources/`` a package carries, its input sources (the files
+    directly in it with an input-source extension, ``project_paths.INPUT_SUFFIXES``, that are neither a backup,
+    ``project_paths.is_backup``, nor a test copy of a FlexTool test build, ``project_paths.is_test_copy``, in every
+    build), and the other files there, which it leaves out."""
+    folder = project_dir / INPUT_DIR
+    carried, left_out = [], []
+    for path in _files_under(folder):
+        source = (path.parent == folder and path.suffix.lower() in project_paths.INPUT_SUFFIXES
+                  and not project_paths.is_backup(path) and not project_paths.is_test_copy(path))
+        (carried if source else left_out).append(path)
+    return carried, left_out
 
 
 def _folder_bytes(folder: Path) -> int:

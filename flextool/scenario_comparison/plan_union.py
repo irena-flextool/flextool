@@ -17,22 +17,24 @@ Two helpers live here:
   from a single-mode one by inserting ``s`` + ``scenario_rule`` into the
   column part of ``index_types``/``rules`` and merging in
   ``comparison_overrides``.
-* :func:`union_raw_data` — reads each viewer scenario's raw result parquet
-  and unions them with ``scenario`` as the outermost column-MultiIndex
-  level, so the derived config can be applied via the standard
-  ``compute_live_plan`` pipeline.
+* :func:`union_raw_data` — reads each compared scenario's result parquet
+  and puts them side by side with ``scenario`` as the outermost column
+  level, so the derived config can be applied as to a single result.
 """
 from __future__ import annotations
 
 import dataclasses
 import logging
+from collections import Counter, deque
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-import pandas as pd
+import polars as pl
 
-from flextool import project_paths
-from flextool.lean_parquet import read_lean_parquet
+from flextool.plot_outputs.long_table import LongTable, TableLabels, WideTable, read_wide_table
+from flextool.plot_outputs.ordering import SCENARIO_LEVEL, TIME_LEVELS, merged_rows
 
 
 logger = logging.getLogger(__name__)
@@ -77,7 +79,7 @@ def derive_comparison_config(single_cfg: Any) -> Any:
     so we prepend ``s`` to ``index_types``'s column part and prepend
     ``scenario_rule`` to the rules string's column part.  The single-mode
     rules string is otherwise unchanged, which means
-    ``_apply_dimension_rules`` will reshape the data exactly as it does in
+    ``dimension_rules.apply_dimension_rules`` will reshape the data exactly as it does in
     single mode, with one extra column dim representing scenario.
 
     ``comparison_overrides`` (also on the single config) provides per-mode
@@ -148,7 +150,7 @@ def derive_comparison_config(single_cfg: Any) -> Any:
         row_rules, col_rules = rules.split("_", 1)
 
         # If the single rules already name 'scenario' in the col part (e.g.
-        # ``[d_s, s_b]`` for a costs-by-scenario chart that's the same shape
+        # ``[p_s, s_b]`` for a costs-by-scenario chart that's the same shape
         # in both modes), don't auto-prepend another ``s`` — the existing rule
         # for scenario stands.  ``scenario_rule`` is required to mark the
         # config as comparison-renderable, but its value is unused on this
@@ -186,50 +188,147 @@ def derive_comparison_config(single_cfg: Any) -> Any:
 
 
 def union_raw_data(
-    project_path: Path,
-    scenarios: list[str],
+    member_dirs: Mapping[str, Path],
     result_key: str,
-) -> pd.DataFrame | None:
-    """Read each scenario's raw result parquet and union them.
+    merges: RowMerges | None = None,
+    shown: Collection[str] | None = None,
+    required: bool = False,
+) -> LongTable | None:
+    """The result *result_key* of the compared scenarios side by side, the scenario as the outermost column level.
 
-    Each per-scenario raw parquet at ``output_parquet/<scenario>/<rk>.parquet``
-    already carries a ``scenario`` column-MultiIndex level (added at write
-    time); we drop that local level and re-concat across scenarios with the
-    **viewer-supplied** scenario name as the new outermost ``scenario``
-    level.  This handles the case where a scenario folder name differs from
-    the embedded scenario name (e.g. sensitivity replicas where the folder
-    is ``scenario_test_6h_2`` but the embedded name is ``scenario_test_6h``).
+    *member_dirs*: the result folder of each scenario.  The name of the folder is the scenario's label (``scenario_key``), not
+    the scenario name in its files, so two folders with results of one scenario stay apart.  A scenario without the table
+    is left out; ``None`` when none has it.  A scenario whose table cannot stand beside the others' (:func:`common_levels`) or
+    cannot be read is left out too, and named in ``left_out`` of the table, which the plots show under their title.
 
-    Returns ``None`` when no raw parquet exists for any of *scenarios*.
-    Missing files for a subset are silently skipped — the union proceeds
-    with whatever is present.
+    The rows are those of all scenarios in one order that keeps the order of every scenario (:class:`RowMerges`), and every
+    scenario has a cell at every row: an empty one where it does not have the row.  *shown*: only the columns of these
+    scenarios, on the rows of all.  *merges*: the row orders merged for other tables of the comparison, to reuse.
+    *required*: a table that cannot be read or stand beside the others is an error.
     """
-    pieces: list[pd.DataFrame] = []
-    found: list[str] = []
-    for s in scenarios:
-        path = project_paths.parquet_dir(project_path) / s / f"{result_key}.parquet"
+    read: dict[str, WideTable] = {}
+    unreadable = []
+    for scenario, folder in member_dirs.items():
+        path = Path(folder) / f"{result_key}.parquet"
         if not path.is_file():
             continue
         try:
-            df = read_lean_parquet(path)
+            piece = read_wide_table(path)
         except Exception as exc:  # noqa: BLE001
+            if required:
+                raise
             logger.warning("union_raw_data: failed to read %s: %s", path, exc)
+            unreadable.append(scenario)
             continue
-        # Strip the embedded scenario level so the keys=... we set below is
-        # the only authoritative scenario label.  Two cases:
-        #  * MultiIndex columns with a 'scenario' level → droplevel.
-        #  * Single-level Index named 'scenario' (e.g. costs_discounted_p_,
-        #    a category × scenario table) → squeeze to a Series so concat
-        #    below adds 'scenario' as the only column level (otherwise the
-        #    inner unnamed level lingers and breaks rules like ``s_b``).
-        if isinstance(df.columns, pd.MultiIndex) and "scenario" in df.columns.names:
-            df = df.droplevel("scenario", axis=1)
-        elif (not isinstance(df.columns, pd.MultiIndex)
-              and df.columns.name == "scenario"
-              and len(df.columns) == 1):
-            df = df.iloc[:, 0]  # Series with the row index preserved
-        pieces.append(df)
-        found.append(s)
-    if not pieces:
+        levels = tuple(level for level in piece.labels.column_levels if level != SCENARIO_LEVEL)
+        columns = piece.labels.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(SCENARIO_LEVEL, *levels)
+        read[scenario] = replace(piece, labels=replace(piece.labels, column_levels=tuple(columns.columns), columns=columns))
+    if not read:
         return None
-    return pd.concat(pieces, axis=1, keys=found, names=["scenario"])
+    (row_levels, column_levels), others = common_levels(
+        {scenario: (piece.labels.row_levels, piece.labels.column_levels) for scenario, piece in read.items()})
+    if others:
+        message = f"{result_key}: {LEFT_OUT.format(', '.join(others))}"
+        if required:
+            raise ValueError(message)
+        logger.warning(message)
+    # A scenario of another FlexTool version may name a level differently, or have the levels in another order.
+    pieces: dict[str, WideTable] = {}
+    for scenario, piece in read.items():
+        if scenario not in others:
+            rows, columns = (labels.rename(matched_levels(labels.columns, levels)).select(levels) for labels, levels in
+                             ((piece.labels.rows, row_levels), (piece.labels.columns, column_levels)))
+            pieces[scenario] = WideTable(TableLabels(row_levels, column_levels, rows, columns), piece.values)
+
+    labels = [piece.labels.rows for piece in pieces.values()]
+    rows, aligned = labels[0], all(other.equals(labels[0]) for other in labels[1:])
+    if not aligned:
+        rows = (RowMerges() if merges is None else merges).merged(labels, result_key)
+    drawn = [piece for scenario, piece in pieces.items() if shown is None or scenario in shown]
+    if not drawn:
+        return None
+    values = []
+    for i, piece in enumerate(drawn):
+        part = piece.values if aligned else rows.join(
+            pl.concat([piece.labels.rows, piece.values], how="horizontal"), on=rows.columns, how="left",
+            maintain_order="left").select(piece.values.columns)
+        values.append(part.rename({name: f"{i}_{j}" for j, name in enumerate(part.columns)}))
+    columns = pl.concat([piece.labels.columns for piece in drawn])
+    table = WideTable(TableLabels(row_levels, column_levels, rows, columns), pl.concat(values, how="horizontal")).long()
+    return replace(table, left_out=tuple(
+        (why, tuple(names)) for why, names in (("other dimensions", others), ("cannot be read", unreadable)) if names))
+
+
+#: What is said of the scenarios (``{}``) whose table cannot stand beside the others'.
+LEFT_OUT = "left out {}, whose table has another number of dimensions than that of the other scenarios"
+
+
+def common_levels(levels: Mapping[str, tuple[Sequence, Sequence]]) -> tuple[tuple[tuple, tuple], list[str]]:
+    """The levels ``(row levels, column levels)`` under which the scenarios' tables of one result stand side by side, and the
+    scenarios that cannot, given the *levels* of each: those with another number of levels than most scenarios have.  The
+    names and their order are the most frequent among the others.  Only a tie depends on the order of the scenarios: then
+    the first counts."""
+    levels = {scenario: (tuple(rows), tuple(columns)) for scenario, (rows, columns) in levels.items()}
+
+    def size(of: tuple[tuple, tuple]) -> tuple[int, int]:
+        return len(of[0]), len(of[1])
+
+    usual = Counter(map(size, levels.values())).most_common(1)[0][0]
+    left_out = [scenario for scenario, of in levels.items() if size(of) != usual]
+    return Counter(of for of in levels.values() if size(of) == usual).most_common(1)[0][0], left_out
+
+
+def matched_levels(own: Sequence, common: Sequence) -> dict:
+    """For each of the levels *own* the one of the levels *common* (as many) that it is: the level of the same name, and of the
+    remaining ones that in the same place among them."""
+    left = iter([level for level in common if level not in own])
+    return {level: level if level in common else next(left) for level in own}
+
+
+class _Merge(NamedTuple):
+    """The merged row order of the scenarios' row labels *pieces*: the *rows*, and those whose time-like labels the scenarios
+    order differently."""
+
+    pieces: list[pl.DataFrame]
+    rows: pl.DataFrame
+    contradicted: list[tuple]
+
+
+class RowMerges:
+    """The row orders merged last in one comparison, at most *keep*.  Its tables mostly have the same few (its steps, its
+    periods), and the merge of long timelines takes much longer than telling that they are the same.  A merge holds the
+    labels of all its rows, so the owner is the comparison run or the result viewer, not the module."""
+
+    def __init__(self, keep: int = 8) -> None:
+        self._last: deque[_Merge] = deque(maxlen=keep)
+        self._logged: set[str] = set()
+
+    def __len__(self) -> int:
+        return len(self._last)
+
+    def clear(self) -> None:
+        self._last.clear()
+        self._logged.clear()
+
+    def merged(self, pieces: list[pl.DataFrame], name: str) -> pl.DataFrame:
+        """The rows of the scenarios' tables of the result *name* (the row labels *pieces*, as text) in one order that keeps
+        the order of every scenario: a common step stands at the same place for all, and a step that only some scenarios have
+        at its place in the timeline (:func:`~flextool.plot_outputs.ordering.merged_rows`).  Rows that the scenarios order
+        differently are in the order first seen, with a log line (one per result)."""
+        merge = next((m for m in self._last if len(m.pieces) == len(pieces) and all(map(_same, m.pieces, pieces))), None)
+        if merge is None:
+            levels = pieces[0].columns
+            rows, contradicted = merged_rows([piece.rows() for piece in pieces])
+            # A row of n labels says where the orders part: at the level n.  Only time-like levels have an order to contradict.
+            merge = _Merge(pieces, pl.DataFrame(rows, schema=dict.fromkeys(levels, pl.String), orient="row"),
+                           [row for row in contradicted if levels[len(row) - 1].lower() in TIME_LEVELS])
+            self._last.append(merge)
+        if merge.contradicted and name not in self._logged:
+            self._logged.add(name)
+            logger.warning("%s: the compared scenarios have some rows in different orders (%s ...): they are shown in the "
+                           "order first seen", name, ", ".join(" | ".join(row) for row in merge.contradicted[:3]))
+        return merge.rows
+
+
+def _same(a: pl.DataFrame, b: pl.DataFrame) -> bool:
+    return a.columns == b.columns and a.equals(b)

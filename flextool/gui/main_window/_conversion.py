@@ -331,9 +331,7 @@ class ConversionMixin:
         mgr.append_stdout(job.job_id, " ".join(import_cmd))
         mgr.append_stdout(job.job_id, "")
 
-        self._open_or_raise_execution_window()
-        if self.execution_window is not None:
-            self.execution_window.select_job(job.job_id)
+        self._show_job(job.job_id)
 
         def _worker() -> None:
             import shutil as _shutil
@@ -486,9 +484,7 @@ class ConversionMixin:
         self.execution_mgr.append_stdout(job.job_id, cmd_str)
         self.execution_mgr.append_stdout(job.job_id, "")
 
-        self._open_or_raise_execution_window()
-        if self.execution_window is not None:
-            self.execution_window.select_job(job.job_id)
+        self._show_job(job.job_id)
 
         mgr = self.execution_mgr  # capture for thread
         from flextool.update_flextool import (
@@ -603,9 +599,7 @@ class ConversionMixin:
         if intro:
             mgr.append_stdout(job.job_id, intro)
 
-        self._open_or_raise_execution_window()
-        if self.execution_window is not None:
-            self.execution_window.select_job(job.job_id)
+        self._show_job(job.job_id)
 
         cwd_str = str(cwd) if cwd is not None else None
 
@@ -687,8 +681,7 @@ class ConversionMixin:
         self._xlsx_converting_sources = {path for _, path in queue}
         self._update_available_scenario_tags()
 
-        # Show progress in the execution window
-        self._open_or_raise_execution_window()
+        self._show_job()
         self._xlsx_convert_next()
 
     def _xlsx_convert_next(self) -> None:
@@ -736,9 +729,7 @@ class ConversionMixin:
         self.execution_mgr.append_stdout(job.job_id, " ".join(cmd))
         self.execution_mgr.append_stdout(job.job_id, "")
 
-        self._open_or_raise_execution_window()
-        if self.execution_window is not None:
-            self.execution_window.select_job(job.job_id)
+        self._show_job(job.job_id)
 
         # The worker keeps the manager it started with: "Stop and switch" drops the window's, and its late
         # completion is then ignored (_xlsx_one_source_finished).
@@ -791,12 +782,10 @@ class ConversionMixin:
 
         if success:
             if scenarios:
-                added = self.execution_mgr.add_jobs(scenarios)
+                self.execution_mgr.add_jobs(scenarios)
                 self.execution_mgr.start()
                 self._update_execution_menu_style()
-                self._open_or_raise_execution_window()
-                if added and self.execution_window is not None:
-                    self.execution_window.select_job(added[-1].job_id)
+                self._show_job()
         else:
             message_box.tell(
                 self, "The conversion failed, so the scenarios were not run",

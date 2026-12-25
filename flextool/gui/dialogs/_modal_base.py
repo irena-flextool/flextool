@@ -38,18 +38,6 @@ def install_shield(toplevel: tk.Misc) -> None:
         toplevel.bind(sequence, lambda _e: "break")
 
 
-def centre_on(dialog: tk.Toplevel, parent: tk.Misc) -> None:
-    """Place *dialog* in the middle of *parent* (``main_window``'s dialogs do the same)."""
-    try:
-        dialog.update_idletasks()
-        px, py = parent.winfo_rootx(), parent.winfo_rooty()
-        pw, ph = parent.winfo_width(), parent.winfo_height()
-        dw, dh = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
-        dialog.geometry(f"+{max(0, px + (pw - dw) // 2)}+{max(0, py + (ph - dh) // 2)}")
-    except tk.TclError:
-        pass
-
-
 def raise_parent(parent: tk.Misc) -> None:
     """Show *parent* again when it is minimised, and raise it, before a dialog of it opens."""
     try:
@@ -63,6 +51,23 @@ def raise_parent(parent: tk.Misc) -> None:
 
 #: The started, not yet released :class:`ModalGrab` objects, oldest first (Tk thread only).
 _ACTIVE: list[ModalGrab] = []
+
+
+def modal_dialog_open() -> bool:
+    """Whether a modal dialog (a started :class:`ModalGrab`) is open."""
+    return bool(_ACTIVE)
+
+
+def lift_open_dialogs() -> None:
+    """Raise the open modal dialogs, oldest first, so the newest is on top: a window that opened over them (the
+    Execution window, for a job one of them started) must not hide the dialog the user works in."""
+    for grab in list(_ACTIVE):
+        dialog = grab.dialog
+        try:
+            if dialog is not None and dialog.winfo_exists():
+                dialog.lift()
+        except tk.TclError:
+            pass
 
 
 class ModalGrab:
@@ -237,8 +242,11 @@ class ModalBase(tk.Toplevel):
         return None
 
     def show(self) -> None:
-        """Centre, map and take the grab (callers build the content first)."""
-        centre_on(self, self._parent)
+        """Centre on the parent inside the screen (:func:`~flextool.gui.ui_metrics.fit_to_screen`), map and take the
+        grab (callers build the content first)."""
+        from flextool.gui.ui_metrics import fit_to_screen
+
+        fit_to_screen(self, near=self._parent)
         self.deiconify()
         self.lift()
         if self.modal:

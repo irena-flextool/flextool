@@ -3,8 +3,9 @@
 By hand:
 * ``ensure_runtime_files`` (stubbed: says "solver option files", then waits for the test) runs on a worker after
   the window is shown: the window is viewable while it waits; after half a second a line at the bottom names the
-  step; when it ends the line goes.  (Before: it ran inside the window's constructor, 10 s or more on a first start
-  with no window.)
+  step; when it ends the line says "…(first start): done." and goes after a while (0.3 s here).  (Before: it ran
+  inside the window's constructor, 10 s or more on a first start with no window; then the line went without "done".)
+* Refresh says "Refreshed hh:mm:ss" in the same line, at the time of the press.
 * Closing the window while it runs waits for it to end (a database cut off half-written would stay broken).
 * A saved main-window size of height 700 for this monitor layout is the window's (before: the settings were reset
   to defaults between reading and using them, and the window took the default height, the screen's less a margin).
@@ -79,7 +80,10 @@ def window_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator:
             pass
 
 
-def test_the_window_shows_while_the_files_are_made(window_factory, seeding: dict):
+def test_the_window_shows_while_the_files_are_made(window_factory, seeding: dict, monkeypatch):
+    from flextool.gui.main_window import _startup
+
+    monkeypatch.setattr(_startup, "FIRST_START_DONE_MS", 300)
     window = window_factory()
     _pump(window, 5, until=lambda: window.winfo_viewable() and seeding["started"].is_set())
     assert window.winfo_viewable()
@@ -87,14 +91,39 @@ def test_the_window_shows_while_the_files_are_made(window_factory, seeding: dict
     assert not window._runtime_files_done.is_set()
 
     _pump(window, 0.8)  # past the half second
-    label = window._runtime_files_label
+    label = window._status_line
     assert label.winfo_ismapped()
     assert "solver option files" in label.cget("text")
 
     seeding["release"].set()
-    _pump(window, 5, until=lambda: window._runtime_files_done.is_set() and not label.winfo_ismapped())
+    _pump(window, 5, until=lambda: label.cget("text").endswith("done."))
     assert window._runtime_files_done.is_set()
+    assert label.cget("text") == "Setting up FlexTool's files in this folder (first start): done."
+    assert label.winfo_ismapped()
+    _pump(window, 5, until=lambda: not label.winfo_ismapped())
     assert not label.winfo_ismapped()
+
+
+def test_refresh_says_when(window_factory, seeding: dict, monkeypatch):
+    from datetime import datetime as real_datetime
+
+    from flextool.gui.main_window import _source_actions
+
+    class _At(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return real_datetime(2026, 12, 23, 14, 5, 9)
+
+    seeding["release"].set()
+    window = window_factory()
+    _pump(window, 5, until=window._runtime_files_done.is_set)
+    monkeypatch.setattr(_source_actions, "datetime", _At)
+    window.input_source_mgr = object()
+    monkeypatch.setattr(window, "_refresh_input_sources", lambda trigger=None: None)
+    window._on_refresh_sources()
+    window.update()
+    assert window._status_line.cget("text") == "Refreshed 14:05:09"
+    assert window._status_line.winfo_ismapped()
 
 
 def test_closing_waits_for_the_files(window_factory, seeding: dict):

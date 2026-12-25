@@ -3,6 +3,8 @@
 ## How to create basic temporal structures for your model
 **(time_settings_only.sqlite)**
 
+`time_settings_only.sqlite` (in the GUI: **Add… → Copy from FlexTool template**) holds only the time structure. Its *Test-scenario* does not run as it is: the model has no nodes yet, and the run says so. It is the seed of the [tutorial](../tutorial.md), which adds the rest.
+
 FlexTool allows to build models for different kinds of purposes and has therefore a flexible temporal structure, which requires some learning at first. To get you started, this how-to creates three different timelines: a full year, a 48h timeline and a timeline with five one-week periods to represent a full year. To be able to choose which of these are used in a given scenario, three alternatives are created: init, init_2day-test, init_5week-invest. 
 
 The names of these alternatives hint at the intended use of each timeline. Even when you are building a large model with a long timeline, it is better to use a short 48 hour timeline for testing purposes when building the model. Using five one-week periods, i.e. "a representative periods", in an investment model is a method to reduce the model size and consequently solve time. More about that in [How to run solves in a sequence (investment + dispatch)](solve_sequences.md#how-to-run-solves-in-a-sequence-investment-dispatch)
@@ -96,7 +98,7 @@ Typically the model does not want to produce extra energy as it usually has cost
 
 *variable_cost_only* works as *regular* in the model: the flow has its variable cost (`other_operational_cost`), and `efficiency` applies as well. For a connection without losses, leave `efficiency` at its default 1.
 
-The *no_losses_no_variable_cost* can be used when the connection has no losses and no variable costs associated with the flow. It is computationally the most efficient method, as it uses only one variable for the flow (the variable becomes negative for the other direction), so the flow cannot go both ways at the same time. One flow variable also cannot model losses or variable costs: its `other_operational_cost` is ignored (W-0590), and so is its `efficiency` (W-0591), unless the two nodes have different `unit_of_measure` values: then the `efficiency` is a conversion between the units that applies in both directions (e.g. MWh to t; W-0589).
+The *no_losses_no_variable_cost* can be used when the connection has no losses and no variable costs associated with the flow. It is computationally the most efficient method, as it uses only one variable for the flow (the variable becomes negative for the other direction), so the flow cannot go both ways at the same time. One flow variable also cannot model losses or variable costs: its `other_operational_cost` is not used, and neither is its `efficiency`, unless the two nodes have different `unit_of_measure` values: then the `efficiency` is a conversion between the units that applies in both directions (e.g. MWh to t). The values stay in the database for the connection's other transfer methods, so the run does not warn about them.
 
 The *unidirectional* method restricts the flow to one direction only (from the first node to the second node in `connection__node__node`). It uses a single non-negative variable and supports `efficiency` and `other_operational_cost` in the usual way. Useful for one-way transmission such as controllable HVDC links or commodity pipelines.
 

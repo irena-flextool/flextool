@@ -113,6 +113,8 @@ def test_a_job_killed_from_the_gui_is_recorded_as_killed(manager, tmp_path):
     assert record["error"]["message"] == "stopped from the FlexTool window"
     assert [s["state"] for s in record["solves"]] == ["error"]
     assert "sleeping" in (folder / RUN_LOG_FILE).read_text(encoding="utf-8").splitlines()
+    # The job's log pane ends with why it stopped.
+    assert manager.get_stdout(job.job_id)[-1] == "Stopped from the FlexTool window."
 
 
 def test_a_job_waits_while_another_job_uses_its_output_folder(manager):
@@ -479,81 +481,129 @@ def test_the_viewer_leaves_out_failed_folders_and_keeps_their_place(project):
 
 def test_the_comparison_takes_only_folders_whose_results_are_usable(project):
     actions = OutputActionManager(project, ProjectSettings())
-    cmd = actions._build_comparison_cmd([(1, "bad"), (1, "good"), (1, "old"), (1, "live")], plots=True, excel=False)
-    start = cmd.index("--alternatives") + 1
-    end = cmd.index("--plot-dir")
-    assert cmd[start:end] == ["good_1", "old_1"]
+    assert actions.comparison_folders([(1, "bad"), (1, "good"), (1, "old"), (1, "live")]) == ["good_1", "old_1"]
 
 
-def test_the_post_batch_comparison_drops_a_folder_whose_latest_job_failed(manager):
-    manager.settings.auto_generate_comp_plots = False
-    manager.settings.auto_generate_comp_excel = False
-    earlier = _job("a", JobStatus.SUCCESS, 0)
-    earlier.end_time = datetime(2026, 11, 5, 10, 0)
-    later = _job("a", JobStatus.FAILED, 1)
-    later.end_time = datetime(2026, 11, 5, 11, 0)
-    manager._jobs = [earlier, later, _job("b", JobStatus.SUCCESS, 2)]
-    manager._comparison_scenarios = ["a", "c"]
+class _FakePopen:
+    """The comparison child: records its command line and exits with ``exit_code``."""
+    commands: list[list[str]] = []
+    exit_code = 0
+
+    def __init__(self, cmd, **kwargs):
+        type(self).commands.append(list(cmd))
+        self.stdout = iter(())
+        self.pid = 0
+
+    def wait(self):
+        return type(self).exit_code
+
+
+@pytest.fixture
+def comparison_child(monkeypatch) -> type[_FakePopen]:
+    monkeypatch.setattr(em.subprocess, "Popen", _FakePopen)
+    _FakePopen.commands = []
+    _FakePopen.exit_code = 0
+    return _FakePopen
+
+
+def _compared(cmd: list[str]) -> list[str]:
+    return cmd[cmd.index("--alternatives") + 1:cmd.index("--plot-dir")]
+
+
+def _check(manager: ExecutionManager, *folders: str) -> None:
+    """Check the result folders *folders* in Executed scenarios (source 0: a folder's key is its name)."""
+    manager.settings.checked_executed_scenarios = [f"0|{f}" for f in folders]
+
+
+def test_a_one_scenario_rerun_compares_the_three_checked_scenarios(manager, comparison_child):
+    """a, b and c are checked (each succeeded); the batch re-ran only b.  The comparison is of a, b, c (the checked
+    set, as Gen. compares it), never of b alone, and its log starts by saying so."""
+    for folder in "abc":
+        _run_folder(manager.project_path, folder, state="succeeded")
+    _check(manager, "a", "b", "c")
+    manager.settings.auto_generate_comp_plots = True
+    manager._jobs = [_job("b", JobStatus.SUCCESS, 1)]
 
     manager._run_post_execution()
 
-    assert manager._comparison_scenarios == ["c", "b"]
+    (cmd,) = comparison_child.commands
+    assert _compared(cmd) == ["a", "b", "c"]
+    (aux,) = [j for j in manager._jobs if j.job_type is JobType.OUTPUT_ACTION]
+    assert aux.stdout_lines[0] == "Comparing 3 scenarios: a, b, c"
 
 
-def test_the_post_batch_comparison_leaves_out_a_success_without_new_parquet(manager, monkeypatch):
+def test_one_checked_scenario_gets_no_comparison(manager, comparison_child):
+    """Only b is checked: a comparison needs two, so the batch that re-ran b starts no comparison job."""
+    _run_folder(manager.project_path, "b", state="succeeded")
+    _run_folder(manager.project_path, "c", state="succeeded")
+    _check(manager, "b")
+    manager.settings.auto_generate_comp_plots = True
+    manager._jobs = [_job("b", JobStatus.SUCCESS, 1), _job("c", JobStatus.SUCCESS, 2)]
+
+    manager._run_post_execution()
+
+    assert comparison_child.commands == []
+    assert [j for j in manager._jobs if j.job_type is JobType.OUTPUT_ACTION] == []
+
+
+def test_a_batch_that_reran_none_of_the_checked_scenarios_leaves_the_comparison(manager, comparison_child):
+    """a and b are checked; this batch (started 11:00) ran only c, which is not checked; b's success at 10:00 was
+    an earlier batch's.  The comparison of a and b would be the same as before: none is started."""
+    for folder in "abc":
+        _run_folder(manager.project_path, folder, state="succeeded")
+    _check(manager, "a", "b")
+    manager.settings.auto_generate_comp_plots = True
+    earlier = _job("b", JobStatus.SUCCESS, 1)
+    earlier.end_time = datetime(2026, 11, 5, 10, 0)
+    now = _job("c", JobStatus.SUCCESS, 2)
+    now.end_time = datetime(2026, 11, 5, 11, 30)
+    manager._jobs = [earlier, now]
+    manager._batch_started_at = datetime(2026, 11, 5, 11, 0)
+
+    manager._run_post_execution()
+
+    assert comparison_child.commands == []
+
+
+def test_the_post_batch_comparison_leaves_out_checked_folders_without_usable_results(manager, comparison_child):
     # a exited 0 but wrote no parquet (its folder keeps an earlier run's files); b wrote its own; c has no run
-    # record (an older FlexTool) and stays in.
+    # record (an older FlexTool) and stays in; d's latest run failed.
     _run_folder(manager.project_path, "a", state="succeeded", parquet_state="skipped")
     _run_folder(manager.project_path, "b", state="succeeded")
     _run_folder(manager.project_path, "c", state=None)
+    _run_folder(manager.project_path, "d", state="failed", parquet_state="previous_run")
+    _check(manager, "a", "b", "c", "d")
     manager.settings.auto_generate_comp_plots = True
     manager.settings.auto_generate_comp_excel = False
     manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("abc", start=10)]
-    commands: list[list[str]] = []
 
-    class FakePopen:
-        def __init__(self, cmd, **kwargs):
-            commands.append(list(cmd))
-            self.stdout = iter(())
-            self.pid = 0
-
-        def wait(self):
-            return 0
-
-    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
     manager._run_post_execution()
 
-    (cmd,) = commands
-    assert cmd[cmd.index("--alternatives") + 1:cmd.index("--plot-dir")] == ["b", "c"]
-    # Told in the Auto-comparison job's output; a stays among the folders a later batch checks again.
+    (cmd,) = comparison_child.commands
+    assert _compared(cmd) == ["b", "c"]
+    # Told in the Auto-comparison job's output, after the line naming what it compares.
     (aux,) = [j for j in manager._jobs if j.job_type is JobType.OUTPUT_ACTION]
-    assert aux.stdout_lines[0] == "Left out a: the run wrote no parquet"
-    assert manager._comparison_scenarios == ["a", "b", "c"]
+    assert aux.stdout_lines[:3] == ["Comparing 2 scenarios: b, c", "Left out a: the run wrote no parquet",
+                                    "Left out d: latest run failed: solve for y2030 is infeasible"]
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
-def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succeeded(manager, monkeypatch, exit_code):
+def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succeeded(manager, comparison_child,
+                                                                                    exit_code):
     """The comparison of b and c with pngs and a workbook: on success the window's callback gets the folders and
     the workbook (in the project folder, as the Gen. button writes it, of 2 members); the manager never writes the
     settings itself (before, it wrote folder names into the key lists, also after a failed comparison, from its
     own thread)."""
     _run_folder(manager.project_path, "b", state="succeeded")
     _run_folder(manager.project_path, "c", state="succeeded")
+    _check(manager, "b", "c")
     manager.settings.auto_generate_comp_plots = True
     manager.settings.auto_generate_comp_excel = True
     manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("bc", start=10)]
     done: list[tuple] = []
     manager._on_comparison_done = lambda *args: done.append(args)
+    comparison_child.exit_code = exit_code
 
-    class FakePopen:
-        def __init__(self, cmd, **kwargs):
-            self.stdout = iter(())
-            self.pid = 0
-
-        def wait(self):
-            return exit_code
-
-    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
     manager._run_post_execution()
 
     expected = [(manager.project_path, ["b", "c"], True, "compare_2_scens.xlsx")]
@@ -562,7 +612,7 @@ def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succee
 
 
 @pytest.mark.parametrize("dispatch_box, debug", [(False, "off"), (True, "basic")])
-def test_the_post_batch_comparison_runs_the_gen_buttons_command(manager, monkeypatch, dispatch_box, debug):
+def test_the_post_batch_comparison_runs_the_gen_buttons_command(manager, comparison_child, dispatch_box, debug):
     """Auto-gen of both comparison outputs runs exactly the command of the Gen. buttons over the same folders, so
     the Png settings' "Dispatch plots" box and Debug apply, the viewer's comparison parquet is written and the
     workbook goes to the project folder (before: --dispatch-plots whatever the box, no --debug, no
@@ -573,24 +623,15 @@ def test_the_post_batch_comparison_runs_the_gen_buttons_command(manager, monkeyp
     manager.settings.auto_generate_comp_excel = True
     manager.settings.comparison_plot_settings.dispatch_plots = dispatch_box
     manager.settings.debug_level = debug
+    _check(manager, "b", "c")
     manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("bc", start=10)]
-    commands: list[list[str]] = []
 
-    class FakePopen:
-        def __init__(self, cmd, **kwargs):
-            commands.append(list(cmd))
-            self.stdout = iter(())
-            self.pid = 0
-
-        def wait(self):
-            return 0
-
-    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
     manager._run_post_execution()
 
     actions = OutputActionManager(manager.project_path, manager.settings)
-    gen = actions._build_comparison_cmd([(0, "b"), (0, "c")], plots=True, excel=True)
-    assert commands == [gen]
+    gen = _commands.comparison_command(manager.project_path, manager.settings,
+                                       actions.comparison_folders([(0, "b"), (0, "c")]), plots=True, excel=True)
+    assert comparison_child.commands == [gen]
     assert ("--dispatch-plots" in gen, any(a.startswith("--debug") for a in gen)) == (dispatch_box, dispatch_box)
     assert gen[gen.index("--excel-dir") + 1] == str(manager.project_path)
     assert "--comparison-parquet-dir" in gen
@@ -611,10 +652,11 @@ def _executed_list_host(tk_root, project: Path, settings: ProjectSettings):
     """A bare Tk root with the ``MainWindow`` methods and state the executed list needs."""
     host = tk_root
     host.executed_tree = ttk.Treeview(
-        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp"), show="headings",
+        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp", "run"), show="headings",
     )
     host.project_settings = settings
     host.exec_scenario_mgr = ExecutedScenarioManager(project, settings)
+    host.execution_mgr = None
     host._executed_sort_mode = "timestamp"
     host._executed_row_info = {}
     host._unreadable_rescan_id = None
@@ -625,6 +667,7 @@ def _executed_list_host(tk_root, project: Path, settings: ProjectSettings):
     host._executed_row_checkable = MethodType(mw.MainWindow._executed_row_checkable, host)
     host._refresh_executed_scenarios = MethodType(mw.MainWindow._refresh_executed_scenarios, host)
     host._rescan_unreadable_rows = MethodType(mw.MainWindow._rescan_unreadable_rows, host)
+    host._with_window_outcomes = MethodType(mw.MainWindow._with_window_outcomes, host)
     return host
 
 
@@ -645,8 +688,7 @@ def test_the_executed_list_unchecks_and_refuses_rows_whose_run_did_not_succeed(p
     # The name and timestamp columns are untouched (sorting and lookups use them).
     assert tree.set(rows["bad"], "timestamp") == "05.11.26 14:02"
     # Neither a click nor the space bar checks such a row.
-    ctrl = CheckTreeController(tree, check_column="check", checked_glyph=mw.CHECK_ON,
-                               unchecked_glyph=mw.CHECK_OFF, can_check=host._executed_row_checkable)
+    ctrl = CheckTreeController(tree, check_column="check", can_check=host._executed_row_checkable)
     tree.selection_set([rows["bad"], rows["old"]])
     ctrl.toggle_selected()
     assert tree.set(rows["bad"], "check") == "✗" and tree.set(rows["old"], "check") == mw.CHECK_ON

@@ -25,7 +25,7 @@ import logging
 
 import polars as pl
 
-from flextool import run_warnings
+from flextool.engine.input._solve_state import FlexToolConfigError
 
 
 # ---------------------------------------------------------------------------
@@ -70,16 +70,23 @@ def _quantity_sentinel(quantity: str) -> str:
     return quantity
 
 
-def _iter_flat_ladder_rows(api, value, commodity: str,
-                            logger: logging.Logger) -> list[list]:
-    """Flatten a Spine map ladder value.  Returns the raw list-of-lists
-    from ``convert_map_to_table`` or an empty list on failure.
-    """
+#: How a price ladder is given (the end of the error of a ladder that cannot be read).
+_LADDER_SHAPE = ("Give the ladder as a map tier → {price, quantity} (price_ladder_annual also as period → tier → "
+                 "{price, quantity}).")
+
+
+def _unreadable_ladder(commodity: str, what: str) -> FlexToolConfigError:
+    """The error of a price ladder that cannot be read as written."""
+    return FlexToolConfigError(f"The price ladder of commodity '{commodity}' cannot be read: {what}.  {_LADDER_SHAPE}")
+
+
+def _iter_flat_ladder_rows(api, value, commodity: str, parameter: str) -> list[list]:
+    """Flatten a Spine map ladder value: the raw list-of-lists from ``convert_map_to_table``; a value that cannot
+    be flattened stops the run."""
     try:
         return api.convert_map_to_table(value)
     except Exception as exc:
-        run_warnings.warn("W-0400", commodity, details={commodity: f"cannot be flattened: {exc}"})
-        return []
+        raise _unreadable_ladder(commodity, f"{parameter} cannot be flattened ({exc})") from exc
 
 
 def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
@@ -202,11 +209,10 @@ def derive_commodity_ladder_cumulative(
         if pv["type"] is None:
             continue
         if pv["type"] != "map":
-            run_warnings.warn("W-0400", pv["entity_byname"][0], details={
-                pv["entity_byname"][0]: f"price_ladder_cumulative has type {pv['type']} (expected a nested map)"})
-            continue
+            raise _unreadable_ladder(pv["entity_byname"][0],
+                                     f"price_ladder_cumulative is a {pv['type']}, not a nested map")
         commodity = pv["entity_byname"][0]
-        flat = _iter_flat_ladder_rows(api, pv["parsed_value"], commodity, logger)
+        flat = _iter_flat_ladder_rows(api, pv["parsed_value"], commodity, "price_ladder_cumulative")
         per_tier: dict[str, dict[str, str]] = {}
         for entry in flat:
             # Expected layout: [tier_idx, facet, value] (length 3).
@@ -276,11 +282,9 @@ def derive_commodity_ladder_annual(
         if pv["type"] is None:
             continue
         if pv["type"] != "map":
-            run_warnings.warn("W-0400", pv["entity_byname"][0], details={
-                pv["entity_byname"][0]: f"price_ladder_annual has type {pv['type']} (expected a nested map)"})
-            continue
+            raise _unreadable_ladder(pv["entity_byname"][0], f"price_ladder_annual is a {pv['type']}, not a nested map")
         commodity = pv["entity_byname"][0]
-        flat = _iter_flat_ladder_rows(api, pv["parsed_value"], commodity, logger)
+        flat = _iter_flat_ladder_rows(api, pv["parsed_value"], commodity, "price_ladder_annual")
         if not flat:
             continue
 
@@ -308,9 +312,8 @@ def derive_commodity_ladder_annual(
                 from flextool.engine import _behaviour_changes
                 _behaviour_changes.notice("price_ladder_periods_from_solve_periods", "commodities", [commodity])
             if not periods_cache:
-                run_warnings.warn("W-0400", commodity, details={
-                    commodity: "price_ladder_annual is a 2-level map but the model has no periods to spread it over"})
-                continue
+                raise _unreadable_ladder(commodity, "price_ladder_annual is a 2-level map but the model has no "
+                                                    "periods to spread it over")
             for period in periods_cache:
                 for tier_str in sorted(per_tier.keys(), key=_tier_sort_key):
                     facets = per_tier[tier_str]
@@ -344,9 +347,7 @@ def derive_commodity_ladder_annual(
                 quantity = _quantity_sentinel(facets.get("quantity", "inf"))
                 rows.append((commodity, period, tier_str, facets.get("price"), quantity))
         else:
-            run_warnings.warn("W-0400", commodity, details={
-                commodity: f"price_ladder_annual has an unexpected shape (max row length {max_len})"})
-            continue
+            raise _unreadable_ladder(commodity, f"price_ladder_annual is a {max_len - 1}-level map")
 
     frame = pl.DataFrame(
         {

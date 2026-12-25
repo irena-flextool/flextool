@@ -248,7 +248,7 @@ def _parse_costs_discounted_by_category(path: Path) -> dict[str, float]:
     converted from M CUR → CUR so the result is directly comparable to
     ``polar_high.Problem.solve()``'s objective.
 
-    Single-period scenarios carry one numeric column (named ``"0"``);
+    Single-period scenarios carry one numeric column (named ``value``);
     multi-period scenarios have one column per period.  The category
     sum is the row-wise sum across all numeric columns.
     """

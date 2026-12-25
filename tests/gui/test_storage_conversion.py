@@ -327,7 +327,7 @@ def test_a_migration_that_raises_ends_its_job_as_failed(tmp_path, monkeypatch) -
     sources = SimpleNamespace(plan_db_migrations=lambda: ([("a", tmp_path / "a.sqlite")], [], [], []),
                               _registered_sqlite_paths=lambda: [])
     host = SimpleNamespace(input_source_mgr=sources, _ensure_execution_mgr=lambda: None, execution_mgr=exec_mgr,
-                           _open_or_raise_execution_window=lambda: None, execution_window=None,
+                           _show_job=lambda *_a: None, execution_window=None,
                            wait_window=lambda _d: None, current_project="P")
     failures, copy_errors = sa.SourceActionsMixin._run_db_migrations_with_ui(host)
     assert finished == [False]

@@ -207,30 +207,39 @@ def test_a_picker_over_a_dialog_gives_its_grab_back(host, window_manager_grab, t
 
 
 @pytest.mark.gui
-def test_a_check_that_cannot_tell_says_so_and_keeps_update_available(host) -> None:
+def test_a_check_that_cannot_tell_says_so_and_turns_update_off(host) -> None:
     """The Check button with no network: the check gives ``None`` (could not tell).  The dialog says it could
-    not check and leaves Update enabled, instead of "you are up to date" with Update disabled; a check that
-    raises reads the same.  A conclusive ``False`` still says "up to date"."""
+    not check and turns Update off (it would otherwise run ``git pull`` or ``pip`` on a guess); a check that raises
+    reads the same.  A conclusive ``False`` says "up to date" with Update off; ``True`` turns it on.
+
+    The worker thread must not be the one that collects the garbage of earlier tests: a Tk image or variable
+    deleted there waits for a Tk main loop the test does not run (about a second each, then ``RuntimeError``),
+    so the result could miss the 5 s wait under a loaded parallel run.  ``gc.collect()`` on this thread first."""
     from flextool.gui.dialogs.update_dialog import UpdateDialog
 
     def offline():
         raise OSError("offline")
 
-    cannot = ("Status: could not check for updates (offline, or no answer from the server).", "normal")
+    cannot = ("Status: could not check for updates (offline, or no answer from the server).  "
+              "Update is off until a check finds a newer version.", "disabled", False)
     for check, expected in ((lambda: None, cannot), (offline, cannot),
-                            (lambda: False, ("Status: you are up to date.", "disabled"))):
+                            (lambda: False, ("Status: you are up to date.", "disabled", False)),
+                            (lambda: True, ("Status: a newer version is available.", "normal", True))):
+        posted: list = []          # the worker posts its result; the test's main loop applies it (as the window)
         dlg = UpdateDialog(host, install_description="a test install", is_git=False,
                            toolbox_installed=False, check_on_startup=False, update_available=None, check_fn=check,
                            post_to_main=lambda fn, *a: posted.append((fn, a)))
-        posted: list = []          # the worker posts its result; the test's main loop applies it (as the window)
         try:
+            # Not checked yet (the startup check is off): Update is on.
+            assert (str(dlg._update_btn.cget("state")), dlg.can_update) == ("normal", True)
+            gc.collect()
             dlg._on_check()
             deadline = time.monotonic() + 5
             while not posted and time.monotonic() < deadline:
                 time.sleep(0.01)
             fn, args = posted.pop()
             fn(*args)
-            pump(host)
-            assert (dlg._status_var.get(), str(dlg._update_btn.cget("state"))) == expected
+            host.update()
+            assert (dlg._status_var.get(), str(dlg._update_btn.cget("state")), dlg.can_update) == expected
         finally:
             dlg.destroy()

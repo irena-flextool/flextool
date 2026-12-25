@@ -9,12 +9,11 @@ the logger and the module-level helpers they share.
 from __future__ import annotations
 
 import tkinter as tk
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import ttk
 from typing import TYPE_CHECKING
-
-import pandas as pd
 
 from flextool import project_paths
 from flextool.gui.data_models import ProjectSettings
@@ -22,7 +21,7 @@ from flextool.gui.plot_config_reader import PlotEntry, PlotGroup
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.ui_metrics import PLOT_TREE_STYLE
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
-from flextool.gui.result_viewer._helpers import _is_dispatch_iid, logger
+from flextool.gui.result_viewer._helpers import logger
 from flextool.gui.result_viewer._layout import LayoutMixin
 from flextool.gui.result_viewer._plot_tree import PlotTreeMixin
 from flextool.gui.result_viewer._variants import VariantsMixin
@@ -74,6 +73,8 @@ class ResultViewer(
         self._settings = settings
         self._scenario_db_map = scenario_db_map or {}
         self._viewer_settings = settings.viewer_settings
+        #: Result folders opened with ▶ (:meth:`show_folder`): listed whether or not their rows are checked.
+        self._shown_folders: set[str] = set()
 
         # Plot config data
         self._plot_groups: list[PlotGroup] = []
@@ -121,26 +122,15 @@ class ResultViewer(
         # save is currently scheduled.
         self._duration_save_after_id: str | None = None
 
-        # Caches for parquet pipeline.
-        #
-        # ``_parquet_cache_key`` is a free-form tuple (not a fixed
-        # ``(scenario, result_key)`` tuple) so
-        # both single-scenario reads and the comparison-mode lazy
-        # plan-parquet union can share the slot.  Concretely:
-        #
-        # * single mode key:    ``(scenario, result_key)``
-        # * comparison-union:   ``("_comparison_union", result_key,
-        #                         sub_config, viewer_scenarios_tuple)``
-        #
-        # ``_parquet_cache_df`` holds the unioned DataFrame so repeated
-        # renders for the same plot don't re-read the per-scenario plan
-        # parquets.  The key prefix disambiguates the two flavours so
-        # cache lookups never alias.
-        self._break_times_cache: "dict[str, pd.MultiIndex | None]" = {}
+        # Per scenario folder (and per set of compared ones): the timeline break steps, None without.
+        self._break_times_cache: dict[str, list[tuple[str, str]] | None] = {}
+        # Per tuple of scenario folders: the years each period represents (the 'y' / 'z' plot rules), None without.
+        self._period_weights_cache: dict = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
         self._unit_ctx_cache: dict = {}
-        self._parquet_cache_key: tuple = ("", "")
-        self._parquet_cache_df: pd.DataFrame | None = None
+        # The row orders merged for the comparison: the step tables and the period tables share one each.
+        from flextool.scenario_comparison.plan_union import RowMerges
+        self._row_merges = RowMerges(keep=2)
 
         # Live plan cache: PlotPlan computed from full data, reused across
         # slider changes.  Cleared on entry/variant/scenario change.
@@ -150,11 +140,9 @@ class ResultViewer(
         # One-shot flag: when set, the next single-mode render bypasses any
         # pre-computed DISK plot-plan and recomputes the live plan from the
         # freshly-read template.  Set by :meth:`_on_change_colors` after a
-        # color edit when the cached/disk plan cannot be recolored in place
-        # (e.g. a legacy disk plan written before the plan carried
-        # ``color_category`` / ``color_entity_class`` hints — an in-place
-        # rebuild there silently reverts to palette colors and ignores the
-        # edited ``plot_settings.yaml``).  Cleared once consumed.
+        # color edit when the plan shown cannot be recolored in place (it has
+        # no color hints, or the edit changed the order of its entities).
+        # Cleared once consumed.
         self._force_plan_recompute: bool = False
 
         # Cross-scenario axis-bounds manifest.  Loaded lazily on first
@@ -184,6 +172,10 @@ class ResultViewer(
         self._dispatch_mappings: DispatchMappings | None = None
         self._dispatch_results: TimeSeriesResults | None = None
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
+        # Per scenario folder: which results its dispatch data were read from (_results_stamp); and the dispatch frames
+        # shown last (_dispatch_frame).
+        self._dispatch_stamps: dict[str, dict[str, tuple[int, int]]] = {}
+        self._dispatch_frames: OrderedDict[tuple, tuple] = OrderedDict()
         # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
         # (_stable_dispatch_axes).
         self._dispatch_ylims: dict[tuple[str, str], tuple[float, float]] = {}
@@ -433,7 +425,7 @@ class ResultViewer(
         listed = on_disk
         checked_keys = set(self._settings.checked_executed_scenarios)
         if checked_keys:
-            listed = [s for s in on_disk if keys[s] in checked_keys]
+            listed = [s for s in on_disk if keys[s] in checked_keys or s in self._shown_folders]
 
         # The saved order keeps every folder still on disk, listed or not (one unticked in the main window keeps
         # its place); newly listed folders go at the end.
@@ -484,29 +476,60 @@ class ResultViewer(
         self._scenario_listbox.see(idx)
         self._scenario_listbox.event_generate("<<ListboxSelect>>")
 
-    def show_scenario_in_single_mode(self, folder: str) -> None:
-        """Switch to single mode and select the result folder *folder* in the list (its entries are folders).
+    def show_folder(self, folder: str) -> None:
+        """Show the result folder *folder* in Single mode: the main window's ▶ of an executed row.
 
-        Used by the main window's "view" button so a click on one
-        executed scenario lands the user on its single-mode view. The
-        plot entry/variant restoration that follows is driven by the
-        viewer's existing last-entry/last-variant tracking, which is
-        intentionally not scenario-specific.
+        The folder joins the listed set (also when its row is not checked), the list is read again (a re-run may
+        have made a folder since it was last read) and the folder is selected.  When it cannot be listed (no such
+        folder, its latest run has no usable results), no other scenario stays selected: the selection is cleared
+        and the plot area says why.
         """
+        self._shown_folders.add(folder)
+        self._viewer_settings.last_scenario = folder
         if self._mode.get() != "single":
             self._mode.set("single")
             self._on_mode_changed()
+        self._populate_scenarios()
         try:
             entries = list(self._scenario_listbox.get(0, "end"))
         except tk.TclError:
             return
-        if folder not in entries:
+        if folder in entries:
             return
-        idx = entries.index(folder)
         self._scenario_listbox.selection_clear(0, "end")
-        self._scenario_listbox.selection_set(idx)
-        self._scenario_listbox.see(idx)
-        self._scenario_listbox.event_generate("<<ListboxSelect>>")
+        self._update_run_note([])
+        self._supersede_render()
+        self._plot_canvas.show_message(f"The results of {folder} cannot be shown: {self._why_not_listed(folder)}")
+
+    def _update_run_note(self, folders: list[str]) -> None:
+        """Say under the scenario list when the input file of a shown result folder changed after its run
+        (``scenario_lists.input_change_text``, the executed row's tooltip); hide the note otherwise."""
+        from flextool.gui.scenario_lists import ExecutedScenarioManager, input_change_text
+
+        manager = ExecutedScenarioManager(self._project_path, self._settings)
+        parquet_dir = project_paths.parquet_dir(self._project_path)
+        lines = []
+        for folder in folders:
+            change = manager.folder_input_change(parquet_dir / folder)
+            if change is not None and change.changed:
+                text = input_change_text(change)
+                lines.append(f"{folder}: {text}" if len(folders) > 1 else text[0].upper() + text[1:] + ".")
+        if lines:
+            self._run_note.configure(text="\n".join(lines))
+            self._run_note.grid()
+        else:
+            self._run_note.configure(text="")
+            self._run_note.grid_remove()
+
+    def _why_not_listed(self, folder: str) -> str:
+        """Why the result folder *folder* is not in the scenario list (:meth:`_scan_scenarios`)."""
+        from flextool.run_record import describe_unusable, read_status_file
+
+        path = project_paths.parquet_dir(self._project_path) / folder
+        if not path.is_dir():
+            return "it has no result folder"
+        return (describe_unusable(read_status_file(path, strict=True))
+                or "its results are not readable by this FlexTool")
 
     # ------------------------------------------------------------------
     # Scenario selection
@@ -524,6 +547,7 @@ class ResultViewer(
         scenarios = self._get_selected_scenarios()
         if scenarios:
             self._viewer_settings.last_scenario = scenarios[0]
+        self._update_run_note(scenarios)
 
         mode = self._mode.get()
         if mode == "network":
@@ -531,13 +555,10 @@ class ResultViewer(
             return
         if mode == "dispatch":
             # Re-populate dispatch tree (nodeGroups may differ per scenario)
-            self._dispatch_scenario = ""  # force reload
             self._populate_dispatch_tree()
-            # Trigger replot if something is selected
-            selection = self._plot_tree.selection()
-            if selection and _is_dispatch_iid(selection[0]):
-                if scenarios:
-                    self._display_dispatch_iid(scenarios[0], selection[0])
+            # The selected node group of this scenario, or the message that it has none (never the figure of
+            # the scenario before).
+            self._render_first_dispatch_figure()
             return
         if mode == "comparison":
             # Scenario selection is informational in comparison mode
@@ -610,18 +631,20 @@ class ResultViewer(
         # Clear caches that depend on scenario contents — both the
         # rebuild-and-no-rebuild paths benefit from a fresh slate.
         self._break_times_cache.clear()
+        self._period_weights_cache.clear()
         self._unit_ctx_cache.clear()
+        self._row_merges.clear()
         self._current_availability = set()
         self._clear_live_plan()
         self._dispatch_scenario = ""
+        self._dispatch_stamps.clear()
+        self._dispatch_frames.clear()
         self._dispatch_mappings = None
         self._dispatch_results = None
         self._dispatch_ylims.clear()
         self._dispatch_columns.clear()
         self._dispatch_node_iids.clear()
         self._plot_canvas._cache.clear()
-        self._parquet_cache_key = ("", "")
-        self._parquet_cache_df = None
         # Force the shared axis-bounds manifest to reload on the next
         # render — a batch run may have just rewritten it.
         self._axis_manifest = None
