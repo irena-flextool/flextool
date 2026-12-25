@@ -1,5 +1,6 @@
 """The helpers the migration steps share: commits, bounded removals, definitions, value lists, texts, per-scenario
 resolution."""
+import functools
 import json
 import logging
 import math
@@ -642,12 +643,20 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
 
 
 def is_laid_out(text: str) -> bool:
-    """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`):
-    the text edits of the earlier steps leave it alone, so an earlier step run again on a database at 87 (a stamp
-    below its content) changes nothing that the walk on to 87 would not restore."""
-    from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
+    """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`) or
+    a later step rewrites it (:data:`.v89.V89_TEXTS`, :data:`.v90.V90_TEXTS`): the text edits of the earlier steps
+    leave it alone, so an earlier step run again on a database at 87 or later (a stamp below its content) changes
+    nothing that the walk on would not restore."""
+    return text in _laid_out_texts()
 
-    return text in LAID_OUT_TEXTS
+
+@functools.cache
+def _laid_out_texts() -> frozenset[str]:
+    from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
+    from flextool.update_flextool.db_migration.v89 import V89_TEXTS
+    from flextool.update_flextool.db_migration.v90 import V90_TEXTS
+
+    return LAID_OUT_TEXTS | {new for texts in (V89_TEXTS, V90_TEXTS) for _old, new in texts.values()}
 
 
 def edited_text(edits, text: str) -> str:

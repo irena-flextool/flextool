@@ -1,4 +1,5 @@
-"""Data version 90: the definitions of an upgraded database get the value types and the parameter group of a new one.
+"""Data version 90: the definitions of an upgraded database get the value types, the parameter group and the limit
+descriptions of a new one.
 
 That a database upgraded from the oldest template has the whole shipped schema is
 ``test_migrate_from_oldest_template.py::test_the_oldest_template_ends_with_the_shipped_schema``.  Here: what the step
@@ -12,6 +13,8 @@ user changed them:
 * ``group.include_stochastics`` in the user's choice ``output`` → stays
 * ``unit.availability`` deleted by the user                     → stays away
 * a period map of ``penalty_up``                                → the same value
+* ``group.inertia_limit`` and ``solve.rolling_duration`` with the text of FlexTool 4.8.1 → the shipped text
+* ``unit.cumulative_max_capacity`` with a text of the user's     → stays
 """
 from __future__ import annotations
 
@@ -21,12 +24,13 @@ import pytest
 from spinedb_api import Map, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.db_migration.v90 import _migrate_v90_schema_batch
+from flextool.update_flextool.db_migration.v90 import V90_TEXTS, _migrate_v90_schema_batch
 
 from tests.update_flextool._rerun import diff, snapshot
 
 _RESERVE = "reserve__upDown__group"
 _VALUE = Map(["p1"], [5.0], index_name="period")
+_OLD_TEXTS = (("group", "inertia_limit"), ("solve", "rolling_duration"))
 
 
 @pytest.fixture()
@@ -44,6 +48,9 @@ def path(schema_db_url, tmp_path):
         update("group", "new_stepduration", parameter_group_name="solve_advanced")
         update("timeset", "timeset_weights", parameter_group_name=None)
         update("group", "include_stochastics", parameter_group_name="output")
+        for cls, name in _OLD_TEXTS:
+            update(cls, name, description=V90_TEXTS[(cls, name)][0])
+        update("unit", "cumulative_max_capacity", description="[MW] The user's own text.")
         db.remove_parameter_definition(
             id=db.get_item("parameter_definition", entity_class_name="unit", name="availability")["id"])
         db.add_entity(entity_class_name="node", name="n")
@@ -71,9 +78,21 @@ def test_types_and_groups_of_the_shipped_schema(path) -> None:
     assert groups[("group", "include_stochastics")] == "output"
     assert {(part, key) for part, key, _old, _new in diff(before, after)} == {
         ("definitions", key) for key in ((_RESERVE, "reserve_duration"), ("node", "penalty_up"), ("group", "co2_price"),
-                                         ("group", "new_stepduration"), ("timeset", "timeset_weights"))}
+                                         ("group", "new_stepduration"), ("timeset", "timeset_weights"), *_OLD_TEXTS)}
 
 
 def test_a_second_run_changes_nothing(path) -> None:
     first = _step(path)
     assert diff(first, _step(path)) == []
+
+
+def test_the_texts_are_those_of_the_shipped_schema(path, schema_db_url) -> None:
+    def texts(url: str) -> dict:
+        with open_database_mapping(url) as db:
+            return {(d["entity_class_name"], d["name"]): d["description"] for d in db.find_parameter_definitions()}
+
+    _step(path)
+    after, shipped = texts(f"sqlite:///{path.as_posix()}"), texts(schema_db_url)
+    assert {key: shipped[key] for key in V90_TEXTS} == {key: new for key, (_old, new) in V90_TEXTS.items()}
+    assert {key for key in V90_TEXTS if after[key] != shipped[key]} == {("unit", "cumulative_max_capacity")}
+    assert after[("unit", "cumulative_max_capacity")] == "[MW] The user's own text."

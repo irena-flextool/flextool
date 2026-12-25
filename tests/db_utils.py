@@ -160,15 +160,22 @@ def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
 
 
 def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
-    """*text* of the definition *key* (its class and name now) with the v87 changes undone: the layout
+    """*text* of the definition *key* (its class and name now) with the changes of v87 and later undone: the texts
+    data versions 90 and 89 rewrote (``V90_TEXTS``, ``V89_TEXTS``), then the v87 layout
     (``v87_layout.V87_DESCRIPTION_LAYOUT``, which also names the window user constraints and the max-holding
     baseline), then the commodity price text edits: the description a database at 86 holds, where the shipped schema
     has the one of data version 87."""
     from flextool.update_flextool.db_migration import v87
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
+    from flextool.update_flextool.db_migration.v89 import V89_TEXTS
+    from flextool.update_flextool.db_migration.v90 import V90_TEXTS
 
     if text is None:
         return None
+    for texts in (V90_TEXTS, V89_TEXTS):
+        before, after = texts.get(key, (None, None))
+        if text == after:
+            text = before
     old_text, laid_out = V87_DESCRIPTION_LAYOUT.get(key, (None, None))
     if text == laid_out:
         text = old_text

@@ -258,7 +258,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('inertia_constant', 'unit__outputNode'): QuantityType.INERTIA_PER_CAPACITY,
     # [MWs/MW] Inertia constant for a synchronously connected unit to this node. Constant.
     ('inertia_limit', 'group'): QuantityType.INERTIA,
-    # [MWs] Minimum synchronous inertia in the group. Used only when has_inertia is yes. No value means no requirement. Constant or period.
+    # [MWs] Minimum synchronous inertia in the group. Needed when has_inertia is yes, and used only then. 0 means no requirement. Constant or period.
     ('inflow', 'node'): QuantityType.ENERGY,
     # [MWh] Inflow into the node (negative is outflow). Constant or time.
     ('inflow_method', 'node'): QuantityType.DIMENSIONLESS,

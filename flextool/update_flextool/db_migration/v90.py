@@ -1,15 +1,23 @@
 """Data version 90 (the release after FlexTool 4.8.1): the definitions of an upgraded database get the value types and
-the parameter group of the shipped schema.
+the parameter group of the shipped schema, and the descriptions of the limits say what 0 and no value mean.
 
 Several steps added a definition without its type list, or widened the shipped schema without widening the definitions
 of the databases, so an upgraded database had definitions that a new one has not.  The effect: Spine Toolbox marked a
 legal value (a period + time ``penalty_up``) as a wrong type, and the Excel export of FlexTool 4.8.1 and older left a
 value out whose type list was empty.  One step, :func:`_migrate_v90_schema_batch`, made of one part per table; a
 further change of the same release is a row in a table or a part of its own.  No value is read or rewritten: results
-unchanged, no marker.  The step is run by ``db_migration``."""
+unchanged, no marker.  The step is run by ``db_migration``.
+
+The descriptions (:data:`V90_TEXTS`) follow the input checks: a 0 is a value, a cumulative maximum and a switched-on
+group limit must be given, ``rolling_duration`` is above 0."""
 from __future__ import annotations
 
-from flextool.update_flextool.db_migration.common import _commit_step, _ensure_parameter_group, _pdef_or_none
+from flextool.update_flextool.db_migration.common import (
+    _commit_step,
+    _ensure_parameter_group,
+    _pdef_or_none,
+    _replace_text_pairs,
+)
 from flextool.update_flextool.db_migration.v77 import _v77_union_types
 
 _PRE_BUILT = "constraint_cumulative_pre_built_capacity_coeff"
@@ -48,6 +56,110 @@ V90_GROUPS: dict[tuple[str, str], str] = {
 _GROUP_LOOKS: dict[str, tuple[str, int]] = {"model": ("a3a3a3", 80), "timeline": ("c2b870", 90)}
 
 
+def _bullet(head: str, old: str, new: str, tail: str) -> tuple[str, str]:
+    """``(old text, new text)`` of a description whose bullets *old* become *new*."""
+    return head + old + tail, head + new + tail
+
+
+_AVERAGE = ("- A **constant** limits each period and the whole model, a **period map** each period.\n"
+            "- The energy limit is the average flow times the **weighted hours**.\n")
+_WINDOW = "- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n"
+_ALL_SHAPES = "- Constant, period, time or period+time."
+_ZERO_LIMIT = "- **0** is a limit of 0 MW.\n"
+
+
+def _cumulative_maximum(head: str) -> tuple[str, str]:
+    return _bullet(head + "\n",
+                   "- **Works only** with `invest_method` `cumulative_limits`.\n"
+                   "- `inf` means **no limit** in that period.\n",
+                   "- **Needed** with `invest_method` `cumulative_limits`, and used only with it.\n"
+                   "- 0 allows **no capacity**, and `inf` means **no limit** in that period.\n",
+                   "- Constant or period.")
+
+
+#: ``{(class, name): (old shipped text, new text)}`` (a description the user edited is kept).
+V90_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("flowGroup", "max_cumulative_flow"): _bullet(
+        "[MW] Largest average net flow into the group over a solve or a period.\n" + _AVERAGE,
+        "- `inf` means **no limit** in that period.\n",
+        _ZERO_LIMIT + "- `inf` in a period, or no value at all, means **no limit**.\n",
+        "- Constant or period."),
+    ("flowGroup", "min_cumulative_flow"): _bullet(
+        "[MW] Smallest average net flow into the group over a solve or a period.\n" + _AVERAGE,
+        "- `-inf` means **no limit** in that period.\n",
+        _ZERO_LIMIT + "- `-inf` in a period, or no value at all, means **no limit**.\n",
+        "- Constant or period."),
+    ("flowGroup", "max_instant_flow"): _bullet(
+        "[MW] Largest net flow into the group in each time step.\n",
+        "- `inf` means **no limit** in that period or time step.\n",
+        _ZERO_LIMIT + "- `inf` in a period or time step, or no value at all, means **no limit**.\n",
+        _ALL_SHAPES),
+    ("flowGroup", "min_instant_flow"): _bullet(
+        "[MW] Smallest net flow into the group in each time step.\n",
+        "- `-inf` means **no limit** in that period or time step.\n",
+        _ZERO_LIMIT + "- `-inf` in a period or time step, or no value at all, means **no limit**.\n",
+        _ALL_SHAPES),
+    ("flowGroup", "max_window_flow"): _bullet(
+        "[MW] Largest average net flow into the group over each window of `flow_window` hours.\n" + _WINDOW,
+        "- It works **together with** `max_cumulative_flow` and `max_instant_flow`.\n"
+        "- `inf` means **no limit** for that window.\n",
+        "- It works **together with** `max_cumulative_flow` and `max_instant_flow`.\n"
+        "- 0 is a **limit of 0**, and `inf` for a window, or no value at all, means **no limit**.\n",
+        _ALL_SHAPES),
+    ("flowGroup", "min_window_flow"): _bullet(
+        "[MW] Smallest average net flow into the group over each window of `flow_window` hours.\n" + _WINDOW,
+        "- It works **together with** `min_cumulative_flow` and `min_instant_flow`.\n"
+        "- `-inf` means **no limit** for that window.\n",
+        "- It works **together with** `min_cumulative_flow` and `min_instant_flow`.\n"
+        "- 0 is a **limit of 0**, and `-inf` for a window, or no value at all, means **no limit**.\n",
+        _ALL_SHAPES),
+    ("unit", "cumulative_max_capacity"): _cumulative_maximum(
+        "[MW] Largest capacity in service (existing, invested and retired) in each period."),
+    ("connection", "cumulative_max_capacity"): _cumulative_maximum(
+        "[MW] Largest capacity in service (existing, invested and retired) in each period."),
+    ("storage", "cumulative_max_capacity"): _cumulative_maximum(
+        "[MWh] Largest energy capacity in service (existing, invested and retired) in each period."),
+    ("group", "cumulative_max_capacity"): _cumulative_maximum(
+        "[MW or MWh] Largest capacity in service of the group's members in each period."),
+    ("group", "capacity_margin_absolute"): _bullet(
+        "[MW] Capacity the group needs above its demand in each time step of an investment period.\n",
+        "- **Works only** with `capacity_margin_method` `absolute`.\n"
+        "- **No value** means 0: the demand must still be covered.\n",
+        "- **Needed** with `capacity_margin_method` `absolute`, and used only with it.\n"
+        "- **0** means that the demand must still be covered.\n",
+        "- `-inf` means **no requirement** in that period.\n"
+        "- Constant or period."),
+    ("group", "capacity_margin_relative"): _bullet(
+        "[-] Capacity margin as a share of the group's peak demand, e.g. 0.15 for 15%.\n",
+        "- **Works only** with `capacity_margin_method` `relative_of_peak_demand`.\n"
+        "- The peak comes from the **full time series**, before representative periods.\n"
+        "- **No value** means 0, and `-inf` means no requirement in that period.\n",
+        "- **Needed** with `capacity_margin_method` `relative_of_peak_demand`, and used only with it.\n"
+        "- The peak comes from the **full time series**, before representative periods.\n"
+        "- **0** means that the demand must still be covered, and `-inf` means no requirement in that period.\n",
+        "- Constant or period."),
+    ("group", "inertia_limit"): _bullet(
+        "[MWs] Smallest synchronous inertia in the group.\n",
+        "- **Works only** with `has_inertia` `yes`.\n"
+        "- **No value**, 0 or `-inf` means no requirement.\n",
+        "- **Needed** with `has_inertia` `yes`, and used only with it.\n"
+        "- **0** or `-inf` means no requirement.\n",
+        "- A time map must give **every time step** of the solve.\n" + _ALL_SHAPES),
+    ("group", "non_synchronous_limit"): _bullet(
+        "[-] Largest share of non-synchronous supply in the group, e.g. 0.8 for 80%.\n",
+        "- **Works only** with `has_non_synchronous` `yes`.\n"
+        "- It is a share of the **real demand**: flows between the group's nodes do not count.\n"
+        "- **No value** means 0, and `inf` means no limit.\n",
+        "- **Needed** with `has_non_synchronous` `yes`, and used only with it.\n"
+        "- It is a share of the **real demand**: flows between the group's nodes do not count.\n"
+        "- **0** allows none without the penalty, and `inf` means no limit.\n",
+        _ALL_SHAPES),
+    ("solve", "rolling_duration"): _bullet(
+        "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n",
+        "", "- A value must be **above 0**.\n", "- Constant."),
+}
+
+
 def _v90_types(db) -> None:
     """The type lists of :data:`V90_TYPES`.  A definition the database lacks (of an extension that is not installed, or
     deleted by the user) stays away.  Idempotent; no commit."""
@@ -72,7 +184,10 @@ def _v90_groups(db) -> None:
 
 def _migrate_v90_schema_batch(db) -> None:
     """All schema changes of database version 89 -> 90, committed at the end: the value types (:func:`_v90_types`) and
-    the parameter groups (:func:`_v90_groups`) of the shipped schema.  Idempotent."""
+    the parameter groups (:func:`_v90_groups`) of the shipped schema, and the descriptions of the limits
+    (:data:`V90_TEXTS`).  Idempotent."""
     _v90_types(db)
     _v90_groups(db)
-    _commit_step(db, "v90: value types and parameter groups of an upgraded database as in the shipped schema")
+    _replace_text_pairs(db, V90_TEXTS)
+    _commit_step(db, "v90: value types and parameter groups of an upgraded database as in the shipped schema; "
+                     "descriptions of the limits")
