@@ -1,302 +1,131 @@
-"""End-to-end gating test for the ``energy_margin`` demand-margin feature.
+"""The energy margins of a node (``energy_margin_multiplier``, ``energy_margin_adder``) in a run: an investment solve,
+then a dispatch solve.
 
-The feature (``flextool/engine/preprocess/emit/_energy_margin.py``, wired into
-``_solve_time.run`` right after ``emit_pdtNodeInflow``) multiplies a
-node's ``pdtNodeInflow`` by its ``energy_margin_multiplier`` factor, but ONLY:
+docs/reference/nodes.md: in the solve with investment periods, *inflow_multiplier* multiplies the node's demand (its
+negative inflow; a positive inflow, a supply, stays as it is) and *inflow_adder* adds demand to every time step, also
+on a node without inflow; a solve step that combines time steps (``new_stepduration``) gets the sum of their values.
+The dispatch solve sees the real demand.  The emitters by themselves:
+``tests/engine/test_energy_margin_emit.py`` and ``test_energy_margin_adder_emit.py``.
 
-* in the solve that carries investment periods
-  (``bool(state.solve.invest_periods.get(solve_name))``); and
-* on DEMAND rows — i.e. NEGATIVE net inflow (``value < 0``); FlexTool
-  represents exogenous demand as negative inflow (``p_negative_inflow``
-  is the exogenous-outflow term in the node balance, see
-  ``_group_slack.py``).  Positive/zero (supply) rows are left untouched.
+The model: scenario ``5weeks_invest_fullYear_dispatch_coal_wind`` of ``tests/fixtures/tests.json`` (existing coal and
+wind capacity, investments in both), whose investment solve gets two periods instead of one and 2-h steps, and the node
+``farm`` with a constant supply of 40 MW and a line to ``west``.
 
-This module proves the gating end-to-end on the REAL cascade as a
-BASELINE-vs-MARGIN diff — which pins the invest-only gate, the
-positive-supply-untouched rule, AND the default byte-parity (every
-non-target row is byte-identical) in one shot.
-
-Fixture & target
-----------------
-``multi_fullYear_battery_nested_24h_invest_one_solve`` (the smallest
-nested invest→dispatch chain; scenario in ``tests/fixtures/tests.json``).
-Its invest sub-solve is ``invest_24h`` (``invest=True``); every
-``storage_fullYear_6h`` / ``dispatch_fullYear_roll_roll_*`` sub-solve is a
-dispatch solve (``invest=False``).  The demand node ``west`` carries an
-all-negative ``pdtNodeInflow`` in the invest solve, so it is the natural
-scaling target; ``battery`` / ``coal_market`` are 0.0 there.
-
-Assertions are on the EMITTED ``pdtNodeInflow`` frame retained on each
-sub-solve's :class:`FlexDataProvider` (``keep_solutions=True``), parsing
-the repr-rendered value strings back to float.
-
-The DB is built from the JSON fixture under ``tmp_path`` (never a
-checked-in ``.sqlite``); the margin is set on ``west`` via the spinedb
-``import_data`` API on the tmp DB (the JSON fixture is not edited).
+By hand.  Timeset ``5weeks`` takes the hours 1-4, 9-12, 13-16, 25-28 and 37-40, so ten steps of 2 h per period.  The
+demand of ``west`` in a step is the sum of the fixture's two hourly values, e.g. 589 + 537 = 1126 MWh in t0001
+(``WEST``); a margin of A MWh per time step adds 2 A.
 """
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-import polars as pl
 import pytest
-from flextool.update_flextool.db_handle import open_database_mapping
 
-_TESTS_DIR = Path(__file__).resolve().parent.parent
-if str(_TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(_TESTS_DIR))
+from tests.engine._unit_db import RunCache, b64, utf8
 
-from db_utils import json_to_db  # noqa: E402
+pytestmark = pytest.mark.solver
 
-SCENARIO = "multi_fullYear_battery_nested_24h_invest_one_solve"
-FIXTURE_JSON = _TESTS_DIR / "fixtures" / "tests.json"
-TARGET = "west"
-MARGIN = 1.5
-INVEST_SOLVE = "invest_24h"
-MARGIN_ALT = "west"  # active alternative that defines west's inflow
-PDT_KEY = "solve_data/pdtNodeInflow"
-KEYS = ("node", "period", "time")
+INVEST, DISPATCH = "invest_1year_5weeks", "y2020_fullYear_dispatch"
+CHAIN = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "fullYear", "5weeks", "5weeks_only_invest"]
+PERIODS = ("p2020", "p2025")
+#: The demand of west per 2-h step of the investment solve, MWh.
+WEST = {"t0001": 589 + 537, "t0003": 506 + 482, "t0009": 474 + 518, "t0011": 538 + 558, "t0013": 572 + 564,
+        "t0015": 553 + 541, "t0025": 436 + 446, "t0027": 436 + 452, "t0037": 807 + 793, "t0039": 780 + 768}
+FARM_MW = 40.0
 
-# HiGHS-driving, multi-solve cascade → keep out of the fast inner loop.
-pytestmark = [pytest.mark.solver, pytest.mark.slow]
+_RUNS = RunCache()
 
 
-# ---------------------------------------------------------------------------
-# Cascade drivers
-# ---------------------------------------------------------------------------
-
-def _build_db(tmp_path_factory, *, with_margin: bool) -> str:
-    """Build a fresh SQLite from the JSON fixture; optionally set the
-    ``energy_margin_multiplier`` on ``west`` via the spinedb API (not the
-    JSON)."""
-    from flextool.update_flextool.db_migration import migrate_database
-
-    root = tmp_path_factory.mktemp(
-        "em_margin" if with_margin else "em_baseline"
-    )
-    db_path = root / "tests.sqlite"
-    url = json_to_db(FIXTURE_JSON, db_path)
-    migrate_database(url)
-
-    if with_margin:
-        from spinedb_api import import_data
-
-        with open_database_mapping(url) as db:
-            _count, errors = import_data(
-                db,
-                parameter_values=[
-                    ("node", TARGET, "energy_margin_method", "inflow_multiplier",
-                     MARGIN_ALT),
-                    ("node", TARGET, "energy_margin_multiplier", MARGIN,
-                     MARGIN_ALT),
-                ],
-            )
-            assert not errors, f"import_data errors: {errors}"
-            db.commit_session("set energy_margin on west")
-    return url
+@pytest.fixture(scope="module", autouse=True)
+def _free_runs():
+    yield
+    _RUNS.clear()
 
 
-def _run(url: str, work_folder: Path) -> dict:
-    """Drive the full cascade, retaining per-step providers for the
-    emitted-``pdtNodeInflow`` assertions."""
-    from flextool.engine import run_chain_from_db
+def _num(x: float) -> list:
+    return b64(float(x), "float")
 
-    steps = run_chain_from_db(
-        url, SCENARIO, work_folder=work_folder,
-        csv_dump=True, keep_solutions=True,
-    )
-    assert steps, f"run_chain_from_db returned no steps for {SCENARIO!r}"
+
+def _text(x: str) -> list:
+    return b64(x, "str")
+
+
+def _per_period(values: dict) -> list:
+    return b64({"index_type": "str", "index_name": "period", "data": [[d, v] for d, v in values.items()]}, "map")
+
+
+_PERIOD_LIST = b64({"value_type": "str", "index_name": "period", "data": list(PERIODS)}, "array")
+ENTITIES = [["node", "farm", None], ["connection", "farm_line", None],
+            ["connection__node__node", ["farm_line", "farm", "west"], None]]
+MODEL = [["solve", INVEST, "invest_periods", _PERIOD_LIST],
+         ["solve", INVEST, "realized_invest_periods", _PERIOD_LIST],
+         ["solve", INVEST, "period_timeset", _per_period(dict.fromkeys(PERIODS, "5weeks"))],
+         ["solve", INVEST, "years_represented", _per_period(dict.fromkeys(PERIODS, 5.0))],
+         ["solve", INVEST, "new_stepduration", _num(2)],
+         ["node", "farm", "node_type", _text("balance")], ["node", "farm", "inflow", _num(FARM_MW)],
+         ["connection", "farm_line", "existing", _num(100)]]
+
+
+def _margin(node: str, method: str, value: list) -> list:
+    parameter = {"inflow_multiplier": "energy_margin_multiplier", "inflow_adder": "energy_margin_adder"}[method]
+    return [["node", node, "energy_margin_method", _text(method)], ["node", node, parameter, value]]
+
+
+def _run(tmp_path_factory, name: str, values: list) -> dict:
+    steps, _work_folder, _scenario = _RUNS.get(tmp_path_factory, alt=f"margin_{name}", values=MODEL + values,
+                                               base_chain=CHAIN, entities=ENTITIES)
+    assert list(steps) == [INVEST, DISPATCH] and all(s.optimal for s in steps.values())
     return steps
 
 
-def _inflow(step) -> pl.DataFrame:
-    """The emitted ``pdtNodeInflow`` frame for a sub-solve, sorted on the
-    entity/time keys so baseline and margin frames align row-for-row."""
-    provider = step.flex_data_provider
-    assert provider is not None, (
-        "flex_data_provider unexpectedly None (keep_solutions=True should "
-        "retain it)"
-    )
-    df = provider.get(PDT_KEY)
-    assert df is not None and df.height > 0, (
-        "provider has no non-empty 'solve_data/pdtNodeInflow'"
-    )
-    return df.sort(KEYS)
+def _inflow(step) -> dict[tuple[str, str, str], float]:
+    """``(node, period, time) -> MWh`` of the inflow the solve reads."""
+    frame = utf8(step.flex_data_provider.get("solve_data/pdtNodeInflow"))
+    cells = {(n, d, t): float(v) for n, d, t, v in frame.select("node", "period", "time", "value").iter_rows()}
+    assert len(cells) == frame.height, "duplicate inflow cells"
+    return cells
 
 
-@pytest.fixture(scope="module")
-def cascades(tmp_path_factory):
-    """Run the baseline and margin cascades ONCE each for the module.
-
-    Returns ``(baseline_steps, margin_steps)`` — each a
-    ``complete_solve_name → OrchestrationStep`` dict with per-step
-    providers retained.
-    """
-    base_url = _build_db(tmp_path_factory, with_margin=False)
-    marg_url = _build_db(tmp_path_factory, with_margin=True)
-    base_steps = _run(base_url, tmp_path_factory.mktemp("em_base_work"))
-    marg_steps = _run(marg_url, tmp_path_factory.mktemp("em_marg_work"))
-    # The two runs must share the same sub-solve chain (only value cells
-    # of west in the invest solve may differ).
-    assert list(base_steps) == list(marg_steps), (
-        "baseline and margin cascades produced different sub-solve chains"
-    )
-    return base_steps, marg_steps
+def _of(cells: dict, node: str) -> dict[tuple[str, str], float]:
+    return {(d, t): v for (n, d, t), v in cells.items() if n == node}
 
 
-# ---------------------------------------------------------------------------
-# (1) Invest solve: west demand rows scaled ×MARGIN; everything else intact
-# ---------------------------------------------------------------------------
-
-def test_invest_solve_scales_target_demand_only(cascades):
-    """In ``invest_24h`` the target's NEGATIVE rows are baseline×MARGIN;
-    zero rows are untouched; every other node is byte-identical."""
-    base_steps, marg_steps = cascades
-    base = _inflow(base_steps[INVEST_SOLVE])
-    marg = _inflow(marg_steps[INVEST_SOLVE])
-
-    assert base.select(KEYS).equals(marg.select(KEYS)), (
-        "invest-solve pdtNodeInflow (node,period,time) keys diverged"
-    )
-
-    joined = base.join(
-        marg.rename({"value": "value_m"}), on=list(KEYS), how="inner",
-    ).with_columns(
-        pl.col("value").cast(pl.Float64).alias("bf"),
-        pl.col("value_m").cast(pl.Float64).alias("mf"),
-    )
-    assert joined.height == base.height, "join dropped rows"
-
-    tgt = joined.filter(pl.col("node") == TARGET)
-    assert tgt.height > 0, f"target node {TARGET!r} absent from invest solve"
-
-    # Guard: the target genuinely carries demand (negative) rows — else
-    # the gate would be vacuously satisfied.
-    neg = tgt.filter(pl.col("bf") < 0.0)
-    assert neg.height > 0, (
-        f"{TARGET!r} has no negative (demand) inflow rows in the invest "
-        f"solve — scaling gate would be vacuous"
-    )
-    # Negative demand rows scaled ×MARGIN (parse repr strings → float).
-    prod = (neg["bf"] * MARGIN).to_list()
-    got = neg["mf"].to_list()
-    for b, g in zip(prod, got):
-        assert abs(g - b) <= 1e-9 * abs(b), (
-            f"invest {TARGET}: expected {b!r} (=baseline×{MARGIN}), got {g!r}"
-        )
-
-    # Any non-negative target rows (zero/positive supply) are untouched —
-    # asserted as byte-identical value strings.
-    nonneg = tgt.filter(pl.col("bf") >= 0.0)
-    assert nonneg.filter(
-        pl.col("value") != pl.col("value_m")
-    ).height == 0, f"{TARGET!r} non-demand rows were altered"
-
-    # Every OTHER node in the invest solve is byte-identical.
-    others_base = base.filter(pl.col("node") != TARGET)
-    others_marg = marg.filter(pl.col("node") != TARGET)
-    assert others_base.equals(others_marg), (
-        "non-target nodes changed in the invest solve — margin leaked"
-    )
+def _others(cells: dict, node: str) -> dict:
+    return {k: v for k, v in cells.items() if k[0] != node}
 
 
-# ---------------------------------------------------------------------------
-# (2) Dispatch solve: the target is byte-identical (margin did NOT fire)
-# ---------------------------------------------------------------------------
-
-def _dispatch_solve_names(steps) -> list[str]:
-    return [k for k in steps if k != INVEST_SOLVE]
-
-
-def test_dispatch_solve_target_byte_identical(cascades):
-    """In a dispatch sub-solve the target's rows are byte-identical to
-    baseline — the invest-only gate kept the margin out of dispatch."""
-    base_steps, marg_steps = cascades
-    dispatch = _dispatch_solve_names(base_steps)
-    assert dispatch, "fixture produced no dispatch sub-solves"
-
-    # Assert on a representative dispatch solve that actually carries the
-    # target node, and confirm it holds for the first such solve.
-    checked = None
-    for name in dispatch:
-        base = _inflow(base_steps[name])
-        if base.filter(pl.col("node") == TARGET).height == 0:
-            continue
-        marg = _inflow(marg_steps[name])
-        base_t = base.filter(pl.col("node") == TARGET)
-        marg_t = marg.filter(pl.col("node") == TARGET)
-        assert base_t.equals(marg_t), (
-            f"dispatch solve {name!r}: target {TARGET!r} pdtNodeInflow "
-            f"differs between baseline and margin — margin fired in a "
-            f"dispatch solve (invest-only gate broken)"
-        )
-        checked = name
-        break
-    assert checked is not None, (
-        f"no dispatch sub-solve carried target {TARGET!r} — cannot prove "
-        f"the dispatch gate"
-    )
+@pytest.mark.parametrize("margin, demand", [
+    # The multiplier is set on the farm too, whose inflow is a supply: it stays as it is.
+    pytest.param(_margin("west", "inflow_multiplier", _num(1.5)) + _margin("farm", "inflow_multiplier", _num(1.5)),
+                 lambda d, mwh: 1.5 * mwh, id="multiplier"),
+    pytest.param(_margin("west", "inflow_adder", _num(200)), lambda d, mwh: mwh + 2 * 200, id="adder"),
+    pytest.param(_margin("west", "inflow_adder", _per_period({"p2020": 100.0, "p2025": 300.0})),
+                 lambda d, mwh: mwh + 2 * {"p2020": 100, "p2025": 300}[d], id="adder_per_period"),
+])
+def test_margin_changes_the_demand_of_the_investment_solve_only(tmp_path_factory, request, margin, demand) -> None:
+    """The demand of west in each 2-h step and period is the hand value, more than without the margin; no other node
+    changes, the dispatch solve reads the same inflow as without it, and the investment solve costs more."""
+    base = _run(tmp_path_factory, "none", [])
+    step = _run(tmp_path_factory, request.node.callspec.id, margin)
+    without, with_margin = _inflow(base[INVEST]), _inflow(step[INVEST])
+    assert _of(without, "west") == {(d, t): -mwh for d in PERIODS for t, mwh in WEST.items()}
+    assert _of(with_margin, "west") == pytest.approx(
+        {(d, t): -demand(d, mwh) for d in PERIODS for t, mwh in WEST.items()}, rel=1e-9)
+    assert _of(without, "farm") == {(d, t): 2 * FARM_MW for d in PERIODS for t in WEST}
+    assert _others(with_margin, "west") == _others(without, "west")
+    dispatch = _inflow(base[DISPATCH])
+    assert dispatch[("west", "p2020", "t0001")] == -589.0 and len(_of(dispatch, "west")) == 72
+    assert _inflow(step[DISPATCH]) == dispatch, "the margin acts in the dispatch solve"
+    assert step[INVEST].obj > base[INVEST].obj + 1.0
 
 
-# ---------------------------------------------------------------------------
-# (3) Every OTHER (solve, node) pdtNodeInflow is byte-identical
-# ---------------------------------------------------------------------------
-
-def test_only_invest_target_changes(cascades):
-    """Across ALL sub-solves, the ONLY difference between baseline and
-    margin is the target's rows in the invest solve.  Every other
-    (solve, node) pdtNodeInflow is byte-identical."""
-    base_steps, marg_steps = cascades
-
-    changed_solves: list[str] = []
-    for name in base_steps:
-        base = _inflow(base_steps[name])
-        marg = _inflow(marg_steps[name])
-        if name == INVEST_SOLVE:
-            # Only the target may differ here.
-            b_other = base.filter(pl.col("node") != TARGET)
-            m_other = marg.filter(pl.col("node") != TARGET)
-            assert b_other.equals(m_other), (
-                f"invest solve: a non-target node changed ({name})"
-            )
-        else:
-            if not base.equals(marg):
-                changed_solves.append(name)
-
-    assert not changed_solves, (
-        f"margin leaked into non-invest solves: {changed_solves[:5]} "
-        f"(count={len(changed_solves)})"
-    )
-
-
-# ---------------------------------------------------------------------------
-# (4) AUTOSCALE_STRICT: the variable / constraint families of a margin-carrying
-#     solve are registered (no silent revert to an un-scaled LP)
-# ---------------------------------------------------------------------------
-
-def test_autoscale_strict_completes_with_margin(
-    tmp_path_factory, monkeypatch,
-):
-    """With ``FLEXTOOL_AUTOSCALE_STRICT=1`` a margin-carrying solve
-    completes without the autoscale silent-revert — proving the variable and
-    constraint families of the solve are registered (CLAUDE.md invariant #1).
-
-    Under strict mode an autoscale-registry gap re-raises (see
-    ``_orchestration._autoscale_hooks._autoscale_apply_layer2_pre_solve``), so a clean,
-    all-optimal run is the positive signal.
-    """
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-    url = _build_db(tmp_path_factory, with_margin=True)
-    steps = _run(url, tmp_path_factory.mktemp("em_strict_work"))
-    # Every sub-solve reached an optimal LP — the scaled path did not
-    # silently revert nor raise on a registry gap.
-    non_optimal = [k for k, s in steps.items() if not s.optimal]
-    assert not non_optimal, (
-        f"AUTOSCALE_STRICT: sub-solves not optimal: {non_optimal[:5]}"
-    )
-    # And the margin genuinely reached the invest solve's emitted frame.
-    base = _inflow(steps[INVEST_SOLVE]).filter(pl.col("node") == TARGET)
-    assert base.filter(
-        pl.col("value").cast(pl.Float64) < 0.0
-    ).height > 0, "invest solve carried no scaled target demand rows"
+def test_adder_creates_demand_on_a_node_without_inflow(tmp_path_factory) -> None:
+    """With ``inflow_method`` *no_inflow* west has no inflow row; an adder of 5000 MWh gives it a demand of
+    2 × 5000 in every step (more than the existing plants give, so the investment solve costs more)."""
+    no_inflow = [["node", "west", "inflow_method", _text("no_inflow")]]
+    base = _run(tmp_path_factory, "no_inflow", no_inflow)
+    step = _run(tmp_path_factory, "created", no_inflow + _margin("west", "inflow_adder", _num(5000)))
+    without, with_margin = _inflow(base[INVEST]), _inflow(step[INVEST])
+    assert _of(without, "west") == {}
+    assert _of(with_margin, "west") == {(d, t): -10000.0 for d in PERIODS for t in WEST}
+    assert _others(with_margin, "west") == _others(without, "west") != {}
+    assert _inflow(step[DISPATCH]) == _inflow(base[DISPATCH]), "the margin acts in the dispatch solve"
+    assert step[INVEST].obj > base[INVEST].obj + 1.0

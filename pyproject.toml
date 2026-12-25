@@ -271,9 +271,9 @@ pythonpath = ["."]
 # ``-n auto`` matches worker count to the host's CPUs so we don't oversubscribe
 # on low-core CI runners (``-n 8`` on a 4-core runner ran heavy solver tests ~2x
 # slower and tripped the per-test timeout). ``--dist loadfile`` keeps every test
-# in a file on ONE worker, so an expensive module-scoped fixture (e.g. the
-# energy-margin double-cascade, ~400s) is built once instead of being rebuilt on
-# each worker that happens to receive one of the module's tests.
+# in a file on ONE worker, so an expensive module-scoped fixture or run cache is
+# built once instead of being rebuilt on each worker that happens to receive one
+# of the module's tests.
 # ``-m "not csv_reload"`` deselects the opt-in CSV reload contract tests
 # (``tests/csv_reload/``; run them with ``pytest -m csv_reload tests/csv_reload/``).
 # A command-line ``-m`` replaces this one, so ``tests/csv_reload/conftest.py``
@@ -301,10 +301,9 @@ testpaths = ["tests"]
 # Hard per-test wallclock cap.  Used by ``pytest-timeout`` (installed
 # via ``pip install -e .[dev]``).  The default applies to every test
 # unless overridden with ``@pytest.mark.timeout(N)`` or the CLI
-# ``--timeout=N``.  The heaviest legitimate fixtures (energy-margin
-# double-cascade) run ~400 s serially, so 900 s leaves headroom on slower CI
-# hardware while still cutting off HiGHS runs that wedge in a C extension and
-# ignore SIGTERM.
+# ``--timeout=N``.  The heaviest tests and their fixtures run for a few hundred
+# seconds serially, so 900 s leaves headroom on slower CI hardware while still
+# cutting off HiGHS runs that wedge in a C extension and ignore SIGTERM.
 # ``thread`` mode arms a Python ``threading.Timer`` beside the test (the
 # test itself runs in the main thread); on timeout it dumps the stacks and
 # calls ``os._exit``.  The timer needs the GIL, so it cannot end a test
