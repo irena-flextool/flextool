@@ -374,7 +374,7 @@
  "tests/engine/test_life_extension_chain.py": 56.8,
  "tests/engine/test_lifetime_roles.py": 0.0,
  "tests/engine/test_lifetime_shapes.py": 230.0,
- "tests/engine/test_limit_inf_no_limit.py": 379.0,
+ "tests/engine/test_limit_inf_no_limit.py": 150.6,
  "tests/engine/test_market_clock.py": 60.0,
  "tests/engine/test_market_config.py": 30.0,
  "tests/engine/test_market_fixes.py": 70.0,
