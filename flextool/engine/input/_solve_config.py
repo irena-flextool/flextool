@@ -677,19 +677,31 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             raise FlexToolConfigError("; ".join(problems))
 
     def _check_rolling_times(self) -> None:
-        """Raise when a running ``rolling_window`` solve lacks a positive horizon or jump, or its horizon is shorter.
+        """Raise when a running ``rolling_window`` solve lacks a positive horizon or jump, or its horizon is shorter,
+        or when it or a running market design has a ``rolling_duration`` that is no positive number of hours.
 
         ``rolling_solve_horizon`` (how far a roll looks ahead) and ``rolling_solve_jump`` (the interval between
         roll starts) must both be given and > 0, and the horizon must be at least the jump: a shorter horizon
-        leaves the hours between the end of one roll and the start of the next unsolved.
+        leaves the hours between the end of one roll and the start of the next unsolved.  ``rolling_duration`` is
+        optional: no value (read as -1) is the whole timeline.
         """
         running = dict.fromkeys(
             s for solves in list(self.model_solve.values()) + list(self.contains_solves.values()) for s in solves)
         problems: list[str] = []
         for s in running:
-            if self.solve_modes.get(s) != "rolling_window":
+            mode = self.solve_modes.get(s)
+            if mode not in ("rolling_window", MARKET_DESIGN):
                 continue
-            jump, horizon = self.rolling_times[s][:2] if s in self.rolling_times else (None, None)
+            jump, horizon, duration = self.rolling_times[s] if s in self.rolling_times else (None, None, -1)
+            try:
+                rolls = duration is None or float(duration) == -1.0 or float(duration) > 0.0
+            except (TypeError, ValueError):
+                rolls = False
+            if not rolls:
+                problems.append(f"solve '{s}' has rolling_duration {duration}: give a positive number of hours, or no "
+                                "value for the whole timeline of the solve")
+            if mode == MARKET_DESIGN:
+                continue
             values: dict[str, float] = {}
             for name, raw in (("rolling_solve_horizon", horizon), ("rolling_solve_jump", jump)):
                 try:

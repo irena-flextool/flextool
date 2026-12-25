@@ -144,7 +144,7 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
     solve.  Raises :class:`FlexToolConfigError` naming the stage and a step that is not on the clock."""
     clock = DesignClock(design_time)
     hours, end = clock.hour, clock.end
-    if duration > 0:
+    if duration != -1:
         kept = [step for step in clock.steps if step[2] < duration - _EPS]
         cut = set(hours) - {(period, step) for period, step, _start, _duration in kept}
         hours = {(period, step): start for period, step, start, _duration in kept}
