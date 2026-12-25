@@ -62,8 +62,8 @@ def call(text: str, name: str = "echo") -> ToolCall:
     return ToolCall(next(_ids), name, {"text": text}, json.dumps({"text": text}))
 
 
-def calls(*tool_calls: ToolCall, extra: dict | None = None) -> Reply:
-    return Reply(Message("assistant", "", tool_calls=list(tool_calls), provider_extra=extra or {}), "tools", None,
+def calls(*tool_calls: ToolCall, extra: dict | None = None, text: str = "") -> Reply:
+    return Reply(Message("assistant", text, tool_calls=list(tool_calls), provider_extra=extra or {}), "tools", None,
                  USAGE)
 
 
@@ -165,6 +165,25 @@ def test_an_unanswered_earlier_question_goes_with_the_next_one(tmp_path):
     assert not ask(session, "q1").ok
     assert ask(session, "q2").ok
     assert plain(backend.requests[-1].messages) == [("user", f"{block_of(ctx)}\n\nq1\n\nq2", 0)]
+
+
+@pytest.mark.parametrize("at_limit,sent,summary", [
+    ("", [("user", "q1\n\nq2", 0)], ["Question: q1", "Question: q2", "Answer: answer 2"]),
+    ("What I have.", [("user", "q1", 0), ("assistant", "What I have.", 0), ("user", "q2", 0)],
+     ["Question: q1", "Answer: What I have.", "Question: q2", "Answer: answer 2"]),
+])
+def test_what_was_written_before_the_limit_is_no_answer_for_the_next_question(tmp_path, at_limit, sent, summary):
+    """Question 1: "Let me look." with a call, then at the limit another call.  Without text of its own that last
+    message answers nothing: "Let me look." does not go to the model as the answer, nor into the /new carry
+    summary."""
+    script = [calls(call("a"), text="Let me look."), calls(call("b"), text=at_limit), say("answer 2")]
+    session, backend, ctx = make(tmp_path, script, tier="basic", caps=TurnCaps(max_rounds=1))
+    assert ask(session, "q1").ok == bool(at_limit)
+    assert ask(session, "q2").ok
+    (role, first, n), *rest = sent
+    assert plain(backend.requests[-1].messages) == [(role, f"{block_of(ctx)}\n\n{first}", n), *rest]
+    assert carry_summary(session.messages).splitlines()[1:] == summary
+    history_check.check_stored(session.messages)
 
 
 # --- continuation -----------------------------------------------------------------------------------------------

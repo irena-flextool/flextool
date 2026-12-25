@@ -35,8 +35,9 @@ GRADING_FILE = "grading.json"
 #: count against the daily budget like the requests of the saved cells.
 SPENT_FILE = "spent.json"
 #: The turn stops that are the model's or the budget's behaviour and so a graded outcome: cut off, still too long
-#: for the context (the fit refusal), the provider's refusal.  Any other error stops the cell unsaved (C6-M5).
-GRADED_STOPS = frozenset({"length", "context", "refused"})
+#: for the context (the fit refusal), the provider's refusal, the tool limit reached without an answer.  Any other
+#: error stops the cell unsaved (C6-M5).
+GRADED_STOPS = frozenset({"length", "context", "refused", "no_answer"})
 #: What a results folder's ``run.json`` must match to be continued; the levels, questions and repeats only pick
 #: the cells.
 IDENTITY_KEYS = ("provider", "model", "base_url", "free_tier", "ollama_context", "knobs_relaxed",

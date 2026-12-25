@@ -105,8 +105,9 @@ python tools/assistant_eval.py run --project DIR/"Grounding project ä" --provid
   is checked before every request, also inside a cell: the cell's checkpoint is kept (below) and the next day
   continues it from that request, so a cell of more requests than one day allows (S01) finishes over two days. A
   provider's "quota used" reply stops it in the same way.
-- **Errors.** A cell whose answer was cut off, was still too long for the context, or was refused by the provider
-  is a graded outcome and is saved. Any other error stops the run with exit code 1 (a daily quota: exit 0):
+- **Errors.** A cell whose answer was cut off, was still too long for the context, or was refused by the provider,
+  or whose model reached the tool limit without an answer (`no_answer`), is a graded outcome and is saved. Any other
+  error stops the run with exit code 1 (a daily quota: exit 0):
   - after a *temporary* one (a busy or overloaded service, a rate limit, Google's per-minute input-token quota, no
     connection, a timeout, a daily quota, a tool call the service could not read three times in a row —
     `tool_call_unreadable`, Ollama's "error parsing tool call", never a graded stop) the cell is kept: "G05__large__r1: kept up to turn 1, request 7; run
@@ -252,9 +253,9 @@ Each cell gets one outcome:
 
 A missing unit next to a right value, or a true claim not marked as an assumption, does not make a cell
 incomplete: it is counted as `form_missing`. A wrong unit or a false unmarked claim fails the cell. A cell whose
-final answer is empty (for example, cut off while the model was still reasoning) is failed without asking Opus
-(`no_answer` in its line). The tools called and the run's health are not items; the line keeps them as
-diagnostics.
+final answer is empty (for example, cut off while the model was still reasoning), or whose model asked for another tool
+instead of answering at the tool limit, is failed without asking Opus (`no_answer` in its line). The tools called and
+the run's health are not items; the line keeps them as diagnostics.
 
 Each cell also gets an understandability rating, which never changes the outcome: 1 = clear (the user gets the
 answer on the first reading), 2 = understandable with effort (the answer is there, but buried, out of order or

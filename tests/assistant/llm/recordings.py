@@ -563,9 +563,15 @@ class ReplayTransport:
         return response_of(exchange)
 
 
-def replay(record: dict[str, Any], project: Path, config_root: Path) -> tuple[list[str], ReplayTransport]:
+def recorded_outcomes(record: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Per question of *record*: its final text and whether the question was answered."""
+    return [(q["final_text"], q["ok"]) for q in record.get("questions") or []]
+
+
+def replay(record: dict[str, Any], project: Path,
+           config_root: Path) -> tuple[list[tuple[str, bool]], ReplayTransport]:
     """Run the recorded questions through the real session and backend, the network replaced by the recorded
-    answers; returns the final text of each question."""
+    answers; returns per question its final text and whether it was answered (:func:`recorded_outcomes`)."""
     import httpx2
 
     from flextool.assistant.context import make_context
@@ -594,12 +600,12 @@ def replay(record: dict[str, Any], project: Path, config_root: Path) -> tuple[li
     caps = dataclasses.replace(TurnCaps.for_tier(level), max_continuations=int(record.get("max_continuations", 0)))
     session = Session(ctx, backend, preset, conversation=conversation, caps=caps, tier=level,
                       store=store, ledger=None, facts=facts, route=route, sleep=lambda _seconds: False)
-    texts = []
+    outcomes = []
     try:
         for question in record.get("questions") or []:
             result = session.run_turn(question["question"], lambda _event: None, threading.Event())
-            texts.append(result.text)
+            outcomes.append((result.text, result.ok))
     finally:
         store.close(conversation)
         backend.close()
-    return texts, transport
+    return outcomes, transport

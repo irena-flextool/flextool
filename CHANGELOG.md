@@ -294,6 +294,13 @@ same.
 - `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
   the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's
   name), and in the workbook of a run with plots.
+- The AI assistant says when a question ends without an answer.  A model that reaches the tool limit is asked to answer
+  with what it has; some ask for another tool instead.
+  - The chat shows what the model wrote before, if anything, and then "The tool limit for this question was reached
+    before the model gave an answer.", also when the chat is opened again.  Without any text it says "The model returned
+    an empty answer."  `flextool-assistant -q` exits with code 1.
+  - Before, the question counted as answered: a sentence such as "Let me look." stood as the answer, or nothing was
+    shown at all.
 
 ### Improvements
 - Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a

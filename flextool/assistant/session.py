@@ -3,7 +3,9 @@
 A :class:`Session` holds one conversation with one model.  :meth:`Session.run_turn` runs in a worker thread
 (:class:`TurnWorker`): it appends the question (with the context block when it changed), asks the model, runs the
 tool calls the model asks for — all of one answer in one round, at most ``max_calls_per_round`` — and asks again,
-for at most ``max_rounds`` rounds; then it asks for an answer without tools.  The history every request carries
+for at most ``max_rounds`` rounds; then it asks for an answer without tools.  A model that then only asks for
+another tool leaves the question unanswered (:class:`~flextool.assistant.llm_errors.NoAnswer`): what it wrote before
+("Let me look.") is the result's text, never its answer.  The history every request carries
 stays valid for every provider whatever happens: a tool call that was not run gets an error result (cut off,
 declined by the provider, stopped by the user, too many, FlexTool closed), and a stopped answer keeps its text
 without calls.
@@ -117,6 +119,7 @@ from flextool.assistant.llm_errors import (
     ErrorContext,
     HistoryRejected,
     LLMError,
+    NoAnswer,
     ProviderError,
     RateLimited,
     Refused,
@@ -962,7 +965,10 @@ class Session:
                 if state.limit_reached:
                     self._answer_all(calls, "limit_call", turn)
                     self._save()
-                    return self._done(state.final_text, turn_usage, state, emit)
+                    if message.text.strip():
+                        return self._done(state.final_text, turn_usage, state, emit)
+                    return self._fail(self._no_answer(state), state.final_text, state.rounds, turn_usage, state,
+                                      emit)
                 if state.part > 1 and any(call_signature(c) in state.seen for c in calls):
                     # A fresh part that asks again what the question already asked goes in circles: no further
                     # part, and an answer with what the model has.
@@ -1210,6 +1216,13 @@ class Session:
             emit(Notice(SESSION_MESSAGES["repeated"]))
         return TurnResult(text, True, None, state.rounds, usage, state.requests, state.total_calls, state.part - 1,
                           state.repeated)
+
+    def _no_answer(self, state: _TurnState) -> LLMError:
+        """The error of a question that ends at its limit without an answer; its message follows the text the model
+        wrote before, if any."""
+        if state.final_text:
+            return make_error(NoAnswer, "no_answer", self.error_ctx)
+        return NoAnswer(SESSION_MESSAGES["empty"], provider=self.route.label)
 
     def _stop_error(self, reply: Reply) -> LLMError:
         if reply.stop == "length":

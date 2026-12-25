@@ -17,6 +17,7 @@ import pytest
 
 from flextool.assistant.llm_errors import AuthFailed, ErrorContext, make_error
 from flextool.assistant.probes import ModelFacts
+from flextool.gui.assistant.chat_tab import ERROR
 from flextool.gui.assistant.notices import ConsentDialog
 from flextool.gui.assistant.transcript import QUESTION_BUTTON_STYLE
 from tests.assistant.gui_support.worker_rig import LOCAL, REMOTE, Tools, save_provider, say, tool_call
@@ -404,6 +405,36 @@ def test_a_continuation_shows_one_line_and_the_note_stays_out(windows, backends)
     again = tab.transcript.contents()
     assert again.count(line) == 1 and "Final answer." in again and "You  question" in again
     assert "A note for" not in again and "This question continues" not in again
+
+
+def test_a_question_that_ends_at_the_tool_limit_says_so_live_and_reopened(windows, backends):
+    """Basic: three steps, a blank note (so no fresh context), then the request for an answer without tools gets
+    another call.  What the model wrote stays, with the line that it is no answer after it; the next question's
+    answer has no such line."""
+    line = "The tool limit for this question was reached before the model gave an answer."
+    save_provider(LOCAL)
+    backends.add([tool_call(text="a", say_first="Let me look."), tool_call(text="b"), tool_call(text="c"), say("\n"),
+                  tool_call(text="d"), say("Coal costs 20.")])
+    window = windows.open()
+    tab = ask(window, "What does coal cost?")
+    wait_idle(window, tab)
+    assert tab.state == ERROR
+    live = tab.transcript.contents()
+    assert live.count(line) == 1 and live.index("Let me look.") < live.index(line)
+    ask(window, "And now?")
+    wait_idle(window, tab)
+    assert "Coal costs 20." in tab.transcript.contents() and tab.transcript.contents().count(line) == 1
+    from flextool.assistant.store import message_from_json
+    from tests.assistant.gui_support.worker_rig import messages_on_disk
+
+    saved = [message_from_json(m) for m in messages_on_disk(windows.project, tab.conversation_id)]
+    tab.transcript.render_history(saved, tab.provider)
+    reopened = tab.transcript.contents()
+    assert reopened.count(line) == 1
+    assert (reopened.index("Let me look.") < reopened.index(line) < reopened.index("And now?")
+            < reopened.index("Coal costs 20."))
+    tab.transcript.render_history([m for m in saved if m.turn == 1], tab.provider)      # the chat ends with the unanswered question
+    assert tab.transcript.contents().rstrip().endswith(line)
 
 
 def test_a_keep_line_leaked_into_the_answer_is_left_out_live_and_reopened(windows, backends):

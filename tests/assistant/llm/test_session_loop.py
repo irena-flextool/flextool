@@ -205,6 +205,31 @@ def test_round_cap_then_an_answer_without_tools(rig, tools):
     r.validate_all()
 
 
+@pytest.mark.parametrize("before,at_limit,ok,shown,message", [
+    ("", "", False, "", "The model returned an empty answer."),
+    ("Let me look.", "", False, "Let me look.",
+     "The tool limit for this question was reached before the model gave an answer."),
+    ("Let me look.", "Coal costs 20.", True, "Coal costs 20.", None),
+])
+def test_a_tool_call_in_place_of_the_answer_at_the_limit_is_no_answer(rig, tools, before, at_limit, ok, shown,
+                                                                      message):
+    """The model gets one step, is then asked to answer without tools (``tool_choice`` none) and asks for a tool
+    again.  Only text written after that request is the answer; what it wrote before is shown, but the question is
+    not answered."""
+    r = rig([calls(call(text="a"), text=before), calls(call(text="b"), text=at_limit), say("Next.")],
+            caps=TurnCaps(max_rounds=1))
+    result = r.ask()
+    assert (result.ok, result.text, result.rounds) == (ok, shown, 2)
+    assert (result.error.user_message if result.error else None) == message
+    if not ok:
+        assert result.error.code == "no_answer"
+    assert [args["text"] for _, args in tools.ran] == ["a"]
+    assert r.backend.requests[-1].tool_choice == "none"
+    assert r.session.messages[-1].text == "Not run: the tool limit for this question is reached."
+    assert r.ask("second").ok
+    r.validate_all()
+
+
 def test_level_caps():
     assert TurnCaps.for_tier("basic").max_rounds == 3
     assert TurnCaps.for_tier("medium").max_rounds == 8

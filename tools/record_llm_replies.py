@@ -287,9 +287,8 @@ def finish(raw: dict[str, Any], project: Path, work: Path) -> dict[str, Any]:
     found = recordings.problems(clean, project_name=PROJECT_DIR_NAME, private_hosts=private)
     if found:
         raise SystemExit("Not written: the scrubbed recording still has\n  " + "\n  ".join(found))
-    texts, transport = recordings.replay(clean, project, work / "replay_config")
-    expected = [q["final_text"] for q in clean["questions"]]
-    if texts != expected or transport.served != len(transport.exchanges):
+    outcomes, transport = recordings.replay(clean, project, work / "replay_config")
+    if outcomes != recordings.recorded_outcomes(clean) or transport.served != len(transport.exchanges):
         raise SystemExit("Not written: the replay did not give the recorded answers "
                          f"({transport.served} of {len(transport.exchanges)} exchanges used).")
     return clean

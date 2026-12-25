@@ -21,7 +21,7 @@
   {
    "question": "What is the existing capacity of the unit coal_plant in the scenario coal? Give the value with its unit of measure and say where it comes from.",
    "final_text": "",
-   "ok": true,
+   "ok": false,
    "rounds": 5,
    "tools": [
     "get_entity",

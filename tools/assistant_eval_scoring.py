@@ -898,9 +898,9 @@ def grading_items(question: Question, entry: KeyEntry, level: str, turns: Sequen
 
 
 def no_answer(turns: Sequence[TurnView]) -> bool:
-    """Whether a turn of the cell has no final answer (empty after its reasoning blocks are stripped): the cell is
-    ``failed`` in code and sent to no grader."""
-    return not turns or any(not t.answer.strip() for t in turns)
+    """Whether a turn of the cell has no final answer (empty after its reasoning blocks are stripped, or only what the
+    model wrote before it reached the tool limit): the cell is ``failed`` in code and sent to no grader."""
+    return not turns or any(not t.answer.strip() or (t.error or {}).get("code") == "no_answer" for t in turns)
 
 
 def cut_off(turns: Sequence[TurnView]) -> bool:

@@ -813,6 +813,34 @@ def test_saved_error_cell_reruns_and_graded_stop_kept(evaluator, grounding: Path
     assert [(e["cell"], e["requests"], e["code"]) for e in spent] == [("G01__small__r1", 1, "replaced")]
 
 
+def test_a_cell_that_ends_at_the_tool_limit_is_graded_and_not_answered(evaluator, scoring, grounding: Path,
+                                                                       tmp_path: Path) -> None:
+    """Three steps at basic, a blank note, then a tool call in place of the answer: the model's behaviour, so the cell
+    is saved, the run goes on and --resume does not ask it again.  "Let me look." is no answer; the cell is failed in
+    code."""
+    from flextool.assistant.llm_adapter import Message, Reply, ToolCall, Usage
+
+    def look(n: int, text: str = ""):
+        return Reply(Message("assistant", text, tool_calls=[ToolCall(f"c{n}", "list_runs", {"offset": n},
+                                                                     json.dumps({"offset": n}))]),
+                     "tools", None, Usage(1500, 0, 0, 10))
+
+    out = tmp_path / "out"
+    harness = Scripted([[look(0, "Let me look."), look(1), look(2), _answer("\n"), look(3)]])
+    assert run(evaluator, grounding, out, "--questions", "G01,G03", "--levels", "basic", harness=harness,
+               model=PAID) == 0
+    cells = evaluator.read_cells(out)
+    [turn] = cells["G01__small__r1"]["turns"]
+    assert (turn["stop"], turn["answer"], turn["limit_hit"]) == ("no_answer", "Let me look.", True)
+    assert scoring.no_answer([scoring.TurnView.from_record(turn)])
+    [other] = cells["G03__small__r1"]["turns"]
+    assert other["stop"] == "end" and not scoring.no_answer([scoring.TurnView.from_record(other)])
+    sent = harness.requests
+    assert run(evaluator, grounding, out, "--resume", "--questions", "G01,G03", "--levels", "basic", harness=harness,
+               model=PAID) == 0
+    assert harness.requests == sent == 6
+
+
 def test_a_provider_failure_saved_as_cut_off_is_asked_again(evaluator, grounding: Path, tmp_path: Path) -> None:
     """Calibration 2026-11-10: a turn saved with "the connection ended before the answer was complete", no answer
     text and no output tokens in its last request (0, or no usage at all) is a provider failure: --resume asks

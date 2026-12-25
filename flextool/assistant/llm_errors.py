@@ -86,6 +86,7 @@ MESSAGES: dict[str, str] = {
     "refused": "{provider} declined to answer this request{reason_suffix}.",
     "length": "The answer was cut off at the output limit ({tokens} tokens).",
     "length_no_finish": "The connection ended before the answer was complete.",
+    "no_answer": "The tool limit for this question was reached before the model gave an answer.",
     "no_key": ("No key found for {provider}. Set the environment variable {env_name}, or store the key with "
                "flextool-assistant --set-key."),
     "other": "{provider} returned an error (status {status}): {text}",
@@ -381,6 +382,12 @@ class Truncated(LLMError):
     code = "length"
 
 
+class NoAnswer(LLMError):
+    """The question reached its limit, and the model, asked to answer without tools, only asked for another one."""
+
+    code = "no_answer"
+
+
 class NoKey(LLMError):
     code = "no_key"
 
@@ -403,7 +410,7 @@ ERROR_CLASSES: tuple[type[LLMError], ...] = (
     RateLimited, InputTokensPerMinute, AccessInactive, ServerBusy, UnreadableToolCall, QuotaExhausted, NoCredit,
     AuthFailed, NotPermitted, ContextTooLong, HistoryRejected,
     NoMatchingEndpoint, ToolsUnsupported, ModelNotFound, Unreachable, TimedOut, ContextTooSmall, Refused, Truncated,
-    NoKey, Cancelled, ProviderError, InternalFault)
+    NoAnswer, NoKey, Cancelled, ProviderError, InternalFault)
 
 
 def make_error(cls: type[LLMError], key: str, ctx: ErrorContext, **kwargs: Any) -> LLMError:
