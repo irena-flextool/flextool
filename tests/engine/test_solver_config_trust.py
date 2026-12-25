@@ -65,6 +65,18 @@ def user_home(tmp_path_factory, monkeypatch) -> Path:
     return home
 
 
+@pytest.fixture(autouse=True)
+def _no_databases_in_the_workspace(monkeypatch) -> None:
+    """``ensure_runtime_files`` without the databases and workbooks it builds after the option files and the list of
+    trusted workspaces, which are all these tests read (the whole of it: ``tests/update_flextool/test_ensure_runtime_files.py``)."""
+    from flextool.update_flextool import canonical_databases, self_update
+
+    for module, builder in ((self_update, "initialize_database"), (self_update, "_copy_built_database"),
+                            (self_update, "initialize_result_database"), (canonical_databases, "materialize"),
+                            (canonical_databases, "rebuild_if_stale")):
+        monkeypatch.setattr(module, builder, lambda *args, **kwargs: None)
+
+
 def _options(**flags: str) -> RunOptions:
     return RunOptions(resolved={key: Resolved(value, "cli") for key, value in flags.items()})
 

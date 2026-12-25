@@ -535,7 +535,7 @@
  "tests/engine/test_solver_catalogue.py": 0.3,
  "tests/engine/test_solver_config.py": 12.4,
  "tests/engine/test_solver_config_source_layers.py": 0.1,
- "tests/engine/test_solver_config_trust.py": 92.9,
+ "tests/engine/test_solver_config_trust.py": 2.0,
  "tests/engine/test_solver_config_workdir_seed.py": 0.2,
  "tests/engine/test_solver_handoff_golden.py": 3.9,
  "tests/engine/test_solver_integration.py": 6.7,
