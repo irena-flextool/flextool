@@ -6,6 +6,7 @@ expected values come from the cascade itself, not from literals.
 from __future__ import annotations
 
 import dataclasses
+from types import SimpleNamespace
 
 import polars as pl
 import pytest
@@ -21,6 +22,7 @@ from tests._support.load import (
     read_saved_provider,
     save_provider,
 )
+from tests.engine.test_construction_lead_time_calendar import _same_lp
 
 pytestmark = pytest.mark.solver
 
@@ -32,17 +34,21 @@ pytestmark = pytest.mark.solver
         ("multi_year", "main"),
         ("wind_battery_invest_lifetime_renew_4solve", "main"),
         ("1_week_rolling_wind", "stochastic"),
+        ("coal_min_load", "main"),
     ],
 )
 def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(scenario_run, scenario, db_fixture):
-    """Rebuilding the last sub-solve with ``load_scenario`` and solving it gives the cascade's own objective.
+    """Rebuilding the last sub-solve with ``load_scenario`` gives the LP the cascade built, and its objective.
 
+    Row for row and column for column: a step that only the cascade takes (the detail levels, which drop the units
+    online of ``coal_min_load`` when they are wrong) shows as a missing row or column.
     Multi-solve scenarios (``multi_year``, the 4-solve chain, the stochastic rolling run) only match when the
     prior solve's handoff carry reaches the load, which a CSV reload of the snapshot misses.
     """
     run = scenario_run(scenario, db_fixture)
     assert run.last_obj is not None
     data = load_scenario(run)
+    _same_lp(SimpleNamespace(flex_data=data), SimpleNamespace(flex_data=run.last_flex_data))
     pb = Problem()
     build_flextool(pb, data)
     sol = pb.solve()
