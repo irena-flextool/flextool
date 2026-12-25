@@ -259,7 +259,7 @@
  "tests/engine/test_co2_total_split_period.py": 90.5,
  "tests/engine/test_coarse_flows.py": 233.3,
  "tests/engine/test_coarse_groups.py": 320.1,
- "tests/engine/test_coarse_online_reserves.py": 575.8,
+ "tests/engine/test_coarse_online_reserves.py": 380.7,
  "tests/engine/test_coarse_repday_seam.py": 0.0,
  "tests/engine/test_coarse_row_rule.py": 228.9,
  "tests/engine/test_coarse_then_uncoarsened_solve.py": 24.4,

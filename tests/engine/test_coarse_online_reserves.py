@@ -223,10 +223,7 @@ _SECTION = [["unit", "liquefier_A", "conversion_method", _s("min_load_efficiency
 
 
 def _uc_case(tmp_path_factory, case: str, alt: str) -> dict:
-    if case == "rp":
-        return _model(tmp_path_factory, alt=alt, values=_uc_full(_LH2_RP_HOURS), fixture_json=LH2_RP,
-                      base_chain=_chain(LH2_RP, "lh2_three_region_rp_invest"))
-    extra = {"single": [], "rolling": _ROLLING, "integer": _INTEGER, "section": _SECTION}[case]
+    extra = {"rolling": _ROLLING, "integer": _INTEGER, "section": _SECTION}[case]
     base = [v for v in _UC_FULL if case != "integer" or v[2] != "startup_method"]
     return _lh2(tmp_path_factory, alt, base + extra)
 
@@ -240,29 +237,21 @@ def _startups(steps: dict, kind: str = "linear") -> float:
     return total
 
 
-@pytest.mark.parametrize("case", ["single", "rolling", "rp", "integer", "section"])
+@pytest.mark.parametrize("case", ["integer", "section"])
 def test_coarse_online_equals_tied_fine_model(tmp_path_factory, monkeypatch, case) -> None:
-    """liquefier_A with linear (or integer) online variables, min_load 0.3, a start-up cost and 30-h minimum up /
-    down times, every parameter constant within a day: the coarse model has the objective of the hourly model whose
-    flows and units online are tied over each day and whose start-ups / shut-downs are 0 after a day's first hour —
-    in a single solve, a rolling solve (72 h / 48 h: the units online and the 30-h minimum times carried across the
-    roll), a representative-period invest solve, with integer units online and with a min_load_efficiency section.
-    The start-ups are counted once per day (the coarse model starts units; a representative day is one coarse
-    step that wraps to itself, so it has none; the single solve's only start-up was at its first day, which now
-    starts free, so it has none either: the other cases count them).  Rolling: the lh2 level a roll ends with is not unique, and the next
-    roll continues from it, so the tied model replays the coarse model's roll-end carry (each roll compared from
-    the same start)."""
+    """liquefier_A with integer online variables, or with linear ones and a min_load_efficiency section, min_load 0.3, a
+    start-up cost and 30-h minimum up / down times, every parameter constant within a day: the coarse model has the
+    objective of the hourly model whose flows and units online are tied over each day and whose start-ups / shut-downs
+    are 0 after a day's first hour.  The start-ups are counted once per day.  Linear units online in a single, a
+    rolling and a representative-period solve: ``test_coarse_reserves_equal_tied_fine_model``."""
     kind = "integer" if case == "integer" else "linear"
-    carry = _recorded_carry(monkeypatch) if case == "rolling" else None
     coarse = _uc_case(tmp_path_factory, case, f"co_tie_{case}")
     assert all("liquefier_A" in _coarse_procs(s.flex_data) for s in without_realization(coarse).values())
     _tied_fine(monkeypatch)
-    if carry is not None:
-        replay_roll_carry(monkeypatch, carry)
     tied = _uc_case(tmp_path_factory, case, f"co_tie_{case}_fine")
     assert len(coarse) == len(tied)
     assert _total_objective(coarse) == pytest.approx(_total_objective(tied), rel=1e-9)
-    assert (_startups(coarse, kind) > 1e-6) == (case not in ("rp", "single"))
+    assert _startups(coarse, kind) > 1e-6
     assert _startups(coarse, kind) == pytest.approx(_startups(tied, kind), rel=1e-6, abs=1e-9)
     if case == "integer":
         on = utf8(last_stochastic(coarse).solution.value("v_online_integer")).filter(pl.col("p") == "liquefier_A")
@@ -437,21 +426,32 @@ def _top(tmp_path_factory, alt: str, scenario: str, step: float) -> dict:
     return run(tmp_path_factory, url, scen)
 
 
+def _three_days(*solves: str) -> list:
+    """The first 72 hours of the week with a 48-h horizon (the jump stays 24 h) for the rolling *solves*: three rolls, a
+    first and a middle one of 48 h (the jump and the day after it) and a last one of 24 h (its jump only)."""
+    return [["timeset", "1week", "timeset_duration",
+             b64({"index_type": "str", "index_name": "time", "data": [["t0001", 72.0]]}, "map")],
+            *(["solve", solve, "rolling_solve_horizon", _f(48.0)] for solve in solves)]
+
+
 def _uc_tied_rolls(tmp_path_factory, alt: str, values: list) -> list:
-    """The stochastic-stage rolls of *values* on ``1week_rolling`` as the two-stage market design of a rolling
-    ``separate_dispatch`` solve (``tests.engine._unit_db.as_market_design``) with top_turbine ``linear`` in the
-    group ``fix_in_uc``: each roll of the stochastic stage ties across the forecasts only the units online it fixes,
-    those of top_turbine, over its jump (a rolling ``within_solve`` roll ties nothing: it realizes its jump under the
-    period's own name)."""
+    """The stochastic-stage rolls of *values* on ``1week_rolling``, cut to three days (:func:`_three_days`), as the
+    two-stage market design of a rolling ``separate_dispatch`` solve (``tests.engine._unit_db.as_market_design``) with
+    top_turbine ``linear`` in the group ``fix_in_uc``: each roll of the stochastic stage ties across the forecasts only
+    the units online it fixes, those of top_turbine, over its jump (a rolling ``within_solve`` roll ties nothing: it
+    realizes its jump under the period's own name)."""
     from tests.engine._unit_db import as_market_design
 
     values = [v for v in values if not (v[1] == "top_turbine" and v[2] == "startup_method")] + [
         ["unit", "top_turbine", "startup_method", _s("linear")]]
+    values += _three_days("1week_rolling_uc", "1week_rolling_dispatch")
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(STOCH, "1_week_rolling_wind"),
                         entities=_TOP_ENTITIES + [["group__unit", ["fix_in_uc", "top_turbine"], None]],
                         fixture_json=STOCH, mutate=lambda d: as_market_design(d, "1week_rolling"))
-    return [s.flex_data for name, s in run(tmp_path_factory, url, scen).items()
-            if name.startswith("1week_rolling_uc_roll_") and _forecasts(s.flex_data)]
+    rolls = [s.flex_data for name, s in run(tmp_path_factory, url, scen).items()
+             if name.startswith("1week_rolling_uc_roll_")]
+    assert len(rolls) == 3 and all(_forecasts(fd) for fd in rolls)
+    return rolls
 
 
 def _online_tie_reach(fd) -> list[tuple[str, str, str]]:
@@ -474,15 +474,14 @@ def _online_tie_reach(fd) -> list[tuple[str, str, str]]:
 
 @pytest.mark.parametrize("step", [24.0, 48.0])
 def test_stochastic_online_tie_stays_within_the_committed_steps(tmp_path_factory, step) -> None:
-    """The rolling stochastic market design (96-h horizon, 24-h jump; :func:`_uc_tied_rolls`): each roll of the
+    """The rolling stochastic market design (48-h horizon, 24-h jump; :func:`_uc_tied_rolls`): each roll of the
     stochastic stage ties the units online of top_turbine (in ``fix_in_uc``) between the forecasts over its 24
     committed hours.  With 24-h coarse steps a committed day is one coarse step: top_turbine is coarse in every
     roll, tied by one row per forecast pair at the day's first hour, and every forecast cuts the tied hours into the
     same coarse steps as its reference forecast.  With 48-h steps a roll's first coarse step holds 24 committed and
     24 uncommitted hours: top_turbine keeps the solve's step there (no tie row holds an uncommitted hour); the last
-    roll is 24 h long, so its coarse steps end with the horizon."""
+    roll is 24 h long, so its coarse step ends with the horizon."""
     rolls = _uc_tied_rolls(tmp_path_factory, f"co_sto_roll{int(step)}", _top_values(step))
-    assert len(rolls) >= 5
     coarse_in = []
     for fd in rolls:
         assert _online_tie_reach(fd) == []
@@ -500,7 +499,7 @@ def test_stochastic_online_tie_stays_within_the_committed_steps(tmp_path_factory
                        .sort("t").rows() for f in fs]
                 assert all(c == cut[0] for c in cut)
     else:
-        assert not coarse_in[0] and not all(coarse_in)
+        assert coarse_in == [False, False, True]
 
 
 # ---------------------------------------------------------------------------
@@ -614,22 +613,6 @@ def test_registry_has_explicit_online_coarse_families() -> None:
             name = f"{fam}_{kind}_coarse"
             assert lookup_cstr(name) is CONSTRAINT_FAMILIES[name]
             assert CONSTRAINT_FAMILIES[name] == lookup_cstr(f"{fam}_{kind}")
-
-
-def test_notice_reasons_of_a_coarse_online_unit(tmp_path_factory) -> None:
-    """The behaviour notice names a coarse online unit with the reasons its results can differ from the solve's
-    step: units online, start-ups and shut-downs once per coarse step, and (with a minimum up / down time) the
-    minimum times counted in whole coarse steps; a min load that varies within a day is named too.  Units without
-    online variables keep their reasons (none here)."""
-    from flextool.engine.preprocess.flex_data import coarse_process_reasons
-
-    fd = last_stochastic(_lh2(tmp_path_factory, "co_reasons", [v for v in _UC_FULL if v[2] != "min_load"] + [
-        ["unit", "liquefier_A", "min_load", _tmap_lh2(lambda h: 0.2 + 0.2 * (h % 2))]])).flex_data
-    why = coarse_process_reasons(fd, fd.process_coarse_step)
-    assert why["liquefier_A"] == ["its units online, start-ups and shut-downs are decided once per coarse step",
-                                  "its minimum up / down time counts whole coarse steps",
-                                  "its minimum load varies within a coarse step"]
-    assert "pipe_AB" not in why
 
 
 # ---------------------------------------------------------------------------
@@ -750,7 +733,6 @@ def test_stochastic_coarse_unit_with_ramps(tmp_path_factory) -> None:
     pair, with its capacity reduction once per coarse step of every forecast (maxFlow_online_linear_coarse) and no
     hourly online capacity row."""
     rolls = _uc_tied_rolls(tmp_path_factory, "co_sto_ramp", _top_values(24.0) + _top_ramp(1e-4))
-    assert len(rolls) >= 5
     for fd in rolls:
         assert "top_turbine" in _coarse_procs(fd)
         assert _online_tie_reach(fd) == []
@@ -874,8 +856,11 @@ def test_coarse_reserves_equal_tied_fine_model(tmp_path_factory, monkeypatch, ca
     """lh2 with reserves (above) and liquefier_A's units online: the coarse model has the objective of the hourly
     model with every coarse-process flow, units online and reserve tied over each day (start-ups 0 after a day's
     first hour), in a single, a rolling and a representative-period invest solve: averaged rows with parameters
-    constant within a day are the fine rows, and the requirement is checked every hour in both.  Rolling: the tied
-    model replays the coarse model's roll-end carry (the lh2 level at a roll end is not unique)."""
+    constant within a day are the fine rows, and the requirement is checked every hour in both.  The start-ups are
+    counted once per day; a representative day is one coarse step that wraps to itself, so it has none.  Rolling
+    (72 h / 48 h): the units online and the 30-h minimum times are carried across the roll; the lh2 level a roll ends
+    with is not unique and the next roll continues from it, so the tied model replays the coarse model's roll-end carry
+    (each roll compared from the same start)."""
     carry = _recorded_carry(monkeypatch) if case == "rolling" else None
     coarse = _lh2_res_case(tmp_path_factory, f"co_res_tie_{case}", case)
     held = 0.0
@@ -889,6 +874,8 @@ def test_coarse_reserves_equal_tied_fine_model(tmp_path_factory, monkeypatch, ca
     tied = _lh2_res_case(tmp_path_factory, f"co_res_tie_{case}_fine", case)
     assert len(coarse) == len(tied)
     assert _total_objective(coarse) == pytest.approx(_total_objective(tied), rel=1e-9)
+    assert (_startups(coarse) > 1e-6) == (case != "rp")
+    assert _startups(coarse) == pytest.approx(_startups(tied), rel=1e-6, abs=1e-9)
 
 
 # Hand-built reserve model (tests.json, 2 days of 1-h steps, period p2020): coal_market -> gen_d -> hd as above but
@@ -958,7 +945,7 @@ def test_hand_built_coarse_reserve(tmp_path_factory, monkeypatch, ramp, held) ->
     """The hand-built reserve model (derivation above): gen_d holds one reserve per day, 25 MW on day 1 (10 MW with
     the ramp limit), written on every hour of the day; the hourly requirement leaves a shortfall of 30 MW − that
     in hours 13–24 and none in hours 1–12; the coarse model has the objective of the hourly model with gen_d's flow
-    and reserve tied over each day."""
+    and reserve tied over each day (without the ramp limit: ``test_reserve_outputs_equal_tied_fine_model``)."""
     from flextool.engine.model._reserve import reserve_shortfall_scale
 
     steps = _hand_res(tmp_path_factory, f"co_res_hand{int(ramp)}", ramp)
@@ -985,11 +972,11 @@ def test_hand_built_coarse_reserve(tmp_path_factory, monkeypatch, ramp, held) ->
         lo, hi = row_bounds(pb, "ramp_sink_up_reserve_coarse", "gen_d,coal_market,hd,p2020,t0001")[
             "ramp_sink_up_reserve_coarse[gen_d,coal_market,hd,p2020,t0001]"]
         assert hi == pytest.approx(0.2)
+        _tied_fine(monkeypatch)
+        tied = _hand_res(tmp_path_factory, "co_res_hand_fine", ramp)
+        assert _total_objective(steps) == pytest.approx(_total_objective(tied), rel=1e-9)
     else:
         assert not room
-    _tied_fine(monkeypatch)
-    tied = _hand_res(tmp_path_factory, f"co_res_hand{int(ramp)}_fine", ramp)
-    assert _total_objective(steps) == pytest.approx(_total_objective(tied), rel=1e-9)
 
 
 def test_reserve_ramp_room_is_the_smallest_room_times_capacity_factor(tmp_path_factory) -> None:
@@ -1025,21 +1012,20 @@ def _top_reserve() -> tuple[list, list]:
     return [["group", "upper_res", None], ["group__node", ["upper_res", "upper"], None]] + ents, vals
 
 
-@pytest.mark.parametrize("step", [24.0, 48.0])
-def test_stochastic_reserve_tie_stays_within_the_committed_steps(tmp_path_factory, step) -> None:
-    """Rolling stochastic ``within_solve`` dispatch (96-h horizon, 24-h jump) with top_turbine holding reserve.
-    Since 4.7.0 a roll realizes its jump under the period's own name and the forecasts hold only the hours after it,
-    and the stochastic stage of a market design ties only what it fixes: no rolling solve ties reserve (no
-    non-anticipativity row at all here; before: the reserve of the 24 committed hours).  So no coarse step holds
-    tied and untied hours, and top_turbine is coarse in every roll with 24-h and with 48-h steps (before: with 48-h
-    steps a roll's first coarse step held committed and uncommitted hours, so it kept the solve's step there)."""
+def test_no_rolling_solve_ties_reserve_so_a_provider_stays_coarse(tmp_path_factory) -> None:
+    """Rolling stochastic ``within_solve`` dispatch (three days, 48-h horizon, 24-h jump) with top_turbine holding reserve
+    and 48-h coarse steps.  Since 4.7.0 a roll realizes its jump under the period's own name and the forecasts hold only
+    the hours after it, and the stochastic stage of a market design ties only what it fixes: no rolling solve ties
+    reserve (no non-anticipativity row at all here).  So no coarse step holds tied and untied hours, and top_turbine is
+    coarse in every roll (before: a roll's first coarse step held committed and uncommitted hours, so it kept the
+    solve's step there)."""
     ents, vals = _top_reserve()
-    url, scen = make_db(tmp_path_factory, alt=f"co_sto_res{int(step)}", values=_top_values(step) + vals,
+    url, scen = make_db(tmp_path_factory, alt="co_sto_res", values=_top_values(48.0) + vals + _three_days("1week_rolling"),
                         base_chain=_chain(STOCH, "1_week_rolling_wind"), entities=_TOP_ENTITIES + ents,
                         fixture_json=STOCH)
     steps = without_realization(run(tmp_path_factory, url, scen))
     rolls = [s.flex_data for s in steps.values() if _forecasts(s.flex_data)]
-    assert len(rolls) == 6  # rolls 0-5; roll 6 (t0145-t0168) is its jump only
+    assert (len(steps), len(rolls)) == (3, 2)       # the last roll (t0049-t0072) is its jump only
     for fd in rolls:
         assert not [n for n in build(fd).cstr_names() if n.startswith("non_anticipativity")]
         assert "top_turbine" in _coarse_procs(fd)
@@ -1048,11 +1034,11 @@ def test_stochastic_reserve_tie_stays_within_the_committed_steps(tmp_path_factor
 def test_reserve_outputs_equal_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
     """The hand-built reserve model (unique optimum): every written primal output (output_raw v_* / vq_*: flows,
     reserves, shortfalls) of the coarse model equals that of the hourly model tied over each day — the reserve on
-    every hour of its day (25 MW on day 1, 50 MW on day 2)."""
+    every hour of its day (25 MW on day 1, 50 MW on day 2) — and so does the objective."""
     from flextool.engine import run_chain_from_db
     from tests.engine._unit_db import assert_outputs_equal, output_frames
 
-    folders = {}
+    folders, cost = {}, {}
     for kind in ("coarse", "tied"):
         if kind == "coarse":
             # The coarse run is test_hand_built_coarse_reserve's (no ramp): read only.
@@ -1064,26 +1050,34 @@ def test_reserve_outputs_equal_tied_fine_model(tmp_path_factory, monkeypatch) ->
             folders[kind] = tmp_path_factory.mktemp(f"co_res_out_{kind}_w")
             steps = run_chain_from_db(url, scen, work_folder=folders[kind], keep_solutions=True)
         assert "gen_d" in _coarse_procs(last_stochastic(steps).flex_data)
+        cost[kind] = _total_objective(steps)
     assert_outputs_equal(folders["coarse"], folders["tied"], "y2020_2day_dispatch")
     outs = output_frames(folders["coarse"], "y2020_2day_dispatch")
     assert "v_reserve" in outs
+    assert cost["coarse"] == pytest.approx(cost["tied"], rel=1e-9)
 
 
-
-def test_notice_reasons_of_a_coarse_reserve_provider(tmp_path_factory) -> None:
-    """The behaviour notice names a coarse reserve provider with "one reserve per coarse step", and, when its
-    availability varies within a day, the step-mean headroom; pipe_AB (a provider with a constant availability)
-    gets only the first."""
+def test_notice_reasons_of_a_coarse_unit_with_units_online_and_reserve(tmp_path_factory) -> None:
+    """The behaviour notice names a coarse process with the reasons its results can differ from the solve's step.
+    liquefier_A: units online, start-ups and shut-downs once per coarse step, the minimum times counted in whole coarse
+    steps, a min load that varies within a day, one reserve per coarse step and, as its availability varies within a day,
+    the step-mean headroom.  pipe_AB, a provider with a constant availability, only the reserve; pipe_BC, coarse
+    without either, has no entry."""
     from flextool.engine.preprocess.flex_data import coarse_process_reasons
 
     ents, vals = _lh2_reserves()
-    fd = last_stochastic(_lh2(tmp_path_factory, "co_res_reasons", _UC_FULL + vals + [
+    fd = last_stochastic(_lh2(tmp_path_factory, "co_reasons", [v for v in _UC_FULL if v[2] != "min_load"] + vals + [
+        ["unit", "liquefier_A", "min_load", _tmap_lh2(lambda h: 0.2 + 0.2 * (h % 2))],
         ["unit", "liquefier_A", "availability", _tmap_lh2(lambda h: 0.8 + 0.2 * (h % 2))]], entities=ents)).flex_data
+    assert _coarse_procs(fd) == LH2_COARSE
     why = coarse_process_reasons(fd, fd.process_coarse_step)
     one = "it holds one reserve per coarse step (the requirement is checked at every time step)"
-    assert one in why["liquefier_A"]
-    assert "its reserve headroom uses the step-mean availability / profile" in why["liquefier_A"]
+    assert why["liquefier_A"] == ["its units online, start-ups and shut-downs are decided once per coarse step",
+                                  "its minimum up / down time counts whole coarse steps",
+                                  "its minimum load varies within a coarse step", one,
+                                  "its reserve headroom uses the step-mean availability / profile"]
     assert why["pipe_AB"] == [one]
+    assert "pipe_BC" not in why
 
 
 # ---------------------------------------------------------------------------
@@ -1107,8 +1101,8 @@ def _same_lp(a, b) -> None:
 
 
 def _shaped_case(tmp_path_factory, case: str, shape: str) -> tuple[dict, str]:
-    """``case`` single / rolling (lh2: liquefier_A with linear units online, a 30-h minimum up / down time and
-    reserves r_up / r_dn) or stochastic (stochastics.json rolling stochastic dispatch, 24-h coarse steps:
+    """``case`` rolling (lh2: liquefier_A with linear units online, a 30-h minimum up / down time and
+    reserves r_up / r_dn) or stochastic (stochastics.json rolling stochastic dispatch, three days, 24-h coarse steps:
     top_turbine with linear units online holding reserve r_up), with the provider's min_load and availability
     given as constants or (``shape`` "map") as time maps holding the same value at every step.  Returns the run's
     steps and the provider."""
@@ -1117,12 +1111,13 @@ def _shaped_case(tmp_path_factory, case: str, shape: str) -> tuple[dict, str]:
         unit, hours, min_load, avail = "top_turbine", 8760, 0.2, 0.9
         ents, vals = _top_reserve()
         base = [v for v in _top_values(24.0) + vals if not (v[1] == unit and v[2] == "min_load")]
+        base += _three_days("1week_rolling")
         chain, fixture, entities = _chain(STOCH, "1_week_rolling_wind"), STOCH, _TOP_ENTITIES + ents
     else:
         unit, hours, min_load, avail = "liquefier_A", 168, 0.3, 0.9
         ents, vals = _lh2_reserves()
         base = [v for v in _UC_FULL + vals if not (v[1] == unit and v[2] == "min_load")]
-        base += _ROLLING if case == "rolling" else []
+        base += _ROLLING
         chain, fixture, entities = _chain(LH2, "lh2_three_region"), LH2, ents
     shaped = [["unit", unit, "min_load", _f(min_load) if shape == "constant" else _tmap_const(min_load, hours)],
               ["unit", unit, "availability", _f(avail) if shape == "constant" else _tmap_const(avail, hours)]]
@@ -1131,7 +1126,7 @@ def _shaped_case(tmp_path_factory, case: str, shape: str) -> tuple[dict, str]:
     return run(tmp_path_factory, url, scen), unit
 
 
-@pytest.mark.parametrize("case", ["single", "rolling", "stochastic"])
+@pytest.mark.parametrize("case", ["rolling", "stochastic"])
 def test_constant_and_equivalent_map_give_the_same_coarse_lp(tmp_path_factory, case) -> None:
     """min_load and availability of a coarse unit with units online that holds reserve, given as constants or as
     time maps with the same value at every step: every solve of the run (each roll; each stochastic roll and its
@@ -1140,7 +1135,7 @@ def test_constant_and_equivalent_map_give_the_same_coarse_lp(tmp_path_factory, c
     const, unit = _shaped_case(tmp_path_factory, case, "constant")
     mapped, _ = _shaped_case(tmp_path_factory, case, "map")
     assert list(const) == list(mapped)
-    assert len(const) >= (1 if case == "single" else 3)
+    assert len(const) == {"rolling": 4, "stochastic": 3}[case]      # 168 h in jumps of 48 h, 72 h in jumps of 24 h
     for name in const:
         a, b = const[name].flex_data, mapped[name].flex_data
         if not is_realization(name):
