@@ -1,65 +1,6 @@
 ## Unreleased
 
-Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
-value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
-`invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
-where a scenario takes one of the two from a higher alternative, the value is not moved (the two limits would
-contradict); the upgrade prints each storage it changed or did not move.  Without `invest_forced` values a database
-solves the same model.  The upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node`
-and `group.transfer_method` (where they are the shipped text) to state the DC power-flow input checks below.  It
-removes the value lists `has_DC`, `has_invest`, `optional_output` and `results`, which no parameter uses (a list that
-a parameter of your own uses stays).
-
 ### Behaviour changes — read before upgrading
-- **The calibrator sizes its energy margin right; re-run your calibrations.**  Each step adds the measured
-  shortfall (times damping and overshoot) as extra demand of the investment solve.  Since 4.7.0 it added the wrong
-  amount in two cases:
-  - *`timed` sizing* (the window's default) on an investment solve that does not cover the whole year —
-    representative periods or sampled weeks — added the shortfall times 8760 / the hours the solve covers: 182 times
-    with 48 representative hours, 438 times with 20 sampled hours.  The margins written to `<scenario>_adeq_calib`
-    are that much too large, so the scenario over-invests, or the calibrator stopped bumping the node as
-    resource-capped.  A full-year investment solve got the right amount.
-  - *`uniform` sizing* counted the dispatch solves of `model.solves` and the periods a solve invests in only to look
-    ahead, so each step was too small: half with an investment solve followed by a dispatch solve, or with a solve
-    that also invests in the next period; four sevenths with four myopic solves that each look one period ahead.  A
-    calibration needed more iterations and could end at its iteration limit short of adequate.  `timed` sizing also
-    put part of the margin on those time steps.
-  Re-run the calibration of every scenario calibrated with either: a new calibration replaces the earlier margins.
-  `--sizing` of `python -m flextool.calibrate` now defaults to `timed`, as in the window (it was `uniform`); the help
-  names the default.
-- `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
-- The ladder purchase a roll of a rolling solve carries to the next roll (what the next roll's tier caps subtract) is
-  the part its realized time steps draw: their net purchase from the node over the roll's whole purchase, every tier
-  in that proportion.  Before, it was the part in proportion to the hours realized, whatever was drawn in them: with
-  uneven demand inside a roll's horizon a later roll could buy more of a cheap tier than its cap, or less (demand
-  only in the last of four hours: 3 MWh of tiers bought for 2 MWh drawn).  Rolling and nested solves with a finite
-  ladder tier can get a different result.
-- Python library: `flextool.engine.run_chain` and `flextool.engine.ChainStep` are removed, with the development
-  variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
-  folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
-  which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
-- `flextool-update` and the window's *Update FlexTool* no longer discard your edits to FlexTool's files (`git
-  restore .`): they put back only Spine Toolbox's own files in `.spinetoolbox/`, keep your project's items, and pull
-  fast-forward only.  A local edit that conflicts with the update stops it with git's message.
-- An import that cannot write some of its values (for example under an edited parameter header) now ends with an
-  error listing them, instead of finishing with warnings.  Sheets of your own in the workbook are still allowed:
-  they are left out with a note.
-- A parameter value of a type the parameter does not take (for example an array, or a map where only a constant is
-  allowed) now stops the run with an error naming the entity, the parameter and the types it takes.  A per-period
-  `price_ladder_annual` must cover every period of the solves that run.  Before, both could change the results
-  without a word.
-- **Dispatch plots stack what happens inside a node group; the area meets the demand line.**  The dispatch of a node
-  group (the comparison's `dispatch_nodeGroup_*` plots, the Result viewer's Dispatch mode and its debug node plots)
-  left out, since 4.0.0: the losses of a unit wholly inside the group (a heat pump, an electrolyser or an EV
-  charger between two nodes of the group), the charge and discharge of a storage node in the group, and the excess
-  load (downward slack).  The stacked area was then above or below the demand line by their sum (an EV battery
-  charging 42 MW through a charger that loses 4.7 MW: the stack 46.7 MW above demand).  They are now drawn: the
-  unit losses with the connection losses as `internal_losses`, a storage node as `<storage> charge` and
-  `<storage> discharge` (as a built-in storage), and the excess load as the new `ExcessLoad` band (light red,
-  below the axis; its colour and place among the dispatch bands in `categories: dispatch:` of
-  `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
-  comparison) instead of a missing plot.
-
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
   the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
   results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
@@ -234,6 +175,71 @@ a parameter of your own uses stays).
   project dialog), the how-to pages the GUI path to their databases, and `reading_results.md` which tables need a
   feature and where `summary_solve.csv` is.  A test checks that every bold control name of the GUI page and the
   tutorial is in the window.
+
+## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
+
+Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
+value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
+`invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
+where a scenario takes one of the two from a higher alternative, the value is not moved (the two limits would
+contradict); the upgrade prints each storage it changed or did not move.  Without `invest_forced` values a database
+solves the same model.  The upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node`
+and `group.transfer_method` (where they are the shipped text) to state the DC power-flow input checks below.  It
+removes the value lists `has_DC`, `has_invest`, `optional_output` and `results`, which no parameter uses (a list that
+a parameter of your own uses stays).
+
+### Behaviour changes — read before upgrading
+- **The calibrator sizes its energy margin right; re-run your calibrations.**  Each step adds the measured
+  shortfall (times damping and overshoot) as extra demand of the investment solve.  Since 4.7.0 it added the wrong
+  amount in two cases:
+  - *`timed` sizing* (the window's default) on an investment solve that does not cover the whole year —
+    representative periods or sampled weeks — added the shortfall times 8760 / the hours the solve covers: 182 times
+    with 48 representative hours, 438 times with 20 sampled hours.  The margins written to `<scenario>_adeq_calib`
+    are that much too large, so the scenario over-invests, or the calibrator stopped bumping the node as
+    resource-capped.  A full-year investment solve got the right amount.
+  - *`uniform` sizing* counted the dispatch solves of `model.solves` and the periods a solve invests in only to look
+    ahead, so each step was too small: half with an investment solve followed by a dispatch solve, or with a solve
+    that also invests in the next period; four sevenths with four myopic solves that each look one period ahead.  A
+    calibration needed more iterations and could end at its iteration limit short of adequate.  `timed` sizing also
+    put part of the margin on those time steps.
+  Re-run the calibration of every scenario calibrated with either: a new calibration replaces the earlier margins.
+  `--sizing` of `python -m flextool.calibrate` now defaults to `timed`, as in the window (it was `uniform`); the help
+  names the default.
+- `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
+- The ladder purchase a roll of a rolling solve carries to the next roll (what the next roll's tier caps subtract) is
+  the part its realized time steps draw: their net purchase from the node over the roll's whole purchase, every tier
+  in that proportion.  Before, it was the part in proportion to the hours realized, whatever was drawn in them: with
+  uneven demand inside a roll's horizon a later roll could buy more of a cheap tier than its cap, or less (demand
+  only in the last of four hours: 3 MWh of tiers bought for 2 MWh drawn).  Rolling and nested solves with a finite
+  ladder tier can get a different result.
+- Python library: `flextool.engine.run_chain` and `flextool.engine.ChainStep` are removed, with the development
+  variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
+  folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
+  which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
+- `flextool-update` and the window's *Update FlexTool* no longer discard your edits to FlexTool's files (`git
+  restore .`): they put back only Spine Toolbox's own files in `.spinetoolbox/`, keep your project's items, and pull
+  fast-forward only.  A local edit that conflicts with the update stops it with git's message.
+- An import that cannot write some of its values (for example under an edited parameter header) now ends with an
+  error listing them, instead of finishing with warnings.  Sheets of your own in the workbook are still allowed:
+  they are left out with a note.
+- A parameter value of a type the parameter does not take (for example an array, or a map where only a constant is
+  allowed) now stops the run with an error naming the entity, the parameter and the types it takes.  A per-period
+  `price_ladder_annual` must cover every period of the solves that run.  Before, both could change the results
+  without a word.
+- **Dispatch plots stack what happens inside a node group; the area meets the demand line.**  The dispatch of a node
+  group (the comparison's `dispatch_nodeGroup_*` plots, the Result viewer's Dispatch mode and its debug node plots)
+  left out, since 4.0.0: the losses of a unit wholly inside the group (a heat pump, an electrolyser or an EV
+  charger between two nodes of the group), the charge and discharge of a storage node in the group, and the excess
+  load (downward slack).  The stacked area was then above or below the demand line by their sum (an EV battery
+  charging 42 MW through a charger that loses 4.7 MW: the stack 46.7 MW above demand).  They are now drawn: the
+  unit losses with the connection losses as `internal_losses`, a storage node as `<storage> charge` and
+  `<storage> discharge` (as a built-in storage), and the excess load as the new `ExcessLoad` band (light red,
+  below the axis; its colour and place among the dispatch bands in `categories: dispatch:` of
+  `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
+  comparison) instead of a missing plot.
+
+
+### Fixes
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.
