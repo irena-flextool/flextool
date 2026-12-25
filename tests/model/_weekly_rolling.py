@@ -1,11 +1,11 @@
-"""The weekly rolling solve ``1week_rolling`` of ``tests/fixtures/stochastics.json`` and the packed maps that the tests of
-parameter shapes give it, with the nested investment chain of ``tests/fixtures/tests.json`` they use beside it.
+"""The weekly rolling solve ``1week_rolling`` of ``tests/fixtures/stochastics.json`` and the packed maps that the tests
+of parameter shapes give it, with the nested investment chain of ``tests/fixtures/tests.json`` they use beside it.
 
-``1week_rolling``: one period ``period1`` of 168 one-hour steps in a rolling window of 96 h.  The fixture's jump of 24 h gives
-seven rolls.  :data:`THREE_ROLLS` makes it 72 h: rolls t0001-t0096, t0073-t0168 and t0145-t0168, whose first steps are
-analysis times of the fixture's forecasts; as with seven, the last roll has its jump only (no look-ahead).  Scenario
-``1_week_rolling_wind`` (:data:`ROLL_CHAIN`) has the forecasts :data:`BRANCHES`, of which ``realized`` takes the jump;
-:func:`deterministic_rolling_json` has none.
+``1week_rolling``: one period ``period1`` of 168 one-hour steps in a rolling window of 96 h.  The fixture's jump of 24 h
+gives seven rolls.  :data:`THREE_ROLLS` makes it 72 h: rolls t0001-t0096, t0073-t0168 and t0145-t0168, whose first steps
+are analysis times of the fixture's forecasts; as with seven, the last roll has its jump only (no look-ahead).
+Scenario ``1_week_rolling_wind`` (:data:`ROLL_CHAIN`) has the forecasts :data:`BRANCHES`, of which ``realized`` takes the
+jump; :func:`deterministic_rolling_json` has none.
 """
 from __future__ import annotations
 
@@ -89,7 +89,8 @@ def stoch_map(branch_values: dict, analysis_times: dict, *, labelled: bool) -> l
 
 def scenario_chain(fixture_json: Path, scenario: str) -> list[str]:
     """The alternatives of *scenario* in their order."""
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
+    data = json.loads(fixture_json.read_text(encoding="utf-8"))
+    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
     nxt = {a: b for _, a, b in rows}
     alt = next(a for a in nxt if a not in set(nxt.values()))
     chain = []

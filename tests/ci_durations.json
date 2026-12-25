@@ -736,7 +736,7 @@
  "tests/model/test_replacement_lifetime_gap.py": 20.0,
  "tests/model/test_reserve_duration_indirect.py": 60.0,
  "tests/model/test_reserve_without_max_share.py": 10.6,
- "tests/model/test_rolling_period_maps.py": 609.8,
+ "tests/model/test_rolling_period_maps.py": 180.0,
  "tests/model/test_round_trip_storage.py": 239.5,
  "tests/model/test_round_trip_storage_groups.py": 232.9,
  "tests/model/test_solve_step_aggregation.py": 153.6,
