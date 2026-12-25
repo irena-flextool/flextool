@@ -561,7 +561,7 @@
  "tests/engine/test_stochastics_demo_invest.py": 55.1,
  "tests/engine/test_storage_binding_downgrade.py": 12.4,
  "tests/engine/test_storage_reference_value_invest.py": 13.2,
- "tests/engine/test_storage_start_end.py": 730.5,
+ "tests/engine/test_storage_start_end.py": 452.0,
  "tests/engine/test_storage_start_rules_v77.py": 202.3,
  "tests/engine/test_storage_view.py": 5.3,
  "tests/engine/test_subprocess_gurobi_name_recovery.py": 1.5,

@@ -9,7 +9,7 @@
   keeps its blocks and chains them forward.
 
 Databases: ``tests/fixtures/tests.json`` / ``stochastics.json`` plus an override alternative (never a checked-in
-sqlite).
+sqlite).  The full-year chains (72 h a period) run their first two periods, p2020 and p2025.
 """
 from __future__ import annotations
 
@@ -23,16 +23,23 @@ from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
 from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import RunCache, b64, build, make_db, run, time_map, utf8
+from tests.engine._unit_db import (
+    FULLYEAR_ROLL_CHAIN, RunCache, b64, b64_auto, build, fullyear_first_periods, make_db, run, time_map, utf8,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 PIN = "storage_state_start_binding_cyclic_period"
 BARE = "storage_state_start_binding"
 WIND_BATTERY = ["init", "west", "wind", "battery"]
-FULLYEAR_ROLL = ["init", "west", "battery", "wind", "fullYear", "dispatch_fullYear_roll"]
 NESTED = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "battery", "battery_invest",
           "invest_solveSequence_5weeks", "invest_allYears_5weeks", "fullYear", "dispatch_fullYear_roll",
           "storage_fullYear_6h", "invest_24h", "bind_battery_forward", "unlimited_investment"]
+
+DISPATCH = "dispatch_fullYear_roll"
+TWO_PERIODS = fullyear_first_periods(2)
+# Dispatch rolls with a horizon of 36 h and a jump of 24 h: three a period, the last of 24 h.
+DAY_ROLLS = [["solve", DISPATCH, "rolling_solve_horizon", b64(36.0, "float")],
+             ["solve", DISPATCH, "rolling_solve_jump", b64(24.0, "float")]]
 
 
 # The chains two tests solve alike share one run (read only); ``_shared`` is never called under a monkeypatch.
@@ -119,11 +126,10 @@ def test_timeblock_fix_start_rolling_pins_the_end_of_the_rolls_timeblock_part(tm
     """fullYear_roll with horizon 36 h / jump 24 h: the first roll holds t0001–t0036 of the fullYear timeblock, so its
     first step wraps to t0036 (the end of the timeblock's part in the roll) and fix_start is pinned there.  Later
     rolls are cyclic continuation rolls: no pin (and no carry, #119)."""
-    url, scen = make_db(tmp_path_factory, alt="sse_tb_roll", base_chain=FULLYEAR_ROLL, values=[
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)]])
+    url, scen = make_db(tmp_path_factory, alt="sse_tb_roll", base_chain=FULLYEAR_ROLL_CHAIN,
+                        values=fullyear_first_periods(2, (DISPATCH,)) + DAY_ROLLS)
     steps = list(run(tmp_path_factory, url, scen).values())
-    assert len(steps) > 2
+    assert len(steps) == 6
     fd0 = steps[0].flex_data
     assert _lag_of_first(fd0, "battery") == {("p2020", "t0036")}
     pb0 = build(fd0)
@@ -176,9 +182,7 @@ def test_timeblock_fix_start_yields_to_a_nested_fix_at_the_wrap_target(tmp_path_
     bind_within_timeblock + fix_start.  The first dispatch roll holds t0001–t0036 of the fullYear timeblock: its wrap
     target is t0036, the step where node_balance_fix_quantity_eq_lower fixes the state to the storage solve's.  The
     upper value wins: the roll has the fix row and no start pin on that variable, and it solves."""
-    url, scen = make_db(tmp_path_factory, alt="sse_tb_nested", base_chain=NESTED, values=[
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
+    url, scen = make_db(tmp_path_factory, alt="sse_tb_nested", base_chain=NESTED, values=TWO_PERIODS + DAY_ROLLS + [
         ["storage", "battery", "storage_nested_method", _s("fix_quantity")],
         ["storage", "battery", "storage_binding_method", _s("bind_within_timeblock")]])
     steps = run(tmp_path_factory, url, scen)
@@ -291,24 +295,39 @@ def test_sequence_cyclic_no_repin(tmp_path_factory):
         assert lo == pytest.approx(0.0, abs=1e-12) and hi == pytest.approx(0.0, abs=1e-12)
 
 
-def _nested_rolling_parent(tmp_path_factory, alt: str) -> dict:
-    """Rolling storage solve (48 h / 24 h, 6-h steps) containing a rolling dispatch (12 h / 6 h); battery
-    bind_forward_only + fix_start 0.1, use_reference_value 0.4, no nested fix, no self-discharge."""
-    return _shared(tmp_path_factory, alt=alt, base_chain=NESTED, values=[
+# Unit commitment of coal_plant: linear, min_load 0.4, min_uptime 8 h (applied with its minimum_time_method), ramp 0.002.
+COAL_COMMITMENT = [["unit", "coal_plant", "startup_method", _s("linear")],
+                   ["unit", "coal_plant", "min_load", _f(0.4)],
+                   ["unit", "coal_plant", "min_uptime", _f(8.0)],
+                   ["unit", "coal_plant", "minimum_time_method", _s("min_uptime")],
+                   ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
+                   ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
+                   ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)]]
+
+
+@pytest.fixture(scope="module")
+def nested_rolling_parent(tmp_path_factory) -> tuple[dict, dict]:
+    """Rolling storage solve (48 h / 24 h, 6-h steps) containing a rolling dispatch (12 h / 6 h: four rolls under each
+    storage roll); battery bind_forward_only + fix_start 0.1, use_reference_value 0.4, no nested fix, no self-discharge;
+    coal_plant with unit commitment.  ``(steps, running totals of each solve)`` of one run for three tests (read only)."""
+    url, scen = make_db(tmp_path_factory, alt="sse_nest_roll", base_chain=NESTED, values=TWO_PERIODS + COAL_COMMITMENT + [
         ["solve", "storage_fullYear_6h", "solve_mode", _s("rolling_window")],
         ["solve", "storage_fullYear_6h", "rolling_solve_horizon", _f(48.0)],
         ["solve", "storage_fullYear_6h", "rolling_solve_jump", _f(24.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)],
+        ["solve", DISPATCH, "rolling_solve_horizon", _f(12.0)],
+        ["solve", DISPATCH, "rolling_solve_jump", _f(6.0)],
         ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
         ["storage", "battery", "storage_nested_method", _s("fix_nothing")], NO_LOSS])
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        totals = record_totals(monkeypatch)
+        return run(tmp_path_factory, url, scen), totals
 
 
-def test_nested_child_under_later_parent_roll_carries(tmp_path_factory):
+def test_nested_child_under_later_parent_roll_carries(nested_rolling_parent):
     """The first dispatch roll under storage roll 1 (dispatch roll 4, p2020 t0025) continues from the state the
     dispatch realised last (roll 3, ending at t0024), as the other dispatch rolls do.  Before it had neither the carry
     nor fix_start: its first state was free (free energy up to the capacity)."""
-    steps = _nested_rolling_parent(tmp_path_factory, "sse_nest_roll")
+    steps, _totals = nested_rolling_parent
     names = list(steps)
     s1 = names.index("storage_fullYear_6h_roll_1")
     child, prev = steps[names[s1 + 1]], steps[names[s1 - 1]]
@@ -318,11 +337,11 @@ def test_nested_child_under_later_parent_roll_carries(tmp_path_factory):
     assert not _bare(build(child.flex_data), "battery")
 
 
-def test_nested_first_roll_keeps_fix_start(tmp_path_factory):
+def test_nested_first_roll_keeps_fix_start(nested_rolling_parent):
     """Same chain: the invest solve, storage roll 0 and dispatch roll 0 are the first of their levels and start from
     fix_start (0.1 of the built capacity, bound −0.1·existing in the rolls); dispatch rolls 1–3 continue from the
     previous roll; storage roll 1 continues from the dispatch realised below it (roll 3: the upward feedback)."""
-    steps = _nested_rolling_parent(tmp_path_factory, "sse_nest_first")
+    steps, _totals = nested_rolling_parent
     for name in ("storage_fullYear_6h_roll_0", "dispatch_fullYear_roll_roll_0"):
         fd = steps[name].flex_data
         assert _carry(fd) is None, name
@@ -337,13 +356,21 @@ def test_nested_first_roll_keeps_fix_start(tmp_path_factory):
 
 
 def test_nested_multi_instance_levels_continue(tmp_path_factory):
-    """Invest solve split per period (invest_5weeks_p20xx ⊃ storage_fullYear_6h_p20xx ⊃ dispatch 36 h / 24 h).  Only
-    the p2020 instances are the first of their levels; invest_p2025, storage_p2025 and the first p2025 dispatch roll
-    continue from the state the last p2020 dispatch roll realised (owner rule: fix_start at the first step of a lower
-    nested level, i.e. its first appearance).  Before, each period's instances were re-pinned to 0.1·capacity."""
+    """Invest solve split per period (invest_5weeks_p20xx ⊃ storage_fullYear_6h_p20xx ⊃ dispatch 36 h / 24 h), the splits
+    p2020 (looking ahead to p2025) and p2025 (to p2030).  Only the p2020 instances are the first of their levels;
+    invest_p2025, storage_p2025 and the first p2025 dispatch roll continue from the state the last p2020 dispatch roll
+    realised (owner rule: fix_start at the first step of a lower nested level, i.e. its first appearance).  Before, each
+    period's instances were re-pinned to 0.1·capacity."""
+
+    def splits(periods_of: dict[str, list[str]]) -> list:
+        return b64({"index_type": "str", "index_name": "solve", "data": [
+            [name, {"type": "map", "index_type": "str", "index_name": "period", "data": [[p, "yes"] for p in periods]}]
+            for name, periods in periods_of.items()]}, "map")
+
     url, scen = make_db(tmp_path_factory, alt="sse_multi", base_chain=MULTI_INVEST, values=[
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)], NO_LOSS])
+        ["solve", "invest_5weeks", "invest_periods", splits({"p2020": ["p2020", "p2025"], "p2025": ["p2025", "p2030"]})],
+        ["solve", "invest_5weeks", "realized_invest_periods", splits({"p2020": ["p2020"], "p2025": ["p2025"]})],
+        *fullyear_first_periods(2, ("storage_fullYear_6h", DISPATCH)), *DAY_ROLLS, NO_LOSS])
     steps = run(tmp_path_factory, url, scen)
     names = list(steps)
     inv25 = names.index("invest_5weeks_p2025")
@@ -560,48 +587,18 @@ def _hours(frame) -> dict[str, float]:
     return {str(d): float(h) for d, h in frame.select("period", "p_ladder_cum_sim_hours").rows()}
 
 
-@pytest.mark.parametrize("parent", ["single", "rolling"])
-def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_factory, monkeypatch, parent):
-    """Nested invest → storage (single, or rolling 48 h / 24 h) → dispatch with coal unit commitment (linear,
-    min_load 0.4, min_uptime 8 h, ramp 0.002).  Every dispatch roll after the first continues from the dispatch roll
-    realised before it — also the first roll under a later storage roll: its committed online state, the ramp from
-    that roll's last flow (when the steps are adjacent) and the min up time history.  Before, the parent solve's
-    handoff (a storage solve realises no dispatch) was translated over these carriers in every nested dispatch roll,
-    so each roll ≥ 1 restarted the commitment from its own cyclic wrap, ramped from nothing and forgot the min up time
-    history.
+def _assert_dispatch_rolls_continue(steps: dict, totals: dict, rolls: list[str], adjacent: int) -> None:
+    """Every roll of *rolls* after the first continues from the one before it: its committed online state, the ramp from
+    that roll's last flow (*adjacent*: how many follow it at once in the same period) and the min up time history.
 
     The running totals come from the run's realized timeline: the ``cum_sim_hours`` total after a dispatch roll is
     the total after the previous dispatch roll plus the hours the roll realises itself, also across the storage
     solve(s) in between (they realise nothing)."""
-    vals = [["unit", "coal_plant", "startup_method", _s("linear")],
-            ["unit", "coal_plant", "min_load", _f(0.4)],
-            ["unit", "coal_plant", "min_uptime", _f(8.0)],
-            # the min up time applies only with its minimum_time_method
-            ["unit", "coal_plant", "minimum_time_method", _s("min_uptime")],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)],
-            ["storage", "battery", "storage_nested_method", _s("fix_nothing")]]
-    if parent == "single":
-        vals += [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-                 ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)]]
-    else:
-        vals += [["solve", "storage_fullYear_6h", "solve_mode", _s("rolling_window")],
-                 ["solve", "storage_fullYear_6h", "rolling_solve_horizon", _f(48.0)],
-                 ["solve", "storage_fullYear_6h", "rolling_solve_jump", _f(24.0)],
-                 ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
-                 ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)]]
-    url, scen = make_db(tmp_path_factory, alt=f"sse_n14_{parent}", base_chain=NESTED, values=vals)
-    totals = record_totals(monkeypatch)
-    steps = run(tmp_path_factory, url, scen)
-    rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")][:8]
-    assert len(rolls) == 8
-    ramp_checked = online_checked = 0
+    ramp_checked = 0
     for prev_name, name in zip(rolls, rolls[1:]):
         prev, fd = steps[prev_name].realized_end, steps[name].flex_data
         assert _close(_rows(fd.p_roll_continue_online, ["p", "value"]),
                       _rows(prev.roll_end_online, ["process", "value"])), name
-        online_checked += 1
         assert _rows(fd.online_startup_history, ["p", "d", "t"]) == _rows(prev.online_history,
                                                                           ["process", "period", "step"]), name
         end = prev.roll_end_step.rows()[0][:2]
@@ -613,7 +610,7 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
             assert [r[-1] for r in _rows(fd.p_roll_continue_flow, ["p", "source", "sink", "value"])] == \
                 pytest.approx(flow, abs=1e-12)
             ramp_checked += 1
-    assert online_checked == 7 and ramp_checked >= 4
+    assert ramp_checked == adjacent
     for prev_name, name in zip(rolls, rolls[1:]):
         fd = steps[name].flex_data
         realised = utf8(fd.realized_dispatch).select(pl.col("period").alias("d"), pl.col("step").alias("t"))
@@ -628,13 +625,36 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
         got = _hours(totals[name][K.HANDOFF_CUM_SIM_HOURS])
         assert got == pytest.approx(want, abs=1e-9), name
     assert any(steps[r].realized_end.online_history is not None for r in rolls)
-    if parent == "rolling":
-        # The first roll under storage roll 1 and storage roll 1 itself (upward) continue from dispatch roll 3.
-        names = list(steps)
-        s1 = names.index("storage_fullYear_6h_roll_1")
-        for name in (names[s1], names[s1 + 1]):
-            assert _close(_rows(steps[name].flex_data.p_roll_continue_online, ["p", "value"]),
-                          _rows(steps[names[s1 - 1]].realized_end.roll_end_online, ["process", "value"])), name
+
+
+def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_factory, monkeypatch):
+    """Nested invest → storage → dispatch (36 h / 24 h) with coal unit commitment: every dispatch roll after the first
+    continues from the dispatch roll realised before it, four of the five in the period of that roll.  Before, the
+    parent solve's handoff (a storage solve realises no dispatch) was translated over these carriers in every nested
+    dispatch roll, so each roll ≥ 1 restarted the commitment from its own cyclic wrap, ramped from nothing and forgot the
+    min up time history."""
+    url, scen = make_db(tmp_path_factory, alt="sse_n14", base_chain=NESTED, values=TWO_PERIODS + DAY_ROLLS +
+                        COAL_COMMITMENT + [["storage", "battery", "storage_nested_method", _s("fix_nothing")]])
+    totals = record_totals(monkeypatch)
+    steps = run(tmp_path_factory, url, scen)
+    rolls = [k for k in steps if k.startswith(f"{DISPATCH}_roll_")]
+    assert len(rolls) == 6
+    _assert_dispatch_rolls_continue(steps, totals, rolls, adjacent=4)
+
+
+def test_dispatch_rolls_continue_across_the_rolls_of_the_storage_solve(nested_rolling_parent):
+    """The same under a rolling storage solve, for the first eight dispatch rolls (6 h each, the first 48 h of p2020),
+    also the first roll under a later storage roll; that roll and storage roll 1 itself (upward) continue from dispatch
+    roll 3."""
+    steps, totals = nested_rolling_parent
+    rolls = [k for k in steps if k.startswith(f"{DISPATCH}_roll_")][:8]
+    assert len(rolls) == 8
+    _assert_dispatch_rolls_continue(steps, totals, rolls, adjacent=7)
+    names = list(steps)
+    s1 = names.index("storage_fullYear_6h_roll_1")
+    for name in (names[s1], names[s1 + 1]):
+        assert _close(_rows(steps[name].flex_data.p_roll_continue_online, ["p", "value"]),
+                      _rows(steps[names[s1 - 1]].realized_end.roll_end_online, ["process", "value"])), name
 
 
 # ---------------------------------------------------------------------------
@@ -682,18 +702,17 @@ def test_fix_end_pins_the_last_step(tmp_path_factory):
 
 
 def test_fix_end_only_in_the_last_roll(tmp_path_factory):
-    """fullYear_roll (p2020–p2035, 72 h each) rolling 36 h / 24 h, battery bind_forward_only + fix_end 0.3: the
-    model's last step is t0072 of p2035.  The second-last roll starts at p2035 t0025 and its 36 h horizon ends at
+    """fullYear_roll (p2020 and p2025, 72 h each) rolling 36 h / 24 h, battery bind_forward_only + fix_end 0.3: the
+    model's last step is t0072 of p2025.  The second-last roll starts at p2025 t0025 and its 36 h horizon ends at
     t0060, so only the last roll (t0049–t0072) holds the model's last step: only it has the end row (at the end of
-    p2035) and its realised end is 0.3 of the capacity; the earlier rolls end free."""
-    url, scen = make_db(tmp_path_factory, alt="sse_end_roll", base_chain=FULLYEAR_ROLL, values=[
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
+    p2025) and its realised end is 0.3 of the capacity; the earlier rolls end free."""
+    url, scen = make_db(tmp_path_factory, alt="sse_end_roll", base_chain=FULLYEAR_ROLL_CHAIN, values=[
+        *fullyear_first_periods(2, (DISPATCH,)), *DAY_ROLLS,
         ["storage", "battery", "storage_start_end_method", _s("fix_end")],
         ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
         ["storage", "battery", "storage_state_end", _f(0.3)]])
     steps = list(run(tmp_path_factory, url, scen).values())
-    assert len(steps) > 3
+    assert len(steps) == 6
     for step in steps[:-1]:
         assert step.flex_data.storage_solve_at_model_end is False, step.solve_name
         assert not row_terms(build(step.flex_data), END, "battery,"), step.solve_name
@@ -702,8 +721,8 @@ def test_fix_end_only_in_the_last_roll(tmp_path_factory):
     assert fd.storage_solve_at_model_end is True
     assert {r.split("[", 1)[1].rstrip("]") for r in row_terms(build(fd), END, "battery,")} == {
         f"battery,{d},{t}" for d, t in _last_steps(fd)}
-    assert {d for d, _t in _last_steps(fd)} == {"p2035"}
-    assert _realised_end(last) == pytest.approx(0.3 * _existing(fd, "battery", "p2035"), abs=1e-6)
+    assert _last_steps(fd) == {("p2025", "t0072")}
+    assert _realised_end(last) == pytest.approx(0.3 * _existing(fd, "battery", "p2025"), abs=1e-6)
 
 
 def test_fix_end_with_investment(tmp_path_factory):
@@ -737,25 +756,23 @@ def test_fix_end_with_investment(tmp_path_factory):
 @pytest.mark.parametrize("method", ["fix_quantity", "fix_usage", "fix_price"])
 def test_fix_end_nested(tmp_path_factory, method):
     """Nested invest → storage → dispatch (36 h / 24 h), battery bind_forward_only + fix_start_end (end 0.3) and the
-    given nested fix method.  The model's last step is t0072 of p2035.  The invest solve (24 h steps, the last one
+    given nested fix method.  The model's last step is t0072 of p2025.  The invest solve (24 h steps, the last one
     t0049–t0072) and the storage solve (6 h steps, the last one t0067–t0072) hold it and have the end row.  The last
     dispatch roll (t0049–t0072) holds it too: with fix_quantity / fix_usage the upper solve fixes its end step and wins
     (the fix row, no end row); a fix_price only values that end, so the end row stays.  Earlier dispatch rolls end
     before it and have no end row."""
-    url, scen = make_db(tmp_path_factory, alt=f"sse_end_nest_{method}", base_chain=NESTED, values=[
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
+    url, scen = make_db(tmp_path_factory, alt=f"sse_end_nest_{method}", base_chain=NESTED, values=TWO_PERIODS + DAY_ROLLS + [
         ["storage", "battery", "storage_start_end_method", _s("fix_start_end")],
         ["storage", "battery", "storage_state_end", _f(0.3)],
         ["storage", "battery", "storage_nested_method", _s(method)]])
     steps = run(tmp_path_factory, url, scen)
-    rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
-    assert len(rolls) > 3
+    rolls = [k for k in steps if k.startswith(f"{DISPATCH}_roll_")]
+    assert len(rolls) == 6
     for name in ("invest_24h", "storage_fullYear_6h"):
         fd = steps[name].flex_data
         assert fd.storage_solve_at_model_end is True, name
         assert set(row_terms(build(fd), END, "battery,")) == {
-            f"{END}[battery,{d},{t}]" for d, t in _last_steps(fd)} == {f"{END}[battery,p2035,{t}]" for t in (
+            f"{END}[battery,{d},{t}]" for d, t in _last_steps(fd)} == {f"{END}[battery,p2025,{t}]" for t in (
                 "t0049" if name == "invest_24h" else "t0067",)}, name
     for name in rolls[:-1]:
         assert steps[name].flex_data.storage_solve_at_model_end is False, name
@@ -767,7 +784,7 @@ def test_fix_end_nested(tmp_path_factory, method):
     ends = {f"battery,{d},{t}" for d, t in _last_steps(fd)}
     if method == "fix_price":
         assert {r.split("[", 1)[1][:-1] for r in row_terms(pb, END, "battery,")} == ends
-        assert _realised_end(last) == pytest.approx(0.3 * _existing(fd, "battery", "p2035"), abs=1e-6)
+        assert _realised_end(last) == pytest.approx(0.3 * _existing(fd, "battery", "p2025"), abs=1e-6)
     else:
         fam = FIX_Q if method == "fix_quantity" else FIX_U
         assert {r.split("[", 1)[1][:-1] for r in row_terms(pb, fam, "battery,")} == ends
@@ -811,15 +828,13 @@ def test_reference_value_yields_to_a_nested_fix(tmp_path_factory, method):
     fix_usage the storage solve leaves the battery idle in some windows (early p2025); those rolls still get the usage
     row, capped at 0 (how_to/solve_sequences.md: the summed usage equals the storage solve's over the same span) — before item 150 the
     handoff dropped zero usages, so those rolls had no cap and kept the reference row."""
-    url, scen = make_db(tmp_path_factory, alt=f"sse_ref_{method}", base_chain=NESTED, values=[
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
+    url, scen = make_db(tmp_path_factory, alt=f"sse_ref_{method}", base_chain=NESTED, values=TWO_PERIODS + DAY_ROLLS + [
         ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
         ["storage", "battery", "storage_nested_method", _s(method)]])
     steps = run(tmp_path_factory, url, scen)
     assert all(s.solution.optimal for s in steps.values())
-    rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
-    assert len(rolls) > 3
+    rolls = [k for k in steps if k.startswith(f"{DISPATCH}_roll_")]
+    assert len(rolls) == 6
     fixed_rolls = zero_caps = 0
     for name in rolls:
         fd = steps[name].flex_data
@@ -880,8 +895,8 @@ def _end_row_holds(step, node: str = "battery", invest: bool = False) -> None:
         assert _state_mwh(step, node)[t] == pytest.approx(0.3 * (_existing(fd, node, d) + built * su), rel=1e-7)
 
 
-def _end_state_closed_form(step, in_service: list[str], existing: float, node: str = "battery") -> None:
-    """The end row of ``step`` pins v_state[node, p2035, last] to 0.3·(existing + su·Σ v_invest_n[d]) over the
+def _end_state_closed_form(step, last: str, in_service: list[str], existing: float, node: str = "battery") -> None:
+    """The end row of ``step`` pins v_state[node, ``last`` (the model's last period), last step] to 0.3·(existing + su·Σ v_invest_n[d]) over the
     invest periods ``in_service`` (battery_invest: lifetime_method default reinvest_automatic, so every investment
     stays in service to the end of the horizon; virtual_unitsize 1, so su = 1 MWh per unit).  ``existing`` comes
     from the fixture or the earlier solves, not from the row: the row must have exactly −0.3 on each in-service
@@ -891,67 +906,58 @@ def _end_state_closed_form(step, in_service: list[str], existing: float, node: s
     assert len(rows) == 1, rows
     (name, terms), = rows.items()
     _d, t = name[:-1].split(",")[-2:]
-    assert name.startswith(f"{END}[{node},p2035,"), name
+    assert name.startswith(f"{END}[{node},{last},"), name
     su = _su(fd, node)
     assert su == pytest.approx(1.0)
     cols = {c: v for c, v in terms.items() if c.startswith(f"v_invest_n[{node},")}
     assert cols == {f"v_invest_n[{node},{d}]": pytest.approx(-0.3) for d in in_service}, cols
     lo, hi = row_bounds(build(fd), END, f"{node},")[name]
-    assert terms[f"v_state[{node},p2035,{t}]"] == pytest.approx(1.0)
+    assert terms[f"v_state[{node},{last},{t}]"] == pytest.approx(1.0)
     assert lo == pytest.approx(hi) and lo == pytest.approx(0.3 * existing / su)
     inv = utf8(step.solution.value("v_invest_n")).filter(pl.col("n") == node)
     built = sum(v for d, v in inv.select("d", "value").iter_rows() if d in in_service)
     assert _state_mwh(step, node)[t] == pytest.approx(0.3 * (existing + built * su), rel=1e-7)
 
 
-@pytest.mark.parametrize("invest_to", ["p2035", "p2030"])
+@pytest.mark.parametrize("invest_to", ["p2025", "p2020"])
 def test_fix_end_in_every_solve_that_reaches_the_model_end(tmp_path_factory, invest_to):
     """Top-level sequence [invest_24h, dispatch_fullYear_roll] (no contains_solve), battery bind_forward_only + fix_end
-    0.3 (owner decision Q-c15f-D: fix_end is about the last step of the entire model, t0072 of p2035).
+    0.3 (owner decision Q-c15f-D: fix_end is about the last step of the entire model, t0072 of p2025).
 
-    * ``p2035``: the invest solve covers p2020–p2035 with 24 h steps; its last step t0049 lasts 24 h, so it ends at
-      t0072 of p2035 and holds the model's last step: its end row is v_state[battery,p2035,t0049] with −0.3 on the
+    * ``p2025``: the invest solve covers p2020 and p2025 with 24 h steps; its last step t0049 lasts 24 h, so it ends at
+      t0072 of p2025 and holds the model's last step: its end row is v_state[battery,p2025,t0049] with −0.3 on the
       in-service v_invest_n columns, i.e. the state is 0.3·(existing + built) there: existing 50 MWh (tests.json
-      battery) and, battery_invest being reinvest_automatic, the units built in all four invest periods p2020–p2035
-      (su 1).  The last dispatch roll
-      (t0049–t0072, 36 h / 24 h) holds it too and has its own end row (0.3 of its existing capacity).  Both pinned.
-    * ``p2030``: the invest solve stops at the end of p2030 and never reaches p2035: no end row (before Q-c15f-D it
+      battery) and, battery_invest being reinvest_automatic, the units built in both invest periods (su 1).  The last
+      dispatch roll (t0049–t0072, 36 h / 24 h) holds it too and has its own end row (0.3 of its existing capacity).
+      Both pinned.
+    * ``p2020``: the invest solve stops at the end of p2020 and never reaches p2025: no end row (before Q-c15f-D it
       was not pinned either, being followed by the dispatch at its level).  Only the last dispatch roll is pinned.
 
-    Earlier dispatch rolls end before t0072 of p2035 and have no end row.  Before, the last-solve-of-the-level rule
-    gave the invest solve of the ``p2035`` case no end row."""
-    periods = ["p2020", "p2025", "p2030", "p2035"][: 4 if invest_to == "p2035" else 3]
+    Earlier dispatch rolls end before t0072 of p2025 and have no end row.  Before, the last-solve-of-the-level rule
+    gave the invest solve of the ``p2025`` case no end row."""
     url, scen = make_db(tmp_path_factory, alt=f"sse_end_seq_{invest_to}", base_chain=INVEST_DISPATCH, values=[
-        ["model", "flexTool", "solves", b64({"value_type": "str", "data": ["invest_24h", "dispatch_fullYear_roll"],
+        ["model", "flexTool", "solves", b64({"value_type": "str", "data": ["invest_24h", DISPATCH],
                                               "index_name": "sequence_index"}, "array")],
         ["solve", "invest_24h", "solve_mode", _s("single_solve")],
-        ["solve", "invest_24h", "invest_periods", b64({"value_type": "str", "data": periods,
-                                                        "index_name": "period"}, "array")],
-        ["solve", "invest_24h", "realized_invest_periods", b64({"value_type": "str", "data": periods,
-                                                                 "index_name": "period"}, "array")],
-        ["solve", "invest_24h", "period_timeset", b64({"index_type": "str", "index_name": "period",
-                                                        "data": [[p, "fullYear_24h"] for p in periods]}, "map")],
-        ["solve", "invest_24h", "years_represented", b64({"index_type": "str", "index_name": "period",
-                                                           "data": [[p, 5.0] for p in periods]}, "map")],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
+        *fullyear_first_periods(2 if invest_to == "p2025" else 1, ("invest_24h",)),
+        *fullyear_first_periods(2, (DISPATCH,)), *DAY_ROLLS,
         ["storage", "battery", "storage_start_end_method", _s("fix_end")],
         ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
         ["storage", "battery", "storage_solve_horizon_method", _s("free")],
         ["storage", "battery", "storage_state_end", _f(0.3)]])
     steps = run(tmp_path_factory, url, scen)
     assert all(s.solution.optimal for s in steps.values())
-    rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
-    assert len(rolls) > 3 and set(steps) == {"invest_24h", *rolls}
+    rolls = [k for k in steps if k.startswith(f"{DISPATCH}_roll_")]
+    assert len(rolls) == 6 and set(steps) == {"invest_24h", *rolls}
     inv = steps["invest_24h"]
-    assert {d for d, _t in _last_steps(inv.flex_data)} == {periods[-1]}
+    assert _last_steps(inv.flex_data) == {(invest_to, "t0049")}
     inv_rows = set(row_terms(build(inv.flex_data), END, "battery,"))
-    if invest_to == "p2035":
+    if invest_to == "p2025":
         assert inv.flex_data.storage_solve_at_model_end is True
-        assert inv_rows == {f"{END}[battery,p2035,t0049]"}
+        assert inv_rows == {f"{END}[battery,p2025,t0049]"}
         _end_row_holds(inv, invest=True)
-        assert _existing(inv.flex_data, "battery", "p2035") == pytest.approx(50.0)
-        _end_state_closed_form(inv, ["p2020", "p2025", "p2030", "p2035"], 50.0)
+        assert _existing(inv.flex_data, "battery", "p2025") == pytest.approx(50.0)
+        _end_state_closed_form(inv, "p2025", ["p2020", "p2025"], 50.0)
     else:
         assert inv.flex_data.storage_solve_at_model_end is False
         assert not inv_rows
@@ -960,9 +966,9 @@ def test_fix_end_in_every_solve_that_reaches_the_model_end(tmp_path_factory, inv
         assert not row_terms(build(steps[name].flex_data), END, "battery,"), name
     last = steps[rolls[-1]]
     assert last.flex_data.storage_solve_at_model_end is True
-    assert set(row_terms(build(last.flex_data), END, "battery,")) == {f"{END}[battery,p2035,t0072]"}
+    assert set(row_terms(build(last.flex_data), END, "battery,")) == {f"{END}[battery,p2025,t0072]"}
     _end_row_holds(last)
-    assert _realised_end(last) == pytest.approx(0.3 * _existing(last.flex_data, "battery", "p2035"), abs=1e-6)
+    assert _realised_end(last) == pytest.approx(0.3 * _existing(last.flex_data, "battery", "p2025"), abs=1e-6)
 
 
 def _steps(names: list[str], hours: float) -> list:
@@ -1026,65 +1032,77 @@ def _n12_state(method: str, d: str, t: str) -> float:
     return 30.0 if method == "bind_intraperiod_blocks" or t >= "t0003" else 20.0
 
 
-@pytest.mark.parametrize("method", ["bind_within_solve", "bind_within_timeblock", "bind_within_period",
-                                    "bind_within_period_blended_weights", "bind_intraperiod_blocks"])
-def test_fix_start_end_cyclic_chains_forward(tmp_path_factory, method):
-    """y2020_5week (p2020, p2025; steps t0001–t0004, t0009–t0016, t0025–t0028, t0037–t0040 in each), battery
-    fix_start_end with storage_state_start 0.25 and storage_state_end 0.5, existing 40 MWh in p2020 and 60 MWh in
-    p2025, no self-discharge, inverter capacity 0 (no flows), inflow +10 MWh at t0003 of each period.  With
-    fix_start_end the binding method is ignored (reference/storages.md), so the chain runs forward through both periods: it
-    starts from 0.25·40 = 10 MWh, holds 10 + 10 = 20 from t0003 of p2020, continues into p2025 at 20, holds
-    20 + 10 = 30 from its t0003 and ends at 30 = 0.5·60 MWh, the end pin, with no slack (_n12_state).  Both periods
-    end at t0040, but only the solve's last period is last (#37): p2020's end (20 MWh) is not pinned.  A
-    bind_intraperiod_blocks node keeps its blocks.  The
-    blended method has no representative periods here: blended → plain (downgrade) → forward-only.  Before, each
+BINDING_METHODS = ("bind_within_solve", "bind_within_timeblock", "bind_within_period",
+                   "bind_within_period_blended_weights", "bind_intraperiod_blocks")
+
+
+@pytest.fixture(scope="module")
+def a_storage_per_binding_method(tmp_path_factory):
+    """One solve of y2020_5week with a storage node named after each binding method; the nodes have no connections, so
+    each stands for itself."""
+    entities, values = [], []
+    for method in BINDING_METHODS:
+        s_ents, s_vals = storage_rows(
+            method, unit_size_energy=60.0, pack=b64_auto, described=True,
+            # 40 MWh in p2020 and 60 MWh in p2025: units of 60 MWh, 40 / 60 and 1 of them.
+            number_of_existing_storages=b64({"index_type": "str", "index_name": "period",
+                                             "data": [["p2020", 40.0 / 60.0], ["p2025", 1.0]]}, "map"),
+            storage_binding_method=method, storage_start_end_method="fix_start_end", storage_state_start=0.25,
+            storage_state_end=0.5)
+        entities += [["node", method, None], *s_ents]
+        values += [["node", method, "node_type", _s("balance")], *s_vals,
+                   ["node", method, "inflow", time_map({"t0003": 10.0}, 0.0)],
+                   ["node", method, "penalty_up", _f(10000.0)], ["node", method, "penalty_down", _f(10000.0)]]
+    url, scen = make_db(tmp_path_factory, alt="sse_n12", base_chain=FIVE_WEEKS, values=values, entities=entities)
+    step = list(run(tmp_path_factory, url, scen).values())[-1]
+    assert step.solution.optimal
+    return step
+
+
+@pytest.mark.parametrize("method", BINDING_METHODS)
+def test_fix_start_end_cyclic_chains_forward(a_storage_per_binding_method, method):
+    """y2020_5week (p2020, p2025; steps t0001–t0004, t0009–t0016, t0025–t0028, t0037–t0040 in each), a storage with
+    fix_start_end, storage_state_start 0.25 and storage_state_end 0.5, existing 40 MWh in p2020 and 60 MWh in
+    p2025, no self-discharge, no flows, inflow +10 MWh at t0003 of each period.  With fix_start_end the binding method
+    is ignored (reference/storages.md), so the chain runs forward through both periods: it starts from 0.25·40 =
+    10 MWh, holds 10 + 10 = 20 from t0003 of p2020, continues into p2025 at 20, holds 20 + 10 = 30 from its t0003 and
+    ends at 30 = 0.5·60 MWh, the end pin, with no slack (_n12_state).  Both periods end at t0040, but only the solve's
+    last period is last (#37): p2020's end (20 MWh) is not pinned.  A bind_intraperiod_blocks node keeps its blocks.
+    The blended method has no representative periods here: blended → plain (downgrade) → forward-only.  Before, each
     cycle needed a net inflow of 0 (each period has +10: slack), and with bind_within_solve the start and end pins
     sat on one state."""
     from flextool.engine.model import _self_discharge
 
-    url, scen = make_db(tmp_path_factory, alt=f"sse_n12_{method[5:]}", base_chain=FIVE_WEEKS, values=[
-        ["storage", "battery", "storage_binding_method", _s(method)],
-        ["storage", "battery", "storage_start_end_method", _s("fix_start_end")],
-        ["storage", "battery", "storage_state_start", _f(0.25)],
-        ["storage", "battery", "storage_state_end", _f(0.5)], NO_LOSS,
-        # 40 MWh in p2020 and 60 MWh in p2025: units of 60 MWh, 40 / 60 and 1 of them.
-        ["storage", "battery", "unit_size_energy", _f(60.0)],
-        ["storage", "battery", "number_of_existing_storages",
-         b64({"index_type": "str", "index_name": "period", "data": [["p2020", 40.0 / 60.0], ["p2025", 1.0]]},
-             "map")],
-        ["node", "battery", "inflow", time_map({"t0003": 10.0}, 0.0)],
-        ["connection", "battery_inverter", "existing", _f(0.0)]])
-    step = list(run(tmp_path_factory, url, scen).values())[-1]
-    assert step.solution.optimal
+    step, node = a_storage_per_binding_method, method
     fd = step.flex_data
-    existing = {d: _existing(fd, "battery", d) for d in ("p2020", "p2025")}
+    existing = {d: _existing(fd, node, d) for d in ("p2020", "p2025")}
     assert existing == {"p2020": pytest.approx(40.0), "p2025": pytest.approx(60.0)}
     for cyclic in ("storage_bind_within_solve", "storage_bind_within_timeblock", "storage_bind_within_period",
                    "storage_bind_within_period_blended_weights"):
         frame = getattr(fd, cyclic)
-        assert frame is None or "battery" not in utf8(frame)["n"].to_list(), cyclic
+        assert frame is None or node not in utf8(frame)["n"].to_list(), cyclic
     if method == "bind_intraperiod_blocks":
-        assert "battery" in utf8(fd.nodeStateBlock)["n"].to_list()
-        assert utf8(_self_discharge.block_forward_nodes(fd))["n"].to_list() == ["battery"]
+        assert utf8(fd.nodeStateBlock)["n"].unique().to_list() == [node]
+        assert utf8(_self_discharge.block_forward_nodes(fd))["n"].to_list() == [node]
         assert _self_discharge.block_cyclic_nodes(fd) is None
     else:
-        assert "battery" in utf8(fd.storage_bind_forward_only)["n"].to_list()
+        assert node in utf8(fd.storage_bind_forward_only)["n"].to_list()
     pb = build(fd)
-    assert not row_terms(pb, PIN, "battery,") and not _bare(pb, "battery")
-    su = _su(fd)
-    last = _last_steps(fd)
+    assert not row_terms(pb, PIN, f"{node},") and not _bare(pb, node)
+    su = _su(fd, node)
+    last = _last_steps(fd, node)
     assert last == {("p2025", "t0040")}
-    ends = row_bounds(pb, END, "battery,")
-    assert set(ends) == {f"{END}[battery,{d},{t}]" for d, t in last}
+    ends = row_bounds(pb, END, f"{node},")
+    assert set(ends) == {f"{END}[{node},{d},{t}]" for d, t in last}
     for d, t in last:
-        lo, hi = ends[f"{END}[battery,{d},{t}]"]
+        lo, hi = ends[f"{END}[{node},{d},{t}]"]
         assert lo == pytest.approx(0.5 * existing[d] / su) and hi == pytest.approx(lo)
-    rows = utf8(step.solution.value("v_state")).filter(pl.col("n") == "battery")
+    rows = utf8(step.solution.value("v_state")).filter(pl.col("n") == node)
     assert rows.height == 40
     for d, t, v in rows.select("d", "t", "value").iter_rows():
         assert v * su == pytest.approx(_n12_state(method, d, t), abs=1e-6), (d, t, v * su)
     for slack in ("vq_state_up", "vq_state_down"):
-        hit = utf8(step.solution.value(slack)).filter(pl.col("n") == "battery")
+        hit = utf8(step.solution.value(slack)).filter(pl.col("n") == node)
         assert hit.height == 0 or hit["value"].abs().max() == pytest.approx(0.0, abs=1e-9), slack
 
 
@@ -1184,7 +1202,7 @@ def test_fix_start_end_blocks_continue_between_solves(tmp_path_factory):
                           .select("d", "value").iter_rows() if d == d0)
             existing = 50.0 + earlier * _su(steps[0].flex_data)
             assert _existing(fd, "battery", "p2035") == pytest.approx(existing, rel=1e-9), step.solve_name
-            _end_state_closed_form(step, ["p2030", "p2035"] if i == 2 else ["p2035"], existing)
+            _end_state_closed_form(step, "p2035", ["p2030", "p2035"] if i == 2 else ["p2035"], existing)
         if i == 0:
             continue
         want = _realised_end(steps[i - 1])
@@ -1269,21 +1287,6 @@ def test_fix_start_end_note_is_shown_once_per_solve(caplog):
 # ---------------------------------------------------------------------------
 
 
-def _run_keeping_workdir(tmp_path_factory, url: str, scen: str) -> tuple[list, Path, Path]:
-    """Run the chain in a ``work_<scenario>`` folder and return ``(steps, work_folder, load_folder)``; ``load_folder``
-    is an empty sibling folder for the rebuild (an empty folder has no ``tests.sqlite`` and no CSV for the loader's
-    disk fallbacks, as production's work folder)."""
-    from flextool.engine import run_chain_from_db
-
-    root = tmp_path_factory.mktemp(f"{scen}_root")
-    wf = root / f"work_{scen}"
-    wf.mkdir()
-    load_folder = root / f"load_{scen}"
-    load_folder.mkdir()
-    steps = list(run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True).values())
-    return steps, wf, load_folder
-
-
 @pytest.mark.parametrize("chain", ["single", "sequence"])
 def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(tmp_path_factory, chain):
     """After a solve the Provider keeps the carriers the solve consumed (``handoff/*``) and exposes its own end state
@@ -1294,11 +1297,13 @@ def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(tmp_path_factory,
     ``handoff/roll_end_state.csv`` and the solve's own end in ``produced_handoff/roll_end_state.csv``.  Before, the
     post-solve provider held the solve's own realised end as ``handoff/roll_end_state``, so the rebuild started from
     it (single: no fix_start, carry = its own end)."""
-    values = [["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
-              ["storage", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
-    url, scen = make_db(tmp_path_factory, alt=f"sse_rebuild_{chain}",
-                        base_chain=SEQ if chain == "sequence" else WIND_BATTERY, values=values)
-    steps, wf, load_folder = _run_keeping_workdir(tmp_path_factory, url, scen)
+    # The sequence is the run of test_sequence_forward_carries_realized_state; its database is built once more here.
+    model = {"alt": f"sse_rebuild_{chain}", "base_chain": SEQ if chain == "sequence" else WIND_BATTERY,
+             "values": _SEQ_FORWARD}
+    steps = list(_shared(tmp_path_factory, **model).values())
+    url, scen = make_db(tmp_path_factory, **model)
+    # An empty folder has no tests.sqlite and no CSV for the loader's disk fallbacks, as production's work folder.
+    load_folder, dump_folder = tmp_path_factory.mktemp("sse_load"), tmp_path_factory.mktemp("sse_dump")
     last = steps[-1]
     want_carry = _realised_end(steps[-2]) if chain == "sequence" else None
     own_end = _realised_end(last)
@@ -1328,9 +1333,9 @@ def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(tmp_path_factory,
     assert sol.optimal
     assert sol.obj == pytest.approx(last.solution.obj, rel=1e-9)
 
-    provider.snapshot_processed_inputs(wf)
+    provider.snapshot_processed_inputs(dump_folder)
     for folder, want in (("handoff", want_carry), ("produced_handoff", own_end)):
-        dumped = pl.read_csv(wf / folder / "roll_end_state.csv").filter(pl.col("node") == "battery")
+        dumped = pl.read_csv(dump_folder / folder / "roll_end_state.csv").filter(pl.col("node") == "battery")
         got = float(dumped["value"][0]) if dumped.height else None
         assert got == _as_carry(want), folder
     produced = utf8(provider.get(K.produced_handoff_key(K.HANDOFF_ROLL_END_STATE))).filter(pl.col("node") == "battery")

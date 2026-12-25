@@ -476,3 +476,25 @@ def fullyear_roll_first_hours(hours: float) -> list:
             ["solve", "dispatch_fullYear_roll", "realized_periods",
              b64({"value_type": "str", "data": ["p2020"]}, "array")],
             ["solve", "dispatch_fullYear_roll", "rolling_duration", b64(float(hours), "float")]]
+
+
+def fullyear_first_periods(n: int, solves: tuple[str, ...] = ("invest_24h", "storage_fullYear_6h",
+                                                              "dispatch_fullYear_roll")) -> list:
+    """Override values that cut the full-year *solves* of ``tests.json`` (nested: invest ⊃ storage ⊃ dispatch, or the
+    dispatch alone) to the first *n* of their four periods p2020 … p2035 (72 h each)."""
+    periods = ["p2020", "p2025", "p2030", "p2035"][:n]
+
+    def per_period(value) -> list:
+        return b64({"index_type": "str", "index_name": "period", "data": [[p, value] for p in periods]}, "map")
+
+    of_solve = {"invest_24h": ("fullYear_24h", ("invest_periods", "realized_invest_periods")),
+                "storage_fullYear_6h": ("fullYear_6h", ("plans_to_lower_solve_periods",)),
+                "dispatch_fullYear_roll": ("fullYear", ("realized_periods",))}
+    rows = []
+    for solve in solves:
+        timeset, lists = of_solve[solve]
+        rows += [["solve", solve, "period_timeset", per_period(timeset)],
+                 ["solve", solve, "years_represented", per_period(5.0)],
+                 *(["solve", solve, name, b64({"value_type": "str", "index_name": "period", "data": periods}, "array")]
+                   for name in lists)]
+    return rows
