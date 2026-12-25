@@ -1,6 +1,6 @@
 """Data version 86 (FlexTool 4.8.0): ``lifetime_method`` defaults to ``reinvest_choice`` and a per-period existing is a
-schedule (written where the old default applied, markers ``lifetime_method_written`` and ``existing_schedule``);
-``storage_nested_fix_method`` is ``storage_nested_method`` (with ``follow_quantity`` and
+schedule (written where the old default applied, markers ``lifetime_method_written`` and ``existing_schedule``), a null
+period of it 0; ``storage_nested_fix_method`` is ``storage_nested_method`` (with ``follow_quantity`` and
 ``storage_nested_shortfall_penalty``) and ``fix_storage_periods`` is ``plans_to_lower_solve_periods`` (marker
 ``nested_storage_start_at_plan_start``: nested storages restart from the upper plan); the group
 parameter ``co2_max_nested_method``.  The step :func:`_migrate_v86_schema_batch` is run by ``db_migration``."""
@@ -25,6 +25,7 @@ from flextool.update_flextool.db_migration.common import (
 )
 from flextool.update_flextool.db_migration.v77 import _merge_marker_lists, _v77_set_marker
 from flextool.update_flextool.db_migration.v83 import _v83_write_values
+from flextool.update_flextool.db_migration.v85 import given_existing
 
 
 # --- lifetime_method default and the existing schedule ----------------------------------------------------------
@@ -157,6 +158,22 @@ def _is_nonzero(value) -> bool:
         return True
 
 
+def _v86_null_periods_of_existing(db) -> None:
+    """The null entries of the period maps of the existing (:data:`V86_EXISTING`) as FlexTool 4.7 read them: 0, and a map
+    of nulls only the constant 0 (:func:`~.v85.given_existing`, which step 85 applied to the storage nodes).  A
+    schedule must name every period of the run, so a null would stop it.  Results unchanged: no marker.  Idempotent;
+    no commit."""
+    for cls, name in V86_EXISTING.items():
+        if _pdef_or_none(db, cls, name) is None:
+            continue
+        stored = {pv["id"]: pv["parsed_value"] for pv in db.find_parameter_values(
+            entity_class_name=cls, parameter_definition_name=name)}
+        for pv_id, value in given_existing(stored).items():
+            if value is not stored[pv_id]:
+                raw, typ = to_database(value)
+                db.update_parameter_value(id=pv_id, value=raw, type=typ)
+
+
 def schedule_entities(db) -> list[str]:
     """The units, connections and storages with a period map of their existing (:data:`V86_EXISTING`; an empty map is
     no schedule) in some alternative and, in some alternative, a ``lifetime_technical``, an ``age_at_model_start``, a
@@ -242,9 +259,11 @@ def _v86_lifetime_text_edits() -> dict[tuple[str, str], tuple[tuple[str, str], .
 
 
 def _v86_lifetime_method_and_schedule(db) -> None:
-    """The ``lifetime_method`` writes and default (:func:`_v86_lifetime_method_written`), the
-    ``existing_schedule`` marker and the descriptions (:func:`_v86_lifetime_text_edits`).  Idempotent; no commit."""
+    """The ``lifetime_method`` writes and default (:func:`_v86_lifetime_method_written`), the null periods of the
+    existing (:func:`_v86_null_periods_of_existing`), the ``existing_schedule`` marker and the descriptions
+    (:func:`_v86_lifetime_text_edits`).  Idempotent; no commit."""
     _v86_lifetime_method_written(db)
+    _v86_null_periods_of_existing(db)
     _v86_schedule_marker(db)
     _apply_text_edits(db, _v86_lifetime_text_edits())
 

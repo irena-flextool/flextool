@@ -157,6 +157,76 @@ def test_lifetime_method_written_where_the_old_default_applied(migrated) -> None
             "  unit u1 [A]\n  unit u3 [B]\n  unit u5 [A]\n  connection c1 [A]\n  storage s1 [A]\n") in printed
 
 
+@pytest.mark.solver
+def test_a_null_period_of_existing_is_no_capacity(v85_schema_db_url, tmp_path) -> None:
+    """Units and connections from a free fuel node, each to a node of its own that takes 10 MW in both steps of p1 and
+    p2; unserved energy costs 1000 CUR/MWh.  Two one-hour steps stand for the year of a period, 4380 h each: a period
+    without capacity costs 2 × 10 × 1000 × 4380 = 87.6 M CUR.  FlexTool 4.7.3 gives these costs for each entity in a model
+    of its own at 84, and the same with 0 for the null:
+
+    * late {p1: 100, p2: null}: nothing in p2; early {p1: null, p2: 100}: nothing in p1;
+    * never {p1: null}: nothing in p1, nor in p2, which the map leaves out: the constant 0, as a map must name every
+      period of the run."""
+    from flextool.engine import run_chain_from_db
+    from tests.engine._unit_db import utf8
+
+    def period(**values) -> Map:
+        return Map(list(values), list(values.values()), index_name="period")
+
+    existing = {"late": period(p1=100.0, p2=None), "early": period(p1=None, p2=100.0), "never": period(p1=None)}
+    values = [("timeline", "tl", "timestep_duration", Map(["t1", "t2"], [1.0, 1.0])),
+              ("timeset", "ts", "timeline", "tl"), ("timeset", "ts", "timeset_duration", Map(["t1"], [2.0])),
+              ("model", "m", "solves", Array(["s"])), ("solve", "s", "solve_mode", "single_solve"),
+              ("solve", "s", "period_timeset", period(p1="ts", p2="ts")),
+              ("solve", "s", "realized_periods", Array(["p1", "p2"])),
+              ("solve", "s", "years_represented", period(p1=1.0, p2=1.0)),
+              ("node", "fuel", "node_type", "commodity"), ("commodity", "gas", "price", 0.0)]
+    links = [("commodity__node", ("gas", "fuel"))]
+    for cls in ("unit", "connection"):
+        for name, value in existing.items():
+            entity, node = f"{cls}_{name}", f"{cls}_{name}_node"
+            values += [("node", node, "inflow", -10.0), ("node", node, "penalty_up", 1000.0),
+                       (cls, entity, "existing", value), (cls, entity, "efficiency", 1.0)]
+            links += ([("unit__inputNode", (entity, "fuel")), ("unit__outputNode", (entity, node))] if cls == "unit"
+                      else [("connection__node__node", (entity, "fuel", node))])
+    path = tmp_path / "v85.sqlite"
+    shutil.copy(v85_schema_db_url.removeprefix("sqlite:///"), path)
+    url = f"sqlite:///{path}"
+    with open_database_mapping(url) as db:
+        db.add_item("alternative", name="A")
+        db.add_item("scenario", name="S")
+        db.add_item("scenario_alternative", scenario_name="S", alternative_name="A", rank=1)
+        for cls, entity in dict.fromkeys(row[:2] for row in values):
+            db.add_item("entity", entity_class_name=cls, name=entity)
+            if cls in ("node", "unit", "connection"):
+                db.add_item("entity_alternative", entity_class_name=cls, entity_byname=(entity,), alternative_name="A",
+                            active=True)
+        for cls, byname in links:
+            db.add_item("entity", entity_class_name=cls, entity_byname=byname)
+        for cls, entity, name, value in values:
+            raw, typ = to_database(value)
+            db.add_item("parameter_value", entity_class_name=cls, entity_byname=(entity,),
+                        parameter_definition_name=name, alternative_name="A", value=raw, type=typ)
+        db.commit_session("a model at 85")
+    _migrate(url)
+    with open_database_mapping(url) as db:
+        stored = {k[1]: v for k, v in _values(db, "existing").items()}
+    for cls in ("unit", "connection"):
+        assert list(stored[f"{cls}_late"].values) == [100.0, 0.0]
+        assert list(stored[f"{cls}_early"].values) == [0.0, 100.0]
+        assert stored[f"{cls}_never"] == 0.0
+    (tmp_path / "work").mkdir()
+    step, = run_chain_from_db(url, "S", work_folder=tmp_path / "work", keep_solutions=True).values()
+    unserved = {(n, d): 0.0 for n, d, *_ in utf8(step.solution.value("vq_state_up")).iter_rows()}
+    for n, d, _t, mw in utf8(step.solution.value("vq_state_up")).select("n", "d", "t", "value").iter_rows():
+        unserved[(n, d)] += mw * 1000.0 * 4380.0
+    without = {("late", "p2"), ("early", "p1"), ("never", "p1"), ("never", "p2")}
+    want = {(f"{cls}_{name}_node", d): 87.6e6 if (name, d) in without else 0.0
+            for cls in ("unit", "connection") for name in existing for d in ("p1", "p2")}
+    assert unserved == pytest.approx(want, abs=1.0)
+    assert float(step.solution.obj) == pytest.approx(8 * 87.6e6, rel=1e-9)
+
+
 def test_existing_schedule_marker(migrated) -> None:
     url, _printed = migrated
     with open_database_mapping(url) as db:

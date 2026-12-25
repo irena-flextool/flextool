@@ -52,8 +52,10 @@ same.
     results changed.  The same happened to a `virtual_unitsize` that was null or 0 above another one: the scenario read
     `existing` as a number of units instead of MWh.
   - An empty map in place of the null (the Excel import writes one for a cell marked empty), or a null in a period map,
-    stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now, and a null in a
-    period map counts as 0 in that period, as in FlexTool 4.7.
+    stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now.
+  - A null in a period map of `existing` of a storage node, a unit or a connection becomes 0 in that period, as FlexTool
+    4.7 read it.  For a unit or a connection the upgrade kept the null, and the run stopped with "the period map has no
+    value for period(s) …"; in a database that is already upgraded, write the 0 yourself.
   - An `existing` or `virtual_unitsize` in an alternative that no scenario has is now converted for the scenarios it could
     be added to; where no value suits them all, the upgrade names it.  Before, a scenario made with it later could have
     another storage capacity.
