@@ -20,6 +20,24 @@
   **Gen.** deleted it.
 
 ### Fixes
+- **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
+  *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a
+  certain kind.  Every unit now runs at its own full-load efficiency, as documented.
+  - Affected: solves at one of these two levels, typically investment solves, single or rolling, that have both
+    - a *min_load_efficiency* unit with a `min_load` and an `efficiency_at_min_load` that differs from its
+      `efficiency` (a *piecewise_linear* unit with a rising curve of two points counts as one), and
+    - a *piecewise_linear* unit with online variables (a `startup_method`, or a curve that rises from its first point)
+      and a curve of three or more points, or of two points with a falling efficiency, whose full output weighted by
+      `conversion_flow_coeff` is not equal to its capacity: for example an output with a `conversion_flow_coeff` of 2,
+      or a single output with a `capacity_max_coeff` below 1.
+
+    Any two units of the solve count; they need not be connected.  Other solves are unchanged.
+  - A unit less efficient at min load (the usual case) used too little fuel: with `efficiency` 0.5,
+    `efficiency_at_min_load` 0.4 and `min_load` 0.5 it burned 150 MW for an output of 100 MW instead of 200 MW.  Its
+    fuel, fuel cost and CO2 go up, and an investment solve may build less of it: it looked cheaper to run than it is.
+  - A unit more efficient at min load used too much fuel, and with several outputs it could not reach its full output.
+    Its fuel goes down, and an investment solve may build more of it.
+  - Run such scenarios again, also the dispatch solves that use the capacities of an affected investment solve.
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
   folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
   it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario

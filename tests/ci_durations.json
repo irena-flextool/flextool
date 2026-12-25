@@ -503,6 +503,7 @@
  "tests/engine/test_reduce_detail_chains.py": 226.6,
  "tests/engine/test_reduce_detail_full_load.py": 446.3,
  "tests/engine/test_reduce_detail_log.py": 12.5,
+ "tests/engine/test_reduce_detail_mixed_units.py": 23.9,
  "tests/engine/test_reduce_detail_online_uses.py": 129.1,
  "tests/engine/test_reduce_system_detail.py": 53.1,
  "tests/engine/test_region_filter.py": 10.0,

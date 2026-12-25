@@ -415,7 +415,7 @@ PIECEWISE_FIELDS: tuple[str, ...] = ("process_piecewise", "process_piecewise_nee
                                      "p_piecewise_intercept", "p_piecewise_points")
 
 
-def _full_load_piecewise(d: "FlexData", procs: set[str]) -> dict:
+def _full_load_piecewise(d: "FlexData", procs: set[str], slope: "Param | None") -> dict:
     """The changed fields (field -> new value) that turn the multi-line ``piecewise_linear`` units ``procs`` into
     ``constant_efficiency`` units at their full-load efficiency (module docstring, "Full-load efficiency")::
 
@@ -424,10 +424,11 @@ def _full_load_piecewise(d: "FlexData", procs: set[str]) -> dict:
 
     ``W``: :func:`_unit_widths`; ``1/η(1)`` the curve's point at load share 1 (``params/_piecewise`` step 4); the
     lines are the online form the full model's input limits are taken from, so the fuel at full output and the
-    input limits are the full model's.  The units leave :data:`PIECEWISE_FIELDS` (a field left without rows is
-    None), so ``conversion_indirect`` gives them the row of a constant_efficiency unit.  Row order of ``p_slope`` is
-    kept."""
-    slope, a, b = d.p_slope, d.p_piecewise_slope, d.p_piecewise_intercept
+    input limits are the full model's.  ``slope`` is the ``p_slope`` to change, with the sections the level has already
+    folded into it (:func:`_fold_min_load_efficiency`): the rows of other processes and the row order are kept.  The
+    units leave :data:`PIECEWISE_FIELDS` (a field left without rows is None), so ``conversion_indirect`` gives them the
+    row of a constant_efficiency unit."""
+    a, b = d.p_piecewise_slope, d.p_piecewise_intercept
     if slope is None or a is None or b is None:
         raise ValueError(f"reduce_unit_detail_method: piecewise_linear unit(s) {', '.join(sorted(procs))} have no "
                          "slope / curve lines.")
@@ -669,7 +670,7 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
             new["process_min_load_eff"] = None
         piecewise = _names(getattr(d, "process_piecewise", None)) & online
         if piecewise:
-            new.update(_full_load_piecewise(d, piecewise))
+            new.update(_full_load_piecewise(d, piecewise, new.get("p_slope", d.p_slope)))
             removed["piecewise_linear"] = sorted(piecewise)
         if online_cns:
             removed["user_constraints"] = list(online_cns)
