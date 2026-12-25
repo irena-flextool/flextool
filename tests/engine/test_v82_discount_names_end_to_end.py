@@ -17,8 +17,8 @@ import json
 import pytest
 
 from flextool.update_flextool.db_migration.v82 import V82_PARAMETER_RENAMES
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import FLEXTOOL_ROOT, add_override_alternative, b64
-from tests.engine.test_lifetime_shapes import _lp
 from tests.engine.test_v81_names_end_to_end import _schema_and_values
 
 TESTS_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
@@ -75,7 +75,7 @@ def _lps(tmp_path_factory, url: str, scenario: str, tag: str) -> dict:
 
     steps = run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{tag}_w"), keep_solutions=True)
     assert steps
-    return {name: _lp(step.flex_data) for name, step in steps.items()}
+    return {name: lp_by_name(step.flex_data) for name, step in steps.items()}
 
 
 @pytest.fixture(scope="module")

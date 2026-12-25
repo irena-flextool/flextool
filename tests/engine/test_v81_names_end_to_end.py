@@ -19,10 +19,10 @@ import pytest
 from spinedb_api import from_database
 
 from tests.db_utils import as_node_storage_data
-from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import COAL_ROLL_CHAIN, FLEXTOOL_ROOT, PLANT, RunCache, b64, build
 from tests.engine.test_constraint_constant_period_map import ROLL_LONG_JUMP
-from tests.engine.test_lifetime_shapes import ROLL_CHAIN, STOCH_CHAIN, STOCH_JSON, _lp
-from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
+from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE, STOCH_CHAIN, STOCH_JSON
 from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
@@ -114,7 +114,7 @@ def test_v80_database_builds_the_same_lp_after_migration(tmp_path_factory, scena
             for name, url in (("migrated", old_url), ("direct", new_url))}
     assert list(runs["migrated"]) == list(runs["direct"]) and runs["direct"]
     for step in runs["direct"]:
-        assert _lp(runs["migrated"][step].flex_data) == _lp(runs["direct"][step].flex_data), step
+        assert lp_by_name(runs["migrated"][step].flex_data) == lp_by_name(runs["direct"][step].flex_data), step
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +195,7 @@ CASES = {
                [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")],
                 ["unit", PLANT, "invest_method", b64("invest_retire_no_limit", "str")],
                 ["unit", PLANT, "net_salvage_value", b64(50.0, "float")]], 10.0),
-    "rolling": (PLANT, TESTS_JSON, ROLL_CHAIN,
+    "rolling": (PLANT, TESTS_JSON, COAL_ROLL_CHAIN,
                 ROLL_LONG_JUMP + [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")]], 10.0),
     "stochastic": ("peaker", STOCH_JSON, STOCH_CHAIN,
                    [["unit", "peaker", "lifetime_method", b64("reinvest_choice", "str")],
@@ -222,4 +222,4 @@ def test_technical_lifetime_alone_equals_both(tmp_path_factory, case) -> None:
     if case == "rolling":
         assert len(both) == 8
     for name in both:
-        assert _lp(alone[name].flex_data) == _lp(both[name].flex_data), name
+        assert lp_by_name(alone[name].flex_data) == lp_by_name(both[name].flex_data), name

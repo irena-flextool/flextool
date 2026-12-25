@@ -25,6 +25,19 @@ def row_bounds(pb, family: str, prefix: str = "") -> dict[str, tuple[float, floa
             if nm.startswith(f"{family}[{prefix}")}
 
 
+def lp_by_name(fd) -> tuple[dict, dict]:
+    """``({row: [lb, ub, {col: coef}]}, {col: (lb, ub, obj)})`` of the LP built from ``fd`` (before scaling)."""
+    from tests.engine._unit_db import build
+
+    m = build(fd).canonicalise()
+    rows = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
+    for c in range(m.n_cols):
+        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
+            rows[m.row_names[m.row_idx[k]]][2][m.col_names[c]] = float(m.val[k])
+    cols = {m.col_names[c]: (float(m.col_lb[c]), float(m.col_ub[c]), float(m.col_obj[c])) for c in range(m.n_cols)}
+    return rows, cols
+
+
 def coef(terms: dict[str, float], prefix: str) -> float:
     """The one coefficient whose column name starts with ``prefix``."""
     hit = [v for c, v in terms.items() if c.startswith(prefix)]

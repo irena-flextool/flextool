@@ -27,22 +27,13 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import (
-    FLEXTOOL_ROOT,
-    PLANT,
-    RunCache,
-    b64,
-    build,
-    utf8,
-)
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import COAL_ROLL_CHAIN, PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
 from tests.engine.test_constraint_constant_period_map import ROLL_LONG_JUMP
-from tests.engine.test_user_constraint_capacity_terms import SINGLE
+from tests.engine.test_user_constraint_capacity_terms import SINGLE, STOCH_CHAIN, STOCH_JSON
 
 PERIODS = ["p2020", "p2025", "p2030", "p2035"]
-ROLL_CHAIN = ["init", "west", "coal", "battery", "wind", "fullYear", "dispatch_fullYear_roll"]
-STOCH_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
-STOCH_CHAIN = ["init", "base", "stoch", "recourse"]
 STOCH_PERIODS = ["p2035", "p2040"]
 PEAKER = "peaker"
 
@@ -66,17 +57,6 @@ def _shaped(value: float, shape: str, periods: list[str]) -> list:
     return _map(dict.fromkeys(periods, value), shape)
 
 
-def _lp(fd) -> tuple[dict, dict]:
-    """``({row: [lb, ub, {col: coef}]}, {col: (lb, ub, obj)})`` of the LP built from ``fd``."""
-    m = build(fd).canonicalise()
-    rows = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][m.col_names[c]] = float(m.val[k])
-    cols = {m.col_names[c]: (float(m.col_lb[c]), float(m.col_ub[c]), float(m.col_obj[c])) for c in range(m.n_cols)}
-    return rows, cols
-
-
 # The constant of each parameter in each case; a map variant gives every period this value.
 SINGLE_BASE = {"lifetime_technical": 10.0, "payback_time": 10.0, "discount_rate": 0.05, "invest_cost": 400.0,
                "net_salvage_value": 50.0}
@@ -94,7 +74,7 @@ CASES = {
                _no_battery_invest(SINGLE), PERIODS, None),
     "rolling": (PLANT, ROLL_BASE,
                 ROLL_LONG_JUMP + [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")]],
-                ROLL_CHAIN, PERIODS, None),
+                COAL_ROLL_CHAIN, PERIODS, None),
     "stochastic": (PEAKER, STOCH_BASE,
                    [["unit", PEAKER, "lifetime_method", b64("reinvest_choice", "str")],
                     ["unit", PEAKER, "invest_method", b64("invest_retire_no_limit", "str")]],
@@ -112,7 +92,7 @@ CASES["stochastic_automatic"] = (PEAKER, STOCH_BASE,
                                  STOCH_CHAIN, STOCH_PERIODS, STOCH_JSON)
 CASES["rolling_automatic"] = (PLANT, ROLL_BASE,
                               ROLL_LONG_JUMP + [["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")]],
-                              ROLL_CHAIN, PERIODS, None)
+                              COAL_ROLL_CHAIN, PERIODS, None)
 # A life extension (life_extension_cost / life_extension_years): each extension reads the values of the period it
 # starts in (the cohort's end of life).
 EXTENSION = {"life_extension_cost": 150.0, "life_extension_years": 10.0}
@@ -161,7 +141,7 @@ def test_lifetime_constant_equals_maps(tmp_path_factory, case, parameter, shape)
     if case.startswith("rolling"):
         assert len(constant) == 8
     for name in constant:
-        assert _lp(mapped[name].flex_data) == _lp(constant[name].flex_data), name
+        assert lp_by_name(mapped[name].flex_data) == lp_by_name(constant[name].flex_data), name
 
 
 def _all_existing(step, entity: str = PLANT) -> dict[str, float]:
@@ -191,7 +171,7 @@ def test_unnamed_lifetime_map_reads_each_period(tmp_path_factory) -> None:
         got = _all_existing(step)
         assert {"p2020", "p2025"} <= set(got), shape
         assert {d: got.get(d, 0.0) for d in want} == want, shape
-    assert _lp(runs["x"].flex_data) == _lp(runs["period"].flex_data)
+    assert lp_by_name(runs["x"].flex_data) == lp_by_name(runs["period"].flex_data)
 
 
 
@@ -211,4 +191,4 @@ def test_extension_map_is_read_at_the_extension_start(tmp_path_factory, paramete
     step = list(steps.values())[-1]
     assert step.flex_data.cd_extend is not None and step.flex_data.cd_extend.height > 0
     for name in constant:
-        assert _lp(steps[name].flex_data) == _lp(constant[name].flex_data), name
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(constant[name].flex_data), name

@@ -464,6 +464,8 @@ def assert_outputs_equal(wf_a: Path, wf_b: Path, solve_name: str, *,
 #: The ``fullYear_roll`` scenario of tests.json: dispatch_fullYear_roll, 8-h horizon / 4-h jump over the 72-h
 #: fullYear timeset of four periods (72 rolls).
 FULLYEAR_ROLL_CHAIN = ["init", "west", "battery", "wind", "fullYear", "dispatch_fullYear_roll"]
+#: The same with coal_plant.
+COAL_ROLL_CHAIN = ["init", "west", "coal", "battery", "wind", "fullYear", "dispatch_fullYear_roll"]
 
 
 def fullyear_roll_first_hours(hours: float) -> list:

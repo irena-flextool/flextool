@@ -26,7 +26,8 @@ import math
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, TIMESTEPS, RunCache, b64, build, unitsize, utf8
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, TIMESTEPS, RunCache, b64, unitsize, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -92,17 +93,6 @@ def _steps(tmp_path_factory, alt: str, values: list, chain: list[str], *, entiti
     return steps
 
 
-def _lp(step) -> tuple[dict, dict]:
-    """``({row: [lb, ub, {col: coef}]}, {col: (lb, ub, obj)})`` of the step's LP as built (before scaling)."""
-    m = build(step.flex_data).canonicalise()
-    rows = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][m.col_names[c]] = float(m.val[k])
-    cols = {m.col_names[c]: (float(m.col_lb[c]), float(m.col_ub[c]), float(m.col_obj[c])) for c in range(m.n_cols)}
-    return rows, cols
-
-
 def _assert_lp_minus(a_steps: dict, b_steps: dict, rows_gone: tuple[str, ...], cols_gone: tuple[str, ...] = (),
                      *, expect_gone: bool = True) -> None:
     """Every step of ``a_steps`` has the LP of the same step of ``b_steps`` without the rows whose name starts with
@@ -111,8 +101,8 @@ def _assert_lp_minus(a_steps: dict, b_steps: dict, rows_gone: tuple[str, ...], c
     assert list(a_steps) == list(b_steps)
     gone_total = 0
     for key in a_steps:
-        rows_a, cols_a = _lp(a_steps[key])
-        rows_b, cols_b = _lp(b_steps[key])
+        rows_a, cols_a = lp_by_name(a_steps[key].flex_data)
+        rows_b, cols_b = lp_by_name(b_steps[key].flex_data)
         drop_r = {r for r in rows_b if r.startswith(rows_gone)} if rows_gone else set()
         drop_c = {c for c in cols_b if c.startswith(cols_gone)} if cols_gone else set()
         gone_total += len(drop_r)
@@ -354,10 +344,10 @@ def test_entity_invest_max_period_inf(tmp_path_factory) -> None:
                base + [["unit", PLANT, "invest_max_period", pmap({"p2020": INF, "p2025": 300.0})]], MULTI_YEAR_CHAIN)
     b = _steps(tmp_path_factory, "inf_imp_b",
                base + [["unit", PLANT, "invest_max_period", pmap({"p2020": 300.0, "p2025": 300.0})]], MULTI_YEAR_CHAIN)
-    rows_a, _ = _lp(list(a.values())[-1])
+    rows_a, _ = lp_by_name(list(a.values())[-1].flex_data)
     bound = f"maxInvest_var_bound[{PLANT},p2020]"
     us = _unitsize(list(a.values())[-1])
-    rows_b, _ = _lp(list(b.values())[-1])
+    rows_b, _ = lp_by_name(list(b.values())[-1].flex_data)
     assert math.isclose((rows_a[bound][1] - rows_b[bound][1]) * us, 1.0e6 - 300.0, rel_tol=1e-9)
     assert f"maxInvest_entity_period_p[{PLANT},p2020]" not in rows_a
     assert f"maxInvest_entity_period_p[{PLANT},p2020]" in rows_b
@@ -413,8 +403,8 @@ def test_entity_cumulative_max_capacity_inf(tmp_path_factory) -> None:
     b = _steps(tmp_path_factory, "inf_cmc_b", base + [["unit", PLANT, "cumulative_max_capacity", pmap(cap)]],
                MULTI_YEAR_CHAIN)
     step_a, step_b = list(a.values())[-1], list(b.values())[-1]
-    rows_a, _ = _lp(step_a)
-    rows_b, _ = _lp(step_b)
+    rows_a, _ = lp_by_name(step_a.flex_data)
+    rows_b, _ = lp_by_name(step_b.flex_data)
     assert f"maxCumulative_capacity_p[{PLANT},p2030]" not in rows_a
     assert f"maxCumulative_capacity_p[{PLANT},p2030]" in rows_b
     assert rows_a[f"maxCumulative_capacity_p[{PLANT},p2025]"] == rows_b[f"maxCumulative_capacity_p[{PLANT},p2025]"]
@@ -449,7 +439,7 @@ def test_huge_finite_limit_warns_once_and_is_kept(tmp_path_factory, coded_log) -
     msg = "Warning: limit has a very large value (numerically unstable) ('group co2_limit, co2_max_period') [W-0514]"
     assert out.count(msg) == 1, out[-2000:]
     assert "W-0514 group co2_limit, co2_max_period: p2020 (1e+15)" in out
-    rows, _ = _lp(list(steps.values())[0])
+    rows, _ = lp_by_name(list(steps.values())[0].flex_data)
     caps = [ub for r, (_lb, ub, _c) in rows.items() if r.startswith("co2_max_period[co2_limit,p2020]")]
     assert caps and all(math.isfinite(ub) and ub > 1.0e14 for ub in caps)
 
@@ -499,8 +489,8 @@ def test_instant_flow_inf_mixed_in_solve_step(tmp_path_factory, coded_log, rolli
     assert len(a) > (2 if rolling else 0)
     gone = (f"maxInstant_flow[{FLOW_GROUP},p2020,t0005]", f"maxInstant_flow[{FLOW_GROUP},p2025,t0005]")
     _assert_lp_minus(a, b, gone)
-    step = next(s for s in b.values() if any(r.startswith(gone) for r in _lp(s)[0]))
-    rows, _ = _lp(step)
+    step = next(s for s in b.values() if any(r.startswith(gone) for r in lp_by_name(s.flex_data)[0]))
+    rows, _ = lp_by_name(step.flex_data)
     assert [ub for r, (_lb, ub, _c) in rows.items() if r.startswith(gone)][0] == 1.5e5
     assert not any(r.startswith(f"maxInstant_flow[{FLOW_GROUP},p2020,t0006]") for r in rows)
 
