@@ -307,11 +307,13 @@ def test_the_new_name_field_is_empty_after_a_copy(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(add_dialog, "FilePickerDialog",
                         lambda *a, **k: SimpleNamespace(result=[str(tmp_path / "picked" / "seed.sqlite")]))
     lines: list[str] = []
-    host = SimpleNamespace(_flextool_root=tmp_path, _input_dir=input_dir, result=False, files_to_convert=[],
-                           files_to_update_xlsx=[], _say=lines.append)
+    host = object.__new__(add_dialog.AddDialog)      # a dialog that is never built
+    host._flextool_root, host._input_dir, host.result = tmp_path, input_dir, False
+    host.files_to_convert, host.files_to_update_xlsx = [], []
+    host._say = lines.append
     typed = {"value": "demand_db"}
     name_var = SimpleNamespace(get=lambda: typed["value"], set=lambda v: typed.update(value=v))
-    add_dialog.AddDialog._choose_and_copy(host, tmp_path, name_var)
+    host._choose_and_copy(tmp_path, name_var)
     assert [p.name for p in input_dir.iterdir()] == ["demand_db.sqlite"]
     assert typed["value"] == ""
     assert lines == ["'demand_db.sqlite' is copied into the project's input sources."]
