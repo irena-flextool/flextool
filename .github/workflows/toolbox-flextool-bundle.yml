@@ -424,7 +424,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $py = Resolve-Path "dist/Spine Toolbox/_internal/Python/python.exe"
           & $py -c "import sys; print(sys.version); assert sys.version_info[:2] == tuple(map(int, '$Env:PYTHON_MINOR'.split('.'))), sys.version"
-          & $py -c "import flextool, polars, highspy, polar_high, pandas, pyarrow, spinedb_api, odf, ipykernel, win32api; from importlib.metadata import version; print({p: version(p) for p in ('flextool', 'polars', 'highspy', 'polar-high', 'spinedb-api', 'pandas')})"
+          & $py -c "import flextool, polars, highspy, polar_high, pandas, pyarrow, spinedb_api, python_calamine, ipykernel, win32api; from importlib.metadata import version; print({p: version(p) for p in ('flextool', 'polars', 'highspy', 'polar-high', 'spinedb-api', 'pandas')})"
           # What the slimming kept: the pyarrow, scipy, matplotlib and pywin32
           # parts FlexTool, spinedb_api and the Jupyter kernel use (FlexTool
           # itself imports no scipy; spinedb_api imports scipy.sparse.csgraph).
