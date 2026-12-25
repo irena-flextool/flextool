@@ -53,6 +53,7 @@ BRANCH_PERIODS = tuple(f"period1_{b}" for b in BRANCHES)
 ALL_PERIODS = (ANCHOR,) + BRANCH_PERIODS
 T48 = [f"t{i:04d}" for i in range(1, 49)]
 T168 = [f"t{i:04d}" for i in range(1, 169)]
+T72 = T168[:72]       # timeline y2020 of rolling_separate_dispatch.json
 STOCH_NODES = ("demand_node", "downriver", "hydro_reservoir")
 
 
@@ -366,8 +367,9 @@ def test_rolling_stochastic_time_penalty(tmp_path_factory, labelled: bool) -> No
 
 def test_realization_stage_covers_every_node(tmp_path_factory) -> None:
     """``rolling_separate_dispatch`` (a two-stage market design): a time map on ``demand_node`` reaches the rolls of
-    both stages, and every balance node keeps its own penalty or the default there."""
-    curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T168)}
+    both stages, and every balance node keeps its own penalty or the default there.  The map covers the 72 steps of
+    the fixture's timeline."""
+    curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T72)}
     steps = _run(tmp_path_factory, SEPARATE_DISPATCH_JSON, "rolling_separate_dispatch",
                  [["node", "demand_node", "penalty_up", tmap(curve)]])
     dispatch = [k for k in steps if k.startswith("1week_rolling_dispatch_roll_")]

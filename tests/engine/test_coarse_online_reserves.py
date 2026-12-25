@@ -44,12 +44,18 @@ _UC = [["unit", "liquefier_A", "startup_method", _s("linear")], ["unit", "liquef
 # ... with a start-up cost, a minimum up / down time longer than a day, and a liquid hydrogen demand at lh2_A that
 # alternates between 10 MW and 150 MW from day to day (10 MW on the first) with almost no storage there, so the
 # units start and stop.
-_UC_FULL = _UC + [["unit", "liquefier_A", "startup_cost", _f(50.0)],
+def _uc_full(hours: int = 168) -> list:
+    """``_UC_FULL`` with the demand map over the *hours* steps of the fixture's timeline (LH2_RP: 96)."""
+    return _UC + [["unit", "liquefier_A", "startup_cost", _f(50.0)],
                   ["storage", "lh2_A", "unit_size_energy", _f(1.0)],
                   ["storage", "lh2_A", "number_of_existing_storages", _f(1.0)],
-                  ["node", "lh2_A", "inflow", _tmap_lh2(lambda h: -10.0 if (h // 24) % 2 == 0 else -150.0)],
+                  ["node", "lh2_A", "inflow", _tmap_lh2(lambda h: -10.0 if (h // 24) % 2 == 0 else -150.0, hours)],
                   ["unit", "liquefier_A", "minimum_time_method", _s("both")],
                   ["unit", "liquefier_A", "min_uptime", _f(30.0)], ["unit", "liquefier_A", "min_downtime", _f(30.0)]]
+
+
+_UC_FULL = _uc_full()
+_LH2_RP_HOURS = 96      # timeline y2030_168h of LH2_RP
 
 
 # The coarse models two tests solve alike share one run.  ``_tied_fine`` sets ``_STATE["tied"]`` (undone with its
@@ -218,7 +224,7 @@ _SECTION = [["unit", "liquefier_A", "conversion_method", _s("min_load_efficiency
 
 def _uc_case(tmp_path_factory, case: str, alt: str) -> dict:
     if case == "rp":
-        return _model(tmp_path_factory, alt=alt, values=_UC_FULL, fixture_json=LH2_RP,
+        return _model(tmp_path_factory, alt=alt, values=_uc_full(_LH2_RP_HOURS), fixture_json=LH2_RP,
                       base_chain=_chain(LH2_RP, "lh2_three_region_rp_invest"))
     extra = {"single": [], "rolling": _ROLLING, "integer": _INTEGER, "section": _SECTION}[case]
     base = [v for v in _UC_FULL if case != "integer" or v[2] != "startup_method"]
@@ -837,7 +843,8 @@ def _lh2_reserves() -> tuple[list, list]:
 def _lh2_res_case(tmp_path_factory, alt: str, case: str) -> dict:
     ents, vals = _lh2_reserves()
     if case == "rp":
-        return _model(tmp_path_factory, alt=alt, values=_UC_FULL + vals, fixture_json=LH2_RP, entities=ents,
+        return _model(tmp_path_factory, alt=alt, values=_uc_full(_LH2_RP_HOURS) + vals, fixture_json=LH2_RP,
+                      entities=ents,
                       base_chain=_chain(LH2_RP, "lh2_three_region_rp_invest"))
     return _lh2(tmp_path_factory, alt, _UC_FULL + vals + (_ROLLING if case == "rolling" else []), entities=ents)
 

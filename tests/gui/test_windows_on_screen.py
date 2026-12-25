@@ -64,10 +64,11 @@ def _inside(window: tk.Toplevel) -> tuple[bool, str]:
 
 
 def test_fit_to_screen_by_hand(small_screen, host):
-    """A window asking for 1600 x 1200 gets the work area less the frame, at its corner.  Beside a 600-wide main
-    window at (0, 0) a 300 x 400 window goes right of it (600 + frame); a 500-wide one does not fit there (600 +
-    frame + 500 > 1000) nor below (650 + frame + 400 > 700): it goes to the right edge, 1000 - 500 - frame, at the
-    top."""
+    """A window asking for 1600 x 1200 gets the work area less the frame, at its corner.  Beside a 600 x 650 main
+    window placed at (0, 0) a 300 x 400 window goes right of it, at the main window's top and 600 + frame right of
+    its left edge (both read from where the window manager put it: a decorated main window can land a few pixels
+    off); a 500-wide one does not fit there (600 + frame + 500 > 1000) nor below (650 + frame + 400 > 700): it goes
+    to the right edge, 1000 - 500 - frame, at the top."""
     from flextool.gui.ui_metrics import fit_to_screen
 
     frame_w, frame_h = _frame(host)
@@ -78,9 +79,11 @@ def test_fit_to_screen_by_hand(small_screen, host):
         big.destroy()
     host.geometry("600x650+0+0")
     host.update()
+    host_x, host_y = host.winfo_x(), host.winfo_y()
+    assert host_x + 600 + frame_w + 300 <= 1000 and host_y + 400 + frame_h <= 700   # the window fits beside
     beside = tk.Toplevel(host)
     try:
-        assert fit_to_screen(beside, 300, 400, near=host, beside=True) == f"300x400+{600 + frame_w}+0"
+        assert fit_to_screen(beside, 300, 400, near=host, beside=True) == f"300x400+{host_x + 600 + frame_w}+{host_y}"
         assert fit_to_screen(beside, 500, 400, near=host, beside=True) == f"500x400+{1000 - 500 - frame_w}+0"
     finally:
         beside.destroy()
