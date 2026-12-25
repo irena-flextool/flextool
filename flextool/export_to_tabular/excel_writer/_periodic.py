@@ -11,7 +11,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from spinedb_api import Map
 
-from flextool.export_to_tabular.db_reader import DatabaseContents, has_uniform_depth
+from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
     add_navigate_link,
@@ -128,8 +128,6 @@ def write_nested_periodic_sheet_v2(
                     if value is not None and _is_map(value):
                         if any(_is_map(mv) for mv in value.values):
                             nested_data[pname] = value
-                            if has_uniform_depth(value, 2):
-                                db_contents.written_values.add(key)
 
                 if not nested_data:
                     continue
@@ -358,22 +356,19 @@ def write_periodic_sheet_v2(
                         if _is_time_indexed_map(value) and entity_class not in _time_structure_classes:
                             continue
                         indexed.append((pname, _index_texts(value.indexes), [_leaf(v) for v in value.values]))
-                        db_contents.written_values.add(key)
                     elif _is_array(value):
                         # One row per element: the element in the index cell and in the value cell, which the
                         # importer rebuilds into the Array in row order.
                         elements = _index_texts(value.values)
                         if elements:
                             indexed.append((pname, elements, elements))
-                            db_contents.written_values.add(key)
                     elif _is_scalar(value):
                         # A scalar on a periodic sheet (the 'solve' sheet mixes solve_mode, solver, ... with the
                         # map solver_arguments) — unless the parameter's scalars are on a sibling constant sheet
                         # (node.existing on node_c and node_p), which writes them.
                         if pname in spec.scalar_params_on_constant_sibling:
                             continue
-                        unindexed.append((param_col_map[pname], _to_native(value)))
-                        db_contents.written_values.add(key)
+                        unindexed.append((param_col_map[pname], _leaf(value)))
 
                 def _build_left_cells(idx_val: str | None) -> list[tuple[int, Any]]:
                     cells: list[tuple[int, Any]] = [(col_alt, alt)]

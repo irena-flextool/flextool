@@ -336,16 +336,14 @@ def _collect_constant_rows_v2(
                     elif _is_array(value):
                         has_array = True
                         array_param = pname
-                        array_elements = [_to_native(v) for v in value.values]
+                        array_elements = [_leaf(v) for v in value.values]
                         param_values[pname] = None
                     elif _is_scalar(value):
-                        param_values[pname] = _to_native(value)
-                        db_contents.written_values.add(key)
+                        param_values[pname] = _leaf(value)
                     else:
                         param_values[pname] = None
 
                 if has_array and array_elements and array_param is not None:
-                    db_contents.written_values.add((entity_class, entity_byname, array_param, alt))
                     for elem in array_elements:
                         expanded_cells = list(cells)
                         for pname in all_params:
@@ -404,7 +402,6 @@ def _collect_unpack_rows_v2(
                     value = db_contents.parameter_values.get(key)
                     if value is not None and _is_map(value) and len(value.indexes):
                         indexed.append((pname, _index_texts(value.indexes), [_leaf(v) for v in value.values]))
-                        db_contents.written_values.add(key)
 
                 order, apart = merge_orders([texts for _pname, texts, _cells in indexed])
                 shared = [(param_col_map[pname], dict(zip(texts, cells)))
@@ -461,8 +458,7 @@ def _collect_unpack_rows_v2(
                         key = (entity_class, entity_byname, pname, alt)
                         value = db_contents.parameter_values.get(key)
                         if value is not None and _is_scalar(value):
-                            cells.append((param_col_map[pname], _to_native(value)))
-                            db_contents.written_values.add(key)
+                            cells.append((param_col_map[pname], _leaf(value)))
 
                     data_rows.append(cells)
 

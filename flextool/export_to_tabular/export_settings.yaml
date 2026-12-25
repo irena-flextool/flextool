@@ -36,9 +36,11 @@ stochastic_index_names:
   - "time"
   - "is_realized"
 
-# Entity classes that define time structure.  Their Map parameters use timestep
-# names as indexes but should NOT be filtered out by the time-indexed check.
+# Entity classes without a time-series sheet.  Their Map parameters use timestep names as indexes (timeline,
+# timeset), or an index that a database may name "time" by mistake (solve): the time-indexed check, which sends a
+# value to the time-series sheet instead, does NOT apply to them.
 time_structure_classes:
+  - solve
   - timeline
   - timeset
 

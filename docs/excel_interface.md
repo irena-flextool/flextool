@@ -96,9 +96,10 @@ python -m flextool.cli.cmd_export_to_tabular \
 ```
 
 The workbook holds every value of the database (with `--groups`, of the listed groups). When a value has no place in
-it, no workbook is written and the message names the value: the database is at an older data version
-([upgrade it](terminal_workflow.md#migrate-database-schema) first), or the value has a type that its parameter does not
-take. Only a Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.
+it, no workbook is written and the message names the value and the reason: the parameter has another name since the
+data version of the database ([upgrade it](terminal_workflow.md#migrate-database-schema) first), the parameter does
+not take a value of that type, or a cell cannot keep the value (a text with a space at its start or end). Only a
+Spine time series that repeats or ignores the year, which FlexTool cannot read, is left out with a warning.
 
 Useful flags:
 
@@ -152,13 +153,14 @@ A few practical notes:
       with an index it is a null entry of that map; in a row without one (or whose index cell is `(null)` too,
       as on the time-series sheets) it is the whole value.
     - `(empty)` is an empty array or map (`solve.contains_solves` with no solves, `solve.fixes` that fixes
-      nothing), in a row without an index or whose index cell is `(empty)`.
+      nothing), in a row without an index or whose index cell is `(empty)`. In a column of texts it is an empty
+      text: a blank cell is no value.
 
     A column with a dropdown list accepts only its choices when typed: paste `(null)` there. The export writes
-    each whole null or empty value once, on the first sheet of its parameter. A null entry at an outer level of a
-    multi-index map (a whole period of a period-and-time map) cannot be written and is left out. A null or empty
-    value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
-    message: remove it in the database.
+    each whole null or empty value once, on the first sheet of its parameter. Two kinds have no place in a workbook
+    and stop the export with a message: a null at an outer level of a multi-index map (a whole period of a
+    period-and-time map; leave the period out of the map in the database), and a null or empty value of a
+    parameter that has only a ladder sheet (the commodity price ladders; remove it in the database).
 - The sheet with a class's `entity existence` column (its first constant sheet, a link sheet, or for `timeline`
   its periodic sheet) has an `entity description` column next to it: the description is on the entity's first
   row. The `scenario` sheet has a `description` row below the alternative rows.
@@ -171,7 +173,8 @@ A few practical notes:
   `group_fee_above_co2_max_total`), the commodity ladders after their parameter
   (`price_ladder_annual`) and the flow-group fees, whose `<class>_<parameter>` is longer than Excel's 31
   characters, `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`, `fg_fee_above_max_inst` and
-  `fg_fee_below_min_inst`. The import reads the parameter from the `ladder` row, so the sheet name may change. A fee
+  `fg_fee_below_min_inst`. A tier without a `quantity` (unlimited) has a blank cell there. The import reads the
+  parameter from the `ladder` row, so the sheet name may change. A fee
   given as a number, a period map or a time series is on the class's own sheets (`constraint_sense_c`, `_p`, `_t`;
   `group_c` / `group_p` for the CO2 fees),
   a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`), which an export makes when the

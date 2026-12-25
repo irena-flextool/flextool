@@ -66,8 +66,9 @@ same.
   alternative yourself.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
-- **The Excel export left values out without a message.**  It writes every value now, or stops and names the values that
-  have no place in the workbook (then no file is written).
+- **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does
+  and compares the values with the database.  It writes every value now, or stops and names those that a workbook
+  cannot hold and why (then no file is written).  The export of a large database takes about a third longer.
   - Affected: databases that FlexTool upgraded from an older version.  `use_for_representative_periods` of a group
     (a database from before data version 68, FlexTool 4.0.0) and `reserve_duration` (before version 75, FlexTool 4.3.0)
     were on no sheet, so a workbook made from such a database lost them, and so did the database made from the workbook.
@@ -75,8 +76,13 @@ same.
     one.
   - If you replaced such a database by its workbook (**Convert** in the window), compare the two parameters with the
     database in the `converted` folder.
-  - The export of a database at an older data version stops where a parameter has a new name since (it left such a value
-    out before): upgrade the database first.
+  - The export of a database at an older data version stops where a parameter of a solve, the model, a timeline or a
+    timeset has a new name since (it left such a value out before) and says so: upgrade the database first.
+  - It also stops for a value of a type that its parameter does not take (an array in `inflow` came back as its first
+    number, a map with a null for a whole period lost the period) and for a text with a space at its start or end.
+  - An empty text is exported as `(empty)`, which the import reads back in a column of texts; it was lost before.  So
+    were maps of a solve whose index is named *time*.  A text that reads as a number in a map of texts (the solver option
+    `10800`, a timeset named *2030*) stays a text; it came back as a number.
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
   folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
   it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario

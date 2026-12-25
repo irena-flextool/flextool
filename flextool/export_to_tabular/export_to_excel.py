@@ -13,14 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet.worksheet import Worksheet
 
 from flextool.export_to_tabular.db_reader import DatabaseContents, read_database
 from flextool.export_to_tabular.sheet_config import (
     SheetSpec,
     assign_marker_homes,
+    UnexportableValueError,
     build_sheet_specs,
-    check_every_value_written,
     load_settings,
 )
 from flextool.export_to_tabular.excel_writer import (
@@ -40,6 +41,7 @@ from flextool.export_to_tabular.excel_writer import (
 )
 from flextool.export_to_tabular.excel_writer import _common, _periodic, _transposed, _v2_metadata
 from flextool.export_to_tabular import index_names
+from flextool.export_to_tabular.workbook_check import WorkbookCheck
 
 
 def _build_tab_color_map(navigate_groups: list[dict[str, Any]]) -> dict[str, str]:
@@ -209,10 +211,15 @@ def export_to_excel(
         verbose: When True, print the progress and the summary of the written workbook.  A warning prints always.
 
     Raises :class:`~flextool.export_to_tabular.sheet_config.UnexportableValueError`, and writes no file, when the
-    database holds a value that no sheet can carry.
+    database holds a value that an import of the workbook would not give back (:mod:`.workbook_check`).
     """
     with _no_cycle_collection():
-        _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
+        try:
+            _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
+        except IllegalCharacterError as exc:
+            raise UnexportableValueError(
+                f"The workbook is not written: a text of the database has a control character, which a cell cannot "
+                f"hold ({str(exc)!r}).  Correct the text in the database and export again.") from exc
 
 
 def _export(
@@ -284,6 +291,8 @@ def _export(
     if "Sheet" in wb.sheetnames:
         del wb["Sheet"]
 
+    check = WorkbookCheck(db_contents)
+
     # Track counts by layout for the summary
     layout_counts: dict[str, int] = {}
 
@@ -324,6 +333,8 @@ def _export(
             continue
 
         _common.check_sheet_size(ws.title, ws.max_row, ws.max_column)
+        if layout not in ("link", "scenario", "alternative", "navigate"):
+            check.add(ws, spec.entity_classes, [*spec.pre_ea_params, *spec.parameter_names])
 
         # Set tab color from navigate group config
         if spec.sheet_name in tab_color_map:
@@ -331,7 +342,7 @@ def _export(
 
         layout_counts[layout] = layout_counts.get(layout, 0) + 1
 
-    check_every_value_written(db_contents, set(include_groups) if include_groups else None)
+    check.finish(set(include_groups) if include_groups else None)
 
     # 6. Ensure the output directory exists and save
     output_dir = Path(output_path).parent

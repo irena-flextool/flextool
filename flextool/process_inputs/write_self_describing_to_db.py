@@ -553,7 +553,9 @@ def _group_map_records(
         # from the source so the engine's axis labels stay intact.
         dtype = (rec.get("data_type") or "").lower()
         is_array_dtype = "(array)" in dtype or dtype.endswith(" array") or dtype == "array"
-        if indexes and all(i == EMPTY_MARKER for i in indexes):
+        if indexes == [EMPTY_MARKER] and values == [""] and "(" not in dtype:
+            value = ""  # the marker in a text column without an index
+        elif indexes and all(i == EMPTY_MARKER for i in indexes):
             # The marker of an empty Array or Map: an explicit empty override (solve.contains_solves = [],
             # solve.fixes = {}) is a value, not "no value", which would inherit a lower-ranked alternative's.
             if is_array_dtype:
@@ -650,6 +652,28 @@ def _report_unknown_parameters(db: DatabaseMapping, unknown: dict[tuple[str, str
                         f"{count} value{'' if count == 1 else 's'} not imported")
 
 
+def _values_of_records(sheet: SheetData) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The records of *sheet* as ``(scalars, maps)`` with one record per value, its ``value`` complete.
+
+    The reader emits ``price`` / ``quantity`` as separate per-row records; the registry tells us they belong to a
+    canonical Map-valued parameter (e.g. ``commodity.price_ladder_cumulative``).  They are combined BEFORE the generic
+    Map grouper so that the resulting Map goes through as a single record."""
+    return _group_map_records(
+        _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name))
+
+
+def sheet_values(sheet: SheetData) -> dict[tuple[str, tuple[str, ...], str, str], Any]:
+    """The parameter values an import takes from *sheet*: ``{(class, entity_byname, parameter, alternative):
+    value}``, the first where the sheet gives several (:func:`_write_sheet`)."""
+    values: dict[tuple[str, tuple[str, ...], str, str], Any] = {}
+    for records in _values_of_records(sheet):
+        for rec in records:
+            if rec["param_name"] and rec["param_name"] not in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
+                values.setdefault((rec["entity_class"], rec["entity_byname"], rec["param_name"], rec["alternative"]),
+                                  rec["value"])
+    return values
+
+
 def _write_sheet(
     sheet: SheetData,
     db: DatabaseMapping,
@@ -709,16 +733,7 @@ def _write_sheet(
                 entities_added.add(key)
                 _add_entity(db, ec_name, byname, problems, f"sheet '{sheet.sheet_name}'")
 
-    # -- Combine facet-leaf records (price_ladder_*) ------------------------
-    # Reader emits ``price`` / ``quantity`` as separate per-row records;
-    # the registry tells us they belong to a canonical Map-valued param
-    # (e.g. ``commodity.price_ladder_cumulative``).  Combination must
-    # happen BEFORE the generic Map grouper so the resulting top-level
-    # Map flows through the scalar branch as a single rec with type=map.
-    records = _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name)
-
-    # -- Split records into scalars and maps --------------------------------
-    scalars, maps = _group_map_records(records)
+    scalars, maps = _values_of_records(sheet)
     unknown: dict[tuple[str, str], int] = {}
     scalars = _known_parameters(db, scalars, unknown)
     maps = _known_parameters(db, maps, unknown)

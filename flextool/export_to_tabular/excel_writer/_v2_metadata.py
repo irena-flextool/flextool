@@ -216,7 +216,10 @@ def _get_param_data_type(
     else:
         map_suffix = next((f"{n}d-map" for n in (4, 3, 2, 1) if f"{n}d_map" in types), "")
 
-    # Determine inner value type (a pure map has no str or float: allow either)
+    # Determine inner value type (a pure map has no str or float: allow either, unless its texts would be read as
+    # numbers)
+    has_str = has_str or not has_float and any((cls, param_name) in db_contents.number_like_texts
+                                               for cls in entity_classes)
     base = "string" if has_str and not has_float else "float" if has_float and not has_str else "string/float"
     return f"{base} ({map_suffix})" if map_suffix else base
 
