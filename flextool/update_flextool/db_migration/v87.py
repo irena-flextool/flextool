@@ -397,33 +397,41 @@ V87_IS_ENABLED_CLASSES: tuple[str, ...] = ("constraint", "reserve__upDown__unit_
                                            "reserve__upDown__connection__node", "reserve__upDown__storage")
 
 
-def v87_enabled(values: dict, scenarios: dict[str, list[str]]) -> dict[str, bool]:
-    """``{alternative: on}`` of the parsed ``is_enabled`` *values* ``{alternative: value}`` of one entity: yes and no as
-    they are, and a null (the engine read it as the default yes) as yes where it hides a no of a lower alternative in
-    some scenario.  Any other value, and a null that hides nothing, says nothing."""
+def _merged_switches(enabled: dict[str, bool], rows: dict[str, bool]) -> dict[str, bool]:
+    """The entity alternatives after the step: *rows* with the switches *enabled* (in a shared alternative inactive
+    wins)."""
+    return {**rows, **{alt: on and rows.get(alt, True) for alt, on in enabled.items()}}
+
+
+def v87_enabled(values: dict, rows: dict[str, bool], by_default: bool,
+                scenarios: dict[str, list[str]]) -> dict[str, bool]:
+    """``{alternative: on}``, the entity alternatives to write for the parsed ``is_enabled`` *values* ``{alternative:
+    value}`` of one entity with the entity alternatives *rows* ``{alternative: active}`` (the class default
+    *by_default*): yes and no as they are, and a null (read as the default yes) as yes only where it kept the entity on
+    in some scenario that the other rows would switch off: it hides a no, and the entity's own alternatives have it
+    on.  Any other value says nothing."""
     given = {alt: value == "yes" for alt, value in values.items() if value in ("yes", "no")}
-    nulls = {winning_alternative(alts, values) for alts in scenarios.values()
-             if not winning_value(alts, given, True)}
-    return {**given, **{alt: True for alt in nulls if values[alt] is None}}
+    merged = _merged_switches(given, rows)
+    hiding = {winning_alternative(alts, values) for alts in scenarios.values()
+              if winning_value(alts, rows, by_default) and not winning_value(alts, merged, True)}
+    return {**given, **{alt: True for alt, value in values.items() if value is None and alt in hiding}}
 
 
-def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_default: bool,
+def v87_switch_conflicts(values: dict, enabled: dict[str, bool], rows: dict[str, bool], by_default: bool,
                          scenarios: dict[str, list[str]]) -> list[tuple[str, str, list[str]]]:
     """``[(is_enabled alternative, entity-alternative alternative, [scenario, ...])]`` of one entity whose on/off
-    changes in some scenario when its ``is_enabled`` values (*enabled*, ``{alternative: yes}``) merge into its
-    entity alternatives (*rows*, ``{alternative: active}``; the class default *by_default*).  Before, the entity was
-    on where both its entity alternatives and ``is_enabled`` (default yes) said so; after, the merged rows decide
-    (in a shared alternative inactive wins; the class active by default).  Each changed scenario is named under the
-    pair of alternatives that decided it before (an absent decider is ``-``)."""
-    merged = dict(rows)
-    for alt, on in enabled.items():
-        merged[alt] = on and merged.get(alt, True)
+    changes in some scenario when the switches *enabled* (:func:`v87_enabled` of its ``is_enabled`` *values*) merge into
+    its entity alternatives (*rows*, ``{alternative: active}``; the class default *by_default*).  Before, the entity
+    was on where both its entity alternatives and ``is_enabled`` (off only for no) said so; after, the merged rows
+    decide (the class active by default).  Each changed scenario is named under the pair of alternatives that decided
+    it before (an absent decider is ``-``)."""
+    merged = _merged_switches(enabled, rows)
     out: dict[tuple[str, str], list[str]] = {}
     for scen, alts in sorted(scenarios.items()):
-        before = winning_value(alts, rows, by_default) and winning_value(alts, enabled, True)
+        before = winning_value(alts, rows, by_default) and winning_value(alts, values, "yes") != "no"
         if before == winning_value(alts, merged, True):
             continue
-        ie = next((a for a in reversed(alts) if a in enabled), "-")
+        ie = next((a for a in reversed(alts) if a in values), "-")
         ea = next((a for a in reversed(alts) if a in rows), "-")
         out.setdefault((ie, ea), []).append(scen)
     return [(ie, ea, scens) for (ie, ea), scens in out.items()]
@@ -431,7 +439,7 @@ def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_def
 
 def _v87_is_enabled_to_entity_alternatives(db) -> None:
     """Replace ``is_enabled`` by entity alternatives: each value becomes the ``entity_alternative`` row of its entity
-    in its alternative (yes active, no inactive, a null that hides a no active: :func:`v87_enabled`), then the
+    in its alternative (yes active, no inactive, a null that kept the entity on active: :func:`v87_enabled`), then the
     definition goes with its values and the class stays active by default (an entity without a row is in the model,
     as with the default yes).
 
@@ -460,9 +468,9 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="is_enabled"):
             values.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"]
         for byname, given in sorted(values.items()):
-            by_alt = v87_enabled(given, scenarios)
             own_rows = activity.get(byname, {})
-            for ie, ea, scens in v87_switch_conflicts(by_alt, own_rows, by_default, scenarios):
+            by_alt = v87_enabled(given, own_rows, by_default, scenarios)
+            for ie, ea, scens in v87_switch_conflicts(given, by_alt, own_rows, by_default, scenarios):
                 said = (f"is_enabled {given[ie] or 'null, read as yes,'} in alternative {ie}" if ie != "-"
                         else "no is_enabled value")
                 row = (f"{'active' if own_rows[ea] else 'inactive'} in alternative {ea}" if ea != "-"

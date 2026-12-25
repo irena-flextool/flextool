@@ -17,6 +17,8 @@ A database at 86 with, in alternatives B and A:
 * constraint F: no in B and a null in A → (F, B, inactive), (F, A, active): the null hides the no and reads the default
   yes (FlexTool 4.7.3 has F in the model in s = [B, A]);
 * constraint H: a null in A alone → no row (it hides nothing);
+* constraint I: no and an inactive row in B, a null in A → (I, B, inactive) only: I was out of the model for its own row
+  too (FlexTool 4.7.3), so the null does not bring it in;
 * ``unit__inputNode`` (u, n0): ``is_non_synchronous`` yes and ``inertia_constant`` 2 in A → only the inertia value
   is left;
 * group G: ``share_loss_of_load`` inflow_weighted and ``penalty_inertia`` 3000 in A → only the penalty is left, and
@@ -37,6 +39,7 @@ from spinedb_api import to_database
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_migration.v87 import v87_enabled, v87_switch_conflicts
 
 _UNIT_RES = "reserve__upDown__unit__node"
 _CONN_RES = "reserve__upDown__connection__node"
@@ -65,7 +68,7 @@ def _build(path, conflict: bool) -> None:
         for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
                           ("node", "n0"), ("connection", "c"), ("storage", "s"), ("constraint", "C"),
                           ("constraint", "D"), ("constraint", "E"), ("constraint", "F"), ("constraint", "H"),
-                          ("group", "G")):
+                          ("constraint", "I"), ("group", "G")):
             if not db.get_item("entity", entity_class_name=cls, name=name):
                 db.add_item("entity", entity_class_name=cls, name=name)
         for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
@@ -83,6 +86,10 @@ def _build(path, conflict: bool) -> None:
         _value(db, "constraint", ("F",), "is_enabled", "B", "no")
         _value(db, "constraint", ("F",), "is_enabled", "A", None)
         _value(db, "constraint", ("H",), "is_enabled", "A", None)
+        _value(db, "constraint", ("I",), "is_enabled", "B", "no")
+        _value(db, "constraint", ("I",), "is_enabled", "A", None)
+        db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("I",),
+                    alternative_name="B", active=False)
         _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
         db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
                     alternative_name="A", active=False)
@@ -125,9 +132,28 @@ def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_pat
         ("constraint", ("D",), "A"): False,
         ("constraint", ("F",), "B"): False,
         ("constraint", ("F",), "A"): True,
+        ("constraint", ("I",), "B"): False,
     }
     assert not {(cls, "is_enabled") for cls in _GATED} & definitions
     assert by_default == {cls: True for cls in _GATED}
+
+
+def test_a_null_switches_on_only_where_the_entity_was_on() -> None:
+    """is_enabled no in lo and a null in hi, with the entity's own alternatives.  FlexTool 4.7.3 has the entity in the
+    model where its own alternatives have it on:
+
+    * inactive in lo or in mid, X = [lo, mid, hi]: out, so no row for hi;
+    * inactive in lo, active in mid: in, and mid's row keeps it in without one for hi;
+    * inactive in mid, X and S = [lo, hi]: in only in S; the row S needs in hi brings it into X as well, which the
+      step reports."""
+    values, x, s = {"lo": "no", "hi": None}, {"X": ["lo", "mid", "hi"]}, {"S": ["lo", "hi"]}
+    for rows in ({"lo": False}, {"mid": False}, {"lo": False, "mid": True}):
+        enabled = v87_enabled(values, rows, True, x)
+        assert enabled == {"lo": False}, rows
+        assert v87_switch_conflicts(values, enabled, rows, True, x) == [], rows
+    enabled = v87_enabled(values, {"mid": False}, True, {**x, **s})
+    assert enabled == {"lo": False, "hi": True}
+    assert v87_switch_conflicts(values, enabled, {"mid": False}, True, {**x, **s}) == [("hi", "mid", ["X"])]
 
 
 def _switch_warning(printed: io.StringIO) -> list[str]:
