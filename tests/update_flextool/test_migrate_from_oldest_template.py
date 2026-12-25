@@ -13,7 +13,9 @@ bring back the names v25 and v32 changed, v25 and v32 recognise their own result
 The databases are built from the bundled template JSONs (never a checked-in ``.sqlite``).  The oracle is relational:
 the same ``coefficient`` values written at v24 into a database from the v2 template, or at v25 into one from the
 v25 template (which never runs v23), end as the same values at the current version, and the two databases end with
-the same parameter definitions as the shipped schema.
+the same parameter definitions as the shipped schema.  The whole schema of the first is compared with the shipped one:
+an old step that writes a wrong type list, default, value list, parameter group or text shows there, unless a later
+step sets the same thing anew.
 """
 from __future__ import annotations
 
@@ -23,12 +25,14 @@ import json
 from pathlib import Path
 
 import pytest
-from spinedb_api import SpineDBAPIError, from_database, to_database
+from spinedb_api import SpineDBAPIError, export_data, from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.export_database import keep_serialized_parse
+from flextool.update_flextool.fixture_schema import schema_sections, section_diffs
 from flextool.update_flextool.initialize_database import initialize_database
 
 from tests.update_flextool._rerun import restamp
@@ -120,6 +124,17 @@ def test_oldest_version_migrates_with_its_coefficients(v2_path, v25_path) -> Non
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         shipped = {(r[0], r[1]) for r in json.load(f)["parameter_definitions"]}
     assert set(v25_path["definitions"]) == shipped
+
+
+def test_the_oldest_template_ends_with_the_shipped_schema(v2_path) -> None:
+    """The classes, value lists, parameter groups and definitions (value types, default, value list, description,
+    group) of the migrated database are those of a new database: no difference.  Only the order of a value list's
+    members may differ (co2_methods, solve_mode): a step never reorders stored members."""
+    with open_database_mapping(v2_path["url"]) as db:
+        data = json.loads(json.dumps(export_data(db, parse_value=keep_serialized_parse)))
+    order = {json.dumps(row): i for i, row in enumerate(schema_sections("decoded")["parameter_value_lists"])}
+    data["parameter_value_lists"].sort(key=lambda row: order.get(json.dumps(row), len(order)))
+    assert section_diffs(data, "decoded") == []
 
 
 def _leave_failed_v35_state(url: str, stamp: int, stray_default: bytes | None = None) -> None:

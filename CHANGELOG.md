@@ -1,5 +1,11 @@
 ## Unreleased
 
+Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter
+groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
+`co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
+`new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  No value changes, and results stay the
+same.
+
 ### Behaviour changes — read before upgrading
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
   the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable

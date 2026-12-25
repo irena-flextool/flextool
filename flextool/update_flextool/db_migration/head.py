@@ -7,13 +7,13 @@ from spinedb_api import from_database
 
 from flextool._resources import package_data_path
 from flextool.update_flextool.extensions import extension_names, read_installed_ro, uninstalled_items
-from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
+from flextool.update_flextool.db_migration.v90 import _migrate_v90_schema_batch
 
 
 #: The unreleased schema steps.  The template sync reruns them on the master template, so that schema entries
 #: appended to their tables after the version was first stamped reach the shipped schema (a database at the current
-#: version is otherwise not migrated again): 89 while 4.8.1 is not released.
-RERUNNABLE_HEAD_STEP: dict[int, Callable] = {89: _migrate_v89_schema_batch}
+#: version is otherwise not migrated again): 90 while the release after 4.8.1 is not out.
+RERUNNABLE_HEAD_STEP: dict[int, Callable] = {90: _migrate_v90_schema_batch}
 
 
 def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set], frozenset[str]] | None:
