@@ -85,6 +85,9 @@
 - Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
   scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
   byte), so a change of the plotting code shows every plot it changes.
+- **Add → Add outside input file to the project (reference only, not copied)** copies a file of FlexTool's
+  `templates` folder into the project and says so, so that editing the input source does not change FlexTool's own
+  template.  Other files are referenced as before, and so are the templates a project already references.
 
 ## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
 

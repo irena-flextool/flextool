@@ -376,7 +376,7 @@ def test_gui_run_writes_this_builds_result_folders(tmp_path, test_db_url, test_s
 
 def _add_files(tmp_path: Path, monkeypatch, names: list[str], copy_name: str = "") -> tuple[Path, list[tuple]]:
     """The Add dialog's "copy files into the project" step on *names*, with *copy_name* typed in its Name field
-    (Tk-free: the method runs unbound on a stand-in host); returns the input folder and the messages shown."""
+    (Tk-free: the method runs on a dialog that is never built); returns the input folder and the messages shown."""
     from types import SimpleNamespace
 
     from flextool.gui.dialogs import add_dialog
@@ -391,9 +391,10 @@ def _add_files(tmp_path: Path, monkeypatch, names: list[str], copy_name: str = "
     monkeypatch.setattr(add_dialog.message_box, "tell", lambda _parent, title, *text, **_k: told.append((title, text)))
     input_dir = tmp_path / "P" / "input_sources"
     input_dir.mkdir(parents=True)
-    host = SimpleNamespace(_flextool_root=tmp_path, _input_dir=input_dir, result=False, files_to_convert=[],
-                           files_to_update_xlsx=[])
-    add_dialog.AddDialog._choose_and_copy(host, tmp_path, SimpleNamespace(get=lambda: copy_name))
+    host = object.__new__(add_dialog.AddDialog)
+    host._flextool_root, host._input_dir, host.result = tmp_path, input_dir, False
+    host.files_to_convert, host.files_to_update_xlsx = [], []
+    host._choose_and_copy(tmp_path, SimpleNamespace(get=lambda: copy_name))
     return input_dir, told
 
 

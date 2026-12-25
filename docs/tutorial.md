@@ -9,7 +9,7 @@ This tutorial walks you through building a small Coal + Wind power system from s
     The model data shown in the screenshots below is edited in the **Spine database editor**, which the FlexTool GUI launches when you double-click an input source. If you would rather edit in a spreadsheet, export an Excel template, edit it, and re-import. See [Excel as input/output](excel_interface.md). The modelling concepts in this tutorial are identical regardless of the editor.
 
 !!! note "Just want to see the finished version?"
-    `templates/examples.sqlite` has scenarios built the same way: *coal* (*init*, *west*, *coal*), *wind* (*init*, *west*, *wind*), *network_coal_wind* (*init*, *west*, *coal*, *wind*, *network*) and *wind_battery_invest*. Their data are close to, but not the same as, the values used below. Add that file as an input source in a fresh project to run them without building anything by hand. Building the model step by step is the recommended way to learn the concepts.
+    `templates/examples.sqlite` has scenarios built the same way: *coal* (*init*, *west*, *coal*), *wind* (*init*, *west*, *wind*), *network_coal_wind* (*init*, *west*, *coal*, *wind*, *network*) and *wind_battery_invest*. Their data are close to, but not the same as, the values used below. Add that file as an input source in a fresh project (FlexTool copies it into the project, so the original stays as it is) to run them without building anything by hand. Building the model step by step is the recommended way to learn the concepts.
 
 ## What you're building
 

@@ -138,6 +138,13 @@ copy another name, type it in the section's **New name** field before you click 
 with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
 update it as Excel (the update keeps the copy as it was, see [Excel sources of an older version](#excel-sources-of-an-older-version)); an older `.ods` is only converted; an older `.sqlite` is migrated when the list is refreshed (above).
 
+### Reference a file outside the project
+
+**Add → Add outside input file to the project (reference only, not copied)** lists the files you choose as input
+sources and leaves them where they are: editing such a source changes the file itself, also for other projects that
+use it. A file in FlexTool's `templates` folder is copied into the project's `input_sources/` folder instead, as above
+and with a notice, so that your edits do not change FlexTool's own template.
+
 ### Add an empty FlexTool input database or Excel
 
 **Add → empty database** and **Add → empty Excel** first ask which [extensions](#database-extensions) the new file
