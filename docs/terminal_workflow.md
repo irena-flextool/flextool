@@ -599,7 +599,7 @@ Freezing writes into the file, so take the SHA-256 of the released file after fr
 
 ### Repairing a value list (W-0490)
 
-Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`, which lets those entities invest without limit). `flextool-repair-value-list` repairs such a database. In the same run it also restores method parameter defaults (such as `conversion_method` or `solve_mode`) that an upgrade before FlexTool 4.6.3 left empty.
+Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`; a run stops with an input error for each such entity without a `cumulative_max_capacity`). `flextool-repair-value-list` repairs such a database. In the same run it also restores method parameter defaults (such as `conversion_method` or `solve_mode`) that an upgrade before FlexTool 4.6.3 left empty.
 
 *Method parameters* are the parameters whose value is chosen from a list (methods, yes/no flags, the solver ...); a *method parameter default* is the default value of such a parameter in the database, and *FlexTool's default* is the value FlexTool ships for it.
 

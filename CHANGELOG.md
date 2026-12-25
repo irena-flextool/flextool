@@ -25,6 +25,18 @@ same.
   `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
   **Gen.** deleted it.
 
+- **`cumulative_limits` needs `cumulative_max_capacity`.**  A unit, connection, storage or group with that
+  `invest_method` and only a `cumulative_min_capacity` now stops with an input error.  Give `inf` for no upper limit;
+  the results are then the same as before.
+
+- **A group limit that is switched on needs its value.**  `capacity_margin_method`, `has_inertia` and
+  `has_non_synchronous` without their limit now stop with an input error.  Before, the margin and the non-synchronous
+  share were read as 0 and inertia as no requirement, with a warning (W-0102): give 0 to keep the results.  The run log
+  names a switched-on limit that is 0 (W-0112).
+
+- **`rolling_duration` 0 stops the run**, as does a negative value other than -1.  Before, 0 meant the whole timeline on
+  a market design, and one roll of a single step on a rolling solve.  Give no value for the whole timeline.
+
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a
@@ -327,6 +339,15 @@ same.
     an empty answer."  `flextool-assistant -q` exits with code 1.
   - Before, the question counted as answered: a sentence such as "Let me look." stood as the answer, or nothing was
     shown at all.
+- The input checks read a method that comes from the parameter's default value too, not only one set on the entity:
+  - A unit, connection, storage or group whose `invest_method` is a period or total method by default, without the
+    maximum, gets the input error that names it.  In 4.8.0 and 4.8.1 the run ended with a `KeyError`.
+  - A default of 0 for `ramp_speed_up` or `ramp_speed_down` is an input error on a flow with a ramp limit, as a 0 on
+    the flow itself is.  Before, the default 0 was read as no limit.
+- A `non_synchronous_limit` or a capacity margin of 0 on a group whose method or flag was never set is reported as
+  ignored (W-0101), as other values are.
+- The parameter descriptions and the documentation say what 0, `inf` and no value mean for the flow-group limits, the
+  cumulative maximum and the group limits.
 
 ### Improvements
 - Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a

@@ -88,6 +88,14 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
   `retire_min_period` / `retire_max_period`, `cumulative_min_capacity` / `cumulative_max_capacity` (compared per
   period; a constant applies to every period), `invest_min_total` / `invest_max_total`, `retire_min_total` /
   `retire_max_total` (unit, connection, node, group). No capacity could meet both.
+- A maximum that the `invest_method` reads and the scenario does not give (unit, connection, storage, group):
+  `invest_max_period` / `retire_max_period`, `invest_max_total` / `retire_max_total`, and `cumulative_max_capacity` with
+  *cumulative_limits*. Give 0 to forbid, `inf` for no limit. A method that comes from the parameter's default value
+  counts too; the message then says "(the default)".
+- A group limit that is switched on and has no value: `capacity_margin_absolute` / `capacity_margin_relative` with their
+  `capacity_margin_method`, `inertia_limit` with `has_inertia`, `non_synchronous_limit` with `has_non_synchronous`.
+- `ramp_speed_up` / `ramp_speed_down` of 0 on a flow whose `ramp_method` limits ramps (also a 0 from the parameter's
+  default value), or below 0: leave the speed empty for no limit.
 - `lifetime_technical` or `payback_time` at or below 0 on an entity that can invest or retire (the investment would be charged for no years).
 - A map key of a period parameter (`existing`, `invest_cost`, `startup_cost`, `co2_max_period`, `lifetime_technical`, and
   every other parameter that takes a period map) that is not a period: the readers would drop the value without a
