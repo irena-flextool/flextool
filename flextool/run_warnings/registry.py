@@ -163,7 +163,6 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0109": "increase_reserve_ratio is ignored",
     "W-0110": "the reserve link provides no reserve",
     "W-0200": "the part-load curve is flat without efficiency_at_min_load",
-    "W-0201": "piecewise_linear_efficiency is ignored",
     "W-0202": "efficiency is ignored",
     "W-0207": "the flow parameter is ignored on a startup_only arc",
     "W-0213": "input_share_min is ignored",
@@ -207,6 +206,7 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0523": "the life extensions are not offered",
     "W-0524": "the investments are not offered",
     "W-0525": "the investments are not offered",
+    "W-0530": "the capacity margin is not met: its penalty is paid instead",
     "W-0535": "the matching storage end is not applied",
     "W-0536": "storage_state_start is used instead of the reference value",
     "W-0546": "HiGHS drops or refuses coefficient terms",
@@ -238,7 +238,7 @@ WARNINGS: dict[str, WarningSpec] = {
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
 RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598", "W-0404",
-                                  "W-0406"})
+                                  "W-0406", "W-0201"})
 
 
 def docs_url(code: str) -> str:

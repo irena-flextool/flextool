@@ -176,11 +176,12 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
 
     Warnings: W1 a curve whose efficiency rises from the first point to the second (online variables) with a
     ``min_load`` below its first point (none = 0); W2 ``efficiency`` / ``efficiency_at_min_load`` without a time
-    level on a piecewise_linear unit (not used); W6 ``piecewise_linear_efficiency`` on a unit of another
-    conversion_method (not used); W7 a multi-line unit with an input item the input can meet by burning above the
-    curve (:func:`_piecewise_w7_items`) or an input commodity with a negative price or co2_content
-    (:func:`_piecewise_w7_values`).  W3 (auto start-ups) is the classifier's
-    (``_process_method.derive_process_method``), W4 :func:`validate_startup_inputs`'.
+    level on a piecewise_linear unit (not used); W7 a multi-line unit with an input item the input can meet by
+    burning above the curve (:func:`_piecewise_w7_items`) or an input commodity with a negative price or
+    co2_content (:func:`_piecewise_w7_values`).  W3 (auto start-ups) is the classifier's
+    (``_process_method.derive_process_method``), W4 :func:`validate_startup_inputs`'.  A
+    ``piecewise_linear_efficiency`` on a unit of another conversion_method is not checked: keeping the curve while
+    using a constant efficiency (a faster model) is a valid choice.
     """
     from flextool.engine.input._piecewise_curve import curves_by_unit, piecewise_unit_flags, rises_first, segment
     from flextool.input_derivation._piecewise import parse_piecewise_curves
@@ -190,9 +191,6 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     units = _entity_names(db, "unit")
     pw = sorted(u for u in units if cts.get(u, default_ct) == "piecewise_linear")
     curves = parse_piecewise_curves(db, _period_universe(db) | _branch_periods(db))
-    unused = sorted(curves.units - set(pw))
-    run_warnings.warn_grouped("W-0201", unused,
-                              details={u: f"conversion_method is {cts.get(u, default_ct)}" for u in unused})
     if not pw:
         return
     errors: list[str] = []

@@ -99,6 +99,9 @@ a parameter of your own uses stays).
     that has ended on this computer says so, never "may still be running elsewhere".
   - A job stopped from the window ends its log with "Stopped from the FlexTool window.", and a failed or stopped job
     keeps its red colour while it is selected.
+- A unit that has `piecewise_linear_efficiency` but uses another `conversion_method` no longer gets the warning
+  "unit has piecewise_linear_efficiency but another conversion_method" (the code W-0201 is retired): keeping the
+  curve while the unit uses a constant efficiency, for a faster model, is a valid choice.
 - Check marks and queueing:
   - Every list and dialog draws a checked row as a tick in a box (☑) and an unchecked one as an empty box (☐).
     Before, a filled and a hollow square were hard to tell apart, worst at small sizes on the dark theme.

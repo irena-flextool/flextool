@@ -120,11 +120,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`efficiency_at_min_load`. Its `efficiency` is used at minimum load too: a flat curve (fuel use is output "
        "/ efficiency, as with `constant_efficiency`), while the minimum load still applies.\n\n"
        "**How to fix:** give `efficiency_at_min_load`, or use `constant_efficiency`."),
-    _w("W-0201", "unit has piecewise_linear_efficiency but another conversion_method",
-       "piecewise_linear_efficiency not used", _UNITS,
-       "The unit has a `piecewise_linear_efficiency` curve, but its `conversion_method` is not "
-       "`piecewise_linear`, so the curve is not used. The debug log gives the method.\n\n"
-       "**How to fix:** set `conversion_method: piecewise_linear`, or remove the curve."),
     _w("W-0202", "efficiency not used by a piecewise_linear unit (its curve gives it)",
        "Efficiency on a piecewise_linear unit", _UNITS,
        "A `piecewise_linear` unit gets its efficiency from `piecewise_linear_efficiency`; its `efficiency` / "

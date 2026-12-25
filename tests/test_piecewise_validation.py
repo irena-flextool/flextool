@@ -1,6 +1,6 @@
 """Checks of ``piecewise_linear`` units in the input derivation (``specs/piecewise_efficiency_final.md`` §5, T3).
 
-Errors E1-E10, E12 (``validate_piecewise_linear_inputs``), warnings W1, W2, W6, W7, the start-up warning W4
+Errors E1-E10, E12 (``validate_piecewise_linear_inputs``), warnings W1, W2, W7, the start-up warning W4
 (``validate_startup_inputs``) and the classifier's automatic start-ups W3 with its methods (forced fork, linear
 start-ups; ``derive_process_method``).  Each test builds a small database from ``schemas/spinedb_schema.json`` (the
 session ``schema_db_url``, copied) with one alternative.  The example curves and numbers are the design's / the
@@ -259,10 +259,11 @@ def test_W2_efficiency_not_used(tmp_path, schema_db_url, caplog) -> None:
     assert warnings == ["W-0202 G: efficiency and efficiency_at_min_load"]
 
 
-def test_W6_curve_on_another_method(tmp_path, schema_db_url, caplog) -> None:
+def test_a_curve_on_another_method_is_a_valid_choice(tmp_path, schema_db_url, caplog) -> None:
+    """A unit that keeps its piecewise_linear_efficiency but uses constant or min_load efficiency (a faster model)
+    gets no warning."""
     _, warnings = _check(tmp_path, schema_db_url, caplog, [_unit("G", ct=None), _unit("M", ct="min_load_efficiency")])
-    assert warnings == ["W-0201 G: conversion_method is constant_efficiency",
-                        "W-0201 M: conversion_method is min_load_efficiency"]
+    assert warnings == []
 
 
 def test_W7_input_items_of_multi_line_units(tmp_path, schema_db_url, caplog) -> None:
@@ -411,8 +412,8 @@ def test_W7_not_for_items_that_cannot_pay(tmp_path, schema_db_url, caplog) -> No
     assert warnings == []
 
 
-def test_a_clean_model_prints_no_nameless_w0200_w0201(tmp_path, schema_db_url):
-    """B1: with no unit to name, W-0200 / W-0201 print no line and add nothing to the tally (an empty name list is
+def test_a_clean_model_prints_no_nameless_w0200(tmp_path, schema_db_url):
+    """B1: with no unit to name, W-0200 prints no line and adds nothing to the tally (an empty name list is
     "no case", not "a case without a name")."""
     from flextool import run_warnings
     from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
