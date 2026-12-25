@@ -1,5 +1,5 @@
-"""The project dialog and the text fields, through the window: Create opens, Rename…, Verify…, the first start's
-tutorial project, Ctrl+A, the chooser's Location, the Add dialog's New name and the solver settings' review line.
+"""The project dialog and the text fields, through the window: Create opens, Rename…, Verify…, the first start
+(no project made), Ctrl+A, the chooser's Location, the Add dialog's New name and the solver settings' review line.
 
 Expected values by hand:
 
@@ -9,11 +9,9 @@ Expected values by hand:
   ``P2/input_sources/newer.sqlite`` afterwards and nothing else in the set changes (``Q``'s entry stays).
 * Rename to ``../x``: refused with the name rule, ``P`` stays.  With a job waiting, or with a database of ``P`` open
   in the database editor (a live process recorded as its editor): refused before the name is asked, ``P`` stays.
-* First start on a workspace with no project, the seeding writing ``templates/examples.sqlite`` (built from
-  ``tests/fixtures/tests.json``, 92 scenarios with ``coal`` among them): project ``tutorial`` exists and is open, its
-  one input source ``examples.sqlite`` is listed and checked, and of the 92 available scenarios exactly one is
-  checked, ``coal``; the Project dialog is not shown.  A second start creates nothing (projects: ``tutorial``) and
-  opens ``tutorial`` again.
+* First start on a workspace with no project: once the start-up seeding ends, no project is made (creating the
+  project and adding the example database are steps of the tutorial), no project is open, and the Project dialog
+  is shown once.
 * Ctrl+A in an entry holding ``old_case``: selection 0..8 (the whole text), the cursor at 8.  In a Text holding
   ``a\\nb``: the selection is ``a\\nb``.
 * The chooser: a full path of an existing file typed in Location, then Enter, picks that file.
@@ -43,15 +41,10 @@ from flextool.gui import main_window as main_window_module
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs.project_dialog import PROJECT_EDITOR_OPEN, PROJECT_JOBS_RUNNING, ProjectDialog
 from flextool.gui.execution_manager import ExecutionManager, JobType
-from flextool.gui.main_window import CHECK_ON
-from flextool.gui.project_utils import TUTORIAL_SOURCE, list_projects
-from tests.db_utils import json_to_db
+from flextool.gui.project_utils import list_projects
 from tests.test_project_package_cli import db_template  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.gui
-
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
-SCENARIOS = 92          # len(tests.json["scenarios"])
 
 
 def _pump(window: tk.Misc, seconds: float, until=lambda: False) -> None:
@@ -218,7 +211,8 @@ def test_every_button_of_the_project_dialog_is_whole(window) -> None:
     assert all(edge <= right for _text, edge, right in seen), seen
 
 
-def test_first_start_opens_the_tutorial_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told) -> None:
+def test_first_start_makes_no_project_and_shows_the_project_dialog(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told) -> None:
     import flextool.update_flextool as uf
 
     monkeypatch.chdir(tmp_path)
@@ -228,47 +222,19 @@ def test_first_start_opens_the_tutorial_project(tmp_path: Path, monkeypatch: pyt
     dialogs: list[str] = []
     monkeypatch.setattr(main_window_module.MainWindow, "_show_project_dialog_if_needed",
                         lambda self: dialogs.append("project dialog"))
-    built = tmp_path / "built.sqlite"
-    json_to_db(FIXTURE, built)
-
-    def _seed(progress=None, **_kw) -> None:
-        (tmp_path / "templates").mkdir(exist_ok=True)
-        if not (tmp_path / "templates" / TUTORIAL_SOURCE).exists():
-            shutil.copy2(built, tmp_path / "templates" / TUTORIAL_SOURCE)
-
-    monkeypatch.setattr(uf, "ensure_runtime_files", _seed)
-
-    def start() -> main_window_module.MainWindow:
-        try:
-            main = main_window_module.MainWindow()
-        except tk.TclError:
-            pytest.skip("No display available")
-        _pump(main, 30, until=lambda: main.current_project is not None and main._runtime_files_done.is_set())
+    seeded: list[bool] = []
+    monkeypatch.setattr(uf, "ensure_runtime_files", lambda progress=None, **_kw: seeded.append(True))
+    try:
+        main = main_window_module.MainWindow()
+    except tk.TclError:
+        pytest.skip("No display available")
+    try:
+        _pump(main, 30, until=lambda: main._runtime_files_done.is_set() and dialogs)
         _pump(main, 0.3)
-        return main
-
-    main = start()
-    try:
-        assert list_projects() == ["tutorial"]
-        assert main.current_project == "tutorial"
-        assert dialogs == []
-        sources = main.input_sources_tree
-        rows = [(sources.set(iid, "name"), sources.set(iid, "check")) for iid in sources.get_children()]
-        assert rows == [(TUTORIAL_SOURCE, CHECK_ON)]
-        available = main.available_tree
-        assert len(available.get_children()) == SCENARIOS
-        checked = [available.set(iid, "scenario_name") for iid in available.get_children()
-                   if available.set(iid, "check") == CHECK_ON]
-        assert checked == ["coal"]
-    finally:
-        main.destroy()
-        gc.collect()
-
-    main = start()
-    try:
-        assert list_projects() == ["tutorial"]
-        assert main.current_project == "tutorial"
-        assert dialogs == []
+        assert seeded == [True]
+        assert list_projects() == []
+        assert main.current_project is None
+        assert dialogs == ["project dialog"]
     finally:
         main.destroy()
         gc.collect()

@@ -157,8 +157,6 @@ a parameter of your own uses stays).
   - The project dialog has **Rename…** (a folder rename, as F2 does) and **Verify…**, which checks a package file
     and shows what `flextool-project verify` prints: versions, warnings, and whether every file matches its checksum.
     A project is not renamed while one of its databases is open in the database editor.
-  - The first start in a folder with no project makes the project `tutorial` with a copy of `examples.sqlite` as its
-    input source and the scenario *coal* checked, and opens it.  Before, the window opened on an empty project list.
   - The Add dialog says what it added on a line at its bottom.  Before, a "File added" box had to be closed after each
     copy.  The **New name** field is emptied once a copy is made, also after a copy that updates or converts an
     older Excel file: before, the old name stayed, and Ctrl+A did not select it, so a new name typed over it was put
