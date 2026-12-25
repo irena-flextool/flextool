@@ -485,7 +485,25 @@ class AddDialog(tk.Toplevel):
             )
             return
 
-        # Validate and copy files
+        copied_names = self._copy_files([Path(fp) for fp in filepaths], copy_name)
+
+        # Files undergoing conversion are excluded from the "Done"
+        # notification — they will appear after conversion finishes.
+        migrating = set(self.files_to_convert) | set(self.files_to_update_xlsx)
+        ready_names = [n for n in copied_names if n not in migrating]
+        if copied_names:
+            # The name was used: the next copy starts with an empty field (an old name would be prepended to).
+            name_var.set("")
+        if ready_names:
+            self._say(added_text(
+                ready_names, "'{}' is copied into the project's input sources.",
+                "These files are copied into the project's input sources:",
+            ))
+
+    def _copy_files(self, filepaths: list[Path], copy_name: str = "") -> list[str]:
+        """Check *filepaths* and copy them into the project's input sources, asking before a file there is replaced
+        and how to upgrade an older workbook; *copy_name* names the copy of one file.  Returns the names copied (the
+        caller tells the user); what was not copied is told here."""
         from flextool.process_inputs import (
             detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
         )
@@ -493,8 +511,6 @@ class AddDialog(tk.Toplevel):
         errors: list[str] = []
         copied_names: list[str] = []
         for fp in filepaths:
-            fp = Path(fp)
-
             # Validate Excel files before copying
             needs_migration = False
             migration_choice: str | None = None
@@ -577,20 +593,9 @@ class AddDialog(tk.Toplevel):
         # files are migrated by the main window's input-source refresh right
         # after this dialog closes instead.
 
-        # Files undergoing conversion are excluded from the "Done"
-        # notification — they will appear after conversion finishes.
-        migrating = set(self.files_to_convert) | set(self.files_to_update_xlsx)
-        ready_names = [n for n in copied_names if n not in migrating]
-
         if copied_names:
             self.result = True
-            # The name was used: the next copy starts with an empty field (an old name would be prepended to).
-            name_var.set("")
-        if ready_names:
-            self._say(added_text(
-                ready_names, "'{}' is copied into the project's input sources.",
-                "These files are copied into the project's input sources:",
-            ))
+        return copied_names
 
     def _run_migration_callback(self, callback, name: str) -> None:
         """Invoke a migration-start callback (``_convert_xlsx_to_sqlite`` / ``_update_xlsx_version``).
@@ -602,7 +607,8 @@ class AddDialog(tk.Toplevel):
             callback(name)
 
     def _on_choose_external(self) -> None:
-        """Register external files as input source references (no copy)."""
+        """Register external files as input source references (no copy); a file in FlexTool's ``templates`` folder is
+        copied instead, so that editing the source never changes the shipped file."""
         if self._input_source_mgr is None:
             message_box.tell(
                 self, "Open a project first",
@@ -644,11 +650,28 @@ class AddDialog(tk.Toplevel):
             detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
         )
 
+        # Resolved paths: a symbolic link, a relative path or another letter case on Windows is the same folder.
+        templates_dir = (self._flextool_root / "templates").resolve()
+        templates: list[Path] = []
+        outside: list[Path] = []
+        for fp in map(Path, filepaths):
+            (templates if fp.resolve().is_relative_to(templates_dir) else outside).append(fp)
+
+        # The line at the bottom of the dialog says both: the templates copied and the files referenced.
+        said: list[str] = []
+        copied_names = self._copy_files(templates)
+        if copied_names:
+            said.append(added_text(
+                copied_names,
+                "'{}' is copied into the project's input sources, not referenced, so that your edits do not change "
+                "FlexTool's own template.",
+                "These files are copied into the project's input sources, not referenced, so that your edits do not "
+                "change FlexTool's own templates:",
+            ))
+
         errors: list[str] = []
         added_names: list[str] = []
-        for fp in filepaths:
-            fp = Path(fp)
-
+        for fp in outside:
             if fp.suffix.lower() in (".xlsx", ".xlsm", ".ods"):
                 info = detect_excel_format(fp)
                 if info.format == ExcelFormat.OLD_V2:
@@ -699,11 +722,13 @@ class AddDialog(tk.Toplevel):
 
         if added_names:
             self.result = True
-            self._say(added_text(
+            said.append(added_text(
                 added_names,
                 "'{}' is now in the input sources as an external reference; the file stays where it is.",
                 "These files are now in the input sources as external references; they stay where they are:",
             ))
+        if said:
+            self._say("\n".join(said))
 
     def _on_add_xlsx(self) -> None:
         """Create an empty FlexTool Excel from the JSON master template, with the extensions the user chooses."""

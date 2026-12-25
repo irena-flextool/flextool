@@ -1806,3 +1806,12 @@ have the one node `coal_market`, so the two new columns `co2_price` and `fuel` e
 Check: the `test_scenario` cases of the three scenarios pass.
 
 **Decision**: new columns only, accepted with the change.
+
+## 2026-12-24 — the header of every `costs_discounted.csv` (32 scenarios): `category,0` → `category,value`
+
+**Context.** The table is one unnamed column per run (a total per cost category).  The CSV file called it `0`, and the
+workbook `0` or `value` depending on whether the run also made plots.  Every file calls it `value` now.
+
+**Files.** The first line only, edited by hand; no value line changed (`git diff --stat`: 32 files, 1 line each).
+
+Check: the `test_scenario` cases of the 32 scenarios pass.

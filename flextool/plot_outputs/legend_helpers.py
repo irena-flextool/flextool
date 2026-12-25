@@ -1,20 +1,40 @@
 """Legend sizing, positioning, and label formatting utilities."""
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from functools import lru_cache
+
 import matplotlib.pyplot as plt
-import pandas as pd
+from matplotlib.font_manager import FontProperties
+from matplotlib.textpath import text_to_path
+
+from flextool.plot_outputs.long_table import distinct
+from flextool.plot_outputs.ordering import SCENARIO_LEVEL, ordered_keys
 
 
-def estimate_legend_width(labels, title: str = '', base_width: float = 1.5) -> float:
-    """Estimate the width in inches needed for a legend based on label content.
+#: Between a legend and what is below it: the legend of the next row of subplots, or the edge of the picture (inches).
+LEGEND_BOTTOM_GAP = 0.05
+
+
+@lru_cache(maxsize=None)
+def _char_width(char: str) -> float:
+    """The width in inches of *char* at 10 points."""
+    return text_to_path.get_text_width_height_descent(char, FontProperties(size=10), False)[0] / 72
+
+
+def text_width(text: str, font_size: float = 10) -> float:
+    """The width in inches of *text* at *font_size* points."""
+    return sum(map(_char_width, text)) * font_size / 10
+
+
+def estimate_legend_width(labels, title: str = '', base_width: float = 1.5, font_size: float = 10) -> float:
+    """The width in inches to reserve for a legend.
 
     Args:
         labels: List of label strings
         title: Legend title string
         base_width: Minimum width in inches (default: 1.5)
-
-    Returns:
-        Estimated width in inches
+        font_size: Of the labels, in points (the title has 10)
     """
     if not labels:
         return base_width
@@ -22,13 +42,14 @@ def estimate_legend_width(labels, title: str = '', base_width: float = 1.5) -> f
     max_label_len = max(len(str(label)) for label in labels)
     title_len = len(str(title)) if title else 0
 
-    # ~0.09 inches per character + base padding (accounts for typical 8-10pt font)
+    # A usual character with some room, and the colour key with the padding
     char_width = 0.07
     label_width = max_label_len * char_width
     title_width = title_len * char_width
-
     estimated_width = max(label_width, title_width, base_width) + 0.8
-    return estimated_width
+    # Wide characters (capitals) need more.  The key and the padding are 3.6 times the font size, of the title 0.8 times.
+    widest = max(text_width(str(label), font_size) for label in labels) + 3.6 * font_size / 72
+    return max(estimated_width, widest, text_width(str(title or '')) + 0.8 * 10 / 72)
 
 
 def estimate_legend_height(n_entries: int, has_title: bool = True) -> float:
@@ -61,28 +82,56 @@ def _format_legend_labels(items: list) -> list[str]:
     return result
 
 
-def _should_show_legend(
-    legend_position: str,
-    sub_levels: list,
-    idx: int,
-    n_cols: int,
-    n_subs: int,
-) -> bool:
-    """Return True if the legend should be shown on subplot idx.
+def legends_shown(entries: Sequence[Collection], legend_position: str, n_cols: int) -> list[bool]:
+    """Which subplots of a figure of *n_cols* columns have a legend beside them.  *entries*: what the legend of each subplot
+    says; two that are equal say the same.
 
-    'all'    → show on every subplot.
-    'right'  → show only on the rightmost column or the last subplot.
-    'shared' → never (the caller renders one figure-level legend separately).
+    'all'    → every subplot.
+    'right'  → the last subplot of each row, and every other one whose legend would differ from that of the subplot to its
+    right, so that no line or bar stands without a legend or beside that of others.
+    'shared' → none (the caller draws one figure-level legend separately).
     """
-    if legend_position == 'shared':
-        return False
-    if legend_position == 'all':
-        return True
+    if legend_position != 'right':
+        return [legend_position == 'all'] * len(entries)
+    return [bool(entry) and (_last_in_row(i, n_cols, len(entries)) or entry != entries[i + 1])
+            for i, entry in enumerate(entries)]
+
+
+def _last_in_row(idx: int, n_cols: int, n_subs: int) -> bool:
+    return idx % n_cols == n_cols - 1 or idx == n_subs - 1
+
+
+def legend_room(files: Iterable[Sequence[Collection]], legend_position: str, n_cols: int) -> str:
+    """The legend position that the layout makes room for in every file of a plot, so that the files have the same margins:
+    'all' (beside every column) when a subplot left of another has a legend, else *legend_position*.  *files*: the entries
+    of the subplots of each file (:func:`legends_shown`)."""
     if legend_position == 'right':
-        col = idx % n_cols
-        if col == n_cols - 1 or idx == n_subs - 1:
-            return True
-    return False
+        for entries in files:
+            cols = max(min(n_cols, len(entries)), 1)
+            if any(shown and not _last_in_row(i, cols, len(entries))
+                   for i, shown in enumerate(legends_shown(entries, legend_position, cols))):
+                return 'all'
+    return legend_position
+
+
+def stack_legend_order(outward: Iterable[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """The legend entries ``(label, negative)`` of a stack in the order they appear on it: the positive items from the top
+    down, then the negative ones from zero down.
+
+    *outward*: ``(label, negative)`` of the parts of the stack in drawing order, the one nearest zero first on either side.
+    An item with a part on both sides has one entry, on the positive side."""
+    parts = list(outward)
+    entries: dict[str, bool] = {}
+    for label, negative in [*reversed([p for p in parts if not p[1]]), *(p for p in parts if p[1])]:
+        entries.setdefault(label, negative)
+    return list(entries.items())
+
+
+def stacked_bar_legend_order(outward: Iterable[tuple[str, bool]], horizontal: bool) -> list[tuple[str, bool]]:
+    """:func:`stack_legend_order` of stacked bars, read as the bars are: a vertical bar from the top down, a *horizontal*
+    one from left to right, so from the outermost negative item to zero and on to the outermost positive one."""
+    entries = stack_legend_order(outward)
+    return entries[::-1] if horizontal else entries
 
 
 def build_shared_color_map(
@@ -173,69 +222,54 @@ def _scenario_shades(base: tuple, n: int) -> list[tuple]:
     return [tuple(d + (lt - d) * i / (n - 1) for d, lt in zip(dark, light)) for i in range(n)]
 
 
-def bar_legend_color_map(
-    effective_plots, grouped_bar_level_names: list, stack_level_names: list, legend_position: str, *,
-    color_template: dict | None, category: str | None, entity_class: str | None, columns: pd.Index | None = None,
-) -> dict | None:
-    """The colour of each legend item of a grouped- or stacked-bar plot over all its subplots (*effective_plots*,
-    ``(title, frame)``), or ``None`` when the plot colours each subplot on its own (no shared legend, colour category,
-    entity class or scenario in the legend; or neither grouped nor stacked bars).  The grouped levels are coloured
-    when there are any, else the stacked levels.
+def item_color_map(labels: list[str], item_levels: Sequence[str], category: str | None, entity_class: str | None,
+                   template: dict) -> dict[str, tuple]:
+    """The colour of each of *labels*, the names of the lines, stack parts or bars over *item_levels* (in the order of the
+    ordering rule), in legend order: those that the *category* or *entity_class* of the plot lists, then the others.
+    Items that are the scenarios take the scenarios' colours."""
+    from flextool.plot_outputs.color_template import order_labels_by_template
 
-    * The scenario as the only coloured level: the ``scenarios`` colours of the plot settings.
-    * The scenario with other grouped levels (e.g. ``scenario | period``): each scenario its colour, the members of
-      the other levels (over all scenarios, in the order of the levels of *columns*, the plot's whole frame) shaded
-      from dark (first) to light (last) (:func:`_scenario_shades`): a period has the same shade in every scenario.
-    * Otherwise the colour category / entity class, then the palette (:func:`build_shared_color_map`).
+    scenario = list(item_levels) == [SCENARIO_LEVEL]
+    hints = {'category': None if scenario else category, 'entity_class': None if scenario else entity_class,
+             'scenario': scenario}
+    return build_shared_color_map(order_labels_by_template(labels, template, **hints), color_template=template, **hints)
+
+
+def bar_legend_color_map(
+    items: Iterable[tuple[str, ...]], item_levels: list[str], orders: Mapping[str, Sequence[str]], legend_position: str, *,
+    color_template: dict, category: str | None, entity_class: str | None,
+) -> dict[str, tuple] | None:
+    """The colour of each of *items* (label tuples over *item_levels*) of a grouped- or stacked-bar chart in legend order,
+    or ``None`` when the plot colours each subplot on its own (no shared legend, colour category, entity class or
+    scenario in the legend; or no items).  *orders*: the labels of each level in the order of the ordering rule.
+
+    The scenario with other levels (e.g. ``scenario | period``): each scenario its colour, the members of the other levels
+    (over all scenarios) shaded from dark (first) to light (last) (:func:`_scenario_shades`): a period has the same shade
+    in every scenario.  Otherwise as :func:`item_color_map`.
     """
     from flextool.plot_outputs.color_template import order_labels_by_template
 
-    names = list(grouped_bar_level_names or stack_level_names or [])
-    with_scenario = 'scenario' in [str(n) for n in names]
-    if not names or not (legend_position == 'shared' or category or entity_class or with_scenario):
+    if not item_levels or not (legend_position == 'shared' or category or entity_class or SCENARIO_LEVEL in item_levels):
         return None
-    items: list = []
-    for _, df_sub in effective_plots:
-        multi = isinstance(df_sub.columns, pd.MultiIndex)
-        if len(names) == 1:
-            values = (df_sub.columns.get_level_values(names[0]) if multi else df_sub.columns).unique().tolist()
-        else:
-            values = [tuple(row) for row in df_sub.columns.to_frame()[names].drop_duplicates().values]
-        items.extend(v for v in values if v not in items)
-    template = color_template or {}
-    if with_scenario and len(names) > 1:
-        k = [str(n) for n in names].index('scenario')
-        scenarios = order_labels_by_template(list(dict.fromkeys(str(item[k]) for item in items)), template,
-                                             scenario=True)
-        base = build_shared_color_map(scenarios, color_template=template, scenario=True)
-        # A level's order is that of the frame's index level, which keeps the values of the columns left out
-        # (all-zero columns of one scenario): a period keeps its shade whatever columns that scenario has.
-        rank: list[dict] = []
-        for name in names:
-            values: list = []
-            if isinstance(columns, pd.MultiIndex) and name in columns.names:
-                values = list(columns.levels[list(columns.names).index(name)])
-            rank.append({v: i for i, v in enumerate(values)})
-        # The members of the other levels over all scenarios, in order: a member has one shade in every scenario.
-        def rest(item):
-            return tuple(v for i, v in enumerate(item) if i != k)
-        rest_rank = [r for i, r in enumerate(rank) if i != k]
-        others = sorted(dict.fromkeys(rest(item) for item in items),
-                        key=lambda o: tuple(r.get(v, len(r)) for r, v in zip(rest_rank, o)))
-        shade_of = {o: i for i, o in enumerate(others)}
-        result: dict = {}
-        for scen in scenarios:
-            shades = _scenario_shades(base[scen], len(others))
-            for item in sorted((item for item in items if str(item[k]) == scen), key=lambda item: shade_of[rest(item)]):
+    items = ordered_keys(items, item_levels, orders)
+    if SCENARIO_LEVEL not in item_levels or len(item_levels) == 1:
+        return item_color_map(_format_legend_labels(items), item_levels, category, entity_class, color_template)
+    k = item_levels.index(SCENARIO_LEVEL)
+
+    def rest(item: tuple) -> tuple:
+        return item[:k] + item[k + 1:]
+
+    others = ordered_keys(map(rest, items), item_levels[:k] + item_levels[k + 1:], orders)
+    shade_of = {other: i for i, other in enumerate(others)}
+    scenarios = order_labels_by_template(distinct(item[k] for item in items), color_template, scenario=True)
+    base = build_shared_color_map(scenarios, color_template=color_template, scenario=True)
+    result = {}
+    for scenario in scenarios:
+        shades = _scenario_shades(base[scenario], len(others))
+        for item in items:
+            if item[k] == scenario:
                 result[_format_legend_labels([item])[0]] = shades[shade_of[rest(item)]]
-        return result
-    cat = None if with_scenario else category
-    ent = None if with_scenario else entity_class
-    # Listed labels first in file order; unlisted appended alphabetically.
-    labels = order_labels_by_template(list(dict.fromkeys(_format_legend_labels(items))), template,
-                                      category=cat, entity_class=ent, scenario=with_scenario)
-    return build_shared_color_map(labels, color_template=template, category=cat, entity_class=ent,
-                                  scenario=with_scenario)
+    return result
 
 
 # Two colors closer than this (CIE76 colour difference in CIELAB) read as one in a stacked plot.  tab20's closest

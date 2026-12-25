@@ -65,7 +65,9 @@ def active_run_message(names: list[str]) -> str:
 
 def axis_bounds_for_runs(project_dir: str | Path, runs: list[str]) -> bytes | None:
     """``output_parquet/_axis_bounds.json`` cut to *runs*, as the bytes to package (``None``: nothing to ship)."""
-    from flextool.plot_outputs.shared_manifest import filter_manifest_to_scenarios, load_axis_bounds_manifest
+    from flextool.plot_outputs.shared_manifest import (
+        filter_manifest_to_scenarios, load_axis_bounds_manifest, manifest_document,
+    )
 
     if not runs or not (Path(project_dir) / RESULTS_DIR / AXIS_BOUNDS_NAME).is_file():
         return None
@@ -73,7 +75,7 @@ def axis_bounds_for_runs(project_dir: str | Path, runs: list[str]) -> bytes | No
     kept = filter_manifest_to_scenarios(loaded, runs) if isinstance(loaded, dict) else {}
     if not kept:
         return None
-    return json.dumps(kept, indent=2, sort_keys=True).encode("utf-8")
+    return json.dumps(manifest_document(kept), indent=2, sort_keys=True).encode("utf-8")
 
 
 def _path_replacements(project_dir: Path) -> list[tuple[str, str]]:

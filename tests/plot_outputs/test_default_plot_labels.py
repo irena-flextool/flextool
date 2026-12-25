@@ -111,3 +111,117 @@ def test_labels_have_balanced_parentheses() -> None:
     bad = [f"{where}: {x!r}" for where, _t, cfg in _configs() for x in _axis_labels(cfg)
            if x.count("(") != x.count(")")]
     assert not bad, "\n".join(bad)
+
+
+def test_the_value_axis_of_bars_has_a_label() -> None:
+    """The unit stands on the value axis: x of horizontal bars, y of vertical ones.  (The discount factors have none.)"""
+    bad = [where for where, table, cfg in _configs()
+           if not set("ti") & set(cfg["map_dimensions_for_plots"][1]) and table != "discountFactors_d_p"
+           and not cfg.get("ylabel" if cfg.get("bar_orientation") == "vertical" else "xlabel")]
+    assert not bad, "\n".join(bad)
+
+
+def test_the_configs_name_every_level_of_their_table() -> None:
+    """``map_dimensions_for_plots`` has one letter and one rule per row and column level of the table catalogue (a
+    comparison's has the scenario before the column levels; a table without column levels has one column)."""
+    from flextool.process_outputs._output_meta import OUTPUT_DIMS
+
+    bad = []
+    for where, table, cfg in _configs():
+        dims = OUTPUT_DIMS.get(table)
+        if dims is None:
+            continue
+        letters, rules = cfg["map_dimensions_for_plots"]
+        rows, columns = letters.split("_")
+        scenario = letters != dict((w, c) for w, _t, c in _configs())[where.removesuffix(" (comparison)")][
+            "map_dimensions_for_plots"][0]
+        if (len(rows), len(columns) - scenario) != (len(dims.rows), max(len(dims.columns), 1)) or len(
+                rules.replace("_", "")) != len(rows) + len(columns):
+            bad.append(f"{where}: {letters} {rules}, the table has {dims}")
+    assert not bad, "\n".join(bad)
+
+
+#: Levels with 'x' whose values a bar chart adds up on purpose: (table, level) -> why.
+_SUMMED_WITH_X = {
+    ("CO2_d", "scope"): "one label, the whole model",
+    ("process_co2_d_eee", "type"): "a process is a unit or a connection",
+    ("process_co2_d_eee", "commodity"): "the emissions of a process from all its fuels",
+    ("process_co2_d_eee", "node"): "the emissions of a process at all its nodes",
+}
+
+
+def _undrawn(rules: str) -> set[str]:
+    """The rule letters among *rules* that the chart draws nothing for, so that it could only add the labels up.  ('m', 'y' and 'z'
+    sum on purpose.)  A time chart draws files, subplots and either stack parts or lines; bars draw files, subplots, outer
+    labels and either bars side by side or stack parts."""
+    if set("ti") & set(rules):
+        return set("eg") | ({"l"} if "s" in rules else set())
+    return {"l"} | ({"s"} if "g" in rules else set())
+
+
+def test_every_level_is_drawn_or_summed_on_purpose() -> None:
+    """Bars and time charts, single plots and comparisons: the scenarios above all."""
+    from flextool.process_outputs._output_meta import OUTPUT_DIMS
+    from flextool.scenario_comparison.plan_union import derive_comparison_config
+
+    bad = []
+    for where, table, cfg in _configs():
+        if "(comparison)" in where:
+            continue
+        views = {"": cfg}
+        if cfg.get("scenario_rule") or "map_dimensions_for_plots" in (cfg.get("comparison_overrides") or {}):
+            views[" (comparison)"] = derive_comparison_config(cfg)
+        for view, shown in views.items():
+            letters, rules = shown["map_dimensions_for_plots"]
+            columns = [*OUTPUT_DIMS[table].columns] or [None]
+            if len(letters.split("_")[1]) > len(columns):
+                columns.insert(0, "scenario")
+            levels, rules = [*OUTPUT_DIMS[table].rows, *columns], rules.replace("_", "")
+            time_chart = bool(set("ti") & set(rules))
+            for level, rule in zip(levels, rules, strict=True):
+                on_purpose = time_chart or level in OUTPUT_DIMS[table].rows or (table, level) in _SUMMED_WITH_X
+                if rule in _undrawn(rules) or rule == "x" and not on_purpose:
+                    bad.append(f"{where}{view}: {rules}, nothing is drawn by {level} ('{rule}')")
+    assert not bad, "\n".join(bad)
+
+
+#: How the labels write the units of the table catalogue.
+_WRITTEN = {"MWh/h": "MW", "MWs": "MW·s", "Currency": "CUR", "Currency/MWh": "CUR/MWh", "Currency/t": "CUR/t"}
+#: Tables of counts, whose labels are words.
+_COUNTS = {"units", "units/a"}
+
+
+def _unit_of(label: str) -> str:
+    """The unit a label for MWh nodes states, as the catalogue writes it: ``MWh (annualized)`` is ``MWh/a``."""
+    from flextool.plot_outputs.unit_labels import fill_default
+
+    text = fill_default(label).replace(" / ", "/").replace("tCO2", "t").replace(" CO2", "")
+    unit = text.split(" (")[0].strip()
+    unit = _WRITTEN.get(unit, unit)
+    return f"{unit}/a" if "(annualized)" in text and not unit.endswith("/a") else unit
+
+
+def test_the_labels_state_the_unit_of_their_table() -> None:
+    """The value axis has the unit of the table catalogue ('y' over the periods: without the ``/a``), and the other axis
+    none.  Single plots and comparisons."""
+    from flextool.plot_outputs.config import default_ylabel_for
+    from flextool.scenario_comparison.plan_union import derive_comparison_config
+
+    bad = []
+    for where, table, cfg in _configs():
+        unit = default_ylabel_for(table)
+        if unit is None or unit in _COUNTS or "; " in unit or "(comparison)" in where:
+            continue
+        views = {"": cfg}
+        if cfg.get("scenario_rule") or "map_dimensions_for_plots" in (cfg.get("comparison_overrides") or {}):
+            views[" (comparison)"] = derive_comparison_config(cfg)
+        for view, shown in views.items():
+            rules = shown["map_dimensions_for_plots"][1]
+            on_y = bool(set("ti") & set(rules)) or shown.get("bar_orientation") == "vertical"
+            value, other = (shown.get(axis) for axis in (("ylabel", "xlabel") if on_y else ("xlabel", "ylabel")))
+            expected = unit.removesuffix("/a") if _period_rule(shown) == "y" else unit
+            if value is not None and _unit_of(value) != expected:
+                bad.append(f"{where}{view}: {value!r}, the table has {expected}")
+            if other is not None and _unit_of(other) in (unit, expected):
+                bad.append(f"{where}{view}: the unit {other!r} on the axis of the " + ("steps or bars" if on_y else "bars"))
+    assert not bad, "\n".join(bad)

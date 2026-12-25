@@ -23,6 +23,7 @@ from flextool.project_package import _common as pp_common
 from flextool.project_package import _import as pp_import
 from flextool import project_paths
 from flextool.cli import cmd_project_package as cli
+from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import frozen as fz
 
@@ -95,7 +96,7 @@ def workspace(tmp_path: Path, db_template: Path) -> dict:
     _run(project / "output_parquet" / "A_1", 1.0, T_OLD)
     _run(project / "output_parquet" / "B_2", 3.0, T_OLD)
     (project / "output_parquet" / "_axis_bounds.json").write_text(json.dumps({
-        "unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0], "B_2": [0.0, 6.0]}}}}), encoding="utf-8")
+        "plan_version": PLAN_SCHEMA_VERSION, "unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0], "B_2": [0.0, 6.0]}}}}), encoding="utf-8")
     config = tmp_path / "solver_config"
     config.mkdir()
     (config / "highs.opt").write_text("mip_rel_gap = 0.01\n", encoding="utf-8")
@@ -185,7 +186,7 @@ def test_results_exclusion_and_regenerated_parts(workspace: dict) -> None:
     assert "Proj/output_parquet/_axis_bounds.json" in names
     with zipfile.ZipFile(out) as zf:     # the left-out run's name and ranges do not travel
         bounds = json.loads(zf.read("Proj/output_parquet/_axis_bounds.json"))
-    assert bounds == {"unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0]}}}}
+    assert bounds == {"plan_version": PLAN_SCHEMA_VERSION, "unit_flow_dt": {"chunks": {"<untitled>": {"A_1": [0.0, 2.0]}}}}
     assert not any(n.startswith("Proj/output_parquet/B_2/") for n in names)
     assert not any(n.startswith(("Proj/results.sqlite", "Proj/output_csv", "Proj/work", "Proj/converted"))
                    for n in names)

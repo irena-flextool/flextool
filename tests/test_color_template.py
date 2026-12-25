@@ -416,7 +416,7 @@ class TestCostCategoryIntegration:
     falls back to the palette for unknown labels.
 
     This locks in the wiring between :class:`PlotConfig`,
-    :func:`_compute_bar_plan`, and the real shipped YAML.  It's the
+    :func:`~flextool.plot_outputs.plan.compute_live_plan`, and the real shipped YAML.  It's the
     canonical regression test for the cost color template.
     """
 
@@ -453,7 +453,7 @@ class TestCostCategoryIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         tpl = ct.load_color_template()
 
@@ -481,8 +481,8 @@ class TestCostCategoryIntegration:
             legend="shared",
             color_category="costs",
         )
-        plan = compute_live_plan(df, cfg, plot_name="Cost bars")
-        assert plan is not None, "compute_live_plan returned None"
+        plan = live_plan(df, cfg, plot_name="Cost bars")
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None, (
             "shared_color_map not populated; check legend='shared' path"
         )
@@ -507,7 +507,7 @@ class TestCostCategoryIntegration:
         import numpy as np
         import pandas as pd
 
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         df = pd.DataFrame(
             np.arange(6, dtype=float).reshape(3, 2),
@@ -522,15 +522,14 @@ class TestCostCategoryIntegration:
             legend="shared",
             # color_category intentionally unset
         )
-        plan = compute_live_plan(df, cfg, plot_name="Cost bars (no hint)")
+        plan = live_plan(df, cfg, plot_name="Cost bars (no hint)")
         assert plan is not None
         assert plan.shared_color_map is not None
 
         tab10 = plt.colormaps["tab10"].colors
-        # Both labels fall back to the palette (alphabetical: co2 then
-        # commodity_cost after sort inside _compute_bar_plan).
-        assert plan.shared_color_map["co2"] == tab10[0]
-        assert plan.shared_color_map["commodity_cost"] == tab10[1]
+        # Both labels take the palette in the order of the result table (FlexTool's own categories are not sorted).
+        assert plan.shared_color_map["commodity_cost"] == tab10[0]
+        assert plan.shared_color_map["co2"] == tab10[1]
 
 
 # ---------------------------------------------------------------------------
@@ -583,7 +582,7 @@ class TestNodeFlowsCategoryIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         tpl = ct.load_color_template()
 
@@ -613,8 +612,8 @@ class TestNodeFlowsCategoryIntegration:
             legend="shared",
             color_category="node_flows",
         )
-        plan = compute_live_plan(df, cfg, plot_name="Node flow bars")
-        assert plan is not None, "compute_live_plan returned None"
+        plan = live_plan(df, cfg, plot_name="Node flow bars")
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None, (
             "shared_color_map not populated; check legend='shared' path"
         )
@@ -721,7 +720,7 @@ class TestFlowGroupEntityClassIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         tpl = ct.load_color_template()
 
@@ -748,8 +747,8 @@ class TestFlowGroupEntityClassIntegration:
             legend="shared",
             color_entity_class="flowGroup",
         )
-        plan = compute_live_plan(df, cfg, plot_name="FlowGroup bars")
-        assert plan is not None, "compute_live_plan returned None"
+        plan = live_plan(df, cfg, plot_name="FlowGroup bars")
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None, (
             "shared_color_map not populated; check legend='shared' path"
         )
@@ -1074,7 +1073,7 @@ class TestNodeGroupFlowsPlanIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         # Custom template: entity colors for the two units (so from_unit
         # routes to them), plus the group-property specials.
@@ -1120,10 +1119,10 @@ class TestNodeGroupFlowsPlanIntegration:
             legend="shared",
             color_category="nodegroup_flows",
         )
-        plan = compute_live_plan(
+        plan = live_plan(
             df, cfg, plot_name="NodeGroup flows", color_path=color_yaml,
         )
-        assert plan is not None, "compute_live_plan returned None"
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None
 
         cmap = plan.shared_color_map
@@ -1188,18 +1187,16 @@ class TestTemplateLabelOrder:
 
 
 class TestOrderLabelsByTemplate:
-    def test_listed_first_then_alpha_tail(self):
+    def test_listed_first_then_the_others_as_given(self):
         tpl = {"categories": {"costs": {"b": 1, "a": 2, "c": 3}}}
         labels = ["z", "a", "y", "c", "b"]  # z,y not listed
         out = ct.order_labels_by_template(labels, tpl, category="costs")
-        # listed in file order b,a,c then unlisted alpha y,z
-        assert out == ["b", "a", "c", "y", "z"]
+        # listed in file order b,a,c then the unlisted ones as given
+        assert out == ["b", "a", "c", "z", "y"]
 
-    def test_no_section_falls_back_to_alpha(self):
+    def test_no_section_keeps_the_order_given(self):
         labels = ["c", "a", "b"]
-        assert ct.order_labels_by_template(labels, {}, category="costs") == [
-            "a", "b", "c",
-        ]
+        assert ct.order_labels_by_template(labels, {}, category="costs") == labels
 
     def test_entity_case_insensitive_returns_data_label(self):
         # File lists canonical 'Solar','Wind'; data labels differ in case.
@@ -1247,11 +1244,11 @@ class TestOrderLabelsByTemplate:
             "to_unitGroup | Solar",
         ]
 
-    def test_all_unlisted_is_pure_alpha(self):
+    def test_all_unlisted_keep_the_order_given(self):
         tpl = {"categories": {"costs": {"x": 1}}}
         labels = ["c", "a", "b"]
         assert ct.order_labels_by_template(labels, tpl, category="costs") == [
-            "a", "b", "c",
+            "c", "a", "b",
         ]
 
     def test_no_label_dropped_or_duplicated(self):

@@ -85,28 +85,49 @@ def test_a_failed_plot_plan_is_reported_and_the_other_outputs_are_written(solved
     """Before: one warning line, that result's plots missing in the viewer, the run successful."""
     import flextool.plot_outputs.plan as plan_mod
 
-    real = plan_mod.compute_plot_plans_for_result
+    real = plan_mod.config_plans
     failed: list[str] = []
 
-    def first_fails(df, key, *a, **k):
+    def first_fails(table, key, name, *a, **k):
         if not failed:
-            failed.append(key)
+            failed.extend((key, name))
             raise _Injected("injected failure")
-        return real(df, key, *a, **k)
+        return real(table, key, name, *a, **k)
 
-    monkeypatch.setattr(plan_mod, "compute_plot_plans_for_result", first_fails)
+    monkeypatch.setattr(plan_mod, "config_plans", first_fails)
     out = tmp_path / "out"
     with caplog.at_level(logging.ERROR), pytest.raises(ViewerFilesFailed) as info:
         _write(solved, out)
     key = failed[0]
-    assert [what for what, _ in info.value.failures] == [f"the plot plans of '{key}'"]
+    assert [what for what, _ in info.value.failures] == [f"the plot plan of '{key}', configuration '{failed[1]}'"]
     assert f"'{key}'" in str(info.value) and "injected failure" in str(info.value)
     assert any(f"'{key}'" in r.getMessage() and "injected failure" in r.getMessage()
                for r in caplog.records if r.levelno == logging.ERROR)
     # Everything else is written: the other plans, the CSVs.
     available = json.loads((_parquet_dir(out) / "plot_plans" / "_availability.json").read_text(encoding="utf-8"))
-    keys = {k for k, _ in available["available"]}
-    assert keys and key not in keys
+    pairs = {tuple(pair) for pair in available["available"]}
+    assert pairs and (key, failed[1]) not in pairs and any(k == key for k, _ in pairs)      # its other plots are there
+    assert "summary_solve.csv" in _csvs(out)
+
+
+def test_plans_that_cannot_be_saved_do_not_stop_the_images(solved, tmp_path, monkeypatch):
+    """The folder of an earlier run's plans has a locked file, and the value ranges cannot be written: both are reported, and
+    the image files and the CSVs of the run are there, in place of the earlier images."""
+    import flextool.plot_outputs.orchestrator as plot_orchestrator
+
+    monkeypatch.setattr(plot_orchestrator, "_empty_plan_dir", _raise)
+    monkeypatch.setattr(plot_orchestrator.ManifestAccumulator, "write", _raise)
+    out = tmp_path / "out"
+    images = out / "output_plots" / SCENARIO
+    images.mkdir(parents=True)
+    (images / "earlier.png").write_bytes(b"old")
+    (_parquet_dir(out) / "plot_plans").mkdir(parents=True)
+    with pytest.raises(ViewerFilesFailed) as info:
+        _write(solved, out, methods=("parquet", "plot", "csv"))
+    failed = [what for what, _ in info.value.failures]
+    assert len(failed) == 2 and "plot_plans" in failed[0] and "_axis_bounds.json" in failed[1]
+    drawn = {p.name for p in images.glob("*.png")}
+    assert drawn and "earlier.png" not in drawn
     assert "summary_solve.csv" in _csvs(out)
 
 
@@ -127,14 +148,13 @@ def test_failed_plot_plans_step_is_reported_and_the_other_outputs_are_written(so
 
 def test_a_failed_plot_plan_list_is_reported(tmp_path, monkeypatch):
     """The ``_availability.json`` write; a caller without a collector gets the failure raised at the end."""
-    import tempfile
+    import flextool.plot_outputs.orchestrator as plot_orchestrator
+    from tests._support.plot_figures import save_plans
 
-    from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-
-    monkeypatch.setattr(tempfile, "mkstemp", _raise)
+    monkeypatch.setattr(plot_orchestrator, "write_text_atomic", _raise)
     df = pd.DataFrame({"x": [1.0, 2.0]}, index=pd.Index(["a", "b"], name="t"))
     with pytest.raises(ViewerFilesFailed) as info:
-        compute_all_plot_plans({"rk": df}, {}, tmp_path / "comparison")
+        save_plans({"rk": df}, {}, tmp_path / "comparison")
     assert [what for what, _ in info.value.failures] == ["the plot plan list (_availability.json)"]
 
 
@@ -204,20 +224,20 @@ def test_a_results_database_that_fails_is_not_created(solved, tmp_path, monkeypa
 def test_comparison_plot_plan_failure_is_reported_after_the_other_files(solved, tmp_path, monkeypatch):
     from unittest.mock import patch
 
-    import flextool.plot_outputs.orchestrator as plot_orch
+    import flextool.scenario_comparison.orchestrator as comparison_orch
     from flextool.scenario_comparison.orchestrator import run
 
     out = tmp_path / "out"
     _write(solved, out, methods=("parquet",))
-    monkeypatch.setattr(plot_orch, "compute_all_plot_plans", _raise)
+    monkeypatch.setattr(comparison_orch, "compute_all_plot_plans", _raise)
     comparison = tmp_path / "comparison"
-    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes") as plots, \
+    with patch("flextool.scenario_comparison.orchestrator.write_plot_files") as plots, \
             pytest.raises(ViewerFilesFailed) as info:
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(OUTPUT_CONFIG),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
             dispatch_plots=False,
             scenario_folders={SCENARIO: str(out / "output_parquet")}, comparison_parquet_dir=str(comparison))
-    assert [what for what, _ in info.value.failures] == ["the plot plans"]
+    assert [what for what, _ in info.value.failures] == ["the plot plans and the image files"]
     assert info.value.context == "Scenario comparison"
     assert (comparison / "_metadata.json").is_file()
     assert plots.called
@@ -270,12 +290,12 @@ def test_the_run_command_fails_after_writing_the_results_when_a_plot_plan_fails(
         import flextool.plot_outputs.plan as plan_mod
         def _fail(df, key, *a, **k):
             raise RuntimeError("injected failure for " + key)
-        plan_mod.compute_plot_plans_for_result = _fail
+        plan_mod.config_plans = _fail
     """).replace("\n", "\n        ")
     proc = _cli_run(test_db_url, tmp_path, inject)
     assert proc.returncode == 3, proc.stdout + proc.stderr
     text = proc.stdout + proc.stderr
-    assert "the plot plans of '" in text and "injected failure for" in text
+    assert "the plot plan of '" in text and "injected failure for" in text
     assert "result viewer file(s) could not be written" in text
     assert (tmp_path / "out" / "output_csv" / SCENARIO / "summary_solve.csv").is_file()
     status = _status(tmp_path)

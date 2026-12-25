@@ -70,6 +70,7 @@ class _Viewer(ResultViewer):
         self._live_plan = None
         self._live_plan_key = None
         self._break_times_cache = {}
+        self._period_weights_cache = {}
         self._comparison_break_cache = {}
         self._start_var = _Var(0)
         self._duration_var = _Var(24)

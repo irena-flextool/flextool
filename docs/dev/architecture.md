@@ -598,20 +598,49 @@ extraction step.
 ### `flextool/plot_outputs/` — PNG / SVG plots and plot plans
 
 Static plots (lines, bars, stacked area) plus a persistence layer that
-saves precomputed *plot plans* (one parquet per result key) so the GUI's
+saves precomputed *plot plans* (a JSON + parquet pair per plot and file member) so the GUI's
 `ResultViewer` can re-render without recomputing pivots / pagination.
 
 | File | Purpose |
 |---|---|
-| `orchestrator.py` | `plot_dict_of_dataframes`, `prepare_plot_data`, `compute_all_plot_plans`. |
+| `orchestrator.py` | `compute_all_plot_plans` (every plan, computed once: saved for the viewer, returned for the images), `write_plot_files` (the image files, drawn from those plans). |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
-| `plan/` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_selectors`, `_render` (`build_figure_from_plan`), `_time_plan` / `_bar_plan` (the planners), `_compute` (per result). |
+| `plan/` | `config_plans`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_members` (the plans of a result, one per file member), `_time_plan` / `_bar_plan` (the planners), `_render` (`build_figure_from_plan`), `_compute` (saved and live plans, recolour). |
+| `long_table.py`, `dimension_rules.py`, `ordering.py` | A result as a long table (`read_wide_table` from its parquet file; the pandas results of a run through `process_outputs/_plot_frames.py`), the plot's rules applied to it, the one order of the labels. |
 | `plot_lines.py` | Line and stacked-area rendering. |
-| `plot_bars.py` / `plot_bars_detail.py` | Bar chart orchestration and rendering. |
+| `plot_bars.py` / `plot_bars_detail.py` | Bar figures: layout and axes; the bars of one subplot. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |
 | `color_template.py` | Stable color assignment across scenarios. |
-| `shared_manifest.py`, `plan_union.py` | Per-scenario plan availability + cross-scenario union. |
-| `perf.py` | Internal timing. |
+| `shared_manifest.py` | The value ranges of the plots across scenarios. |
+| `unit_labels.py` | Axis labels whose unit follows the nodes' `unit_of_measure`. |
+| `fit_area.py`, `plan_join.py` | The result viewer only: a plan fitted to its plot area, the files of an 'f' plot joined into one plan. |
+
+Rules that hold across these modules:
+
+- **One producer.** A plot is planned once (`compute_all_plot_plans`); the image files and the viewer both draw that
+  plan (`build_figure_from_plan`), so they show the same. The viewer computes a plan itself (`compute_live_plan`, the
+  same planners) for a comparison, for an edited order of the entities, and when no saved plan can be used.
+- **Polars inside.** The package does not import pandas (guard test). A table comes in from its parquet file or
+  through `process_outputs/_plot_frames.py`; an empty cell is null all the way, never 0.
+- **Order.** `ordering.py` alone orders labels: those listed in `plot_settings.yaml` (or `subplot_order`) first; then
+  periods, steps and solves in the order of the result table, FlexTool's own categories likewise, and entities
+  alphabetically without regard to case, numbers as numbers. Planners and renderers never sort.
+- **Compared scenarios** keep their own timelines, merged into one (`ordering.merged_rows`, through
+  `plan_union.RowMerges`): a common step has one place, a step that only some scenarios have stands at its place among
+  them; where the scenarios give no common order, the first seen comes first. The combined tables and the workbook of
+  a comparison use the same row order.
+- **Legends.** `legend_helpers.legends_shown` says which subplots have one: with `right`, the last of each row and every
+  one with other items than its neighbour. The layout functions reserve the room for them, on screen too (`fit_area`).
+- **Shared value axes.** `_axis_bounds.json` (`shared_manifest.py`) holds the ranges of each scenario's time plots by
+  subplot, with the items of a part of a split subplot, and the plan version. A plan's own range always counts; those of
+  the ticked scenarios widen it. A bound of the plot configuration (`axis_bounds`, also `shared`) wins over both.
+- **Failures cost what failed.** Each plot, plan and file is an item of `ViewerFailures`: logged at once, raised at the
+  end, after every other output is written.
+- **Units.** A label is a template filled from the nodes of each subplot; without a configured label the table's unit
+  stands on the value axis, and only where every drawn value has it.
+- **Saved plans have a version** (`PLAN_SCHEMA_VERSION`). Raise it when the saved form changes, or what a plan shows. A
+  plan with another version is ignored without a message, and the viewer computes the plot from the result table; the
+  file is replaced when the scenario's outputs are written again.
 
 ### `flextool/scenario_comparison/` — multi-scenario analysis
 
@@ -622,6 +651,8 @@ renders comparison plots.
 |---|---|
 | `data_models.py` | `TimeSeriesResults`, `DispatchMappings`. |
 | `db_reader.py` | Load scenario parquet files into `TimeSeriesResults`. |
+| `plan_union.py` | The comparison form of a plot configuration; the scenarios' tables side by side (`union_raw_data`) on the merged rows (`RowMerges`) for the plots. |
+| `step_frames.py` | Timeline gaps and drawn data of the pandas frames of the dispatch and ramp plots. |
 | `dispatch_mappings.py` | Load dispatch-mapping parquets. |
 | `config_builder.py` | Discover dispatch entity/scenario names + assign palette colors (seeded into `plot_settings.yaml`). |
 | `dispatch_data.py` / `dispatch_plots.py` | Per-scenario dispatch DataFrame prep and stacked-area rendering. |
@@ -811,7 +842,7 @@ from flextool.spinedb_backend import SpineDBBackend
 from flextool.process_inputs import TabularReader, write_to_flextool_input_db
 from flextool.process_outputs.write_outputs import write_outputs
 from flextool.process_outputs.process_results import post_process_results
-from flextool.plot_outputs import plot_dict_of_dataframes
+from flextool.plot_outputs import compute_all_plot_plans, write_plot_files
 from flextool.scenario_comparison import get_scenario_results
 from flextool.export_to_tabular import export_to_excel
 from flextool.update_flextool import (

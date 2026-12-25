@@ -357,9 +357,9 @@ def test_comparison_keeps_each_scenarios_units(tmp_path) -> None:
     a, b = tmp_path / "A_1", tmp_path / "B"
     meta.write_unit_context(str(a), UnitContext(node_units={"water": "m3"}))
     b.mkdir()
-    ctx = comparison_unit_context({"A_1": "x", "B": "y"}, [a, b])
+    ctx = comparison_unit_context({"A_1": a, "B": b})
     assert set(ctx) == {"A_1", "B"} and ctx["B"].is_default
-    assert unit_differences([], comparison_unit_context({"B": "y"}, [b])) == []
+    assert unit_differences([], comparison_unit_context({"B": b})) == []
     cols = pd.MultiIndex.from_tuples([("A_1", "water"), ("B", "water")], names=["scenario", "storage"])
     df = pd.DataFrame([[1.0, 2.0]], columns=cols, index=pd.MultiIndex.from_tuples([("p1", "t1")],
                                                                                   names=["period", "time"]))
@@ -410,7 +410,7 @@ def test_comparison_parquets_carry_units(tmp_path) -> None:
     df = pd.DataFrame([[1.0, 2.0]], columns=cols, index=pd.MultiIndex.from_tuples([("p1", "t1")],
                                                                                   names=["period", "time"]))
     col_meta, rows = comparison_column_units("storage_state_dt_e", df, comparison_unit_context(
-        {"A_1": "x", "B": "y"}, [a, b]))
+        {"A_1": a, "B": b}))
     assert rows is None
     path = tmp_path / "storage_state_dt_e.parquet"
     write_lean_parquet(df, path, column_metadata=col_meta)

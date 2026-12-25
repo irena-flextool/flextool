@@ -156,12 +156,12 @@ def test_a_removed_table_gets_one_w0407_naming_its_new_table(records) -> None:
 
 
 def test_a_removed_table_gets_only_w0407_and_the_other_plots_are_drawn(records, tmp_path) -> None:
-    from flextool.plot_outputs.orchestrator import plot_dict_of_dataframes
+    from tests._support.plot_figures import write_plots
 
     capacity = pd.DataFrame([[100.0, 50.0]], index=pd.Index(["p2020"], name="period"),
                             columns=pd.Index(["coal", "wind"], name="unit"))
-    plot_dict_of_dataframes({"unit_capacity_ed_p": capacity}, str(tmp_path), _user_plots(),
-                            active_settings=["default"])
+    write_plots({"unit_capacity_ed_p": capacity}, str(tmp_path), _user_plots(),
+                active_settings=["default"])
     messages = records()
     assert len(messages) == 1 and "W-0407" in messages[0], messages
     assert list(tmp_path.glob("*.png"))
@@ -171,11 +171,11 @@ def test_plots_of_results_the_run_did_not_write_are_left_out_with_a_debug_line_o
                                                                                    tmp_path) -> None:
     """A plot of a table the run did not write is normal (an output switched off, a feature the model does not
     have): no Note or warning line, only the debug log names it."""
-    from flextool.plot_outputs.orchestrator import plot_dict_of_dataframes
+    from tests._support.plot_figures import write_plots
 
     caplog.set_level(logging.DEBUG, logger="flextool.plot_outputs.orchestrator")
     plots = {"My unit capacity": _user_plots()["My unit capacity"]}
-    plot_dict_of_dataframes({}, str(tmp_path), plots, active_settings=["default"])
+    write_plots({}, str(tmp_path), plots, active_settings=["default"])
     assert records() == []
     debug = [r.getMessage() for r in caplog.records if r.name == "flextool.plot_outputs.orchestrator"]
     assert any("unit_capacity_ed_p" in m and "not plotted" in m for m in debug), debug

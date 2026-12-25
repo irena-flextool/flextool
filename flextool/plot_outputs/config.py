@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 # Dimension rule characters come from templates/default_plots.yaml and must remain unchanged.
@@ -12,6 +13,7 @@ DIMENSION_RULES: dict[str, str] = {
     'u': 'subplot (separate plot panel)',
     'l': 'line series',
     'f': 'file (separate file per member)',
+    'x': 'no role: a row level labels the bars, the values of a column level are added up',
     'm': 'merge (sum and collapse)',
     'a': 'average and collapse',
     'y': 'weight by years_represented, then sum and collapse (period row only)',
@@ -83,11 +85,10 @@ class PlotConfig:
     color_entity_class: str | None = None
 
     # --- Comparison-mode add-ons ---
-    # The unioned plan parquet at comparison-view time has the post-single-rules
-    # shape with `scenario` prepended as the outermost column-MultiIndex level.
+    # The compared scenarios' tables side by side have `scenario` as the outermost column level.
     # `scenario_rule` is the dim-rule character applied to that scenario level
     # when building the comparison PlotPlan (see
-    # flextool.scenario_comparison.plan_union.compute_comparison_plan_from_single).
+    # flextool.scenario_comparison.plan_union.derive_comparison_config).
     # Common choices: 'g' (grouped/coloured bars), 'l' (line series), 'u'
     # (subplot per scenario), 'f' (file per scenario), 's' (stack — rare).
     # When None, the config has no comparison rendering — comparison view
@@ -147,6 +148,32 @@ def default_axis_label_for(result_key: str, variant_letter: str | None = None) -
     return _unit_template(result_key, variant_letter) or unit
 
 
+#: The kinds of quantity (``_output_meta.Semantics``) that add up over periods and steps.
+_AMOUNTS = frozenset({"per_step", "per_period", "horizon", "discounted"})
+
+
+def drawn_axis_label_for(result_key: str, rules: Mapping[str, str]) -> str | None:
+    """The unit of the values that a plot with *rules* (level -> rule letter) draws from the table *result_key*, as
+    :func:`default_axis_label_for` writes it, or ``None`` when it is not certainly the unit of the table: a missing unit is
+    better than a wrong one.
+
+    A mean keeps the unit.  Amounts add up over anything; the sum of annual amounts over the periods is a total when each
+    counts the years it represents ('y'), and nothing with a unit when not; power and stocks add up over entities, not over
+    time; prices over nothing.  The columns of a mixed table have several units."""
+    from flextool.process_outputs._output_meta import result_key_summary
+
+    summary = result_key_summary(result_key)
+    if summary is None or "; " in summary[0]:
+        return None
+    unit, semantics, _ = summary
+    over_time = {rules[level] for level in ("period", "time") if level in rules}
+    if "y" in over_time:
+        return default_axis_label_for(result_key, "a") if unit.endswith("/a") else None
+    if "m" in over_time and semantics not in _AMOUNTS or "m" in rules.values() and semantics == "price":
+        return None
+    return default_axis_label_for(result_key)
+
+
 def _unit_template(result_key: str, variant_letter: str | None) -> str | None:
     """The unit template (``{A}/a``, ``{R}``) of a table whose unit follows its nodes' ``unit_of_measure``, so
     the default label is filled per subplot like the labels of ``default_plots.yaml``; ``None`` for a table
@@ -168,6 +195,20 @@ def _unit_template(result_key: str, variant_letter: str | None) -> str | None:
 def _is_single_config(d: dict) -> bool:
     """Return True if *d* is a single-plot config (has known field names), not a named-config dict."""
     return any(k in PLOT_FIELD_NAMES for k in d)
+
+
+def unknown_settings(setting: dict) -> list[str]:
+    """The names in the plot *setting* that no plot has (they are ignored)."""
+    return [name for name in setting if name not in PLOT_FIELD_NAMES and name != '_entry_name']
+
+
+def plot_config(setting: dict) -> PlotConfig:
+    """The raw plot *setting* as a :class:`PlotConfig`: its known fields (``axis_scale_min_max`` is an old name of
+    ``axis_bounds``), without ``variant``, which only names the plot."""
+    known = {name: value for name, value in setting.items() if name in PLOT_FIELD_NAMES and name != 'variant'}
+    if 'axis_scale_min_max' in known:
+        known.setdefault('axis_bounds', known.pop('axis_scale_min_max'))
+    return PlotConfig(**known)
 
 
 def _is_new_format_entry(d: dict) -> bool:

@@ -32,23 +32,24 @@ def _legend(fig) -> list[str]:
 
 
 def test_png_and_plan_order_the_stack_alike() -> None:
-    from flextool.plot_outputs.color_template import load_color_template
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
-    from flextool.plot_outputs.plot_lines import build_stack_figures
+    from tests._support.plot_figures import result_figures
+    from flextool.plot_outputs.plan import build_figure_from_plan
+    from tests._support.plot_figures import live_plan
 
     expected = ["From units", "From storages", "To storages", "To units"]
-    figs, _ = build_stack_figures(_frame(), "Node", "", [1], [0], color_template=load_color_template(),
-                                  category="node_flows")
-    assert _legend(figs[0][1]) == expected
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], color_category="node_flows", legend="all")
-    assert _legend(build_figure_from_plan(compute_live_plan(_frame(), cfg, "Node"), 0, (0, 2))) == expected
+    figs = result_figures(_frame(), cfg, "Node")
+    assert _legend(figs[0][1]) == expected
+    assert _legend(build_figure_from_plan(live_plan(_frame(), cfg, "Node"), 0, (0, 2))) == expected
 
 
 def test_shared_axis_bounds_sum_the_stack_of_each_subplot() -> None:
-    from flextool.plot_outputs.orchestrator import _resolve_shared_axis_bounds
+    from flextool.plot_outputs.config import PlotConfig
+    from tests._support.plot_figures import live_plan
 
-    assert _resolve_shared_axis_bounds(_frame(), "shared", [1], [0], True) == [(-10.0, 25.0)]
+    cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], axis_bounds="shared")
+    assert live_plan(_frame(), cfg, "Node").axis_bounds == [(-10.0, 25.0)]
 
 
 def test_a_project_file_without_the_section_takes_the_bundled_one() -> None:

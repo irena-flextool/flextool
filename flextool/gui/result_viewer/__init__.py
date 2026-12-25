@@ -9,12 +9,11 @@ the logger and the module-level helpers they share.
 from __future__ import annotations
 
 import tkinter as tk
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import ttk
 from typing import TYPE_CHECKING
-
-import pandas as pd
 
 from flextool import project_paths
 from flextool.gui.data_models import ProjectSettings
@@ -123,26 +122,15 @@ class ResultViewer(
         # save is currently scheduled.
         self._duration_save_after_id: str | None = None
 
-        # Caches for parquet pipeline.
-        #
-        # ``_parquet_cache_key`` is a free-form tuple (not a fixed
-        # ``(scenario, result_key)`` tuple) so
-        # both single-scenario reads and the comparison-mode lazy
-        # plan-parquet union can share the slot.  Concretely:
-        #
-        # * single mode key:    ``(scenario, result_key)``
-        # * comparison-union:   ``("_comparison_union", result_key,
-        #                         sub_config, viewer_scenarios_tuple)``
-        #
-        # ``_parquet_cache_df`` holds the unioned DataFrame so repeated
-        # renders for the same plot don't re-read the per-scenario plan
-        # parquets.  The key prefix disambiguates the two flavours so
-        # cache lookups never alias.
-        self._break_times_cache: "dict[str, pd.MultiIndex | None]" = {}
+        # Per scenario folder (and per set of compared ones): the timeline break steps, None without.
+        self._break_times_cache: dict[str, list[tuple[str, str]] | None] = {}
+        # Per tuple of scenario folders: the years each period represents (the 'y' / 'z' plot rules), None without.
+        self._period_weights_cache: dict = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
         self._unit_ctx_cache: dict = {}
-        self._parquet_cache_key: tuple = ("", "")
-        self._parquet_cache_df: pd.DataFrame | None = None
+        # The row orders merged for the comparison: the step tables and the period tables share one each.
+        from flextool.scenario_comparison.plan_union import RowMerges
+        self._row_merges = RowMerges(keep=2)
 
         # Live plan cache: PlotPlan computed from full data, reused across
         # slider changes.  Cleared on entry/variant/scenario change.
@@ -152,11 +140,9 @@ class ResultViewer(
         # One-shot flag: when set, the next single-mode render bypasses any
         # pre-computed DISK plot-plan and recomputes the live plan from the
         # freshly-read template.  Set by :meth:`_on_change_colors` after a
-        # color edit when the cached/disk plan cannot be recolored in place
-        # (e.g. a legacy disk plan written before the plan carried
-        # ``color_category`` / ``color_entity_class`` hints — an in-place
-        # rebuild there silently reverts to palette colors and ignores the
-        # edited ``plot_settings.yaml``).  Cleared once consumed.
+        # color edit when the plan shown cannot be recolored in place (it has
+        # no color hints, or the edit changed the order of its entities).
+        # Cleared once consumed.
         self._force_plan_recompute: bool = False
 
         # Cross-scenario axis-bounds manifest.  Loaded lazily on first
@@ -186,6 +172,10 @@ class ResultViewer(
         self._dispatch_mappings: DispatchMappings | None = None
         self._dispatch_results: TimeSeriesResults | None = None
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
+        # Per scenario folder: which results its dispatch data were read from (_results_stamp); and the dispatch frames
+        # shown last (_dispatch_frame).
+        self._dispatch_stamps: dict[str, dict[str, tuple[int, int]]] = {}
+        self._dispatch_frames: OrderedDict[tuple, tuple] = OrderedDict()
         # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
         # (_stable_dispatch_axes).
         self._dispatch_ylims: dict[tuple[str, str], tuple[float, float]] = {}
@@ -565,7 +555,6 @@ class ResultViewer(
             return
         if mode == "dispatch":
             # Re-populate dispatch tree (nodeGroups may differ per scenario)
-            self._dispatch_scenario = ""  # force reload
             self._populate_dispatch_tree()
             # The selected node group of this scenario, or the message that it has none (never the figure of
             # the scenario before).
@@ -642,18 +631,20 @@ class ResultViewer(
         # Clear caches that depend on scenario contents — both the
         # rebuild-and-no-rebuild paths benefit from a fresh slate.
         self._break_times_cache.clear()
+        self._period_weights_cache.clear()
         self._unit_ctx_cache.clear()
+        self._row_merges.clear()
         self._current_availability = set()
         self._clear_live_plan()
         self._dispatch_scenario = ""
+        self._dispatch_stamps.clear()
+        self._dispatch_frames.clear()
         self._dispatch_mappings = None
         self._dispatch_results = None
         self._dispatch_ylims.clear()
         self._dispatch_columns.clear()
         self._dispatch_node_iids.clear()
         self._plot_canvas._cache.clear()
-        self._parquet_cache_key = ("", "")
-        self._parquet_cache_df = None
         # Force the shared axis-bounds manifest to reload on the next
         # render — a batch run may have just rewritten it.
         self._axis_manifest = None

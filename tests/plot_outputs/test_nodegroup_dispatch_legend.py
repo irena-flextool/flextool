@@ -105,37 +105,47 @@ def test_each_group_flow_kind_reads_as_a_name(label, negative, text) -> None:
     assert composite_display_label(label, negative=negative) == text
 
 
-def test_png_legend_names_and_colors_are_distinct_in_a_panel_and_alike_across_panels() -> None:
-    from flextool.plot_outputs.plot_lines import build_stack_figures
+def _settings(tmp_path):
+    import yaml
 
-    figs, _ = build_stack_figures(_frame(), "NodeGroup dispatch", "", [1, 2], [0], legend_position="all",
-                                  color_template=_template(), category="nodegroup_flows")
+    path = tmp_path / "plot_settings.yaml"
+    path.write_text(yaml.safe_dump(_template(), sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _cfg():
+    from flextool.plot_outputs.config import PlotConfig
+
+    return PlotConfig(map_dimensions_for_plots=["dt_gpe", "tt_uss"], color_category="nodegroup_flows", legend="all")
+
+
+def test_png_legend_names_and_colors_are_distinct_in_a_panel_and_alike_across_panels(tmp_path) -> None:
+    from tests._support.plot_figures import result_figures
+
+    figs = result_figures(_frame(), _cfg(), "NodeGroup dispatch", color_path=_settings(tmp_path))
     ax1, ax2 = figs[0][1].axes[:2]
     _assert_colors(_legend_colors(ax1), EXPECTED_G1)
     _assert_colors(_legend_colors(ax2), {k: EXPECTED_G1[k] for k in ("PV", "b1 discharge", "Demand")})
 
 
 def test_result_viewer_plan_draws_the_same_legend(tmp_path) -> None:
-    import yaml
+    from flextool.plot_outputs.plan import build_figure_from_plan
+    from tests._support.plot_figures import live_plan
 
+    plan = live_plan(_frame(), _cfg(), "NodeGroup dispatch", color_path=_settings(tmp_path))
+    _assert_colors(_legend_colors(build_figure_from_plan(plan, 0, (0, 2)).axes[0]), EXPECTED_G1)
+
+
+def test_period_bars_use_the_names_and_colors(tmp_path) -> None:
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+    from flextool.plot_outputs.plan import build_figure_from_plan
+    from tests._support.plot_figures import live_plan
 
-    settings = tmp_path / "plot_settings.yaml"
-    settings.write_text(yaml.safe_dump(_template(), sort_keys=False), encoding="utf-8")
-    cfg = PlotConfig(map_dimensions_for_plots=["dt_gpe", "tt_uss"], color_category="nodegroup_flows", legend="all")
-    fig = build_figure_from_plan(compute_live_plan(_frame(), cfg, "NodeGroup dispatch", color_path=settings), 0,
-                                 (0, 2))
-    _assert_colors(_legend_colors(fig.axes[0]), EXPECTED_G1)
-
-
-def test_period_bars_use_the_names_and_colors() -> None:
-    from flextool.plot_outputs.plot_bars import build_bar_figures
-
-    df = _frame().groupby(level="period").sum()
-    figs, _ = build_bar_figures(df, "NodeGroup dispatch", "", [1, 2], [], sub_levels=[0], legend_position="all",
-                                bar_orientation="vertical", color_template=_template(), category="nodegroup_flows")
-    ax = figs[0][1].axes[0]
+    cfg = PlotConfig(map_dimensions_for_plots=["d_gpe", "b_uss"], color_category="nodegroup_flows", legend="all",
+                     bar_orientation="vertical")
+    plan = live_plan(_frame().groupby(level="period").sum(), cfg, "NodeGroup dispatch",
+                             color_path=_settings(tmp_path))
+    ax = build_figure_from_plan(plan).axes[0]
     assert ax.get_legend().get_title().get_text() == ""
     _assert_colors(_legend_colors(ax), EXPECTED_G1)
 

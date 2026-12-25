@@ -175,6 +175,93 @@
   project dialog), the how-to pages the GUI path to their databases, and `reading_results.md` which tables need a
   feature and where `summary_solve.csv` is.  A test checks that every bold control name of the GUI page and the
   tutorial is in the window.
+- Plots that weight periods by the years they represent (the totals over periods, the averages over periods; rules
+  `y` and `z`) are weighted in the result viewer's comparison mode, and in single mode when the viewer computes a
+  plot itself (a result without its saved plot plan, or after a colour edit).  Before, the viewer took every period
+  as one year there: a total over periods representing 2 and 3 years showed 10 + 20 = 30 instead of
+  10 × 2 + 20 × 3 = 80.  The PNG files were weighted, except that in a scenario comparison an average over periods
+  divided every scenario by the first scenario's years: a scenario whose periods represent other years than the
+  first one's got a wrong average in the comparison plots.  Both since 4.0.
+- **Some scenario comparison plots showed the sum of the scenarios as if it were one result.**  If you took numbers from
+  one of these pictures (PNG or result viewer), or from the plotted-data CSV files marked below, check them:
+  - *Connection rightward* and *Connection rightward total*: one bar for all scenarios (for example 34.0 million MWh for
+    one scenario's 31.1 and another's 3.0).  The plotted-data CSV had the scenarios apart.
+  - *NodeGroup inertia of unit flows* and *NodeGroup inertia of unit flows weekly avg*: one stack, in which each unit's
+    area was its sum over the scenarios.  The plotted-data CSV had the same sums.
+  - *Reserve from process to node*: one stack, in which each reserve's area was its sum over the scenarios.  The
+    plotted-data CSV had the same sums.
+  - *Reserve from process to node weekly avg*: one line for each reserve, its sum over the scenarios.  The plotted-data
+    CSV had the same sums.
+  - *Extras VRE potential weekly avg*: one line for each unit, its sum over the scenarios.  The plotted-data CSV had the
+    same sums.
+
+  Each scenario has its own bars, subplot or line now, and its own columns or rows in the plotted-data CSV files.  The
+  result tables and the comparison workbook always had the scenarios apart.
+- Many plots stated a wrong unit or had it on the wrong axis.  In comparisons, *Violation of capacity margin* said MWh
+  for MW, and the hourly and weekly plots of unit, storage and node flows, curtailment and connection losses said MWh for
+  power (now MWh/h).  In comparisons and single plots alike, the hourly and weekly plots of loss of load, excess load and
+  the other slacks had the unit on the time axis (those of nodes and of non-synchronous sources also said MWh), the
+  node balance bars had it beside the node names, the hourly *NodeGroup inflow* said MWh/h for MWh, and the ramp plots
+  MW/h for the change in MW from step to step.  *Extras annuity of entities* (a debug plot) said CUR/MW/a; its values are
+  the cost per MW over the lifetime, CUR/MW, as its result table says.
+- *Costs discounted* of one scenario shows its cost categories as a stack; it was one bar without categories, labelled `0`.
+- Periods and time steps whose names sort differently as text (`p10` before `p2`, `t10` before `t2`) stood in text order
+  in some plots, such as the weekly averages, which then averaged steps that do not follow each other.
+- In a plot with one file per node group (*NodeGroup indicators*), a scenario has the same colour in every file.
+- The shared legend of a stacked plot lists the items in the order they are stacked.
+- In a plot with one legend at the end of each row of subplots, a subplot that shows other items than its neighbour, as
+  the parts of a split plot do (*Loss of load* or *Connection losses* with many nodes or connections), has its own
+  legend.  Before, its lines or bars had no legend, or seemed to belong to the neighbour's, which had the same
+  colours.  Legends no longer overlap, reach over the edge of the picture, or cover the end of the last label
+  on a value or time axis (`4,000,000`).
+- In a stacked time plot, an item with positive and negative values has the colour of the legend on both sides of zero.
+- The value axis of a time plot in the result viewer always holds all that is drawn.  Lines could be outside it when a
+  part of a split plot showed other items than the scenario results it shared its axis with.
+- The result viewer draws time plots with the value axis that the plot configuration sets (`axis_bounds`), as the PNG
+  files do: the percent subplots of *NodeGroup indicators* from 0 to 100 %, and one axis for all subplots with `shared`
+  (*Costs line-plot* in a comparison).  Before, each subplot had the range of its own data.  Where a small viewer shows
+  the subplots on several pages, a unit or a tick format that is set for each subplot stays with its subplot.
+- With `multiply_by`, `axis_bounds: shared` is the range of the multiplied values.
+- A bar plot leaves the place empty where a value is not known, such as the capacity factor of a unit without
+  capacity; its plotted-data CSV said 0 when the plot sums or averages over the periods.
+- The parts of a split plot without subplot titles are called `1/2`, `2/2`; they were called `None_1`, `None_2` or had no
+  title.
+- A plot that cannot be drawn, for example because of an error in your own plot configuration, no longer stops the other
+  plots and the CSV and Excel files, in a run or in a scenario comparison; the log names it, and the run ends as failed.
+  So with the dispatch and ramp plots of a comparison, each named with its scenario and node group.
+  The same holds for an old image that cannot be deleted because another program has it open: the log names it when it
+  stays beside the new ones.  A failure to write the value ranges that the scenarios' plots share
+  (`_axis_bounds.json`) is reported too; it was only a line in the log.
+- A scenario comparison matches the dimensions of the scenarios' tables by name when they come in another order, as they
+  can in results of different FlexTool versions; before, they were matched by position.  A scenario whose table has
+  another number of dimensions is left out; a line under the title of the plot and the end of the comparison say so.
+- A scenario that is not ticked in the result viewer's comparison is hidden in *Costs discounted* too.
+- `costs_discounted.csv` calls its one value column `value`, as do its entries in `units.csv` and `datapackage.json` and
+  the workbook.  It was called `0` in the CSV files (in files written again from the parquet files, by the scenario's
+  name), and in the workbook of a run with plots.
+
+### Improvements
+- Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a
+  comparison of four scenarios in 36 s instead of 41 s.  Each plot is computed once, for the image file and the
+  result viewer alike.
+- In the result viewer's Dispatch mode, a node or node group that was shown before comes back faster (0.08 s instead of
+  0.12 s), and so does a move of the time window.
+- Bar plots write "0" where a result is exactly zero and leave the place blank where there is no value.  A value label
+  no longer rounds a small value to zero (`0.10%` instead of `0%`), and writes a very small one as `1e-17`.
+- The result viewer shows what the image files had: `(1/2)` in the title of a time plot with several files, and the unit
+  of the weekly costs.
+- In your own plot configuration, a role that the chart does not draw (`l` in a bar plot, `g` or `e` in a time plot)
+  leaves the plot out with a warning that names the dimension.  Before, the values were added up without a word; use
+  `m` for a sum you want.
+- `docs/results.md` describes the order of the labels in plots, and what "0" and a blank place mean.
+- Python library: `flextool.plot_outputs.plot_dict_of_dataframes` is replaced by `compute_all_plot_plans`, which computes
+  the plots, and `write_plot_files`, which draws the image files.
+- Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
+  scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
+  byte), so a change of the plotting code shows every plot it changes.
+- **Add → Add outside input file to the project (reference only, not copied)** copies a file of FlexTool's
+  `templates` folder into the project and says so, so that editing the input source does not change FlexTool's own
+  template.  Other files are referenced as before, and so are the templates a project already references.
 
 ## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
 

@@ -125,6 +125,17 @@ python tools/lp_snapshot.py compare --against-current --canonical _audit_reports
 python tools/lp_snapshot.py current --install _audit_reports/lp_new                         # then keep it as current
 ```
 
+### Plot snapshot gate (plot code)
+
+A change to `flextool/plot_outputs/` or its consumers that should not change the plots is checked with `tools/plot_snapshot.py`: it runs a fixed set of fixtures and scenario comparisons and keeps every plot plan (in a form that does not depend on how plans are stored), PNG and plot-data CSV. `compare` checks the plans within `rtol 1e-12` and in the order they are drawn, the PNGs pixel by pixel and the CSVs byte by byte, and writes a picture of the differing pixels. Each difference gets its kind: content, palette (colours moved with the legend order) or order. For the comparisons it also keeps the plans the result viewer computes in memory. The solved results are kept with the snapshot, so the snapshot after the change needs no solver.
+
+```bash
+python tools/plot_snapshot.py snapshot _audit_reports/plots_base                                               # before the change
+python tools/plot_snapshot.py snapshot _audit_reports/plots_new --solved _audit_reports/plots_base/solved      # after
+python tools/plot_snapshot.py compare _audit_reports/plots_base _audit_reports/plots_new
+python tools/plot_snapshot.py order _audit_reports/plots_new   # where the plots break the ordering rule of labels
+```
+
 ### Shape-equivalence tests for parameters
 
 A parameter that accepts more than one shape (constant, period map, time map, period×time, stochastic) must have a test that a constant and the equivalent map produce the same model — in a single solve, a rolling solve and a stochastic solve. Most shape bugs found so far (a constant silently dropped, a map on one entity wiping another entity's value, period values lost in rolls or branch periods) would have been caught by this one test type.
