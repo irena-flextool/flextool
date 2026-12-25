@@ -129,12 +129,6 @@ def test_foo(scenario_workdir):
     # work is a Path to a populated workdir with input/output CSVs.
 ```
 
-The two `tests/engine/data/work_<scenario>/` directories that
-survive after Stage 4 (`work_lh2_three_region`, `work_test_a_lot`)
-hold only a single `golden_obj.json` golden objective each. No
-migrated test depends on the gitignored bulk CSV snapshot pattern;
-the entry stays on `.gitignore` for back-compat only.
-
 ### `extend_tests_fixture` — agent-friendly append-only edits
 
 `flextool.update_flextool.extend_tests_fixture` is a YAML-delta

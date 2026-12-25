@@ -125,9 +125,7 @@ def test_invest_chain_objective_matches_golden(invest_chain_steps):
 
     The cascade's terminal sub-solve produces the full-horizon dispatch
     objective; the invest sub-solve's objective is a different number
-    (the investment + first-week dispatch) and is covered by the
-    per-sub-solve parquet test in
-    ``test_flex_5weeks_invest_fullYear_dispatch_coal_wind_per_sub_solve.py``.
+    (the investment + first-week dispatch).
     """
     last = next(reversed(invest_chain_steps.values()))
     assert last.solution is not None and last.solution.optimal, (

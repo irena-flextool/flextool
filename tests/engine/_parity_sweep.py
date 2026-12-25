@@ -1,15 +1,8 @@
-"""Curated parity-sweep case list for engine cluster tests.
+"""The scenarios of the opt-in sweep in ``test_orchestration.py``.
 
-Replaces the legacy disk-discovery functions in
-``test_arithmetic_cluster.py``, ``test_block_cluster.py``,
-``test_npv_cluster.py``,
-``test_profile_cluster.py``, and the opt-in sweep in
-``test_orchestration.py``.  Each entry is
-``(legacy_workdir_dirname, scenario_name, db_fixture)``:
+Each entry is ``(legacy_workdir_dirname, scenario_name, db_fixture)``:
 
-- ``legacy_workdir_dirname`` — preserved as a stable test ID so historical
-  xfail keys (e.g. ``("work_delay_source_coef", "p_penalty_up")``) keep
-  matching.
+- ``legacy_workdir_dirname`` — the test ID.
 - ``scenario_name`` — passed to :func:`scenario_workdir` to build the
   workdir on demand.
 - ``db_fixture`` — the ``db_fixture`` keyword arg to

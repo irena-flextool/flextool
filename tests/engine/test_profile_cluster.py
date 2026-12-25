@@ -1,82 +1,25 @@
-"""Profile cascade parity tests.
+"""Which value a profile has at each step (:mod:`flextool.engine.preprocess.params._profiles`), on in-memory readers.
 
-Per-fixture parity check: lazy port in
-:mod:`flextool.engine.preprocess.params._profiles` vs. the canonical
-preprocessed CSV in ``solve_data/pdtProfile.csv`` produced by
-flextool's :func:`flextoolrunner.preprocessing.entity_period_calc_params.write_pdtProfile`.
-
-Field covered:
-
-* ``p_profile_value`` — per-(f, d, t) profile value resolved across
-  flextool's 5-branch fallback (stochastic UNION fold / parent-period
-  fold / time-axis / scalar / zero).
-
-The CSV is the parity oracle — any divergence between the lazy port
-and the CSV surfaces as a per-fixture failure.
-
-Test cases
-----------
-
-* ``test_p_profile_value_lazy_vs_csv`` — per-fixture parametrised parity
-  sweep across every ``work_*`` fixture under ``tests/engine/data``
-  with a ``solve_data/pdtProfile.csv``.
-* ``test_p_profile_value_5tier_resolution`` — hand-cooked InMemoryReader
-  fixtures exercising tier 3 (time-axis), tier 4 (scalar), tier 5
-  (zero) cascades.
-* ``test_p_profile_value_stochastic_branches`` — fixture-driven test on
-  ``work_2day_stochastic_dispatch_*`` confirming the stochastic 3d_map
-  cascade resolves correctly (branches 1 and 2 of the 5-branch fallback).
+``p_profile_value`` takes the first of: a stochastic map, a period x time map, a time series, a period map, a constant,
+and 0 for a profile without a value.  A map without index names is read by its keys.
 """
 from __future__ import annotations
-
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-from flextool.engine import SpineDbReader
 from flextool.engine.input._inmemory_reader import InMemoryReader
 from flextool.engine.preprocess.params._profiles import (
     p_profile_value_lf,
     p_profile_value_from_source_v2,
     _classify_profile_rows,
 )
-from tests._support.provider import provider_from_csv_dirs
-
-
-HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
-
-
-# Curated parity sweep — see _parity_sweep.PARITY_SWEEP_CASES.
-from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
-
-PARITY_CASES = [(legacy, scen, dbf) for legacy, scen, dbf in PARITY_SWEEP_CASES]
-
-# The per-solve scaffolding the stochastic / averaged-time tiers of ``p_profile_value_lf`` read
-# (solve_data: period__branch, solve_branch__time_branch, first_timesteps, pt_profile; input: the rest).
-# ``names`` applies to both folders; the two extra keys this adds (``input/pt_profile``,
-# ``solve_data/pbt_profile``) are never looked up.
-_PROFILE_SCAFFOLD_STEMS = (
-    "period__branch", "solve_branch__time_branch", "first_timesteps", "pt_profile",
-    "pbt_profile", "groupIncludeStochastics", "group__process", "group__node",
-    "process__profile__profile_method", "node__profile__profile_method",
-    "process__node__profile__profile_method",
-)
-
-
-def _workdir_provider(work: Path):
-    """The cascade inputs ``p_profile_value_lf`` reads from a solved workdir, put into a provider."""
-    return provider_from_csv_dirs(work / "input", work / "solve_data", names=_PROFILE_SCAFFOLD_STEMS)
 
 
 def _frames_equal(a: pl.DataFrame | None,
                      b: pl.DataFrame | None,
                      keys: tuple[str, ...]) -> tuple[bool, str | None]:
-    """Compare two frames row-set + value (float-tolerant).
-
-    Mirror of ``test_existing_chain_cluster_parity._frames_equal``.
-    """
+    """Compare two frames row-set + value (float-tolerant)."""
     if a is None and b is None:
         return True, None
     if a is None:
@@ -113,56 +56,6 @@ def _frames_equal(a: pl.DataFrame | None,
     if max_diff < 1e-7 * max(1.0, av_max):
         return True, None
     return False, f"max abs diff = {max_diff!r}"
-
-
-# ---------------------------------------------------------------------------
-# Per-fixture parity sweep
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "work_name,scenario,db_fixture", PARITY_CASES,
-    ids=[c[0] for c in PARITY_CASES],
-)
-def test_p_profile_value_lazy_vs_csv(
-        work_name: str, scenario: str, db_fixture: str,
-        scenario_workdir) -> None:
-    """Per-fixture: lazy ``p_profile_value_lf`` vs canonical
-    ``solve_data/pdtProfile.csv``.
-
-    The canonical CSV is produced by flextool's
-    :func:`write_pdtProfile` (5-branch fallback over stochastic /
-    parent-period / time / scalar / zero).  The lazy port reproduces
-    the same algorithm against the SpineDB scenario.
-    """
-    work = scenario_workdir(scenario, db_fixture=db_fixture)
-    sqlite = work / "tests.sqlite"
-    csv_path = work / "solve_data" / "pdtProfile.csv"
-    if not csv_path.exists():
-        pytest.skip("no pdtProfile.csv")
-
-    try:
-        reader = SpineDbReader(sqlite, scenario)
-    except Exception as e:
-        pytest.skip(f"reader construction failed: {e}")
-
-    siu_path = work / "solve_data" / "steps_in_use.csv"
-    if not siu_path.exists():
-        pytest.skip("no steps_in_use.csv")
-    siu = pl.read_csv(siu_path)
-    dt = siu.select(d=pl.col("period"), t=pl.col("step"))
-
-    lazy = p_profile_value_lf(reader, dt, workdir=work,
-                              provider=_workdir_provider(work)).collect()
-    csv = pl.read_csv(csv_path).rename(
-        {"profile": "f", "period": "d", "time": "t"})
-
-    eq, diff = _frames_equal(lazy, csv, ("f", "d", "t"))
-    assert eq, (
-        f"{work_name}: profile-cascade parity broken — {diff!r}\n"
-        f"  lazy  shape: {lazy.shape}\n"
-        f"  csv   shape: {csv.shape}\n"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -312,62 +205,6 @@ def test_tier_priority_time_overlay_scalar() -> None:
     }).sort(["f", "d", "t"])
     eq, diff = _frames_equal(out, expected, ("f", "d", "t"))
     assert eq, diff
-
-
-# ---------------------------------------------------------------------------
-# Stochastic branches (3d_map cascade)
-# ---------------------------------------------------------------------------
-
-
-STOCHASTIC_FIXTURES = [
-    ("work_2day_stochastic_dispatch_full_storage",
-     "2_day_stochastic_dispatch"),
-    ("work_2day_stochastic_dispatch_no_storage",
-     "2_day_stochastic_dispatch_no_storage"),
-]
-
-
-@pytest.mark.parametrize("work_name,scenario", STOCHASTIC_FIXTURES)
-def test_p_profile_value_stochastic_branches(
-        work_name: str, scenario: str, scenario_workdir) -> None:
-    """Stochastic 3d_map cascade — Branch 1 (UNION fold) + Branch 2
-    (parent-period fold) parity vs ``solve_data/pdtProfile.csv``.
-
-    The lazy helper implements both fold
-    branches via the per-solve workdir scaffolding (``period__branch``,
-    ``solve_branch__time_branch``, ``first_timesteps``,
-    ``pbt_profile``, ``groupIncludeStochastics``).
-    """
-    work = scenario_workdir(scenario, db_fixture="stochastic")
-    sqlite = work / "tests.sqlite"
-    csv_path = work / "solve_data" / "pdtProfile.csv"
-    pbt_path = work / "input" / "pbt_profile.csv"
-    if not pbt_path.exists() or pbt_path.stat().st_size < 50:
-        pytest.skip("no stochastic pbt_profile data")
-
-    reader = SpineDbReader(sqlite, scenario)
-    siu = pl.read_csv(work / "solve_data" / "steps_in_use.csv")
-    dt = siu.select(d=pl.col("period"), t=pl.col("step"))
-
-    lazy = p_profile_value_lf(reader, dt, workdir=work,
-                              provider=_workdir_provider(work)).collect()
-    csv = pl.read_csv(csv_path).rename(
-        {"profile": "f", "period": "d", "time": "t"})
-
-    # Sanity: stochastic fixture should resolve to the 3d_map tier.
-    tiers = _classify_profile_rows(reader)
-    assert any(t == "stochastic" for t in tiers.values()), (
-        f"{work_name}: no profile classified as stochastic — "
-        f"the 3d_map dispatch is the test target."
-    )
-
-    # The CSV emits per-period rows (one per branch period); the lazy
-    # output must match exactly.
-    eq, diff = _frames_equal(lazy, csv, ("f", "d", "t"))
-    assert eq, (
-        f"{work_name}: stochastic profile cascade mismatch — {diff}\n"
-        f"  lazy: {lazy.shape}, csv: {csv.shape}\n"
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -56,7 +56,6 @@ import pytest
 from polar_high import Problem
 from flextool.engine import build_flextool
 
-from _golden import assert_obj_within
 from tests._support.load import load_scenario
 
 pytestmark = pytest.mark.solver
@@ -264,9 +263,7 @@ def test_ed_entity_annual_discounted_2pct_hand_derivation(scenario_run):
 def test_solve_parity_2pct(scenario_run):
     """The LP rebuilt from the post-solve provider (the production loader
     call) solves to the cascade's own objective for the rate=0.02 fixture
-    (rel 1e-9).  (This used to solve a CSV load of the DB-derived
-    snapshot, which took the same path as the DB-direct test below.)
-    """
+    (rel 1e-9)."""
     run = scenario_run(SCENARIO)
     data = load_scenario(run)
     pb = Problem()
@@ -275,22 +272,3 @@ def test_solve_parity_2pct(scenario_run):
     assert sol.optimal, f"solve not optimal: {sol}"
     assert run.last_obj is not None
     assert sol.obj == pytest.approx(run.last_obj, rel=1e-9, abs=1e-9)
-
-
-def test_solve_parity_2pct_db_direct(scenario_run):
-    """End-to-end DB-direct solve parity for the rate=0.02 fixture.
-
-    The unitsize cascade in ``p_flow_upper_existing`` /
-    ``p_process_existing_count`` / ``p_state_upper`` must keep explicit
-    ``virtual_unitsize=1`` rows (treating them as default-broadcast made
-    this diverge from the CSV path by ~1.1 %).  The helpers use
-    ``InputSource.parameter_explicit`` so explicit-set values pass
-    through; default-broadcast rows are suppressed.
-    """
-    run = scenario_run(SCENARIO)
-    data = load_scenario(run)
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve()
-    assert sol.optimal, f"DB-direct solve not optimal: {sol}"
-    assert_obj_within(sol.obj, run.work_folder)

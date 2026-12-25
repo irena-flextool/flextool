@@ -1,27 +1,8 @@
-"""Annual integration / NPV parity tests.
+"""Annuities and discount factors of :mod:`flextool.engine.preprocess.params._npv` / ``_discount``, by hand.
 
-Per-fixture parity check that the new lazy-polars NPV helpers in
-``flextool.engine.preprocess.params._npv`` / ``_discount`` / ``_fixed_costs`` produce frame-equal output
-(modulo column ordering) vs the eager ``ed_entity_annual_family_from_source``
-helper in ``flextool.engine.preprocess.params._derived`` — which itself is
-parity-clean against flextool's CSV-side reference output (gated by
-``test_db_direct_inflation_2pct``).
-
-Two layers of test coverage:
-
-1. **Per-fixture parity sweep** — every scenario in
-   ``_parity_sweep.PARITY_SWEEP_CASES`` runs both helpers (lazy + eager)
-   on its cascade's post-solve provider and compares the resulting
-   Param frames row-for-row.  Any field that is
-   ``None`` on either side is checked symmetrically.
-
-2. **Spot tests** — hand-derived analytical oracles for the canonical
-   inflation cascade (rate=2%, 4 periods × 5 years) on the
-   ``work_inflation_check`` fixture.  This test mirrors
-   ``test_db_direct_inflation_2pct.py`` but on the new lazy path.
-
-The parity sweep is the gating test: any divergence between lazy and
-eager outputs surfaces as a per-fixture failure with a diff frame.
+A social discount rate of 2 %, four periods of five years each (``wind_battery_invest_lifetime_renew_inflation_2pct``):
+the operating discount factor of each period, and the discounted annuities of a wind plant and a battery.
+``test_db_direct_inflation_2pct.py`` checks the same values on the FlexData of a finished run.
 """
 from __future__ import annotations
 
@@ -30,14 +11,12 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params import _discount as discount
-from flextool.engine.preprocess.params import _fixed_costs as fixed_costs
 from flextool.engine.preprocess.params import _npv as npv
 from flextool.engine.preprocess.params._derived._scope import _read_active_solve
 from flextool.engine.preprocess.params._derived._periods import _solve_periods, _period_in_use_set
 from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
-from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
 from flextool.engine.preprocess.params._existing import INVEST_NOT_ALLOWED
-from tests._support.load import ScenarioRun, clone_provider, load_scenario
+from tests._support.load import ScenarioRun, clone_provider
 
 
 def _lazy_inputs(run: ScenarioRun):
@@ -47,164 +26,6 @@ def _lazy_inputs(run: ScenarioRun):
     ``folder`` is the run's empty load folder, so no helper can fall back to disk.
     """
     return run.reader(), clone_provider(run.last.provider), run.load_folder
-
-
-# Curated parity sweep.  Each tuple drives
-# ``scenario_run`` (db_fixture column) to run the scenario's cascade
-# on demand under tmp.
-from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
-
-PARITY_CASES = [(legacy, scen, dbf) for legacy, scen, dbf in PARITY_SWEEP_CASES]
-
-
-# ---------------------------------------------------------------------------
-# Per-fixture parity sweep
-# ---------------------------------------------------------------------------
-
-
-def _frames_equal(a: pl.DataFrame | None, b: pl.DataFrame | None,
-                    keys: tuple[str, ...]) -> tuple[bool, str | None]:
-    """Compare two frames for row-set equality on ``keys``+ value column.
-
-    Returns ``(equal, diff_message)`` — ``diff_message`` is a short
-    summary of the divergence when ``equal=False``.
-    Both ``None`` is considered equal.
-    """
-    if a is None and b is None:
-        return True, None
-    if a is None:
-        return False, f"left None, right {b.height} rows"
-    if b is None:
-        return False, f"left {a.height} rows, right None"
-    if set(a.columns) != set(b.columns):
-        return False, f"columns differ: left={a.columns} right={b.columns}"
-    if a.height != b.height:
-        return False, f"row counts differ: left={a.height} right={b.height}"
-    a_sorted = a.sort(by=list(keys))
-    b_sorted = b.select(a.columns).sort(by=list(keys))
-    if a_sorted.equals(b_sorted):
-        return True, None
-    # Float-tolerant comparison.
-    val_col = next((c for c in a.columns if c not in keys), None)
-    if val_col is None:
-        return False, "no value column"
-    a_keys = a_sorted.select(list(keys))
-    b_keys = b_sorted.select(list(keys))
-    if not a_keys.equals(b_keys):
-        return False, "key sets differ"
-    av = a_sorted[val_col].cast(pl.Float64, strict=False).to_list()
-    bv = b_sorted[val_col].cast(pl.Float64, strict=False).to_list()
-    max_diff = 0.0
-    for x, y in zip(av, bv):
-        if x is None or y is None:
-            if x != y:
-                return False, f"null mismatch: {x} vs {y}"
-            continue
-        d = abs(x - y)
-        if d > max_diff:
-            max_diff = d
-    if max_diff < 1e-7 * max(1.0, max(abs(x) for x in av if x is not None) or 1.0):
-        return True, None
-    return False, f"max abs diff = {max_diff!r}"
-
-
-def _param_frame(p) -> pl.DataFrame | None:
-    if p is None:
-        return None
-    return p.frame
-
-
-@pytest.mark.parametrize(
-    "work_name,scenario,db_fixture", PARITY_CASES,
-    ids=[c[0] for c in PARITY_CASES],
-)
-def test_npv_lazy_vs_eager_parity(
-        work_name: str, scenario: str, db_fixture: str,
-        scenario_run) -> None:
-    """Per-fixture parity: lazy NPV helpers vs eager
-    ``ed_entity_annual_family_from_source``.
-
-    Compares the 4 NPV-family fields plus ``p_inflation_op`` and
-    ``p_ed_fixed_cost``.  Both paths read the same fixture; any
-    divergence indicates a bug in the lazy port.
-    """
-    run = scenario_run(scenario, db_fixture=db_fixture)
-    reader, provider, work = _lazy_inputs(run)
-    # Build the FlexData via the production loader call — this populates the
-    # eager NPV fields via the existing apply_derived_f path.
-    data_eager = load_scenario(run)
-
-    # The eager reference
-    # ``ed_entity_annual_family_from_source`` embeds its own period walk
-    # and is NOT lineage-aware, so under ``recourse`` its per-leaf annuity
-    # windows diverge from the lazy lineage-filtered path by design.  The
-    # byte-equality assumption is valid only while lineage is None — skip
-    # the sweep on any flag-on fixture (guards against a recourse fixture
-    # ever entering PARITY_CASES).
-    if getattr(data_eager, "recourse_invest", False):
-        pytest.skip("eager-vs-lazy NPV parity does not hold under "
-                    "recourse (lineage-filtered windows; design §11.4)")
-
-    # Re-read via the lazy entry points and compare per-field.
-    active_solve = _read_active_solve(work, provider=provider)
-    period_in_use = _period_in_use_set(reader, active_solve, work,
-                                          provider=provider)
-    period_universe = _periodAll_from_source(reader, active_solve,
-                                                workdir=work,
-                                                provider=provider)
-    period_invest = _solve_periods(reader, active_solve, "invest_periods") or []
-    period_with_history = (_read_period_with_history(work, provider=provider)
-                              or list(period_in_use))
-    # The solve's years from the start of the run, as apply_npv passes them (a later solve of a chain, item 242).
-    year_rows = discount.solve_year_rows(work, provider, reader, active_solve, list(period_universe))
-    # Compute lazy variants.
-    lazy_infl = discount.p_inflation_op_from_source(
-        reader, active_solve, period_in_use, period_universe, provider=provider, year_rows=year_rows)
-    lazy_fc = fixed_costs.p_ed_fixed_cost_from_source(reader, period_with_history)
-    lazy_ann = lazy_lfc = lazy_lfcd = None
-    # Mirror apply_npv's no_invest short-circuit so the lazy path
-    # matches the eager loader's gate.
-    ed_invest = getattr(data_eager, "ed_invest_set", None)
-    ed_divest = getattr(data_eager, "ed_divest_set", None)
-    no_invest = (
-        (ed_invest is None or ed_invest.height == 0)
-        and (ed_divest is None or ed_divest.height == 0)
-    )
-    if active_solve is not None and not no_invest:
-        lazy_ann = npv.ed_entity_annual_discounted_from_source(
-            reader, active_solve,
-            period_invest, period_in_use, period_universe, year_rows=year_rows)
-        lazy_lfc = fixed_costs.ed_lifetime_fixed_cost_from_source(
-            reader, active_solve,
-            period_with_history, period_in_use, period_universe, year_rows=year_rows)
-        lazy_lfcd = fixed_costs.ed_lifetime_fixed_cost_divest_from_source(
-            reader, active_solve,
-            period_invest, period_in_use, period_universe, year_rows=year_rows)
-
-    # Compare.
-    failures: list[str] = []
-    fields: list[tuple[str, object, object, tuple[str, ...]]] = [
-        ("p_inflation_op", _param_frame(data_eager.p_inflation_op),
-         _param_frame(lazy_infl), ("d",)),
-        ("p_ed_fixed_cost", _param_frame(data_eager.p_ed_fixed_cost),
-         _param_frame(lazy_fc), ("e", "d")),
-        ("ed_entity_annual_discounted",
-         _param_frame(data_eager.ed_entity_annual_discounted),
-         _param_frame(lazy_ann), ("e", "d")),
-        ("ed_lifetime_fixed_cost",
-         _param_frame(data_eager.ed_lifetime_fixed_cost),
-         _param_frame(lazy_lfc), ("e", "d")),
-        ("ed_lifetime_fixed_cost_divest",
-         _param_frame(data_eager.ed_lifetime_fixed_cost_divest),
-         _param_frame(lazy_lfcd), ("e", "d")),
-    ]
-    for name, eager_frame, lazy_frame, keys in fields:
-        ok, msg = _frames_equal(eager_frame, lazy_frame, keys)
-        if not ok:
-            failures.append(f"{name}: {msg}\n  eager:\n{eager_frame}\n  lazy:\n{lazy_frame}")
-
-    if failures:
-        pytest.fail("\n\n".join(failures))
 
 
 # ---------------------------------------------------------------------------

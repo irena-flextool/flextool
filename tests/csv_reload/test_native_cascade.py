@@ -12,9 +12,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from polar_high import Problem
 
+from flextool.engine import build_flextool
 from flextool.engine._csv_reload import load_from_dump
-from tests.engine.test_native_cascade import _solve_data
 
 pytestmark = pytest.mark.solver
 
@@ -29,7 +30,11 @@ def _solve_csv_folder(workdir: Path) -> float:
     inputs, so these are CSV-reload tests, not production-path loads; they
     skip wherever the folders are absent.
     """
-    return _solve_data(load_from_dump(workdir, force=True), str(workdir))
+    pb = Problem()
+    build_flextool(pb, load_from_dump(workdir, force=True))
+    sol = pb.solve()
+    assert sol.optimal, f"solve not optimal for {workdir}"
+    return float(sol.obj)
 
 
 def test_step_duration_1_handcomputed():

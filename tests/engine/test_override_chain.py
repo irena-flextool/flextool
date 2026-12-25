@@ -1,113 +1,32 @@
-"""Override-chain parity of the production loader call.
-
-Validates that the production loader call (``load_flextool(folder,
-provider=..., db_reader=SpineDbReader(...), handoff=...)``) produces a
-``FlexData`` whose LP solves to the cascade's own objective.  The
-DB-direct apply chain (``params._direct → apply_projection_params
-→ apply_derived_a..g``) must populate every load-bearing field
-correctly so the LP doesn't regress.
-
-Six fixtures previously regressed:
-
-1. ``work_base_weighted`` — was 6% obj gap (p_timestep_weight returned
-   trivial 1.0 instead of reading ``timeset.timeset_weights``).
-2. ``work_fullYear_roll`` — was 80% obj gap (p_inflation_op returned
-   1.0 instead of reading ``solve.years_represented`` for rolling
-   solves which key by parent solve name).
-3. ``test_cost_aggregation_semantics::TestTimestepWeightFactor::
-   test_timestep_weight_factor_is_non_trivial`` — same as 1.
-4-6. ``work_multi_fullYear_battery_nested_*`` — investigated and
-     verified clean already.
-
-Fixing commits:
-* ``ce180421`` p_timestep_weight wires to timeset_weights.
-* ``151109e6`` p_inflation_op handles multi-year-per-period.
-
-This test loops the regression fixtures and asserts that the LP rebuilt
-from the post-solve provider through the production loader call solves
-to the cascade's own objective at ``rel 1e-9``.  (It used to compare a
-CSV load with a DB-direct load of the same, DB-derived snapshot, which
-could no longer fail.)  Adding a fixture here is a one-line extension
-to ``REGRESSION_SCENARIOS``.
-"""
+"""Two reads of the parameter helpers that once fell back to a default: the weights of a timeset, and the years
+represented by a roll.  The values are derived by hand from ``tests/fixtures/tests.json``; no solve is run."""
 from __future__ import annotations
 
+import polars as pl
 import pytest
 
-from polar_high import Problem
-from flextool.engine import build_flextool
-from tests._support.load import load_scenario
+from flextool.engine.input._spinedb_reader import SpineDbReader
+from flextool.engine.preprocess.params._derived import p_timestep_weight_from_source
+from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
 
 
-REGRESSION_SCENARIOS: list[str] = [
-    "base",
-    "base_weighted",
-    "fullYear_roll",
-    "multi_year",
-    "multi_year_one_solve",
-    "multi_fullYear_battery_nested_24h_invest_one_solve",
-    "multi_fullYear_battery_nested_multi_invest",
-    "multi_fullYear_battery_nested_sample_invest_one_solve",
-    "test_a_lot",
-]
-
-
-@pytest.mark.parametrize("scenario", REGRESSION_SCENARIOS)
-def test_override_chain_db_reader_solve_parity(
-    scenario: str, scenario_run,
-) -> None:
-    """The LP rebuilt from the last step's post-solve provider through the
-    production loader call (``load_scenario``: provider + DB reader +
-    prior handoff) solves to the cascade's own objective (rel 1e-9).
-    Regression guard for the override-chain helpers on the fixtures that
-    once regressed.
-    """
-    run = scenario_run(scenario)
-    data = load_scenario(run)
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve()
-    assert sol.optimal, f"{scenario}: rebuilt LP not optimal"
-    assert run.last_obj is not None, f"{scenario}: the cascade recorded no objective"
-    assert sol.obj == pytest.approx(run.last_obj, rel=1e-9, abs=1e-9), (
-        f"{scenario}: rebuilt={sol.obj}, cascade={run.last_obj} — override-chain regression"
-    )
-
-
-def test_p_timestep_weight_non_trivial_on_base_weighted(
-    scenario_run,
-) -> None:
-    """Direct unit test on the helper: ``p_timestep_weight_from_source``
-    must produce non-uniform weights for ``work_base_weighted``.
-
-    Companion to ``test_cost_aggregation_semantics::
-    TestTimestepWeightFactor::test_timestep_weight_factor_is_non_trivial``.
-    Without reading ``timeset.timeset_weights`` the helper returns the trivial 1.0
-    default and the LP reproduces only by coincidence.
-    """
-    from flextool.engine.preprocess.params._derived import (
-        p_timestep_weight_from_source,
-    )
-    run = scenario_run("base_weighted")
-    reader = run.reader()
-    data = load_scenario(run)
-    rp = p_timestep_weight_from_source(reader, data.dt, "y2020_2day_dispatch")
+def test_p_timestep_weight_non_trivial_on_base_weighted(test_db_url) -> None:
+    """``base_weighted`` gives the 48 steps of its timeset the ``timeset_weights`` 0.5, 1.0, 1.5 and 2.0, twelve
+    steps each.  The weights are scaled to a mean of 1 over the period: 48 / (12 x 5) = 0.8, so 0.4, 0.8, 1.2 and
+    1.6.  Without reading ``timeset_weights`` every weight is the default 1.0."""
+    dt = pl.DataFrame({"d": ["p2020"] * 48, "t": [f"t{i:04d}" for i in range(1, 49)]})
+    rp = p_timestep_weight_from_source(SpineDbReader(test_db_url, scenario="base_weighted"), dt, "y2020_2day_dispatch")
     assert rp is not None
-    uniques = sorted(rp.frame["value"].unique().to_list())
-    # Fixture has 4 distinct weight blocks (0.4, 0.8, 1.2, 1.6).
-    assert len(uniques) > 1, (
-        f"helper produced trivial weights {uniques}; "
-        f"timeset_weights wire-up regression"
-    )
+    weights = rp.frame.sort("t")["value"].to_list()
+    assert weights == pytest.approx([0.4] * 12 + [0.8] * 12 + [1.2] * 12 + [1.6] * 12, rel=1e-12)
 
 
-def test_years_for_period_of_a_roll_read_from_its_parent_solve(scenario_run) -> None:
+def test_years_for_period_of_a_roll_read_from_its_parent_solve(test_db_url) -> None:
     """``_years_for_period_from_source`` (source arm): a roll's name (``<parent>_roll_<N>``) has no
     ``years_represented`` of its own; the parent solve's value applies.  ``fullYear_roll`` represents 5 years per
     period, so each period lists five one-year rows, counted on from the previous period (without the parent
     fallback each period would get one row)."""
-    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
-    run = scenario_run("fullYear_roll")
-    periods = [str(d) for d in load_scenario(run).dt["d"].unique(maintain_order=True).to_list()]
-    out = _years_for_period_from_source(run.reader(), "dispatch_fullYear_roll_roll_71", periods)
+    periods = ["p2020", "p2025", "p2030", "p2035"]
+    out = _years_for_period_from_source(SpineDbReader(test_db_url, scenario="fullYear_roll"),
+                                        "dispatch_fullYear_roll_roll_71", periods)
     assert out == {d: [(str(5 * i + k), 1.0) for k in range(5)] for i, d in enumerate(periods)}

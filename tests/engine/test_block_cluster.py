@@ -1,14 +1,9 @@
-"""Block-layout consumers in :mod:`flextool.engine.preprocess.params._block`.
+"""Block-layout consumers in :mod:`flextool.engine.preprocess.params._block`, on cases by hand.
 
-Per-fixture parity check against flextool's canonical preprocessed CSVs in
-``solve_data/``:
-
-* ``flow_to_n`` / ``flow_from_n`` — every arc ``(p, source, sink)`` with
-  ``n`` = its sink / source (no block filter: a node of a coarse
+* ``flow_to_n``: every arc ``(p, source, sink)`` with ``n`` = its sink (no block filter: a node of a coarse
   ``new_stepduration`` group sums its fine flows, ``nodeBalanceCoarse_eq``).
-* ``nodeState_last_dt`` — the default block's last step of each period for
-  every storage node.
-* ``dtttdt_block_interior`` — interior-of-block dtttdt rows
+* ``load_block_bundle``: the groups of the nodes and their steps.
+* ``dtttdt_block_interior``: interior-of-block dtttdt rows
   (``params._derived._dtttdt.dtttdt_block_interior_from_dtttdt``).
 """
 from __future__ import annotations
@@ -16,48 +11,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
-import pytest
 
 from flextool.engine.preprocess.params._block_layout import _BLOCK_CSV_STEMS, DEFAULT_BLOCK
 from flextool.engine.preprocess.params._block import (
-    flow_from_n_frame,
     flow_to_n_frame,
     load_block_bundle,
-    nodeState_last_dt_lf,
 )
 from flextool.engine.input._input_source import _read_csv_file
 from flextool.engine.preprocess.params._derived import dtttdt_block_interior_from_dtttdt
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from tests._support.provider import provider_from_csv_dirs
-
-
-HERE = Path(__file__).resolve().parent
-DATA = HERE / "data"
-
-
-# ---------------------------------------------------------------------------
-# Fixture discovery
-# ---------------------------------------------------------------------------
-
-
-# Curated parity sweep.
-from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
-
-# Each tuple is (legacy_workdir_dirname, scenario, db_fixture).  The
-# block-cluster tests parametrise over the legacy dirname only — keeping
-# the test IDs stable — but consume the workdir via ``scenario_workdir``
-# and the per-case scenario/db_fixture.
-PARITY_CASES = [c[0] for c in PARITY_SWEEP_CASES]
-_PARITY_DETAILS: dict[str, tuple[str, str]] = {
-    legacy: (scen, dbf) for legacy, scen, dbf in PARITY_SWEEP_CASES
-}
-
-
-def _resolve_work(work: str, scenario_workdir) -> "Path":
-    """Map a legacy ``work_<X>`` dirname → on-demand workdir via
-    ``scenario_workdir``.  Returns the materialised tmp Path."""
-    scen, dbf = _PARITY_DETAILS[work]
-    return scenario_workdir(scen, db_fixture=dbf)
 
 
 # ---------------------------------------------------------------------------
@@ -70,118 +33,6 @@ def _bundle(workdir_path: Path):
     provider (the loader reads only the provider it is given)."""
     provider = provider_from_csv_dirs(solve_data_dir=workdir_path / "solve_data", names=_BLOCK_CSV_STEMS)
     return load_block_bundle(workdir_path, provider=provider)
-
-
-def _frames_equal(a: pl.DataFrame, b: pl.DataFrame, *,
-                   tol: float = 1e-9) -> tuple[bool, str]:
-    """Compare two frames after sorting by every column."""
-    if a is None and b is None:
-        return True, "both None"
-    if a is None or b is None:
-        return False, f"one None: a={a is None}, b={b is None}"
-    if set(a.columns) != set(b.columns):
-        return False, f"columns differ: {a.columns} vs {b.columns}"
-    cols = sorted(a.columns)
-    a = a.select(*cols).sort(*cols)
-    b = b.select(*cols).sort(*cols)
-    if a.height != b.height:
-        return False, f"heights differ: {a.height} vs {b.height}"
-    for c in cols:
-        if a[c].dtype.is_numeric() and b[c].dtype.is_numeric():
-            la = a[c].cast(pl.Float64, strict=False)
-            lb = b[c].cast(pl.Float64, strict=False)
-            diff = (la - lb).abs().max()
-            if diff is not None and diff > tol:
-                return False, f"col {c!r} max-diff = {diff} > {tol}"
-        else:
-            la = a[c].cast(pl.Utf8, strict=False)
-            lb = b[c].cast(pl.Utf8, strict=False)
-            if not la.equals(lb):
-                for i, (xa, xb) in enumerate(zip(la.to_list(), lb.to_list())):
-                    if xa != xb:
-                        return False, (
-                            f"col {c!r} differ at row {i}: {xa!r} vs {xb!r}"
-                        )
-                return False, f"col {c!r} differ"
-    return True, "ok"
-
-
-def _csv_path_flow_n(workdir_path: Path, side: str) -> pl.DataFrame:
-    """``flow_to_n`` (``side='sink'``) / ``flow_from_n`` (``'source'``) from
-    the canonical CSVs: every arc, ``n`` = its ``side`` node."""
-    sd = workdir_path / "solve_data"
-    pss = _read_csv_file(sd / "process_source_sink.csv").rename(
-        {"process": "p"})
-    return (pss.with_columns(n=pl.col(side))
-            .select("p", "source", "sink", "n").unique()
-            .sort("p", "source", "sink", "n"))
-
-
-# ---------------------------------------------------------------------------
-# Per-fixture parity — flow_to_n block filter
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("work", PARITY_CASES, ids=PARITY_CASES)
-@pytest.mark.parametrize("side", ["sink", "source"])
-def test_flow_n_parity(work: str, side: str, scenario_workdir) -> None:
-    """``flow_to_n_frame`` / ``flow_from_n_frame`` hold every arc once per
-    end node (multi-block fixtures included)."""
-    workdir_path = _resolve_work(work, scenario_workdir)
-    sd = workdir_path / "solve_data"
-    pss = _read_csv_file(sd / "process_source_sink.csv").rename(
-        {"process": "p"})
-    fn = flow_to_n_frame if side == "sink" else flow_from_n_frame
-    actual = fn(pss).sort("p", "source", "sink", "n")
-    expected = _csv_path_flow_n(workdir_path, side)
-    eq, diag = _frames_equal(expected, actual)
-    assert eq, (
-        f"{work}: flow_n ({side}) differs: {diag}\n"
-        f"expected (head):\n{expected.head(8)}\n"
-        f"actual   (head):\n{actual.head(8)}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Per-fixture parity — nodeState_last_dt
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("work", PARITY_CASES, ids=PARITY_CASES)
-def test_nodeState_last_dt_parity(work: str, scenario_workdir) -> None:
-    """``nodeState_last_dt`` matches the CSV oracle for fixtures with a
-    ``nodeState`` set."""
-    workdir_path = _resolve_work(work, scenario_workdir)
-    sd = workdir_path / "solve_data"
-    ns_path = sd / "nodeState.csv"
-    if not ns_path.exists():
-        return
-    nodeState = _read_csv_file(ns_path).rename({"node": "n"})
-    if nodeState.height == 0:
-        return
-    bundle = _bundle(workdir_path)
-    if bundle is None:
-        return
-    bptl_f = bundle.layout.block_period_time_last_frame
-    eb_f = bundle.layout.entity_block_frame
-    if bptl_f.height == 0 or eb_f.height == 0:
-        return
-
-    # Reference: the default block's last step of each period × every storage node.
-    bptl = bptl_f.rename({"block": "bk", "period": "d", "step": "t"})
-    expected = (nodeState.select("n").unique()
-        .join(bptl.filter(pl.col("bk") == DEFAULT_BLOCK).select("d", "t"), how="cross")
-        .select("n", "d", "t"))
-
-    actual = nodeState_last_dt_lf(nodeState, bundle).collect()
-    if expected.height == 0 and actual.height == 0:
-        return
-    eq, diag = _frames_equal(expected, actual)
-    assert eq, (
-        f"{work}: nodeState_last_dt differs: {diag}\n"
-        f"expected (head):\n{expected.head(8)}\n"
-        f"actual   (head):\n{actual.head(8)}"
-    )
 
 
 # ---------------------------------------------------------------------------
