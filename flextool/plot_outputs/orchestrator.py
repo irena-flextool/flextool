@@ -9,7 +9,6 @@ write_plot_files() — the image files, drawn from those plans
 """
 import json
 import logging
-import tempfile
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from itertools import islice
 from pathlib import Path
@@ -20,7 +19,7 @@ matplotlib.use('Agg')  # Use non-interactive backend
 import matplotlib.pyplot as plt
 
 from flextool import project_paths
-from flextool._atomic_write import retry_sharing
+from flextool._atomic_write import retry_sharing, write_text_atomic
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.plot_outputs.color_template import plot_settings_write_plot_data
 from flextool.plot_outputs.config import (
@@ -284,7 +283,7 @@ def _empty_plan_dir(plan_dir: Path) -> None:
     first = None
     for path in plan_dir.iterdir():
         try:
-            path.unlink()
+            retry_sharing(path.unlink, missing_ok=True)
         except OSError as exc:
             first = first or exc
     if first is not None:
@@ -307,13 +306,5 @@ def _axis_manifest(output_dir: Path) -> tuple[ManifestAccumulator | None, str | 
 
 
 def _write_availability(plan_dir: Path, available: list[tuple[str, str]]) -> None:
-    """Write ``_availability.json`` atomically (to a temporary file, then renamed)."""
-    plan_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(dir=str(plan_dir), prefix="_avail_", suffix=".tmp")
-    try:
-        with open(fd, "w", encoding='utf-8') as f:
-            json.dump({"available": available}, f)
-        Path(tmp_path).replace(plan_dir / "_availability.json")
-    except BaseException:
-        Path(tmp_path).unlink(missing_ok=True)
-        raise
+    """Write ``_availability.json``, which the viewer may be reading."""
+    write_text_atomic(plan_dir / "_availability.json", json.dumps({"available": available}))

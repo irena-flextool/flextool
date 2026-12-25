@@ -188,3 +188,35 @@ def test_without_a_collector_the_failures_are_raised_after_the_last_plot(tmp_pat
     with pytest.raises(ViewerFilesFailed, match="a_default"):
         write_plot_files(plots, str(tmp_path))
     assert [p.name for p in tmp_path.iterdir()] == ["b_default.png"]
+
+
+def test_a_plan_file_that_the_viewer_is_reading_is_tried_again(tmp_path, monkeypatch):
+    """On Windows a file that another program has open for a moment can be neither deleted nor replaced.  The old plan and
+    the plan list are each refused twice: the run goes on without a failure, and no temporary file stays."""
+    import os
+    from pathlib import Path
+
+    from flextool import _atomic_write
+
+    plans = tmp_path / "output_parquet" / "S" / "plot_plans"
+    plans.mkdir(parents=True)
+    (plans / "open_plan.json").write_text("{}", encoding="utf-8")
+    refused = {"open_plan.json": 2, "_availability.json": 2}
+
+    def busy(operation, name):
+        def call(*args, **kwargs):
+            target = Path(name(*args)).name
+            if refused.get(target, 0):
+                refused[target] -= 1
+                raise PermissionError(13, "used by another process", target)
+            return operation(*args, **kwargs)
+        return call
+
+    monkeypatch.setattr(_atomic_write, "_WINDOWS", True)
+    monkeypatch.setattr(Path, "unlink", busy(Path.unlink, lambda path, *_: path))
+    monkeypatch.setattr(os, "replace", busy(os.replace, lambda _source, target: target))
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS))
+    assert failed == [] and images == ["a_default.png", "b_default.png"] and refused == {"open_plan.json": 0, "_availability.json": 0}
+    assert sorted(p.name for p in plans.glob("*.json")) == [
+        "_availability.json", "a_d_e__default_plan.json", "b_d_e__default_plan.json"]
+    assert not list(plans.glob("*.tmp"))

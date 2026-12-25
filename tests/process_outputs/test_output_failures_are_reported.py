@@ -148,11 +148,10 @@ def test_failed_plot_plans_step_is_reported_and_the_other_outputs_are_written(so
 
 def test_a_failed_plot_plan_list_is_reported(tmp_path, monkeypatch):
     """The ``_availability.json`` write; a caller without a collector gets the failure raised at the end."""
-    import tempfile
-
+    import flextool.plot_outputs.orchestrator as plot_orchestrator
     from tests._support.plot_figures import save_plans
 
-    monkeypatch.setattr(tempfile, "mkstemp", _raise)
+    monkeypatch.setattr(plot_orchestrator, "write_text_atomic", _raise)
     df = pd.DataFrame({"x": [1.0, 2.0]}, index=pd.Index(["a", "b"], name="t"))
     with pytest.raises(ViewerFilesFailed) as info:
         save_plans({"rk": df}, {}, tmp_path / "comparison")
