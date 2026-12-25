@@ -222,7 +222,7 @@ that signals end-to-end health.
 ## CI verify chain
 
 `.github/workflows/tests.yml::template-check` enforces four drift
-checks before any Linux/Windows/macOS test job runs. The same
+checks on every pull request and merge. The same
 commands are valid as pre-push sanity locally:
 
 | Step | Command | What it checks |
@@ -247,6 +247,9 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 | `smoke`         | Layer-1 + scenarios on the per-commit CI gate (<1 min)        |
 | `solver`        | Touches a real solver (HiGHS), 5–60 s each                    |
 | `slow`          | >~30 s; CI runs them in the sharded Tests workflow            |
+| `nightly_heavy` | The nightly tier: at night on the latest Linux only (see "What CI runs, and when") |
+| `platform`      | The platform list: a test of `tests/engine` or `tests/model` that Windows and macOS run on a pull request too |
+| `dev_tools`     | Static guards of the repository and tests of the developer tools: on the latest Linux only |
 | `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios_*.py`) |
 | `perturbation`  | Tier 6 single-multiplier perturbation tests                   |
 | `emission`      | Tier 7 MPS row-count emission tests                           |
@@ -285,15 +288,54 @@ only when a cheaper test of the same behaviour stays in the per-commit run.
 - **enum-mode** — nightly and on a manual run, non-gating: the axis-Enum
   mode LP parity.
 
-The whole suite, the `slow` tests included, runs in `.github/workflows/tests.yml`:
-4 time-balanced shards per OS / Python cell (without `nightly_heavy` and `release_only`), and the `nightly_heavy` tests in its
-nightly-heavy job (nightly, and on a manual run unless its `nightly_heavy` input
-is unticked).
+### What CI runs, and when
+
+The suite runs in shards (`.github/workflows/test-shards.yml`), called by one workflow per event. A shard holds whole
+modules, balanced by the seconds in `tests/ci_durations.json`.
+
+| Event | Workflow | System, Python | Shards | Tests |
+|---|---|---|---|---|
+| Pull request; manual run on a branch | `tests.yml` | Linux 3.14 | 6 | all but the nightly tier |
+| | | Windows 3.14, macOS 3.14 | 3, 2 | the platform set |
+| Merge to `main` | `tests.yml` | Linux 3.14 | 6 | all but the nightly tier |
+| Every night | `tests-nightly.yml` | Linux 3.14 | 6 | all, the nightly tier included |
+| | | Linux 3.13 | 4 | all but the nightly tier and `dev_tools` |
+| | | Windows 3.14, macOS 3.14 | 3, 2 | the platform set |
+| Every Saturday | `tests-weekly.yml` | Windows 3.14, macOS 3.14 | 4, 4 | all but the nightly tier and `dev_tools` |
+| 1st and 15th of the month | `tests-old-python.yml` | Linux 3.11, 3.12 | 4, 4 | all but the nightly tier and `dev_tools` |
+
+- *All* leaves out the opt-in groups `release_only`, `csv_reload`, `commercial_shim` and `axis_enums` (the last has its
+  own nightly job, `enum-mode` in `ci.yml`). The `gui` tests run in the `gui-tests` job of `ci.yml`.
+- *The platform set* (`--platform-set`) is every folder but `tests/engine` and `tests/model`, and of those two the tests
+  marked `platform`; without the nightly tier and `dev_tools`. The scenario goldens are in it. What only a test of the
+  two folders covers fails on Windows and macOS in the weekly run, and on the older Python the next morning.
+- The scheduled runs test `main`, and skip when it has no new commits since their last successful scheduled run.
+  GitHub starts them late, by hours at times.
+- A failed nightly or weekly run opens or updates an issue (label `scheduled-tests`, `.github/scripts/ci_issue.py`)
+  with the failed jobs and tests; the next clean run closes it.
+- `main` requires one check, `Smoke (per-commit gate)` of `ci.yml`. A check that a path filter or a renamed job leaves
+  out never reports, and then no pull request can be merged.
+
+`tests/test_ci_shape.py` holds this table and checks it against the workflow files. It also collects the suite and fails
+for a test that is in no run. Change the table there, here and in the workflow together.
+
+**Marking a test.** By default a test runs on the latest Linux on every pull request and, outside `tests/engine` and
+`tests/model`, on Windows and macOS too. To change that, mark a module (`pytestmark = pytest.mark.<marker>`, or a list
+with its other markers), a test (`@pytest.mark.<marker>`) or one case
+(`pytest.param(..., marks=pytest.mark.<marker>)`):
+
+- `nightly_heavy`, the nightly tier: only when a faster test of the same behaviour stays on the pull request. A branch
+  that changes what only the tier tests, an old migration step for example, runs the tier by hand:
+  `gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true`.
+- `platform`, the platform list: only when the outcome can depend on the system, as with solver processes, command
+  lines, file locks or solver results at a tolerance. Keep the list short: Windows takes about 1.6 times as long as
+  Linux. A module that is skipped off Linux gains nothing from it.
+- `dev_tools`: a test that reads the repository's source, or that tests a tool only developers run.
 
 ### GUI tests
 
-The tests that open a real Tk window are the modules listed in
-`_GUI_DISPLAY_MODULES` (`tests/conftest.py`) and the tests marked `gui`
+The tests that open a real Tk window are marked `gui`: by `tests/conftest.py`
+for the modules listed in its `_GUI_DISPLAY_MODULES`, else in the module
 (`pytestmark = pytest.mark.gui`, e.g. every module of `tests/gui/assistant/`).
 They are skipped unless `--run-gui` is given; `--gui-only` deselects
 everything else.  Never run them on your own display — they move windows
@@ -357,10 +399,9 @@ No timeout (`--timeout=0`) arms nothing.
 The files are `<worker>-<pid>.log` (`main-<pid>.log` without xdist) in `FLEXTOOL_TEST_WATCHDOG_DIR`, else
 `<temp>/flextool_test_watchdog`.  The `.log` starts with the node id of the test, the armed delay and the deadlines;
 a process that ends cleanly deletes its files, so a file left behind names the test of a killed worker, with the
-stacks.  In CI, the `test` and `nightly-heavy` jobs of `tests.yml`, the jobs of `tests-old-python.yml` and the
-`enum-mode` job of `ci.yml` print these files in a "Watchdog dumps" step and upload them as the artifact
-`watchdog-<job>` (on the run's summary page), both also when the tests failed or the job was cancelled; a job with
-no killed worker uploads nothing.
+stacks.  In CI, the shards and the `enum-mode` job of `ci.yml` print these files in a "Watchdog dumps" step and
+upload them as the artifact `watchdog-<system>-<python>-shard<K>` or `watchdog-enum-mode` (on the run's summary page),
+both also when the tests failed or the job was cancelled; a job with no killed worker uploads nothing.
 
 ### Probing a test on one CI runner
 
@@ -422,7 +463,8 @@ test so scenarios that share solve names cannot cross-contaminate.
   rather than editing the JSON by hand.
 - **Marker discipline.** Mark fast tests with `smoke` only if they
   belong in the per-commit gate; mark anything that builds and solves
-  an LP with `solver`; mark anything over ~30 s with `slow`.
+  an LP with `solver`; mark anything over ~30 s with `slow`.  Which CI run a
+  test is in: see "What CI runs, and when".
 
 ## Recorded provider replies
 

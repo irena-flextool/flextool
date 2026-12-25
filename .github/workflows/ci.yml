@@ -5,8 +5,8 @@ name: CI
 #   docs-check — every push and pull_request: tests/docs and a mkdocs build with the generated pages
 #   gui-tests — every push and pull_request: the Tk tests of tests/gui under xvfb with a window manager
 #   enum-mode — nightly and manual: the axis-Enum mode LP parity (non-gating)
-# The whole suite, the `slow` tests included, runs sharded in the Tests workflow
-# (tests.yml) and its heaviest tests in that workflow's nightly-heavy job.
+# The suite runs sharded in the Tests workflow (tests.yml); the `nightly_heavy` tests in
+# tests-nightly.yml.
 
 on:
   push:
@@ -15,9 +15,9 @@ on:
     paths-ignore:
       - CHANGELOG.md
   pull_request:
+    # No path filter: `main` requires the smoke check, and a check that a filter leaves out never reports, so a pull
+    # request that changes only filtered files could not be merged (tests/test_ci_shape.py).
     branches: [main]
-    paths-ignore:
-      - CHANGELOG.md
   schedule:
     # 03:00 UTC nightly
     - cron: "0 3 * * *"
@@ -88,8 +88,8 @@ jobs:
         run: mkdocs build --strict
 
   gui-tests:
-    # The Tk tests (the modules in tests/conftest.py _GUI_DISPLAY_MODULES and
-    # those marked 'gui', e.g. tests/gui/assistant) need a display: xvfb, with
+    # The Tk tests (marked 'gui', by tests/conftest.py _GUI_DISPLAY_MODULES or
+    # in the module, e.g. tests/gui/assistant) need a display: xvfb, with
     # openbox as the window manager so that mapping, focus, grabs and the work
     # area (_NET_WORKAREA) behave as on a desktop.  --gui-only leaves the
     # Tk-free tests/gui modules to the sharded Tests workflow.  A required

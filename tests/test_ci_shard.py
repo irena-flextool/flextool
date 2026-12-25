@@ -1,7 +1,7 @@
 """``--shard K/N`` (tests/_ci_shard.py) partitions the selection exactly.
 
-The PR Tests workflow runs the suite as N shard jobs per OS/Python cell; a test
-in no shard would silently never run in PR CI, one in two would run twice.
+CI runs the suite as N shard jobs per OS/Python cell; a test in no shard would
+silently never run, one in two would run twice.
 """
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from _ci_shard import assign_modules, parse_shard, shard_nodeids
+
+pytestmark = pytest.mark.dev_tools
 
 REPO = Path(__file__).resolve().parent.parent
 

@@ -1,6 +1,6 @@
 """``--shard K/N``: run one of N time-balanced, module-atomic slices of the suite.
 
-The PR "Tests" workflow (``.github/workflows/tests.yml``) runs every OS/Python
+CI (``.github/workflows/test-shards.yml``) runs the suite on each OS/Python
 cell as N matrix jobs, each passing ``--shard K/N``.  The split:
 
 * is **module-atomic** — every test of a file lands in the same shard, so a
@@ -13,7 +13,7 @@ cell as N matrix jobs, each passing ``--shard K/N``.  The split:
 * is **deterministic** — it depends only on the selected test ids and the
   committed durations file (ties broken by module path, then shard index), so
   every xdist worker and every shard job computes the same assignment;
-* runs **after** ``-m`` / ``-k`` / ``--regenerate`` deselection (``trylast``),
+* runs **after** ``-m`` / ``-k`` / ``--platform-set`` / ``--regenerate`` deselection (``trylast``),
   so the N shards partition exactly the set the same command would run
   unsharded (checked by ``tests/test_ci_shard.py``).
 

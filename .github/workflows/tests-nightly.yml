@@ -1,0 +1,128 @@
+name: Tests (nightly)
+
+# Every night, on `main`: the whole suite on the latest Linux, the `nightly_heavy` tier included, which runs nowhere
+# else; the suite without that tier and the `dev_tools` tests on the older Python; and on Windows and macOS the set
+# their pull request run has (tests-weekly.yml has the rest).  A scheduled run is skipped when `main` has no new commits
+# since the last successful one.  A failed run opens or updates one GitHub issue, the next clean run closes it.
+#
+# A branch that changes what only the tier tests (the old migration steps, for example) can run the tier by hand:
+#   gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true
+
+on:
+  schedule:
+    # 22:17 UTC.  GitHub starts scheduled runs late, by hours at times: early in the evening to be done by the morning,
+    # and not on the hour, when most schedules queue.
+    - cron: "17 22 * * *"
+  workflow_dispatch:
+    inputs:
+      tier_only:
+        description: "Only the nightly_heavy tests, on the latest Linux (the pull request ran the rest)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tests-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: New commits since the last successful run?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/new_commits.sh tests-nightly.yml
+
+  linux:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && !inputs.tier_only
+    name: Linux 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: ubuntu-latest
+      python: "3.14"
+      shards: "[1, 2, 3, 4, 5, 6]"
+      markers: "not release_only and not csv_reload and not axis_enums and not commercial_shim"
+
+  linux-older-python:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && !inputs.tier_only
+    name: Linux 3.13
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: ubuntu-latest
+      python: "3.13"
+      shards: "[1, 2, 3, 4]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+
+  windows:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && !inputs.tier_only
+    name: Windows 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: windows-latest
+      python: "3.14"
+      shards: "[1, 2, 3]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      options: --platform-set
+
+  macos:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && !inputs.tier_only
+    name: macOS 3.14
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: macos-15
+      python: "3.14"
+      shards: "[1, 2]"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      options: --platform-set
+
+  tier:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && inputs.tier_only
+    name: Linux 3.14, nightly tier
+    uses: ./.github/workflows/test-shards.yml
+    with:
+      os: ubuntu-latest
+      python: "3.14"
+      shards: "[1]"
+      markers: "nightly_heavy and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+
+  issue:
+    # Opens or updates one GitHub issue when a job of the run failed, and closes it after a clean run.  Runs on `main`
+    # only; not when there was nothing new to test, nor when the run was cancelled.
+    name: Open, update or close the issue
+    needs: [gate, linux, linux-older-python, windows, macos]
+    if: ${{ !cancelled() && needs.gate.outputs.run != 'false' && github.ref == 'refs/heads/main' && !inputs.tier_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          python .github/scripts/ci_issue.py
+          --run-name nightly
+          --results "${{ join(needs.*.result, ' ') }}"
+          --run-id "${{ github.run_id }}"
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

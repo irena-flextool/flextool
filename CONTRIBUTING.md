@@ -61,13 +61,12 @@ The experimental axis-Enum LP parity run (`docs/dev/engine.md` "Enum-dtype axis
 convention") is deselected by default; run it with
 `pytest -m axis_enums tests/engine/axis_enums -n 8`.
 
-The heaviest tests (~20 min of CI worker time) carry the `nightly_heavy` marker.
-A local `pytest tests/` runs them like any other test; only the PR "Tests"
-workflow deselects them (`-m "not csv_reload and not axis_enums and not
-nightly_heavy and not release_only"` — a command-line `-m` replaces the `addopts`
-one), and its `nightly-heavy` job runs them on Linux every night and on
-`workflow_dispatch`.  Mark a test `nightly_heavy` only when it costs minutes and
-a faster test of the same area stays in the PR run.
+Tests of the nightly tier carry the `nightly_heavy` marker. A local `pytest tests/`
+runs them like any other test; CI runs them only at night, on the latest Linux
+(`tests-nightly.yml`). Mark a test `nightly_heavy` only when a faster test of the
+same behaviour stays in the pull request's run. When your branch changes what only
+the tier tests (an old migration step, for example), run the tier on it:
+`gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true`.
 
 Fringe, expensive tests (kill and restamp grids, old shipped files, determinism
 probes) carry the `release_only` marker: no CI job runs them, the default
@@ -75,20 +74,25 @@ probes) carry the `release_only` marker: no CI job runs them, the default
 minor release (x.Y.0) with `pytest -m release_only -n 8`.  Mark a test
 `release_only` only when a cheaper test of the same behaviour stays per commit.
 
-The PR "Tests" workflow runs Linux 3.13 + 3.14, Windows 3.14 and macOS 3.14,
-each with one xdist worker per logical core (`-n logical`: 4 on the Linux /
+On a pull request the "Tests" workflow runs the suite on Linux with Python 3.14, and
+on Windows and macOS every folder but `tests/engine` and `tests/model`, of which only
+the tests marked `platform`. LP results on Windows and macOS are tested once a week, the
+older Pythons at night (3.13) and twice a month (3.11 and 3.12, still supported,
+`requires-python >= 3.11`); test them locally when a change touches version-specific code.
+[docs/dev/testing.md](docs/dev/testing.md) "What CI runs, and when" has the whole table and the markers that change
+where a test runs.
+Each job has one xdist worker per logical core (`-n logical`: 4 on the Linux /
 Windows runners, whose 4 vCPUs are 2 SMT cores — the default `-n auto` counts
 physical cores — and 3 on macOS); `.github/scripts/peak_mem.py` prints each
-job's cores and peak memory. Python 3.11 and 3.12 (still supported,
-`requires-python >= 3.11`) run in `tests-old-python.yml`; test them locally
-when a change touches version-specific code.
-CI splits the PR run of each OS/Python cell into 4 shards with
+job's cores and peak memory.
+CI splits the run of each OS/Python cell into shards with
 `--shard K/N` (`tests/_ci_shard.py`): module-atomic (a module's tests stay in
 one shard, so module-scoped fixtures are built once) and balanced by the
 per-module worker seconds in `tests/ci_durations.json`. The shards partition
 exactly what the same command selects unsharded (`tests/test_ci_shard.py`).
 Reproduce a CI shard locally with e.g.
-`pytest tests/ --shard 2/4 -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"`.
+`pytest tests/ --shard 2/6 -m "not nightly_heavy and not release_only and not csv_reload and not axis_enums and not commercial_shim"`
+(a command-line `-m` replaces the `addopts` one, so it names the opt-in groups too).
 When the shard times drift apart, refresh the weights from a few complete
 Linux job logs:
 ```bash
@@ -451,14 +455,22 @@ The input database may set only the parameters in FlexTool's list of each solver
 
 ## CI Workflows
 
-- **`tests.yml`** — push/PR to `main`: the suite minus `nightly_heavy` and `release_only` on Linux 3.13 + 3.14, Windows 3.14 and macOS
-  3.14, 4 shards each (16 jobs: within the free plan's 20 concurrent jobs / 5 macOS jobs), `-n logical`; verifies the
-  master template is up to date (3.14). Nightly: the `nightly_heavy` tests on Linux 3.13 + 3.14.
-- **`tests-old-python.yml`** — the full sharded suite (nightly_heavy included, release_only not) on Linux 3.11 and 3.12, on the 1st and
-  15th of the month and on *Run workflow*. A scheduled run skips its tests when the default branch has no commits
-  since the workflow's last successful run (compares `github.sha` with that run's head sha); a manual run always tests.
-  Not a required check.
-- **`ci.yml`** — smoke gate on every push/PR; slow tests nightly (the whole suite runs sharded in `tests.yml`); the
+Which tests run on which system, and when: [docs/dev/testing.md](docs/dev/testing.md) "What CI runs, and when".
+
+- **`tests.yml`** — pull request to `main`: the suite on Linux (6 shards), the platform set on Windows (3) and macOS (2),
+  all Python 3.14 (within the free plan's 20 concurrent jobs / 5 macOS jobs). Merge to `main`: the Linux run alone. Both
+  verify that the master template is up to date. *Run workflow* on a branch does what a pull request does, or probes
+  single tests.
+- **`tests-nightly.yml`** — every night on `main`: the suite with the nightly tier on Linux 3.14, without it on Linux
+  3.13, the platform set on Windows and macOS. **`tests-weekly.yml`** — every Saturday: the suite on Windows and macOS.
+  **`tests-old-python.yml`** — on the 1st and 15th of the month: the suite on Linux 3.11 and 3.12. All three also run on
+  *Run workflow*; a scheduled run skips its tests when `main` has no commits since the workflow's last successful
+  scheduled run (`.github/scripts/new_commits.sh`). A failed nightly or weekly run opens or updates an issue, "nightly:
+  tests fail on main" or "weekly: tests fail on Windows or macOS" (label `scheduled-tests`,
+  `.github/scripts/ci_issue.py`); the next clean run closes it. None is a required check.
+- **`test-shards.yml`** — the sharded run that these four call; it has no trigger of its own.
+- **`ci.yml`** — on every pull request and push to `main`: the smoke gate (`Smoke (per-commit gate)`, the only check
+  `main` requires: keep its name, and no path filter on pull requests), the docs check and the Tk tests; the
   axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
   `publish.yml` and `old-cpu.yml`.
 - **`canary.yml`** — weekly dependency canary (see below).
