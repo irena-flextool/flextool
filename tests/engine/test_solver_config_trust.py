@@ -40,6 +40,8 @@ from flextool.engine.solve._solver_dispatch import (
 )
 from flextool.run_options import Resolved, RunOptions
 
+pytestmark = pytest.mark.platform
+
 posix_only = pytest.mark.skipif(os.name == "nt", reason="inodes and file modes as on Linux and macOS")
 #: platformdirs reads XDG_CONFIG_HOME, and Path.home() follows HOME, on Linux only: on macOS and Windows the
 #: platform's fallback folder these tests check is another one (on Windows the real AppData folder, which the

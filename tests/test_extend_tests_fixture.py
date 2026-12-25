@@ -17,6 +17,8 @@ import pytest
 
 from flextool.update_flextool import extend_tests_fixture as ext
 
+pytestmark = pytest.mark.dev_tools
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SOURCE_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "tests.json"
 

@@ -40,6 +40,8 @@ from flextool.engine.solve._subprocess_solve import (
     _solve_highs_subprocess,
 )
 
+pytestmark = pytest.mark.platform
+
 
 def _subprocess_solve(problem: Problem, work: Path | None = None):
     return _solve_highs_subprocess(problem, {}, solve_name="s", logger=None, work_folder=work)

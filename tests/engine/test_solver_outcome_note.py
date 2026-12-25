@@ -19,6 +19,8 @@ from flextool.engine.solve._solver_outcome import (
     IPM_RELATIVE_ONLY, RELATIVE_TOLERANCES, interpret_optimal, note_solver_outcome, snapshot_highs_outcome,
 )
 
+pytestmark = pytest.mark.platform
+
 _TOL = {"primal_feasibility_tolerance": 1e-7, "dual_feasibility_tolerance": 1e-7,
         "primal_residual_tolerance": 1e-7, "dual_residual_tolerance": 1e-7, "optimality_tolerance": 1e-7,
         "kkt_tolerance": 1e-7}

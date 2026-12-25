@@ -31,6 +31,8 @@ from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import build, utf8
 
+pytestmark = pytest.mark.platform
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
 ALT, SCENARIO = "tank", "tank_s"

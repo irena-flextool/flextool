@@ -19,6 +19,8 @@ import pytest
 from flextool.update_flextool.fixture_schema import normalise_data, section_diffs
 from flextool.update_flextool.test_fixtures import migrate_fixture, write_built_fixture
 
+pytestmark = pytest.mark.dev_tools
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 # builder module (in tests/fixtures) -> committed fixture it writes

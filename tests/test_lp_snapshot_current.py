@@ -7,6 +7,10 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.dev_tools
+
 REPO = Path(__file__).resolve().parents[1]
 
 FIXTURE_JSON = "tests/fixtures/f.json"

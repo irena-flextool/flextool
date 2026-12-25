@@ -49,7 +49,7 @@ import json
 import re
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -143,6 +143,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "is deselected.  The 'gui-tests' CI job runs tests/gui with "
             "--run-gui --gui-only, so the Tk-free tests/gui modules, which the "
             "sharded job runs, are not run twice."
+        ),
+    )
+    parser.addoption(
+        "--platform-set",
+        action="store_true",
+        default=False,
+        help=(
+            "Keep what Windows and macOS run on a pull request and at night: "
+            "every folder but tests/engine and tests/model, and of those two "
+            "the tests marked 'platform'."
         ),
     )
     parser.addoption(
@@ -243,9 +253,8 @@ def pytest_configure(config: pytest.Config) -> None:
 # display. Opt-in only (see --run-gui): skipped by default both locally (they
 # steal focus / pop up windows) and in the sharded CI job (no display); the
 # 'gui-tests' CI job runs them under xvfb with a window manager (--run-gui
-# --gui-only). Test modules can also opt in with `pytestmark = pytest.mark.gui`
-# (the tests/gui/assistant modules do). Add new display-driving GUI test
-# modules here.
+# --gui-only). They get the 'gui' marker here; other modules set
+# `pytestmark = pytest.mark.gui` themselves (the tests/gui/assistant modules do).
 _GUI_DISPLAY_MODULES = frozenset({
     "test_calibrate_dialog",
     "test_check_tree",
@@ -258,17 +267,32 @@ _GUI_DISPLAY_MODULES = frozenset({
 })
 
 
-def _is_gui_display_test(item: pytest.Item) -> bool:
-    stem = getattr(getattr(item, "path", None), "stem", "")
-    return stem in _GUI_DISPLAY_MODULES or item.get_closest_marker("gui") is not None
+def pytest_itemcollected(item: pytest.Item) -> None:
+    if item.path.stem in _GUI_DISPLAY_MODULES:
+        item.add_marker(pytest.mark.gui)
+
+
+def _keep_only(
+    config: pytest.Config, items: list[pytest.Item], wanted: Callable[[pytest.Item], bool]
+) -> None:
+    dropped = [item for item in items if not wanted(item)]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = [item for item in items if wanted(item)]
+
+
+def _in_platform_set(item: pytest.Item) -> bool:
+    return (not item.nodeid.startswith(("tests/engine/", "tests/model/"))
+            or item.get_closest_marker("platform") is not None)
 
 
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
     """Skip opt-in GUI display tests by default; keep only them with
-    --gui-only; skip ``release_only`` tests unless ``-m`` names the marker;
-    honor --regenerate filtering."""
+    --gui-only; keep only the platform set with --platform-set; skip
+    ``release_only`` tests unless ``-m`` names the marker; honor --regenerate
+    filtering."""
     # The addopts ``-m`` deselects release_only, but a command-line ``-m`` replaces it (CI's ``-m smoke``, the
     # shards' ``-m``), so they are also skipped unless the expression names ``release_only``.
     if not re.search(r"\brelease_only\b", config.getoption("markexpr", "") or ""):
@@ -277,32 +301,26 @@ def pytest_collection_modifyitems(
             if item.get_closest_marker("release_only") is not None:
                 item.add_marker(skip_release)
     if config.getoption("--gui-only", default=False):
-        kept = [item for item in items if _is_gui_display_test(item)]
-        dropped = [item for item in items if not _is_gui_display_test(item)]
-        if dropped:
-            config.hook.pytest_deselected(items=dropped)
-        items[:] = kept
+        _keep_only(config, items, lambda item: item.get_closest_marker("gui") is not None)
+    if config.getoption("--platform-set", default=False):
+        _keep_only(config, items, _in_platform_set)
     if not config.getoption("--run-gui", default=False):
         skip_gui = pytest.mark.skip(
             reason="GUI display test — pass --run-gui (ideally under 'xvfb-run -a') to run"
         )
         for item in items:
-            if _is_gui_display_test(item):
+            if item.get_closest_marker("gui") is not None:
                 item.add_marker(skip_gui)
 
     regenerate = config.getoption("--regenerate", default=None)
     if not regenerate:
         return
-    selected, deselected = [], []
-    for item in items:
+
+    def is_the_scenario(item: pytest.Item) -> bool:
         params = getattr(item, "callspec", None) and item.callspec.params
-        if params and params.get("scenario") == regenerate:
-            selected.append(item)
-        else:
-            deselected.append(item)
-    if deselected:
-        config.hook.pytest_deselected(items=deselected)
-    items[:] = selected
+        return bool(params) and params.get("scenario") == regenerate
+
+    _keep_only(config, items, is_the_scenario)
 
 
 @pytest.fixture(scope="session")

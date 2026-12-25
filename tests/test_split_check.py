@@ -6,6 +6,10 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.dev_tools
+
 _SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "split_check.py"
 _spec = importlib.util.spec_from_file_location("split_check", _SCRIPT)
 split_check = importlib.util.module_from_spec(_spec)

@@ -30,7 +30,7 @@ import pytest
 
 from tests.engine._unit_db import TIMESTEPS, assert_outputs_equal, b64, make_db, time_map, utf8
 
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 DISPATCH = "y2020_2day_dispatch"
 TWIN = "y2020_2day_twin"

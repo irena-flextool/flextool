@@ -24,6 +24,8 @@ from flextool.engine.input._solve_config import SolverConfig
 from flextool.engine.solve import _benders
 from flextool.engine.solve._solver_dispatch import _resolve_effective_highs_options
 
+pytestmark = pytest.mark.platform
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 HIGHS_OPT = "primal_feasibility_tolerance=1e-8\nsolver=simplex\nthreads=1\n"

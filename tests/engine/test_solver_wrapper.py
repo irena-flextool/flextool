@@ -26,6 +26,8 @@ from flextool.engine.solve import _solver_dispatch as dispatch
 from flextool.engine.solve._solver_dispatch import FlexToolUserError
 from tests.engine.test_commercial_solver_log import _gurobi_stub, _solve, _stub, _wait_gone
 
+pytestmark = pytest.mark.platform
+
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the stubs are POSIX shebang scripts")
 
 WRAPPER_ENV = ("FLEXTOOL_SOLVER_WRAPPER_GUROBI", "FLEXTOOL_SOLVER_WRAPPER_CPLEX", "FLEXTOOL_SOLVER_WRAPPER_XPRESS",

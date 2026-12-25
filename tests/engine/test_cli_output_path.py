@@ -22,7 +22,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from flextool.cli.cmd_run_flextool import resolve_output_path
+
+pytestmark = pytest.mark.platform
 
 
 def _touch_db(path: Path) -> Path:

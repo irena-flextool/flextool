@@ -40,7 +40,7 @@ from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, b64_auto, build, make_db, utf8
 
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 SOLVE = "y2020_2day_dispatch"
 LE = "process_constraint_less_than"

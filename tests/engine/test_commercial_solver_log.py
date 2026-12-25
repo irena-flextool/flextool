@@ -23,7 +23,10 @@ from flextool.engine.solve._solver_dispatch import FlexToolUserError
 from flextool.run_options import RunOptions
 from tests.engine.test_subprocess_gurobi_name_recovery import _cost_lp
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="solver stubs are POSIX shebang scripts")
+pytestmark = [
+    pytest.mark.platform,
+    pytest.mark.skipif(sys.platform == "win32", reason="solver stubs are POSIX shebang scripts"),
+]
 
 # A Gurobi JSON result of the 3-column ``_cost_lp``: status 2 (optimal), objective 7.5.
 _GUROBI_OK = '{"SolutionInfo": {"Status": 2, "ObjVal": 7.5, "SolCount": 1}, "Vars": [{"VarName": "C0000001", "X": 10}]}'

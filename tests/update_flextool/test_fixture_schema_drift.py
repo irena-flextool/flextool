@@ -29,6 +29,8 @@ import pytest
 from flextool._resources import package_data_path
 from flextool.update_flextool.fixture_schema import Format, schema_sections, section_diffs
 
+pytestmark = pytest.mark.dev_tools
+
 TESTS = Path(__file__).resolve().parents[1]
 CANONICAL = Path(package_data_path("schemas/canonical_databases"))
 

@@ -33,7 +33,7 @@ from tests.engine import _solve_copy_models as scm
 from tests.engine.realization_roll import test_split_roll_lp as srl
 
 pack = scm.pack
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 8760 / 4
 

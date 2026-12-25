@@ -36,6 +36,8 @@ from flextool.assistant.env_knobs import ASSISTANT_ENV_KNOBS
 from flextool.assistant.providers import PRESETS
 from flextool.run_options import AUDIENCE_PAGES, ENV_KNOBS, OPTIONS
 
+pytestmark = pytest.mark.dev_tools
+
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "flextool"
 TESTS = REPO / "tests"

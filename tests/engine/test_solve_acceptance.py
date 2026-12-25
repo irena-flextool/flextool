@@ -21,6 +21,8 @@ from polar_high.autoscale import RangeReport
 
 from flextool.engine.solve._acceptance import classify_acceptance
 
+pytestmark = pytest.mark.platform
+
 
 # --- stubs ------------------------------------------------------------------
 

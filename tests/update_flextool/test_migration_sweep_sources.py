@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.dev_tools
+
 _SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "migration_sweep.py"
 _spec = importlib.util.spec_from_file_location("migration_sweep", _SCRIPT)
 sweep = importlib.util.module_from_spec(_spec)

@@ -25,6 +25,8 @@ from flextool._solver_config_source import (
 )
 from flextool.run_options import Resolved, RunOptions
 
+pytestmark = pytest.mark.platform
+
 _DEFAULT = "default"
 
 

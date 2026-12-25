@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+pytestmark = pytest.mark.platform
+
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 

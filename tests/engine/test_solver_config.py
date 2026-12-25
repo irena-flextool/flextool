@@ -37,6 +37,8 @@ from spinedb_api.filters.scenario_filter import (
 )
 from flextool.update_flextool.db_handle import open_database_mapping
 
+pytestmark = pytest.mark.platform
+
 TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))

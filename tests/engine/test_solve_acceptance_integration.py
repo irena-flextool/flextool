@@ -25,7 +25,7 @@ from flextool.engine.solve._acceptance import (
 from flextool.engine.input._solve_state import FlexToolSolveError
 from flextool.update_flextool.db_handle import open_database_mapping
 
-pytestmark = pytest.mark.solver
+pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 
 def _first_scenario(sqlite) -> str:

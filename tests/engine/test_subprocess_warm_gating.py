@@ -25,6 +25,8 @@ import polar_high as fp
 from flextool.engine.solve import _subprocess_solve as _subp
 from flextool.engine.solve._subprocess_solve import solve_via_subprocess
 
+pytestmark = pytest.mark.platform
+
 # A single-roll storage-dispatch LP large enough to take a non-trivial
 # number of simplex iterations cold (so both the cold probe and the warm
 # run produce a measurable, nonzero wall time).

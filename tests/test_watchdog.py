@@ -17,6 +17,8 @@ import pytest
 
 from tests._support import watchdog
 
+pytestmark = pytest.mark.dev_tools
+
 REPO = Path(__file__).resolve().parents[1]
 
 # Holds the GIL in C: a ``PyDLL`` call does not release it, so no Python thread (pytest-timeout's timer included)

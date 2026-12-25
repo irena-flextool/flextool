@@ -39,6 +39,8 @@ from tests.engine._unit_db import (
     time_map, uc, utf8, make_db,
 )
 
+pytestmark = pytest.mark.platform
+
 # Objective of coal_chp serving the fixture's west + heat demand on coal.
 COAL_ONLY_OBJ = 21_097_000.0
 

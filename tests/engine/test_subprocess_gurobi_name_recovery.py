@@ -51,10 +51,13 @@ from flextool.engine.solve._subprocess_solve import (
 # The commercial-solver stubs are POSIX shebang scripts made executable via
 # chmod; Windows can't spawn them (WinError 193). Skip the module there — the
 # name-recovery logic itself is platform-agnostic and covered on Linux/macOS.
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="commercial-solver subprocess stubs are POSIX shebang scripts",
-)
+pytestmark = [
+    pytest.mark.platform,
+    pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="commercial-solver subprocess stubs are POSIX shebang scripts",
+    ),
+]
 
 
 # ---------------------------------------------------------------------------
