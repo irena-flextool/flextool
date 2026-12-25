@@ -73,7 +73,7 @@ from flextool.update_flextool.db_migration.common import (
     scenarios_text,
     winning_value,
 )
-from flextool.update_flextool.db_migration.v85 import _fmt, _old_size, given_unit_sizes
+from flextool.update_flextool.db_migration.v85 import _fmt, _old_size, given_existing, given_unit_sizes
 
 #: The capacity coefficients of a part (in service, invested, retired): the built-in storage's
 #: ``constraint_flow_capacity_coeff`` / ``_invested_`` / ``_retired_`` (:data:`FLOW_CAPACITY_COEFFS`), which the
@@ -1004,7 +1004,7 @@ class _Plan:
                         note(f"{cls} {b[0]} has another {name} than the storage (a built-in storage has one lifecycle)",
                              scen)
                 unit, cap = _old_size(alts, given_unit_sizes(d.by_alt(cls, b, "virtual_unitsize")),
-                                      d.by_alt(cls, b, "existing"))
+                                      given_existing(d.by_alt(cls, b, "existing")))
                 count = d.explicit("storage", (s,), "number_of_existing_storages", alts)
                 if any(x != 0.0 for v in (cap, count) for x in _values(v)):
                     self.size_free[p] = False

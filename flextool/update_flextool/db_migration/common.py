@@ -686,10 +686,9 @@ def _values(v) -> list[float]:
 
 
 def _scaled(v, scale):
-    """*v* with *scale* applied to each number; a null, a null entry and an empty Map stay as they are."""
+    """*v* (without null entries) with *scale* applied to each number; a null and an empty Map stay as they are."""
     if isinstance(v, Map) and len(v.indexes):
-        return Map(list(v.indexes), [None if x is None else scale(float(x)) for x in v.values],
-                   index_name=v.index_name)
+        return Map(list(v.indexes), [scale(float(x)) for x in v.values], index_name=v.index_name)
     return v if v is None or isinstance(v, Map) else scale(float(v))
 
 

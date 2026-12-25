@@ -2,7 +2,8 @@
 
 A null, or an empty Map (what the Excel import writes for a cell marked empty), in a higher alternative means "no value
 here"; FlexTool 4.7 (data version 84) read a scenario with it as if nobody had given the parameter.  It also ignored a
-``virtual_unitsize`` of 0 or less, which still hides the one of a lower alternative.
+``virtual_unitsize`` of 0 or less, which still hides the one of a lower alternative.  A null for a period of a period
+map was 0 in that period.
 
 The model, built at 84: two one-hour steps, scenarios ``S_lo`` = [lo] and ``S`` = [lo, hi], and storage nodes with
 ``bind_within_solve``, inflow +10 MWh in t01 and -10 MWh in t02 and penalties of 1000 CUR/MWh.  Two steps stand for the
@@ -25,7 +26,7 @@ import pytest
 from spinedb_api import Array, Map, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.db_migration.v85 import given_unit_sizes, v85_sizes
+from flextool.update_flextool.db_migration.v85 import given_existing, given_unit_sizes, v85_sizes
 
 from tests.engine._unit_db import utf8
 from tests.update_flextool._rerun import migrate, url_of
@@ -48,6 +49,7 @@ _COUNT = [("existing", "lo", 2.0), ("virtual_unitsize", "lo", 50.0)]
 NULLS = {
     "zero": ([*_CAPACITY, ("existing", "hi", 0.0)], NO_STORAGE),  # the control: not a cancelled value
     "null": ([*_CAPACITY, ("existing", "hi", None)], NO_STORAGE),
+    "null_period": ([*_CAPACITY, ("existing", "hi", _period(None))], NO_STORAGE),
     "null_count": ([*_COUNT, ("existing", "hi", None)], NO_STORAGE),
     "null_unit_size": ([*_COUNT, ("virtual_unitsize", "hi", None)], TWO_MWH),
     "zero_unit_size": ([*_COUNT, ("virtual_unitsize", "hi", 0.0)], TWO_MWH),
@@ -124,11 +126,17 @@ def test_a_scenario_costs_after_the_upgrade_what_it_did_before(v84_schema_db_url
 
 # --- the size rules, by hand ----------------------------------------------------------------------------------------
 
-def test_a_null_entry_of_a_period_map_stays_null() -> None:
-    """{p1: 100, p2: null}: unit size 100, counts {p1: 1, p2: null}; the upgrade does not stop on it."""
-    u, n, changed = v85_sizes({}, {"lo": _period(100.0, None)}, ["lo"], {"s": ["lo"]})
-    assert u == {"lo": 100.0} and changed == []
-    assert list(n["lo"].values) == [1.0, None]
+def test_a_null_entry_of_a_period_map_is_0() -> None:
+    """4.7.3 on a two-period model: {p1: 100, p2: null} costs nothing in p1 and 87.6 M in p2, as {p1: 100, p2: 0} does;
+    2 units of 50 and {p1: null, p2: 2} the reverse.  A map of nulls only has no capacity in any period, also in one
+    it leaves out: the constant 0, as a map must name every period of the run."""
+    ex = given_existing({"a": _period(100.0, None), "b": _period(None, 2.0), "c": _period(None), "d": _empty(), "e": None})
+    assert list(ex["a"].values) == [100.0, 0.0] and list(ex["b"].values) == [0.0, 2.0]
+    assert ex["c"] == 0.0 and list(ex["d"].values) == [] and ex["e"] is None
+    u, n, changed = v85_sizes({}, {"a": ex["a"]}, ["a"], {"s": ["a"]})
+    assert u == {"a": 100.0} and list(n["a"].values) == [1.0, 0.0] and changed == []
+    u, n, changed = v85_sizes({"b": 50.0}, {"b": ex["b"]}, ["b"], {"s": ["b"]})
+    assert u == {"b": 50.0} and list(n["b"].values) == [0.0, 2.0] and changed == []
 
 
 def test_a_cancelled_unit_size_leaves_the_other_scenarios_alone() -> None:

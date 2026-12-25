@@ -52,7 +52,8 @@ same.
     results changed.  The same happened to a `virtual_unitsize` that was null or 0 above another one: the scenario read
     `existing` as a number of units instead of MWh.
   - An empty map in place of the null (the Excel import writes one for a cell marked empty), or a null in a period map,
-    stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now.
+    stopped the upgrade with an error; the file was left as it was.  Such a database upgrades now, and a null in a
+    period map counts as 0 in that period, as in FlexTool 4.7.
   - A database that 4.8.0 or 4.8.1 already upgraded is not corrected by a later upgrade.  The upgrade kept the file as it
     was beside it as `<database>.v84.bak` (the number is the data version it had): upgrade a copy of that file again.
     Where `existing` was null, setting `number_of_existing_storages` to 0 in that alternative gives the same.

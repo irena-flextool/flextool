@@ -385,9 +385,22 @@ def given_unit_sizes(rows: dict) -> dict:
     return {alt: v if isinstance(v, (int, float)) and v > 0 else None for alt, v in rows.items()}
 
 
+def given_existing(rows: dict) -> dict:
+    """The parsed ``existing`` *rows* ``{alternative: value}`` with the null entries of a period map as FlexTool 4.7 read
+    them: 0.  A map of null entries only is the constant 0: 4.7 read 0 in the periods it leaves out too, which a map
+    must name since 4.8.0."""
+    out = {}
+    for alt, value in rows.items():
+        if isinstance(value, Map) and any(x is None for x in value.values):
+            value = 0.0 if all(x is None for x in value.values) else Map(
+                list(value.indexes), [0.0 if x is None else x for x in value.values], index_name=value.index_name)
+        out[alt] = value
+    return out
+
+
 def _old_size(scenario, vu: dict, ex: dict):
     """``(unit size, existing capacity or None)`` of a storage node before v85 in a scenario (its alternatives); *vu*
-    as :func:`given_unit_sizes`, *ex* the parsed ``existing`` rows."""
+    as :func:`given_unit_sizes`, *ex* as :func:`given_existing`."""
     unit, existing = winning_value(scenario, vu), winning_value(scenario, ex)
     if unit is not None:
         return unit, _times(existing, unit)
@@ -430,7 +443,7 @@ def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, 
     """The unit sizes and counts of one storage node, per alternative.
 
     *vu* and *ex*: ``{alternative: value}`` of its ``virtual_unitsize`` (:func:`given_unit_sizes`) and ``existing``
-    (the parsed rows; a null or an empty Map cancels a lower alternative's value and stays as it is).
+    (:func:`given_existing`; a null or an empty Map cancels a lower alternative's value and stays as it is).
     *storage_alts*: the alternatives where its ``node_type`` is storage.  *scenarios*: ``{scenario: [alternative,
     ...]}`` (lowest rank first) in which it is a storage.
 
@@ -569,7 +582,7 @@ def _v85_storages(db, *, rerun: bool) -> None:
             for alt, pv in sorted(moved[old].get(node, {}).items()):
                 _add_value(db, "storage", byname, new, alt, pv=pv)
         vu = given_unit_sizes({a: pv["parsed_value"] for a, pv in vu_rows.get(node, {}).items()})
-        ex = {a: pv["parsed_value"] for a, pv in ex_rows.get(node, {}).items()}
+        ex = given_existing({a: pv["parsed_value"] for a, pv in ex_rows.get(node, {}).items()})
         here = {s: alts for s, alts in scenarios.items()
                 if winning_value(alts, node_rows.get(byname, {}), node_default)
                 and (types[node][w]["parsed_value"] if (w := winning_alternative(alts, types[node]))
