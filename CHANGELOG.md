@@ -200,6 +200,10 @@ No value changes; for what changes in the results, see the first section below.
     with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
   - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
     what is above the limit.
+- **A fee on a profile at the input of a `piecewise_linear` unit with one input and one output is charged as documented**
+  (wrong since 4.8.0, where the curve has several lines).  The profile limits the unit's output, but its `fee_above` or
+  `fee_below` stayed with the input.  So the profile stayed hard on a side that a fee should have made soft, and a curtailment
+  cost was charged on the fuel.  With the profile at the output the fee was right.
 - **A storage that goes one way at a time keeps the *lower_limit* of its charge or discharge when it provides reserve**
   (`round_trip_exclusive_mip`, wrong since 4.8.0).  It counted on the other direction, which it cannot use in that step: a
   storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.

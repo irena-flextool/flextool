@@ -134,7 +134,7 @@ class _Run:
             return (frame.join(first_step, on=["d", "t"], how="semi")
                     .with_columns(pl.col("value") * pl.col("p").replace_strict(size, return_dtype=pl.Float64)))
 
-        self.held = dict(values("v_reserve").select("r", "value").iter_rows())
+        self.held = dict(values("v_reserve").select("r", "value").iter_rows()) if "v_reserve" in self.last.solution._vars else {}
         self.flow = {(source, sink): mw for source, sink, mw in values("v_flow").select("source", "sink", "value").iter_rows()}
 
     def table(self, name: str) -> pd.DataFrame:
@@ -349,3 +349,18 @@ def test_the_links_at_the_outputs_of_a_unit_with_fixed_fuel_are_named(tmp_path) 
         _Run(tmp_path, _system(20.0), _chp(), _profiles(PLANT, ("fixed", 1.2, {}), node="x"),
              _reserve(PLANT, {"up@w": 10.0, "down@x": 10.0}))
     assert sorted(got.names("W-0113")) == ["down@x, down, plant, x", "up@w, up, plant, w"]
+
+
+@pytest.mark.parametrize("node", ["x", "w"], ids=["at_the_input", "at_the_output"])
+@pytest.mark.parametrize("energy, fees, flow, cost", [
+    (50.0, {"fee_above": 35.0}, 100.0, 100 * 50 + 40 * 35),
+    (50.0, {"fee_above": _ladder((10.0, 20.0), (60.0, INF))}, 80.0, 120 * 50 + 20 * 10),
+    (20.0, {"fee_below": 10.0}, 60.0, 140 * 20 + 60 * 25)], ids=["above", "ladder", "curtailment"])
+def test_the_fee_of_a_profile_at_the_input_of_a_curve_unit(tmp_path, energy, fees, flow, cost, node) -> None:
+    """A unit with one input and one output has one profile limit, on its output, whichever node the profile is at; so with a curve
+    of several lines the fee goes with it (ignored before, since 4.8.0: 60 MW and 7,000 in the first case).  *upper_limit* 0.6 on
+    100 MW.  Last case: running the plant costs 25, more than the 20 of the other unit but less than 20 + 10."""
+    own = {("unit__outputNode", ("plant", "w")): {"other_operational_cost": 25.0 if "fee_below" in fees else 0.0}}
+    run = _Run(tmp_path, _system(energy), _plant(**CURVE), own, _profiles(PLANT, ("upper_limit", 0.6, fees), node=node))
+    assert run.cost["s"] == pytest.approx(cost)
+    assert run.flow[("plant", "w")] == pytest.approx(flow)
