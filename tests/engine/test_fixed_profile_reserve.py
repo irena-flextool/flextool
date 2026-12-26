@@ -152,6 +152,7 @@ ONE_VAR = "no_losses_no_variable_cost"
 
 @pytest.mark.parametrize("flow, parts, share, products", [
     (PLANT, _plant(), 0.6, ALL),
+    (PLANT, _plant(), 0.6, {"up@x": 1000.0, "down@x": 1000.0}),
     (PLANT, _plant(startup_method="linear", min_load=0.3), 0.6, ALL),
     (LINE, _line("unidirectional", efficiency=0.8), 0.6, ALL),
     (LINE, _line("regular"), 0.6, ALL),
@@ -160,9 +161,9 @@ ONE_VAR = "no_losses_no_variable_cost"
     (STORE, _store("charge_only"), 0.3, AT_W),
     (STORE, _store("discharge_only"), 0.3, AT_W),
     (STORE, _store("round_trip_exclusive_mip"), 0.3, AT_W)],
-    ids=["unit", "online_unit", "one_way", "regular", "lossless", "lossless_from_w", "charge_only", "discharge_only", "exclusive"])
+    ids=["unit", "unit_at_its_input", "online_unit", "one_way", "regular", "lossless", "lossless_from_w", "charge_only", "discharge_only", "exclusive"])
 def test_a_fixed_flow_offers_no_reserve(tmp_path, flow, parts, share, products) -> None:
-    """No headroom in either direction, at either node.  Before, the unit held 40 up and 60 down at w (120 and 80 at x), the
+    """No headroom in either direction, at either node.  Before, the unit held 40 up and 60 down at w, or 120 and 80 at x, the
     one-way line 40, 60, 75 and 50.  An *exclusive_mip* storage that is set to discharge cannot charge instead."""
     target = {"charge_only": "charge", "discharge_only": "discharge", "round_trip_exclusive_mip": "discharge"}.get(
         parts.get(STORE, {}).get("storage_method"))
@@ -180,31 +181,41 @@ def test_a_storage_offers_reserve_with_its_other_flow(tmp_path) -> None:
     assert run.held == pytest.approx({"up@w": 30 / 0.81, "down@w": (100 - 30 / 0.9) / 0.9})
 
 
-def test_the_lower_limit_of_a_storage_that_goes_one_way_at_a_time(tmp_path) -> None:
-    """*round_trip_exclusive_mip*, discharge at least 30: it discharges 100 and can stop 70.  Before (since 4.8.0) it held 100,
-    as if it could charge while it is set to discharge."""
+@pytest.mark.parametrize("target, product, held", [("discharge", "down@w", 70.0), ("charge", "up@w", 70 / 0.9)])
+def test_the_lower_limit_of_a_storage_that_goes_one_way_at_a_time(tmp_path, target, product, held) -> None:
+    """*round_trip_exclusive_mip*, at least 30 MW of discharge (of charge into the storage): it runs at 100 and can stop 70, for
+    the charge 70 / 0.9 at w.  Before (since 4.8.0) it held 100, as if it could turn round in the step."""
     run = _Run(tmp_path, _system(20.0), _store("round_trip_exclusive_mip"),
-               _profiles(STORE, ("lower_limit", 0.3, {}), target="discharge"), _reserve(STORE, {"down@w": 1000.0}))
-    assert run.held == pytest.approx({"down@w": 70.0})
+               _profiles(STORE, ("lower_limit", 0.3, {}), target=target), _reserve(STORE, {product: 1000.0}))
+    assert run.held == pytest.approx({product: held})
 
 
 @pytest.mark.parametrize("parts, profile, node, need, held", [
     (_chp(), ("fixed", 1.2, {}), "x", {"up@w": 1000.0, "down@w": 1000.0}, {"up@w": 0.0, "down@w": 0.0}),
     (_chp(), ("upper_limit", 1.2, {}), "x", {"up@w": 1000.0}, {"up@w": 60.0}),
+    ({**_chp(), ("unit__inputNode", ("plant", "x")): {"conversion_flow_coeff": 0.8}}, ("upper_limit", 1.2, {}), "x",
+     {"up@w": 1000.0}, {"up@w": 48.0}),
     (_chp(), ("lower_limit", 1.2, {}), "x", {"down@w": 1000.0}, {"down@w": 40.0}),
     (_chp(), ("fixed", 0.6, {}), "w", {"down@x": 1000.0}, {"down@x": 80.0}),
     (_plant(**CURVE), ("fixed", 0.6, {}), "w", {"up@x": 1000.0, "down@x": 1000.0}, {"up@x": 0.0, "down@x": 0.0}),
     (_plant(**CURVE), ("fixed", 0.6, {}), "x", {"up@w": 1000.0, "down@x": 1000.0}, {"up@w": 0.0, "down@x": 0.0}),
     ({**_plant(), ("node", "y"): _system(0.0)[("node", "x")], ("unit__inputNode", ("plant", "y")): {}},
      ("fixed", 0.6, {}), "x", {"up@w": 1000.0}, {"up@w": 70.0})],
-    ids=["fuel_fixed", "fuel_at_most", "fuel_at_least", "one_output_fixed", "curve_output", "curve_input", "second_input"])
+    ids=["fuel_fixed", "fuel_at_most", "weighted_fuel", "fuel_at_least", "one_output_fixed", "curve_output", "curve_input", "second_input"])
 def test_the_other_end_of_a_unit(tmp_path, parts, profile, node, need, held) -> None:
     """The only fuel input ties the reserve at the outputs: with 120 MW of fuel, 60 of output, nothing up or down; at most 120 lets
-    the plant hold all 60 as upward reserve, at least 120 lets it stop 40 of 100.  Before: 40 and 60, 100, 100.  One output fixed
+    the plant hold all 60 as upward reserve (48 when a MW of fuel counts for 0.8), at least 120 lets it stop 40 of 100.  Before: 40 and 60, 100, 100, 100.  One output fixed
     leaves the fuel of the other one, 40 / 0.5 = 80.  With one input and one output either end ties the other (before: 250 and
     130).  A second fuel can take over: 60 MW of the first give 30, the second up to 70 more."""
     run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, profile, node=node), _reserve(PLANT, need))
     assert run.held == pytest.approx(held, abs=1e-5)
+
+
+def test_a_unit_with_a_delay_is_left_out(tmp_path) -> None:
+    """The output of an hour comes from the fuel of the hour before: fixed fuel does not limit the reserve at the output, 40."""
+    run = _Run(tmp_path, _system(20.0), _plant(delay=1.0), _profiles(PLANT, ("fixed", 1.2, {}), node="x"),
+               _reserve(PLANT, {"up@w": 1000.0}), steps=2)
+    assert run.held == pytest.approx({"up@w": 40.0})
 
 
 @pytest.mark.parametrize("parts, node, fees, need, cost", [
