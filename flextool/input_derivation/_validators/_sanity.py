@@ -127,16 +127,14 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     entered = ({(cls, tuple(elements)): key for key, (cls, elements, _method, _sink) in view.profile_links.items()}
                if view is not None else {})
     entered_method = _str_values(db, "storage__profile", "profile_method")
-    entered_default = parameter_definition_default(db, "storage__profile", "profile_method")
-    entered_default = str(entered_default or "upper_limit")
+    entered_default = str(parameter_definition_default(db, "storage__profile", "profile_method"))
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
         links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=link_class)]
         if not links:
             continue
         authored = _str_values(db, link_class, "profile_method")
-        default = parameter_definition_default(db, link_class, "profile_method")
-        default = str(default or "upper_limit")
+        default = str(parameter_definition_default(db, link_class, "profile_method"))
         owner = link_class.split("__")[0]
         for link in sorted(links):
             if link[0] not in present[owner] or link[-1] not in present["profile"]:
