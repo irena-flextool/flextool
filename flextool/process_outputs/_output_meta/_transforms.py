@@ -552,8 +552,21 @@ PROFILE_FEE_DEVIATION_ANNUAL = Transform(
     "Deviation from the profile over the period: Σ deviation · step_duration · weight / period share (per year).",
     algebra="Σₜ deviation · Δt · w / period_share",
 )
-_PROFILE_FEE_DT = {'deviation': PROFILE_FEE_DEVIATION, 'cost': MONEY_PERSTEP}
-_PROFILE_FEE_D = {'deviation': PROFILE_FEE_DEVIATION_ANNUAL, 'cost': FEE_COST_ANNUAL}
+#: The reserve's part of both, where the fee also counts the reserve that the flow holds beyond its profile.
+PROFILE_FEE_RESERVE = Transform(
+    "MW", Semantics.LEVEL,
+    "The part of the deviation that is reserve held beyond the profile (the flow's own deviation takes the cheapest tiers).",
+    algebra="deviation − max(0, ±(v_flow − PK)) · unitsize, filled over the tiers",
+)
+PROFILE_FEE_RESERVE_ANNUAL = Transform(
+    "MWh/a", Semantics.ANNUALIZED,
+    "The part of the deviation that is reserve held beyond the profile, over the period (per year).",
+    algebra="Σₜ reserve_deviation · Δt · w / period_share",
+)
+_PROFILE_FEE_DT = {'deviation': PROFILE_FEE_DEVIATION, 'cost': MONEY_PERSTEP, 'reserve_deviation': PROFILE_FEE_RESERVE,
+                   'reserve_cost': MONEY_PERSTEP}
+_PROFILE_FEE_D = {'deviation': PROFILE_FEE_DEVIATION_ANNUAL, 'cost': FEE_COST_ANNUAL,
+                  'reserve_deviation': PROFILE_FEE_RESERVE_ANNUAL, 'reserve_cost': FEE_COST_ANNUAL}
 _RESERVE_REQUIREMENT_D = {
     'requirement_avg': RESERVE_REQUIREMENT_AVG,
     'provided_avg': RESERVE_REQUIREMENT_AVG,

@@ -386,7 +386,7 @@ where the connection has one, σ the slope and K·P the limit:
 * A *fixed* profile is both limits at once, for units, connections and storages.  A fixed arc with an active reserve at
   one of its nodes is in the rows of both (`_profiles._row_arcs`) and in no `profile_flow_fixed` row; without a fee its
   reserve is 0.  A fee relaxes the rows by one excess for the flow and its reserve, so that a ladder counts them
-  together.
+  together; `engine/output/_priced_limits_report._with_reserve_part` tells them apart afterwards.
 
 The reverse flow `v_flow_back` also counts in the dynamic and n-1 requirements, their shortfall scale
 and the storage energy rows (reverse orientation of a one-variable connection to a storage node, slope 1),

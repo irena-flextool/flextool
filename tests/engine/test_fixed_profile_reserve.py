@@ -10,13 +10,15 @@ expected values are derived by hand in each test, in CUR/h.
 """
 from __future__ import annotations
 
+import pandas as pd
 import polars as pl
 import pytest
 from spinedb_api import Array, Map
 
 from flextool.engine import run_chain_from_db
+from flextool.lean_parquet import read_lean_parquet
 from tests.db_utils import new_db
-from tests.engine._unit_db import utf8
+from tests.engine._unit_db import utf8, write_run_outputs
 
 pytestmark = pytest.mark.solver
 
@@ -89,7 +91,7 @@ def _reserve(flow: tuple, products: dict[str, float], penalty: float = 100.0) ->
 
 class _Run:
     """The model of the merged *parts* solved for *periods* of *steps* hours: ``cost`` {solve: CUR/h}, the ``held`` reserve and
-    the ``flow`` of the first step."""
+    the ``flow`` of the first step, and the result tables."""
 
     def __init__(self, tmp_path, *parts: dict, steps: int = 1, periods: tuple[str, ...] = ("p1",), solves: dict | None = None):
         names = [f"t{i}" for i in range(1, steps + 1)]
@@ -108,6 +110,7 @@ class _Run:
                      scenario_alternatives=[("s", "a", None)], entities=entities,
                      entity_alternatives=[(c, (e,), "a", True) for c, e in entities if c in ("node", "unit", "connection", "storage")],
                      parameter_values=[(c, e, p, v, "a") for (c, e), values in model.items() for p, v in values.items()])
+        self.folder = tmp_path
         self.steps = run_chain_from_db(url, "s", work_folder=tmp_path / "work", keep_solutions=True)
         self.last = list(self.steps.values())[-1]
         self.cost = {name: step.solution.obj * steps / 8760 for name, step in self.steps.items()}
@@ -121,6 +124,13 @@ class _Run:
 
         self.held = dict(values("v_reserve").select("r", "value").iter_rows())
         self.flow = {(source, sink): mw for source, sink, mw in values("v_flow").select("source", "sink", "value").iter_rows()}
+
+    def table(self, name: str) -> pd.DataFrame:
+        out = self.folder / "out"
+        if not out.exists():
+            out.mkdir()
+            write_run_outputs(self.steps, self.folder / "work", "s", out)
+        return read_lean_parquet(next(out.rglob(f"{name}.parquet")))
 
 
 ALL = {"up@w": 1000.0, "down@w": 1000.0, "up@x": 1000.0, "down@x": 1000.0}
@@ -231,3 +241,44 @@ def test_a_later_market_stage_holds_its_own_profile(tmp_path) -> None:
     assert run.flow == pytest.approx({("x", "w"): 60.0})
     assert run.held == pytest.approx({"up@w": 10.0})
     assert run.cost[list(run.cost)[-1]] == pytest.approx(3150 + 3350)
+
+
+def _fees(table: pd.DataFrame) -> dict[str, list[float]]:
+    """``{"tier quantity": values}`` of a fee table of the plant with a fee above."""
+    assert table.columns.get_level_values("side").unique().tolist() == ["above"]
+    return {f"{column[-2]} {column[-1]}": table[column].tolist() for column in table.columns}
+
+
+def test_the_fee_tables_tell_the_reserve_from_the_flow(tmp_path) -> None:
+    """The ladder case above: 40 MW beyond the profile, the flow's 10 in the first tier (20 MW at 10), the reserve in the rest of
+    it and in the second (at 40).  One more MW of reserve takes one of energy: its price is 50."""
+    run = _Run(tmp_path, _system(50.0), _plant(),
+               _profiles(PLANT, ("fixed", 0.6, {"fee_above": _ladder((10.0, 20.0), (40.0, INF))})), _reserve(PLANT, {"up@w": 30.0}))
+    hour = {"1 deviation": 20, "1 cost": 200, "1 reserve_deviation": 10, "1 reserve_cost": 100,
+            "2 deviation": 20, "2 cost": 800, "2 reserve_deviation": 20, "2 reserve_cost": 800}
+    for name, hours in (("profile_fee_dt_eefstp", 1), ("profile_fee_d_eefstp", 8760)):
+        table = _fees(run.table(name))
+        assert {key: value for key, (value,) in table.items()} == pytest.approx({key: value * hours for key, value in hour.items()})
+    assert run.table("reserve_prices_dt_ppg").to_numpy().ravel().tolist() == pytest.approx([50.0])
+
+
+def test_reserve_alone_beyond_the_profile(tmp_path) -> None:
+    """The flow keeps to its 60 MW and only the reserve goes beyond: the whole deviation is reserve, and its price is the fee."""
+    run = _Run(tmp_path, _system(20.0), _plant(), _profiles(PLANT, ("fixed", 0.6, {"fee_above": 35.0})),
+               _reserve(PLANT, {"up@w": 10.0}))
+    table = _fees(run.table("profile_fee_dt_eefstp"))
+    assert {key: value for key, (value,) in table.items()} == pytest.approx(
+        {"1 deviation": 10.0, "1 cost": 350.0, "1 reserve_deviation": 10.0, "1 reserve_cost": 350.0})
+    assert run.table("reserve_prices_dt_ppg").to_numpy().ravel().tolist() == pytest.approx([35.0])
+
+
+def test_a_coarse_flow_beyond_the_mean_of_its_profile(tmp_path) -> None:
+    """The nodes are balanced in steps of two hours: one flow at the mean of 0.6 and 0.4, 50 MW, and 10 MW of reserve.  All of the
+    deviation is reserve in both hours, also where the profile is below the flow."""
+    coarse = {("group", "coarse"): {"new_stepduration": 2.0}, ("group__node", ("coarse", "w")): {}, ("group__node", ("coarse", "x")): {}}
+    run = _Run(tmp_path, _system(20.0), coarse, _plant(),
+               _profiles(PLANT, ("fixed", _over("time", {"t1": 0.6, "t2": 0.4}), {"fee_above": 35.0})),
+               _reserve(PLANT, {"up@w": 10.0}), steps=2)
+    table = _fees(run.table("profile_fee_dt_eefstp"))
+    assert table["1 deviation"] == pytest.approx([10.0, 10.0])
+    assert table["1 reserve_deviation"] == pytest.approx([10.0, 10.0])

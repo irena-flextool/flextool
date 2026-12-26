@@ -269,7 +269,8 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "group_fee_d_glstp": "Compliance fee of each group with a fee on its co2_max_annual or co2_max_cumulative in each period, per year: the excess emissions per fee tier and its cost, settled from the realized emissions.",
     "profile_fee_dt_eefstp": "Compliance fee of each profile with a fee_above / fee_below (unit, connection or "
                              "storage, node, profile) in each time step: the deviation above or below the profile "
-                             "per fee tier and its cost (a curtailment cost: the curtailment).",
+                             "per fee tier and its cost (a curtailment cost: the curtailment), and the parts of both that are "
+                             "reserve held beyond the profile.",
     "profile_fee_d_eefstp": "Compliance fee of each profile with a fee_above / fee_below in each period, per year: "
                             "the deviation per fee tier and its cost.",
     "nodeGroup_reserve_provider_dt_eegee": "Counted reserve (× reliability) of each unit, connection or storage at each "

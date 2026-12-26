@@ -127,7 +127,7 @@ No value changes; for what changes in the results, see the first section below.
   reserve there that would take it off its profile when used.  Other providers now hold the reserve, or it is left short at
   `penalty_reserve`.
   - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
-    with *upper_limit* and *lower_limit*.  The reserve price includes the fee.
+    with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
   - A storage with a fixed charge or discharge still offers reserve with its other flow.
   - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
 
