@@ -11,6 +11,9 @@ Not covered on purpose: ``flextool/schemas/pre_v26/*`` and
 and migration chain), the output / comparison / results templates (other
 schemas), and the frozen migration-test seeds under ``tests/update_flextool/data``.
 
+The shipped schema, the canonical and the fixture JSONs also carry no
+behaviour-change marker.
+
 Fix a failure with ``python -m flextool.update_flextool.test_fixtures
 migrate-all`` (tests/fixtures) or ``python -m
 flextool.update_flextool.canonical_databases migrate-all`` (canonical).
@@ -62,6 +65,15 @@ def test_json_carries_the_schema_sections(path: Path, fmt: Format) -> None:
         diffs = section_diffs(json.load(f), fmt)
     shown = "\n  ".join(diffs[:40]) + (f"\n  ... {len(diffs) - 40} more" if len(diffs) > 40 else "")
     assert not diffs, f"{path.name} differs from spinedb_schema.json:\n  {shown}\nFix: {_fix_command(fmt)}"
+
+
+@pytest.mark.parametrize("path", [package_data_path("schemas/spinedb_schema.json"), *sorted(CANONICAL.glob("*.json")),
+                                  *sorted((TESTS / "fixtures").glob("*.json"))], ids=lambda p: Path(p).name)
+def test_repository_jsons_carry_no_behaviour_markers(path: Path) -> None:
+    """The behaviour-change markers of an upgrade tell the user of an upgraded database: no shipped one has them."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    assert not any(str(row[0]).startswith("flextool_behaviour_change:") for row in data.get("metadata", []))
 
 
 def test_drift_is_named_per_field() -> None:
