@@ -40,9 +40,8 @@ def test_every_period_row_name_is_a_registered_family():
         lookup_cstr(name)   # KeyError on a rename
     # Design rev 7.1 section 2.4: 8 path, 1 path_at_step, 1 fragment, 48 invest names; 4.8.0 adds the four
     # energy / flow ties of built-in storages (storage{Invest,Divest,DivestBuilt,Extend}Tie); data version 87 the user
-    # constraints' period and period_total rows with a compliance fee on their free side (2 invest, 2 path); then the
-    # tier caps of a finished period (1 fragment).
-    assert Counter(PERIOD_ROW_KINDS.values()) == {"path": 10, "path_at_step": 1, "fragment": 2, "invest": 54}
+    # constraints' period and period_total rows with a compliance fee on their free side (2 invest, 2 path).
+    assert Counter(PERIOD_ROW_KINDS.values()) == {"path": 10, "path_at_step": 1, "fragment": 1, "invest": 54}
     assert any(k.startswith(RP_PREFIX) for k in CONSTRAINT_FAMILIES)
     assert not set(PERIOD_ROW_KINDS) & REVIEWED_STEP_LEVEL
 
