@@ -5,9 +5,9 @@ _reduce_share_per_period``: the largest share over the solves), for the realised
 are the periods' hours over 8760:
 
 * ``coal`` — one 48-h dispatch period: 48 / 8760 = 0.005479…;
-* ``multi_fullYear_battery_nested_24h_invest_one_solve`` — a 24-h-step investment solve with a nested 6-h storage
-  solve and a rolling dispatch that realises the four periods; the fixture's ``fullYear`` timeline is 72 h, so every
-  realised period has 72 / 8760 (also the investment solve's share);
+* ``5weeks_invest_fullYear_dispatch_coal_wind`` — an investment solve and a dispatch solve hold the same p2020.  The
+  investment solve samples it with ``5weeks``, 5 blocks of 4 h (20 / 8760 = 0.00228); the dispatch solve realises it with
+  the fixture's ``fullYear``, 72 h: 72 / 8760 = 0.00822;
 * a synthetic dispatch that covers the whole year after an investment solve on sampled days: the realised period has
   1.0 (the dispatch's share, not the sample's) and a period no solve realises is left out.
 """
@@ -54,7 +54,7 @@ def _years_periods(folder: Path) -> set[str]:
 
 @pytest.mark.parametrize("scenario, expected", [
     ("coal", {"p2020": 48 / 8760}),
-    ("multi_fullYear_battery_nested_24h_invest_one_solve", {d: 72 / 8760 for d in ("p2020", "p2025", "p2030", "p2035")}),
+    ("5weeks_invest_fullYear_dispatch_coal_wind", {"p2020": 72 / 8760}),
 ])
 def test_period_share_of_year(scenario, expected, test_db_url, test_solver_config_dir, tmp_path) -> None:
     folder = _parquets(test_db_url, scenario, test_solver_config_dir, tmp_path)
