@@ -397,6 +397,7 @@ UNOBSERVABLE = {
 }
 
 
+@pytest.mark.nightly_heavy
 def test_every_snapshot_field_is_needed(cases, wire, tmp_path):
     """A snapshot field reset to its default on restore changes the requests, the turn results, the notices,
     the conversation or the redaction of at least one case and request (or the restore refuses it)."""

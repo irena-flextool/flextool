@@ -17,6 +17,10 @@ import pytest
 from tests.assistant import grounding_projects as gp
 from tests.assistant.llm.fake_backend import FakeBackend
 
+#: The nightly tier: a part of the evaluation tool, which is run by hand.  On a pull request: its scoring, grading and
+#: question set (test_grounding_scorer, test_grading_v2, test_grounding_set_consistency).
+pytestmark = pytest.mark.nightly_heavy
+
 MODEL = "vendor/model-a:free"
 
 

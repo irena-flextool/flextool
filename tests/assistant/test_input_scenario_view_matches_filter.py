@@ -1,4 +1,4 @@
-"""The tools' own scenario view equals spinedb-api's scenario filter (the oracle), for every fixture scenario.
+"""The tools' own scenario view equals spinedb-api's scenario filter (the oracle), for the fixture scenarios.
 
 The view is computed from one unfiltered load (``flextool.assistant.inputs._db``); the oracle applies
 ``apply_scenario_filter_to_subqueries`` to the same database and reads the entities and parameter values that the
@@ -15,6 +15,10 @@ import pytest
 from flextool.assistant.inputs import _db
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
+#: The scenarios of a pull request; the others run at night.  Between them an entity is inactive by its own
+#: entity_alternative and by an element, a value of a higher alternative wins, and an alternative of no use to the
+#: scenario has values: a view that gets any of these wrong differs in at least one.
+EVERY_PULL_REQUEST = ("all", "coal", "lossless_2way", "desal_extraction")
 SCENARIOS = [row[0] for row in json.loads(FIXTURE.read_text(encoding="utf-8"))["scenarios"]]
 
 
@@ -44,7 +48,9 @@ def input_db(tests_db: Path) -> _db.InputDB:
     return _db.load_uncached(tests_db)
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("scenario", [
+    *EVERY_PULL_REQUEST,
+    *(pytest.param(s, marks=pytest.mark.nightly_heavy) for s in SCENARIOS if s not in EVERY_PULL_REQUEST)])
 def test_view_equals_the_scenario_filter(input_db: _db.InputDB, tests_db: Path, scenario: str) -> None:
     oracle_entities, oracle_values = _oracle(tests_db, scenario)
     view = input_db.view(scenario)
