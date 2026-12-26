@@ -78,7 +78,8 @@ G.  *A total per period*, from the start of the model to the end of the period.
        the plan: 0, and d2 has the 5/3.
     5. p2 with two forecasts that leave 1 and 1.6 MWh, a total of its own for ``p2_high``: p1 8 760, p2 21 900, p2_high 8 760.  p1
        2; ``low`` 1; ``high`` 0.
-    6. The totals 13 140 and 21 900 of p2 and p1, listed in this order, and solves in this order: 1 in p2, 8 760 → 2 in p1.
+    6. ``s2`` {p2} before ``s1`` {p1}.  G1's totals: p2 adds 13 140 → 1, p1 has its own 8 760 → 2.  The same with totals listed
+       the other way round, p2 13 140 and then p1 21 900.
     7. Input errors: a total that falls; a solved period without one.  Without the errors: only p2 is solved, 5/3.
 """
 from __future__ import annotations
@@ -455,9 +456,10 @@ def test_a_forecast_with_a_total_of_its_own(tmp_path):
     assert _coal(lad._with_wind(spec), tmp_path) == [_approx({"p1": 2.0, "p2_high": 0.0, "p2_low": 1.0})]
 
 
-def test_the_totals_are_in_the_order_of_time(tmp_path):
-    assert _coal(_model({"p2": 13140.0, "p1": 21900.0}, solves=lad.CHAIN[::-1]), tmp_path) == [
-        _approx({"p2": 1.0}), _approx({"p1": 2.0})]
+@pytest.mark.parametrize("cap", [TOTALS, {"p2": 13140.0, "p1": 21900.0}])
+def test_the_totals_are_in_the_order_of_time(tmp_path, cap):
+    """The solves do not tell the order of p1 and p2, and the run meets p2 first; so the map's own order holds."""
+    assert _coal(_model(cap, solves=lad.CHAIN[::-1]), tmp_path) == [_approx({"p2": 1.0}), _approx({"p1": 2.0})]
 
 
 @pytest.mark.parametrize("cap, message", [
