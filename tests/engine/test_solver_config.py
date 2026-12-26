@@ -21,8 +21,7 @@ Fixtures
 Each test starts from ``tests/fixtures/stochastics.json`` (a v25
 snapshot), migrates it through to v52, and uses
 :func:`spinedb_api.import_data` to add the per-test
-``solver_*`` parameter values onto an existing solve.  Mirrors the
-authoring style of :mod:`tests.test_v52_migration`.
+``solver_*`` parameter values onto an existing solve.
 """
 from __future__ import annotations
 
