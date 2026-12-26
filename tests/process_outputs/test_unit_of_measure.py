@@ -215,16 +215,22 @@ def _case_json(path: Path) -> Path:
     return path
 
 
-def _solve_and_write(db_url, scenario, work, solver_dir, *, subdir, write_methods, single_result=None):
+def _solve(db_url, scenario, work, solver_dir):
+    """The last step of the run of *scenario* in the folder *work*."""
     from flextool.engine import run_chain_from_db
-    from flextool.process_outputs.write_outputs import write_outputs
 
     steps = run_chain_from_db(input_db_url=db_url, scenario_name=scenario, work_folder=work,
                               solver_config_dir=solver_dir, warm=True, keep_solutions=True)
-    last = next(reversed(steps.values()))
-    write_outputs(scenario_name=scenario, output_location=str(work), subdir=subdir,
+    return next(reversed(steps.values()))
+
+
+def _write(last, work, out, *, write_methods, single_result=None):
+    """Write the outputs of the run in *work* into the folder *out*, as those of ``SCENARIO``."""
+    from flextool.process_outputs.write_outputs import write_outputs
+
+    write_outputs(scenario_name=SCENARIO, output_location=str(out), subdir=SCENARIO,
                   output_config_path=str(REPO / "flextool" / "schemas" / "default_plots.yaml"), write_methods=write_methods,
-                  fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
+                  fallback_output_location=str(out), raw_output_dir=str(work / "output_raw"),
                   solution=last.solution, solve_name=last.solve_name,
                   flex_data=last.flex_data,
                   flex_data_provider=last.flex_data_provider, single_result=single_result)
@@ -243,9 +249,9 @@ def case(tmp_path_factory, test_solver_config_dir):
     migrate_database(url)
     work = root / "work"
     work.mkdir()
-    _solve_and_write(url, SCENARIO, work, test_solver_config_dir, subdir=SCENARIO,
-                     write_methods=["parquet", "csv", "excel", "spinedb"])
-    return {"url": url, "work": work, "solver": test_solver_config_dir,
+    last = _solve(url, SCENARIO, work, test_solver_config_dir)
+    _write(last, work, work, write_methods=["parquet", "csv", "excel", "spinedb"])
+    return {"url": url, "work": work, "last": last,
             "parquet": work / "output_parquet" / SCENARIO, "csv": work / "output_csv" / SCENARIO}
 
 
@@ -331,21 +337,19 @@ def test_replay_gives_the_same_units(case, tmp_path) -> None:
     assert {k: replayed[k] for k in shared} == {k: solved[k] for k in shared}
 
 
-def test_rerun_with_mwh_nodes_deletes_the_context(case) -> None:
-    """Critique M6: a run whose nodes are all MWh deletes _unit_context.json, also a single-result run and a run
-    without parquet output."""
-    work, pq_dir = case["work"], case["parquet"]
-    assert (pq_dir / UNIT_CONTEXT_FILE).exists()
-    single = ("storage_state_dt_e", "storage_state__dt", "None", "None", "None", "None")
-    _solve_and_write(case["url"], DEFAULT_SCENARIO, work, case["solver"], subdir=SCENARIO,
-                     write_methods=["parquet"], single_result=single)
-    assert not (pq_dir / UNIT_CONTEXT_FILE).exists()
-    _solve_and_write(case["url"], SCENARIO, work, case["solver"], subdir=SCENARIO, write_methods=["parquet"])
-    assert (pq_dir / UNIT_CONTEXT_FILE).exists()
-    # A run that writes no parquets deletes the file even with node units: they must not sit beside an
-    # earlier run's parquets (WP2 review 3; the footers hold each run's units).
-    _solve_and_write(case["url"], SCENARIO, work, case["solver"], subdir=SCENARIO, write_methods=["csv"])
-    assert not (pq_dir / UNIT_CONTEXT_FILE).exists()
+def test_rerun_with_mwh_nodes_deletes_the_context(case, test_solver_config_dir, tmp_path) -> None:
+    """A run whose nodes are all MWh deletes the _unit_context.json of an earlier run in the same results folder, also a
+    single-result run.  So does a run that writes no parquets, even with node units: they must not sit beside an earlier
+    run's parquets (the footers hold each run's units)."""
+    mwh_work, folders = tmp_path / "mwh", (tmp_path / "of_mwh", tmp_path / "of_csv")
+    contexts = [shutil.copytree(case["parquet"], out / "output_parquet" / SCENARIO) / UNIT_CONTEXT_FILE for out in folders]
+    assert all(context.exists() for context in contexts)
+
+    mwh = _solve(case["url"], DEFAULT_SCENARIO, mwh_work, test_solver_config_dir)
+    _write(mwh, mwh_work, folders[0], write_methods=["parquet"],
+           single_result=("storage_state_dt_e", "storage_state__dt", "None", "None", "None", "None"))
+    _write(case["last"], case["work"], folders[1], write_methods=["csv"])
+    assert not any(context.exists() for context in contexts)
 
 
 def test_comparison_keeps_each_scenarios_units(tmp_path) -> None:
@@ -382,7 +386,7 @@ def test_replay_reads_the_footers(case, tmp_path) -> None:
 
     replay = tmp_path / "replay"
     shutil.copytree(case["work"] / "output_parquet", replay / "output_parquet")
-    (replay / "output_parquet" / SCENARIO / UNIT_CONTEXT_FILE).unlink(missing_ok=True)
+    (replay / "output_parquet" / SCENARIO / UNIT_CONTEXT_FILE).unlink()
     write_outputs(scenario_name=SCENARIO, output_location=str(replay), subdir=SCENARIO,
                   output_config_path=str(REPO / "flextool" / "schemas" / "default_plots.yaml"), write_methods=["csv"],
                   fallback_output_location=str(replay), read_parquet_dir=True)
