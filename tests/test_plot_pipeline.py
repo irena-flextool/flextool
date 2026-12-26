@@ -1,11 +1,7 @@
-"""Tests for the plot pipeline: the figures of a result and their image files.
+"""Tests for the plot pipeline: from the table of a result to its figures, image files, saved plans and plotted data.
 
-Verifies that:
-- the figures of synthetic DataFrames
-- the image files are written to disk
-- Both bar and time-series chart types work end-to-end
-- File splitting produces the expected number of files
-- PlotPlan save/load roundtrip produces valid figures
+What the lines, areas and bars of a figure show is read back in ``tests/plot_outputs/`` and ``test_plot_gaps.py``; here
+the files, their names and their CSV data (:class:`TestWritePlotData`).
 """
 
 import matplotlib
@@ -173,62 +169,9 @@ class TestSummedTitleLevels:
         assert self._summed("period", ["p1"], "y_b") == ["period"]
 
 
-class TestResultFigures:
-    """Every chart type draws a figure."""
-
-    def test_bar_chart_produces_figure(self):
-        """A simple bar config produces at least one Figure."""
-        df = _make_bar_df()
-        cfg = PlotConfig(
-            plot_name="Test bar",
-            map_dimensions_for_plots=["d_e", "s_b"],
-        )
-        figures = result_figures(df, cfg, plot_name="Test bar")
-        assert figures
-        _name, fig = figures[0]
-        assert fig is not None
-
-    def test_line_chart_produces_figure(self):
-        """A simple line config produces at least one Figure."""
-        df = _make_time_df()
-        cfg = PlotConfig(
-            plot_name="Test lines",
-            map_dimensions_for_plots=["t_e", "t_l"],
-        )
-        figures = result_figures(df, cfg, plot_name="Test lines")
-        assert figures
-        _name, fig = figures[0]
-        assert fig is not None
-
-    def test_stacked_area_produces_figure(self):
-        """A stacked area config produces at least one Figure."""
-        df = _make_time_df()
-        cfg = PlotConfig(
-            plot_name="Test stack",
-            map_dimensions_for_plots=["t_e", "t_s"],
-        )
-        figures = result_figures(df, cfg, plot_name="Test stack")
-        assert figures
-
-    def test_empty_dataframe_returns_empty(self):
-        """An empty DataFrame produces no Figures."""
-        df = pd.DataFrame()
-        cfg = PlotConfig(
-            plot_name="Empty",
-            map_dimensions_for_plots=["d_e", "s_b"],
-        )
-        figures = result_figures(df, cfg, plot_name="Empty")
-        assert figures == []
-
-    def test_subplot_config(self):
-        """A config with 'u' (subplot) dimension works."""
-        df = _make_time_multi_df()
-        cfg = PlotConfig(
-            plot_name="Test subplots",
-            map_dimensions_for_plots=["t_se", "t_ul"],
-        )
-        figures = result_figures(df, cfg, plot_name="Test subplots")
-        assert figures
+def test_a_result_without_data_has_no_figure():
+    cfg = PlotConfig(plot_name="Empty", map_dimensions_for_plots=["d_e", "s_b"])
+    assert result_figures(pd.DataFrame(), cfg, plot_name="Empty") == []
 
 
 # ---------------------------------------------------------------------------
@@ -237,26 +180,6 @@ class TestResultFigures:
 
 class TestImageFiles:
     """The plots of a run are written as PNG files."""
-
-    def test_bar_chart_writes_png(self, tmp_path):
-        """Bar chart config writes at least one PNG."""
-        plot_dir = tmp_path / "plots"
-        plot_dir.mkdir()
-
-        results = {"test_d_e": _make_bar_df()}
-        settings = {
-            "test_d_e": {
-                "plot_name": "1.0 Test bar",
-                "map_dimensions_for_plots": ["d_e", "s_b"],
-            },
-        }
-        write_plots(
-            results, str(plot_dir), settings,
-            active_settings=["default"],
-            plot_rows=(0, 167),
-        )
-        pngs = list(plot_dir.glob("*.png"))
-        assert len(pngs) >= 1, f"Expected PNG files, got: {list(plot_dir.iterdir())}"
 
     @pytest.mark.parametrize("only_first", [False, True])
     def test_only_the_first_file_is_drawn_when_asked(self, tmp_path, caplog, only_first):
@@ -294,100 +217,6 @@ class TestImageFiles:
         computed.clear()
         assert [p.name for p in compute_all_plot_plans(tables, settings, active_settings=["default"])] == ["Lines"]
         assert computed == ["Lines"]
-
-    def test_line_chart_writes_png(self, tmp_path):
-        """Line chart config writes at least one PNG."""
-        plot_dir = tmp_path / "plots"
-        plot_dir.mkdir()
-
-        results = {"test_dt_e": _make_time_df()}
-        settings = {
-            "test_dt_e": {
-                "plot_name": "1.0 Test lines",
-                "map_dimensions_for_plots": ["t_e", "t_l"],
-            },
-        }
-        write_plots(
-            results, str(plot_dir), settings,
-            active_settings=["default"],
-            plot_rows=(0, 167),
-        )
-        pngs = list(plot_dir.glob("*.png"))
-        assert len(pngs) >= 1
-
-    def test_stacked_area_writes_png(self, tmp_path):
-        """Stacked area config writes at least one PNG."""
-        plot_dir = tmp_path / "plots"
-        plot_dir.mkdir()
-
-        results = {"test_dt_e": _make_time_df()}
-        settings = {
-            "test_dt_e": {
-                "plot_name": "1.0 Test stack",
-                "map_dimensions_for_plots": ["t_e", "t_s"],
-            },
-        }
-        write_plots(
-            results, str(plot_dir), settings,
-            active_settings=["default"],
-            plot_rows=(0, 167),
-        )
-        pngs = list(plot_dir.glob("*.png"))
-        assert len(pngs) >= 1
-
-    def test_multiple_results_write_multiple_pngs(self, tmp_path):
-        """Multiple result keys each produce their own PNG(s)."""
-        plot_dir = tmp_path / "plots"
-        plot_dir.mkdir()
-
-        results = {
-            "bars_d_e": _make_bar_df(),
-            "lines_dt_e": _make_time_df(),
-        }
-        settings = {
-            "bars_d_e": {
-                "plot_name": "1.0 Bars",
-                "map_dimensions_for_plots": ["d_e", "s_b"],
-            },
-            "lines_dt_e": {
-                "plot_name": "2.0 Lines",
-                "map_dimensions_for_plots": ["t_e", "t_l"],
-            },
-        }
-        write_plots(
-            results, str(plot_dir), settings,
-            active_settings=["default"],
-            plot_rows=(0, 167),
-        )
-        pngs = list(plot_dir.glob("*.png"))
-        assert len(pngs) >= 2
-
-    def test_named_config(self, tmp_path):
-        """Named sub-config (non-default) works."""
-        plot_dir = tmp_path / "plots"
-        plot_dir.mkdir()
-
-        results = {"test_d_e": _make_bar_df()}
-        settings = {
-            "test_d_e": {
-                "default": {
-                    "plot_name": "1.0 Default bars",
-                    "map_dimensions_for_plots": ["d_e", "s_b"],
-                },
-                "alt": {
-                    "plot_name": "1.0 Alt bars",
-                    "map_dimensions_for_plots": ["d_e", "s_b"],
-                    "bar_orientation": "vertical",
-                },
-            },
-        }
-        write_plots(
-            results, str(plot_dir), settings,
-            active_settings=["default", "alt"],
-            plot_rows=(0, 167),
-        )
-        pngs = list(plot_dir.glob("*.png"))
-        assert len(pngs) >= 2
 
     def test_file_splitting(self, tmp_path):
         """15 lines, 5 per subplot: three subplots, in one file; one file each with one subplot per file."""
