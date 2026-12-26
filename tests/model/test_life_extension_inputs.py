@@ -3,14 +3,13 @@
 ``validate_basic_sanity`` stops the run on a life extension the model cannot price and warns about one it never
 offers.  Errors: only one of the two parameters on an entity (an extension needs both: the cost it pays and the
 years it is kept), ``life_extension_years`` ≤ 0 (charged for no years), ``life_extension_cost`` < 0 (paid to
-be extended) and either on a ``reinvest_automatic`` entity (explicit or the default: its capacity is replaced at its
+be extended) and either on a ``reinvest_automatic`` entity (its capacity is replaced at its
 end of life, never extended).  Warning: both given on an entity without ``lifetime_technical`` (its capacity never
 reaches an end of life).  Both given with a lifetime: silent.
 
 Database: ``tests/fixtures/tests.json`` + one override alternative on ``init, west, coal`` (coal_plant: existing
 500 MW, no lifetime_technical, no lifetime_method: the default reinvest_choice); the cases set lifetime_method
-reinvest_choice unless they check the reinvest_automatic error, whose default case sets the definition default of
-unit.lifetime_method to reinvest_automatic (a database whose default the user changed).  Messages are the
+reinvest_choice unless they check the reinvest_automatic error.  Messages are the
 expected text, written by hand.
 """
 from __future__ import annotations
@@ -92,28 +91,15 @@ def test_extension_with_a_lifetime_is_silent(tmp_path_factory) -> None:
     assert got.codes() == []
 
 
-@pytest.mark.parametrize("alt, method", [("le_auto_default", None), ("le_auto_explicit", "reinvest_automatic")])
-def test_extension_of_reinvest_automatic_capacity_is_an_error(tmp_path_factory, alt, method) -> None:
-    values = [["unit", "coal_plant", "life_extension_cost", b64(100.0)],
-              ["unit", "coal_plant", "life_extension_years", b64(10.0)],
-              ["unit", "coal_plant", "lifetime_technical", b64(10.0)]]
-    if method is not None:
-        values.append(["unit", "coal_plant", "lifetime_method", b64(method, "str")])
-    url, scenario = make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN)
-    if method is None:
-        from spinedb_api import to_database
-
-        from flextool.update_flextool.db_handle import open_database_mapping
-        with open_database_mapping(url) as db:
-            pdef = db.get_item("parameter_definition", entity_class_name="unit", name="lifetime_method")
-            raw, typ = to_database("reinvest_automatic")
-            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=typ)
-            db.commit_session("unit.lifetime_method defaults to reinvest_automatic")
+def test_extension_of_reinvest_automatic_capacity_is_an_error(tmp_path_factory) -> None:
+    url, scenario = make_db(tmp_path_factory, alt="le_auto", base_chain=PLANT_CHAIN, values=[
+        ["unit", "coal_plant", "life_extension_cost", b64(100.0)],
+        ["unit", "coal_plant", "life_extension_years", b64(10.0)],
+        ["unit", "coal_plant", "lifetime_technical", b64(10.0)],
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")]])
     with pytest.raises(FlexToolConfigError) as err:
         _validate(url, scenario)
-    msg = str(err.value)
-    default = "" if method is not None else " (the default)"
-    assert msg == PREFIX + (
+    assert str(err.value) == PREFIX + (
         "unit 'coal_plant' has life_extension_cost and life_extension_years but lifetime_method reinvest_automatic"
-        f"{default}: its capacity is replaced at the end of its life, so it is never extended. Set lifetime_method "
+        ": its capacity is replaced at the end of its life, so it is never extended. Set lifetime_method "
         "reinvest_choice or no_reinvestment to extend it, or remove the life extension.")

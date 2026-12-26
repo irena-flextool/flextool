@@ -1,18 +1,24 @@
-"""The parameter defaults of a database compared with FlexTool's shipped ones (``schemas/spinedb_schema.json``).
+"""The defaults of a database compared with FlexTool's shipped ones (``schemas/spinedb_schema.json``): the parameter
+defaults and the ``active_by_default`` of the entity classes.
 
-:func:`default_differences` is the one comparison, over an open ``DatabaseMapping``: one read of all parameter
-definitions, then memory only (never a query per parameter: Spine databases are slow when asked one by one).
+FlexTool runs only a database with its own defaults (``engine/input/_db_reader.check_defaults``): some readers take the
+database's default, some take it only while no entity of the class has a value, and some have FlexTool's in Python.
+
+:func:`default_differences` is the comparison over an open ``DatabaseMapping``: one read of all parameter definitions
+and one of the classes, then memory only (never a query per parameter: Spine databases are slow when asked one by
+one).  :func:`differences` is the same over rows already read; :func:`differences_message` says it to the user.
 
 Two defaults are the same when their :func:`normal_default` is: numbers as floats (``1`` is ``1.0``); SQL ``NULL`` and
 JSON ``null`` are both "no default"; a list default by its member's text (the text stored in place of the member's
 reference, ``list_default_repair``, reads as no default, as the engine reads it); a boolean is not a yes / no text;
 anything else (map, array, duration) by its type and content.  Left out: ``model.version`` (the data version) and a
-definition that only one side has (an extension that is not installed, a parameter of the user's own).
+definition or class that only one side has (an extension that is not installed, a parameter of the user's own).
 """
 from __future__ import annotations
 
 import functools
 import json
+from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
@@ -22,11 +28,26 @@ from flextool.update_flextool.shipped_schema import shipped_schema
 VERSION_DEFINITION = ("model", "version")
 
 
+#: How many differences the message names.
+MESSAGE_LINES = 10
+
+
+class _Unreadable:
+    """The value of a default whose stored form cannot be parsed."""
+
+    def __repr__(self) -> str:
+        return "unreadable"
+
+
+UNREADABLE = _Unreadable()
+
+
 class DefaultDifference(NamedTuple):
-    """A definition whose default is not FlexTool's (``None``: no default)."""
+    """A definition whose default is not FlexTool's (``None``: no default), or a class (*parameter* ``None``) whose
+    ``active_by_default`` is not."""
 
     entity_class: str
-    parameter: str
+    parameter: str | None
     value: Any
     shipped: Any
 
@@ -65,15 +86,81 @@ def shipped_method_defaults() -> dict[tuple[str, str], str]:
 
 
 def default_differences(db) -> list[DefaultDifference]:
-    """The definitions of the open *db* whose default is not FlexTool's, sorted by class and parameter."""
+    """:func:`differences` of the open ``DatabaseMapping`` *db*."""
+    return differences(
+        ((d["entity_class_name"], d["name"], d["default_value"], d["default_type"], lambda d=d: d["parsed_value"])
+         for d in db.find_parameter_definitions()),
+        ((c["name"], c["active_by_default"]) for c in db.find_entity_classes()))
+
+
+def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, Callable[[], Any]]],
+                classes: Iterable[tuple[str, bool]]) -> list[DefaultDifference]:
+    """What is not FlexTool's in the *definitions* ``(class, name, stored default, its type, a function that parses
+    it)`` and the *classes* ``(name, active by default)``, sorted by class; a class comes before its parameters."""
+    shipped_classes = shipped_schema().classes
+    out = [DefaultDifference(name, None, bool(active), shipped_classes[name].active_by_default)
+           for name, active in classes
+           if name in shipped_classes and bool(active) != shipped_classes[name].active_by_default]
     shipped = _shipped()
-    out = []
-    for pdef in db.find_parameter_definitions():
-        key = (pdef["entity_class_name"], pdef["name"])
+    for cls, name, value, type_, parse in definitions:
+        key = (cls, name)
         if key == VERSION_DEFINITION or key not in shipped:
             continue
-        parsed = pdef["parsed_value"] if pdef["default_value"] is not None else None
         default, normal = shipped[key]
-        if normal_default(parsed, pdef["default_value"], pdef["default_type"]) != normal:
-            out.append(DefaultDifference(*key, parsed, default))
-    return sorted(out, key=lambda d: d[:2])
+        try:
+            parsed = parse() if value is not None else None
+            same = normal_default(parsed, value, type_) == normal
+        except Exception:  # noqa: BLE001 - whatever a broken value raises, it is named in the message
+            parsed, same = UNREADABLE, False
+        if not same:
+            out.append(DefaultDifference(cls, name, parsed, default))
+    return sorted(out, key=lambda d: (d.entity_class, d.parameter or ""))
+
+
+def _shown(value: Any, shipped: Any = None) -> str:
+    """*value* in the message; a text that could be taken for something else (beside a number *shipped*, empty, with
+    blanks around it) in quotes."""
+    if value is None:
+        return "empty"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(float(value)).removesuffix(".0")       # in full: 1000000.5 is not 1e+06
+    if isinstance(value, str):
+        if isinstance(shipped, (int, float)):
+            return f"{json.dumps(value, ensure_ascii=False)} (text)"
+        return value if value and value == " ".join(value.split()) else json.dumps(value, ensure_ascii=False)
+    if value is UNREADABLE:
+        return "unreadable"
+    kind = value.type_().replace("_", " ")
+    return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}"
+
+
+def difference_line(difference: DefaultDifference) -> str:
+    """``unit.efficiency: 0.9 (FlexTool: 1)``."""
+    cls, parameter, value, shipped = difference
+    if parameter is None:
+        return (f"{cls} (entity class): active_by_default {'yes' if value else 'no'} "
+                f"(FlexTool: {'yes' if shipped else 'no'})")
+    return f"{cls}.{parameter}: {_shown(value, shipped)} (FlexTool: {_shown(shipped)})"
+
+
+def differences_message(found: list[DefaultDifference]) -> str:
+    """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do."""
+    lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
+    if len(found) > MESSAGE_LINES:
+        lines.append(f"  and {len(found) - MESSAGE_LINES} more")
+    parameters = [d for d in found if d.parameter is not None]
+    if any(d.value is not None for d in parameters):
+        what = ["FlexTool does not run such a database: a changed default would count for some entities and not for "
+                "others.", "To put it right, give the value to the entities that should have it and set the default "
+                "back to FlexTool's."]
+    elif parameters:      # only empty ones: nobody chose them, and there is no value to give
+        what = ["FlexTool does not run such a database. To put it right, set the defaults to FlexTool's."]
+    else:
+        what = ["FlexTool does not run such a database."]
+    if len(parameters) < len(found):
+        what.append("For an entity class, set active_by_default back and give the entities their own entity "
+                    "alternatives.")
+    count = "1 default that differs" if len(found) == 1 else f"{len(found)} defaults that differ"
+    return "\n".join([f"The input database has {count} from FlexTool's:", *lines, *what])

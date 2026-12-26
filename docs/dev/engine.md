@@ -179,6 +179,17 @@ without entities and a definition with its shipped default and no values, under 
 an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
 `tests/engine/test_extension_lp_identity.py`); `_db_reader.parameter_definition_default` falls back the same way.
 
+**The defaults.**  There is no single place where a parameter's default is applied, and the engine runs only a database
+with FlexTool's defaults.  `_db_reader.check_defaults` refuses another one where the input is derived and in
+`SpineDbReader`; `InMemoryReader` gives the shipped defaults.  The readers rely on it:
+- `SpineDbReader.parameter` fills the database's default in for a parameter whose stored values are all scalars;
+- `_param_shapes/_source.py::_try_parameter_frame` drops the default once one entity of the class has a value, for the
+  shape-resolved parameters that ship with one, and each reader fills it in itself;
+- the frames of `input_derivation/_specs.py` hold explicit values, and the engine's own constants stand for the rest.
+
+`tests/engine/test_engine_defaults.py` ties the constants, and what a whole model reads, to the shipped schema.  Do not
+take a per-reader fill-in for support of changed defaults.
+
 **The storage view** (`input/_storage_view.py`, data version 85).  The `storage` class is not read below this
 point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
 `node_is_the_storage` storage S on node X gives X `node_type` storage and S's parameters under their node names

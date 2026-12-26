@@ -9,6 +9,15 @@ value changes; the links that relied on a default that is new here get their old
 the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
+- **A database whose defaults differ from FlexTool's no longer runs.**  The run stops before it reads the data and names
+  the parameters, at most ten.  The same holds for the *active by default* setting of an entity class.
+  - Before, a changed parameter default counted for some entities and not for others, without a message.  For example, a
+    default `inertia_limit` was dropped for every group as soon as one group had a value of its own.
+  - Give the value to the entities that should have it, and set the default back to FlexTool's.
+  - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
+    empty.
+  - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
+
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
   the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
   results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
@@ -30,12 +39,9 @@ the results, see the first section below.
 - **`cumulative_limits` needs `cumulative_max_capacity`** in a run that invests.  A unit, connection, storage or group
   with that `invest_method` and only a `cumulative_min_capacity`, or whose maximum is cancelled by an empty map, now
   stops with an input error.  Give `inf` for no upper limit; the results are then the same as before.
-  - An `invest_method` that comes from the parameter's default value counts too, for every method that reads a maximum.
-    Before, a default *cumulative_limits* invested without limit, and a group with a default *period* or *total* method
-    and no maximum had no limit: give `inf` to keep the results.
 
 - **A group limit that is switched on needs its value.**  `capacity_margin_method`, `has_inertia` and
-  `has_non_synchronous`, set on the group or by the parameter's default value, now stop the run with an input error when
+  `has_non_synchronous` now stop the run with an input error when
   the limit is missing and would act: the group has a balance node, and some solve has the limit (for a capacity margin:
   invests).  Before, the margin and the non-synchronous share were read as 0 and inertia as no requirement, with a
   warning (W-0102): give 0 to keep the results.  The run log names a switched-on limit that is 0 (W-0112).
@@ -414,15 +420,6 @@ the results, see the first section below.
     an empty answer."  `flextool-assistant -q` exits with code 1.
   - Before, the question counted as answered: a sentence such as "Let me look." stood as the answer, or nothing was
     shown at all.
-- The input checks read the default values of the parameters too:
-  - A unit, connection or storage whose `invest_method` is a *period* or *total* method by default, without the maximum,
-    gets the input error that names it.  In 4.8.0 and 4.8.1 a run that invests ended with a `KeyError` (the
-    *invest_…* and *invest_retire_…* methods) or a `ValueError` (the *retire_…* methods).
-  - A maximum or a group limit that is given only as the parameter's default value counts as given where FlexTool reads
-    it.  Where it does not (a total, or beside an entity with a value of its own), the error says so.  In 4.8.0 and
-    4.8.1 such a maximum was refused as missing.
-  - A default of 0 for `ramp_speed_up` or `ramp_speed_down` is an input error on a flow with a ramp limit, as a 0 on
-    the flow itself is.  Before, the default 0 was read as no limit.
 - A `non_synchronous_limit` or a capacity margin of 0 on a group whose method or flag was never set is reported as
   ignored (W-0101), as other values are.
 - An empty map, which cancels the value of a lower alternative, is no value for a maximum: the input error asks for one.

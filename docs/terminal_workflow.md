@@ -599,7 +599,7 @@ Freezing writes into the file, so take the SHA-256 of the released file after fr
 
 ### Repairing a value list (W-0490)
 
-Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`; a run stops with an input error for each such entity without a `cumulative_max_capacity`). `flextool-repair-value-list` repairs such a database.
+Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`; a run stops until the method parameter defaults are FlexTool's, and for each value `cumulative_limits` without a `cumulative_max_capacity`). `flextool-repair-value-list` repairs such a database.
 
 *Method parameters* are the parameters whose value is chosen from a list (methods, yes/no flags, the solver ...); a *method parameter default* is the default value of such a parameter in the database, and *FlexTool's default* is the value FlexTool ships for it.
 
@@ -619,7 +619,7 @@ In PowerShell, quote with single quotes: `flextool-repair-value-list 'C:\models\
 - a **value** saved before the upgrade that read `not_allowed`: the suggestion is `not_allowed` (marked "certain");
 - a **value** saved after the upgrade: there is no suggestion, because nobody can tell from the file whether `cumulative_limits` was meant. Check it against your notes or Excel input.
 
-The keys of the block: **Enter** takes each suggestion, `e` goes through the defaults one by one, `x` skips them all (they stay as they are, and W-0490 stays until a run answers them), `q` quits. The keys of the other questions: `k` keeps the current value, `set:<member>` sets that member (a number works too where the question lists the members), `x` skips, `e` answers each item of a group one by one, `q` quits. A summary and a confirmation come before anything is written. If you quit, the answers so far go to `<name>_repaired.sqlite.value_list_answers.csv` (next to the database, or in the current folder if that folder cannot be written): finish them there and run the tool with `--answers` (see below).
+The keys of the block: **Enter** takes each suggestion, `e` goes through the defaults one by one, `x` skips them all (they stay as they are: W-0490 stays until a run answers them, and FlexTool does not run the database), `q` quits. The keys of the other questions: `k` keeps the current value, `set:<member>` sets that member (a number works too where the question lists the members), `x` skips, `e` answers each item of a group one by one, `q` quits. A summary and a confirmation come before anything is written. If you quit, the answers so far go to `<name>_repaired.sqlite.value_list_answers.csv` (next to the database, or in the current folder if that folder cannot be written): finish them there and run the tool with `--answers` (see below).
 
 **Answering in a file (dry run, answers, apply).** Without a terminal, or to think the answers over:
 

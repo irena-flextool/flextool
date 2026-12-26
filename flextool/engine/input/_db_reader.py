@@ -49,6 +49,27 @@ def check_version(db: api.DatabaseMapping, logger: logging.Logger) -> None:
     raise FlexToolConfigError(newer_version_message(found))
 
 
+def check_defaults(db: api.DatabaseMapping) -> None:
+    """Refuse (:class:`FlexToolConfigError`) a database whose parameter defaults or ``active_by_default`` flags are not
+    FlexTool's; the message names them.
+
+    Called where a database is read for a model, on the open mapping before the scenario filter: the input derivation
+    (every run, before its other checks) and :class:`SpineDbReader`.  Silent for a database that is not at this
+    FlexTool's data version: :func:`check_version` reports it."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.data_version import DataVersionError, db_data_version
+    from flextool.update_flextool.shipped_defaults import default_differences, differences_message
+
+    try:
+        if db_data_version(db) != FLEXTOOL_DB_VERSION:
+            return
+    except DataVersionError:
+        return
+    found = default_differences(db)
+    if found:
+        raise FlexToolConfigError(differences_message(found))
+
+
 def schema_version_message(db_url: str, exc: Exception) -> str:
     """The run error for an input database whose SpineDB schema revision is not this spinedb_api's."""
     from flextool.update_flextool.frozen import sqlite_path_from

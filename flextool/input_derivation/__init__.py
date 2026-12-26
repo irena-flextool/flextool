@@ -45,6 +45,7 @@ import spinedb_api as api
 from flextool import run_warnings
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
+from flextool.engine.input import _db_reader
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 if TYPE_CHECKING:
@@ -382,6 +383,7 @@ def run(
         if scenario_name else None
     )
     with open_database_mapping(db_url) as db:
+        _db_reader.check_defaults(db)
         read_time_series_as_maps(db)   # Spine time series are read as time maps
         # Hot-load the DB: fetching upfront is faster than repeated
         # parameter_value lookups.

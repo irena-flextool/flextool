@@ -167,8 +167,7 @@ def _lazy_annuity(disc: float | None, life: float | None, cost: float = 1000.0) 
         params[("unit", "discount_rate")] = frame(disc)
     if life is not None:
         params[("unit", "lifetime_technical")] = frame(life)
-    src = InMemoryReader({"unit": pl.DataFrame({"name": ["u"]})}, params,
-                         defaults={("unit", "discount_rate"): 0.05})
+    src = InMemoryReader({"unit": pl.DataFrame({"name": ["u"]})}, params)
     ed = pl.LazyFrame({"e": ["u"], "d": ["p2020"]})
     out = npv._per_method_annuity_lf(src, ed, "invest_cost", INVEST_NOT_ALLOWED).collect()
     return float(out["ann"][0])

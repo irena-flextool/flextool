@@ -277,7 +277,6 @@ def test_p_penalty_up_mixed_shapes_keep_scalars_and_default():
                 "name": ["n_a", "n_b"], "period": [None, "d1"], "value": [100.0, 200.0],
             }),
         },
-        defaults={("node", "penalty_up"): 10000.0},
     )
     nb = pl.DataFrame({"n": ["n_a", "n_b", "n_c"]})
     p = ar.p_penalty_up_from_source(src, nb, _penalty_dt())
@@ -301,7 +300,6 @@ def _stochastic_penalty_source() -> InMemoryReader:
     return InMemoryReader(
         entities={"node": pl.DataFrame({"name": ["n_a", "n_b", "n_c"]})},
         parameters={("node", "penalty_up"): frame},
-        defaults={("node", "penalty_up"): 10000.0},
     )
 
 

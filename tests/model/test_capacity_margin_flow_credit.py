@@ -46,7 +46,7 @@ _RUNS: dict = {}
 
 def _shortfall(tmp_path_factory, name: str, chain: list[str], values: list, entities: list, nodes: list[str], *,
                margin: float | None = 100.0, method: str = "absolute",
-               penalty: float = 1000.0, mutate=None) -> tuple[float, object]:
+               penalty: float = 1000.0) -> tuple[float, object]:
     """``(shortfall MW of group cm in p2020, the solve's step)``."""
     from flextool.engine import run_chain_from_db
 
@@ -61,8 +61,7 @@ def _shortfall(tmp_path_factory, name: str, chain: list[str], values: list, enti
     vals = [v for v in vals if (v[0], v[1], v[2]) not in own] + values
     if margin is not None:
         vals.append(["group", "cm", "capacity_margin_absolute", b64(margin)])
-    url, scen = make_db(tmp_path_factory, alt=f"cmf_{name}", values=vals, base_chain=chain, entities=ents,
-                        mutate=mutate)
+    url, scen = make_db(tmp_path_factory, alt=f"cmf_{name}", values=vals, base_chain=chain, entities=ents)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"cmf_{name}_w"), keep_solutions=True)
     step = list(steps.values())[-1]
     vq = utf8(step.solution.value("vq_capacity_margin"))
@@ -86,16 +85,6 @@ def test_a_margin_of_zero_still_asks_for_the_demand(tmp_path_factory) -> None:
         short, _step = _shortfall(tmp_path_factory, "A0", BASE, [], [], ["west"], margin=0.0)
     assert short == pytest.approx(372.0, abs=1e-4)
     assert got.names("W-0112", limit="capacity_margin_absolute") == ["cm"]
-
-
-def test_a_default_margin_is_a_margin(tmp_path_factory) -> None:
-    """A margin of 100 as the parameter's default, no group with a value of its own: 472 as in A."""
-    def by_default(data: dict) -> None:
-        (row,) = [r for r in data["parameter_definitions"] if r[:2] == ["group", "capacity_margin_absolute"]]
-        row[2] = b64(100.0)
-
-    short, _step = _shortfall(tmp_path_factory, "A_default", BASE, [], [], ["west"], margin=None, mutate=by_default)
-    assert short == pytest.approx(472.0, abs=1e-4)
 
 
 def test_availability_derates_firm_capacity_B(tmp_path_factory) -> None:

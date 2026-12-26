@@ -1029,14 +1029,15 @@ docstring says where each range lives and how to add one); retired codes stay in
 
 Pick the outcome by these rules (agreed with the owner, December 2026):
 
+- **A default that is not FlexTool's → error**, before every other check (`engine/input/_db_reader.check_defaults`): the
+  readers do not take a parameter's default in one way (engine.md, "The defaults").
 - **A value of a method the entity does not use → no warning.**  Values kept for another method (a curve on a
   constant-efficiency unit, flow parameters on a `startup_only` arc, the efficiency of a one-variable connection)
   are the user's way to switch methods.
 - **An explicit choice → no warning; the same effect from a missing input → shown warning.**  Read whether the
   method or flag has an authored value (`find_parameter_values` with `type` not None), not only its effective
   value: a limit whose switch is not set at all is a forgotten switch (W-0101, W-0103, W-0109, W-0231).
-- **A method without a value it needs → error**, also when the method comes from the parameter's default value
-  (`_validators._common._effective_values`), where the value would act on the run (`_validators._limits`: a model that
+- **A method without a value it needs → error**, where the value would act on the run (`_validators._limits`: a model that
   runs right is never stopped for a setting without effect), unless a natural default exists (then no warning: a flat part-load
   curve) or the default is 0 and changes the results (then a shown warning: W-0206).
 - **A 0 in a limit is a value, never "no limit"** (that is `inf`, or no value where the limit is optional).  A limit that is

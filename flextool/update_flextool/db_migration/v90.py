@@ -115,7 +115,7 @@ V90_CHANGED_DEFAULTS: dict[tuple[str, str], ChangedDefault] = {
 }
 
 #: ``{class: {name: FlexTool's member}}``: the method defaults that are put back where they are empty.  A run already
-#: used these members when none was stored (each reader: ``test_list_default_parity``), but for :data:`_SENSE`.
+#: used these members when none was stored (up to FlexTool 4.8.1), but for :data:`_SENSE`.
 V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
     "commodity": {
         "price_method": "price"},

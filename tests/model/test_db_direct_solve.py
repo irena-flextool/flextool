@@ -224,10 +224,6 @@ def test_inmemory_reader_basic_lookup():
             ("node", "node_type"): pl.DataFrame(
                 {"name": ["n1"], "value": ["balance"]}),
         },
-        defaults={
-            ("node", "penalty_up"): 10000.0,
-            ("node", "node_type"): "balance",
-        },
     )
     # entities lookup
     assert src.entities("node").height == 3

@@ -298,14 +298,13 @@ def test_zero_limit_next_to_unflagged_group_with_limit(tmp_path_factory) -> None
 # Warnings
 
 
-def _checked(tmp_path_factory, alt: str, values: list, *, mutate=None):
+def _checked(tmp_path_factory, alt: str, values: list):
     """The coded warnings of the input checks of vehicle ``single`` with *values* (no solve)."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.input_derivation import run as input_derivation_run
 
     fixture = _stripped_json(tmp_path_factory, TESTS_JSON, deterministic=False, drop_limits=True)
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=SINGLE_CHAIN, fixture_json=fixture,
-                        mutate=mutate)
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=SINGLE_CHAIN, fixture_json=fixture)
     with capture_coded() as got:
         input_derivation_run(url, FlexDataProvider(), scenario_name=scen,
                              work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
@@ -328,29 +327,20 @@ def test_limit_without_flag_warns(tmp_path_factory) -> None:
     assert "W-0101" not in explicit.codes()
 
 
-def test_a_switch_that_is_on_by_default_is_not_forgotten(tmp_path_factory) -> None:
-    """``has_inertia`` *yes* as the parameter's default: every group has the switch, so a limit without a flag of the
-    group's own is used and not reported; its 0 is (W-0112)."""
-    def on_by_default(data: dict) -> None:
-        (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["group", "has_inertia"]]
-        row[2] = b64("yes")
-
+def test_a_switch_that_is_on_is_not_forgotten(tmp_path_factory) -> None:
+    """``has_inertia`` *yes* on every group: each limit is used and not reported; a 0 is (W-0112)."""
     groups = [row[1] for row in json.loads(TESTS_JSON.read_text(encoding="utf-8"))["entities"] if row[0] == "group"]
-    got = _checked(tmp_path_factory, "warn_default", [
-        ["group", g, "inertia_limit", b64(0.0 if g == "heat" else 200.0)] for g in groups], mutate=on_by_default)
+    got = _checked(tmp_path_factory, "warn_on", [
+        row for g in groups for row in (["group", g, "has_inertia", b64("yes")],
+                                        ["group", g, "inertia_limit", b64(0.0 if g == "heat" else 200.0)])])
     assert "W-0101" not in got.codes()
     assert got.names("W-0112", limit="inertia_limit") == ["heat"]
 
 
-def test_a_default_limit_of_zero_warns(tmp_path_factory) -> None:
-    """An ``inertia_limit`` of 0 as the parameter's default, read for every group while none has its own: electricity,
-    whose flag is on, is named; the other groups, without the flag, have no limit of their own that is ignored."""
-    def zero_by_default(data: dict) -> None:
-        (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["group", "inertia_limit"]]
-        row[2] = b64(0.0)
-
-    got = _checked(tmp_path_factory, "warn_default_zero", [["group", "electricity", "has_inertia", b64("yes")]],
-                   mutate=zero_by_default)
+def test_only_the_group_with_the_zero_is_named(tmp_path_factory) -> None:
+    """Electricity has the flag and an ``inertia_limit`` of 0; the other groups have neither."""
+    got = _checked(tmp_path_factory, "warn_one_zero", [["group", "electricity", "has_inertia", b64("yes")],
+                                                       ["group", "electricity", "inertia_limit", b64(0.0)]])
     assert got.names("W-0112", limit="inertia_limit") == ["electricity"]
     assert "W-0101" not in got.codes()
 

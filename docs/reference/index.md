@@ -2,6 +2,8 @@
 
 These pages list the entity classes of a FlexTool model and the parameters you can give them, one page per topic.
 
+Many parameters have a default, which FlexTool uses for an entity without a value of its own. Do not change a default in the database: a run stops if one differs from FlexTool's. Give the value to the entities instead.
+
 - [Entities and time structure](entities_and_time.md) — the main entities, the timeline, periods, timesets, solves and the units of measure.
 - [Nodes](nodes.md) — balance nodes: inflow, penalties, unit of measure, energy margin.
 - [Storages](storages.md) — storages on their nodes: size, state methods, investment, retirement and lifetime.

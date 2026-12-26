@@ -3,7 +3,7 @@ online units, silent-label inputs, piecewise units and reduced unit detail.
 """
 from __future__ import annotations
 
-from ._common import _overlay, _pack, _pmap
+from ._common import _overlay, _pmap
 from ._invest_reserve import _reserve
 
 _UNI = ["init", "west", "coal", "wind", "network", "unidirectional"]
@@ -239,15 +239,12 @@ def _patch_online_mintime_lin(data: dict) -> dict:
                     values=[["unit", "coal_chp", "startup_method", "linear"]])
 
 
-def _patch_min_time_default_both(data: dict) -> dict:
-    """``minimum_time_method`` definition default ``both`` and coal_plant with min up / down times 5 h but no
-    ``startup_method`` or method of its own: online only through the default's promotion, with its min up / down
-    rows (the input derivation and the model read the default alike; C rev 3 §5.3)."""
-    for d in data["parameter_definitions"]:
-        if d[0] == "unit" and d[1] == "minimum_time_method":
-            d[2] = _pack("both")
-    return _overlay(data, name="min_time_default_both", base=["init", "west", "coal"],
-                    values=[["unit", "coal_plant", "min_uptime", 5.0], ["unit", "coal_plant", "min_downtime", 5.0]])
+def _patch_min_time_both(data: dict) -> dict:
+    """coal_plant with ``minimum_time_method`` *both* and min up / down times 5 h but no ``startup_method``: online only
+    through the method's promotion, with its min up / down rows (C rev 3 §5.3)."""
+    return _overlay(data, name="min_time_both", base=["init", "west", "coal"], values=[
+        ["unit", "coal_plant", "minimum_time_method", "both"],
+        ["unit", "coal_plant", "min_uptime", 5.0], ["unit", "coal_plant", "min_downtime", 5.0]])
 
 
 # Silent-label inputs: a Map with Toolbox's default index name ``x`` whose keys are periods of other solves only
