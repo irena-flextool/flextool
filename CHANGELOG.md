@@ -69,8 +69,9 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
     Any other single or rolling solve, alone or under one upper solve, keeps its results.
   - Solves that hold only some of the scenario's periods no longer stop the run.  They share the cap by
     `years_represented`, what one solve leaves unused moves on to the next, and the run log says which part each solve may
-    use at most (W-0408).  A solve that must emit more than its part has no solution: give the cap per period, a new form,
-    or a fee.
+    use at most (W-0408).  A solve that must emit more than its part has no solution, nor has one that cannot remove the CO2
+    which earlier solves emitted above the cap in view of a later removal: give the cap per period, a new form, or a fee.
+    A run that ends above the cap says so (W-0655).
   - Time that `rolling_duration` cuts off keeps no part of the cap, so such a run may emit more than before.
   - `co2_price_total_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
     every period showed the price of the last roll or solve.
