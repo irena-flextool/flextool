@@ -125,8 +125,8 @@ in the region of its group's nodes; the master has none (master-hosted mode: the
 master-hosted). A group whose requirement or limit sums over members on two sides (two regions, or a region and the
 master) is refused before any solve (`_checks._validate_feature_groups_in_one_region`): a capacity margin, inertia,
 non-synchronous, reserve-requirement or storage-window group by its nodes, a CO2 cap by the processes of its capped
-flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity price ladder by
-the processes trading at its node, an investment limit group by its entities. A user constraint over two sides is
+flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity with a limited
+tier in its price ladder by the processes trading at any of its nodes, an investment limit group by its entities. A user constraint over two sides is
 held by the master (§2.3); one that a node term keeps on two sides is refused (`_validate_user_constraints`).
 
 ```python

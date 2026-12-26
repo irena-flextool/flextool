@@ -4,7 +4,7 @@ Data version 90.  The upgrade gives the parameter definitions of an older databa
 groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
 `co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
 `new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
-per period too.  No value changes; for what changes in the results, see the first section below.
+per period too, and `co2_max_total` a period map.  No value changes; for what changes in the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
@@ -111,6 +111,11 @@ per period too.  No value changes; for what changes in the results, see the firs
   the entity was in the model of FlexTool 4.7 and went out of it.  It now gets an active entity alternative there, unless
   its own entity alternatives kept it out.  In a database that is already upgraded, set the entity active in that
   alternative yourself.
+- **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
+  was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
+  with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
+  message says what to do: buy the commodity in one region, or solve without Benders decomposition.  A ladder whose tiers
+  are all unlimited no longer stops the run.
 - **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
   documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
   was not affected.

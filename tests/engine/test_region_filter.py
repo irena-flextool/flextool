@@ -375,11 +375,32 @@ class TestGroupFeaturesOverRegions:
                                                       r"region_A, region_B"):
             split(data, regions=_REGIONS)
 
-    def test_price_ladder_bought_by_two_regions_raises(self, lh2_data) -> None:
-        ladder = pl.DataFrame({"c": ["coal"], "n": ["coal_market"], "d": ["y2030"]})
-        with pytest.raises(FlexToolConfigError, match=r"price ladder of commodity 'coal' at node 'coal_market' is "
-                                                      r"bought by processes in regions region_A, region_B, region_C"):
-            split(_with_fields(lh2_data, cnd_ladder=ladder), regions=_REGIONS)
+    @staticmethod
+    def _on_ladder(data, nodes: list[str], quantity: float, kind: str):
+        """*data* with coal on a ladder (*kind* ``ann`` / ``cum``) of one tier with *quantity*, bought at *nodes*."""
+        from polar_high import Param
+
+        cells = pl.DataFrame({"c": ["coal"] * len(nodes), "n": nodes, "d": ["y2030"] * len(nodes)})
+        tier = pl.DataFrame({"c": ["coal"], "i": ["1"], "d": ["y2030"], "value": [quantity]})
+        return _with_fields(data, cnd_ladder=cells, **{
+            f"cndi_ladder_{kind}": cells.with_columns(i=pl.lit("1")), f"p_ladder_{kind}_quantity": Param(("c", "i", "d"), tier)})
+
+    @pytest.mark.parametrize("kind", ["ann", "cum"])
+    def test_price_ladder_bought_by_two_regions_raises(self, lh2_data, kind) -> None:
+        with pytest.raises(FlexToolConfigError, match=r"commodity 'coal', which has a limited tier in its price ladder "
+                                                      r"\(node 'coal_market'\), is bought by processes in regions region_A, "
+                                                      r"region_B, region_C .*Buy the commodity in one region only"):
+            split(self._on_ladder(lh2_data, ["coal_market"], 100.0, kind), regions=_REGIONS)
+
+    def test_price_ladder_bought_at_a_node_in_each_of_two_regions_raises(self, lh2_data) -> None:
+        """Each node has buyers of one region, so no node tells; the quantity is one for the commodity."""
+        with pytest.raises(FlexToolConfigError, match=r"\(node 'elec_A', 'elec_B'\), is bought by processes in regions "
+                                                      r"region_A, region_B"):
+            split(self._on_ladder(lh2_data, ["elec_A", "elec_B"], 100.0, "cum"), regions=_REGIONS)
+        assert len(split(self._on_ladder(lh2_data, ["elec_A"], 100.0, "cum"), regions=_REGIONS)) == 3
+
+    def test_price_ladder_without_a_limited_tier_may_be_bought_by_two_regions(self, lh2_data) -> None:
+        assert len(split(self._on_ladder(lh2_data, ["coal_market"], float("inf"), "cum"), regions=_REGIONS)) == 3
 
     def test_process_without_a_region_node_raises(self, lh2_data) -> None:
         data = _with_fields(lh2_data, process_source_sink=_utf8_pss(lh2_data, ("spare", "coal_market", "spare")))
