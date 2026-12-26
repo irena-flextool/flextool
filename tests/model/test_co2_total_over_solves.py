@@ -101,6 +101,9 @@ G.  *A total per period*, from the start of the model to the end of the period.
     4. *cap_from_upper_level*: ``u`` {p1, p2} over ``d1`` {p1} and ``d2`` {p2}, totals 21 900 at the end of both, ``clean`` 40 and 60.
        u keeps all for p2, 5/3.  d1 stays within p1's own total with 4 t (17 520), but the total of p2 has nothing unused in
        the plan: 0, and d2 has the 5/3.
+       The table of the plan (``group__co2_plan__period__t``) shows the smallest limit at the end of a solve.  G1's totals,
+       ``clean`` 9 in p2: u burns 2 in p1, all of the first total, and nothing in p2.  At the end of d1 the total of p2 would
+       allow 8 760 + 2/5 · 13 140 = 14 016, that of p1 8 760.
     5. p2 with two forecasts that leave 1 and 1.6 MWh, a total of its own for ``p2_high``: p1 8 760, p2 21 900, p2_high 8 760.  p1
        2; ``low`` 1; ``high`` 0.
     6. ``s2`` {p2} before ``s1`` {p1}.  G1's totals: p2 adds 13 140 → 1, p1 has its own 8 760 → 2.  The same with totals listed
@@ -575,6 +578,16 @@ def test_a_plan_is_followed_within_every_total_that_it_counts_in(tmp_path):
     solves = [("u", ["p1", "p2"], upper), ("d1", ["p1"], lad.ROLLING), ("d2", ["p2"], lad.ROLLING)]
     assert _coal(_model({"p1": CAP, "p2": CAP}, nested=True, solves=solves, clean={"p1": 40.0, "p2": 60.0}), tmp_path) == [
         _approx({"p1": 0.0, "p2": 5.0 / 3.0}), *[_approx({"p1": 0.0})] * 2, _approx({"p2": 5.0 / 3.0})]
+
+
+def test_the_table_of_the_plan_shows_the_smallest_limit(tmp_path):
+    upper = {"realized_periods": None, "_contains": ["d1", "d2"], "plans_to_lower_solve_periods": b64(["p1", "p2"])}
+    solves = [("u", ["p1", "p2"], upper), ("d1", ["p1"], {}), ("d2", ["p2"], {})]
+    assert _coal(_model(TOTALS, nested=True, solves=solves, clean={"p1": 40.0, "p2": 9.0}), tmp_path) == [
+        _approx({"p1": 2.0, "p2": 0.0}), _approx({"p1": 2.0}), _approx({"p2": 0.0})]
+    parts = [pl.read_parquet(path) for path in sorted((tmp_path / "w" / "output_raw").glob("co2_plan_report__d*.parquet"))]
+    limits = pl.concat(parts).filter(pl.col("parameter") == "limit_total")
+    assert dict(limits.select("period", "value").iter_rows()) == {"p1": pytest.approx(8760.0), "p2": pytest.approx(21900.0)}
 
 
 def test_a_forecast_with_a_total_of_its_own(tmp_path):

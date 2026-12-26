@@ -10,7 +10,7 @@ group, period, time, parameter, value]``:
 * ``limit`` — in a roll whose ``co2_max_period`` follows a plan: the tonnes the roll may have emitted in the period
   by its horizon end (Q_per, ``p_co2_plan_quota_period``), at its last step of the period;
 * ``limit_total`` — the same for ``co2_max_total`` (Q_tot, represented tonnes: each period's tonnes ×
-  years_represented / period_share), at the roll's last step;
+  years_represented / period_share), at the roll's last step: the smallest one where the cap has a total per period;
 * ``realised`` — in such a roll: the cumulative realised tonnes of the period at the end of each realised step (the
   tonnes earlier solves realised plus this roll's).
 
@@ -30,6 +30,7 @@ _SCHEMA = {"solve": pl.Utf8, "group": pl.Utf8, "period": pl.Utf8, "time": pl.Utf
 
 def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: Path) -> "pl.DataFrame | None":
     """The rows of ``co2_plan_report__<solve>.parquet`` (module docstring); None when there are none."""
+    from flextool.engine.model._run_totals import branch_anchors
     from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions
     from flextool.engine.preprocess.flex_data._handoff_co2 import co2_plan, plan_groups
 
@@ -56,10 +57,14 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
             parts.append(q.join(last, on="d", how="inner").select(
                 group="g", period="d", time="t", parameter=pl.lit("limit"), value="value"))
         if quota_tot is not None:
-            # The total that the roll follows furthest ahead.
-            q = keys_utf8(quota_tot.frame).group_by("g", maintain_order=True).agg(pl.col("value").last())
-            following |= set(q["g"].to_list())
+            # The smallest of the totals that count the roll's last step (a total before it limits what is done by now).
             end = last.sort("_i").tail(1)
+            place = {row: k for k, row in enumerate(keys_utf8(flex_data.co2_period_order).select("g", "d").iter_rows())}
+            at = branch_anchors(flex_data).get(end["d"][0], end["d"][0])
+            q = pl.DataFrame([row for row in keys_utf8(quota_tot.frame).select("g", "d", "value").iter_rows()
+                              if place[row[:2]] >= place[row[0], at]], schema=["g", "d", "value"], orient="row")
+            q = q.group_by("g", maintain_order=True).agg(pl.col("value").min())
+            following |= set(q["g"].to_list())
             parts.append(q.join(end, how="cross").select(
                 group="g", period="d", time="t", parameter=pl.lit("limit_total"), value="value"))
         realized = getattr(flex_data, "realized_dispatch", None)
