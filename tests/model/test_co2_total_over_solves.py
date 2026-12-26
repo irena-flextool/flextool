@@ -116,7 +116,9 @@ E.  *Fee* above the cap, settled once from what was emitted.
     5. Rolls below an upper solve whose plan they follow (*cap_from_upper_level*), p1 only, demand 2 MW in the first two hours.
        Cap 4 380, a ladder 5 up to 4 380 t that ends there or goes on at 50: the upper solve burns what the cap and the first
        tier allow, 8 760 t → 2.  The first roll (2 h) burns the same: that plan has used the first tier.  (With the roll's half
-       of the ladder on top of the plan: 2.5.)  4 380 t, 21 900 CUR.
+       of the ladder on top of the plan: 2.5.)  4 380 t, 21 900 CUR.  The same with ``co2_max_period``, 2 190 t a year (1 t of the
+       solved hours) and the first tier as large: 2, not 2.5; 1 t, 5 CUR.  With a first tier at 35, more than a tonne saves,
+       the plan stays within the cap and has used no tier: 1, and nothing to settle.
     6. The solves of A5, a ladder 25 up to 13 140 t, demand in p2 in the first hour only, rolls of 1 h there: u2 plans 1/3 in p2
        and nothing above the cap.  The first roll burns 1/3 and pays nothing: it goes on in the ladder where the plan ended, at its start.
     7. B2's solves, ``clean`` 60 / 30 / 25, totals 8 760 / 21 900 / 43 800, a ladder 5 up to 4 380 t that ends.  s1 has the whole
@@ -232,9 +234,9 @@ def _coal(spec: dict, folder) -> list[dict[str, float]]:
     return [_mwh(step) for step in lad._run(spec, folder).values()]
 
 
-def _settled(folder) -> dict[tuple[str, str], tuple[float, float]]:
-    """``{(tier, period): (tonnes, CUR)}`` of the settled fee."""
-    rows = _report(folder).filter(pl.col("family") == "CO2 total cap")
+def _settled(folder, per: str = "total") -> dict[tuple[str, str], tuple[float, float]]:
+    """``{(tier, period): (tonnes, CUR)}`` of the settled fee; those of a cap per period are of the solved hours."""
+    rows = _report(folder).filter(pl.col("family") == f"CO2 {per} cap")
     return {(t, p): (x, c) for t, p, x, c in rows.select("tier", "period", "deviation", "cost").iter_rows()}
 
 
@@ -701,6 +703,17 @@ def test_the_rolls_below_a_plan_do_not_get_the_tiers_that_it_has_used(tmp_path, 
     settled = _settled(tmp_path)
     assert settled["t1", "p1"] == pytest.approx((4380.0, 21900.0))
     assert sum(tonnes for tonnes, _cost in settled.values()) == pytest.approx(4380.0)
+
+
+@pytest.mark.parametrize("price, beyond, burned", [(5.0, [], 2.0), (5.0, [("t2", 50.0, None)], 2.0), (35.0, [("t2", 50.0, None)], 1.0)])
+def test_the_rolls_below_a_plan_go_on_in_the_ladder_of_a_cap_per_period(tmp_path, price, beyond, burned):
+    upper = {"realized_periods": None, "_contains": ["st"], "plans_to_lower_solve_periods": b64(["p1"])}
+    spec = _model(2190.0, per="period", nested=True, fee=[("t1", price, 2190.0), *beyond],
+                  demand={1: 2.0, 2: 2.0, 3: 0.0, 4: 0.0}, periods={"p1": (1, 4)}, years={"p1": 2.0}, clean={"p1": 40.0},
+                  solves=[("up", ["p1"], upper), ("st", ["p1"], lad.ROLLING)])
+    assert _coal(spec, tmp_path) == [_approx({"p1": burned}), _approx({"p1": burned}), _approx({"p1": 0.0})]
+    settled = _settled(tmp_path, "period")
+    assert [sum(column) for column in zip(*settled.values())] == pytest.approx([burned - 1.0, (burned - 1.0) * 5.0], abs=1e-6)
 
 
 def test_the_rolls_below_a_plan_within_the_cap_burn_what_it_planned(tmp_path):

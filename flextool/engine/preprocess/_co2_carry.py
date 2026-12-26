@@ -113,7 +113,7 @@ def load_co2_plan_quota(provider) -> dict[str, Param]:
     if frame is None or frame.height == 0:
         return {}
     frame = frame.pipe(rename_to_axis, {"group": "g", "period": "d"})
-    per = {"p_co2_plan_quota_period": "value", "p_co2_plan_rounding_period": "rounding"}
+    per = {"p_co2_plan_quota_period": "value", "p_co2_plan_above_period": "above", "p_co2_plan_rounding_period": "rounding"}
     total = {"p_co2_plan_quota_total": "value", "p_co2_plan_quota_realized": "realized", "p_co2_plan_above_total": "above",
              "p_co2_plan_rounding_total": "rounding"}
     return {field: Param(("g", "d"), part.select("g", "d", value=pl.col(column).cast(pl.Float64)))

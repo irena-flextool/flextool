@@ -67,7 +67,8 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
 
     ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position, at_end, above, rounding]``: per (g, d) of a
     ``co2_max_period`` row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own
-    right-hand side, ``core._co2._co2_period_cap_with_carry``); per (g, d) of a plan period ``weight`` = what a tonne of it
+    right-hand side, ``core._co2._co2_period_cap_with_carry``) and ``above`` = max(0, P / period_share − RHS) / f_d_k, the tonnes a
+    year above the cap in the unit of a fee ladder; per (g, d) of a plan period ``weight`` = what a tonne of it
     counts in the ``co2_max_total`` rows (years_represented[d] / period_share[d], null in a period that counts nothing: an
     earlier solve realized hours that this one holds again) and ``years`` = years_represented[d]; with ``total`` true per
     (g, D) of a ``co2_max_total`` row, ``unused`` = M_tot = max(0, RHS_tot[g,D] − Σ_{d ≤ D} weight[d]·E[g,d]) (E: the solve's
@@ -123,19 +124,24 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
            .agg(pl.col("value").last()).iter_rows()}
     rows: list[tuple] = []
     unused: dict[tuple[str, str], float] = {}
+    above_period: dict[tuple[str, str], float] = {}
     if period_capped is not None and period_capped.height > 0:
         from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
 
         rhs = keys_utf8(_co2_period_cap_with_carry(flex_data).frame)
+        part = _period_values(getattr(flex_data, "p_co2_f_d_k", None))
         for g, d, value in rhs.select("g", "d", "value").iter_rows():
             if g in groups and (g, d) in end and value is not None and d in share:
                 unused[(g, d)] = max(0.0, float(value) * share[d] - end[(g, d)])
+                if (reached := part.get(d, 1.0)) > 0.0:
+                    above_period[(g, d)] = max(0.0, end[(g, d)] / share[d] - float(value)) / reached
     rounding = {(g, d): rounding_of(sol, float(v)) for g, d, v in per_step.group_by("group", "d").agg(pl.col("gross").sum()).iter_rows()}
     limits = co2_total_limits(flex_data) if total_capped else None
     for g, d in sorted(end):
         w = limits.counted.get(d) if limits is not None else None
         position = limits.order[g].index(d) if g in total_capped else None
-        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None, None, rounding.get((g, d), 0.0)))
+        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None,
+                     above_period.get((g, d)), rounding.get((g, d), 0.0)))
     if limits is not None:
         branch = getattr(flex_data, "period_branch", None)
         branches = (set(keys_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())

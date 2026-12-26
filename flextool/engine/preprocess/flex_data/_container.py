@@ -189,7 +189,8 @@ class FlexData:
     p_co2_plan_quota_total: Param | None = None   # (g, d)
     # The limit of what the solve realizes itself (co2_max_total_realized): at least what is left of the cap.
     p_co2_plan_quota_realized: Param | None = None   # (g, d)
-    # Tonnes of that plan above co2_max_total, in the unit of the fee ladder: the tiers that the plan has used.
+    # The part of that plan above the cap, in the unit of the cap's fee ladder: the tiers that the plan has used.
+    p_co2_plan_above_period: Param | None = None  # (g, d)
     p_co2_plan_above_total: Param | None = None   # (g, d)
     # What the solver's tolerance leaves open in the plan: tonnes, represented tonnes up to the end of d.
     p_co2_plan_rounding_period: Param | None = None  # (g, d)

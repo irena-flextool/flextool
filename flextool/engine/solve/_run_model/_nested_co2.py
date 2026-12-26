@@ -23,7 +23,7 @@ last hour, and a removal that U plans before z for a period that another solve r
 each total go ``realized`` = max(Q_tot, E(h)), for the row over the hours that S realizes itself, ``above``, the tonnes of
 U's plan above the cap, and ``rounding``, what the solver's tolerance leaves open in the plan.
 
-The rows written here
+A row of ``co2_max_period`` has ``above`` and ``rounding`` too, of U's plan for the period.  The rows written here
 (``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_period`` / ``co2_max_total``
 (``model.core._co2``).  A group without a plan for a period of S keeps the hours share (warning W-0650)."""
 from __future__ import annotations
@@ -150,7 +150,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                           f"of solve '{parent_complete}'.")
 
     unused_per: dict[tuple[str, str], float] = {}
-    rounding_per: dict[tuple[str, str], float] = {}
+    of_period: dict[tuple[str, str], tuple["float | None", float]] = {}   # (above, rounding)
     counted: dict[str, list[tuple[int, str, float, float]]] = {}   # per group (position, period, weight, years)
     totals: dict[str, list[tuple]] = {}   # per group (position, period, unused, carried, at_end, above, rounding)
     if allowance is not None and allowance.height > 0:
@@ -158,7 +158,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             if total:
                 totals.setdefault(g, []).append((position, d, unused, carried, at_end, above, rounding))
                 continue
-            rounding_per[(g, d)] = rounding
+            of_period[(g, d)] = (above, rounding)
             if unused is not None:
                 unused_per[(g, d)] = unused
             if w is not None and position is not None:
@@ -210,7 +210,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             a = anchor.get(d, d)
             if has_plan(g, a):
                 level, share = reached(g, a, at)
-                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, None, rounding_per.get((g, a), 0.0)))
+                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, *of_period.get((g, a), (None, 0.0))))
     for g in sorted(total_groups):
         for end, last, unused, carried, at_end, above, rounding in totals.get(g, ()) if g not in missing else ():
             def planned_up_to(level_of) -> tuple[float, float]:

@@ -119,8 +119,8 @@ SOLVE_DATA_CO2_CUM_REALIZED_TONNES = "solve_data/co2_cum_realized_tonnes"
 # (group, period, value, total, realized, above, rounding) the CO2 limit (tonnes) of each roll from the upper solve's plan
 # (co2_max_nested_method cap_from_upper_level; _run_model._nested_co2): a row per capped (group, period) of co2_max_period, and
 # with total true a row per co2_max_total (represented tonnes), period the one at whose end the total stands, realized the
-# limit of what the solve realizes itself (at least what is left of the cap), above the tonnes of the plan above the
-# cap (over the share of the years that the plan reaches).  Header-only when none.
+# limit of what the solve realizes itself (at least what is left of the cap); above: the part of the plan above the cap, in
+# the unit of the cap's fee ladder; rounding: what the solver's tolerance leaves open in the plan.  Header-only when none.
 SOLVE_DATA_CO2_PLAN_QUOTA = "solve_data/co2_plan_quota"
 SOLVE_DATA_LADDER_CUM_SIM_HOURS = "solve_data/ladder_cum_sim_hours"
 SOLVE_DATA_LADDER_CUM_REALIZED_MWH = "solve_data/ladder_cum_realized_mwh"

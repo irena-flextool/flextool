@@ -34,6 +34,13 @@ def _with_rounding(limit: float, covered: float, rounding: float) -> float:
     return min(limit + rounding, -covered) if limit < -covered else limit
 
 
+def _used_tiers(above: "float | None", quantity: float, ladder: bool, part: float) -> float:
+    """What the plan of the solve above has used of a fee's tiers, for a roll that reaches *part* of the time: a *ladder* (a fee
+    with a limited tier) goes on at the tier where the plan ended.  *above*: the plan above the cap, *quantity*: all the
+    tiers, both in the unit of the ladder.  0 with a constant fee: the rolls may emit the plan and pay for what is beyond."""
+    return part * min(above or 0.0, quantity) if ladder else 0.0
+
+
 def _co2_period_cap_with_carry(d) -> Param:
     """co2_max_period's remaining budget (Q22): allocated up to the end of this roll's horizon minus
     what earlier rolls already realized -- the commodity ladder's realized-based carried-budget pattern
@@ -46,7 +53,8 @@ def _co2_period_cap_with_carry(d) -> Param:
 
     Under ``co2_max_nested_method`` *cap_from_upper_level* with a plan from the containing solve, the first term is
     Q_per[g,α(d)] / period_share[d] instead (``p_co2_plan_quota_period``, tonnes: the upper solve's planned CO2 up to
-    this roll's horizon end plus its unused allowance spread by hours; ``solve._run_model._nested_co2``).
+    this roll's horizon end plus its unused allowance spread by hours; ``solve._run_model._nested_co2``), less the tiers of a
+    fee ladder that a plan above the cap has used (:func:`_used_tiers`).
 
     α(d) is the period label of a forecast branch period d (d itself otherwise): the realization solve carries
     the realized tonnes under the label, and share, f_d_k and the realized tonnes of a forecast come from α(d)
@@ -81,7 +89,8 @@ def _co2_period_cap_with_carry(d) -> Param:
     cap = cap.join(branch_periods_inherit(d, d.p_period_share.frame, ()).rename({"value": "share"}),
                    on="d", how="left")
     for name, field in (("realized", "p_co2_cum_realized_tonnes"), ("rounding", "p_co2_cum_rounding_tonnes"),
-                        ("quota", "p_co2_plan_quota_period"), ("plan_rounding", "p_co2_plan_rounding_period")):
+                        ("quota", "p_co2_plan_quota_period"), ("above", "p_co2_plan_above_period"),
+                        ("plan_rounding", "p_co2_plan_rounding_period")):
         cap = with_value(cap, name, field)
     # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the hours share where it has a row
     # (solve._run_model._nested_co2).
@@ -89,13 +98,14 @@ def _co2_period_cap_with_carry(d) -> Param:
                            .otherwise(pl.col("quota") / pl.col("share"))
                            - pl.col("realized").fill_null(0.0) / pl.col("share"))
     if (fee := getattr(d, "p_co2_fee_above_max_period_quantity", None)) is not None:
-        cap = join_aligned(cap, fee.frame.group_by("g", "d").agg(covered=pl.col("value").sum()), on=["g", "d"], how="left")
-        cap = cap.with_columns(covered=pl.when(pl.col("fdk") > 0.0).then(pl.col("covered") * pl.col("fdk")).fill_null(0.0))
+        cap = join_aligned(cap, fee.frame.group_by("g", "d").agg(quantity=pl.col("value").sum(), ladder=pl.col("value").is_finite().any()),
+                           on=["g", "d"], how="left").with_columns(pl.col("quantity").fill_null(0.0), pl.col("ladder").fill_null(False))
     else:
-        cap = cap.with_columns(covered=pl.lit(0.0))
-    rows = cap.select("value", "covered", (pl.col("rounding").fill_null(0.0) + pl.col("plan_rounding").fill_null(0.0)) / pl.col("share"))
-    return Param(("g", "d"), cap.select("g", "d").with_columns(
-        value=pl.Series([_with_rounding(*row) for row in rows.iter_rows()], dtype=pl.Float64)))
+        cap = cap.with_columns(quantity=pl.lit(0.0), ladder=pl.lit(False))
+    rounding = (pl.col("rounding").fill_null(0.0) + pl.col("plan_rounding").fill_null(0.0)) / pl.col("share")
+    limits = [_with_rounding(value - _used_tiers(above, quantity, ladder, part), part * quantity if part > 0.0 else 0.0, off)
+              for value, above, quantity, ladder, part, off in cap.select("value", "above", "quantity", "ladder", "fdk", rounding).iter_rows()]
+    return Param(("g", "d"), cap.select("g", "d").with_columns(value=pl.Series(limits, dtype=pl.Float64)))
 
 
 def _eq_co2_max_period(b: _Build) -> None:
@@ -120,7 +130,8 @@ def _eq_co2_max_period(b: _Build) -> None:
     #     (a right side that asks for removal, below −f_d_k[d] · Σ_tier quantity[g,d,tier], is looser by the rounding of the
     #      solvers, up to that value: _with_rounding, _co2_accumulators.rounding_of)
     #     (co2_max_nested_method cap_from_upper_level with a plan:  ≤ Q_per[g,α(d)] / period_share[d]
-    #      −  co2_cum_realized_tonnes[g,α(d)] / period_share[d])
+    #      −  f_d_k[d] · X[g,α(d)]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d];  X = 0 but with a fee ladder: the tonnes
+    #      a year of U's plan above its own right side / f_d_k,U[d], at most Σ_tier quantity: the roll gets the rest of the ladder)
     #   − f_d_k[d] · Σ_tier vq_co2_max_period[g,tier,d]   on the left, on the (g,d) with fee_above_co2_max_period in d
     #   ∀ (g,d) ∈ group_d_co2_capped;   w = step_duration · timestep_weight / period_share
     #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
@@ -331,7 +342,7 @@ def co2_total_limits(d) -> TotalLimits:
             return at_least(max(part - (before - by_rolls), nothing) - by_rolls, nothing)
 
         def limit_of_plan(planned: float) -> float:
-            used_tiers = reached[g] * min(above.get(t.key, {}).get(t.last, 0.0), covered[g]) if g in ladders else 0.0
+            used_tiers = _used_tiers(above.get(t.key, {}).get(t.last), covered.get(g, 0.0), g in ladders, reached[g])
             return at_least(planned - used_tiers - before, -ladder)
 
         # A cap for net removal asks for more the further a solve looks: then the smallest share counts.
