@@ -55,36 +55,28 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 def _timeset() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")]]
 
 
 def _fuel_unit(unit: str, node: str, existing: float) -> tuple[list, list]:
     ents = [["unit", unit, None], ["unit__inputNode", [unit, "fuel"], None], ["unit__outputNode", [unit, node], None]]
-    vals = [["unit", unit, "existing", _f(existing)], ["unit", unit, "efficiency", _f(0.5)]]
+    vals = [["unit", unit, "existing", b64(existing)], ["unit", unit, "efficiency", b64(0.5)]]
     return ents, vals
 
 
 def _fuel() -> tuple[list, list]:
     return ([["node", "fuel", None], ["commodity", "fuelc", None], ["commodity__node", ["fuelc", "fuel"], None]],
-            [["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)]])
+            [["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)]])
 
 
 def _reserve(r: str, ud: str, unit: str, node: str, reservation: float) -> tuple[list, list]:
     grp, key = [r, ud, "electricity"], [r, ud, unit, node]
     ents = [[UD_GROUP, grp, None], [UD_UNIT, key, None]]
-    vals = [[UD_GROUP, grp, "reserve_method", _s("timeseries_only")], [UD_GROUP, grp, "reservation", _f(reservation)],
-            [UD_GROUP, grp, "penalty_reserve", _f(1000.0)],
-            [UD_UNIT, key, "max_share", _f(1.0)],
-            [UD_UNIT, key, "reliability", _f(1.0)]]
+    vals = [[UD_GROUP, grp, "reserve_method", b64("timeseries_only")], [UD_GROUP, grp, "reservation", b64(reservation)],
+            [UD_GROUP, grp, "penalty_reserve", b64(1000.0)],
+            [UD_UNIT, key, "max_share", b64(1.0)],
+            [UD_UNIT, key, "reliability", b64(1.0)]]
     return ents, vals
 
 
@@ -99,22 +91,23 @@ def _sys_full(system: str | None = None) -> tuple[list, list]:
                       ["group", "cm", None], ["group__node", ["cm", "elec"], None],
                       ["reserve", "rsv", None]] + up_e + [dn_e[0]] + [dn_e[1]]
     vals = _timeset() + fv + uv + up_v + dn_v + [
-        ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-80.0)],
-        ["unit", "g1", "startup_method", _s("linear")], ["unit", "g1", "min_load", _f(0.5)],
-        [out, ["g1", "elec"], "inertia_constant", _f(2.0)],
-        ["unit", "w1", "existing", _f(50.0)], ["unit", "w1", "conversion_method", _s("none")],
-        [out, ["w1", "elec"], "is_non_synchronous", _s("yes")],
-        ["group", "electricity", "has_inertia", _s("yes")], ["group", "electricity", "inertia_limit", _f(100.0)],
-        ["group", "electricity", "penalty_inertia", _f(10.0)],
-        ["group", "electricity", "has_non_synchronous", _s("yes")],
-        ["group", "electricity", "non_synchronous_limit", _f(0.5)],
-        ["group", "electricity", "penalty_non_synchronous", _f(10.0)],
-        ["group", "cm", "capacity_margin_method", _s("absolute")], ["group", "cm", "capacity_margin_absolute", _f(10.0)],
-        ["group", "cm", "penalty_capacity_margin", _f(1000.0)],
+        ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-80.0)],
+        ["unit", "g1", "startup_method", b64("linear")], ["unit", "g1", "min_load", b64(0.5)],
+        [out, ["g1", "elec"], "inertia_constant", b64(2.0)],
+        ["unit", "w1", "existing", b64(50.0)], ["unit", "w1", "conversion_method", b64("none")],
+        [out, ["w1", "elec"], "is_non_synchronous", b64("yes")],
+        ["group", "electricity", "has_inertia", b64("yes")], ["group", "electricity", "inertia_limit", b64(100.0)],
+        ["group", "electricity", "penalty_inertia", b64(10.0)],
+        ["group", "electricity", "has_non_synchronous", b64("yes")],
+        ["group", "electricity", "non_synchronous_limit", b64(0.5)],
+        ["group", "electricity", "penalty_non_synchronous", b64(10.0)],
+        ["group", "cm", "capacity_margin_method", b64("absolute")],
+        ["group", "cm", "capacity_margin_absolute", b64(10.0)],
+        ["group", "cm", "penalty_capacity_margin", b64(1000.0)],
         ["solve", SOLVE, "invest_periods", b64({"value_type": "str", "data": ["p2020"], "index_name": "period"},
                                                "array")]]
     if system is not None:
-        vals.append(["solve", SOLVE, "reduce_system_detail_method", _s(system)])
+        vals.append(["solve", SOLVE, "reduce_system_detail_method", b64(system)])
     return ents, vals
 
 
@@ -136,14 +129,14 @@ def _dc_triangle(system: str | None = None) -> tuple[list, list]:
     ue, uv = _fuel_unit("g", "n1", 300.0)
     ents = fe + ue + [["node", n, None] for n in ("n1", "n2", "n3")] + [["group", "ac", None]]
     ents += [["group__node", ["ac", n], None] for n in ("n1", "n2", "n3")]
-    vals = _timeset() + fv + uv + [["group", "ac", "transfer_method", _s("dc_power_flow_with_angles")],
-                                   ["node", "n3", "inflow", _f(-180.0)], ["node", "n3", "penalty_up", _f(10000.0)]]
-    vals += [["node", n, "node_type", _s("balance")] for n in ("n1", "n2", "n3")]
+    vals = _timeset() + fv + uv + [["group", "ac", "transfer_method", b64("dc_power_flow_with_angles")],
+                                   ["node", "n3", "inflow", b64(-180.0)], ["node", "n3", "penalty_up", b64(10000.0)]]
+    vals += [["node", n, "node_type", b64("balance")] for n in ("n1", "n2", "n3")]
     for c, a, z in (("c12", "n1", "n2"), ("c23", "n2", "n3"), ("c13", "n1", "n3")):
         ents += [["connection", c, None], ["connection__node__node", [c, a, z], None]]
-        vals += [["connection", c, "existing", _f(100.0)], ["connection", c, "reactance", _f(0.1)]]
+        vals += [["connection", c, "existing", b64(100.0)], ["connection", c, "reactance", b64(0.1)]]
     if system is not None:
-        vals.append(["solve", SOLVE, "reduce_system_detail_method", _s(system)])
+        vals.append(["solve", SOLVE, "reduce_system_detail_method", b64(system)])
     return ents, vals
 
 
@@ -383,10 +376,10 @@ def _reserve_only(system: str | None) -> tuple[list, list]:
     re_, rv = _reserve("rsv", "up", "g1", "elec", 30.0)
     ents = fe + ue + [["node", "elec", None], ["group__node", ["electricity", "elec"], None],
                       ["reserve", "rsv", None]] + re_
-    vals = _timeset() + fv + uv + rv + [["node", "elec", "node_type", _s("balance")],
-                                        ["node", "elec", "inflow", _f(-80.0)]]
+    vals = _timeset() + fv + uv + rv + [["node", "elec", "node_type", b64("balance")],
+                                        ["node", "elec", "inflow", b64(-80.0)]]
     if system is not None:
-        vals.append(["solve", SOLVE, "reduce_system_detail_method", _s(system)])
+        vals.append(["solve", SOLVE, "reduce_system_detail_method", b64(system)])
     return ents, vals
 
 

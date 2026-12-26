@@ -60,10 +60,6 @@ def ptmap(per: dict) -> list:
              "data": [[t, v] for t, v in tv.items()]}] for d, tv in per.items()]}, "map")
 
 
-def scalar(v: float) -> list:
-    return b64(v, "float")
-
-
 def _chain(fixture_json: Path, scenario: str) -> list[str]:
     rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
     nxt = {a: b for _, a, b in rows}
@@ -145,9 +141,9 @@ def _periods_of(frame, **keys) -> set[str]:
 
 def _values_2day(as_map: bool) -> list:
     def v(x):
-        return b64_map({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else b64(x)
 
-    gas_avail = ptmap({ANCHOR: {t: 0.7 for t in T48}}) if as_map else scalar(0.7)
+    gas_avail = ptmap({ANCHOR: {t: 0.7 for t in T48}}) if as_map else b64(0.7)
     return [
         ["unit", "coal_plant", "startup_method", b64("linear", "str")],
         ["unit", "coal_plant", "efficiency", v(0.25)],
@@ -295,7 +291,7 @@ def test_profile_1d_period_map_reaches_branches(profile_1d_2day) -> None:
 
 def _values_existing_fixed_cost(as_map: bool) -> list:
     def v(x):
-        return b64_map({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else b64(x)
 
     return [
         ["unit", "coal_plant", "existing", v(1500.0)],
@@ -398,7 +394,7 @@ def two_p_native(tmp_path_factory):
     return _steps(tmp_path_factory, "c6_2p_native", [
         ["unit", "thermal", "efficiency", b64_map({"p2035": 0.5, "p2035_high": 0.8, "p2040": 0.25})],
         ["unit", "thermal", "startup_method", b64("linear", "str")],
-        ["unit", "thermal", "min_load", scalar(0.2)],
+        ["unit", "thermal", "min_load", b64(0.2)],
         ["unit", "thermal", "startup_cost", b64_map({"p2035": 7.0, "p2035_high": 0.0, "p2040": 9.0})],
     ], fixture_json=TWO_PERIOD_JSON, scenario="stoch")
 
@@ -426,7 +422,7 @@ CHAIN_ROLL_SCENARIO = "1_week_rolling_wind"
 
 def _values_roll(as_map: bool) -> list:
     def v(x):
-        return b64_map({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else b64(x)
 
     return [
         ["unit", "coal_plant", "startup_method", b64("linear", "str")],
@@ -454,7 +450,7 @@ def test_rolling_period_maps_equal_scalars(tmp_path_factory) -> None:
 
 def test_rolling_profile_period_map_equals_scalar(tmp_path_factory) -> None:
     def values(as_map: bool) -> list:
-        return [["profile", "wind", "profile", b64_map({ANCHOR: 0.35}) if as_map else scalar(0.35)]]
+        return [["profile", "wind", "profile", b64_map({ANCHOR: 0.35}) if as_map else b64(0.35)]]
 
     maps = _steps(tmp_path_factory, "c8_roll_profile_map", values(True), scenario=CHAIN_ROLL_SCENARIO)
     scalars = _steps(tmp_path_factory, "c8_roll_profile_scalar", values(False), scenario=CHAIN_ROLL_SCENARIO)

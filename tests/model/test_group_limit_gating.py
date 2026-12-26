@@ -55,14 +55,6 @@ def _strict_autoscale(monkeypatch):
 # Helpers
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def s(v: str) -> list:
-    return b64(v, "str")
-
-
 def _chain(fixture_json: Path, scenario: str) -> list[str]:
     rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
     nxt = {a: b for _, a, b in rows}
@@ -136,7 +128,7 @@ def _limits(veh: str, *, as_map: bool = False) -> list:
     _, _, _, g_cm, g_in, periods, (cm, inertia, ns) = VEHICLES[veh]
 
     def v(x):
-        return b64_map({p: x for p in periods}) if as_map else scalar(x)
+        return b64_map({p: x for p in periods}) if as_map else b64(x)
     return [["group", g_cm, "capacity_margin_absolute", v(cm)], ["group", g_in, "inertia_limit", v(inertia)],
             ["group", g_in, "non_synchronous_limit", v(ns)]]
 
@@ -144,8 +136,8 @@ def _limits(veh: str, *, as_map: bool = False) -> list:
 def _flags(veh: str, *, on: bool = True) -> list:
     _, _, _, g_cm, g_in, *_ = VEHICLES[veh]
     vals = ("absolute", "yes", "yes") if on else ("none", "no", "no")
-    return [["group", g_cm, "capacity_margin_method", s(vals[0])], ["group", g_in, "has_inertia", s(vals[1])],
-            ["group", g_in, "has_non_synchronous", s(vals[2])]]
+    return [["group", g_cm, "capacity_margin_method", b64(vals[0])], ["group", g_in, "has_inertia", b64(vals[1])],
+            ["group", g_in, "has_non_synchronous", b64(vals[2])]]
 
 
 def _rows(step) -> dict[str, int]:
@@ -235,9 +227,9 @@ def test_flag_scalar_equals_period_map(tmp_path_factory, veh) -> None:
 
 
 def _zeros() -> list:
-    return [["group", "capacity_margin", "capacity_margin_absolute", scalar(0.0)],
-            ["group", "electricity", "inertia_limit", scalar(0.0)],
-            ["group", "electricity", "non_synchronous_limit", scalar(0.0)]]
+    return [["group", "capacity_margin", "capacity_margin_absolute", b64(0.0)],
+            ["group", "electricity", "inertia_limit", b64(0.0)],
+            ["group", "electricity", "non_synchronous_limit", b64(0.0)]]
 
 
 def test_flags_with_limits_of_zero(tmp_path_factory) -> None:
@@ -270,9 +262,9 @@ def test_flags_without_limits_stop_the_run(tmp_path_factory) -> None:
 def test_only_flagged_group_counts(tmp_path_factory) -> None:
     """``capacity_margin`` has the method; ``electricity`` authors a margin without it and has inertia only."""
     steps = _run(tmp_path_factory, "single", _limits("single") + [
-        ["group", "capacity_margin", "capacity_margin_method", s("absolute")],
-        ["group", "electricity", "capacity_margin_absolute", scalar(5.0)],
-        ["group", "electricity", "has_inertia", s("yes")]])
+        ["group", "capacity_margin", "capacity_margin_method", b64("absolute")],
+        ["group", "electricity", "capacity_margin_absolute", b64(5.0)],
+        ["group", "electricity", "has_inertia", b64("yes")]])
     st = list(steps.values())[-1]
     assert _groups(st, "groupCapacityMargin") == ["capacity_margin"]
     assert _groups(st, "groupInertia") == ["electricity"]
@@ -288,10 +280,10 @@ def test_only_flagged_group_counts(tmp_path_factory) -> None:
 def test_zero_limit_next_to_flagged_group_with_limit(tmp_path_factory) -> None:
     """F = ``capacity_margin`` has_inertia with the limit 0, G = ``electricity`` has_inertia with 200: F has
     no requirement, so the model equals the one where only G is flagged."""
-    g_only = [["group", "electricity", "has_inertia", s("yes")],
-              ["group", "electricity", "inertia_limit", scalar(200.0)]]
-    both = _run(tmp_path_factory, "single", g_only + [["group", "capacity_margin", "has_inertia", s("yes")],
-                                                      ["group", "capacity_margin", "inertia_limit", scalar(0.0)]])
+    g_only = [["group", "electricity", "has_inertia", b64("yes")],
+              ["group", "electricity", "inertia_limit", b64(200.0)]]
+    both = _run(tmp_path_factory, "single", g_only + [["group", "capacity_margin", "has_inertia", b64("yes")],
+                                                      ["group", "capacity_margin", "inertia_limit", b64(0.0)]])
     ref = _run(tmp_path_factory, "single", g_only)
     st = list(both.values())[-1]
     assert _groups(st, "groupInertia") == ["capacity_margin", "electricity"]
@@ -306,9 +298,9 @@ def test_zero_limit_next_to_unflagged_group_with_limit(tmp_path_factory) -> None
     """F = ``capacity_margin`` has_inertia with the limit 0, U = ``electricity`` has a limit but no flag: no
     requirement anywhere (no crash), and both warnings are logged."""
     with capture_coded() as got:
-        steps = _run(tmp_path_factory, "single", [["group", "capacity_margin", "has_inertia", s("yes")],
-                                                  ["group", "capacity_margin", "inertia_limit", scalar(0.0)],
-                                                  ["group", "electricity", "inertia_limit", scalar(200.0)]])
+        steps = _run(tmp_path_factory, "single", [["group", "capacity_margin", "has_inertia", b64("yes")],
+                                                  ["group", "capacity_margin", "inertia_limit", b64(0.0)],
+                                                  ["group", "electricity", "inertia_limit", b64(200.0)]])
     st = list(steps.values())[-1]
     assert _groups(st, "groupInertia") == ["capacity_margin"]
     rows = cstr_over(build(st.flex_data), "inertia_constraint")
@@ -342,7 +334,7 @@ def test_limit_without_flag_warns(tmp_path_factory) -> None:
     asks for capacity to cover the demand, an inertia limit of 0 asks for nothing.  The method / flag set explicitly
     off is a choice: no warning."""
     got = _checked(tmp_path_factory, "warn_unset", _limits("single") + [
-        ["group", "heat", limit, scalar(0.0)] for limit in (*LIMITS, "capacity_margin_relative")])
+        ["group", "heat", limit, b64(0.0)] for limit in (*LIMITS, "capacity_margin_relative")])
     assert got.names("W-0101", limit="capacity_margin_absolute") == ["capacity_margin", "heat"]
     assert got.names("W-0101", limit="capacity_margin_relative") == ["heat"]
     assert got.detail("W-0101", "capacity_margin") == "capacity_margin_method is not set"
@@ -357,11 +349,11 @@ def test_a_switch_that_is_on_by_default_is_not_forgotten(tmp_path_factory) -> No
     group's own is used and not reported; its 0 is (W-0112)."""
     def on_by_default(data: dict) -> None:
         (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["group", "has_inertia"]]
-        row[2] = s("yes")
+        row[2] = b64("yes")
 
     groups = [row[1] for row in json.loads(TESTS_JSON.read_text(encoding="utf-8"))["entities"] if row[0] == "group"]
     got = _checked(tmp_path_factory, "warn_default", [
-        ["group", g, "inertia_limit", scalar(0.0 if g == "heat" else 200.0)] for g in groups], mutate=on_by_default)
+        ["group", g, "inertia_limit", b64(0.0 if g == "heat" else 200.0)] for g in groups], mutate=on_by_default)
     assert "W-0101" not in got.codes()
     assert got.names("W-0112", limit="inertia_limit") == ["heat"]
 
@@ -371,9 +363,9 @@ def test_a_default_limit_of_zero_warns(tmp_path_factory) -> None:
     whose flag is on, is named; the other groups, without the flag, have no limit of their own that is ignored."""
     def zero_by_default(data: dict) -> None:
         (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["group", "inertia_limit"]]
-        row[2] = scalar(0.0)
+        row[2] = b64(0.0)
 
-    got = _checked(tmp_path_factory, "warn_default_zero", [["group", "electricity", "has_inertia", s("yes")]],
+    got = _checked(tmp_path_factory, "warn_default_zero", [["group", "electricity", "has_inertia", b64("yes")]],
                    mutate=zero_by_default)
     assert got.names("W-0112", limit="inertia_limit") == ["electricity"]
     assert "W-0101" not in got.codes()
@@ -392,7 +384,7 @@ def test_a_switched_on_limit_of_zero_warns(tmp_path_factory) -> None:
     some = _checked(tmp_path_factory, "warn_some", _flags("single") + [
         ["group", "capacity_margin", "capacity_margin_absolute", b64_map({"p2020": 0.0, "p2025": 100.0})],
         ["group", "electricity", "inertia_limit", b64_map({"p2020": 0.0, "p2025": 200.0})],
-        ["group", "electricity", "non_synchronous_limit", scalar(float("inf"))]])
+        ["group", "electricity", "non_synchronous_limit", b64(float("inf"))]])
     assert "W-0112" not in some.codes()
 
 

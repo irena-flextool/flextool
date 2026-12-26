@@ -34,7 +34,7 @@ from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, make_db, utf8
 from tests.model._weekly_rolling import (
     NESTED_CHAIN, NESTED_PERIODS, PERIOD, ROLL_CHAIN, SINGLE_SOLVE, STOCHASTICS_JSON, T168, TESTS_JSON,
-    deterministic_rolling_json, ptmap, scalar,
+    deterministic_rolling_json, ptmap,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -46,9 +46,9 @@ COSTS = {"in": 3.0, "out": 2.0, "conn": 1.5}
 INDEX_SETS = ("pssdt_varCost_noEff", "pssdt_varCost_eff_unit_source", "pssdt_varCost_eff_unit_sink",
               "pssdt_varCost_eff_connection")
 GAS_CAP = 200.0
-LINK = [["connection", "link", "existing", scalar(100.0)],
+LINK = [["connection", "link", "existing", b64(100.0)],
         ["connection", "link", "transfer_method", b64("regular", "str")],
-        ["unit", "gas_plant", "existing", scalar(GAS_CAP)]]
+        ["unit", "gas_plant", "existing", b64(GAS_CAP)]]
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,7 @@ def _strict_autoscale(monkeypatch):
 
 def _shaped(v: float, shape: str, periods, timesteps) -> list:
     if shape == "scalar":
-        return scalar(v)
+        return b64(v)
     if shape == "pmap":
         return b64_map({p: v for p in periods})
     if shape == "tmap":
@@ -363,7 +363,7 @@ def test_rolling_cost_shapes_rebuild_every_roll(tmp_path_factory) -> None:
     - constant costs: no roll reuses the previous roll's LP (``dt`` labels shift), and every set is non-empty
       (eff_unit_source / _sink 24 rows, noEff 48);
     - a rising cost as a period × time map: warm = cold per roll, and equal to the same curve as a time map."""
-    const = _warm_run(tmp_path_factory, scalar, warm=True)
+    const = _warm_run(tmp_path_factory, b64, warm=True)
     assert [s.warm_used for s in const.values()] == [False] * len(const)
     d = next(iter(const.values())).flex_data
     assert (_rows(d.pssdt_varCost_eff_unit_source), _rows(d.pssdt_varCost_eff_unit_sink),

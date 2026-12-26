@@ -33,23 +33,9 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import RunCache, b64, is_realization, make_db, utf8
 from tests.model._weekly_rolling import (
-    ANALYSIS_TIMES as AT_ROLL,
-    BRANCH_PERIODS,
-    BRANCHES,
-    PERIOD as ANCHOR,
-    ROLL_CHAIN,
-    SINGLE_SOLVE,
-    STOCH_NODE,
-    STOCH_UNIT,
-    STOCHASTICS_JSON,
-    T168,
-    THREE_ROLLS,
-    deterministic_rolling_json,
-    frame as _frame,
-    ptmap,
-    scalar,
-    scenario_chain,
-    stoch_map,
+    ANALYSIS_TIMES as AT_ROLL, BRANCH_PERIODS, BRANCHES, PERIOD as ANCHOR, ROLL_CHAIN, SINGLE_SOLVE, STOCH_NODE,
+    STOCH_UNIT, STOCHASTICS_JSON, T168, THREE_ROLLS, deterministic_rolling_json, frame as _frame, ptmap,
+    scenario_chain, stoch_map,
 )
 
 T48 = T168[:48]
@@ -103,11 +89,11 @@ def _reserve_values(r1, r2, *, grouped: bool = True) -> list:
         if r == "r2" and r2 is None:
             continue
         vals += [["reserve__upDown__group", [r, "up", "res_g"], "reserve_method", b64("timeseries_only", "str")],
-                 ["reserve__upDown__group", [r, "up", "res_g"], "penalty_reserve", scalar(5000.0)],
+                 ["reserve__upDown__group", [r, "up", "res_g"], "penalty_reserve", b64(5000.0)],
                  ["reserve__upDown__group", [r, "up", "res_g"], "reservation", r1 if r == "r1" else r2]]
         for u in units:
-            vals += [["reserve__upDown__unit__node", [r, "up", u, "demand_node"], "max_share", scalar(1.0)],
-                     ["reserve__upDown__unit__node", [r, "up", u, "demand_node"], "reliability", scalar(1.0)]]
+            vals += [["reserve__upDown__unit__node", [r, "up", u, "demand_node"], "max_share", b64(1.0)],
+                     ["reserve__upDown__unit__node", [r, "up", u, "demand_node"], "reliability", b64(1.0)]]
     return vals
 
 
@@ -259,7 +245,7 @@ def _eff_values(coal_eff, coal_ml) -> list:
     for u in ("coal_plant", "gas_plant"):
         vals += [["unit", u, "startup_method", b64("linear", "str")],
                  ["unit", u, "conversion_method", b64("min_load_efficiency", "str")],
-                 ["unit", u, "efficiency_at_min_load", scalar(0.6)]]
+                 ["unit", u, "efficiency_at_min_load", b64(0.6)]]
     return vals + [["unit", "coal_plant", "efficiency", coal_eff],
                    ["unit", "gas_plant", "efficiency", _ptmap(0.5, T48)],
                    ["unit", "coal_plant", "min_load", coal_ml],
@@ -269,7 +255,7 @@ def _eff_values(coal_eff, coal_ml) -> list:
 def _eff(tmp_path_factory, labelled: bool | None) -> dict:
     """``labelled=None``: coal's efficiency / min_load as scalars (the reference for the other units)."""
     if labelled is None:
-        vals = _eff_values(scalar(0.9), scalar(0.45))
+        vals = _eff_values(b64(0.9), b64(0.45))
     else:
         vals = _eff_values(_r3(1.0, AT_SINGLE, labelled), _r3(0.5, AT_SINGLE, labelled))
     return _run(tmp_path_factory, SINGLE, vals, STOCH_UNIT)
@@ -324,7 +310,7 @@ def _ml_online(tmp_path_factory, scenario: str, labelled: bool) -> dict:
     at = AT_SINGLE if scenario == SINGLE else AT_ROLL
     vals = [["unit", u, "startup_method", b64("linear", "str")] for u in ("coal_plant", "gas_plant")]
     vals += [["unit", "coal_plant", "min_load", _r3(0.5, at, labelled)],
-             ["unit", "gas_plant", "min_load", scalar(0.3)]]
+             ["unit", "gas_plant", "min_load", b64(0.3)]]
     return _run(tmp_path_factory, scenario, vals, STOCH_UNIT)
 
 
@@ -411,7 +397,7 @@ def _const(tmp_path_factory, scenario: str, rank3: bool) -> dict:
         avail = stoch_map({b: 0.7 for b in BRANCHES}, at, labelled=True)
         cost = stoch_map({b: 4.0 for b in BRANCHES}, at, labelled=True)
     else:
-        avail, cost = scalar(0.7), scalar(4.0)
+        avail, cost = b64(0.7), b64(4.0)
     return _run(tmp_path_factory, scenario, [["unit", "coal_plant", "availability", avail],
                                              ["unit__inputNode", COAL_IN, "other_operational_cost", cost]],
                 STOCH_UNIT)

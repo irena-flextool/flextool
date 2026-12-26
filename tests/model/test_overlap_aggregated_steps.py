@@ -34,12 +34,12 @@ from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
-from tests.model.test_co2_cap_fees import FACTOR, _annual_line, _coal, _costs, _report, _spec, scalar
+from tests.model.test_co2_cap_fees import FACTOR, _annual_line, _coal, _costs, _report, _spec
 
 pmap = scm.pmap
 pytestmark = pytest.mark.solver
 
-CAPS = [("co2_max_period", scalar(2190.0)), ("fee_above_co2_max_period", scalar(20.0))]
+CAPS = [("co2_max_period", b64(2190.0)), ("fee_above_co2_max_period", b64(20.0))]
 
 
 @pytest.fixture(autouse=True)
@@ -64,9 +64,9 @@ def _chain(spec: dict, *, s1_rolling: bool = False, s2_start: str = "t03", s2_ho
             ("period_timeset", b64(pmap([("p1", timeset)], index_name="period"), "map")),
             ("realized_periods", b64(["p1"])),
             ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
-            *((("rolling_solve_jump", scalar(1.0)), ("rolling_solve_horizon", scalar(2.0))) if rolling else ()),
-            *((("new_stepduration", scalar(s2_hours)),) if solve == "s2" else ()),
-            *((("new_stepduration", scalar(s1_step)),) if solve == "s1" and s1_step is not None else ()))]
+            *((("rolling_solve_jump", b64(1.0)), ("rolling_solve_horizon", b64(2.0))) if rolling else ()),
+            *((("new_stepduration", b64(s2_hours)),) if solve == "s2" else ()),
+            *((("new_stepduration", b64(s1_step)),) if solve == "s1" and s1_step is not None else ()))]
     values.append(["model", "flextool", "solves", b64(["s1", "s2"]), "init"])
     spec["parameter_values"] = values
     return spec
@@ -129,7 +129,7 @@ def test_nested_lower_coarse_solve_takes_the_upper_hours(tmp_path, monkeypatch):
     spec = _chain(_spec(caps=CAPS), s2_start="t01", s2_hours=4.0)
     values = [v for v in spec["parameter_values"] if not (v[0] == "solve" and v[1] == "s2" and v[2] in (
         "new_stepduration", "period_timeset"))]
-    values += [["solve", "s2", "new_stepduration", scalar(2.0), "init"],
+    values += [["solve", "s2", "new_stepduration", b64(2.0), "init"],
                ["solve", "s2", "period_timeset", b64(pmap([("p1", "ts_b")], index_name="period"), "map"), "init"],
                ["solve", "s1", "contains_solves", b64(["s2"]), "init"]]
     values = [v for v in values if not (v[0] == "model" and v[2] == "solves")]

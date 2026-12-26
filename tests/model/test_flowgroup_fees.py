@@ -51,10 +51,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     data = []
     for name, price, qty in tiers:
@@ -107,8 +103,8 @@ def _report(folder, solve: str | None = None) -> pl.DataFrame:
 
 @pytest.mark.parametrize("fee, coal, cost", [(20.0, 0.0, 80.0), (50.0, 2.0, 100.0)])
 def test_take_or_pay(tmp_path, fee, coal, cost):
-    steps = _run(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", scalar(0.5)),
-                                                           ("fee_below_min_cumulative_flow", scalar(fee))])),
+    steps = _run(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", b64(0.5)),
+                                                           ("fee_below_min_cumulative_flow", b64(fee))])),
                  tmp_path)
     assert len(steps) == 1
     assert sum(_coal(steps[0])) == pytest.approx(coal, abs=1e-9)
@@ -127,7 +123,7 @@ def test_take_or_pay_results_and_cost_line(tmp_path):
     from tests.engine._unit_db import write_run_outputs
 
     steps = scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[
-        ("min_cumulative_flow", scalar(0.5)), ("fee_below_min_cumulative_flow", scalar(20.0))])), tmp_path)[1]
+        ("min_cumulative_flow", b64(0.5)), ("fee_below_min_cumulative_flow", b64(20.0))])), tmp_path)[1]
     out = tmp_path / "out"
     out.mkdir()
     pq = write_run_outputs(steps, tmp_path / "w", "base", out)
@@ -149,11 +145,11 @@ def test_take_or_pay_results_and_cost_line(tmp_path):
 TIME_FEE = b64(pmap([("t01", 20.0), ("t02", 35.0), ("t03", 20.0), ("t04", 35.0)], index_name="time"), "map")
 
 
-@pytest.mark.parametrize("fee, coal, cost", [(scalar(20.0), [1.0] * 4, 100.0), (scalar(35.0), [0.25] * 4, 130.0),
+@pytest.mark.parametrize("fee, coal, cost", [(b64(20.0), [1.0] * 4, 100.0), (b64(35.0), [0.25] * 4, 130.0),
                                              (TIME_FEE, [1.0, 0.25, 1.0, 0.25], 115.0)],
                          ids=["fee_20", "fee_35", "time_fee"])
 def test_soft_import_cap(tmp_path, fee, coal, cost):
-    steps = _run(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", scalar(0.25)),
+    steps = _run(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", b64(0.25)),
                                                            ("fee_above_max_instant_flow", fee)])), tmp_path)
     assert _coal(steps[0]) == pytest.approx(coal, abs=1e-9)
     assert _costs(steps) == pytest.approx([cost], rel=1e-9)
@@ -165,7 +161,7 @@ def test_soft_import_cap_cost_line(tmp_path):
     from tests.engine._unit_db import write_run_outputs
 
     steps = scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[
-        ("max_instant_flow", scalar(0.25)), ("fee_above_max_instant_flow", TIME_FEE)])), tmp_path)[1]
+        ("max_instant_flow", b64(0.25)), ("fee_above_max_instant_flow", TIME_FEE)])), tmp_path)[1]
     out = tmp_path / "out"
     out.mkdir()
     pq = write_run_outputs(steps, tmp_path / "w", "base", out)
@@ -183,8 +179,8 @@ def test_soft_import_cap_cost_line(tmp_path):
 
 def test_rolling_shortfall_is_settled_once(tmp_path):
     coal = {"t01": 40.0, "t02": 35.0, "t03": 100.0, "t04": 100.0}
-    steps = _run(_spec(gas=10.0, coal=coal, limits=[("min_cumulative_flow", scalar(0.5)),
-                                                    ("fee_below_min_cumulative_flow", scalar(50.0))]), tmp_path)
+    steps = _run(_spec(gas=10.0, coal=coal, limits=[("min_cumulative_flow", b64(0.5)),
+                                                    ("fee_below_min_cumulative_flow", b64(50.0))]), tmp_path)
     assert len(steps) == 4
     assert _costs(steps) == pytest.approx([45.0, 70.0, 70.0, 60.0], rel=1e-9)
     slacks = [float(s.solution.value("vq_cumulative_flow_below")["value"].sum()) for s in steps]
@@ -202,8 +198,8 @@ def test_rolling_shortfall_is_settled_once(tmp_path):
 def test_chain_settles_pro_rata_then_at_the_last_solve(tmp_path):
     coal = {"t01": 100.0, "t02": 100.0, "t03": 20.0, "t04": 20.0}
     steps = _run(_spec(gas=10.0, coal=coal, chain=True,
-                       limits=[("min_cumulative_flow", scalar(0.5)),
-                               ("fee_below_min_cumulative_flow", scalar(50.0))]), tmp_path)
+                       limits=[("min_cumulative_flow", b64(0.5)),
+                               ("fee_below_min_cumulative_flow", b64(50.0))]), tmp_path)
     assert [s.solve_name for s in steps] == ["s1", "s2"]
     assert _costs(steps, 2190.0) == pytest.approx([20.0 + 50.0, 40.0], rel=1e-9)
     first = _report(tmp_path, "s1").filter(pl.col("level") == "settled")
@@ -224,7 +220,7 @@ def test_chain_settles_pro_rata_then_at_the_last_solve(tmp_path):
     ([("dead", 0.0, 0.25)], 1.0, 70.0, {"dead": (1.0, 0.0)}),
 ], ids=["dearer_tier", "cheaper_tier", "dead_band_only"])
 def test_cumulative_ladder(tmp_path, tiers, coal, cost, settled):
-    steps = _run(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", scalar(0.5)),
+    steps = _run(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", b64(0.5)),
                                                            ("fee_below_min_cumulative_flow", ladder(tiers))])),
                  tmp_path)
     assert sum(_coal(steps[0])) == pytest.approx(coal, abs=1e-9)
@@ -236,7 +232,7 @@ def test_cumulative_ladder(tmp_path, tiers, coal, cost, settled):
 
 def test_instant_ladder(tmp_path):
     steps = _run(single(_spec(gas=40.0, coal=10.0, limits=[
-        ("max_instant_flow", scalar(0.25)),
+        ("max_instant_flow", b64(0.25)),
         ("fee_above_max_instant_flow", ladder([("cheap", 10.0, 0.5), ("dear", 40.0, None)]))])), tmp_path)
     assert _coal(steps[0]) == pytest.approx([0.75] * 4, abs=1e-9)
     assert _costs(steps) == pytest.approx([90.0], rel=1e-9)
@@ -250,8 +246,8 @@ def test_priced_side_has_no_solve_row(tmp_path):
     """A constant min makes a solve row and a period row; with fee_below_min_cumulative_flow the period row carries
     the deviation and the solve row of the min side is left out, the max side keeps its solve row."""
     built, _steps = scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[
-        ("min_cumulative_flow", scalar(0.5)), ("max_cumulative_flow", scalar(0.9)),
-        ("fee_below_min_cumulative_flow", scalar(20.0))])), tmp_path)
+        ("min_cumulative_flow", b64(0.5)), ("max_cumulative_flow", b64(0.9)),
+        ("fee_below_min_cumulative_flow", b64(20.0))])), tmp_path)
     lp = scm.lp_snapshot().parse_mps(built[0][1])
     rows = {r.split("[", 1)[0] for r in lp.rows}
     assert "minCumulative_flow_period" in rows and "maxCumulative_flow_solve" in rows
@@ -266,7 +262,7 @@ def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
     whole-solve row in the rolls that hold only p2 would make p2 also make up p1's paid shortfall (2 MWh)."""
     fee = b64(pmap([("p1", 50.0), ("p2", float("inf"))], index_name="period"), "map")
     built, steps = scm.run_spec(_spec(gas=10.0, coal=100.0, two_periods=True,
-                                      limits=[("min_cumulative_flow", scalar(0.5)),
+                                      limits=[("min_cumulative_flow", b64(0.5)),
                                               ("fee_below_min_cumulative_flow", fee)]), tmp_path)
     steps = list(steps.values())
     assert len(steps) == 4
@@ -284,8 +280,8 @@ def test_negative_fee_is_an_error(tmp_path):
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="must be 0 or more"):
-        scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", scalar(0.25)),
-                                                               ("fee_above_max_instant_flow", scalar(-1.0))])),
+        scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", b64(0.25)),
+                                                               ("fee_above_max_instant_flow", b64(-1.0))])),
                      tmp_path)
 
 
@@ -293,7 +289,7 @@ def test_time_series_on_a_cumulative_fee_is_an_error(tmp_path):
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="fee_below_min_cumulative_flow cannot vary over time"):
-        scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", scalar(0.5)),
+        scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[("min_cumulative_flow", b64(0.5)),
                                                                ("fee_below_min_cumulative_flow", TIME_FEE)])),
                      tmp_path)
 

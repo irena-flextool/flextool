@@ -59,10 +59,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def ladder(tiers: list[tuple[str, float, float | None]], period: str | None = None) -> list:
     """A fee ladder ``tier -> {price, quantity}`` (quantity None: left out, unlimited), optionally under a period."""
     data = []
@@ -111,7 +107,7 @@ def free_and_hard(tmp_path_factory):
 
 def test_fee_below_cheaper_than_compliance_pays_the_fee(tmp_path_factory, free_and_hard) -> None:
     free, _hard, delta = free_and_hard
-    steps = _run(tmp_path_factory, "fee_20", [["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+    steps = _run(tmp_path_factory, "fee_20", [["constraint", "coal_plant_floor", "fee_below", b64(20.0)]])
     step = _last(steps)
     assert _coal(step) == [0.0] * 48
     dev = _dev(step, "vq_constraint_below")
@@ -122,7 +118,7 @@ def test_fee_below_cheaper_than_compliance_pays_the_fee(tmp_path_factory, free_a
 
 def test_fee_below_dearer_than_compliance_complies(tmp_path_factory, free_and_hard) -> None:
     _free, hard, _delta = free_and_hard
-    steps = _run(tmp_path_factory, "fee_60", [["constraint", "coal_plant_floor", "fee_below", scalar(60.0)]])
+    steps = _run(tmp_path_factory, "fee_60", [["constraint", "coal_plant_floor", "fee_below", b64(60.0)]])
     step = _last(steps)
     assert _coal(step) == [150.0] * 48
     assert _dev(step, "vq_constraint_below")["value"].to_list() == pytest.approx([0.0] * 48, abs=1e-6)
@@ -151,7 +147,7 @@ def test_fee_on_the_free_side(tmp_path_factory, free_and_hard, fee, coal, ratio)
     free, _hard, delta = free_and_hard
     steps = _run(tmp_path_factory, f"fee_free_side_{int(fee)}",
                  [["constraint", "coal_plant_floor", "sense", b64("less_than", "str")],
-                  ["constraint", "coal_plant_floor", "fee_below", scalar(fee)]])
+                  ["constraint", "coal_plant_floor", "fee_below", b64(fee)]])
     step = _last(steps)
     assert _coal(step) == [coal] * 48
     lp = build(step.flex_data).canonicalise()
@@ -165,8 +161,8 @@ def test_period_total_fee_equals_the_per_step_fee(tmp_path_factory, free_and_har
     free, _hard, delta = free_and_hard
     steps = _run(tmp_path_factory, "fee_period_total",
                  [["constraint", "coal_plant_floor", "constraint_period_method", b64("period_total", "str")],
-                  ["constraint", "coal_plant_floor", "constant", scalar(150.0 * 8760.0)],
-                  ["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+                  ["constraint", "coal_plant_floor", "constant", b64(150.0 * 8760.0)],
+                  ["constraint", "coal_plant_floor", "fee_below", b64(20.0)]])
     step = _last(steps)
     assert _coal(step) == [0.0] * 48
     dev = utf8(step.solution.value("vq_constraint_below_period_total"))
@@ -191,8 +187,8 @@ def _lp(fd) -> dict:
 
 
 _ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-            ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", scalar(24.0)],
-            ["solve", "y2020_2day_dispatch", "rolling_solve_jump", scalar(12.0)]]
+            ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0)],
+            ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0)]]
 _SHAPES = {
     "period": b64({"index_type": "str", "index_name": "period", "data": [["p2020", 20.0]]}, "map"),
     "time": b64({"index_type": "str", "index_name": "time", "data": [[t, 20.0] for t in T48]}, "map"),
@@ -205,7 +201,7 @@ _SHAPES = {
 def test_map_and_ladder_equal_the_constant(tmp_path_factory, shape, rolling) -> None:
     extra = _ROLLING if rolling else []
     ref = _run(tmp_path_factory, f"fee_c_{rolling}",
-               extra + [["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+               extra + [["constraint", "coal_plant_floor", "fee_below", b64(20.0)]])
     steps = _run(tmp_path_factory, f"fee_{shape}_{rolling}",
                  extra + [["constraint", "coal_plant_floor", "fee_below", _SHAPES[shape]]])
     assert list(steps) == list(ref)
@@ -234,7 +230,7 @@ def _stoch_values(fee: list) -> list:
     """A per-step floor of 10 MW on coal_plant's output in ``2_day_stochastic_dispatch`` with ``fee_below``."""
     coef = b64({"index_type": "str", "index_name": "constraint", "data": [["floor", 1.0]]}, "map")
     return [["constraint", "floor", "sense", b64("greater_than", "str")],
-            ["constraint", "floor", "constant", scalar(10.0)],
+            ["constraint", "floor", "constant", b64(10.0)],
             ["unit__outputNode", ["coal_plant", "demand_node"], "constraint_flow_coeff", coef],
             ["constraint", "floor", "fee_below", fee]]
 
@@ -247,7 +243,7 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -
               "time": _SHAPES["time"], "one_tier_ladder": _SHAPES["one_tier_ladder"],
               "period_ladder": ladder([("1", 20.0, None)], period="period1")}
     entities = [["constraint", "floor", None]]
-    ref = _run(tmp_path_factory, "fee_stoch_c", _stoch_values(scalar(20.0)), chain=chain, entities=entities,
+    ref = _run(tmp_path_factory, "fee_stoch_c", _stoch_values(b64(20.0)), chain=chain, entities=entities,
                fixture_json=_STOCH_JSON)
     steps = _run(tmp_path_factory, f"fee_stoch_{shape}", _stoch_values(shapes[shape]), chain=chain,
                  entities=entities, fixture_json=_STOCH_JSON)
@@ -266,7 +262,7 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -
 
 
 @pytest.mark.parametrize("value, words", [
-    (scalar(-1.0), "must be 0 or more"),
+    (b64(-1.0), "must be 0 or more"),
     (ladder([("a", 30.0, 10.0), ("b", 20.0, None)]), "must not decrease"),
     (ladder([("a", 30.0, -5.0)]), "quantity must be above 0"),
     (b64({"index_type": "str", "index_name": "time", "data": [[t, float("inf") if t == "t0002" else 20.0]
@@ -293,7 +289,7 @@ def test_fee_results_and_cost_lines(tmp_path_factory) -> None:
     """Case 1 in the results: deviation 150 MW below in each of the 48 one-hour steps (weight 1), its cost
     20·150 = 3000 CUR per step, the cost line ``user constraint fee`` equal to the table's cost.  The run without a
     fee has no fee table and no fee line."""
-    pq = _outputs(tmp_path_factory, "fee_20", [["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+    pq = _outputs(tmp_path_factory, "fee_20", [["constraint", "coal_plant_floor", "fee_below", b64(20.0)]])
     dt = pl.read_parquet(pq / "constraint_fee_dt_cstp.parquet")
     dev = [c for c in dt.columns if "'deviation'" in c]
     cost = [c for c in dt.columns if "'cost'" in c]
@@ -315,8 +311,8 @@ def test_period_fee_results(tmp_path_factory) -> None:
     ``constraint_fee_d_cstp`` and the period line ``user constraint period fee`` of the annualised costs."""
     pq = _outputs(tmp_path_factory, "fee_period_total",
                   [["constraint", "coal_plant_floor", "constraint_period_method", b64("period_total", "str")],
-                   ["constraint", "coal_plant_floor", "constant", scalar(150.0 * 8760.0)],
-                   ["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+                   ["constraint", "coal_plant_floor", "constant", b64(150.0 * 8760.0)],
+                   ["constraint", "coal_plant_floor", "fee_below", b64(20.0)]])
     assert not (pq / "constraint_fee_dt_cstp.parquet").exists()
     d = pl.read_parquet(pq / "constraint_fee_d_cstp.parquet")
     (dev,) = [c for c in d.columns if "'deviation'" in c]
@@ -339,7 +335,7 @@ def _cap_floor(fee: "list | None") -> list:
     a row per period (capacity terms only)."""
     coef = b64({"index_type": "str", "index_name": "constraint", "data": [["cap_floor", 1.0]]}, "map")
     values = [["constraint", "cap_floor", "sense", b64("greater_than", "str")],
-              ["constraint", "cap_floor", "constant", scalar(600.0)],
+              ["constraint", "cap_floor", "constant", b64(600.0)],
               ["unit", "coal_plant", "constraint_capacity_coeff", coef]]
     return values + ([["constraint", "cap_floor", "fee_below", fee]] if fee is not None else [])
 
@@ -360,13 +356,13 @@ def test_row_of_constants_with_a_fee_pays_the_shortfall(tmp_path_factory, free_a
     with pytest.raises(FlexToolConfigError, match="cannot hold"):
         _RUNS.get(tmp_path_factory, alt="fee_capfloor_hard", values=_cap_floor(None), base_chain=BASE,
                   entities=_CAP_FLOOR)
-    steps = _run(tmp_path_factory, "fee_capfloor", _cap_floor(scalar(20.0)), chain=BASE, entities=_CAP_FLOOR)
+    steps = _run(tmp_path_factory, "fee_capfloor", _cap_floor(b64(20.0)), chain=BASE, entities=_CAP_FLOOR)
     dev = utf8(_last(steps).solution.value("vq_constraint_below_period"))
     assert dev["value"].to_list() == pytest.approx([100.0], abs=1e-6)
     no_floor = _obj(_run(tmp_path_factory, "fee_no_floor", [], chain=BASE))
     delta_case1 = delta * 20.0 / 49.0
     assert (_obj(steps) - no_floor) / delta_case1 == pytest.approx(100.0 / (150.0 * 8760.0), rel=1e-7)
-    pq = _outputs(tmp_path_factory, "fee_capfloor", _cap_floor(scalar(20.0)), chain=BASE, entities=_CAP_FLOOR)
+    pq = _outputs(tmp_path_factory, "fee_capfloor", _cap_floor(b64(20.0)), chain=BASE, entities=_CAP_FLOOR)
     assert _fee_d(pq) == (pytest.approx([100.0], abs=1e-6), pytest.approx([2000.0], rel=1e-7))
     annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
     (line,) = [c for c in annual.columns if "'user constraint period fee'" in c]
@@ -378,7 +374,7 @@ def test_row_of_constants_in_rolls_pays_one_year(tmp_path_factory) -> None:
     the period, and reports a quarter of the year's fee; the four add up to one year, 100 MW and 2000 CUR (before,
     each roll charged the whole year).  Each roll's objective charges its window's share: 24 h of 48 (12 h for the
     last, which ends at 48 h), so the rolls' fee terms are (3·0.5 + 0.25)·2000·inflation_op, with the look-ahead."""
-    pq = _outputs(tmp_path_factory, "fee_capfloor_roll", _ROLLING + _cap_floor(scalar(20.0)), chain=BASE,
+    pq = _outputs(tmp_path_factory, "fee_capfloor_roll", _ROLLING + _cap_floor(b64(20.0)), chain=BASE,
                   entities=_CAP_FLOOR)
     assert _fee_d(pq) == (pytest.approx([100.0], abs=1e-6), pytest.approx([2000.0], rel=1e-7))
 
@@ -386,9 +382,9 @@ def test_row_of_constants_in_rolls_pays_one_year(tmp_path_factory) -> None:
 def test_constants_breaking_the_hard_side_with_a_fee_on_the_free_side_cannot_hold(tmp_path_factory) -> None:
     """cap_floor as less_than 400: the constant 500 breaks the hard side (above); a fee_below prices only the free
     side, so the row still cannot hold: the readable error, not an infeasible solve."""
-    values = [v for v in _cap_floor(scalar(20.0)) if v[2] not in ("sense", "constant")]
+    values = [v for v in _cap_floor(b64(20.0)) if v[2] not in ("sense", "constant")]
     values += [["constraint", "cap_floor", "sense", b64("less_than", "str")],
-               ["constraint", "cap_floor", "constant", scalar(400.0)]]
+               ["constraint", "cap_floor", "constant", b64(400.0)]]
     with pytest.raises(FlexToolConfigError, match="cannot hold"):
         _RUNS.get(tmp_path_factory, alt="fee_capfloor_free_side", values=values, base_chain=BASE,
                   entities=_CAP_FLOOR)
@@ -405,7 +401,7 @@ def test_free_side_ladder_closed_from_the_first_tier(tmp_path_factory, free_and_
     assert _coal(_last(closed)) == [150.0] * 48
     assert _obj(closed) == pytest.approx(hard, rel=1e-9)
     open_ = _run(tmp_path_factory, "fee_inf_constant",
-                 less + [["constraint", "coal_plant_floor", "fee_below", scalar(float("inf"))]])
+                 less + [["constraint", "coal_plant_floor", "fee_below", b64(float("inf"))]])
     assert _coal(_last(open_)) == [0.0] * 48
 
 
@@ -415,7 +411,7 @@ def test_time_fee_on_one_constraint_and_period_rows_on_another(tmp_path_factory)
     varying = b64({"index_type": "str", "index_name": "time",
                    "data": [[t, 20.0 if i % 2 else 25.0] for i, t in enumerate(T48)]}, "map")
     steps = _run(tmp_path_factory, "fee_mixed_kinds",
-                 _cap_floor(scalar(20.0)) + [["constraint", "coal_plant_floor", "fee_below", varying]],
+                 _cap_floor(b64(20.0)) + [["constraint", "coal_plant_floor", "fee_below", varying]],
                  entities=_CAP_FLOOR)
     step = _last(steps)
     assert utf8(step.solution.value("vq_constraint_below_period"))["value"].to_list() == pytest.approx([100.0])

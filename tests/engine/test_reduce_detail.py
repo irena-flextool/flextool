@@ -44,14 +44,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 def _base_entities() -> list:
     return [["node", "elec", None], ["node", "fuel", None], ["commodity", "fuelc", None],
             ["group__node", ["electricity", "elec"], None], ["commodity__node", ["fuelc", "fuel"], None],
@@ -61,12 +53,12 @@ def _base_entities() -> list:
 
 def _base_values() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")],
-            ["solve", SOLVE, "solver_mip_gap", _f(0.0)],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-100.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["unit", "g1", "conversion_method", _s("min_load_efficiency")], ["unit", "g1", "efficiency", _f(0.5)],
-            ["unit", "g1", "efficiency_at_min_load", _f(0.4)], ["unit", "g1", "min_load", _f(0.5)],
-            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer")]]
+            ["solve", SOLVE, "solver_mip_gap", b64(0.0)],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-100.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["unit", "g1", "conversion_method", b64("min_load_efficiency")], ["unit", "g1", "efficiency", b64(0.5)],
+            ["unit", "g1", "efficiency_at_min_load", b64(0.4)], ["unit", "g1", "min_load", b64(0.5)],
+            ["unit", "g1", "existing", b64(100.0)], ["unit", "g1", "startup_method", b64("integer")]]
 
 
 def _full_entities() -> list:
@@ -79,16 +71,16 @@ def _full_entities() -> list:
 def _full_values(unit_level: str | None = None) -> list:
     out = "unit__outputNode"
     vals = _base_values() + [
-        ["unit", "g1", "minimum_time_method", _s("min_uptime")], ["unit", "g1", "min_uptime", _f(2.0)],
-        [out, ["g1", "elec"], "ramp_method", _s("both")], [out, ["g1", "elec"], "ramp_speed_up", _f(0.005)],
-        [out, ["g1", "elec"], "ramp_speed_down", _f(0.005)], [out, ["g1", "elec"], "ramp_cost", _f(1.0)],
-        ["node", "elec2", "node_type", _s("balance")], ["node", "elec2", "inflow", _f(-10.0)],
-        ["connection", "c1", "existing", _f(100.0)], ["connection", "c1", "transfer_method", _s("exclusive_mip")],
+        ["unit", "g1", "minimum_time_method", b64("min_uptime")], ["unit", "g1", "min_uptime", b64(2.0)],
+        [out, ["g1", "elec"], "ramp_method", b64("both")], [out, ["g1", "elec"], "ramp_speed_up", b64(0.005)],
+        [out, ["g1", "elec"], "ramp_speed_down", b64(0.005)], [out, ["g1", "elec"], "ramp_cost", b64(1.0)],
+        ["node", "elec2", "node_type", b64("balance")], ["node", "elec2", "inflow", b64(-10.0)],
+        ["connection", "c1", "existing", b64(100.0)], ["connection", "c1", "transfer_method", b64("exclusive_mip")],
         ["unit", "g1", "constraint_online_coeff",
          b64({"index_type": "str", "index_name": "constraint", "data": [["c_online", 1.0]]}, "map")],
-        ["constraint", "c_online", "sense", _s("greater_than")], ["constraint", "c_online", "constant", _f(0.5)]]
+        ["constraint", "c_online", "sense", b64("greater_than")], ["constraint", "c_online", "constant", b64(0.5)]]
     if unit_level is not None:
-        vals.append(["solve", SOLVE, "reduce_unit_detail_method", _s(unit_level)])
+        vals.append(["solve", SOLVE, "reduce_unit_detail_method", b64(unit_level)])
     return vals
 
 
@@ -332,11 +324,11 @@ def test_rolling_online_with_ramp_limit_runs_two_rolls(tmp_path_factory) -> None
     rel = [PLANT, "west"]
     solve = "dispatch_fullYear_roll"
     vals = fullyear_roll_first_hours(48.0) + [
-        ["solve", solve, "rolling_solve_horizon", _f(36.0)], ["solve", solve, "rolling_solve_jump", _f(24.0)],
-        ["solve", solve, "reduce_unit_detail_method", _s("online")],
-        ["unit", PLANT, "startup_method", _s("linear")],
-        [out, rel, "ramp_method", _s("ramp_limit")], [out, rel, "ramp_speed_up", _f(0.005)],
-        [out, rel, "ramp_speed_down", _f(0.005)]]
+        ["solve", solve, "rolling_solve_horizon", b64(36.0)], ["solve", solve, "rolling_solve_jump", b64(24.0)],
+        ["solve", solve, "reduce_unit_detail_method", b64("online")],
+        ["unit", PLANT, "startup_method", b64("linear")],
+        [out, rel, "ramp_method", b64("ramp_limit")], [out, rel, "ramp_speed_up", b64(0.005)],
+        [out, rel, "ramp_speed_down", b64(0.005)]]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="rd_roll_online", values=vals,
                                   base_chain=["init", "west", "coal", "fullYear", solve])
     rolls = list(steps.values())

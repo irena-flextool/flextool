@@ -26,8 +26,8 @@ from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8, without_realization
 from tests.engine.test_coarse_flows import (
-    LH2_COARSE, STOCH, _STOCH_ENTITIES, _chain, _coarse_procs, _f, _forecasts, _keys, _lh2, _s, _stoch_values,
-    _tmap_lh2, _total_objective,
+    LH2_COARSE, STOCH, _STOCH_ENTITIES, _chain, _coarse_procs, _forecasts, _keys, _lh2, _stoch_values, _tmap_lh2,
+    _total_objective,
 )
 from tests.engine.test_coarse_groups import DC
 
@@ -109,8 +109,8 @@ def _assert_equals_tied(coarse: dict, tied: dict) -> None:
 # ---------------------------------------------------------------------------
 # Exact connections: one direction per coarse step
 
-_EXACT = [["connection", "pipe_AB", "transfer_method", _s("exclusive_mip")],
-          ["solve", "lh2_week", "solver_mip_gap", _f(1e-9)]]
+_EXACT = [["connection", "pipe_AB", "transfer_method", b64("exclusive_mip")],
+          ["solve", "lh2_week", "solver_mip_gap", b64(1e-9)]]
 
 
 def test_exact_connection_is_coarse_with_one_direction_per_day(tmp_path_factory) -> None:
@@ -158,10 +158,10 @@ def _dc_case(tmp_path_factory, alt: str, buses: list[str], load3: "list[float] |
     ents += [["group__node", ["blk", n], None] for n in buses]
     vals = [["timeline", "tl_dispatch", "timestep_duration", four],
             ["timeset", "ts_dispatch", "timeset_duration", b64_map({"t0001": 4.0}, "time")],
-            ["group", "blk", "new_stepduration", _f(2.0)]]
+            ["group", "blk", "new_stepduration", b64(2.0)]]
     if buses_4h:
         ents += [["group", "blk4", None], *(["group__node", ["blk4", n], None] for n in buses_4h)]
-        vals.append(["group", "blk4", "new_stepduration", _f(4.0)])
+        vals.append(["group", "blk4", "new_stepduration", b64(4.0)])
     if load3 is not None:
         vals.append(["node", "bus_3", "inflow", b64_map({f"t000{i}": v for i, v in enumerate(load3, 1)}, "time")])
     url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=_chain(DC, "dc_opf_test"), entities=ents,
@@ -290,7 +290,7 @@ def test_angle_outputs_are_constant_within_a_coarse_step(tmp_path_factory) -> No
 # The row rule: group rows, flow-group instant limits and user constraints
 
 # lh2_A / lh2_B with a constant demand (their hourly inflow would vary within a day).
-_CONST_LH2 = [["node", "lh2_A", "inflow", _f(-60.0)], ["node", "lh2_B", "inflow", _f(-60.0)]]
+_CONST_LH2 = [["node", "lh2_A", "inflow", b64(-60.0)], ["node", "lh2_B", "inflow", b64(-60.0)]]
 
 
 def _group(g: str, nodes: list[str]) -> list:
@@ -301,16 +301,16 @@ def _group(g: str, nodes: list[str]) -> list:
 # lh2_B) needs more inertia than the liquefiers give at their usual load, so the slack is used.
 _INERTIA_ENTS = _group("lh2_in", ["lh2_A", "lh2_B"])
 _INERTIA = _CONST_LH2 + [
-    ["group", "lh2_in", "has_inertia", _s("yes")], ["group", "lh2_in", "inertia_limit", _f(5000.0)],
-    ["group", "lh2_in", "penalty_inertia", _f(10.0)],
-    ["unit__outputNode", ["liquefier_A", "lh2_A"], "inertia_constant", _f(2.0)],
-    ["unit__outputNode", ["liquefier_B", "lh2_B"], "inertia_constant", _f(3.0)]]
+    ["group", "lh2_in", "has_inertia", b64("yes")], ["group", "lh2_in", "inertia_limit", b64(5000.0)],
+    ["group", "lh2_in", "penalty_inertia", b64(10.0)],
+    ["unit__outputNode", ["liquefier_A", "lh2_A"], "inertia_constant", b64(2.0)],
+    ["unit__outputNode", ["liquefier_B", "lh2_B"], "inertia_constant", b64(3.0)]]
 # Non-synchronous: liquefier_A's output is non-synchronous, the group lh2_ns (lh2_A, lh2_B) allows 2 % (binding).
 _NONSYNC_ENTS = _group("lh2_ns", ["lh2_A", "lh2_B"])
 _NONSYNC = _CONST_LH2 + [
-    ["group", "lh2_ns", "has_non_synchronous", _s("yes")], ["group", "lh2_ns", "non_synchronous_limit", _f(0.02)],
-    ["group", "lh2_ns", "penalty_non_synchronous", _f(10.0)],
-    ["unit__outputNode", ["liquefier_A", "lh2_A"], "is_non_synchronous", _s("yes")]]
+    ["group", "lh2_ns", "has_non_synchronous", b64("yes")], ["group", "lh2_ns", "non_synchronous_limit", b64(0.02)],
+    ["group", "lh2_ns", "penalty_non_synchronous", b64(10.0)],
+    ["unit__outputNode", ["liquefier_A", "lh2_A"], "is_non_synchronous", b64("yes")]]
 
 
 def _case(tmp_path_factory, alt: str, values: list, entities: list) -> dict:
@@ -477,7 +477,7 @@ def test_instant_flow_fee_deviation_follows_the_rows(tmp_path_factory, partial) 
     day (one maxInstant_flow_coarse row per day) one column per day, and with the cap on the first 12 hours of each
     day only (12 rows a day, as above) one column per hour row: 7 vs 84 columns; each row holds its own column."""
     cap = _partial_cap() if partial else _tmap_lh2(lambda h: 10.0 if h % 24 < 12 else 30.0)
-    values = _fg(cap) + [["flowGroup", "fg_pipe", "fee_above_max_instant_flow", _f(5.0)]]
+    values = _fg(cap) + [["flowGroup", "fg_pipe", "fee_above_max_instant_flow", b64(5.0)]]
     fd = last_stochastic(_case(tmp_path_factory, f"rr_fg_fee_{partial}", values, _FG_ENTS)).flex_data
     pb = build(fd)
     cols = _cols(pb, "vq_instant_flow_above[fg_pipe,")
@@ -491,9 +491,9 @@ def test_instant_flow_fee_deviation_follows_the_rows(tmp_path_factory, partial) 
 
 def test_instant_flow_equals_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
     """A constant max_instant_flow (15 MW, binding: the pipe would carry more): coarse == tied hourly model."""
-    coarse = _case(tmp_path_factory, "rr_fg_tie", _fg(_f(15.0)), _FG_ENTS)
+    coarse = _case(tmp_path_factory, "rr_fg_tie", _fg(b64(15.0)), _FG_ENTS)
     _tied_fine(monkeypatch)
-    _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_fg_tie_fine", _fg(_f(15.0)), _FG_ENTS))
+    _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_fg_tie_fine", _fg(b64(15.0)), _FG_ENTS))
 
 
 def test_instant_flow_with_a_fine_member_stays_per_step(tmp_path_factory) -> None:
@@ -503,7 +503,7 @@ def test_instant_flow_with_a_fine_member_stays_per_step(tmp_path_factory) -> Non
     from flextool.engine.preprocess.flex_data import coarse_process_reasons
 
     ents = _FG_ENTS + [["flowGroup__connection__node", ["fg_pipe", "electrolyser_A", "h2_A"], None]]
-    fd = last_stochastic(_case(tmp_path_factory, "rr_fg_mixed", _fg(_f(15.0)), ents)).flex_data
+    fd = last_stochastic(_case(tmp_path_factory, "rr_fg_mixed", _fg(b64(15.0)), ents)).flex_data
     pb = build(fd)
     rows = row_terms(pb, "maxInstant_flow", "fg_pipe,")
     assert len(rows) == 168 and not row_terms(pb, "maxInstant_flow_coarse")
@@ -515,7 +515,7 @@ def test_instant_flow_with_a_fine_member_stays_per_step(tmp_path_factory) -> Non
 def _uc(coeffs: list[tuple[str, str]]) -> tuple[list, list]:
     """User constraint cap_ab (≤ 30) with flow coefficient 1 on each ``(connection, node)``."""
     ents = [["constraint", "cap_ab", None]] + [["connection__node", [c, n], None] for c, n in coeffs]
-    vals = [["constraint", "cap_ab", "sense", _s("less_than")], ["constraint", "cap_ab", "constant", _f(30.0)]]
+    vals = [["constraint", "cap_ab", "sense", b64("less_than")], ["constraint", "cap_ab", "constant", b64(30.0)]]
     vals += [["connection__node", [c, n], "constraint_flow_coeff",
               b64({"index_type": "str", "index_name": "constraint", "data": [["cap_ab", 1.0]]}, "map")]
              for c, n in coeffs]
@@ -558,17 +558,18 @@ def test_user_constraint_mixing_coarse_and_fine_flows_stays_per_step(tmp_path_fa
 _INVEST = [["solve", "lh2_week", "invest_periods", b64({"value_type": "str", "data": ["y2030"]}, "array")],
            ["solve", "lh2_week", "realized_invest_periods", b64({"value_type": "str", "data": ["y2030"]}, "array")]]
 _CM_ENTS = _group("cm_h2", ["h2_A"])
-_CM = [["group", "cm_h2", "capacity_margin_method", _s("absolute")], ["group", "cm_h2", "capacity_margin_absolute", _f(10.0)],
-       ["group", "cm_h2", "penalty_capacity_margin", _f(100.0)]] + _INVEST
+_CM = [["group", "cm_h2", "capacity_margin_method", b64("absolute")],
+       ["group", "cm_h2", "capacity_margin_absolute", b64(10.0)],
+       ["group", "cm_h2", "penalty_capacity_margin", b64(100.0)]] + _INVEST
 _CM_SINK_ENTS = (_group("cm_sink", ["h2_sink"])
                  + [["node", "h2_sink", None], ["group__node", ["daily_group", "h2_sink"], None],
                     ["connection", "h2_link", None], ["connection__node__node", ["h2_link", "h2_A", "h2_sink"], None]])
-_CM_SINK = [["node", "h2_sink", "node_type", _s("balance")], ["node", "h2_sink", "inflow", _f(-5.0)],
-            ["connection", "h2_link", "existing", _f(100.0)], ["connection", "h2_link", "efficiency", _f(1.0)],
-            ["connection", "h2_link", "transfer_method", _s("regular")],
-            ["group", "cm_sink", "capacity_margin_method", _s("absolute")],
-            ["group", "cm_sink", "capacity_margin_absolute", _f(10.0)],
-            ["group", "cm_sink", "penalty_capacity_margin", _f(100.0)]] + _INVEST
+_CM_SINK = [["node", "h2_sink", "node_type", b64("balance")], ["node", "h2_sink", "inflow", b64(-5.0)],
+            ["connection", "h2_link", "existing", b64(100.0)], ["connection", "h2_link", "efficiency", b64(1.0)],
+            ["connection", "h2_link", "transfer_method", b64("regular")],
+            ["group", "cm_sink", "capacity_margin_method", b64("absolute")],
+            ["group", "cm_sink", "capacity_margin_absolute", b64(10.0)],
+            ["group", "cm_sink", "penalty_capacity_margin", b64(100.0)]] + _INVEST
 
 
 def test_capacity_margin_of_coarse_flows_is_one_row_per_day(tmp_path_factory, monkeypatch) -> None:

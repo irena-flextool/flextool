@@ -41,14 +41,6 @@ def _free_runs():
     _RUNS.clear()
 
 
-def _num(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _text(x: str) -> list:
-    return b64(x, "str")
-
-
 _PERIOD_LIST = b64({"value_type": "str", "index_name": "period", "data": list(PERIODS)}, "array")
 ENTITIES = [["node", "farm", None], ["connection", "farm_line", None],
             ["connection__node__node", ["farm_line", "farm", "west"], None]]
@@ -56,14 +48,14 @@ MODEL = [["solve", INVEST, "invest_periods", _PERIOD_LIST],
          ["solve", INVEST, "realized_invest_periods", _PERIOD_LIST],
          ["solve", INVEST, "period_timeset", b64_map(dict.fromkeys(PERIODS, "5weeks"))],
          ["solve", INVEST, "years_represented", b64_map(dict.fromkeys(PERIODS, 5.0))],
-         ["solve", INVEST, "new_stepduration", _num(2)],
-         ["node", "farm", "node_type", _text("balance")], ["node", "farm", "inflow", _num(FARM_MW)],
-         ["connection", "farm_line", "existing", _num(100)]]
+         ["solve", INVEST, "new_stepduration", b64(2)],
+         ["node", "farm", "node_type", b64("balance")], ["node", "farm", "inflow", b64(FARM_MW)],
+         ["connection", "farm_line", "existing", b64(100)]]
 
 
 def _margin(node: str, method: str, value: list) -> list:
     parameter = {"inflow_multiplier": "energy_margin_multiplier", "inflow_adder": "energy_margin_adder"}[method]
-    return [["node", node, "energy_margin_method", _text(method)], ["node", node, parameter, value]]
+    return [["node", node, "energy_margin_method", b64(method)], ["node", node, parameter, value]]
 
 
 def _run(tmp_path_factory, name: str, values: list) -> dict:
@@ -91,9 +83,9 @@ def _others(cells: dict, node: str) -> dict:
 
 @pytest.mark.parametrize("margin, demand", [
     # The multiplier is set on the farm too, whose inflow is a supply: it stays as it is.
-    pytest.param(_margin("west", "inflow_multiplier", _num(1.5)) + _margin("farm", "inflow_multiplier", _num(1.5)),
+    pytest.param(_margin("west", "inflow_multiplier", b64(1.5)) + _margin("farm", "inflow_multiplier", b64(1.5)),
                  lambda d, mwh: 1.5 * mwh, id="multiplier"),
-    pytest.param(_margin("west", "inflow_adder", _num(200)), lambda d, mwh: mwh + 2 * 200, id="adder"),
+    pytest.param(_margin("west", "inflow_adder", b64(200)), lambda d, mwh: mwh + 2 * 200, id="adder"),
     pytest.param(_margin("west", "inflow_adder", b64_map({"p2020": 100.0, "p2025": 300.0})),
                  lambda d, mwh: mwh + 2 * {"p2020": 100, "p2025": 300}[d], id="adder_per_period"),
 ])
@@ -117,9 +109,9 @@ def test_margin_changes_the_demand_of_the_investment_solve_only(tmp_path_factory
 def test_adder_creates_demand_on_a_node_without_inflow(tmp_path_factory) -> None:
     """With ``inflow_method`` *no_inflow* west has no inflow row; an adder of 5000 MWh gives it a demand of
     2 × 5000 in every step (more than the existing plants give, so the investment solve costs more)."""
-    no_inflow = [["node", "west", "inflow_method", _text("no_inflow")]]
+    no_inflow = [["node", "west", "inflow_method", b64("no_inflow")]]
     base = _run(tmp_path_factory, "no_inflow", no_inflow)
-    step = _run(tmp_path_factory, "created", no_inflow + _margin("west", "inflow_adder", _num(5000)))
+    step = _run(tmp_path_factory, "created", no_inflow + _margin("west", "inflow_adder", b64(5000)))
     without, with_margin = _inflow(base[INVEST]), _inflow(step[INVEST])
     assert _of(without, "west") == {}
     assert _of(with_margin, "west") == {(d, t): -10000.0 for d in PERIODS for t in WEST}

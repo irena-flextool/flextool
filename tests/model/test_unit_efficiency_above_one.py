@@ -24,8 +24,9 @@ import warnings
 import pandas as pd
 import pytest
 
+from tests.db_utils import b64
 from tests.engine._unit_db import make_db
-from tests.model._weekly_rolling import ROLL_CHAIN, SINGLE_SOLVE, deterministic_rolling_json, scalar, value_set
+from tests.model._weekly_rolling import ROLL_CHAIN, SINGLE_SOLVE, deterministic_rolling_json, value_set
 
 COAL = "coal_plant"
 COAL_IN = "coal_market"
@@ -43,7 +44,7 @@ def _solve_and_write(tmp_path_factory, eta: float, single: bool):
     from flextool.process_outputs.write_outputs import write_outputs
 
     alt = f"c6_eta{int(eta)}_{'single' if single else 'rolling'}"
-    values = [["unit", COAL, "efficiency", scalar(eta)]]
+    values = [["unit", COAL, "efficiency", b64(eta)]]
     if single:
         values.append(SINGLE_SOLVE)
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=ROLL_CHAIN,

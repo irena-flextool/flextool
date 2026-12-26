@@ -41,7 +41,7 @@ from tests.engine._unit_db import RunCache, b64, make_db, run, utf8
 from tests.model._weekly_rolling import (
     ANALYSIS_TIMES, BRANCHES, NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES, PERIOD, ROLL_CHAIN, STOCH_NODE,
     STOCH_UNIT, STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, deterministic_rolling_json, frame, ptmap,
-    run_deterministic, scalar, stoch_map,
+    run_deterministic, stoch_map,
 )
 
 _RUNS = RunCache()
@@ -54,10 +54,6 @@ def _free_runs():
     yield
     _RUNS.clear()
     _SILENT_RUNS.clear()
-
-
-def _text(value: str) -> list:
-    return b64(value, "str")
 
 
 # ---------------------------------------------------------------------------
@@ -82,11 +78,11 @@ WEEK_VALUES = {
     ("storage", "hydro_reservoir", "availability"): 0.8, ("storage", "hydro_reservoir", "self_discharge_loss"): 0.001,
     ("node", "demand_node", "penalty_up"): 5000.0, ("node", "demand_node", "penalty_down"): 4000.0,
     ("profile", "wind", "profile"): 0.35, ("profile", "gas_cap", "profile"): 0.9}
-WEEK_FIXED = [["unit", "gas_plant", "conversion_method", _text("min_load_efficiency")],
-              ["unit", "gas_plant", "startup_method", _text("linear")],
-              ["connection", "link", "existing", scalar(100.0)],
-              ["connection", "link", "transfer_method", _text("regular")],
-              ["unit__node__profile", ["gas_plant", "demand_node", "gas_cap"], "profile_method", _text("upper_limit")]]
+WEEK_FIXED = [["unit", "gas_plant", "conversion_method", b64("min_load_efficiency")],
+              ["unit", "gas_plant", "startup_method", b64("linear")],
+              ["connection", "link", "existing", b64(100.0)],
+              ["connection", "link", "transfer_method", b64("regular")],
+              ["unit__node__profile", ["gas_plant", "demand_node", "gas_cap"], "profile_method", b64("upper_limit")]]
 WEEK_ENTITIES = [["profile", "gas_cap", None], ["unit__node__profile", ["gas_plant", "demand_node", "gas_cap"], None]]
 LINK_ENTITIES = [["connection", "link", None], ["connection__node__node", ["link", "gas_market", "coal_market"], None]]
 NESTED_VALUES = {
@@ -94,8 +90,8 @@ NESTED_VALUES = {
     ("unit", "coal_plant", "efficiency_at_min_load"): 0.4,
     ("storage", "battery", "availability"): 0.9, ("storage", "battery", "self_discharge_loss"): 0.002,
     ("node", "west", "penalty_up"): 6000.0, ("profile", "wind_profile", "profile"): 0.35}
-NESTED_FIXED = [["unit", "coal_plant", "conversion_method", _text("min_load_efficiency")],
-                ["unit", "coal_plant", "startup_method", _text("linear")], NO_CHILD_SOLVES]
+NESTED_FIXED = [["unit", "coal_plant", "conversion_method", b64("min_load_efficiency")],
+                ["unit", "coal_plant", "startup_method", b64("linear")], NO_CHILD_SOLVES]
 #: The stochastic rolls with a value per step also have a stochastic-time map: demand_node's penalty_up per forecast.
 FORECAST_PENALTY = dict(zip(BRANCHES, (9000.0, 8000.0, 7000.0, 6000.0)))
 
@@ -111,7 +107,7 @@ CURVE = {mode: {t: 0.95 + 0.0006 * i for i, t in enumerate(NESTED_STEPS if mode 
 def _packed(mode: str, shape: str, entity: str, base: float) -> list:
     periods = NESTED_PERIODS if mode == "nested" else [PERIOD]
     if shape == "constant":
-        return scalar(base)
+        return b64(base)
     if shape == "period":
         return b64_map({d: base * PERIOD_FACTOR[d] for d in periods},
                     index_name=None if entity in ("wind", "wind_profile") else "period")
@@ -449,7 +445,7 @@ def test_profile_period_map_without_some_periods_warns_and_is_0_there(tmp_path_f
             entities=[["profile", "coal_cap", None], ["unit__node__profile", cap, None]],
             values=[["profile", "wind_profile", "profile", b64_map({"p2020": 0.3}, None)],
                     ["profile", "coal_cap", "profile", b64_map({"p2020": 0.3})],
-                    ["unit__node__profile", cap, "profile_method", _text("upper_limit")], NO_CHILD_SOLVES])
+                    ["unit__node__profile", cap, "profile_method", b64("upper_limit")], NO_CHILD_SOLVES])
     warned = [call.details for call in got.calls if call.code == "W-0310"]
     text = "alternative 'nested_gaps': no value for p2025, p2030, p2035"
     assert sorted(warned, key=str) == [{"coal_cap": text}, {"wind_profile": text}], warned

@@ -72,10 +72,6 @@ def _strict_autoscale(monkeypatch) -> None:
 # Values
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def pmap(values: dict, index_name: str | None = "period") -> list:
     """1-D map (``index_name=None``: Spine's silent ``x`` index)."""
     m = {"index_type": "str", "data": [[k, v] for k, v in values.items()]}
@@ -97,7 +93,7 @@ def ptmap(per: dict) -> list:
 
 def _shapes(value: float, period: str, steps: list[str], *, silent: bool) -> dict[str, list]:
     """``value`` as a constant and as each equivalent map."""
-    out = {"constant": scalar(value), "period": pmap({period: value}), "time": tmap({t: value for t in steps}),
+    out = {"constant": b64(value), "period": pmap({period: value}), "time": tmap({t: value for t in steps}),
            "period_time": ptmap({period: {t: value for t in steps}})}
     if silent:
         out["period_silent_x"] = pmap({period: value}, index_name=None)
@@ -119,16 +115,16 @@ def _chain(fixture_json: Path, scenario: str) -> list[str]:
 # Single / rolling vehicle: coal_wind_inertia (electricity = west) with a non-synchronous limit on wind_plant.
 DET_CHAIN = _chain(TESTS_JSON, "coal_wind_inertia")
 ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-           ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", scalar(24.0)],
-           ["solve", "y2020_2day_dispatch", "rolling_solve_jump", scalar(12.0)]]
-STEP2 = [["solve", "y2020_2day_dispatch", "new_stepduration", scalar(2.0)]]
+           ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0)],
+           ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0)]]
+STEP2 = [["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0)]]
 
 
 def _det_values(inertia: list, ns: list) -> list:
     return [["group", "electricity", "inertia_limit", inertia],
             ["group", "electricity", "has_non_synchronous", b64("yes", "str")],
             ["group", "electricity", "non_synchronous_limit", ns],
-            ["group", "electricity", "penalty_non_synchronous", scalar(4000.0)],
+            ["group", "electricity", "penalty_non_synchronous", b64(4000.0)],
             ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", b64("yes", "str")]]
 
 
@@ -140,11 +136,11 @@ STOCH_ENTITIES = [["group", "sys", None], ["group__node", ["sys", "demand_node"]
 def _stoch_values(inertia: list, ns: list) -> list:
     return [["group", "sys", "has_inertia", b64("yes", "str")],
             ["group", "sys", "inertia_limit", inertia],
-            ["group", "sys", "penalty_inertia", scalar(5000.0)],
-            ["unit__outputNode", ["coal_plant", "demand_node"], "inertia_constant", scalar(4.0)],
+            ["group", "sys", "penalty_inertia", b64(5000.0)],
+            ["unit__outputNode", ["coal_plant", "demand_node"], "inertia_constant", b64(4.0)],
             ["group", "sys", "has_non_synchronous", b64("yes", "str")],
             ["group", "sys", "non_synchronous_limit", ns],
-            ["group", "sys", "penalty_non_synchronous", scalar(4000.0)],
+            ["group", "sys", "penalty_non_synchronous", b64(4000.0)],
             ["unit__outputNode", ["wind_plant", "demand_node"], "is_non_synchronous", b64("yes", "str")]]
 
 
@@ -253,7 +249,7 @@ def test_solve_step_aggregation_takes_the_step_mean(tmp_path_factory) -> None:
     (0.2 + 0.6)/2 = 0.4, the LP of the constants 200 MWs / 0.4 (the solve-level new_stepduration description:
     the other time series are averaged).  Before C-13 the 2 h step took the first hour's value (100 MWs / 0.2)."""
     ref = _run(tmp_path_factory, "c5_step2_constant", TESTS_JSON, DET_CHAIN,
-               STEP2 + _det_values(scalar(L_INERTIA), scalar(L_NS)))
+               STEP2 + _det_values(b64(L_INERTIA), b64(L_NS)))
     alt_i = tmap({t: (100.0 if i % 2 == 0 else 300.0) for i, t in enumerate(T48)})
     alt_ns = tmap({t: (0.2 if i % 2 == 0 else 0.6) for i, t in enumerate(T48)})
     steps = _run(tmp_path_factory, "c5_step2_tmap", TESTS_JSON, DET_CHAIN, STEP2 + _det_values(alt_i, alt_ns))
@@ -304,7 +300,7 @@ def test_non_synchronous_limit_varies_by_hour(tmp_path_factory, mode) -> None:
     right-hand side 0 · demand = 0, so any wind infeed there is slack."""
     extra = ROLLING if mode == "rolling" else []
     steps = _run(tmp_path_factory, f"c5_ns_tmap_{mode}", TESTS_JSON, DET_CHAIN,
-                 extra + _det_values(scalar(L_INERTIA), _ns_alternating()))
+                 extra + _det_values(b64(L_INERTIA), _ns_alternating()))
     checked = set()
     for step in steps.values():
         rows = _lp(step.flex_data)["rows"]
@@ -352,7 +348,7 @@ def test_rolling_time_map_gap_stops_the_run_before_the_first_roll(tmp_path_facto
     before any LP is built, naming the group, the parameter, the first five missing hours and their count
     (48 - 12 = 36)."""
     msg, built = _run_expecting_error(tmp_path_factory, monkeypatch, "c13_ns_partial_rolling",
-                                      ROLLING + _det_values(scalar(L_INERTIA), tmap({t: 0.5 for t in T48[:12]})))
+                                      ROLLING + _det_values(b64(L_INERTIA), tmap({t: 0.5 for t in T48[:12]})))
     assert built == 0, msg
     assert "group 'electricity', parameter 'non_synchronous_limit'" in msg
     assert "36 time step(s) used by solve 'y2020_2day_dispatch': t0013, t0014, t0015, t0016, t0017 and 31 more" in msg
@@ -365,7 +361,7 @@ def test_rolling_time_map_gap_in_a_later_roll_stops_the_run_before_the_first_rol
     check of every roll, before the first one, can stop the run before any LP is built."""
     lim = tmap({t: 0.5 for t in T48 if t != "t0040"})
     msg, built = _run_expecting_error(tmp_path_factory, monkeypatch, "c13_ns_gap_later_roll",
-                                      ROLLING + _det_values(scalar(L_INERTIA), lim))
+                                      ROLLING + _det_values(b64(L_INERTIA), lim))
     assert built == 0, msg
     assert ("group 'electricity', parameter 'non_synchronous_limit': the map has no value for 1 time step(s) used "
             "by solve 'y2020_2day_dispatch': t0040.") in msg
@@ -392,7 +388,7 @@ def test_silent_x_time_map_without_a_key_in_a_later_solve_is_an_error(tmp_path_f
     without a word)."""
     lim = pmap({t: 0.5 for t in T48}, index_name=None)
     msg, built = _run_expecting_error(tmp_path_factory, monkeypatch, "c13_ns_silent_late_solve",
-                                      LATE_DAY + _det_values(scalar(L_INERTIA), lim), entities=LATE_DAY_ENTITIES)
+                                      LATE_DAY + _det_values(b64(L_INERTIA), lim), entities=LATE_DAY_ENTITIES)
     assert built == 0, msg
     assert ("group 'electricity', parameter 'non_synchronous_limit': the map has no value for 24 time step(s) used "
             "by solve 'late_day': t0049, t0050, t0051, t0052, t0053 and 19 more") in msg
@@ -422,7 +418,7 @@ def test_inertia_time_map_gap_is_an_error(tmp_path_factory, monkeypatch, mode) -
     extra = STEP2 if mode == "step2" else []
     lim = tmap({t: L_INERTIA for t in T48 if t not in ("t0007", "t0030")})
     msg, built = _run_expecting_error(tmp_path_factory, monkeypatch, f"c5_gap_inertia_{mode}",
-                                      extra + _det_values(lim, scalar(L_NS)))
+                                      extra + _det_values(lim, b64(L_NS)))
     assert built == 0, msg
     assert ("group 'electricity', parameter 'inertia_limit': the map has no value for 2 time step(s) used by "
             "solve 'y2020_2day_dispatch': t0007, t0030.") in msg
@@ -431,7 +427,7 @@ def test_inertia_time_map_gap_is_an_error(tmp_path_factory, monkeypatch, mode) -
 def test_period_time_map_gap_is_an_error(tmp_path_factory, monkeypatch) -> None:
     """The time level of a period + time map must cover the solve too: p2020 without t0048 is named as p2020/t0048."""
     lim = ptmap({"p2020": {t: L_NS for t in T48[:-1]}})
-    msg, _ = _run_expecting_error(tmp_path_factory, monkeypatch, "c5_gap_ns_pt", _det_values(scalar(L_INERTIA), lim))
+    msg, _ = _run_expecting_error(tmp_path_factory, monkeypatch, "c5_gap_ns_pt", _det_values(b64(L_INERTIA), lim))
     assert "parameter 'non_synchronous_limit': the map has no value for 1 time step(s)" in msg
     assert "p2020/t0048" in msg
 
@@ -469,14 +465,14 @@ TOY_ENTITIES = [["group", "g2", None], ["group__node", ["g2", "west"], None]]
 
 def _toy_values(hour: str = HOUR, *, zero: tuple[str, ...] = (NO_LIMIT,)) -> list:
     limit = tmap({t: (0.0 if t in zero else 800.0 if t == hour else 200.0) for t in T48})
-    return [["node", "west", "inflow", scalar(-600.0)],
+    return [["node", "west", "inflow", b64(-600.0)],
             ["group", "electricity", "has_inertia", b64("yes", "str")],
             ["group", "electricity", "inertia_limit", limit],
-            ["group", "electricity", "penalty_inertia", scalar(PENALTY)],
+            ["group", "electricity", "penalty_inertia", b64(PENALTY)],
             ["group", "g2", "has_inertia", b64("yes", "str")],
-            ["group", "g2", "inertia_limit", scalar(G2_LIMIT)],
-            ["group", "g2", "penalty_inertia", scalar(PENALTY)],
-            ["unit__outputNode", ["coal_plant", "west"], "inertia_constant", scalar(1.0)]]
+            ["group", "g2", "inertia_limit", b64(G2_LIMIT)],
+            ["group", "g2", "penalty_inertia", b64(PENALTY)],
+            ["unit__outputNode", ["coal_plant", "west"], "inertia_constant", b64(1.0)]]
 
 
 _TOY: dict = {}
@@ -618,11 +614,11 @@ ONLINE_CONSTANT = 2.0       # s
 
 
 def _online_values() -> list:
-    return [["node", "west", "inflow", scalar(-300.0)],
+    return [["node", "west", "inflow", b64(-300.0)],
             ["group", "electricity", "has_inertia", b64("yes", "str")],
-            ["group", "electricity", "inertia_limit", scalar(ONLINE_LIMIT)],
-            ["group", "electricity", "penalty_inertia", scalar(PENALTY)],
-            ["unit__outputNode", ["coal_plant", "west"], "inertia_constant", scalar(ONLINE_CONSTANT)]]
+            ["group", "electricity", "inertia_limit", b64(ONLINE_LIMIT)],
+            ["group", "electricity", "penalty_inertia", b64(PENALTY)],
+            ["unit__outputNode", ["coal_plant", "west"], "inertia_constant", b64(ONLINE_CONSTANT)]]
 
 
 def test_inertia_output_of_units_online(tmp_path_factory) -> None:

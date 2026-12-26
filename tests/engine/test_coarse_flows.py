@@ -48,14 +48,6 @@ def _chain(fixture: Path, scenario: str) -> list[str]:
     return out
 
 
-def _f(x) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x) -> list:
-    return b64(x, "str")
-
-
 def _lh2(tmp_path_factory, alt, values=(), entities=None) -> dict:
     url, scen = make_db(tmp_path_factory, alt=alt, values=list(values), base_chain=_chain(LH2, "lh2_three_region"),
                         entities=entities, fixture_json=LH2)
@@ -143,14 +135,14 @@ def test_lh2_online_unit_with_ramps_is_coarse(tmp_path_factory, caplog, monkeypa
     with the other coarse processes and the behaviour notice names the reduction."""
     from flextool.engine.preprocess.flex_data import coarse_process_reasons
 
-    uc = [["unit", "liquefier_A", "startup_method", _s("linear")], ["unit", "liquefier_A", "min_load", _f(0.3)],
-          ["unit", "liquefier_A", "existing", _f(4.0)], ["unit", "liquefier_A", "virtual_unitsize", _f(50.0)]]
+    uc = [["unit", "liquefier_A", "startup_method", b64("linear")], ["unit", "liquefier_A", "min_load", b64(0.3)],
+          ["unit", "liquefier_A", "existing", b64(4.0)], ["unit", "liquefier_A", "virtual_unitsize", b64(50.0)]]
     monkeypatch.setattr(_coarse, "_WARNED", set())
     caplog.set_level(logging.INFO, logger=_coarse.__name__)
     rel = ["liquefier_A", "lh2_A"]
-    ramp = [["unit__outputNode", rel, "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", rel, "ramp_speed_up", _f(2e-4)],
-            ["unit__outputNode", rel, "ramp_speed_down", _f(2e-4)]]
+    ramp = [["unit__outputNode", rel, "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", rel, "ramp_speed_up", b64(2e-4)],
+            ["unit__outputNode", rel, "ramp_speed_down", b64(2e-4)]]
     fd = last_stochastic(_lh2(tmp_path_factory, "cf_uc_ramp", uc + ramp)).flex_data
     assert _coarse_procs(fd) == LH2_COARSE
     msgs = [r.message for r in caplog.records]
@@ -174,7 +166,7 @@ def test_lh2_delayed_unit_stays_fine(tmp_path_factory) -> None:
     """A unit with a delay keeps the solve's step even when its nodes are all coarse: its delayed flow is shifted
     by solve steps, which a flow constant over a coarse step cannot follow (the one exclusion left; user
     constraints, DC lines, exact connections and group rows follow the row rule, test_coarse_row_rule.py)."""
-    fd = last_stochastic(_lh2(tmp_path_factory, "cf_delay", [["unit", "liquefier_A", "delay", _f(2.0)]])).flex_data
+    fd = last_stochastic(_lh2(tmp_path_factory, "cf_delay", [["unit", "liquefier_A", "delay", b64(2.0)]])).flex_data
     assert "liquefier_A" in set(utf8(fd.process_delayed)["p"].to_list())
     assert _coarse_procs(fd) == LH2_COARSE - {"liquefier_A"}
 
@@ -305,9 +297,9 @@ def _flow_cols(pb, prefix: str) -> list[str]:
 
 
 LH2_RP = FIX / "lh2_three_region_rp_invest.json"
-_ROLLING = [["solve", "lh2_week", "solve_mode", _s("rolling_window")],
-            ["solve", "lh2_week", "rolling_solve_horizon", _f(72.0)],
-            ["solve", "lh2_week", "rolling_solve_jump", _f(48.0)]]
+_ROLLING = [["solve", "lh2_week", "solve_mode", b64("rolling_window")],
+            ["solve", "lh2_week", "rolling_solve_horizon", b64(72.0)],
+            ["solve", "lh2_week", "rolling_solve_jump", b64(48.0)]]
 
 
 def _case(tmp_path_factory, case: str, alt: str) -> dict:
@@ -381,14 +373,14 @@ def _tmap_lh2(fn, hours: int = 168) -> list:
 # maxOutputSum) and an hourly availability, efficiency and output profile; liquefier_B with a second input and
 # an input_share_min (minInputShare); pipe_BC without losses (one variable: v_flow_back, maxFlow_back).
 _FEATURES_VALUES = [
-    ["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", _f(0.5)],
-    ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", _f(0.5)],
+    ["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", b64(0.5)],
+    ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", b64(0.5)],
     ["unit", "liquefier_A", "availability", _tmap_lh2(lambda h: 0.5 + 0.5 * ((h // 3) % 2))],
     ["unit", "liquefier_A", "efficiency", _tmap_lh2(lambda h: 0.8 + 0.1 * ((h // 6) % 2))],
     ["profile", "liq_prof", "profile", _tmap_lh2(lambda h: 0.2 + 0.05 * (h % 4))],
-    ["unit__node__profile", ["liquefier_A", "lh2_A", "liq_prof"], "profile_method", _s("upper_limit")],
-    ["unit__inputNode", ["liquefier_B", "h2_B"], "input_share_min", _f(0.3)],
-    ["connection", "pipe_BC", "transfer_method", _s("no_losses_no_variable_cost")],
+    ["unit__node__profile", ["liquefier_A", "lh2_A", "liq_prof"], "profile_method", b64("upper_limit")],
+    ["unit__inputNode", ["liquefier_B", "h2_B"], "input_share_min", b64(0.3)],
+    ["connection", "pipe_BC", "transfer_method", b64("no_losses_no_variable_cost")],
 ]
 _FEATURES_ENTITIES = [["unit__outputNode", ["liquefier_A", "lh2_B"], None],
                       ["unit__inputNode", ["liquefier_B", "h2_C"], None],
@@ -507,25 +499,25 @@ _HAND_ENTITIES = [
 
 
 def _hand_values(cost, efficiency) -> list:
-    out = [["group", "daily", "new_stepduration", _f(24.0)]]
+    out = [["group", "daily", "new_stepduration", b64(24.0)]]
     for n in ("ha", "hb"):
-        out += [["node", n, "node_type", _s("balance")], ["node", n, "penalty_up", _f(10000.0)],
-                ["node", n, "penalty_down", _f(10000.0)]]
+        out += [["node", n, "node_type", b64("balance")], ["node", n, "penalty_up", b64(10000.0)],
+                ["node", n, "penalty_down", b64(10000.0)]]
     out += [["node", "hb", "inflow", _hmap(lambda h: -(10.0 if h < 12 else 30.0) if h < 24 else -15.0)],
-            ["unit", "src", "conversion_method", _s("constant_efficiency")], ["unit", "src", "efficiency", efficiency],
-            ["unit", "src", "existing", _f(1000.0)],
-            ["unit", "src2", "conversion_method", _s("constant_efficiency")], ["unit", "src2", "efficiency", _f(1.0)],
-            ["unit", "src2", "existing", _f(100.0)],
+            ["unit", "src", "conversion_method", b64("constant_efficiency")], ["unit", "src", "efficiency", efficiency],
+            ["unit", "src", "existing", b64(1000.0)],
+            ["unit", "src2", "conversion_method", b64("constant_efficiency")], ["unit", "src2", "efficiency", b64(1.0)],
+            ["unit", "src2", "existing", b64(100.0)],
             ["profile", "pf", "profile", _half(0.01, 0.03)],
-            ["unit__node__profile", ["src2", "hb", "pf"], "profile_method", _s("fixed")],
-            ["connection", "hpipe", "efficiency", _f(0.9)], ["connection", "hpipe", "existing", _f(1000.0)],
-            ["connection", "hpipe", "transfer_method", _s("regular")],
+            ["unit__node__profile", ["src2", "hb", "pf"], "profile_method", b64("fixed")],
+            ["connection", "hpipe", "efficiency", b64(0.9)], ["connection", "hpipe", "existing", b64(1000.0)],
+            ["connection", "hpipe", "transfer_method", b64("regular")],
             ["connection", "hpipe", "other_operational_cost", cost]]
     return out
 
 
 def _hand(tmp_path_factory, alt: str, cost=None, efficiency=None):
-    vals = _hand_values(_f(3.0) if cost is None else cost, _f(2.0 / 3.0) if efficiency is None else efficiency)
+    vals = _hand_values(b64(3.0) if cost is None else cost, b64(2.0 / 3.0) if efficiency is None else efficiency)
     url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES)
     return last_stochastic(run(tmp_path_factory, url, scen))
 
@@ -579,9 +571,9 @@ _LIQ = "liquefier_A,h2_A,lh2_A"
 
 def _liq_ramp(speed: float) -> list:
     rel = ["liquefier_A", "lh2_A"]
-    return [["unit__outputNode", rel, "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", rel, "ramp_speed_up", _f(speed)],
-            ["unit__outputNode", rel, "ramp_speed_down", _f(speed)]]
+    return [["unit__outputNode", rel, "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", rel, "ramp_speed_up", b64(speed)],
+            ["unit__outputNode", rel, "ramp_speed_down", b64(speed)]]
 
 
 def _count(fd, p: str) -> float:
@@ -615,9 +607,9 @@ def test_coarse_ramp_roll_carry(tmp_path_factory) -> None:
     12-h step t0025–t0036.  Roll 2 starts at t0037 (its first coarse step t0037–t0060, 24 h) and ramps from the
     flow roll 1 has there, over the carried 12 h: room ρ̄ = 2e-4 · 60 · (12 + 24) / 2 = 0.216 of the capacity, so
     the up row reads v_flow[t0037] ≤ f̂ + 0.216 · capacity."""
-    vals = _liq_ramp(2e-4) + [["solve", "lh2_week", "solve_mode", _s("rolling_window")],
-                              ["solve", "lh2_week", "rolling_solve_horizon", _f(72.0)],
-                              ["solve", "lh2_week", "rolling_solve_jump", _f(36.0)]]
+    vals = _liq_ramp(2e-4) + [["solve", "lh2_week", "solve_mode", b64("rolling_window")],
+                              ["solve", "lh2_week", "rolling_solve_horizon", b64(72.0)],
+                              ["solve", "lh2_week", "rolling_solve_jump", b64(36.0)]]
     steps = list(without_realization(_lh2(tmp_path_factory, "cf_ramp_roll", vals)).values())
     first, second = steps[0], steps[1]
     f_hat = float(utf8(first.solution.value("v_flow")).filter(
@@ -726,10 +718,10 @@ _STOCH_ENTITIES = [["group", "daily", None], ["group__node", ["daily", "hydro_re
 
 
 def _stoch_values(step: float) -> list:
-    return [["group", "daily", "new_stepduration", _f(step)],
-            *_UPPER_VALUES, ["node", "upper", "inflow", _f(200.0)],
-            ["node", "upper", "penalty_up", _f(5000.0)], ["node", "upper", "penalty_down", _f(5000.0)],
-            ["unit", "upper_turbine", "efficiency", _f(1.0)], ["unit", "upper_turbine", "existing", _f(300.0)]]
+    return [["group", "daily", "new_stepduration", b64(step)],
+            *_UPPER_VALUES, ["node", "upper", "inflow", b64(200.0)],
+            ["node", "upper", "penalty_up", b64(5000.0)], ["node", "upper", "penalty_down", b64(5000.0)],
+            ["unit", "upper_turbine", "efficiency", b64(1.0)], ["unit", "upper_turbine", "existing", b64(300.0)]]
 
 
 def _stoch(tmp_path_factory, alt: str, scenario: str, step: float) -> dict:
@@ -853,9 +845,9 @@ def test_benders_online_coarse_unit_same_objective_as_fine(tmp_path_factory, mon
     gap tolerance)."""
     from flextool.engine.solve import _region_filter as rf
 
-    vals = [["unit", "liquefier_B", "startup_method", _s("linear")],
-            ["unit", "liquefier_B", "min_load", _f(0.3)],
-            ["unit", "liquefier_B", "startup_cost", _f(50.0)]]
+    vals = [["unit", "liquefier_B", "startup_method", b64("linear")],
+            ["unit", "liquefier_B", "min_load", b64(0.3)],
+            ["unit", "liquefier_B", "startup_cost", b64(50.0)]]
     url, scen = make_db(tmp_path_factory, alt="cf_benders_on", values=vals, fixture_json=LH2,
                         base_chain=_chain(LH2, "lh2_three_region_invest"))
     invest = next(s for k, s in run(tmp_path_factory, url, scen).items() if "lh2_invest" in k)

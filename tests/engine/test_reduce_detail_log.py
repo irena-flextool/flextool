@@ -29,14 +29,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 ROLL = "dispatch_fullYear_roll"
 ROLL_LINE = (f"Solve {ROLL}: reduce_unit_detail_method = online: online variables and start-up costs left out for "
              f"1 unit ({PLANT}). reduce_system_detail_method = reserves: reserves left out for 2 reserve groups "
@@ -51,13 +43,13 @@ def test_info_line_once_per_solve_and_run_status_on_every_roll(tmp_path_factory,
     from flextool.run_record import RunRecorder, set_active
 
     vals = fullyear_roll_first_hours(36.0) + [
-        ["solve", ROLL, "rolling_solve_horizon", _f(12.0)], ["solve", ROLL, "rolling_solve_jump", _f(12.0)],
-        ["solve", ROLL, "reduce_unit_detail_method", _s("online")],
-        ["solve", ROLL, "reduce_system_detail_method", _s("reserves")],
-        ["unit", PLANT, "startup_method", _s("linear")]] + [
+        ["solve", ROLL, "rolling_solve_horizon", b64(12.0)], ["solve", ROLL, "rolling_solve_jump", b64(12.0)],
+        ["solve", ROLL, "reduce_unit_detail_method", b64("online")],
+        ["solve", ROLL, "reduce_system_detail_method", b64("reserves")],
+        ["unit", PLANT, "startup_method", b64("linear")]] + [
         ["reserve__upDown__group", [r, "up", "electricity"], param, value]
         for r in ("primary", "n_1")
-        for param, value in (("reserve_method", _s("timeseries_only")), ("reservation", _f(10.0)))]
+        for param, value in (("reserve_method", b64("timeseries_only")), ("reservation", b64(10.0)))]
     url, scen = make_db(tmp_path_factory, alt="rdl_roll", values=vals,
                         base_chain=["init", "west", "coal", "fullYear", ROLL])
     rec = RunRecorder()

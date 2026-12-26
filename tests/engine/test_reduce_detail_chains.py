@@ -34,14 +34,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _f(x: float) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x: str) -> list:
-    return b64(x, "str")
-
-
 def _ts(start: str) -> list:
     return b64({"index_type": "str", "data": [[start, 2.0]]}, "map")
 
@@ -73,41 +65,43 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
             non_synchronous: bool = False, dc: bool = False, timesets: dict[str, str] | None = None) -> list:
     out, grp, key = "unit__outputNode", ["rsv", "up", "electricity"], ["rsv", "up", "g1", "elec"]
     vals = [["model", "flexTool", "solves", b64({"value_type": "str", "data": ["sA", "sB"]}, "array")],
-            ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
-            ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
-            ["node", "elec", "node_type", _s("balance")], ["node", "elec", "inflow", _f(-50.0)],
-            ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
-            ["unit", "g1", "conversion_method", _s("min_load_efficiency")], ["unit", "g1", "efficiency", _f(0.5)],
-            ["unit", "g1", "efficiency_at_min_load", _f(0.4)], ["unit", "g1", "min_load", _f(0.5)],
-            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer")],
-            [out, ["g1", "elec"], "ramp_method", _s("ramp_limit")], [out, ["g1", "elec"], "ramp_speed_up", _f(0.01)],
-            [out, ["g1", "elec"], "ramp_speed_down", _f(0.01)],
-            ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
-            ["reserve__upDown__group", grp, "reservation", _f(10.0)],
-            ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
-            ["reserve__upDown__unit__node", key, "reliability", _f(1.0)]]
+            ["timeset", "tsA", "timeline", b64("y2020")], ["timeset", "tsA", "timeset_duration", _ts("t0001")],
+            ["timeset", "tsB", "timeline", b64("y2020")], ["timeset", "tsB", "timeset_duration", _ts("t0003")],
+            ["node", "elec", "node_type", b64("balance")], ["node", "elec", "inflow", b64(-50.0)],
+            ["node", "fuel", "node_type", b64("commodity")], ["commodity", "fuelc", "price", b64(20.0)],
+            ["unit", "g1", "conversion_method", b64("min_load_efficiency")], ["unit", "g1", "efficiency", b64(0.5)],
+            ["unit", "g1", "efficiency_at_min_load", b64(0.4)], ["unit", "g1", "min_load", b64(0.5)],
+            ["unit", "g1", "existing", b64(100.0)], ["unit", "g1", "startup_method", b64("integer")],
+            [out, ["g1", "elec"], "ramp_method", b64("ramp_limit")], [out, ["g1", "elec"], "ramp_speed_up", b64(0.01)],
+            [out, ["g1", "elec"], "ramp_speed_down", b64(0.01)],
+            ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "reservation", b64(10.0)],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0)],
+            ["reserve__upDown__unit__node", key, "max_share", b64(1.0)],
+            ["reserve__upDown__unit__node", key, "reliability", b64(1.0)]]
     if inertia:
-        vals += [["group", "electricity", "has_inertia", _s("yes")], ["group", "electricity", "inertia_limit", _f(50.0)],
-                 ["group", "electricity", "penalty_inertia", _f(1000.0)], [out, ["g1", "elec"], "inertia_constant", _f(2.0)]]
+        vals += [["group", "electricity", "has_inertia", b64("yes")],
+                 ["group", "electricity", "inertia_limit", b64(50.0)],
+                 ["group", "electricity", "penalty_inertia", b64(1000.0)],
+                 [out, ["g1", "elec"], "inertia_constant", b64(2.0)]]
     if non_synchronous:
-        vals += [["group", "electricity", "has_non_synchronous", _s("yes")],
-                 ["group", "electricity", "non_synchronous_limit", _f(0.8)],
-                 ["group", "electricity", "penalty_non_synchronous", _f(1000.0)],
-                 [out, ["g1", "elec"], "is_non_synchronous", _s("yes")]]
+        vals += [["group", "electricity", "has_non_synchronous", b64("yes")],
+                 ["group", "electricity", "non_synchronous_limit", b64(0.8)],
+                 ["group", "electricity", "penalty_non_synchronous", b64(1000.0)],
+                 [out, ["g1", "elec"], "is_non_synchronous", b64("yes")]]
     if dc:
-        vals += [["node", "elec2", "node_type", _s("balance")], ["node", "elec2", "inflow", _f(-10.0)],
-                 ["group", "ac", "transfer_method", _s("dc_power_flow_with_angles")],
-                 ["connection", "c", "existing", _f(100.0)], ["connection", "c", "reactance", _f(0.1)],
-                 ["node", "elec3", "node_type", _s("balance")], ["node", "elec3", "inflow", _f(-5.0)],
-                 ["connection", "c2", "existing", _f(100.0)], ["connection", "c2", "startup_method", _s("integer")]]
+        vals += [["node", "elec2", "node_type", b64("balance")], ["node", "elec2", "inflow", b64(-10.0)],
+                 ["group", "ac", "transfer_method", b64("dc_power_flow_with_angles")],
+                 ["connection", "c", "existing", b64(100.0)], ["connection", "c", "reactance", b64(0.1)],
+                 ["node", "elec3", "node_type", b64("balance")], ["node", "elec3", "inflow", b64(-5.0)],
+                 ["connection", "c2", "existing", b64(100.0)], ["connection", "c2", "startup_method", b64("integer")]]
     for solve, ts in (timesets or {"sA": "tsA", "sB": "tsB"}).items():
         vals += [["solve", solve, "period_timeset", _period_map(ts, periods[solve])],
                  ["solve", solve, "realized_periods", b64({"value_type": "str", "data": [periods[solve]]}, "array")],
-                 ["solve", solve, "solve_mode", _s("single_solve")], ["solve", solve, "solver_mip_gap", _f(0.0)]]
+                 ["solve", solve, "solve_mode", b64("single_solve")], ["solve", solve, "solver_mip_gap", b64(0.0)]]
     for solve, (unit, system) in levels.items():
-        vals += [["solve", solve, "reduce_unit_detail_method", _s(unit)],
-                 ["solve", solve, "reduce_system_detail_method", _s(system)]]
+        vals += [["solve", solve, "reduce_unit_detail_method", b64(unit)],
+                 ["solve", solve, "reduce_system_detail_method", b64(system)]]
     return vals
 
 
@@ -205,17 +199,17 @@ def test_full_storage_roll_after_an_online_dispatch_starts_cold(tmp_path_factory
     from flextool.engine.preprocess.params._ramp_links import check_online_ramp_carry
     from tests.engine._unit_db import run
 
-    vals = [["unit", "coal_plant", "startup_method", _s("linear")], ["unit", "coal_plant", "min_load", _f(0.4)],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
-            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)],
-            ["storage", "battery", "storage_nested_method", _s("fix_nothing")],
-            ["solve", "storage_fullYear_6h", "solve_mode", _s("rolling_window")],
-            ["solve", "storage_fullYear_6h", "rolling_solve_horizon", _f(48.0)],
-            ["solve", "storage_fullYear_6h", "rolling_solve_jump", _f(24.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)],
-            ["solve", "dispatch_fullYear_roll", "reduce_unit_detail_method", _s("online")]]
+    vals = [["unit", "coal_plant", "startup_method", b64("linear")], ["unit", "coal_plant", "min_load", b64(0.4)],
+            ["unit__outputNode", ["coal_plant", "west"], "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", b64(0.002)],
+            ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", b64(0.002)],
+            ["storage", "battery", "storage_nested_method", b64("fix_nothing")],
+            ["solve", "storage_fullYear_6h", "solve_mode", b64("rolling_window")],
+            ["solve", "storage_fullYear_6h", "rolling_solve_horizon", b64(48.0)],
+            ["solve", "storage_fullYear_6h", "rolling_solve_jump", b64(24.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(12.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(6.0)],
+            ["solve", "dispatch_fullYear_roll", "reduce_unit_detail_method", b64("online")]]
     url, scen = make_db(tmp_path_factory, alt="rdc_nest", base_chain=NESTED, values=vals)
     steps = run(tmp_path_factory, url, scen)
     cold = [ln for ln in capsys.readouterr().out.splitlines() if "as at the start of a solve" in ln]
@@ -304,8 +298,9 @@ def test_market_stages_take_their_own_integers(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
     from tests.engine._unit_db import build
 
-    vals = [["unit", "peaker", "startup_method", _s("integer")]]
-    vals += [["solve", stage, "reduce_unit_detail_method", _s("integers")] for stage in ("stoch_rd_uc", "stoch_rd_dispatch")]
+    vals = [["unit", "peaker", "startup_method", b64("integer")]]
+    vals += [["solve", stage, "reduce_unit_detail_method", b64("integers")]
+             for stage in ("stoch_rd_uc", "stoch_rd_dispatch")]
     url, scen = make_db(tmp_path_factory, alt="rdc_stages", values=vals, base_chain=["init", "base", "stoch"],
                         fixture_json=SEPARATE, entities=[["group__unit", ["fix_in_uc", "peaker"], None]])
     wf = tmp_path_factory.mktemp("rdc_stages_w")
@@ -330,7 +325,7 @@ def test_declared_realization_solve_warning_from_the_run(tmp_path_factory, capsy
     parent's none, and the realization solve runs at none."""
     from flextool.engine import run_chain_from_db
 
-    vals = [["solve", "stoch_rd_realized_dispatch", "reduce_system_detail_method", _s("reserves")]]
+    vals = [["solve", "stoch_rd_realized_dispatch", "reduce_system_detail_method", b64("reserves")]]
     url, scen = make_db(tmp_path_factory, alt="rdc_declared", values=vals, base_chain=["init", "base", "stoch"],
                         fixture_json=REALIZED)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("rdc_declared_w"), warm=False,

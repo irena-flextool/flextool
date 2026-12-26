@@ -63,9 +63,10 @@ from typing import NamedTuple
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine._unit_db import build, utf8
 from tests.model._piecewise_oracle_db import (
-    balance_node, commodity_node, curve, make_oracle_db, merge, scalar, text, time_settings, unit,
+    balance_node, commodity_node, curve, make_oracle_db, merge, time_settings, unit,
 )
 
 pytestmark = pytest.mark.solver
@@ -76,16 +77,16 @@ DEMAND = (100.0, 50.0)
 
 
 def _mle(eff: float, eff_min: float) -> dict:
-    return {"conversion_method": text("min_load_efficiency"), "efficiency": scalar(eff),
-            "efficiency_at_min_load": scalar(eff_min)}
+    return {"conversion_method": b64("min_load_efficiency"), "efficiency": b64(eff),
+            "efficiency_at_min_load": b64(eff_min)}
 
 
 def _pw(points: list[tuple[float, float]]) -> dict:
-    return {"conversion_method": text("piecewise_linear"), "piecewise_linear_efficiency": curve(points)}
+    return {"conversion_method": b64("piecewise_linear"), "piecewise_linear_efficiency": curve(points)}
 
 
 def _constant(eff: float) -> dict:
-    return {"conversion_method": text("constant_efficiency"), "efficiency": scalar(eff)}
+    return {"conversion_method": b64("constant_efficiency"), "efficiency": b64(eff)}
 
 
 class Case(NamedTuple):
@@ -143,7 +144,7 @@ def _solve(tmp_path_factory, name: str, cases: dict[str, Case], level: str | Non
     n_steps = 4 if rolling else 2
     names = [f"t{i:02d}" for i in range(1, n_steps + 1)]
     parts = [time_settings(n_steps, ["p2030"], rolling=(2.0, 2.0) if rolling else None,
-                           extra_solve=[["solve", "s1", "reduce_unit_detail_method", text(level)]] if level else []),
+                           extra_solve=[["solve", "s1", "reduce_unit_detail_method", b64(level)]] if level else []),
              commodity_node("gas", "gas_node", GAS_PRICE)]
     coefficients = []
     for tag, case in cases.items():
@@ -151,13 +152,13 @@ def _solve(tmp_path_factory, name: str, cases: dict[str, Case], level: str | Non
         parts.append(balance_node(elec, {t: -case.demand[i % 2] for i, t in enumerate(names)}))
         if case.heat:
             parts.append(balance_node(heat, {t: 0.0 for t in names}))
-            coefficients.append(["unit__outputNode", [tag, heat], "conversion_flow_coeff", scalar(0.2)])
+            coefficients.append(["unit__outputNode", [tag, heat], "conversion_flow_coeff", b64(0.2)])
         parts.append(unit(tag, ["gas_node"], [elec, heat] if case.heat else [elec], {
-            **case.conversion, "virtual_unitsize": scalar(100.0), "existing": scalar(1.0),
-            "startup_method": text("integer"), "startup_cost": scalar(0.0), "min_load": scalar(case.min_load)}))
-        coefficients.append(["unit__outputNode", [tag, elec], "conversion_flow_coeff", scalar(case.k_sink)])
+            **case.conversion, "virtual_unitsize": b64(100.0), "existing": b64(1.0),
+            "startup_method": b64("integer"), "startup_cost": b64(0.0), "min_load": b64(case.min_load)}))
+        coefficients.append(["unit__outputNode", [tag, elec], "conversion_flow_coeff", b64(case.k_sink)])
         if case.k_src != 1.0:
-            coefficients.append(["unit__inputNode", [tag, "gas_node"], "conversion_flow_coeff", scalar(case.k_src)])
+            coefficients.append(["unit__inputNode", [tag, "gas_node"], "conversion_flow_coeff", b64(case.k_src)])
     entities, values = merge(*parts)
     url, scenario = make_oracle_db(tmp_path_factory, name, entities, values + coefficients)
     steps = list(run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{name}_work"),

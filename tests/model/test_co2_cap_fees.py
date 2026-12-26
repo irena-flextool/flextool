@@ -51,10 +51,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     data = []
     for name, price, qty in tiers:
@@ -84,7 +80,7 @@ def _spec(*, caps: list, coal_price=10.0, rolling: bool = False, nested: bool = 
             ["group", "co2g", None], ["group__node", ["co2g", "coal_n"], None],
             *(["solve", s, None] for s in solves)]
     active = [("node", "elec"), ("node", "coal_n"), ("unit", "clean"), ("unit", "coal_u")]
-    price = (scalar(coal_price) if isinstance(coal_price, float)
+    price = (b64(coal_price) if isinstance(coal_price, float)
              else b64(pmap(list(zip(STEPS, coal_price)), index_name="time"), "map"))
     values = [
         ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
@@ -92,15 +88,15 @@ def _spec(*, caps: list, coal_price=10.0, rolling: bool = False, nested: bool = 
         ["timeset", "ts", "timeline", b64("tl", "str"), "init"],
         ["timeset", "ts", "timeset_duration", b64(pmap([("t01", 4.0)], index_name="time"), "map"), "init"],
         ["node", "elec", "node_type", b64("balance", "str"), "init"],
-        ["node", "elec", "inflow", scalar(-1.0), "init"],
-        ["node", "elec", "penalty_up", scalar(10000.0), "init"],
-        ["node", "elec", "penalty_down", scalar(10000.0), "init"],
+        ["node", "elec", "inflow", b64(-1.0), "init"],
+        ["node", "elec", "penalty_up", b64(10000.0), "init"],
+        ["node", "elec", "penalty_down", b64(10000.0), "init"],
         ["node", "coal_n", "node_type", b64("commodity", "str"), "init"],
         ["commodity", "coal", "price", price, "init"],
-        ["commodity", "coal", "co2_content", scalar(1.0), "init"],
-        *(["unit", u, par, scalar(v), "init"] for u in ("clean", "coal_u")
+        ["commodity", "coal", "co2_content", b64(1.0), "init"],
+        *(["unit", u, par, b64(v), "init"] for u in ("clean", "coal_u")
           for par, v in (("existing", 10.0), ("efficiency", 1.0))),
-        ["unit__outputNode", ["clean", "elec"], "other_operational_cost", scalar(40.0), "init"],
+        ["unit__outputNode", ["clean", "elec"], "other_operational_cost", b64(40.0), "init"],
         ["group", "co2g", "co2_method", b64(method, "str"), "init"],
         *(["group", "co2g", par, val, "init"] for par, val in caps),
         ["model", "flextool", "solves", b64(solves[:1]), "init"],
@@ -112,7 +108,7 @@ def _spec(*, caps: list, coal_price=10.0, rolling: bool = False, nested: bool = 
             ("period_timeset", b64(pmap([("p1", "ts")], index_name="period"), "map")),
             ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
             *((("realized_periods", b64(["p1"])),) if solve == "st" else ()),
-            *((("rolling_solve_jump", scalar(1.0)), ("rolling_solve_horizon", scalar(2.0))) if roll else ()))]
+            *((("rolling_solve_jump", b64(1.0)), ("rolling_solve_horizon", b64(2.0))) if roll else ()))]
     if nested:
         values += [["solve", "up", "contains_solves", b64(["st"]), "init"],
                    ["solve", "up", "plans_to_lower_solve_periods", b64(["p1"]), "init"],
@@ -144,7 +140,7 @@ def _report(folder) -> pl.DataFrame:
     return read_priced_limits_parts(folder / "w" / "output_raw")
 
 
-PERIOD_CAP = ("co2_max_period", scalar(4380.0))
+PERIOD_CAP = ("co2_max_period", b64(4380.0))
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +149,7 @@ PERIOD_CAP = ("co2_max_period", scalar(4380.0))
 
 @pytest.mark.parametrize("fee, coal, cost", [(20.0, [1.0] * 4, 80.0), (50.0, None, 100.0)])
 def test_ets_toy(tmp_path, fee, coal, cost):
-    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(fee))]), tmp_path)
+    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", b64(fee))]), tmp_path)
     assert len(steps) == 1
     assert _costs(steps) == pytest.approx([cost], rel=1e-9)
     if coal is not None:
@@ -175,7 +171,7 @@ def test_ets_toy_results(tmp_path, fee, price):
     87 600 CUR (0.0876 M) in the year."""
     from tests.engine._unit_db import write_run_outputs
 
-    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(fee))]), tmp_path)[1]
+    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", b64(fee))]), tmp_path)[1]
     out = tmp_path / "out"
     out.mkdir()
     pq = write_run_outputs(steps, tmp_path / "w", "base", out)
@@ -203,7 +199,7 @@ def test_summary_solve_lists_the_fees(tmp_path):
     from flextool.process_outputs.write_outputs import write_outputs
     from tests.engine._unit_db import FLEXTOOL_ROOT
 
-    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(20.0))]), tmp_path)[1]
+    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", b64(20.0))]), tmp_path)[1]
     last = list(steps.values())[-1]
     out = tmp_path / "out"
     out.mkdir()
@@ -231,7 +227,7 @@ def test_summary_solve_lists_the_fees(tmp_path):
 
 
 def test_rolling_overshoot_is_settled_once(tmp_path):
-    steps = _run(_spec(caps=[("co2_max_period", scalar(2190.0)), ("fee_above_co2_max_period", scalar(20.0))],
+    steps = _run(_spec(caps=[("co2_max_period", b64(2190.0)), ("fee_above_co2_max_period", b64(20.0))],
                        coal_price=[10.0, 10.0, 100.0, 100.0], rolling=True), tmp_path)
     assert len(steps) == 4
     assert _costs(steps) == pytest.approx([50.0, 75.0, 100.0, 60.0], rel=1e-9)
@@ -246,7 +242,7 @@ def test_rolling_overshoot_is_settled_once(tmp_path):
 
 @pytest.mark.parametrize("fee, cost", [(20.0, 80.0), (50.0, 100.0)])
 def test_total_cap_with_a_fee(tmp_path, fee, cost):
-    steps = _run(_spec(caps=[("co2_max_total", scalar(4380.0)), ("fee_above_co2_max_total", scalar(fee))]),
+    steps = _run(_spec(caps=[("co2_max_total", b64(4380.0)), ("fee_above_co2_max_total", b64(fee))]),
                  tmp_path)
     assert _costs(steps) == pytest.approx([cost], rel=1e-9)
     settled = _report(tmp_path).filter(pl.col("family") == "CO2 total cap")
@@ -260,8 +256,8 @@ def test_total_cap_results(tmp_path):
     """Case 3 (fee 20) in the results: the total's settled 4380 represented tonnes over 1 year, 87 600 CUR/a."""
     from tests.engine._unit_db import write_run_outputs
 
-    steps = scm.run_spec(_spec(caps=[("co2_max_total", scalar(4380.0)),
-                                     ("fee_above_co2_max_total", scalar(20.0))]), tmp_path)[1]
+    steps = scm.run_spec(_spec(caps=[("co2_max_total", b64(4380.0)),
+                                     ("fee_above_co2_max_total", b64(20.0))]), tmp_path)[1]
     out = tmp_path / "out"
     out.mkdir()
     pq = write_run_outputs(steps, tmp_path / "w", "base", out)
@@ -295,7 +291,7 @@ def test_period_ladder(tmp_path, tiers):
 def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
     from flextool.engine.output._priced_limits_report import read_priced_limits_parts
 
-    built, steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(20.0))], nested=True),
+    built, steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", b64(20.0))], nested=True),
                                 tmp_path)
     names = list(steps)
     assert names[0] == "up" and len(names) == 5, names
@@ -321,7 +317,7 @@ def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
     other = {"period": b64(pmap([("p1", 20.0)], index_name="period"), "map"),
              "one_tier_ladder": ladder([("1", 20.0, None)])}[shape]
     for rolling in (False, True):
-        ref = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(20.0))], rolling=rolling),
+        ref = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", b64(20.0))], rolling=rolling),
                    tmp_path / f"c{rolling}")
         twin = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", other)], rolling=rolling),
                     tmp_path / f"m{rolling}")
@@ -344,12 +340,12 @@ def test_negative_fee_is_an_error(tmp_path):
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="a fee must be 0 or more"):
-        _run(_spec(caps=[("co2_max_total", scalar(4380.0)), ("fee_above_co2_max_total", scalar(-1.0))]), tmp_path)
+        _run(_spec(caps=[("co2_max_total", b64(4380.0)), ("fee_above_co2_max_total", b64(-1.0))]), tmp_path)
 
 
 def test_fee_zero_warns(tmp_path, coded_log):
     """Fee 0 frees the cap (coal throughout: 40) and warns W-0656 naming the group."""
-    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(0.0))]), tmp_path)
+    steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", b64(0.0))]), tmp_path)
     assert _costs(steps) == pytest.approx([40.0], rel=1e-9)
     assert utf8(steps[0].flex_data.p_co2_fee_above_max_period.frame)["value"].to_list() == [0.0]
     log = coded_log()
@@ -406,7 +402,7 @@ def test_zero_total_cap_is_a_cap(tmp_path, kind):
     lower solve takes the plan (``cap_from_upper_level``).  Before, 0 read as "no cap": no row, coal 1 MW."""
     from tests.model.test_user_constraint_fees import _lp
 
-    steps = _run(_spec(caps=[("co2_max_total", scalar(0.0))], rolling=kind == "rolling", nested=kind == "nested"),
+    steps = _run(_spec(caps=[("co2_max_total", b64(0.0))], rolling=kind == "rolling", nested=kind == "nested"),
                  tmp_path)
     assert len(steps) == {"single": 1, "rolling": 4, "nested": 5}[kind]
     for step in steps:
@@ -447,8 +443,8 @@ def test_total_cap_chain_is_settled_against_the_reached_horizon(tmp_path):
     period; the cost line ``CO2 fee`` 0.0657 M CUR per period (years_represented 1)."""
     from tests.engine._unit_db import write_run_outputs
 
-    spec = _chain_two_periods(_spec(caps=[("co2_max_total", scalar(2190.0)),
-                                          ("fee_above_co2_max_total", scalar(20.0))],
+    spec = _chain_two_periods(_spec(caps=[("co2_max_total", b64(2190.0)),
+                                          ("fee_above_co2_max_total", b64(20.0))],
                                     coal_price=[10.0, 10.0, 100.0, 100.0]))
     steps = scm.run_spec(spec, tmp_path)[1]
     assert list(steps) == ["s1", "s2"]
@@ -575,8 +571,8 @@ def test_split_period_chain_period_cap(tmp_path):
     2 h as the period, 4380: objectives 219 000 / 438 000, other operational 0.3504, the fee table 4380 t/a.)"""
     from tests.engine._unit_db import write_run_outputs
 
-    spec = _chain_split_period(_spec(caps=[("co2_max_period", scalar(2190.0)),
-                                           ("fee_above_co2_max_period", scalar(20.0))],
+    spec = _chain_split_period(_spec(caps=[("co2_max_period", b64(2190.0)),
+                                           ("fee_above_co2_max_period", b64(20.0))],
                                      coal_price=[10.0, 10.0, 100.0, 100.0]))
     steps = scm.run_spec(spec, tmp_path)[1]
     assert list(steps) == ["s1", "s2"]
@@ -606,8 +602,8 @@ def test_split_period_chain_total_cap(tmp_path, monkeypatch):
     43 800 CUR, on p1; the cost line ``CO2 fee`` 0.0438 M.  (Before: s1's 2 t weighed 4380 each, the excess 6570.)"""
     from tests.engine._unit_db import write_run_outputs
 
-    spec = _chain_split_period(_spec(caps=[("co2_max_total", scalar(2190.0)),
-                                           ("fee_above_co2_max_total", scalar(20.0))],
+    spec = _chain_split_period(_spec(caps=[("co2_max_total", b64(2190.0)),
+                                           ("fee_above_co2_max_total", b64(20.0))],
                                      coal_price=[10.0, 10.0, 100.0, 100.0]))
     totals = record_totals(monkeypatch)
     steps = scm.run_spec(spec, tmp_path)[1]
@@ -637,7 +633,7 @@ def test_split_period_chain_writes_pro_rata_period_total_rows(tmp_path):
     coef = b64({"index_type": "str", "index_name": "constraint", "data": [["coal_cap", 1.0]]}, "map")
     spec["parameter_values"] += [
         ["constraint", "coal_cap", "sense", b64("less_than", "str"), "init"],
-        ["constraint", "coal_cap", "constant", scalar(1e6), "init"],
+        ["constraint", "coal_cap", "constant", b64(1e6), "init"],
         ["constraint", "coal_cap", "constraint_period_method", b64("period_total", "str"), "init"],
         ["unit__outputNode", ["coal_u", "elec"], "constraint_flow_coeff", coef, "init"]]
     s1, s2 = _run(spec, tmp_path)

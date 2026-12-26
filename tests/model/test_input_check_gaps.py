@@ -44,10 +44,6 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _f(x: float) -> list:
-    return b64(x, "float")
-
-
 def _map(data: list, index_name: str | None = None) -> list:
     value: dict = {"index_type": "str", "data": data}
     if index_name is not None:
@@ -111,8 +107,8 @@ def test_ramp_speed_zero_with_a_ramp_limit_or_negative_stops_the_run(tmp_path_fa
     arc = ["coal_plant", "west"]
     msg = _error(tmp_path_factory, "ramp_bad", [
         ["unit__outputNode", arc, "ramp_method", b64("ramp_limit", "str")],
-        ["unit__outputNode", arc, "ramp_speed_up", _f(0.0)],
-        ["unit__inputNode", ["coal_plant", "coal_market"], "ramp_speed_down", _f(-0.1)]], PLANT_CHAIN)
+        ["unit__outputNode", arc, "ramp_speed_up", b64(0.0)],
+        ["unit__inputNode", ["coal_plant", "coal_market"], "ramp_speed_down", b64(-0.1)]], PLANT_CHAIN)
     assert msg == RANGE + (
         "unit__inputNode 'coal_plant, coal_market' ramp_speed_down = -0.1 (alternative 'ramp_bad'): ramp_speed_down "
         "must be above 0 (a share of the capacity per minute); leave it empty for no limit in that direction.\n  "
@@ -123,7 +119,7 @@ def test_ramp_speed_zero_with_a_ramp_limit_or_negative_stops_the_run(tmp_path_fa
 
 def test_ramp_speed_zero_without_a_ramp_limit_is_unused_and_fine(tmp_path_factory) -> None:
     url, scen = make_db(tmp_path_factory, alt="ramp_unused", base_chain=PLANT_CHAIN, values=[
-        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.0)]])
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", b64(0.0)]])
     _derive(tmp_path_factory, url, scen)
 
 
@@ -131,7 +127,7 @@ def _ramp_default(value: float):
     """A *mutate* of ``make_db``: the default of ``unit__outputNode.ramp_speed_up`` is *value*."""
     def mutate(data: dict) -> None:
         (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["unit__outputNode", "ramp_speed_up"]]
-        row[2] = _f(value)
+        row[2] = b64(value)
 
     return mutate
 
@@ -154,7 +150,7 @@ def test_a_default_ramp_speed_of_zero_is_fine_where_nothing_reads_it(tmp_path_fa
     url, scen = make_db(tmp_path_factory, alt="ramp_def_unused", base_chain=[*PLANT_CHAIN, "wind"],
                         mutate=_ramp_default(0.0), values=[
         ["unit__outputNode", ["coal_plant", "west"], "ramp_method", b64("ramp_limit", "str")],
-        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.01)]])
+        ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", b64(0.01)]])
     (step,) = run(tmp_path_factory, url, scen).values()
     limited = utf8(step.flex_data.process_source_sink_ramp_limit_sink_up)
     assert limited.select("p", "sink").rows() == [("coal_plant", "west")]
@@ -164,7 +160,7 @@ def test_a_default_ramp_speed_of_zero_is_fine_where_nothing_reads_it(tmp_path_fa
 
 
 def test_unit_and_connection_of_one_name_stop_the_run(tmp_path_factory) -> None:
-    msg = _error(tmp_path_factory, "same_name", [["unit", "west_east", "existing", _f(50.0)]], NETWORK_CHAIN,
+    msg = _error(tmp_path_factory, "same_name", [["unit", "west_east", "existing", b64(50.0)]], NETWORK_CHAIN,
                  entities=[["unit", "west_east", None], ["unit__inputNode", ["west_east", "coal_market"], None],
                            ["unit__outputNode", ["west_east", "west"], None]])
     assert msg == (
@@ -221,8 +217,8 @@ def test_time_series_off_every_timeline_gets_its_error_without_a_period_key_warn
 
 def test_storage_state_shares_outside_zero_one_stop_the_run(tmp_path_factory) -> None:
     msg = _error(tmp_path_factory, "st_share", [
-        ["storage", "battery", "storage_state_start", _f(1.5)],
-        ["storage", "battery", "storage_state_end", _f(-0.1)]], STORAGE_CHAIN)
+        ["storage", "battery", "storage_state_start", b64(1.5)],
+        ["storage", "battery", "storage_state_end", b64(-0.1)]], STORAGE_CHAIN)
     assert msg == RANGE + (
         "storage 'battery' storage_state_start = 1.5 (alternative 'st_share'): storage_state_start is a share of the "
         "storage's energy capacity and must lie in [0, 1] (e.g. 0.5 for half full).\n  storage 'battery' "
@@ -235,8 +231,8 @@ def test_built_in_storage_errors_name_the_storage_once(tmp_path_factory) -> None
     check names the storage as the user entered it, once."""
     with capture_coded() as got:
         msg = _error(tmp_path_factory, "bi_avail", [
-            ["storage", "battery_built_in", "availability", _f(-0.5)],
-            ["storage", "battery_built_in", "number_of_existing_storages", _f(-1.0)]], BUILT_IN_CHAIN)
+            ["storage", "battery_built_in", "availability", b64(-0.5)],
+            ["storage", "battery_built_in", "number_of_existing_storages", b64(-1.0)]], BUILT_IN_CHAIN)
     assert msg == RANGE + (
         "storage 'battery_built_in' availability = -0.5 (alternative 'bi_avail'): availability must be 0 or above.")
     assert got.names("W-0223", cls="storage") == ["battery_built_in"]
@@ -266,7 +262,7 @@ def test_time_name_and_period_key_errors_come_in_one_message(tmp_path_factory) -
 def test_checks_after_the_process_method_come_in_one_message(tmp_path_factory) -> None:
     """``capacity_min_coeff`` outside [0, 1] and a ladder price method without its ladder: one error."""
     msg = _error(tmp_path_factory, "together_after", [
-        ["unit__outputNode", ["coal_plant", "west"], "capacity_min_coeff", _f(1.5)],
+        ["unit__outputNode", ["coal_plant", "west"], "capacity_min_coeff", b64(1.5)],
         ["commodity", "coal", "price_method", b64("price_ladder_cumulative", "str")]], PLANT_CHAIN)
     assert msg == (
         "capacity_min_coeff must lie in [0, 1]:\n  unit 'coal_plant' output 'west': 1.5"

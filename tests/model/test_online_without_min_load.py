@@ -53,14 +53,6 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def s(v: str) -> list:
-    return b64(v, "str")
-
-
 def _chain(fixture_json: Path, scenario: str) -> list[str]:
     rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
     nxt = {a: b for _, a, b in rows}
@@ -161,18 +153,18 @@ def _assert_floor_holds(step, unit: str, min_load: float) -> None:
 
 def _online(veh: str, method: str = "linear") -> list:
     u = UNIT[veh]
-    vals = [["unit", u, "startup_method", s("integer" if method == "integer" else "linear")]]
+    vals = [["unit", u, "startup_method", b64("integer" if method == "integer" else "linear")]]
     if method == "min_uptime":
-        vals += [["unit", u, "minimum_time_method", s("min_uptime")], ["unit", u, "min_uptime", scalar(3.0)]]
+        vals += [["unit", u, "minimum_time_method", b64("min_uptime")], ["unit", u, "min_uptime", b64(3.0)]]
     return vals
 
 
 def _mle(unit: str, *, eta_min: float | None = None, min_load: float | None = None) -> list:
-    vals = [["unit", unit, "conversion_method", s("min_load_efficiency")]]
+    vals = [["unit", unit, "conversion_method", b64("min_load_efficiency")]]
     if eta_min is not None:
-        vals.append(["unit", unit, "efficiency_at_min_load", scalar(eta_min)])
+        vals.append(["unit", unit, "efficiency_at_min_load", b64(eta_min)])
     if min_load is not None:
-        vals.append(["unit", unit, "min_load", scalar(min_load)])
+        vals.append(["unit", unit, "min_load", b64(min_load)])
     return vals
 
 
@@ -186,7 +178,7 @@ def test_online_without_min_load(tmp_path_factory, veh, method) -> None:
     """An online unit with no ``min_load`` anywhere builds and solves like the same model with ``min_load 0``.
     Before: ``feature 'online' … not populated (None): ['p_min_load']``."""
     steps = _run(tmp_path_factory, veh, _online(veh, method))
-    ref = _run(tmp_path_factory, veh, _online(veh, method) + [["unit", UNIT[veh], "min_load", scalar(0.0)]])
+    ref = _run(tmp_path_factory, veh, _online(veh, method) + [["unit", UNIT[veh], "min_load", b64(0.0)]])
     _assert_same_model(steps, ref)
     st = list(steps.values())[-1]
     assert st.flex_data.p_min_load is None
@@ -220,7 +212,7 @@ def test_min_load_efficiency_unit_next_to_one_with_min_load(tmp_path_factory, ve
     """Both units min_load_efficiency (efficiency_at_min_load 0.3); coal has min_load 0.4, gas none: gas has its
     slope and section rows and the model equals gas with ``min_load 0``.  Before (stoch): gas had no slope row and
     used no fuel (127 824 057.32 vs 144 593 994.67); (roll) no gas section row."""
-    common = (_online(veh) + [["unit", OTHER, "startup_method", s("linear")]]
+    common = (_online(veh) + [["unit", OTHER, "startup_method", b64("linear")]]
               + _mle(OTHER, eta_min=0.3, min_load=0.4))
     steps = _run(tmp_path_factory, veh, common + _mle(UNIT[veh], eta_min=0.3))
     ref = _run(tmp_path_factory, veh, common + _mle(UNIT[veh], eta_min=0.3, min_load=0.0))
@@ -240,7 +232,7 @@ def test_min_load_efficiency_default_efficiency(tmp_path_factory, veh) -> None:
     u = UNIT[veh]
     base = _online(veh) + _mle(u, eta_min=0.8, min_load=0.3)
     steps = _run(tmp_path_factory, veh, base, strip_efficiency=u)
-    ref = _run(tmp_path_factory, veh, base + [["unit", u, "efficiency", scalar(1.0)]], strip_efficiency=u)
+    ref = _run(tmp_path_factory, veh, base + [["unit", u, "efficiency", b64(1.0)]], strip_efficiency=u)
     _assert_same_model(steps, ref)
     st = list(steps.values())[0]
     assert _unit_rows(st.flex_data.p_slope, u)["value"].to_list() == pytest.approx(
@@ -253,7 +245,7 @@ def test_no_floor_for_min_load_efficiency_unit_without_min_load(tmp_path_factory
     """gas min_load_efficiency without ``min_load`` next to coal online with ``min_load 0``: no floor rows.
     Before: 240 ``minFlow_minload_linear`` rows for gas (the emit's min_load_efficiency seed)."""
     steps = _run(tmp_path_factory, "stoch", _online("stoch") + _mle("gas_plant", eta_min=0.3)
-                 + [["unit", OTHER, "startup_method", s("linear")], ["unit", OTHER, "min_load", scalar(0.0)]])
+                 + [["unit", OTHER, "startup_method", b64("linear")], ["unit", OTHER, "min_load", b64(0.0)]])
     st = list(steps.values())[-1]
     assert st.flex_data.process_minload is None
     assert _floor_rows(st, "gas_plant") == 0
@@ -332,7 +324,7 @@ def _validate(tmp_path_factory, alt: str, values: list) -> None:
 
 
 @pytest.mark.parametrize("alt, value, match", [
-    ("c11f_em_scalar", scalar(0.0), "efficiency_at_min_load 0 must be above 0"),
+    ("c11f_em_scalar", b64(0.0), "efficiency_at_min_load 0 must be above 0"),
     ("c11f_em_map", b64_map({"t0001": 0.3, "t0002": -0.1}, "time"), r"efficiency_at_min_load \[0.3, -0.1\] must be above 0"),
 ], ids=["scalar_zero", "map_negative"])
 def test_efficiency_at_min_load_must_be_positive(tmp_path_factory, alt, value, match) -> None:
@@ -345,7 +337,7 @@ def test_efficiency_at_min_load_must_be_positive(tmp_path_factory, alt, value, m
                   _mle("coal_plant", min_load=0.3) + [["unit", "coal_plant", "efficiency_at_min_load", value]])
 
 
-@pytest.mark.parametrize("alt, value", [("c11f_ml_scalar", scalar(1.0)),
+@pytest.mark.parametrize("alt, value", [("c11f_ml_scalar", b64(1.0)),
                                         ("c11f_ml_map", b64_map({"t0001": 0.3, "t0002": 1.2}, "time"))],
                          ids=["scalar_one", "map"])
 def test_min_load_must_be_below_one(tmp_path_factory, alt, value) -> None:
@@ -359,7 +351,7 @@ def test_min_load_must_be_below_one(tmp_path_factory, alt, value) -> None:
 
 def test_curve_checks_only_for_min_load_efficiency_units(tmp_path_factory) -> None:
     """A constant_efficiency unit with ``min_load 1`` (full load only) and valid min_load_efficiency inputs pass."""
-    _validate(tmp_path_factory, "c11f_ok", [["unit", "coal_plant", "min_load", scalar(1.0)]])
+    _validate(tmp_path_factory, "c11f_ok", [["unit", "coal_plant", "min_load", b64(1.0)]])
     _validate(tmp_path_factory, "c11f_ok2", _mle("coal_plant", eta_min=0.3, min_load=0.99))
 
 

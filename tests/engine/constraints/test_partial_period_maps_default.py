@@ -53,14 +53,6 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _num(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def _str(v: str) -> list:
-    return b64(v, "str")
-
-
 ENTITIES = [
     ["timeset", "one_hour", None],
     ["commodity", "gas", None],
@@ -79,21 +71,21 @@ COAL2 = [
 
 def _base_values() -> list:
     return [
-        ["model", "flexTool", "social_discount_rate", _num(0.0)],
-        ["timeset", "one_hour", "timeline", _str("y2020")],
+        ["model", "flexTool", "social_discount_rate", b64(0.0)],
+        ["timeset", "one_hour", "timeline", b64("y2020")],
         ["timeset", "one_hour", "timeset_duration", b64({"type": "map", "index_type": "str",
                                                          "data": [["t0001", 1.0]]}, "map")],
         ["solve", SOLVE, "period_timeset", b64_map({p: "one_hour" for p in PERIODS})],
         ["solve", SOLVE, "realized_periods", b64(PERIODS)],
         ["solve", SOLVE, "years_represented", b64_map({p: 5.0 for p in PERIODS})],
-        ["node", "west", "inflow", _num(-100.0)],
-        ["node", "west", "penalty_up", _num(1e4)],
-        ["node", "gas_market", "node_type", _str("commodity")],
-        ["commodity", "coal", "price", _num(10.0)],
-        ["commodity", "gas", "price", _num(50.0)],
-        ["unit", "coal_plant", "existing", _num(100.0)],
-        ["unit", "gas_plant", "existing", _num(100.0)],
-        ["unit", "gas_plant", "efficiency", _num(1.0)],
+        ["node", "west", "inflow", b64(-100.0)],
+        ["node", "west", "penalty_up", b64(1e4)],
+        ["node", "gas_market", "node_type", b64("commodity")],
+        ["commodity", "coal", "price", b64(10.0)],
+        ["commodity", "gas", "price", b64(50.0)],
+        ["unit", "coal_plant", "existing", b64(100.0)],
+        ["unit", "gas_plant", "existing", b64(100.0)],
+        ["unit", "gas_plant", "efficiency", b64(1.0)],
     ]
 
 
@@ -102,12 +94,12 @@ def _case_values(case: str) -> tuple[list, list]:
     values, entities = _base_values(), list(ENTITIES)
     if case in ("A", "C"):
         values += [["unit", "coal_plant", "availability", b64_map({"p2020": 0.8})],
-                   ["unit", "coal_plant", "efficiency", _num(1.0)]]
+                   ["unit", "coal_plant", "efficiency", b64(1.0)]]
     if case == "B":
         values += [["unit", "coal_plant", "efficiency", b64_map({"p2025": 0.5})]]
     if case == "C":
         entities += COAL2
-        values += [["unit", "coal2", "existing", _num(100.0)], ["unit", "coal2", "efficiency", _num(0.8)]]
+        values += [["unit", "coal2", "existing", b64(100.0)], ["unit", "coal2", "efficiency", b64(0.8)]]
     return values, entities
 
 
@@ -115,9 +107,9 @@ def _mode_values(mode: str) -> list:
     if mode == "single":
         return []
     if mode == "rolling":
-        return [["solve", SOLVE, "solve_mode", _str("rolling_window")],
-                ["solve", SOLVE, "rolling_solve_horizon", _num(1.0)],
-                ["solve", SOLVE, "rolling_solve_jump", _num(1.0)]]
+        return [["solve", SOLVE, "solve_mode", b64("rolling_window")],
+                ["solve", SOLVE, "rolling_solve_horizon", b64(1.0)],
+                ["solve", SOLVE, "rolling_solve_jump", b64(1.0)]]
     if mode == "nested":
         # A 2-D map keyed by the sub-solve: one sub-solve per period, each holding its own period only.
         per_sub = b64({"type": "map", "index_type": "str", "data": [

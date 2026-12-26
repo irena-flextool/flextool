@@ -65,14 +65,6 @@ def _strict_autoscale(monkeypatch) -> None:
 # Values
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def text(v: str) -> list:
-    return b64(v, "str")
-
-
 def curve(points: list[tuple[float, float]]) -> list:
     """A curve (map over load shares, float keys)."""
     return b64({"index_type": "float", "data": [[k, v] for k, v in points]}, "map")
@@ -87,18 +79,18 @@ def curve_per_period(per: dict[str, list[tuple[float, float]]]) -> list:
 
 def mle(unit: str, l0: float, e0: float, e1: float, *, startup: str | None = None) -> list:
     """``unit`` as a min_load_efficiency unit through (l0, e0) and (1, e1), min_load l0."""
-    out = [["unit", unit, "conversion_method", text("min_load_efficiency")],
-           ["unit", unit, "efficiency", scalar(e1)], ["unit", unit, "efficiency_at_min_load", scalar(e0)],
-           ["unit", unit, "min_load", scalar(l0)]]
-    return out + ([["unit", unit, "startup_method", text(startup)]] if startup else [])
+    out = [["unit", unit, "conversion_method", b64("min_load_efficiency")],
+           ["unit", unit, "efficiency", b64(e1)], ["unit", unit, "efficiency_at_min_load", b64(e0)],
+           ["unit", unit, "min_load", b64(l0)]]
+    return out + ([["unit", unit, "startup_method", b64(startup)]] if startup else [])
 
 
 def pw(unit: str, l0: float, e0: float, e1: float, *, startup: str | None = None, value: list | None = None) -> list:
     """``unit`` as a piecewise_linear unit with the curve {l0: e0, 1: e1} (or ``value``), min_load l0."""
-    out = [["unit", unit, "conversion_method", text("piecewise_linear")],
+    out = [["unit", unit, "conversion_method", b64("piecewise_linear")],
            ["unit", unit, "piecewise_linear_efficiency", value or curve([(l0, e0), (1.0, e1)])],
-           ["unit", unit, "min_load", scalar(l0)]]
-    return out + ([["unit", unit, "startup_method", text(startup)]] if startup else [])
+           ["unit", unit, "min_load", b64(l0)]]
+    return out + ([["unit", unit, "startup_method", b64(startup)]] if startup else [])
 
 
 def _chain(fixture_json: Path, scenario: str) -> list[str]:
@@ -118,29 +110,29 @@ PLANT_CURVE = (0.4, 0.30, 0.42)
 # Indirect: coal_chp (coal_market -> west + heat), outputs weighted 1 and 2.
 CHP = ["init", "west", "coal_chp", "heat"]
 CHP_CURVE = (0.3, 0.6, 0.9)
-CHP_OUTPUTS = [["unit__outputNode", ["coal_chp", "west"], "conversion_flow_coeff", scalar(1.0)],
-               ["unit__outputNode", ["coal_chp", "heat"], "conversion_flow_coeff", scalar(2.0)]]
-ROLLING = [["solve", SOLVE, "solve_mode", text("rolling_window")],
-           ["solve", SOLVE, "rolling_solve_horizon", scalar(24.0)],
-           ["solve", SOLVE, "rolling_solve_jump", scalar(12.0)]]
+CHP_OUTPUTS = [["unit__outputNode", ["coal_chp", "west"], "conversion_flow_coeff", b64(1.0)],
+               ["unit__outputNode", ["coal_chp", "heat"], "conversion_flow_coeff", b64(2.0)]]
+ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window")],
+           ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+           ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
 # Stochastic: 2_day_stochastic_dispatch; coal_plant direct, gas_plant given a second output (heat_s, weight 2).
 STOCH = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
 STOCH_CURVE = (0.4, 0.5, 0.9)
 STOCH_ENTITIES = [["node", "heat_s", None], ["unit__outputNode", ["gas_plant", "heat_s"], None]]
-STOCH_HEAT = [["node", "heat_s", "node_type", text("balance")], ["node", "heat_s", "inflow", scalar(-100.0)],
-              ["node", "heat_s", "penalty_up", scalar(5000.0)], ["node", "heat_s", "penalty_down", scalar(5000.0)],
-              ["unit__outputNode", ["gas_plant", "heat_s"], "conversion_flow_coeff", scalar(2.0)]]
+STOCH_HEAT = [["node", "heat_s", "node_type", b64("balance")], ["node", "heat_s", "inflow", b64(-100.0)],
+              ["node", "heat_s", "penalty_up", b64(5000.0)], ["node", "heat_s", "penalty_down", b64(5000.0)],
+              ["unit__outputNode", ["gas_plant", "heat_s"], "conversion_flow_coeff", b64(2.0)]]
 
 CASES: dict[str, dict] = {
     "direct_linear": dict(chain=PLANT, unit="coal_plant", curve=PLANT_CURVE, extra=[]),
     "direct_binary": dict(chain=PLANT, unit="coal_plant", curve=PLANT_CURVE, startup="integer", extra=[]),
     "direct_input_coeff_2": dict(chain=PLANT, unit="coal_plant", curve=PLANT_CURVE, extra=[
-        ["unit__inputNode", ["coal_plant", "coal_market"], "conversion_flow_coeff", scalar(2.0)]]),
+        ["unit__inputNode", ["coal_plant", "coal_market"], "conversion_flow_coeff", b64(2.0)]]),
     # mle needs start-ups; the rising curve gets automatic linear start-ups (none authored on the piecewise twin).
     "indirect_two_outputs": dict(chain=CHP, unit="coal_chp", curve=CHP_CURVE, mle_startup="linear",
                                  extra=CHP_OUTPUTS),
     "direct_reduce_online": dict(chain=PLANT, unit="coal_plant", curve=PLANT_CURVE, extra=[
-        ["solve", SOLVE, "reduce_unit_detail_method", text("online")]]),
+        ["solve", SOLVE, "reduce_unit_detail_method", b64("online")]]),
 }
 
 
@@ -291,16 +283,16 @@ def _chain_values(existing: float, unitsize: float | None) -> list:
            ["solve", INVEST, "invest_periods", b64(["p2020"])],
            ["solve", INVEST, "realized_invest_periods", b64(["p2020"])],
            ["solve", INVEST, "period_timeset", b64({"index_type": "str", "data": [["p2020", "2day"]]}, "map")],
-           ["solve", INVEST, "solve_mode", text("single_solve")],
-           ["unit", "coal_chp", "existing", scalar(existing)],
-           ["unit", "coal_chp", "invest_method", text("invest_total")],
-           ["unit", "coal_chp", "invest_cost", scalar(50.0)],
-           ["unit", "coal_chp", "invest_max_total", scalar(3000.0)],
-           ["unit", "coal_chp", "lifetime_technical", scalar(30.0)],
-           ["unit", "coal_chp", "lifetime_method", text("reinvest_automatic")],  # the default before data version 86
-           ["unit", "coal_chp", "discount_rate", scalar(0.05)],
-           ["unit", "coal_chp", "fixed_cost", scalar(1.0)]]
-    return out + ([["unit", "coal_chp", "virtual_unitsize", scalar(unitsize)]] if unitsize else [])
+           ["solve", INVEST, "solve_mode", b64("single_solve")],
+           ["unit", "coal_chp", "existing", b64(existing)],
+           ["unit", "coal_chp", "invest_method", b64("invest_total")],
+           ["unit", "coal_chp", "invest_cost", b64(50.0)],
+           ["unit", "coal_chp", "invest_max_total", b64(3000.0)],
+           ["unit", "coal_chp", "lifetime_technical", b64(30.0)],
+           ["unit", "coal_chp", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
+           ["unit", "coal_chp", "discount_rate", b64(0.05)],
+           ["unit", "coal_chp", "fixed_cost", b64(1.0)]]
+    return out + ([["unit", "coal_chp", "virtual_unitsize", b64(unitsize)]] if unitsize else [])
 
 
 @pytest.mark.parametrize("existing, unitsize", [(0.0, None), (200.0, 100.0)])
@@ -338,10 +330,10 @@ def test_flat_multi_point_curve_is_constant_efficiency(tmp_path_factory, tmp_pat
     coal_chp with constant_efficiency 0.9: the same LP, single and rolling."""
     ex = ROLLING if rolling else []
     ref = _run(tmp_path_factory, f"flat_ce_{rolling}", CHP, [
-        ["unit", "coal_chp", "conversion_method", text("constant_efficiency")],
-        ["unit", "coal_chp", "efficiency", scalar(0.9)]] + CHP_OUTPUTS + ex)
+        ["unit", "coal_chp", "conversion_method", b64("constant_efficiency")],
+        ["unit", "coal_chp", "efficiency", b64(0.9)]] + CHP_OUTPUTS + ex)
     steps = _run(tmp_path_factory, f"flat_pw_{rolling}", CHP, [
-        ["unit", "coal_chp", "conversion_method", text("piecewise_linear")],
+        ["unit", "coal_chp", "conversion_method", b64("piecewise_linear")],
         ["unit", "coal_chp", "piecewise_linear_efficiency", curve([(0.3, 0.9), (0.6, 0.9), (1.0, 0.9)])]]
         + CHP_OUTPUTS + ex)
     fd = list(steps.values())[-1].flex_data
@@ -413,7 +405,7 @@ def test_E11_rolling_names_the_user_solve_at_the_first_roll(tmp_path_factory, mo
     from flextool.engine import run_chain_from_db
     from flextool.engine.preprocess.params import _piecewise
     from tests.model._piecewise_oracle_db import (
-        balance_node, commodity_node, make_oracle_db, merge, scalar, time_settings, unit,
+        balance_node, commodity_node, make_oracle_db, merge, time_settings, unit,
     )
 
     from pathlib import Path as _Path
@@ -431,7 +423,7 @@ def test_E11_rolling_names_the_user_solve_at_the_first_roll(tmp_path_factory, mo
     ents, vals = merge(time_settings(3, ["p2030", "p2035"], rolling=(2.0, 1.0)),
                        commodity_node("fuel", "fuel_node", 10.0), balance_node("elec", -40.0),
                        unit("G", ["fuel_node"], ["elec"], {
-                           "conversion_method": text("piecewise_linear"), "existing": scalar(100.0),
+                           "conversion_method": b64("piecewise_linear"), "existing": b64(100.0),
                            "piecewise_linear_efficiency": curve_per_period({"p2030": [(0.5, 0.4), (1.0, 0.5)]})}))
     url, scen = make_oracle_db(tmp_path_factory, "e11_roll", ents, vals)
     with pytest.raises(FlexToolConfigError) as err:

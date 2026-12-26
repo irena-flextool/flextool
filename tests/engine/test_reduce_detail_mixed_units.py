@@ -22,9 +22,10 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine._unit_db import utf8
 from tests.model._piecewise_oracle_db import (
-    array, balance_node, commodity_node, curve, make_oracle_db, merge, scalar, text, time_settings, unit,
+    array, balance_node, commodity_node, curve, make_oracle_db, merge, time_settings, unit,
 )
 
 pytestmark = pytest.mark.solver
@@ -46,23 +47,23 @@ def _run(tmp_path_factory, name: str, level: str, *, capacity: dict, n_steps: in
     from flextool.engine import run_chain_from_db
 
     names = [f"t{i:02d}" for i in range(1, n_steps + 1)]
-    common = {"virtual_unitsize": scalar(100.0), "startup_method": text("linear"), **capacity}
+    common = {"virtual_unitsize": b64(100.0), "startup_method": b64("linear"), **capacity}
     ents, vals = merge(
         time_settings(n_steps, ["p2030"], rolling=rolling, extra_solve=[
-            ["solve", "s1", "reduce_unit_detail_method", text(level)], *(extra_solve or [])]),
+            ["solve", "s1", "reduce_unit_detail_method", b64(level)], *(extra_solve or [])]),
         commodity_node("gas", "gas_node", 20.0),
         *(balance_node(n, {t: -mw[i % 2] for i, t in enumerate(names)}) for n, mw in DEMAND.items()),
         balance_node("heat", 0.0),
         unit("A", ["gas_node"], ["ea", "heat"], {
-            **common, "conversion_method": text("min_load_efficiency"), "efficiency": scalar(0.5),
-            "efficiency_at_min_load": scalar(0.4), "min_load": scalar(0.5)}),
+            **common, "conversion_method": b64("min_load_efficiency"), "efficiency": b64(0.5),
+            "efficiency_at_min_load": b64(0.4), "min_load": b64(0.5)}),
         unit("B", ["gas_node"], ["eb", "heat"], {
-            **common, "conversion_method": text("piecewise_linear"), "min_load": scalar(0.25),
+            **common, "conversion_method": b64("piecewise_linear"), "min_load": b64(0.25),
             "piecewise_linear_efficiency": curve([(0.25, 0.25), (0.5, 0.4), (1.0, 0.5)])}),
         extra)
-    vals += [["unit__outputNode", ["A", "heat"], "conversion_flow_coeff", scalar(0.2)],
-             ["unit__outputNode", ["B", "eb"], "conversion_flow_coeff", scalar(2.0)],
-             ["unit__outputNode", ["B", "heat"], "conversion_flow_coeff", scalar(0.2)]]
+    vals += [["unit__outputNode", ["A", "heat"], "conversion_flow_coeff", b64(0.2)],
+             ["unit__outputNode", ["B", "eb"], "conversion_flow_coeff", b64(2.0)],
+             ["unit__outputNode", ["B", "heat"], "conversion_flow_coeff", b64(0.2)]]
     url, scenario = make_oracle_db(tmp_path_factory, name, ents, vals)
     steps = list(run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{name}_work"),
                                    keep_solutions=True).values())
@@ -86,14 +87,14 @@ def _check_flows(step) -> None:
 @pytest.mark.parametrize("level", ["online", "online_ramps"])
 def test_each_unit_burns_at_its_full_load_efficiency(tmp_path_factory, level) -> None:
     """The fuel is 200 + 100 + 175 + 87.5 = 562.5 MW, the only cost: 562.5 × 87,600."""
-    step, = _run(tmp_path_factory, level, level, capacity={"existing": scalar(1.0)})
+    step, = _run(tmp_path_factory, level, level, capacity={"existing": b64(1.0)})
     _check_flows(step)
     assert float(step.solution.obj) == pytest.approx(562.5 * COST_PER_MW, rel=RTOL)
 
 
 def test_every_roll_burns_at_the_full_load_efficiency(tmp_path_factory) -> None:
     """A rolling solve over the two steps twice (horizon = jump = 2 h): the hand values in both rolls."""
-    steps = _run(tmp_path_factory, "rolling", "online", capacity={"existing": scalar(1.0)}, n_steps=4,
+    steps = _run(tmp_path_factory, "rolling", "online", capacity={"existing": b64(1.0)}, n_steps=4,
                  rolling=(2.0, 2.0))
     assert len(steps) == 2
     for step in steps:
@@ -111,14 +112,14 @@ def test_investment_compares_the_full_load_efficiencies(tmp_path_factory) -> Non
 
     Objective: fuel (7/4 × 150 + 262.5) × 87,600 = 45,990,000, investment 100 MW × 15,000 + 50 MW × 5,000 = 1,750,000."""
     def built(cost: float) -> dict:
-        return {"existing": scalar(0.0), "invest_method": text("invest_no_limit"), "lifetime_technical": scalar(1.0),
-                "lifetime_method": text("reinvest_automatic"), "discount_rate": scalar(0.0), "invest_cost": scalar(cost)}
+        return {"existing": b64(0.0), "invest_method": b64("invest_no_limit"), "lifetime_technical": b64(1.0),
+                "lifetime_method": b64("reinvest_automatic"), "discount_rate": b64(0.0), "invest_cost": b64(cost)}
 
     step, = _run(
         tmp_path_factory, "invest", "online", capacity=built(5.0),
         extra=unit("C", ["gas_node"], ["ea"], {
-            **built(15.0), "virtual_unitsize": scalar(100.0), "conversion_method": text("constant_efficiency"),
-            "efficiency": scalar(4.0 / 7.0)}),
+            **built(15.0), "virtual_unitsize": b64(100.0), "conversion_method": b64("constant_efficiency"),
+            "efficiency": b64(4.0 / 7.0)}),
         extra_solve=[["solve", "s1", p, array(["p2030"], "period")] for p in ("invest_periods", "realized_invest_periods")])
     invested = utf8(step.solution.value("v_invest_p")).sort("p")
     assert dict(zip(invested["p"], invested["value"] * 100.0)) == pytest.approx({"A": 0.0, "B": 50.0, "C": 100.0},

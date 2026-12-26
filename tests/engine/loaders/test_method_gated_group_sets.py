@@ -32,14 +32,6 @@ CO2_EXTRA_ENTITIES = [["group", "co2_extra", None],
                       ["group__node", ["co2_extra", "coal_market"], None]]
 
 
-def num(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def text(v: str) -> list:
-    return b64(v, "str")
-
-
 def _run(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities=None) -> dict:
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
     return run(tmp_path_factory, url, scen)
@@ -103,10 +95,10 @@ def test_co2_max_period_on_a_price_group_is_ignored(tmp_path_factory, coded_log)
     outputs, the same LP as without its co2_max_period, and no warning (an explicit co2_method is a choice).
     Without a co2_method the same cap is a forgotten switch: one warning naming the group (W-0103), with the
     alternative and the method in its debug details."""
-    priced = [["group", "co2_extra", "co2_method", text("price")],
-              ["group", "co2_extra", "co2_price", num(10.0)]]
+    priced = [["group", "co2_extra", "co2_method", b64("price")],
+              ["group", "co2_extra", "co2_price", b64(10.0)]]
     steps = _run(tmp_path_factory, "i84a_extra",
-                 priced + [["group", "co2_extra", "co2_max_period", num(100.0)]],
+                 priced + [["group", "co2_extra", "co2_max_period", b64(100.0)]],
                  CO2_CHAIN, entities=CO2_EXTRA_ENTITIES)
     log = coded_log()
     ref = _run(tmp_path_factory, "i84a_ref", priced, CO2_CHAIN, entities=CO2_EXTRA_ENTITIES)
@@ -120,7 +112,7 @@ def test_co2_max_period_on_a_price_group_is_ignored(tmp_path_factory, coded_log)
     assert _mps(st, tmp / "a.mps") == _mps(ref_st, tmp / "b.mps")
     assert "W-0103" not in log
 
-    _run(tmp_path_factory, "i84a_unset", [["group", "co2_extra", "co2_max_period", num(100.0)]], CO2_CHAIN,
+    _run(tmp_path_factory, "i84a_unset", [["group", "co2_extra", "co2_max_period", b64(100.0)]], CO2_CHAIN,
          entities=CO2_EXTRA_ENTITIES)
     log = coded_log()
     warnings = [line for line in log.splitlines() if line.startswith("Warning:") and "W-0103" in line]
@@ -135,9 +127,9 @@ def test_co2_max_period_on_a_price_group_is_ignored(tmp_path_factory, coded_log)
 
 
 def _no_reserve(rug: tuple[str, str, str]) -> list:
-    return [["reserve__upDown__group", list(rug), "reserve_method", text("no_reserve")],
-            ["reserve__upDown__group", list(rug), "reservation", num(10.0)],
-            ["reserve__upDown__group", list(rug), "penalty_reserve", num(20000.0)]]
+    return [["reserve__upDown__group", list(rug), "reserve_method", b64("no_reserve")],
+            ["reserve__upDown__group", list(rug), "reservation", b64(10.0)],
+            ["reserve__upDown__group", list(rug), "penalty_reserve", b64(20000.0)]]
 
 
 def test_no_reserve_group_gets_no_shortfall_columns(tmp_path_factory) -> None:
@@ -175,8 +167,8 @@ def test_only_no_reserve_groups_switch_reserves_off(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("method, given, missing", [
     ("period", [], "co2_max_period"),
-    ("period_total", [["group", "co2_limit", "co2_max_total", num(1.0e7)]], "co2_max_period"),
-    ("price_total", [["group", "co2_limit", "co2_price", num(10.0)]], "co2_max_total"),
+    ("period_total", [["group", "co2_limit", "co2_max_total", b64(1.0e7)]], "co2_max_period"),
+    ("price_total", [["group", "co2_limit", "co2_price", b64(10.0)]], "co2_max_total"),
 ])
 def test_co2_cap_method_without_its_value_is_an_input_error(tmp_path_factory, method, given, missing) -> None:
     """co2_limit (group__node coal_market) with the method only, no co2_limit alternative: no limit value
@@ -184,4 +176,4 @@ def test_co2_cap_method_without_its_value_is_an_input_error(tmp_path_factory, me
     with pytest.raises(FlexToolConfigError,
                        match=rf"group 'co2_limit', co2_method '{method}' needs parameter '{missing}'"):
         _run(tmp_path_factory, f"i84d_{method}",
-             [["group", "co2_limit", "co2_method", text(method)], *given], PLANT_CHAIN)
+             [["group", "co2_limit", "co2_method", b64(method)], *given], PLANT_CHAIN)

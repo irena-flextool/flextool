@@ -40,7 +40,7 @@ from tests.db_utils import b64_map
 from tests.engine._unit_db import TIMESTEPS, RunCache, b64, make_db, utf8
 from tests.model._weekly_rolling import (
     BRANCH_PERIODS, BRANCHES, FIXTURES, NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES, PERIOD as ANCHOR,
-    STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, frame as _frame, ptmap, scalar, scenario_chain, stoch_map,
+    STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, frame as _frame, ptmap, scenario_chain, stoch_map,
 )
 
 TWO_PERIOD_JSON = FIXTURES / "stoch_two_period.json"
@@ -122,7 +122,7 @@ def test_det_map_keeps_other_nodes_penalties(tmp_path_factory) -> None:
     Before the fix west and north lost their rows and the objective collapsed to 0.
     """
     steps = _det(tmp_path_factory, b64_map({"p2020": 7000.0}))
-    ref = _det(tmp_path_factory, scalar(7000.0))
+    ref = _det(tmp_path_factory, b64(7000.0))
     want = {"east": 7000.0, "north": 1000.0, "west": 900.0}
     _assert_dense(_last(steps), "p_penalty_up", want, lambda n, d, t: want[n])
     assert _cells(_last(steps), "p_penalty_up") == _cells(_last(ref), "p_penalty_up")
@@ -147,7 +147,7 @@ def test_stoch_map_default_for_nodes_without_value(tmp_path_factory) -> None:
     (no value) gets the default, ``downriver``'s explicit ``penalty_down = 0`` stays 0 (not the default).
     """
     steps = _stoch(tmp_path_factory, b64_map({ANCHOR: 6000.0}), b64_map({ANCHOR: 4000.0}))
-    ref = _stoch(tmp_path_factory, scalar(6000.0), scalar(4000.0))
+    ref = _stoch(tmp_path_factory, b64(6000.0), b64(4000.0))
     step = _last(steps)
     up = {"demand_node": 6000.0, "downriver": DEFAULT, "hydro_reservoir": DEFAULT}
     down = {"demand_node": 4000.0, "downriver": 0.0, "hydro_reservoir": DEFAULT}
@@ -169,7 +169,7 @@ def test_time_and_period_time_maps(tmp_path_factory) -> None:
         _assert_dense(step, "p_penalty_up", STOCH_NODES,
                       lambda n, d, t: curve[t] if n == "demand_node" else DEFAULT)
     const = _stoch(tmp_path_factory, b64_map({t: 6000.0 for t in T48}, "time"))
-    ref = _stoch(tmp_path_factory, scalar(6000.0))
+    ref = _stoch(tmp_path_factory, b64(6000.0))
     assert _cells(_last(const), "p_penalty_up") == _cells(_last(ref), "p_penalty_up")
     assert _rel(_obj(const), _obj(ref)) < 1e-9
 
@@ -200,7 +200,7 @@ def test_map_next_to_penalty_method_off(tmp_path_factory) -> None:
     the same solve as with the scalar."""
     off = [["node", "hydro_reservoir", "penalty_method", b64("off", "str")]]
     steps = _stoch(tmp_path_factory, b64_map({ANCHOR: 6000.0}), extra=off)
-    ref = _stoch(tmp_path_factory, scalar(6000.0), extra=off)
+    ref = _stoch(tmp_path_factory, b64(6000.0), extra=off)
     for name in ("vq_state_up", "vq_state_down"):
         sol = utf8(_last(steps).solution.value(name))
         assert sol.height > 0
@@ -413,10 +413,10 @@ def test_rolling_silent_time_map(tmp_path_factory) -> None:
 def _inertia(tmp_path_factory, g2_penalty, *, g2_limit: bool = True):
     """``coal_wind_inertia`` with ``electricity.penalty_inertia = 3000`` and a second inertia group ``g2``
     (west) whose limit cannot be met, so its slack is used."""
-    values = [["group", "electricity", "penalty_inertia", scalar(3000.0)]]
+    values = [["group", "electricity", "penalty_inertia", b64(3000.0)]]
     if g2_limit:
         values += [["group", "g2", "has_inertia", b64("yes", "str")],
-                   ["group", "g2", "inertia_limit", scalar(1.0e5)]]
+                   ["group", "g2", "inertia_limit", b64(1.0e5)]]
     if g2_penalty is not None:
         values.append(["group", "g2", "penalty_inertia", g2_penalty])
     return _run(tmp_path_factory, TESTS_JSON, "coal_wind_inertia", values,
@@ -435,7 +435,7 @@ def test_group_penalty_default_next_to_authored(tmp_path_factory) -> None:
     default 5000, so its slack is priced as with an explicit 5000.  Before the fix ``g2`` had no row and its
     inertia slack was free."""
     steps = _inertia(tmp_path_factory, None)
-    ref = _inertia(tmp_path_factory, scalar(5000.0))
+    ref = _inertia(tmp_path_factory, b64(5000.0))
     rows = _group_rows(_last(steps), "pdGroup_penalty_inertia")
     assert rows == {("electricity", "p2020"): 3000.0, ("g2", "p2020"): 5000.0}
     assert rows == _group_rows(_last(ref), "pdGroup_penalty_inertia")
@@ -449,7 +449,7 @@ def test_group_penalty_default_next_to_authored(tmp_path_factory) -> None:
 def test_group_explicit_zero_penalty_stays_free(tmp_path_factory) -> None:
     """An explicit ``penalty_inertia = 0`` keeps meaning "violation is free": ``g2`` has no penalty row and the
     objective equals the run without ``g2``'s limit (guard: the default fill must not turn 0 into 5000)."""
-    steps = _inertia(tmp_path_factory, scalar(0.0))
+    steps = _inertia(tmp_path_factory, b64(0.0))
     rows = _group_rows(_last(steps), "pdGroup_penalty_inertia")
     assert rows == {("electricity", "p2020"): 3000.0}
     free = _inertia(tmp_path_factory, None, g2_limit=False)

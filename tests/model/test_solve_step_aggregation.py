@@ -49,10 +49,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def S(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def tm(a: float, b: float, steps: list[str] = T48) -> list:
     """Time map: a in the odd hours (t0001, t0003, ...), b in the even hours."""
     return b64({"index_type": "str", "index_name": "time",
@@ -77,10 +73,10 @@ def _chain(fixture: Path, scenario: str) -> list[str]:
     return out
 
 
-STEP2 = [["solve", SOLVE, "new_stepduration", S(2.0)]]
+STEP2 = [["solve", SOLVE, "new_stepduration", b64(2.0)]]
 ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
-           ["solve", SOLVE, "rolling_solve_horizon", S(24.0)],
-           ["solve", SOLVE, "rolling_solve_jump", S(12.0)]]
+           ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+           ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
 
 # Vehicle A: coal_wind_inertia (west, coal_plant from coal_market, wind_plant, group electricity, flowGroup
 # to_west_node, and the user constraint coal_plant_floor: coal_plant's output >= 150, which FLAGS_A switches on so
@@ -113,18 +109,18 @@ SERIES_A = [
 ]
 ENTITIES_A = [["constraint", "coal_window", None]]
 FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
-           ["group", "electricity", "penalty_non_synchronous", S(4000.0)],
+           ["group", "electricity", "penalty_non_synchronous", b64(4000.0)],
            ["group", "electricity", "co2_method", b64("price", "str")],
            ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", b64("yes", "str")],
            ["constraint", "coal_plant_floor", "sense", b64("greater_than", "str")],
-           ["constraint", "coal_plant_floor", "constant", S(150.0)],
+           ["constraint", "coal_plant_floor", "constant", b64(150.0)],
            ["unit__outputNode", ["coal_plant", "west"], "constraint_flow_coeff",
             b64({"index_type": "str", "index_name": "constraint",
                  "data": [["coal_plant_floor", 1.0], ["coal_window", 1.0]]}, "map")],
-           ["flowGroup", "to_west_node", "flow_window", S(2.0)],
+           ["flowGroup", "to_west_node", "flow_window", b64(2.0)],
            ["constraint", "coal_window", "sense", b64("greater_than", "str")],
            ["constraint", "coal_window", "constraint_period_method", b64("window_total", "str")],
-           ["constraint", "coal_window", "constraint_window", S(2.0)]]
+           ["constraint", "coal_window", "constraint_window", b64(2.0)]]
 
 # Vehicle B: init / west / coal / wind / network / coal_min_load / reserve / battery.  coal_plant has
 # min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3; the connection west_east and the storage
@@ -145,13 +141,13 @@ SERIES_B = [
     ("storage__profile", ["battery", "wind_profile"], "fee_above", tm(1.0, 3.0), 2.0),
     ("storage__profile", ["battery", "wind_profile"], "fee_below", tm(4.0, 6.0), 5.0),
 ]
-FLAGS_B = [["unit", "coal_plant", "min_load", S(0.3)]]
+FLAGS_B = [["unit", "coal_plant", "min_load", b64(0.3)]]
 ENTITIES_B = [["connection__profile", ["west_east", "wind_profile"], None],
               ["storage__profile", ["battery", "wind_profile"], None]]
 
 
 def _values(series: list, *, constant: bool) -> list:
-    return [[c, e, p, S(k) if constant else m] for c, e, p, m, k in series]
+    return [[c, e, p, b64(k) if constant else m] for c, e, p, m, k in series]
 
 
 def _run(tmp_path_factory, alt: str, values: list, chain: list[str], fixture: Path = TESTS_JSON,
@@ -319,7 +315,7 @@ def test_timeset_weights_take_the_step_mean(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize(("label", "adder", "expected"), [
     ("period_time_map", ptm("p2020", 10.0, 30.0), -1166.0),
-    ("constant", S(10.0), -1146.0),
+    ("constant", b64(10.0), -1146.0),
     ("period_map", b64({"index_type": "str", "index_name": "period", "data": [["p2020", 10.0]]}, "map"), -1146.0),
 ])
 def test_energy_margin_adder_sums_over_the_step(tmp_path_factory, label, adder, expected) -> None:
@@ -415,12 +411,12 @@ SERIES_S = [
     ("unit", "coal_plant", "efficiency", tm(0.4, 0.5), 1.0 / 2.25),
     ("node", "demand_node", "penalty_up", tm(900.0, 1100.0), 1000.0),
 ]
-FLAGS_S = [["solve", "2day_dispatch", "new_stepduration", S(2.0)],
+FLAGS_S = [["solve", "2day_dispatch", "new_stepduration", b64(2.0)],
            ["group", "sys", "has_inertia", b64("yes", "str")],
-           ["group", "sys", "penalty_inertia", S(5000.0)],
-           ["unit__outputNode", ["coal_plant", "demand_node"], "inertia_constant", S(4.0)],
+           ["group", "sys", "penalty_inertia", b64(5000.0)],
+           ["unit__outputNode", ["coal_plant", "demand_node"], "inertia_constant", b64(4.0)],
            ["group", "sys", "has_non_synchronous", b64("yes", "str")],
-           ["group", "sys", "penalty_non_synchronous", S(4000.0)],
+           ["group", "sys", "penalty_non_synchronous", b64(4000.0)],
            ["unit__outputNode", ["wind_plant", "demand_node"], "is_non_synchronous", b64("yes", "str")]]
 
 
@@ -460,7 +456,7 @@ def test_stochastic_branch_series_combine_by_kind(tmp_path_factory) -> None:
     avail = {"realized": (0.9, 0.7), "upper": (0.6, 0.4), "lower": (0.5, 0.3), "mid": (1.0, 0.8)}
     prof = {"realized": (0.2, 0.4), "upper": (0.1, 0.3), "lower": (0.5, 0.7), "mid": (0.0, 0.2)}
     eff = {"realized": (0.4, 0.5), "upper": (0.5, 0.5), "lower": (0.25, 0.5), "mid": (0.8, 0.4)}
-    values = [["solve", "2day_dispatch", "new_stepduration", S(2.0)],
+    values = [["solve", "2day_dispatch", "new_stepduration", b64(2.0)],
               ["node", "hydro_reservoir", "inflow", _branch_map(inflow)],
               ["unit", "wind_plant", "availability", _branch_map(avail)],
               ["profile", "wind", "profile", _branch_map(prof)],
@@ -501,7 +497,7 @@ def test_group_step_and_solve_step_agree(tmp_path_factory, label, values) -> Non
     rows over each coarse step: the mean price, availability and slope) gives the same objective as the solve's
     new_stepduration = 2 h (the aggregated values: price 30, availability 0.8, slope 2.25), one time-varying
     parameter at a time (with two, the mean of a product is not the product of the means)."""
-    group = _run(tmp_path_factory, f"c13_grp_{label}", [["group", "all2h", "new_stepduration", S(2.0)]] + values,
+    group = _run(tmp_path_factory, f"c13_grp_{label}", [["group", "all2h", "new_stepduration", b64(2.0)]] + values,
                  ORACLE_CHAIN, entities=ALL_NODES)
     solve = _run(tmp_path_factory, f"c13_slv_{label}", STEP2 + values, ORACLE_CHAIN)
     assert float(list(group.values())[-1].solution.obj) == pytest.approx(

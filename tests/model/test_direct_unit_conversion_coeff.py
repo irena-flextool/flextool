@@ -34,7 +34,7 @@ import pytest
 from polars.testing import assert_frame_equal
 
 from tests.engine._unit_db import RunCache, b64
-from tests.model._weekly_rolling import canon, run_deterministic, scalar, value_set
+from tests.model._weekly_rolling import canon, run_deterministic, value_set
 
 _RUNS = RunCache()
 
@@ -56,22 +56,22 @@ _MIN_LOAD_FUEL_B = 124.5 / 441
 
 
 def _coeff(k_src: float, k_sink: float) -> list:
-    return [["unit__inputNode", [COAL, COAL_IN], "conversion_flow_coeff", scalar(k_src)],
-            ["unit__outputNode", [COAL, COAL_OUT], "conversion_flow_coeff", scalar(k_sink)]]
+    return [["unit__inputNode", [COAL, COAL_IN], "conversion_flow_coeff", b64(k_src)],
+            ["unit__outputNode", [COAL, COAL_OUT], "conversion_flow_coeff", b64(k_sink)]]
 
 
 # Case A: constant_efficiency.
-CASE_A_COEFF = [["unit", COAL, "efficiency", scalar(0.4)]] + _coeff(2.0, 0.5)
-CASE_A_EQUIV = [["unit", COAL, "efficiency", scalar(1.6)]]
+CASE_A_COEFF = [["unit", COAL, "efficiency", b64(0.4)]] + _coeff(2.0, 0.5)
+CASE_A_EQUIV = [["unit", COAL, "efficiency", b64(1.6)]]
 
 
 def _case_b(eff: float, eff_min: float, *, with_coeff: bool) -> list:
     values = [
-        ["unit", COAL, "efficiency", scalar(eff)],
+        ["unit", COAL, "efficiency", b64(eff)],
         ["unit", COAL, "conversion_method", b64("min_load_efficiency", "str")],
         ["unit", COAL, "startup_method", b64("linear", "str")],
-        ["unit", COAL, "min_load", scalar(0.3)],
-        ["unit", COAL, "efficiency_at_min_load", scalar(eff_min)],
+        ["unit", COAL, "min_load", b64(0.3)],
+        ["unit", COAL, "efficiency_at_min_load", b64(eff_min)],
     ]
     return values + _coeff(2.0, 0.5) if with_coeff else values
 

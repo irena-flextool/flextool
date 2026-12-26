@@ -36,21 +36,13 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def s(v: str) -> list:
-    return b64(v, "str")
-
-
 def periods_array(periods: list[str]) -> list:
     return b64({"value_type": "str", "data": periods, "index_name": "period"}, "array")
 
 
 def margin(group: str) -> list:
-    return [["group", group, "capacity_margin_absolute", scalar(BIG)],
-            ["group", group, "capacity_margin_method", s("absolute")]]
+    return [["group", group, "capacity_margin_absolute", b64(BIG)],
+            ["group", group, "capacity_margin_method", b64("absolute")]]
 
 
 def _chain(fixture_json: Path, scenario: str) -> list[str]:
@@ -206,8 +198,8 @@ def test_nested_chain_margin_in_invest_sub_solves_only(tmp_path_factory) -> None
     """Nested multi-invest chain: each ``invest_5weeks_<p>`` sub-solve keeps its rows for its own invest
     periods (20 rows per period); the storage and dispatch children have none."""
     steps = _run(tmp_path_factory, "nested",
-                 [["group", "capacity_margin", "capacity_margin_absolute", scalar(100.0)],
-                  ["group", "capacity_margin", "capacity_margin_method", s("absolute")]])
+                 [["group", "capacity_margin", "capacity_margin_absolute", b64(100.0)],
+                  ["group", "capacity_margin", "capacity_margin_method", b64("absolute")]])
     invest = {n: st for n, st in steps.items() if n.startswith("invest_")}
     assert sorted(invest) == ["invest_5weeks_p2020", "invest_5weeks_p2025", "invest_5weeks_p2030",
                               "invest_5weeks_p2035"]
@@ -227,7 +219,7 @@ def test_nested_chain_margin_in_invest_sub_solves_only(tmp_path_factory) -> None
 
 
 #: Without the storage ``hydro_reservoir`` (``_run(storage=False)``), its node a commodity node.
-NO_STORAGE = [["node", "hydro_reservoir", "node_type", s("commodity")]]
+NO_STORAGE = [["node", "hydro_reservoir", "node_type", b64("commodity")]]
 
 
 @pytest.mark.parametrize("storage", [True, False], ids=["with-storage", "no-storage-node"])
@@ -323,7 +315,7 @@ def test_outputs_rolling_with_invest_periods_have_no_margin(tmp_path_factory, mo
     and the costs have no capacity margin penalty."""
     from tests._support.coded_warnings import capture_coded
 
-    vals = margin("elec_g") + [["group", "elec_g", "penalty_capacity_margin", scalar(1.0)],
+    vals = margin("elec_g") + [["group", "elec_g", "penalty_capacity_margin", b64(1.0)],
                                ["solve", "1week_rolling", "invest_periods", periods_array(["period1"])]]
     with capture_coded() as got:
         steps = _run(tmp_path_factory, "roll", vals)
@@ -341,7 +333,7 @@ def test_rolling_period_map_margin_need_not_cover_the_rolls(tmp_path_factory) ->
     """A rolling solve with ``invest_periods [period1]`` and a period map of ``capacity_margin_absolute`` (of
     ``period2``, kept in ``model.periods_available``).  A roll has no capacity margin, so the map need not give
     period1 (a single investment solve stops on such a map); every roll equals the run without the margin."""
-    vals = [["group", "elec_g", "capacity_margin_method", s("absolute")],
+    vals = [["group", "elec_g", "capacity_margin_method", b64("absolute")],
             ["group", "elec_g", "capacity_margin_absolute",
              b64({"index_type": "str", "index_name": "period", "data": [["period2", 5.0]]}, "map")],
             ["solve", "1week_rolling", "invest_periods", periods_array(["period1"])],

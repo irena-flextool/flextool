@@ -20,14 +20,6 @@ SCHEMA_KEYS = ("entity_classes", "parameter_definitions", "parameter_types", "pa
                "list_values", "parameter_groups")
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def text(v: str) -> list:
-    return b64(v, "str")
-
-
 def array(values: list[str], index_name: str | None = None) -> list:
     x: dict = {"value_type": "str", "data": list(values)}
     if index_name:
@@ -66,35 +58,35 @@ def time_settings(n_steps: int, periods: list[str], *, solve: str = "s1", extra_
     ents = [["model", "flexTool", None], ["solve", solve, None], ["timeline", "tl", None], ["timeset", "ts", None]]
     vals = [
         ["timeline", "tl", "timestep_duration", str_map({t: 1.0 for t in steps(n_steps)})],
-        ["timeset", "ts", "timeline", text("tl")],
+        ["timeset", "ts", "timeline", b64("tl")],
         ["timeset", "ts", "timeset_duration", str_map({"t01": float(n_steps)})],
         ["model", "flexTool", "solves", array([solve], "sequence_index")],
-        ["solve", solve, "solve_mode", text("rolling_window" if rolling else "single_solve")],
+        ["solve", solve, "solve_mode", b64("rolling_window" if rolling else "single_solve")],
         ["solve", solve, "period_timeset", str_map({d: "ts" for d in periods}, "period")],
         ["solve", solve, "realized_periods", array(periods, "period")],
         ["solve", solve, "years_represented", str_map({d: 1.0 for d in periods}, "period")],
-        ["solve", solve, "solver", text("highs")],
-        ["solve", solve, "solver_mip_gap", scalar(1e-9)],
+        ["solve", solve, "solver", b64("highs")],
+        ["solve", solve, "solver_mip_gap", b64(1e-9)],
     ]
     if rolling:
-        vals += [["solve", solve, "rolling_solve_horizon", scalar(rolling[0])],
-                 ["solve", solve, "rolling_solve_jump", scalar(rolling[1])]]
+        vals += [["solve", solve, "rolling_solve_horizon", b64(rolling[0])],
+                 ["solve", solve, "rolling_solve_jump", b64(rolling[1])]]
     return ents, vals + list(extra_solve or [])
 
 
 def balance_node(name: str, inflow, *, penalty_up: float = 10000.0, penalty_down: float = 10000.0) -> tuple:
     """A balance node with ``inflow`` (a number, or ``{step: MW}``)."""
-    val = scalar(inflow) if isinstance(inflow, (int, float)) else str_map(inflow, "time")
+    val = b64(inflow) if isinstance(inflow, (int, float)) else str_map(inflow, "time")
     return [["node", name, None]], [
-        ["node", name, "node_type", text("balance")], ["node", name, "inflow", val],
-        ["node", name, "penalty_up", scalar(penalty_up)], ["node", name, "penalty_down", scalar(penalty_down)]]
+        ["node", name, "node_type", b64("balance")], ["node", name, "inflow", val],
+        ["node", name, "penalty_up", b64(penalty_up)], ["node", name, "penalty_down", b64(penalty_down)]]
 
 
 def commodity_node(commodity: str, node: str, price: float, co2: float | None = None) -> tuple:
     ents = [["commodity", commodity, None], ["node", node, None], ["commodity__node", [commodity, node], None]]
-    vals = [["node", node, "node_type", text("commodity")], ["commodity", commodity, "price", scalar(price)]]
+    vals = [["node", node, "node_type", b64("commodity")], ["commodity", commodity, "price", b64(price)]]
     if co2 is not None:
-        vals.append(["commodity", commodity, "co2_content", scalar(co2)])
+        vals.append(["commodity", commodity, "co2_content", b64(co2)])
     return ents, vals
 
 

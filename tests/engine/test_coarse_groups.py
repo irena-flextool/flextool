@@ -75,14 +75,6 @@ def _last(steps: dict):
     return last_stochastic(steps)
 
 
-def _f(x) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x) -> list:
-    return b64(x, "str")
-
-
 def _lh2(tmp_path_factory, alt, values=(), entities=None) -> dict:
     return _run(tmp_path_factory, alt, list(values), _chain(LH2, "lh2_three_region"), entities, LH2)
 
@@ -143,8 +135,8 @@ def test_block_row_own_arcs(tmp_path_factory) -> None:
     """liquefier_A with a second output lh2_B (#8): lh2_A's daily row holds only arcs into or out of lh2_A, lh2_B's
     only those of lh2_B.  Before: each row held the output arcs of both nodes."""
     pb = build(_last(_lh2(tmp_path_factory, "c_twosink", [
-        ["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", _f(0.5)],
-        ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", _f(0.5)]],
+        ["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", b64(0.5)],
+        ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", b64(0.5)]],
         [["unit__outputNode", ["liquefier_A", "lh2_B"], None]])).flex_data)
     for node, other in (("lh2_A", "lh2_B"), ("lh2_B", "lh2_A")):
         row = row_terms(pb, "nodeBalanceCoarse_eq", f"{node},y2030,t0001")[f"nodeBalanceCoarse_eq[{node},y2030,t0001]"]
@@ -164,8 +156,8 @@ def test_explicit_coarse_unit_fine_side(tmp_path_factory, caplog, monkeypatch) -
     monkeypatch.setattr(_coarse, "_WARNED", set())      # the warning is given once per run
     with capture_coded() as got:
         step = _last(_lh2(tmp_path_factory, "c_elz", [
-        ["unit", "elz_u", "efficiency", _f(0.7)], ["unit", "elz_u", "existing", _f(300.0)],
-            ["unit", "elz_u", "conversion_method", _s("constant_efficiency")]],
+        ["unit", "elz_u", "efficiency", b64(0.7)], ["unit", "elz_u", "existing", b64(300.0)],
+            ["unit", "elz_u", "conversion_method", b64("constant_efficiency")]],
             [["unit", "elz_u", None], ["unit__inputNode", ["elz_u", "elec_A"], None],
              ["unit__outputNode", ["elz_u", "h2_A"], None], ["group__unit", ["daily_group", "elz_u"], None]]))
     pb = build(step.flex_data)
@@ -187,8 +179,8 @@ def test_coarse_unit_online_once_per_day(tmp_path_factory) -> None:
     (the column at t0001).  Before the online rule of coarse processes: one v_online column per hour (the unit kept
     the solve's step); before #12: v_online only at the 7 coarse steps but read as 0 in the other 161 hours."""
     step = _last(_lh2(tmp_path_factory, "c_uc", [
-        ["unit", "liquefier_A", "startup_method", _s("linear")], ["unit", "liquefier_A", "min_load", _f(0.3)],
-        ["unit", "liquefier_A", "existing", _f(4.0)], ["unit", "liquefier_A", "virtual_unitsize", _f(50.0)]]))
+        ["unit", "liquefier_A", "startup_method", b64("linear")], ["unit", "liquefier_A", "min_load", b64(0.3)],
+        ["unit", "liquefier_A", "existing", b64(4.0)], ["unit", "liquefier_A", "virtual_unitsize", b64(50.0)]]))
     pb = build(step.flex_data)
     m = pb.canonicalise()
     assert sum(1 for c in m.col_names if c.startswith("v_online_linear[liquefier_A,")) == 7
@@ -249,7 +241,7 @@ def _dc(tmp_path_factory, alt, storage: bool):
             ["timeset", "ts_dispatch", "timeset_duration", b64_map({"t0001": 4.0}, "time")],
             ["node", "bus_14", "inflow", b64_map({"t0001": -14.9, "t0002": -40.0, "t0003": -14.9, "t0004": -40.0},
                                                "time")],
-            ["group", "blk", "new_stepduration", _f(2.0)]]
+            ["group", "blk", "new_stepduration", b64(2.0)]]
     if storage:
         s_ents, s_vals = storage_rows("bus_14", unit_size_energy=100.0, number_of_existing_storages=1.0,
                                       storage_state_start=0.5, storage_start_end_method="fix_start",
@@ -293,8 +285,8 @@ def test_coarse_relative_to_solve_step(tmp_path_factory) -> None:
     """battery in a 24-h group with the solve's new_stepduration = 2: only the battery is coarse, with coarse
     steps t0001 and t0025 of 12 two-hour steps each.  Before: every node of the 2-h solve counted as coarse
     (absolute 1-h threshold), so west and coal_market were balanced daily."""
-    step = _last(_run(tmp_path_factory, "c_2h", [["group", "daily", "new_stepduration", _f(24.0)],
-                                                ["solve", "y2020_2day_dispatch", "new_stepduration", _f(2.0)]],
+    step = _last(_run(tmp_path_factory, "c_2h", [["group", "daily", "new_stepduration", b64(24.0)],
+                                                ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0)]],
                       BATTERY, DAILY))
     fd = step.flex_data
     assert utf8(fd.nodeCoarse)["n"].to_list() == ["battery"]
@@ -305,7 +297,7 @@ def test_coarse_relative_to_solve_step(tmp_path_factory) -> None:
 
 def test_not_coarse_equals_no_group(tmp_path_factory) -> None:
     """A group whose step equals the solve's step is not coarse: the LP equals the one without the group."""
-    a = _last(_run(tmp_path_factory, "c_eq1", [["group", "daily", "new_stepduration", _f(1.0)]], BATTERY, DAILY))
+    a = _last(_run(tmp_path_factory, "c_eq1", [["group", "daily", "new_stepduration", b64(1.0)]], BATTERY, DAILY))
     b = _last(_run(tmp_path_factory, "c_eq0", [], BATTERY))
     assert a.flex_data.nodeCoarse is None
     ma, mb = build(a.flex_data).canonicalise(), build(b.flex_data).canonicalise()
@@ -318,17 +310,17 @@ def test_group_step_not_multiple_raises(tmp_path_factory) -> None:
     error.  Before: NotImplementedError inside the block emitter, swallowed by run_model — the coarse handling
     silently disappeared."""
     with pytest.raises(FlexToolConfigError, match="not a multiple"):
-        _run(tmp_path_factory, "c_5h", [["group", "daily", "new_stepduration", _f(5.0)],
-                                        ["solve", "y2020_2day_dispatch", "new_stepduration", _f(2.0)]],
+        _run(tmp_path_factory, "c_5h", [["group", "daily", "new_stepduration", b64(5.0)],
+                                        ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0)]],
              BATTERY, DAILY)
 
 
 def _roll(jump: float) -> list:
-    return [["group", "daily", "new_stepduration", _f(24.0)],
+    return [["group", "daily", "new_stepduration", b64(24.0)],
             ["solve", "dispatch_fullYear_roll", "period_timeset", b64_map({"p2020": "fullYear"})],
             ["solve", "dispatch_fullYear_roll", "realized_periods", b64(["p2020"])],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(48.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(jump)]]
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(48.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(jump)]]
 
 
 def _alpha_beta_of_step(fd, node: str, d: str, b_first: str) -> tuple[float, float]:
@@ -414,7 +406,7 @@ def test_coarse_steps_restart_at_a_jump_that_is_not_a_whole_coarse_step(tmp_path
     balance node is then coarse) is a coarse process: its units online are one per coarse step and the carry meets a
     coarse balance row at each roll's first step, the case that once made a later roll infeasible."""
     entities = DAILY + ([["group__node", ["daily", "west"], None]] if coarse_west else [])
-    values = [v if v[2] != "rolling_solve_horizon" else [*v[:3], _f(36.0)] for v in _roll(18.0)]
+    values = [v if v[2] != "rolling_solve_horizon" else [*v[:3], b64(36.0)] for v in _roll(18.0)]
     chain = BATTERY + ["coal_min_load", "coal_min_updowntime", "bind_battery_forward", "fullYear",
                        "dispatch_fullYear_roll"]
     steps = list(_run(tmp_path_factory, f"c_roll18_{int(coarse_west)}", values, chain, entities).values())
@@ -442,7 +434,7 @@ def test_coarse_rolling_cut_ignores_output_horizon(tmp_path_factory) -> None:
     that already included look-ahead hours t0013-t0024."""
     chain = BATTERY + ["fullYear", "dispatch_fullYear_roll"]
     with_flag = list(_run(tmp_path_factory, "c_roll12oh", _roll(12.0) + [
-        ["model", "flexTool", "output_horizon", _s("yes")]], chain, DAILY).values())
+        ["model", "flexTool", "output_horizon", b64("yes")]], chain, DAILY).values())
     _roll_cut_checks(with_flag)
     without = list(_run(tmp_path_factory, "c_roll12no", _roll(12.0), chain, DAILY).values())
     assert len(with_flag) == len(without)
@@ -457,12 +449,12 @@ def test_coarse_storage_binding(tmp_path_factory) -> None:
     first coarse row carries the start state (no wrap from the last step), and p2025's first coarse row starts
     from p2020's last state.  Before: the block chain was cyclic within each period whatever the binding method,
     and fix_start never reached a coarse node."""
-    vals = [["timeset", "ta", "timeline", _s("y2020")], ["timeset", "tb", "timeline", _s("y2020")],
+    vals = [["timeset", "ta", "timeline", b64("y2020")], ["timeset", "tb", "timeline", b64("y2020")],
             ["timeset", "ta", "timeset_duration", b64_map({"t0001": 24.0}, "time")],
             ["timeset", "tb", "timeset_duration", b64_map({"t0025": 24.0}, "time")],
             ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "ta", "p2025": "tb"})],
             ["solve", "y2020_2day_dispatch", "realized_periods", b64(["p2020", "p2025"])],
-            ["group", "daily", "new_stepduration", _f(24.0)]]
+            ["group", "daily", "new_stepduration", b64(24.0)]]
     step = _last(_run(tmp_path_factory, "c_fwd", vals, BATTERY + ["bind_battery_forward"],
                       DAILY + [["timeset", "ta", None], ["timeset", "tb", None]]))
     pb = build(step.flex_data)
@@ -501,8 +493,8 @@ def test_coarse_storage_binding(tmp_path_factory) -> None:
 def test_two_coarse_groups(tmp_path_factory) -> None:
     """battery in a 24-h group and ev_battery in a 48-h group: each node has its own coarse steps and no row mixes
     them.  Before: both groups shared one period_block_time, so each node got the other's rows."""
-    step = _last(_run(tmp_path_factory, "c_two", [["group", "daily", "new_stepduration", _f(24.0)],
-                                                 ["group", "twoday", "new_stepduration", _f(48.0)]],
+    step = _last(_run(tmp_path_factory, "c_two", [["group", "daily", "new_stepduration", b64(24.0)],
+                                                 ["group", "twoday", "new_stepduration", b64(48.0)]],
                       BATTERY + ["ev"], DAILY + [["group", "twoday", None],
                                                  ["group__node", ["twoday", "ev_battery"], None]]))
     fd = step.flex_data
@@ -522,7 +514,7 @@ def test_coarse_stochastic(tmp_path_factory) -> None:
     non-anticipativity rows are those of the hourly model."""
     chain = _chain(STOCH, "2_day_stochastic_dispatch")
     grp = [["group", "daily", None], ["group__node", ["daily", "hydro_reservoir"], None]]
-    coarse = _last(_run(tmp_path_factory, "c_sto", [["group", "daily", "new_stepduration", _f(24.0)]], chain, grp,
+    coarse = _last(_run(tmp_path_factory, "c_sto", [["group", "daily", "new_stepduration", b64(24.0)]], chain, grp,
                         STOCH))
     fine = _last(_run(tmp_path_factory, "c_sto0", [], chain, None, STOCH))
     fd = coarse.flex_data
@@ -552,12 +544,12 @@ def test_coarse_price_sign(tmp_path_factory) -> None:
     although the row was written negated (and hydrogen was free)."""
     ents = [["node", "h2", None], ["unit", "elz", None], ["unit__inputNode", ["elz", "west"], None],
             ["unit__outputNode", ["elz", "h2"], None], ["group", "daily", None], ["group__node", ["daily", "h2"], None]]
-    vals = [["node", "h2", "node_type", _s("balance")], ["node", "h2", "inflow", _f(-10.0)],
-            ["node", "h2", "penalty_up", _f(10000.0)], ["node", "h2", "penalty_down", _f(10000.0)],
-            ["unit", "elz", "efficiency", _f(0.7)], ["unit", "elz", "existing", _f(100.0)],
-            ["unit", "elz", "conversion_method", _s("constant_efficiency")],
-            ["unit", "coal_plant", "existing", _f(5000.0)],
-            ["group", "daily", "new_stepduration", _f(24.0)]]
+    vals = [["node", "h2", "node_type", b64("balance")], ["node", "h2", "inflow", b64(-10.0)],
+            ["node", "h2", "penalty_up", b64(10000.0)], ["node", "h2", "penalty_down", b64(10000.0)],
+            ["unit", "elz", "efficiency", b64(0.7)], ["unit", "elz", "existing", b64(100.0)],
+            ["unit", "elz", "conversion_method", b64("constant_efficiency")],
+            ["unit", "coal_plant", "existing", b64(5000.0)],
+            ["group", "daily", "new_stepduration", b64(24.0)]]
     # The battery alternative only puts a storage node in the model (before the fix a coarse group needed one).
     _steps, wf = _run_wf(tmp_path_factory, "c_price", vals, ["init", "west", "coal", "battery"], ents)
     dual = pl.read_parquet(next((wf / "output_raw").glob("v_dual_node_balance__*.parquet")))
@@ -592,10 +584,10 @@ def test_nested_fix_price_from_coarse_parent(tmp_path_factory) -> None:
     (tw and bw are per fine step, read from the solve, 1 where the solve has none).  Before: the
     storage solve had no nodeBalance_eq row for the battery, so no price reached the child."""
     from flextool.engine.solve._orchestration._highs_options import _LEGACY_DEFAULT_OBJECTIVE_SCALE as s_obj
-    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["storage", "battery", "storage_nested_method", _s("fix_price")],
-            ["group", "half_day", "new_stepduration", _f(12.0)]]
+    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0)],
+            ["storage", "battery", "storage_nested_method", b64("fix_price")],
+            ["group", "half_day", "new_stepduration", b64(12.0)]]
     steps = _run(tmp_path_factory, "c_nfp", vals, _chain(FIX / "tests.json",
                                                           "multi_fullYear_battery_nested_24h_invest_one_solve"),
                  [["group", "half_day", None], ["group__node", ["half_day", "battery"], None]])
@@ -634,9 +626,9 @@ def test_nested_fix_price_reaches_dispatch_rolls(tmp_path_factory) -> None:
     roll's terminal period (period_last): roll 11 has the term on v_state[battery,p2035,t0072], roll 2 has none on
     p2020's last step (item 134).  Before: the matching map reached only the disk, the reference-price derive (which
     reads the Provider) saw none, and every roll got 0."""
-    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["storage", "battery", "storage_nested_method", _s("fix_price")]]
+    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0)],
+            ["storage", "battery", "storage_nested_method", b64("fix_price")]]
     steps = _run(tmp_path_factory, "c_nfp_roll", vals, _chain(FIX / "tests.json",
                                                                "multi_fullYear_battery_nested_24h_invest_one_solve"))
     price = {(n, d, t): v for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)
@@ -668,9 +660,9 @@ def test_nested_fix_quantity_fixes_a_period_end_inside_a_roll(tmp_path_factory) 
     the third roll (p2020 t0049 - p2025 t0012) holds the end of p2020.  Its state there is fixed to the storage
     solve's level at the matched parent step, the handed fix_storage_quantity (MWh), and its horizon end keeps its
     own row (item 151: only the horizon end was fixed, so a roll could drain the battery by a period's end)."""
-    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["storage", "battery", "storage_nested_method", _s("fix_quantity")]]
+    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0)],
+            ["storage", "battery", "storage_nested_method", b64("fix_quantity")]]
     steps = _run(tmp_path_factory, "c_nfq_mid", vals, _chain(FIX / "tests.json",
                                                               "multi_fullYear_battery_nested_24h_invest_one_solve"))
     handed = {(n, d, t): float(v) for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_quantity)
@@ -693,9 +685,9 @@ def test_nested_fix_price_values_a_roll_end_inside_a_period(tmp_path_factory) ->
     the parent step matched to t0024 (t0019, 6-h steps), and its objective values v_state[battery,p2020,t0024] at
     −price × state_unitsize × weight, so the roll does not empty the battery for free (item 134: a roll whose
     horizon ends inside a period used to value its end state at 0)."""
-    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(24.0)],
-            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(12.0)],
-            ["storage", "battery", "storage_nested_method", _s("fix_price")]]
+    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(24.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(12.0)],
+            ["storage", "battery", "storage_nested_method", b64("fix_price")]]
     steps = _run(tmp_path_factory, "c_nfp_mid", vals, _chain(FIX / "tests.json",
                                                               "multi_fullYear_battery_nested_24h_invest_one_solve"))
     price = {(n, d, t): float(v) for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)

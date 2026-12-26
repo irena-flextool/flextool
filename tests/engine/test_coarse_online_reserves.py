@@ -31,27 +31,27 @@ from tests.engine._unit_db import (
     record_roll_carry, replay_roll_carry, run, utf8, without_realization,
 )
 from tests.engine.test_coarse_flows import (
-    LH2, LH2_COARSE, LH2_RP, STOCH, _chain, _coarse_procs, _f, _forecasts, _keys, _s, _stoch_values,
-    _STOCH_ENTITIES, _tmap_lh2, _total_objective,
+    LH2, LH2_COARSE, LH2_RP, STOCH, _chain, _coarse_procs, _forecasts, _keys, _stoch_values, _STOCH_ENTITIES,
+    _tmap_lh2, _total_objective,
 )
 
 pytestmark = pytest.mark.solver
 
 _DAYS = [f"t{24 * k + 1:04d}" for k in range(7)]
 # liquefier_A as the lp_snapshot fixture coarse_uc: linear online, min_load 0.3, its 200 MW as 4 units of 50 MW.
-_UC = [["unit", "liquefier_A", "startup_method", _s("linear")], ["unit", "liquefier_A", "min_load", _f(0.3)],
-       ["unit", "liquefier_A", "existing", _f(4.0)], ["unit", "liquefier_A", "virtual_unitsize", _f(50.0)]]
+_UC = [["unit", "liquefier_A", "startup_method", b64("linear")], ["unit", "liquefier_A", "min_load", b64(0.3)],
+       ["unit", "liquefier_A", "existing", b64(4.0)], ["unit", "liquefier_A", "virtual_unitsize", b64(50.0)]]
 # ... with a start-up cost, a minimum up / down time longer than a day, and a liquid hydrogen demand at lh2_A that
 # alternates between 10 MW and 150 MW from day to day (10 MW on the first) with almost no storage there, so the
 # units start and stop.
 def _uc_full(hours: int = 168) -> list:
     """``_UC_FULL`` with the demand map over the *hours* steps of the fixture's timeline (LH2_RP: 96)."""
-    return _UC + [["unit", "liquefier_A", "startup_cost", _f(50.0)],
-                  ["storage", "lh2_A", "unit_size_energy", _f(1.0)],
-                  ["storage", "lh2_A", "number_of_existing_storages", _f(1.0)],
+    return _UC + [["unit", "liquefier_A", "startup_cost", b64(50.0)],
+                  ["storage", "lh2_A", "unit_size_energy", b64(1.0)],
+                  ["storage", "lh2_A", "number_of_existing_storages", b64(1.0)],
                   ["node", "lh2_A", "inflow", _tmap_lh2(lambda h: -10.0 if (h // 24) % 2 == 0 else -150.0, hours)],
-                  ["unit", "liquefier_A", "minimum_time_method", _s("both")],
-                  ["unit", "liquefier_A", "min_uptime", _f(30.0)], ["unit", "liquefier_A", "min_downtime", _f(30.0)]]
+                  ["unit", "liquefier_A", "minimum_time_method", b64("both")],
+                  ["unit", "liquefier_A", "min_uptime", b64(30.0)], ["unit", "liquefier_A", "min_downtime", b64(30.0)]]
 
 
 _UC_FULL = _uc_full()
@@ -211,15 +211,15 @@ def _tied_fine(monkeypatch) -> None:
     monkeypatch.setattr(core, "build_flextool", build_tied)
 
 
-_ROLLING = [["solve", "lh2_week", "solve_mode", _s("rolling_window")],
-            ["solve", "lh2_week", "rolling_solve_horizon", _f(72.0)],
-            ["solve", "lh2_week", "rolling_solve_jump", _f(48.0)]]
+_ROLLING = [["solve", "lh2_week", "solve_mode", b64("rolling_window")],
+            ["solve", "lh2_week", "rolling_solve_horizon", b64(72.0)],
+            ["solve", "lh2_week", "rolling_solve_jump", b64(48.0)]]
 # Integer units online.
-_INTEGER = [["unit", "liquefier_A", "startup_method", _s("integer")],
-            ["solve", "lh2_week", "solver_mip_gap", _f(1e-9)]]
+_INTEGER = [["unit", "liquefier_A", "startup_method", b64("integer")],
+            ["solve", "lh2_week", "solver_mip_gap", b64(1e-9)]]
 # min_load_efficiency: the section input (units online × section) in the conversion and the balance.
-_SECTION = [["unit", "liquefier_A", "conversion_method", _s("min_load_efficiency")],
-            ["unit", "liquefier_A", "efficiency_at_min_load", _f(0.6)]]
+_SECTION = [["unit", "liquefier_A", "conversion_method", b64("min_load_efficiency")],
+            ["unit", "liquefier_A", "efficiency_at_min_load", b64(0.6)]]
 
 
 def _uc_case(tmp_path_factory, case: str, alt: str) -> dict:
@@ -341,15 +341,16 @@ def _hand_uc_values(min_uptime: float) -> list:
                    "data": [[t, 1e5 if h < 24 else 1000.0] for h, t in enumerate(_UC_HOURS)]}, "map")
     days = b64({"index_type": "str", "index_name": "time", "data": [["t0001", 72.0]]}, "map")
     vals = [["timeset", "2day", "timeset_duration", days],
-            ["group", "daily", "new_stepduration", _f(24.0)],
-            ["node", "hd", "node_type", _s("balance")], ["node", "hd", "inflow", demand],
-            ["node", "hd", "penalty_up", _f(10000.0)], ["node", "hd", "penalty_down", surplus],
-            ["unit", "gen_d", "conversion_method", _s("constant_efficiency")], ["unit", "gen_d", "efficiency", _f(1.0)],
-            ["unit", "gen_d", "existing", _f(1.0)], ["unit", "gen_d", "virtual_unitsize", _f(100.0)],
-            ["unit", "gen_d", "startup_method", _s("linear")], ["unit", "gen_d", "min_load", _f(0.5)],
-            ["unit", "gen_d", "startup_cost", _f(1000.0)],
-            ["unit", "gen_d", "minimum_time_method", _s("min_uptime")],
-            ["unit", "gen_d", "min_uptime", _f(min_uptime)]]
+            ["group", "daily", "new_stepduration", b64(24.0)],
+            ["node", "hd", "node_type", b64("balance")], ["node", "hd", "inflow", demand],
+            ["node", "hd", "penalty_up", b64(10000.0)], ["node", "hd", "penalty_down", surplus],
+            ["unit", "gen_d", "conversion_method", b64("constant_efficiency")],
+            ["unit", "gen_d", "efficiency", b64(1.0)],
+            ["unit", "gen_d", "existing", b64(1.0)], ["unit", "gen_d", "virtual_unitsize", b64(100.0)],
+            ["unit", "gen_d", "startup_method", b64("linear")], ["unit", "gen_d", "min_load", b64(0.5)],
+            ["unit", "gen_d", "startup_cost", b64(1000.0)],
+            ["unit", "gen_d", "minimum_time_method", b64("min_uptime")],
+            ["unit", "gen_d", "min_uptime", b64(min_uptime)]]
     return vals
 
 
@@ -413,11 +414,12 @@ _TOP_ENTITIES = _STOCH_ENTITIES + [["node", "top", None], *_TOP_STORAGE_ENTITIES
 
 def _top_values(step: float) -> list:
     return _stoch_values(step) + [
-        *_TOP_STORAGE_VALUES, ["node", "top", "inflow", _f(100.0)],
-        ["node", "top", "penalty_up", _f(5000.0)], ["node", "top", "penalty_down", _f(5000.0)],
-        ["unit", "top_turbine", "efficiency", _f(1.0)], ["unit", "top_turbine", "existing", _f(3.0)],
-        ["unit", "top_turbine", "virtual_unitsize", _f(100.0)], ["unit", "top_turbine", "startup_method", _s("linear")],
-        ["unit", "top_turbine", "min_load", _f(0.2)], ["unit", "top_turbine", "startup_cost", _f(10.0)]]
+        *_TOP_STORAGE_VALUES, ["node", "top", "inflow", b64(100.0)],
+        ["node", "top", "penalty_up", b64(5000.0)], ["node", "top", "penalty_down", b64(5000.0)],
+        ["unit", "top_turbine", "efficiency", b64(1.0)], ["unit", "top_turbine", "existing", b64(3.0)],
+        ["unit", "top_turbine", "virtual_unitsize", b64(100.0)],
+        ["unit", "top_turbine", "startup_method", b64("linear")],
+        ["unit", "top_turbine", "min_load", b64(0.2)], ["unit", "top_turbine", "startup_cost", b64(10.0)]]
 
 
 def _top(tmp_path_factory, alt: str, scenario: str, step: float) -> dict:
@@ -431,7 +433,7 @@ def _three_days(*solves: str) -> list:
     first and a middle one of 48 h (the jump and the day after it) and a last one of 24 h (its jump only)."""
     return [["timeset", "1week", "timeset_duration",
              b64({"index_type": "str", "index_name": "time", "data": [["t0001", 72.0]]}, "map")],
-            *(["solve", solve, "rolling_solve_horizon", _f(48.0)] for solve in solves)]
+            *(["solve", solve, "rolling_solve_horizon", b64(48.0)] for solve in solves)]
 
 
 def _uc_tied_rolls(tmp_path_factory, alt: str, values: list) -> list:
@@ -443,7 +445,7 @@ def _uc_tied_rolls(tmp_path_factory, alt: str, values: list) -> list:
     from tests.engine._unit_db import as_market_design
 
     values = [v for v in values if not (v[1] == "top_turbine" and v[2] == "startup_method")] + [
-        ["unit", "top_turbine", "startup_method", _s("linear")]]
+        ["unit", "top_turbine", "startup_method", b64("linear")]]
     values += _three_days("1week_rolling_uc", "1week_rolling_dispatch")
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(STOCH, "1_week_rolling_wind"),
                         entities=_TOP_ENTITIES + [["group__unit", ["fix_in_uc", "top_turbine"], None]],
@@ -549,7 +551,7 @@ def test_realization_solve_pins_coarse_units_online_once_per_day(tmp_path_factor
     from tests.engine._unit_db import as_market_design
 
     values = [v for v in _top_values(24.0) if not (v[1] == "top_turbine" and v[2] == "startup_method")]
-    values += [["unit", "top_turbine", "startup_method", _s("integer")]]
+    values += [["unit", "top_turbine", "startup_method", b64("integer")]]
     values += [["solve", stage, "stochastic_branches", _realized_branches()]
                for stage in ("2day_dispatch_uc", "2day_dispatch_dispatch")]
     url, scen = make_db(tmp_path_factory, alt="co_pin", values=values,
@@ -637,9 +639,9 @@ def test_registry_has_explicit_online_coarse_families() -> None:
 
 def _ramp_values(speed: float) -> list:
     rel = ["gen_d", "hd"]
-    return [["unit__outputNode", rel, "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", rel, "ramp_speed_up", _f(speed)],
-            ["unit__outputNode", rel, "ramp_speed_down", _f(speed)]]
+    return [["unit__outputNode", rel, "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", rel, "ramp_speed_up", b64(speed)],
+            ["unit__outputNode", rel, "ramp_speed_down", b64(speed)]]
 
 
 def _hand_ramp(tmp_path_factory, alt: str, speed: float, min_uptime: float = 24.0, extra=()):
@@ -683,12 +685,12 @@ def _step_values(values: list) -> list:
     """``values`` of the hand-built model with the 24-h step on the solve (solve-level new_stepduration) instead of
     on the group of hd: every process and node on 24-h solve steps."""
     return [v for v in values if not (v[0] == "group" and v[2] == "new_stepduration")] + [
-        ["solve", "y2020_2day_dispatch", "new_stepduration", _f(24.0)]]
+        ["solve", "y2020_2day_dispatch", "new_stepduration", b64(24.0)]]
 
 
-_HAND_ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", _s("rolling_window")],
-                 ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", _f(48.0)],
-                 ["solve", "y2020_2day_dispatch", "rolling_solve_jump", _f(24.0)]]
+_HAND_ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window")],
+                 ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(48.0)],
+                 ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0)]]
 
 
 @pytest.mark.parametrize("min_uptime, rolling", [(24.0, False), (30.0, False), (30.0, True)])
@@ -721,9 +723,9 @@ def test_coarse_ramp_reduction_equals_24h_solve(tmp_path_factory, min_uptime, ro
 
 def _top_ramp(speed: float) -> list:
     rel = ["top_turbine", "upper"]
-    return [["unit__outputNode", rel, "ramp_method", _s("ramp_limit")],
-            ["unit__outputNode", rel, "ramp_speed_up", _f(speed)],
-            ["unit__outputNode", rel, "ramp_speed_down", _f(speed)]]
+    return [["unit__outputNode", rel, "ramp_method", b64("ramp_limit")],
+            ["unit__outputNode", rel, "ramp_speed_up", b64(speed)],
+            ["unit__outputNode", rel, "ramp_speed_down", b64(speed)]]
 
 
 def test_stochastic_coarse_unit_with_ramps(tmp_path_factory) -> None:
@@ -752,11 +754,11 @@ def test_stochastic_coarse_unit_with_ramps(tmp_path_factory) -> None:
 # online variables, min_load 0.4, a start-up cost and a ramp limit of 1e-3 / min on base -> elec:
 # ρ_b = 1e-3·60·3 = 0.18 ≤ 0.6, SU = SD = 0.4 + 0.09 = 0.49, the value of the fine rule min(1, ml + ½·ρ) on a 3-h step.
 _MID = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json"
-_MID_UC = [["unit", "base", "startup_method", _s("linear")], ["unit", "base", "min_load", _f(0.4)],
-           ["unit", "base", "startup_cost", _f(5.0)],
-           ["unit__outputNode", ["base", "elec"], "ramp_method", _s("ramp_limit")],
-           ["unit__outputNode", ["base", "elec"], "ramp_speed_up", _f(1e-3)],
-           ["unit__outputNode", ["base", "elec"], "ramp_speed_down", _f(1e-3)]]
+_MID_UC = [["unit", "base", "startup_method", b64("linear")], ["unit", "base", "min_load", b64(0.4)],
+           ["unit", "base", "startup_cost", b64(5.0)],
+           ["unit__outputNode", ["base", "elec"], "ramp_method", b64("ramp_limit")],
+           ["unit__outputNode", ["base", "elec"], "ramp_speed_up", b64(1e-3)],
+           ["unit__outputNode", ["base", "elec"], "ramp_speed_down", b64(1e-3)]]
 
 
 def test_coarse_branch_point_reduction_equals_3h_solve(tmp_path_factory) -> None:
@@ -764,13 +766,14 @@ def test_coarse_branch_point_reduction_equals_3h_solve(tmp_path_factory) -> None
     maxFlow_online_shutdown_branch_linear_coarse row per branch (each with that branch's shut-down), and the whole
     stochastic model equals the model solved on 3-h steps (solve-level new_stepduration): the same objective (every
     parameter of a period is averaged or summed over it in both)."""
-    url, scen = make_db(tmp_path_factory, alt="co_mid", values=_MID_UC + [["group", "g3", "new_stepduration", _f(3.0)]],
+    url, scen = make_db(tmp_path_factory, alt="co_mid",
+                        values=_MID_UC + [["group", "g3", "new_stepduration", b64(3.0)]],
                         base_chain=["init", "base", "stoch"], fixture_json=_MID,
                         entities=[["group", "g3", None], ["group__node", ["g3", "elec"], None]])
     coarse = last_stochastic(run(tmp_path_factory, url, scen))
     assert {"base", "wind"} <= _coarse_procs(coarse.flex_data)
     url, scen = make_db(tmp_path_factory, alt="co_mid3",
-                        values=_MID_UC + [["solve", "stoch_2p_mid", "new_stepduration", _f(3.0)]],
+                        values=_MID_UC + [["solve", "stoch_2p_mid", "new_stepduration", b64(3.0)]],
                         base_chain=["init", "base", "stoch"], fixture_json=_MID)
     step3 = last_stochastic(run(tmp_path_factory, url, scen))
     assert not _coarse_procs(step3.flex_data)
@@ -792,17 +795,17 @@ def _reserve(r: str, ud: str, group: str, providers: list, *, reservation, penal
     (max_share 1, reliability 1); ``reservation`` a float or a time-map value list."""
     grp = [r, ud, group]
     ents = [["upDown", ud, None], ["reserve", r, None], ["reserve__upDown__group", grp, None]]
-    vals = [["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
-            ["reserve__upDown__group", grp, "penalty_reserve", _f(penalty)],
+    vals = [["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only")],
+            ["reserve__upDown__group", grp, "penalty_reserve", b64(penalty)],
             ["reserve__upDown__group", grp, "reservation",
-             reservation if isinstance(reservation, list) else _f(reservation)]]
+             reservation if isinstance(reservation, list) else b64(reservation)]]
     if duration is not None:
-        vals.append(["reserve__upDown__group", grp, "reserve_duration", _f(duration)])
+        vals.append(["reserve__upDown__group", grp, "reserve_duration", b64(duration)])
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, [r, ud, p, n], None])
-        vals += [[rel, [r, ud, p, n], "max_share", _f(1.0)],
-                 [rel, [r, ud, p, n], "reliability", _f(1.0)]]
+        vals += [[rel, [r, ud, p, n], "max_share", b64(1.0)],
+                 [rel, [r, ud, p, n], "reliability", b64(1.0)]]
     return ents, vals
 
 
@@ -916,14 +919,15 @@ def _hand_res_model(ramp: bool) -> dict:
     req = b64({"index_type": "str", "index_name": "time",
                "data": [[t, (10.0 if h < 12 else 30.0) if h < 24 else 60.0] for h, t in enumerate(_HOURS)]}, "map")
     ents, res_vals = _reserve("r_up", "up", "hd_res", [("unit", "gen_d", "hd")], reservation=req)
-    vals = [["group", "daily", "new_stepduration", _f(24.0)],
-            ["node", "hd", "node_type", _s("balance")], ["node", "hd", "inflow", demand],
-            ["node", "hd", "penalty_up", _f(10000.0)], ["node", "hd", "penalty_down", _f(1000.0)],
-            ["unit", "gen_d", "conversion_method", _s("constant_efficiency")], ["unit", "gen_d", "efficiency", _f(1.0)],
-            ["unit", "gen_d", "existing", _f(50.0)]] + res_vals
+    vals = [["group", "daily", "new_stepduration", b64(24.0)],
+            ["node", "hd", "node_type", b64("balance")], ["node", "hd", "inflow", demand],
+            ["node", "hd", "penalty_up", b64(10000.0)], ["node", "hd", "penalty_down", b64(1000.0)],
+            ["unit", "gen_d", "conversion_method", b64("constant_efficiency")],
+            ["unit", "gen_d", "efficiency", b64(1.0)],
+            ["unit", "gen_d", "existing", b64(50.0)]] + res_vals
     if ramp:
-        vals += [["unit__outputNode", ["gen_d", "hd"], "ramp_method", _s("ramp_limit")],
-                 ["unit__outputNode", ["gen_d", "hd"], "ramp_speed_up", _f(0.2 / 60.0)]]
+        vals += [["unit__outputNode", ["gen_d", "hd"], "ramp_method", b64("ramp_limit")],
+                 ["unit__outputNode", ["gen_d", "hd"], "ramp_speed_up", b64(0.2 / 60.0)]]
     return {"values": vals, "base_chain": _HAND_CHAIN, "entities": _RES_HAND_ENTITIES + ents}
 
 
@@ -992,8 +996,8 @@ def test_reserve_ramp_room_is_the_smallest_room_times_capacity_factor(tmp_path_f
     ents = [["group", "h2_res", None], ["group__node", ["h2_res", "h2_A"], None],
             ["unit__outputNode", ["liquefier_A", "lh2_B"], None]] + ents
     vals += [["unit", "liquefier_A", "efficiency", _tmap_lh2(lambda h: 0.85 if h % 24 < 12 else 0.5)],
-             ["unit__inputNode", ["liquefier_A", "h2_A"], "ramp_method", _s("ramp_limit")],
-             ["unit__inputNode", ["liquefier_A", "h2_A"], "ramp_speed_up", _f(0.1 / 60.0)]]
+             ["unit__inputNode", ["liquefier_A", "h2_A"], "ramp_method", b64("ramp_limit")],
+             ["unit__inputNode", ["liquefier_A", "h2_A"], "ramp_speed_up", b64(0.1 / 60.0)]]
     fd = last_stochastic(_lh2(tmp_path_factory, "co_res_room", vals, entities=ents)).flex_data
     assert "liquefier_A" in _coarse_procs(fd)
     pb = build(fd)
@@ -1118,8 +1122,8 @@ def _shaped_case(tmp_path_factory, case: str, shape: str) -> tuple[dict, str]:
         base = [v for v in _UC_FULL + vals if not (v[1] == unit and v[2] == "min_load")]
         base += _ROLLING
         chain, fixture, entities = _chain(LH2, "lh2_three_region"), LH2, ents
-    shaped = [["unit", unit, "min_load", _f(min_load) if shape == "constant" else _tmap_const(min_load, hours)],
-              ["unit", unit, "availability", _f(avail) if shape == "constant" else _tmap_const(avail, hours)]]
+    shaped = [["unit", unit, "min_load", b64(min_load) if shape == "constant" else _tmap_const(min_load, hours)],
+              ["unit", unit, "availability", b64(avail) if shape == "constant" else _tmap_const(avail, hours)]]
     url, scen = make_db(tmp_path_factory, alt=alt, values=base + shaped, base_chain=chain, entities=entities,
                         fixture_json=fixture)
     return run(tmp_path_factory, url, scen), unit

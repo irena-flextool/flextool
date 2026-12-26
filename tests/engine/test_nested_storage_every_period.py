@@ -23,40 +23,32 @@ pytestmark = pytest.mark.solver
 _CHAIN = ["init", "west", "coal", "battery", "bind_battery_forward"]
 
 
-def _f(x) -> list:
-    return b64(float(x), "float")
-
-
-def _s(x) -> list:
-    return b64(x, "str")
-
-
 def _values(method: str, *, rolling: bool = False, plans=("p2020", "p2025"), start: str = "fix_start") -> list:
     periods = b64_map({"p2020": "tsA", "p2025": "tsB"}, "period")
     vals = [["model", "flexTool", "solves", b64(["st"])],
-            ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration",
+            ["timeset", "tsA", "timeline", b64("y2020")], ["timeset", "tsA", "timeset_duration",
                                                           b64_map({"t0001": 2.0}, "time")],
-            ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration",
+            ["timeset", "tsB", "timeline", b64("y2020")], ["timeset", "tsB", "timeset_duration",
                                                           b64_map({"t0003": 2.0}, "time")],
             ["node", "west", "inflow", b64_map({f"t{i:04d}": (-10.0 if i == 2 else 0.0) for i in range(1, 73)},
                                             "time")],
-            ["connection", "battery_inverter", "efficiency", _f(1.0)],
-            ["storage", "battery", "self_discharge_loss", _f(0.0)],
-            ["storage", "battery", "unit_size_energy", _f(20.0)],
-            ["storage", "battery", "storage_start_end_method", _s(start)],
-            ["storage", "battery", "storage_state_start", _f(1.0)],
-            ["storage", "battery", "storage_nested_method", _s(method)]]
+            ["connection", "battery_inverter", "efficiency", b64(1.0)],
+            ["storage", "battery", "self_discharge_loss", b64(0.0)],
+            ["storage", "battery", "unit_size_energy", b64(20.0)],
+            ["storage", "battery", "storage_start_end_method", b64(start)],
+            ["storage", "battery", "storage_state_start", b64(1.0)],
+            ["storage", "battery", "storage_nested_method", b64(method)]]
     for solve in ("st", "dp"):
-        vals += [["solve", solve, "solve_mode", _s("single_solve")],
+        vals += [["solve", solve, "solve_mode", b64("single_solve")],
                  ["solve", solve, "period_timeset", periods],
                  ["solve", solve, "realized_periods", b64(["p2020", "p2025"])],
                  ["solve", solve, "years_represented", b64_map({"p2020": 5.0, "p2025": 5.0}, "period")]]
-    vals += [["solve", "st", "contains_solves", _s("dp")],
+    vals += [["solve", "st", "contains_solves", b64("dp")],
              ["solve", "st", "plans_to_lower_solve_periods", b64(list(plans))]]
     if rolling:
         vals = [v for v in vals if not (v[1] == "dp" and v[2] == "solve_mode")]
-        vals += [["solve", "dp", "solve_mode", _s("rolling_window")],
-                 ["solve", "dp", "rolling_solve_horizon", _f(3.0)], ["solve", "dp", "rolling_solve_jump", _f(2.0)]]
+        vals += [["solve", "dp", "solve_mode", b64("rolling_window")],
+                 ["solve", "dp", "rolling_solve_horizon", b64(3.0)], ["solve", "dp", "rolling_solve_jump", b64(2.0)]]
     return vals
 
 

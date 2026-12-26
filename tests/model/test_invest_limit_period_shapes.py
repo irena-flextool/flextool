@@ -50,11 +50,6 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def S(v: float) -> list:
-    """Constant."""
-    return b64(float(v), "float")
-
-
 def M(v: float, periods=DET_PERIODS, index_name: str | None = "period") -> list:
     """Period map with the same value in every period (``index_name=None``: Spine's silent ``x`` index)."""
     m = {"type": "map", "index_type": "str", "rank": 1, "data": [[d, float(v)] for d in periods]}
@@ -136,7 +131,7 @@ def _last(steps: dict):
 @pytest.mark.parametrize("chain", ["det", "rec"])
 def test_constant_cap_reaches_p_entity_max_units(tmp_path_factory, param, inv_method, chain):
     base_chain, periods = (DET, DET_PERIODS) if chain == "det" else (REC, REC_INVEST_PERIODS)
-    const = _solve(tmp_path_factory, [method("peaker", inv_method), ["unit", "peaker", param, S(20)]], base_chain)
+    const = _solve(tmp_path_factory, [method("peaker", inv_method), ["unit", "peaker", param, b64(20)]], base_chain)
     ref = _solve(tmp_path_factory, [method("peaker", inv_method), ["unit", "peaker", param, M(20)]], base_chain)
     _assert_same(const, ref)
     # peaker: existing 0, unitsize 1 -> max units = the cap, in every invest period (the branch periods
@@ -146,13 +141,13 @@ def test_constant_cap_reaches_p_entity_max_units(tmp_path_factory, param, inv_me
 
 def test_constant_next_to_map_in_one_class(tmp_path_factory):
     """A constant on one unit and a period map on another unit of the same class."""
-    wind = [method("wind", "invest_period"), ["unit", "wind", "invest_cost", S(1.0)],
-            ["unit", "wind", "lifetime_technical", S(1.0)],
+    wind = [method("wind", "invest_period"), ["unit", "wind", "invest_cost", b64(1.0)],
+            ["unit", "wind", "lifetime_technical", b64(1.0)],
             ["unit", "wind", "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
-            ["unit", "wind", "discount_rate", S(0.05)],
+            ["unit", "wind", "discount_rate", b64(0.05)],
             ["unit", "wind", "invest_max_period", M(5)]]
     common = [method("peaker", "invest_period")] + wind
-    mixed = _solve(tmp_path_factory, common + [["unit", "peaker", "invest_max_period", S(20)]], DET)
+    mixed = _solve(tmp_path_factory, common + [["unit", "peaker", "invest_max_period", b64(20)]], DET)
     ref = _solve(tmp_path_factory, common + [["unit", "peaker", "invest_max_period", M(20)]], DET)
     _assert_same(mixed, ref)
     fd = _last(mixed).flex_data
@@ -180,12 +175,12 @@ def test_silent_x_index_map(tmp_path_factory, param, inv_method):
 # (id, invest_method, shape-independent values, (class, entity, parameter, value), checked field, field entity
 #  column, entity, group entities, group invest_method)
 # A divest variable needs existing capacity (the net_salvage_value only sets its annuity).
-RETIRABLE = [["unit", "peaker", "existing", S(100)], ["unit", "peaker", "net_salvage_value", S(1.0)]]
+RETIRABLE = [["unit", "peaker", "existing", b64(100)], ["unit", "peaker", "net_salvage_value", b64(1.0)]]
 
 FAMILY = [
     ("invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(50)]],
      ("unit", "peaker", "invest_min_period", 30), "ed_invest_min_period", "e", "peaker", None, None),
-    ("retire_max_period", "retire_period", RETIRABLE + [["unit", "peaker", "fixed_cost", S(1000)]],
+    ("retire_max_period", "retire_period", RETIRABLE + [["unit", "peaker", "fixed_cost", b64(1000)]],
      ("unit", "peaker", "retire_max_period", 20), "ed_divest_max_period", "e", "peaker", None, None),
     ("retire_min_period", "retire_period", RETIRABLE + [["unit", "peaker", "retire_max_period", M(50)]],
      ("unit", "peaker", "retire_min_period", 10), "ed_divest_min_period", "e", "peaker", None, None),
@@ -197,7 +192,7 @@ FAMILY = [
      "invest_period"),
     # the group's maximum its method reads: inf, no limit (what a missing one gave)
     ("group_invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)],
-                                                  ["group", "ginv", "invest_max_period", S(float("inf"))]],
+                                                  ["group", "ginv", "invest_max_period", b64(float("inf"))]],
      ("group", "ginv", "invest_min_period", 30), "p_group_invest_min_period", "g", "ginv", GROUP_ENTS,
      "invest_period"),
 ]
@@ -211,7 +206,7 @@ def test_family_constant_equals_map(tmp_path_factory, case, chain):
     common = [method("peaker", inv_method)] + base
     if gmethod:
         common.append(method("ginv", gmethod, cls="group"))
-    const = _solve(tmp_path_factory, common + [[cls, ent, param, S(v)]], base_chain, entities=ents)
+    const = _solve(tmp_path_factory, common + [[cls, ent, param, b64(v)]], base_chain, entities=ents)
     ref = _solve(tmp_path_factory, common + [[cls, ent, param, M(v)]], base_chain, entities=ents)
     _assert_same(const, ref)
     rows = _rows(_last(const).flex_data, field, col, fent)
@@ -255,11 +250,11 @@ def test_constant_invest_max_period_on_synthetic_sub_solves(tmp_path_factory):
     ``invest_max_period`` (scalar ``p_process`` spec).  ``contains_solves`` is emptied to drop the full-year
     storage/rolling children, which this check does not need.
     """
-    common = [method("coal_plant", "invest_period"), ["unit", "coal_plant", "invest_cost", S(1.0)],
-              ["unit", "coal_plant", "fixed_cost", S(0.0)],
+    common = [method("coal_plant", "invest_period"), ["unit", "coal_plant", "invest_cost", b64(1.0)],
+              ["unit", "coal_plant", "fixed_cost", b64(0.0)],
               ["solve", "invest_5weeks", "contains_solves",
                b64({"type": "array", "value_type": "str", "data": []}, "array")]]
-    const = _solve(tmp_path_factory, common + [["unit", "coal_plant", "invest_max_period", S(300)]], NESTED_CHAIN,
+    const = _solve(tmp_path_factory, common + [["unit", "coal_plant", "invest_max_period", b64(300)]], NESTED_CHAIN,
                    fixture_json=TESTS_JSON)
     ref = _solve(tmp_path_factory, common + [["unit", "coal_plant", "invest_max_period", M(300, NESTED_PERIODS)]],
                  NESTED_CHAIN, fixture_json=TESTS_JSON)
@@ -330,9 +325,9 @@ def test_group_min_total_only_group_is_no_longer_silently_dropped(tmp_path_facto
         method("peaker", "invest_period"),
         ["unit", "peaker", "invest_max_period", M(100)],
         method("ga", "invest_total", cls="group"),
-        ["group", "ga", "invest_max_total", S(50.0)],
+        ["group", "ga", "invest_max_total", b64(50.0)],
         method("gb", "invest_total", cls="group"),
-        ["group", "gb", "invest_min_total", S(95.0)],
+        ["group", "gb", "invest_min_total", b64(95.0)],
     ]
     from flextool.engine.input._solve_state import FlexToolConfigError
 

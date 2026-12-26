@@ -44,10 +44,6 @@ NO_CHILD_SOLVES = ["solve", "invest_5weeks", "contains_solves", b64({"value_type
 # Packed values
 
 
-def scalar(v: float) -> list:
-    return b64(float(v), "float")
-
-
 def _level(data: list, index_name: str | None) -> dict:
     m: dict = {"type": "map", "index_type": "str", "data": data}
     if index_name is not None:

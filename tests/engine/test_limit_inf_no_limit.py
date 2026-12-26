@@ -49,22 +49,14 @@ FLOW_ENTITIES = [["flowGroup", FLOW_GROUP, None],
 STOCH_CHAIN = ["base", "init", "system", "2day"]
 
 
-def num(v: float) -> list:
-    return b64(float(v), "float")
-
-
-def text(v: str) -> list:
-    return b64(v, "str")
-
-
 TWO_PERIODS = [
     ["solve", SOLVE, "period_timeset", b64_map({"p2020": "2day", "p2025": "2day"})],
     ["solve", SOLVE, "realized_periods",
      b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
 ]
-ROLLING = TWO_PERIODS + [["solve", SOLVE, "solve_mode", text("rolling_window")],
-                         ["solve", SOLVE, "rolling_solve_horizon", num(24.0)],
-                         ["solve", SOLVE, "rolling_solve_jump", num(12.0)]]
+ROLLING = TWO_PERIODS + [["solve", SOLVE, "solve_mode", b64("rolling_window")],
+                         ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
+                         ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
 
 
 _RUNS = RunCache()
@@ -127,8 +119,8 @@ def _instant_time_map(step_value: float, other: float) -> list:
 FLOOR = "coal_plant_floor"          # greater_than, Σ flow(coal_plant → west) ≥ 150, in must_run_constraint_one
 FLOOR_CHAIN = PLANT_CHAIN + ["must_run_constraint_one"]
 DISPATCH_CHAIN = ["init", "west", "coal", "wind", "co2_limit", "inertia", "must_run_constraint_one"]
-NON_SYNC = [["group", "electricity", "has_non_synchronous", text("yes")],
-            ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", text("yes")]]
+NON_SYNC = [["group", "electricity", "has_non_synchronous", b64("yes")],
+            ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", b64("yes")]]
 
 
 @pytest.mark.parametrize("rolling", [False, True])
@@ -164,10 +156,10 @@ def test_a_constant_without_a_limit_has_no_row(tmp_path_factory) -> None:
     """A constant inf sets no limit in any period: no co2_max_period row (before: a free row), neither the row of the
     solve total nor of the period for max_cumulative_flow, no row of a less_than constraint."""
     a, b = (_steps(tmp_path_factory, f"inf_constant_{no_limit}", [
-        ["group", "co2_limit", "co2_max_period", num(INF if no_limit else 1.0e9)],
-        ["flowGroup", FLOW_GROUP, "max_cumulative_flow", num(INF if no_limit else 1.0e6)],
-        ["constraint", FLOOR, "sense", text("less_than")],
-        ["constraint", FLOOR, "constant", num(INF if no_limit else 1.0e6)]], DISPATCH_CHAIN,
+        ["group", "co2_limit", "co2_max_period", b64(INF if no_limit else 1.0e9)],
+        ["flowGroup", FLOW_GROUP, "max_cumulative_flow", b64(INF if no_limit else 1.0e6)],
+        ["constraint", FLOOR, "sense", b64("less_than")],
+        ["constraint", FLOOR, "constant", b64(INF if no_limit else 1.0e6)]], DISPATCH_CHAIN,
         entities=FLOW_ENTITIES) for no_limit in (True, False))
     _assert_lp_minus(a, b, ("co2_max_period[", "maxCumulative_flow_solve[", "maxCumulative_flow_period[",
                             f"process_constraint_less_than[{FLOOR},"))
@@ -179,7 +171,7 @@ def test_forecasts_inherit_no_limit(tmp_path_factory) -> None:
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None],
                 ["flowGroup", "fg", None], ["flowGroup__unit__node", ["fg", "gas_plant", "demand_node"], None]]
     a, b = (_steps(tmp_path_factory, f"inf_stochastic_{no_limit}", [
-        ["commodity", "gas", "co2_content", num(0.2)], ["group", "co2_limit", "co2_method", text("period")],
+        ["commodity", "gas", "co2_content", b64(0.2)], ["group", "co2_limit", "co2_method", b64("period")],
         ["group", "co2_limit", "co2_max_period", b64_map({"period1": INF if no_limit else 1.0e9})],
         ["flowGroup", "fg", "min_instant_flow", b64_map({"period1": -INF if no_limit else -1.0e5})]], STOCH_CHAIN,
         entities=entities, fixture_json=STOCH_JSON) for no_limit in (True, False))
@@ -190,7 +182,7 @@ def test_forecasts_inherit_no_limit(tmp_path_factory) -> None:
 def test_constraint_infinite_constant_that_cannot_hold_is_an_error(tmp_path_factory, sense, value) -> None:
     with pytest.raises(FlexToolConfigError, match=rf"constraint '{FLOOR}', parameter 'constant'"):
         _steps(tmp_path_factory, f"inf_cnbad_{sense}_{value > 0}",
-               [["constraint", FLOOR, "sense", text(sense)], ["constraint", FLOOR, "constant", num(value)]],
+               [["constraint", FLOOR, "sense", b64(sense)], ["constraint", FLOOR, "constant", b64(value)]],
                FLOOR_CHAIN)
 
 
@@ -217,11 +209,11 @@ def test_investment_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
 
         return [["solve", INVEST_SOLVE, "invest_periods",
                  b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
-                ["unit", PLANT, "invest_method", text("invest_period")],
+                ["unit", PLANT, "invest_method", b64("invest_period")],
                 ["unit", PLANT, "invest_max_period", limit(INF, 300.0, 300.0)],
                 ["unit", PLANT, "invest_min_period", b64_map({"p2020": -INF if no_limit else 0.0, "p2025": 100.0,
                                                            "p2030": 100.0, "p2035": 100.0})],
-                ["group", "wind_coal", "invest_method", text("invest_period")],
+                ["group", "wind_coal", "invest_method", b64("invest_period")],
                 ["group", "wind_coal", "invest_max_period", limit(INF, 1.0e5, 1.0e5)],
                 ["group", "co2_limit", "co2_max_period",
                  b64_map({d: INF if no_limit and d == "p2025" else 1.0e9 for d in YEARS})],
@@ -249,12 +241,12 @@ def test_cumulative_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
     (max_flow_for_unconstrained_variables) without the cap, the cap itself with it."""
     def values(no_limit: bool) -> list:
         cap = b64_map({d: INF if no_limit and d == "p2030" else 1.0e5 for d in YEARS})
-        return [["unit", PLANT, "invest_method", text("cumulative_limits")],
+        return [["unit", PLANT, "invest_method", b64("cumulative_limits")],
                 ["unit", PLANT, "cumulative_max_capacity", cap],
-                ["group", "wind_coal", "invest_method", text("cumulative_limits")],
+                ["group", "wind_coal", "invest_method", b64("cumulative_limits")],
                 ["group", "wind_coal", "cumulative_max_capacity", cap],
-                ["unit", "wind_plant", "invest_method", text("cumulative_limits")],
-                ["unit", "wind_plant", "cumulative_max_capacity", num(INF)],
+                ["unit", "wind_plant", "invest_method", b64("cumulative_limits")],
+                ["unit", "wind_plant", "cumulative_max_capacity", b64(INF)],
                 ["unit", "wind_plant", "cumulative_min_capacity", b64_map(
                     {"p2020": -INF if no_limit else 0.0, "p2025": 100.0, "p2030": 100.0, "p2035": 100.0})]]
 
@@ -301,7 +293,7 @@ def test_huge_finite_limit_warns_once_and_is_kept(tmp_path_factory, coded_log) -
 # A solve step of new_stepduration that mixes inf and finite time steps: the step is inf, warned about once
 
 
-COARSE = [["solve", SOLVE, "new_stepduration", num(2.0)]]
+COARSE = [["solve", SOLVE, "new_stepduration", b64(2.0)]]
 
 
 def _instant_time_map_pair(first: float, second: float, other: float) -> list:
