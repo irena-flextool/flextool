@@ -443,8 +443,8 @@ def apply_direct_params_b(source: "InputSource",
         capped = getattr(flex_data, "group_d_co2_capped", None)
         if capped is not None:
             flex_data.group_d_co2_capped = without_no_limit_rows(capped, v, "upper")
-    # co2_max_total has no period axis (read from the emitted pdGroup slice); a total method without a value
-    # would leave the group without its cap.
+    # co2_max_total: _co2_carry.co2_totals_over_run (over the periods of the run, not of the solve); a total method without
+    # a value would leave the group without its cap.
     require_co2_cap_values(source, "co2_max_total", _CO2_MAX_TOTAL_METHOD)
 
     # ─── variable cost (Map period→time) ────────────────────────────────

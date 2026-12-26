@@ -9,7 +9,8 @@ further change of the same release is a row in a table or a part of its own.  No
 by ``db_migration``.
 
 ``commodity.price_ladder_cumulative`` takes a ladder per period too (:data:`V90_TYPES`), and its quantity is one total
-over the periods that a scenario solves: results change, marker ``cumulative_ladder_one_total``.
+over the periods that a scenario solves: results change, marker ``cumulative_ladder_one_total``.  ``group.co2_max_total``
+takes a period map too, the total up to the end of each period.
 
 The descriptions (:data:`V90_TEXTS`) follow the input checks: a 0 is a value, a cumulative maximum and a switched-on
 group limit must be given, ``rolling_duration`` is above 0."""
@@ -50,6 +51,7 @@ V90_TYPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("unit__inputNode", "other_operational_cost"): _TO_STOCHASTIC,
     ("unit__outputNode", "other_operational_cost"): _TO_STOCHASTIC,
     ("commodity", "price_ladder_cumulative"): ("2d_map", "3d_map"),
+    ("group", "co2_max_total"): ("float", "1d_map"),
 }
 
 #: The behaviour-change marker of the cumulative price ladders (W-0657): the quantity is one total.
@@ -177,6 +179,18 @@ V90_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
         "- Per period, it is the total **up to its end**.\n"
         "- `inf` means no limit.\n"
         "- Index: tier, value: price and quantity, optionally under period."),
+    ("group", "co2_max_total"): (
+        "[tCO2] Largest CO2 emissions of the group over the whole model horizon.\n"
+        "- **Works only** with a `co2_method` that has `total`.\n"
+        "- Each period counts its annual emissions times its **`years_represented`**.\n"
+        "- Rolling solves and chains **pass the remaining budget** on (`co2_max_nested_method`).\n"
+        "- Constant.",
+        "[tCO2] Largest CO2 emissions of the group over all the periods that the scenario solves.\n"
+        "- **Works only** with a `co2_method` that has `total`.\n"
+        "- Each period counts its annual emissions times its **`years_represented`**.\n"
+        "- Solves **share** the limit by years, and what is unused moves on.\n"
+        "- Per period, it is the total **up to its end**, and `inf` means no limit there.\n"
+        "- Constant or period."),
     ("solve", "rolling_duration"): _bullet(
         "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n",
         "", "- A value must be **above 0**.\n", "- Constant."),

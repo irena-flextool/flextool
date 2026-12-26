@@ -62,6 +62,24 @@ E.  *Fee* above the cap, settled once from what was emitted.
        the ladder: 0, not "no solution"; s3 4 480 / 13 140; 100 t, 500 CUR.
     5. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
 F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.
+G.  *A total per period*, from the start of the model to the end of the period.
+    1. p1 8 760, p2 21 900: 2 in p1, (21 900 − 8 760) / 13 140 = 1 in p2; (20 + 80) · 4 380 + (10 + 30) · 13 140 = 963 600 CUR, in one
+       solve or in two (438 000 and 525 600).  A tonne in p2 is worth 20, one in p1, which counts in both totals, 30.
+       ``clean`` 9 in p1: 0, then 21 900 / 13 140 = 5/3.  No total in p1 (``inf``): 4 and 1/3; as two solves, the total of p2
+       is divided between p1 and p2: 2 and 1.  p1 4 380, p2 17 520, rolls of 2 h: half of 4 380 → 0.5, 0.5, then 13 140 → 1.
+    2. Three periods, one solve each, totals 8 760 in p1, none in p2, 21 900 in p3, ``clean`` 9 in p1: 0; p2 8 760 + 3/6 ·
+       13 140 = 15 330 → 7/6; p3 6 570 → 1/2.
+    3. G1's totals with a fee of 25, ``clean`` 60 in p1: burning coal in p1 saves 50, so all 4 t there, 17 520, 8 760 above the
+       first total.  That excess is paid; it raises the second total too: 21 900 + 8 760 − 17 520 = 13 140 → 1 in p2, where a
+       tonne more saves 20 < 25.  Settled once: 8 760 t, 219 000 CUR, 2/5 on p1; the same in two solves.  (A fee at each total
+       would be paid twice.)
+    4. *cap_from_upper_level*: ``u`` {p1, p2} over ``d1`` {p1} and ``d2`` {p2}, totals 21 900 at the end of both, ``clean`` 40 and 60.
+       u keeps all for p2, 5/3.  d1 stays within p1's own total with 4 t (17 520), but the total of p2 has nothing unused in
+       the plan: 0, and d2 has the 5/3.
+    5. p2 with two forecasts that leave 1 and 1.6 MWh, a total of its own for ``p2_high``: p1 8 760, p2 21 900, p2_high 8 760.  p1
+       2; ``low`` 1; ``high`` 0.
+    6. The totals 13 140 and 21 900 of p2 and p1, listed in this order, and solves in this order: 1 in p2, 8 760 → 2 in p1.
+    7. Input errors: a total that falls; a solved period without one.  Without the errors: only p2 is solved, 5/3.
 """
 from __future__ import annotations
 
@@ -374,3 +392,86 @@ def test_the_price_of_a_period_is_that_of_the_solve_that_realized_it(tmp_path):
     prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_total_d_g.parquet")
     (column,) = [c for c in prices.columns if "co2g" in c]
     assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 0.0, "p2": 20.0})
+
+
+# ---------------------------------------------------------------------------
+# G. A total per period
+
+TOTALS = {"p1": 8760.0, "p2": 21900.0}
+
+
+@pytest.mark.parametrize("cap, clean_p1, rows, expected", [
+    (TOTALS, 9.0, {}, [{"p1": 0.0, "p2": 5.0 / 3.0}]), ({**TOTALS, "p1": float("inf")}, 40.0, {}, [{"p1": 4.0, "p2": THIRD}]),
+    ({"p1": 4380.0, "p2": 17520.0}, 40.0, lad.ROLLING, [{"p1": 0.5}, {"p1": 0.5}, {"p2": 1.0}])])
+def test_a_total_per_period(tmp_path, caplog, cap, clean_p1, rows, expected):
+    spec = _model(cap, solves=[("st", ["p1", "p2"], rows)], clean={"p1": clean_p1, "p2": 30.0})
+    assert _coal(spec, tmp_path) == [_approx(e) for e in expected]
+    assert lad._shared_lines(caplog) == []
+
+
+def test_a_total_per_period_is_the_same_in_one_solve_and_in_two_and_prices_each_period(tmp_path, caplog):
+    from tests.engine._unit_db import write_run_outputs
+
+    for name, solves, costs in (("one", None, [963_600.0]), ("two", lad.CHAIN, [438_000.0, 525_600.0])):
+        folder = tmp_path / name
+        steps = lad._run(_model(TOTALS, solves=solves), folder)
+        assert {p: v for step in steps.values() for p, v in _mwh(step).items()} == _approx({"p1": 2.0, "p2": 1.0})
+        assert [step.solution.obj for step in steps.values()] == pytest.approx(costs, rel=1e-9)
+        prices = pl.read_parquet(write_run_outputs(steps, folder / "w", "base", folder) / "co2_price_total_d_g.parquet")
+        (column,) = [c for c in prices.columns if "co2g" in c]
+        assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 30.0, "p2": 20.0})
+    assert lad._shared_lines(caplog) == []
+
+
+def test_a_period_without_a_total_shares_that_of_a_later_one(tmp_path, caplog):
+    assert _coal(_model({**TOTALS, "p1": float("inf")}, solves=lad.CHAIN), tmp_path / "two") == [
+        _approx({"p1": 2.0}), _approx({"p2": 1.0})]
+    each = [(f"s{p[1]}", [p], {}) for p in P3["periods"]]
+    assert _coal(_model({"p1": 8760.0, "p2": float("inf"), "p3": 21900.0}, solves=each,
+                        **{**P3, "clean": {**P3["clean"], "p1": 9.0}}), tmp_path / "three") == [
+        _approx({"p1": 0.0}), _approx({"p2": 7.0 / 6.0}), _approx({"p3": 0.5})]
+    lines = [line.split("each at most: ")[1] for line in lad._shared_lines(caplog)]
+    assert [line.split(" ('co2g')")[0] for line in lines] == [
+        "of the total of p2: s1 40 %, s2 100 %", "of what the total of p3 adds to that of p1: s2 50 %, s3 100 %"]
+
+
+@pytest.mark.parametrize("solves", [None, lad.CHAIN])
+def test_a_tonne_above_two_totals_pays_the_fee_once(tmp_path, solves):
+    steps = lad._run(_model(TOTALS, fee=25.0, solves=solves, clean={"p1": 60.0, "p2": 30.0}), tmp_path)
+    assert {p: v for step in steps.values() for p, v in _mwh(step).items()} == _approx({"p1": 4.0, "p2": 1.0})
+    assert _settled(tmp_path) == {("1", "p1"): pytest.approx((3504.0, 87600.0)), ("1", "p2"): pytest.approx((5256.0, 131400.0))}
+
+
+def test_a_plan_is_followed_within_every_total_that_it_counts_in(tmp_path):
+    upper = {"realized_periods": None, "_contains": ["d1", "d2"], "plans_to_lower_solve_periods": b64(["p1", "p2"])}
+    solves = [("u", ["p1", "p2"], upper), ("d1", ["p1"], lad.ROLLING), ("d2", ["p2"], lad.ROLLING)]
+    assert _coal(_model({"p1": CAP, "p2": CAP}, nested=True, solves=solves, clean={"p1": 40.0, "p2": 60.0}), tmp_path) == [
+        _approx({"p1": 0.0, "p2": 5.0 / 3.0}), *[_approx({"p1": 0.0})] * 2, _approx({"p2": 5.0 / 3.0})]
+
+
+def test_a_forecast_with_a_total_of_its_own(tmp_path):
+    entities, values, rows = lad._forecasts()
+    spec = _model({**TOTALS, "p2_high": 8760.0}, steps=6, extra=(entities, values), solves=[("st", ["p1", "p2"], rows)])
+    assert _coal(lad._with_wind(spec), tmp_path) == [_approx({"p1": 2.0, "p2_high": 0.0, "p2_low": 1.0})]
+
+
+def test_the_totals_are_in_the_order_of_time(tmp_path):
+    assert _coal(_model({"p2": 13140.0, "p1": 21900.0}, solves=lad.CHAIN[::-1]), tmp_path) == [
+        _approx({"p2": 1.0}), _approx({"p1": 2.0})]
+
+
+@pytest.mark.parametrize("cap, message", [
+    ({"p1": 21900.0, "p2": 8760.0}, "the total falls from 21900 \\(p1\\) to 8760 \\(p2\\)"),
+    ({"p1": 21900.0}, "'co2_max_total' .*: no total for period 'p2'")])
+def test_a_total_that_falls_or_is_missing_is_an_input_error(tmp_path, cap, message):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError, match=message):
+        _coal(_model(cap), tmp_path)
+
+
+def test_the_total_of_a_period_that_is_not_solved_has_no_effect(tmp_path):
+    spec = _model({"p1": 1.0, "p2": 21900.0}, solves=[("s2", ["p2"], {})])
+    spec["entities"].append(["solve", "other", None])   # p1 is a period of the database
+    spec["parameter_values"].append(["solve", "other", "period_timeset", lad._period_timesets(p1="ts_p1"), "init"])
+    assert _coal(spec, tmp_path) == [_approx({"p2": 5.0 / 3.0})]

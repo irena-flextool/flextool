@@ -75,20 +75,27 @@ def load_co2_rolling_carry(provider: "object | None"):
 
 
 def co2_totals_over_run(flex_data, provider) -> None:
-    """``p_co2_max_total`` ``(g, d)``: the total of each capped group up to the end of period d, the last one that the run
-    solves; and ``co2_period_order`` ``(g, d)``: the periods of the run in the order of time
-    (``_total_periods.period_order``)."""
-    from flextool.engine.preprocess._total_periods import period_order, solve_periods
+    """``p_co2_max_total`` ``(g, d)``: the total of each capped group up to the end of period d.  One number stands at the last
+    period that the run solves; a period map gives the total of each period (that of a period that the run does not solve stays
+    and has no effect, ``inf`` is none).  And ``co2_period_order`` ``(g, d)``: the periods of the run in the order of time, per
+    group: where the solves do not tell it, the group's own map does (``_total_periods.period_order``)."""
+    from flextool.engine.preprocess._total_periods import co2_totals_given, period_order, solve_periods
 
     capped, cap = flex_data.group_co2_max_total, flex_data.p_co2_max_total
     if capped is None or capped.height == 0 or cap is None:
         return
     if flex_data.run_periods is None:
         raise ValueError("co2_max_total needs the periods of the run (_period_reach.run_periods_reached).")
-    order = period_order(flex_data.run_periods["d"].to_list(), solve_periods(provider))
-    groups = capped.select("g").unique().sort("g")
-    flex_data.co2_period_order = groups.join(pl.DataFrame({"d": order}, schema={"d": pl.Utf8}), how="cross")
-    flex_data.p_co2_max_total = Param(("g", "d"), cap.frame.select("g", d=pl.lit(order[-1]), value="value"))
+    run, solves, given = flex_data.run_periods["d"].to_list(), solve_periods(provider), co2_totals_given(provider)
+    order: list[tuple[str, str]] = []
+    totals: list[tuple[str, str, float]] = []
+    for g in sorted(capped["g"].cast(pl.Utf8).unique()):
+        periods = period_order(run, solves, [d for d in given[g] if d is not None])
+        order += [(g, d) for d in periods]
+        totals += [(g, periods[-1] if d is None else d, total) for d, total in given[g].items()]
+    flex_data.co2_period_order = pl.DataFrame(order, schema={"g": pl.Utf8, "d": pl.Utf8}, orient="row")
+    flex_data.p_co2_max_total = Param(("g", "d"), pl.DataFrame(
+        totals, schema={"g": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}, orient="row"))
 
 
 def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None]":

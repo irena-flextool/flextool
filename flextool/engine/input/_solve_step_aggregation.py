@@ -148,6 +148,7 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("group", "capacity_margin_absolute"),
     ("group", "capacity_margin_relative"),
     ("group", "co2_max_period"),
+    ("group", "co2_max_total"),
     ("group", "fee_above_co2_max_period"),
     ("group", "fee_above_co2_max_total"),
     ("group", "cumulative_max_capacity"),

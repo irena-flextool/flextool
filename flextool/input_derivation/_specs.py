@@ -844,6 +844,7 @@ _PARAMETER_SPECS: list[dict] = [
     # --- pdt_group (time maps) ---
     {
         "cl_pars": [("group", "co2_max_period"),
+                    ("group", "co2_max_total"),
                     ("group", "co2_price"),
                     ("group", "inertia_limit"),
                     ("group", "invest_max_period"),

@@ -2,7 +2,7 @@
 cumulative price ladder and the CO2 cap ``co2_max_total``.  And the notice that a ladder's quantity is one total (W-0657,
 an upgraded database).
 
-Such a limit is a total over periods: one number over all the periods that the run solves, a quantity per period over the
+Such a limit is a total over periods: one number over all the periods that the run solves, a total per period over the
 period and those before it that have no total of their own.  A solve that does not reach
 all of these periods may use the part of the ones reached so far, by the years they represent, less what earlier solves
 used (``model._run_totals``).  That is a choice FlexTool makes for the user, so the run
@@ -13,13 +13,14 @@ total over time: no warning.  Nor does a solve count that takes its CO2 limit fr
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess._total_periods import listed_periods, period_order, stretch_shares
+from flextool.engine.preprocess._total_periods import co2_totals_given, listed_periods, period_order, stretch_shares
 from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 
 _ON_LADDER = "solve_data/commodity_with_ladder_cumulative"
@@ -49,12 +50,18 @@ def co2_total_groups(provider) -> list[str]:
     return sorted(capped.join(members, on="group", how="semi")["group"].cast(pl.Utf8).unique())
 
 
-def _finite_co2_totals(provider, groups: Sequence[str]) -> list[str]:
-    """The *groups* with a finite ``co2_max_total``."""
-    params = provider.get("input/p_group")
-    value = pl.col("p_group").cast(pl.Float64, strict=False)
-    return sorted(params.filter((pl.col("groupParam") == "co2_max_total") & pl.col("group").is_in(groups) & value.is_finite()
-                                )["group"].unique())
+def _limited_groups(provider) -> dict[str, tuple[pl.DataFrame, list[str]]]:
+    """``{group: ([period, tier] of its finite totals, the periods of its own map)}`` of :func:`co2_total_groups`; a null
+    period for one number, the tier empty (the form of a ladder's totals)."""
+    given = co2_totals_given(provider)
+    out = {}
+    for group in co2_total_groups(provider):
+        totals = given.get(group, {})
+        finite = [(period, "") for period, total in totals.items() if math.isfinite(total)]
+        if finite:
+            out[group] = (pl.DataFrame(finite, schema={"period": pl.Utf8, "tier": pl.Utf8}, orient="row"),
+                          [period for period in totals if period is not None])
+    return out
 
 
 @dataclass(frozen=True)
@@ -173,10 +180,9 @@ def report_divided_totals(period_hours: Mapping[str, Mapping[str, PeriodHours]],
         limits += [("price_ladder_cumulative quantity", commodity, tiers,
                     period_order(list(years), solves, listed_periods(provider, commodity)), reaches)
                    for (commodity,), tiers in limited.group_by("commodity", maintain_order=True)]
-    one_number = pl.DataFrame({"period": [None], "tier": [""]}, schema={"period": pl.Utf8, "tier": pl.Utf8})
-    limits += [("co2_max_total", group, one_number, period_order(list(years), solves),
+    limits += [("co2_max_total", group, totals, period_order(list(years), solves, listed),
                 own_limit if group in plan_groups(provider) else reaches)
-               for group in _finite_co2_totals(provider, co2_total_groups(provider))]
+               for group, (totals, listed) in _limited_groups(provider).items()]
     # {(what, the console text): {commodity or group: the debug text}}
     lines: dict[tuple[str, str], dict[str, str]] = {}
     for what, name, totals, order, sharing in limits:

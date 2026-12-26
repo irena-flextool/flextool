@@ -64,7 +64,8 @@ per period too.  No value changes; for what changes in the results, see the firs
     under one upper solve, keeps its results.
   - Solves that hold only some of the scenario's periods no longer stop the run.  They share the cap by
     `years_represented`, what one solve leaves unused moves on to the next, and the run log says which part each solve may
-    use at most (W-0408).  A solve that must emit more than its part has no solution; the message says what to do.
+    use at most (W-0408).  A solve that must emit more than its part has no solution: give the cap per period, a new form,
+    or a fee.
   - Time that `rolling_duration` cuts off keeps no part of the cap, so such a run may emit more than before.
   - `co2_price_total_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
     every period showed the price of the last roll or solve.
@@ -405,6 +406,10 @@ per period too.  No value changes; for what changes in the results, see the firs
   quantity is then the total from the start of the model to the end of that period, so more of a resource can be
   revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and
   so is a solved period without a ladder.
+- `co2_max_total` takes a period map too, also in Excel: the total from the start of the model to the end of each period, as
+  the quantity of a cumulative price ladder.  A constant stays one total for all periods, and `inf` sets no total at the end
+  of a period.  A total that falls from one period to the next is an input error, and so is a solved period without a
+  value.  `fee_above_co2_max_total` is paid once, on the largest excess over any of the totals.
 - Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a
   comparison of four scenarios in 36 s instead of 41 s.  Each plot is computed once, for the image file and the
   result viewer alike.

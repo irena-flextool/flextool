@@ -1,5 +1,5 @@
 """Map keys of period-axis parameters that are not periods (items 46 / 65), the profile period maps the model
-cannot read (items 73, 223) and the per-period price ladders without a period of the solves that run.
+cannot read (items 73, 223) and the per-period price ladders and CO2 totals without a period of the solves that run.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -12,6 +12,7 @@ import re
 from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
 from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.preprocess._co2_methods import CO2_MAX_TOTAL_METHODS
 from flextool import run_warnings
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.spinedb_backend._time_series_maps import stored_as_time_series
@@ -240,7 +241,13 @@ def _ladder_periods(raw: bytes) -> set[str] | None:
 
 #: The ladders whose per-period value must cover the periods of the solves that run.  Each is read by the
 #: ``price_method`` of its own name.
-_PRICE_LADDERS = (("commodity", "price_ladder_annual"), ("commodity", "price_ladder_cumulative"))
+#: ``{parameter: (the method parameter of its class, the methods that read it)}`` whose period maps need every period of the
+#: solves that run.
+_EVERY_PERIOD: dict[tuple[str, str], tuple[str, frozenset[str]]] = {
+    ("commodity", "price_ladder_annual"): ("price_method", frozenset({"price_ladder_annual"})),
+    ("commodity", "price_ladder_cumulative"): ("price_method", frozenset({"price_ladder_cumulative"})),
+    ("group", "co2_max_total"): ("co2_method", CO2_MAX_TOTAL_METHODS),
+}
 
 
 _PERIOD_KEY_HEADER = "Map keys that are not periods of any solve in the database:\n  "
@@ -294,7 +301,9 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     * ``commodity.price_ladder_annual`` / ``price_ladder_cumulative`` per period on a commodity whose ``price_method``
       selects it: a period of the solves that run (:func:`_used_solve_periods`) without a ladder → error
       (a tier is sold only in the periods that list it, so the commodity could not be bought there; a stochastic
-      branch period takes its anchor's ladder).
+      branch period takes its anchor's ladder);
+    * ``group.co2_max_total`` per period on a group whose ``co2_method`` caps the total: likewise (a total that is left out
+      could mean none, or that of the period before).
 
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
     (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,
@@ -305,7 +314,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     ``time_vocab``: :func:`_scenario_time_vocab` of ``src`` when the caller has it (``input_derivation.run``),
     so the scenario's periods and timelines are not read twice.  The error lists the keys that are not periods
     (header :data:`_PERIOD_KEY_HEADER`, then the ``periods_available`` hint), the maps of the wrong kind
-    (:data:`_PERIOD_SHAPE_HEADER`) and the ladders without a period (:data:`_PERIOD_GAP_HEADER`) as blocks.
+    (:data:`_PERIOD_SHAPE_HEADER`) and the ladders and totals without a period (:data:`_PERIOD_GAP_HEADER`) as blocks.
     """
     if time_vocab is None:
         time_vocab = _scenario_time_vocab(src)
@@ -328,9 +337,9 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     errors: list[str] = []      # keys that are no period (depend on the universe)
     shape_errors: list[str] = []  # time steps and numbers (always errors)
     unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
-    gap_errors: list[str] = []  # per-period price ladders without a period of the solves that run
-    price_methods: dict[str, str] | None = None  # of the commodities, read at the first price ladder
-    ladder_seen: dict[bytes, set[str] | None] = {}
+    gap_errors: list[str] = []  # per-period price ladders and totals without a period of the solves that run
+    methods: dict[tuple[str, str], dict[str, str]] = {}  # of the entities, read at the first value that needs them
+    given_seen: dict[bytes, set[str] | None] = {}
     for (cls, par), takes_time in sorted(_period_axis_params().items()):
         shapes = PARAM_ALLOWED_SHAPES.get((cls, par), ())
         if Shape.MAP_PERIOD_LOAD in shapes:
@@ -386,23 +395,28 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
             if finding is False:
                 finding = seen[cache_key] = _period_key_finding(raw, takes_time, universe, timesteps, timesteps_b,
                                                                    step_forms, ladder, period_time)
-            if (cls, par) in _PRICE_LADDERS:
-                if price_methods is None:
-                    price_methods = {byname[0]: method for byname, method
-                                     in _str_values(src, "commodity", "price_method").items()}
-                if price_methods.get(pv["entity_byname"][0]) == par:
-                    if raw not in ladder_seen:
-                        ladder_seen[raw] = _ladder_periods(raw)
-                    if ladder_seen[raw] is not None:
+            if (cls, par) in _EVERY_PERIOD:
+                method, readers = _EVERY_PERIOD[(cls, par)]
+                if (cls, method) not in methods:
+                    methods[(cls, method)] = {byname[0]: value for byname, value in _str_values(src, cls, method).items()}
+                if methods[(cls, method)].get(pv["entity_byname"][0]) in readers:
+                    if raw not in given_seen:
+                        given_seen[raw] = _ladder_periods(raw) if ladder else set(_value_levels(json.loads(raw))[0][1])
+                    if given_seen[raw] is not None:
                         if solve_periods is None:
                             solve_periods = _used_solve_periods(src)
-                        missing = sorted(solve_periods - ladder_seen[raw])
-                        if missing:
+                        missing = sorted(solve_periods - given_seen[raw])
+                        at = f"for period{'' if len(missing) == 1 else 's'} {_shown(missing)}"
+                        if missing and ladder:
                             gap_errors.append(
-                                f"{where}: no ladder for period{'' if len(missing) == 1 else 's'} {_shown(missing)}, "
+                                f"{where}: no ladder {at}, "
                                 "where the solves that run need one (a tier is sold only in the periods that list "
                                 "it). Give a ladder for every period, or a two-level ladder (tier → price, "
                                 "quantity) for all periods.")
+                        elif missing:
+                            gap_errors.append(
+                                f"{where}: no total {at}, where the solves that run need one. Give each period the total from "
+                                "the start of the model to its end, or inf for none there; or one number for the whole model.")
             if finding is None:
                 continue
             code, keys, bad = finding

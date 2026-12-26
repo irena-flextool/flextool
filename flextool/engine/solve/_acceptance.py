@@ -252,7 +252,7 @@ _LADDER_HINT = (
 #: Added to the hint when the model has a cap on the total CO2 emissions (a row of ``co2_max_total``).
 _CO2_TOTAL_HINT = (
     "The CO2 cap co2_max_total is such a constraint: a roll, or one of several solves, may use only its share of the cap. "
-    "Give one solve all the periods, or give the cap a fee_above_co2_max_total."
+    "Give the cap per period, or one solve all the periods, or the cap a fee_above_co2_max_total."
 )
 
 

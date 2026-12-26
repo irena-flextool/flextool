@@ -148,8 +148,8 @@ class FlexData:
     # (set materialised in ``solve_data/group_co2_max_total.csv``).  LHS sums
     # across (d, t); RHS is the per-group ``p_group[g, 'co2_max_total']``
     # scalar (in tonnes).  See .mod:4019-4055 for the legacy formulation.
-    # p_co2_max_total stands at the last period of the run (a total up to the end of that period), co2_period_order gives
-    # the periods of the run in the order of time (_co2_carry.co2_totals_over_run).
+    # p_co2_max_total[g, d] is the total from the start of the run up to the end of d: one number stands at the last period
+    # of the run.  co2_period_order gives the periods of the run in the order of time (_co2_carry.co2_totals_over_run).
     group_co2_max_total: pl.DataFrame | None = None              # (g,)
     flow_from_co2_capped_total: pl.DataFrame | None = None       # eff partition
     flow_from_co2_capped_total_noEff: pl.DataFrame | None = None # noEff partition

@@ -51,8 +51,8 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_134_split_44_dual_1_time_only_85_period_only_3_period_ladder_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 134
+def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 135
     # 44 dual-axis: 43 with the full 2-D shape (36 of the other classes, incl. node.energy_margin_adder, which has no
     # time-only map, the user-constraint fee_above / fee_below and constant (time shapes on window_total), the
     # flow-group max_window_flow / min_window_flow, fee_above_max_instant_flow / fee_below_min_instant_flow and the
@@ -77,14 +77,15 @@ def test_count_is_134_split_44_dual_1_time_only_85_period_only_3_period_ladder_1
     # 1 time-only: the per-timestep weight map of a timeset.
     time_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_TIME}}
     assert time_only == {("timeset", "timeset_weights")}
-    # 85 period-only: 65 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative,
+    # 86 period-only: 66 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative,
+    # co2_max_total,
     # unit__inputNode.startup_energy, node.storage_nested_shortfall_penalty, node / group storage_balance_window,
     # storage_max_advance_time and storage_max_delay_time, flowGroup.flow_window, constraint.constraint_window and the
     # entities' lifetime_technical / payback_time / discount_rate / life_extension_cost / life_extension_years) + the
     # 18 + 2 storage ones: exactly {SCALAR, MAP_PERIOD}.
     period_only = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                    if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD}}
-    assert len(period_only) == 85
+    assert len(period_only) == 86
     assert {(c, p) for c in ("node", "group") for p in ("storage_balance_window", "storage_max_advance_time",
                                                        "storage_max_delay_time")} <= period_only
     assert {("flowGroup", "flow_window"), ("constraint", "constraint_window")} <= period_only
