@@ -61,7 +61,7 @@ _WHOLE: tuple[str, ...] = (
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",
     "ci_ladder_cumulative", "commodity__tier_ann", "commodity__tier_cum", "p_ladder_ann_price",
     "p_ladder_ann_quantity", "p_ladder_cum_price", "p_ladder_cum_quantity", "p_commodity_unitsize", "p_f_d_k",
-    "p_ladder_cum_realized_mwh", "p_ladder_cum_realized_represented", "ladder_run_periods",
+    "p_ladder_cum_realized_mwh", "p_ladder_cum_realized_represented", "run_periods",
     "ladder_period_order",
 )
 

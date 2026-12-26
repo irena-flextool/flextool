@@ -7,7 +7,7 @@ all of these periods may use the part of the ones reached so far, by the years t
 bought (``model._commodity_ladder._eq_tier_cap_cumulative``).  That is a choice FlexTool makes for the user, so the run
 log says once, before the first solve, how much each solve may use at most: the largest part that one of its rolls and
 instances gets, by the numbers the rows themselves take (``_period_reach.share_reached``,
-``_ladder_periods.stretch_shares``).  A rolling or nested solve that reaches every period in its last roll only paces the
+``_total_periods.stretch_shares``).  A rolling or nested solve that reaches every period in its last roll only paces the
 total over time, as ``co2_max_total`` does: no warning.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import polars as pl
 
-from flextool.engine.preprocess._ladder_periods import listed_periods, period_order, stretch_shares
+from flextool.engine.preprocess._total_periods import listed_periods, period_order, stretch_shares
 from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 
 _ON_LADDER = "solve_data/commodity_with_ladder_cumulative"

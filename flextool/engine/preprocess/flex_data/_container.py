@@ -844,8 +844,8 @@ class FlexData:
     # The periods of the run, whether or not this solve holds them: the years each represents, the share of its hours
     # reached by this solve and the earlier ones, and what this solve's own purchase there counts for (1; 0 where it holds
     # realized hours again; less in a period that others have begun) (_period_reach.run_periods_reached).
-    ladder_run_periods: pl.DataFrame | None = None               # (d, years, reached, weight)
-    # The same periods per commodity in the order of time, the order of its totals (_ladder_periods.period_order).
+    run_periods: pl.DataFrame | None = None               # (d, years, reached, weight)
+    # The same periods per commodity in the order of time, the order of its totals (_total_periods.period_order).
     ladder_period_order: pl.DataFrame | None = None              # (c, d)
 
     # ─── Stochastic / multi-branch operational data ──────────────────────

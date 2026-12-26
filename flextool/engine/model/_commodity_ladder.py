@@ -6,7 +6,7 @@ limit each tier per period (annual) or over the periods of the run (cumulative),
 tier, weighted by the branch weight of the period in stochastic solves.  The forecast branch periods of a
 stochastic solve use the ladder of their anchor period.  The single commodity price term in
 model/core/ skips these commodities.  Earlier solves of a run enter through the share of each period's hours
-reached so far (f_d_k, ladder_run_periods) and the tier MWh they already bought.
+reached so far (f_d_k, run_periods) and the tier MWh they already bought.
 """
 
 from __future__ import annotations
@@ -19,10 +19,10 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Expr
 
 from flextool.engine.model._common import (
-    _has_rows, _period_branch_pairs, branch_periods_inherit, d_period_path, leaf_rows, on_paths, path_rows,
+    _has_rows, branch_periods_inherit, d_period_path, on_paths, path_rows,
 )
+from flextool.engine.model._run_totals import open_totals, represented_weights, total_rows
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
-from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._provider_io import _provider_column, _provider_get
 from flextool.engine.preprocess.params._branch import branch_anchor_pairs, inherit_anchor_period
 
@@ -190,14 +190,14 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
 
 
 def over_run_periods(flex_data, provider) -> None:
-    """The cumulative ladders over the periods of the run: ladder_run_periods and ladder_period_order, and p_ladder_cum_price
+    """The cumulative ladders over the periods of the run: run_periods and ladder_period_order, and p_ladder_cum_price
     / p_ladder_cum_quantity ``(c, i, d)`` of the commodities whose price_method selects them.
 
     A ladder per period gives tier i's price in period d and its total up to the end of d (rows of a period that the
     run does not solve stay and have no effect).  A ladder without a period has one price, for every period of the run,
     and one quantity for all of them: a total at the last one.  The order of the periods is that of time
-    (``_ladder_periods.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
-    from flextool.engine.preprocess._ladder_periods import listed_periods, period_order, solve_periods
+    (``_total_periods.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
+    from flextool.engine.preprocess._total_periods import listed_periods, period_order, solve_periods
     from flextool.engine.preprocess._period_reach import run_periods_reached
 
     selected = getattr(flex_data, "commodity_with_ladder_cumulative", None)
@@ -205,7 +205,7 @@ def over_run_periods(flex_data, provider) -> None:
     flex_data.p_ladder_cum_price = flex_data.p_ladder_cum_quantity = None
     if not _has_rows(selected) or price is None:
         return
-    flex_data.ladder_run_periods = run = run_periods_reached(provider)
+    flex_data.run_periods = run = run_periods_reached(provider)
     if run is None or run.height == 0:
         raise ValueError("_commodity_ladder: a cumulative price ladder needs the periods of the run "
                          "(_period_reach.run_periods_reached).")
@@ -442,26 +442,6 @@ def _eq_tier_cap_annual(b: _Build) -> None:
     )
 
 
-def _branch_anchors(d) -> dict[str, str]:
-    """``{forecast branch period: its period}``."""
-    pairs = _period_branch_pairs(d)
-    return dict(pairs.select(pl.col("br", "anchor").cast(pl.Utf8)).iter_rows()) if pairs is not None else {}
-
-
-def _represented_weights(d, periods: "list[str]") -> dict[str, float]:
-    """``{d: years_represented[d] / period_share[d]}``: the MWh of real years that one MWh of the period's solved steps
-    stands for, as ``co2_max_total`` weighs emissions.  A forecast branch period has its period's share and years unless
-    it has its own."""
-    def values(param) -> dict[str, float]:
-        rows = branch_periods_inherit(d, param.frame.select("d", "value"), ())
-        return dict(rows.select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows())
-
-    share = values(d.p_period_share)
-    years = getattr(d, "p_years_represented_d", None)
-    years = values(years) if years is not None else {}
-    return {p: years.get(p, 1.0) / share[p] for p in periods}
-
-
 def _finite_totals(d) -> dict[tuple[str, str], dict[str, float]]:
     """``{(c, i): {period: Q[c, i, d]}}``: the finite totals of the tiers bought in this solve."""
     out: dict[tuple[str, str], dict[str, float]] = {}
@@ -486,22 +466,11 @@ def _represented_purchases(d) -> dict[tuple[str, str], dict[str, float]]:
     return out
 
 
-def _remaining_totals(limits: "list[tuple[int, float]]", periods: "list[str]", years: "dict[str, float]",
-                      reached: "dict[str, float]", bought: "dict[str, float]", held: "set[int]") -> dict[int, float]:
-    """``{k: max(0, A_k − Σ_{d ≤ k} R[d])}`` of one tier, for the positions k of its totals that get a row in this
-    solve (the EQ. header of :func:`_eq_tier_cap_cumulative`).  *periods*: those of the run in the order of the
-    ladder; *limits* ``(k, Q_k)`` in that order; *bought* ``{period: R}``; *held*: the positions of the periods in which
-    this solve's purchases count."""
-    from flextool.engine.preprocess._ladder_periods import stretch_shares
-
-    out: dict[int, float] = {}
-    allowed, previous, start = 0.0, 0.0, 0
-    for (k, total), share in zip(limits, stretch_shares([k for k, _total in limits], periods, years, reached)):
-        allowed += (total - previous) * share
-        if min(held) <= k and any(j in held or periods[j] in bought for j in range(start, k + 1)):
-            out[k] = max(0.0, allowed - sum(bought.get(periods[j], 0.0) for j in range(k + 1)))
-        previous, start = total, k + 1
-    return out
+def _falling_quantity(key: tuple[str, ...], before: tuple[str, float], after: tuple[str, float]) -> str:
+    """The message of a tier whose quantity falls from one period to a later one."""
+    return (f"commodity '{key[0]}', parameter 'price_ladder_cumulative': the quantity of tier '{key[1]}' falls from "
+            f"{before[1]:g} ({before[0]}) to {after[1]:g} ({after[0]}). A quantity per period is the total from the start "
+            "of the model to the end of that period, so it cannot fall. For a quantity per year use price_ladder_annual.")
 
 
 def _eq_tier_cap_cumulative(b: _Build) -> None:
@@ -513,15 +482,9 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     order: dict[str, list[str]] = {}
     for c, period in d.ladder_period_order.select(pl.col("c", "d").cast(pl.Utf8)).iter_rows():
         order.setdefault(c, []).append(period)
-    position = {c: {p: k for k, p in enumerate(periods)} for c, periods in order.items()}
-    years, reached = (dict(d.ladder_run_periods.select(pl.col("d").cast(pl.Utf8), col).iter_rows())
-                      for col in ("years", "reached"))
-    anchor = _branch_anchors(d)
     sold = d.cndi_ladder_cum.select(pl.col("c", "i", "d").cast(pl.Utf8)).unique().sort("c", "i", "d")
-    left = dict(d.ladder_run_periods.select(pl.col("d").cast(pl.Utf8), "weight").iter_rows())
-    weight = {p: w * left[anchor.get(p, p)] for p, w in _represented_weights(d, sorted(set(sold["d"]))).items()}
     # A purchase in a period of weight 0 counts nothing: no term.
-    weight = {p: w for p, w in weight.items() if w > 0.0}
+    weight = represented_weights(d, sorted(set(sold["d"])))
     if not weight:
         return
     largest = max(weight.values())
@@ -534,7 +497,7 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     #     a later one in which an earlier solve bought (, leaf ∈ d_leaf when v_trade spans >1 leaf)
     #   w[d] = years_represented[d] / period_share[d] · weight[d];  W = max w[d] over the solve's periods (no rows when
     #     it is 0)
-    #   weight[d], reached[d] (ladder_run_periods; _period_reach.share_reached), of the hours of period d: H those that
+    #   weight[d], reached[d] (run_periods; _period_reach.share_reached), of the hours of period d: H those that
     #   the run realizes, B those realized before this solve, h those that this solve holds, L those of its complete
     #   solve, O the part of L that no earlier solve realized;  a solve that realizes the plan of others (of a stochastic
     #   solve, of the earlier stages of a market design) has reached at least what they had
@@ -545,7 +508,7 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     #                                                                             reached (B + (H − B) · h / O) / H
     #   A[c,i,D_k] = Σ_{j ≤ k} (Q[c,i,D_j] − Q[c,i,D_{j−1}]) · F_j;  the stretch j: the periods after D_{j−1} up to D_j
     #   F_j = Σ_{d ∈ stretch j} years[d] · reached[d] / Σ_{d ∈ stretch j} years[d]     (1 when the years add up to 0)
-    #     over the periods of the run (ladder_run_periods), whether or not this solve holds them
+    #     over the periods of the run (run_periods), whether or not this solve holds them
     #   R[c,i,d] = MWh of tier i that earlier solves realized in d, times the w[d] of the solve that realized it
     # Up to the end of period D (the row's index), tier i sells at most its total: a ladder per period gives the total
     # of each period, one number for the whole run stands at the last period that the run solves.  A purchase counts for
@@ -575,63 +538,25 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
                 f"_commodity_ladder: the realized purchases of commodity {c!r}, tier {i!r} have no years_represented / "
                 "period_share weighted value ('represented' of the carrier cumulative_commodity); the remaining total "
                 "cannot be computed.")
-    d_leaf = getattr(d, "d_leaf", None)
-    paths: dict[str, set[str]] = {}
-    if _has_rows(d_leaf):
-        for p, leaf in d_leaf.select(pl.col("d", "leaf").cast(pl.Utf8)).iter_rows():
-            if p in weight:
-                paths.setdefault(leaf, set()).add(p)
-    # {(c, i, D, leaf): right-hand side}, by the totals of the path's own branch periods.
-    remaining: dict[tuple[str, str, str, str], float] = {}
-    for leaf, on_path in sorted(paths.items() or {"": set(weight)}.items()):
-        for (c, i), tier in totals.items():
-            names = order[c]
-            held = {position[c][anchor.get(p, p)] for p in weight}
-            label = {position[c][anchor[p]]: p for p in on_path if p in anchor}
-            limits = [(k, tier[key]) for k, p in enumerate(names) if (key := label.get(k, p)) in tier]
-            for (k0, q0), (k1, q1) in zip(limits, limits[1:]):
-                if q1 < q0:
-                    raise FlexToolConfigError(
-                        f"commodity '{c}', parameter 'price_ladder_cumulative': the quantity of tier '{i}' falls from "
-                        f"{q0:g} ({label.get(k0, names[k0])}) to {q1:g} ({label.get(k1, names[k1])}). A quantity per "
-                        "period is the total from the start of the model to the end of that period, so it cannot fall. "
-                        "For a quantity per year use price_ladder_annual.")
-            for k, left in _remaining_totals(limits, names, years, reached, bought.get((c, i), {}), held).items():
-                remaining[c, i, names[k], leaf] = left / largest
-    sold_in: dict[tuple[str, str], list[str]] = {}
+    limits = {total: max(0.0, total.allowed - sum(bought.get(total.key, {}).get(p, 0.0) for p in total.periods)) / largest
+              for total in open_totals(d, totals, order, weight, bought, _falling_quantity)}
+    sold_in: dict[tuple[str, ...], list[str]] = {}
     for c, i, p in sold.iter_rows():
         if p in weight:
             sold_in.setdefault((c, i), []).append(p)
-    terms = [(c, i, last, p) for c, i, last in dict.fromkeys(key[:3] for key in remaining)
-             for p in sold_in.get((c, i), ()) if position[c][anchor.get(p, p)] <= position[c][last]]
-    if not terms:
+    dtypes = {k: b.v_trade.frame.schema[k] for k in ("c", "i")}
+    if (rows := total_rows(d, b.v_trade, dtypes, order, sold_in, limits)) is None:
         return
-    schema = b.v_trade.frame.schema
-    dims = ["c", "i", "d_last"]
-    cast = [pl.col("c").cast(schema["c"]), pl.col("i").cast(schema["i"]), pl.col("d_last").cast(schema["d"])]
-    cells = pl.DataFrame(terms, schema=[*dims, "d"], orient="row").with_columns(*cast, pl.col("d").cast(schema["d"]))
-    is_path, over, mask = leaf_rows(cells, tuple(dims), b.v_trade, d_leaf)
-    if is_path and (lost := set(weight) - set().union(*paths.values())):
-        raise ValueError(f"_commodity_ladder: period(s) {sorted(lost)} of the solve lie on no scenario path (d_leaf); "
-                         "the lineage frames are incomplete.")
-    cap = pl.DataFrame([(*key, left) for key, left in remaining.items()], schema=[*dims, "leaf", "value"],
-                       orient="row").with_columns(*cast)
-    if is_path:
-        # A path whose own ladder sets no total at the end of the period has no row there.
-        dims.append("leaf")
-        cap = cap.with_columns(pl.col("leaf").cast(over.schema["leaf"])).join(over, on=dims, how="semi")
-        mask = mask.join(cap, on=dims, how="semi")
-    else:
-        cap = cap.unique(subset=dims, keep="first", maintain_order=True).join(over, on=dims, how="semi")
+    is_path, dims, cells, cap = rows
     factor = {p: w / largest for p, w in weight.items()}
-    cells = mask.select(*dims, "d", value=pl.col("d").cast(pl.Utf8).replace_strict(factor, return_dtype=pl.Float64))
+    cells = cells.with_columns(value=pl.col("d").cast(pl.Utf8).replace_strict(factor, return_dtype=pl.Float64))
     b.m.add_cstr(
         "ladder_tier_cap_cumulative_roll_path" if is_path else "ladder_tier_cap_cumulative_roll",
         over      = cap.select(dims),
         sense     = "<=",
         lhs_terms = {"trade": Sum(b.v_trade * _commodity_unitsize_param(d) * Param((*dims, "d"), cells),
                                   over=("n", "d"))},
-        rhs_terms = {"cap": Param(tuple(dims), cap.select(*dims, "value"))},
+        rhs_terms = {"cap": Param(dims, cap)},
     )
 
 
