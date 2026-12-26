@@ -10,7 +10,7 @@ a backup and writes a report beside the file (``flextool.update_flextool.reset_d
 2     refused: the database is frozen
 ====  ==========================================================================
 
-In every case but the first the database is unchanged.
+In every case but the first the database is unchanged.  :func:`reset_command` builds the command line that the GUI copies.
 """
 from __future__ import annotations
 
@@ -18,8 +18,16 @@ import argparse
 import sys
 from pathlib import Path
 
+from flextool._child_python import database_command
+
+MODULE = "flextool.cli.cmd_reset_defaults"
 PROG = "flextool-reset-defaults"
 EXIT_OK, EXIT_ERROR = 0, 1
+
+
+def reset_command(db_path: str | Path, *, python: str | None = None, shell: str | None = None) -> str:
+    """The command that runs this tool on *db_path* (:func:`~flextool._child_python.database_command`)."""
+    return database_command(MODULE, db_path, python=python, shell=shell)
 
 
 def build_parser() -> argparse.ArgumentParser:

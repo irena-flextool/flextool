@@ -525,6 +525,8 @@ changes in the results, see the first section below.
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
 
 ### Improvements
+- **The FlexTool window says when a run of a database would stop** because its defaults are not FlexTool's: a message in the
+  project's message list names them, and a button copies the command that puts the database right.
 - **New links work without a method or a share.**  `profile_method` of a `storage__profile` and a `connection__profile` link
   now defaults to *upper_limit*, as that of a `unit__node__profile` link, and `max_share` of a reserve link (unit,
   connection or storage) to 1, the whole capacity.  Before, a link without them did nothing.

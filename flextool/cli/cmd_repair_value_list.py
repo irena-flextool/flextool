@@ -32,15 +32,13 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-from flextool._child_python import python_module_argv
+from flextool._child_python import database_command
 
 MODULE = "flextool.cli.cmd_repair_value_list"
 PROG = "flextool-repair-value-list"
 EXIT_OK, EXIT_ERROR, EXIT_NEEDS_ANSWERS, EXIT_UNCLEAR = 0, 1, 3, 4
 QUIT_SUFFIX = ".value_list_answers.csv"
 NOTHING = "no value-list overwrite found; nothing to do"
-#: The characters PowerShell reads as a single quote (doubled inside a single-quoted string).
-_PS_QUOTES = "'\u2018\u2019\u201a\u201b"
 BY_HAND = ("--checked-by-hand: you confirm that you have gone through every item of the W-0490 checklist by "
            "hand. The tool changes no value for W-0490; it only records the repair in the copy, which ends W-0490 "
            "for that copy.")
@@ -50,25 +48,8 @@ NO_RECORD = "No repair record was written: the warning stays until every item ha
 
 
 def repair_command(db_path: str | Path, *, python: str | None = None, shell: str | None = None) -> str:
-    """The command that runs this tool on *db_path* (made absolute), as one line for *shell*: ``"posix"``
-    (``shlex``), ``"cmd"`` (every argument in double quotes, so ``&``, ``^``, ``|``, ``<`` and ``>`` stay text; a
-    Windows path cannot hold ``"``, and cmd cannot escape ``%`` inside quotes) or ``"powershell"`` (``& 'arg' ...``,
-    each single-quote character doubled: PowerShell reads ``'`` and U+2018, U+2019, U+201A, U+201B as single
-    quotes).  Default: ``"cmd"`` on Windows, ``"posix"`` elsewhere.  *python* defaults to
-    :data:`sys.executable`; a ``pythonw.exe`` is swapped for the ``python.exe`` next to it (a pythonw process has no
-    console, so it cannot ask)."""
-    exe = python or sys.executable        # kept as given: Path() turns "/" into a backslash on Windows
-    if Path(exe).name.lower() == "pythonw.exe" and (console := Path(exe).with_name("python.exe")).exists():
-        exe = str(console)
-    argv = python_module_argv(MODULE, str(Path(db_path).resolve()), python=exe)
-    shell = shell or ("cmd" if os.name == "nt" else "posix")
-    if shell == "posix":
-        return shlex.join(argv)
-    if shell == "cmd":
-        return " ".join(f'"{a}"' for a in argv)
-    if shell == "powershell":
-        return "& " + " ".join("'" + "".join(c * 2 if c in _PS_QUOTES else c for c in a) + "'" for a in argv)
-    raise ValueError(f"unknown shell {shell!r} (posix, cmd or powershell)")
+    """The command that runs this tool on *db_path* (:func:`~flextool._child_python.database_command`)."""
+    return database_command(MODULE, db_path, python=python, shell=shell)
 
 
 def build_parser() -> argparse.ArgumentParser:

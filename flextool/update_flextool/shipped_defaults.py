@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import json
 from collections.abc import Callable, Collection, Iterable
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
@@ -91,6 +92,23 @@ def default_differences(db) -> list[DefaultDifference]:
         ((d["entity_class_name"], d["name"], d["default_value"], d["default_type"], lambda d=d: d["parsed_value"])
          for d in db.find_parameter_definitions()),
         ((c["name"], c["active_by_default"]) for c in db.find_entity_classes()))
+
+
+def file_differences(path: Path) -> list[DefaultDifference]:
+    """:func:`default_differences` of the database file *path*; ``[]`` when it is not at this FlexTool's data version or
+    Spine schema (a run then says so).  Raises when the file cannot be read now, also after a short wait for a program
+    that writes to it."""
+    from flextool.sqlite_url import sqlite_url_string
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.data_version import read_data_version_ro
+    from flextool.update_flextool.frozen import schema_outdated_ro
+
+    if read_data_version_ro(path) != FLEXTOOL_DB_VERSION or schema_outdated_ro(path):
+        return []
+    # Spine's own wait for a locked file is half an hour.
+    with open_database_mapping(sqlite_url_string(path), create=False, upgrade=False, sqlite_timeout=1) as db:
+        return default_differences(db)
 
 
 def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, Callable[[], Any]]],
