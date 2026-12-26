@@ -26,7 +26,10 @@ The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade``
   8 760 → 2.  Two solves of p2 after s1 both have what s1 left, 13 140 → 1; the second realizes p2.
 * A scenario that solves p2 only has the whole quantity: 21 900 / 13 140 = 5/3, also when its ``years_represented``
   lists p1.  Nor does a period get a part that ``rolling_duration`` cuts off: 2 h rolls over p1 and p2 that end after the
-  4 h of p1, with 8 760, reach 1/2 and all of it: 4 380 → 1 MWh, twice.
+  4 h of p1, with 8 760, reach 1/2 and all of it: 4 380 → 1 MWh, twice.  Where it cuts p2 in the middle (5 h), p2 is one
+  hour long and reached whole: with 21 900, 4 380 → 1 and 1 MWh in p1, and the 13 140 left → 1 MWh, that hour's demand.
+  An upper solve that rolls 2 h over the first 2 of the 4 h of p1, with 8 760, reaches all that is solved: 2 MWh; the 1 h
+  rolls below it 1/2 and all: 1 and 1.
 * ``s1`` {p1, p2, p3} that realizes p1, then ``s2`` {p2} and ``s3`` {p3}; p3 is 2 h, 3 years, ``clean`` 25.  s1 reaches
   everything: p1 4 MWh (17 520), p2 1/3.  s2: 5 of 8 years, 13 687.5 − 17 520 < 0: nothing.  s3: 21 900 − 17 520 → 1/3.
 * ``s1`` and ``s2`` both hold p1 and p2; s1 realizes p1, s2 p2.  s1: 4 and 1/3 as in one solve, 17 520 used.  p1 is then
@@ -67,6 +70,12 @@ The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade``
 * p2 with two forecasts (``wind`` 1 MW at 0.5 / 0.2, so 1 / 1.6 MWh of demand are left): each path has the whole
   quantity: p1 4 MWh and 1/3 in each forecast.  After a solve that realized p2 (3 of 5 years, 13 140 → 1 MWh), p1 has the
   8 760 that are left, 2 MWh, and the forecasts, planned again, buy what they need: 1 and 1.6 MWh.
+* A solve that realizes the plan of another one gets the part that the plan had.  ``st`` {p1, p2} realizes p1, with
+  forecasts (wind 0.5 / 0.2 MW, realized 0) from its first step: its realization holds p1 only, but as ``st`` reached all of
+  the quantity it buys the 4 MWh of p1 (17 520), as ``st`` without forecasts would, and a solve of p2 after it 4 380 →
+  1/3.  (By its own 2 of 5 years: 2 MWh.)  With tier ``a`` alone and a must-run of 1 MW in p1 it needs the 4 MWh.  A
+  realization solve of the author's that rolls with ``st`` (2 h, ``st`` looking ahead over 6 h): 2, 2 and the 4 380 left →
+  1/3.  The same for the real-time stage of a market design (2 h rolls) after a day-ahead stage that plans all 6 h.
 * The log.  ``s1`` rolls over p1 and p2 (2 h / 2 h) and realizes p2, ``s2`` realizes p1: the rolls reach 1/5, 1/5 and, as p1
   is only planned, 3/5; s2 all.  Purchases 4 380 → 1, 1 (plans), 13 140 → 1, then 21 900 − 13 140 → 2 MWh.
 
@@ -259,10 +268,21 @@ def test_a_scenario_of_one_period_has_the_whole_quantity(tmp_path, caplog):
     assert _shared_lines(caplog) == []
 
 
-def test_a_period_that_the_rolls_do_not_reach_gets_no_part(tmp_path, caplog):
-    rolls = {**ROLLING, "rolling_duration": pack(4.0, "float")}
-    steps = _run(_model(tier_a(8760.0), solves=[("st", ["p1", "p2"], rolls)]), tmp_path)
-    assert [bought(s) for s in steps.values()] == [_approx({"p1": 1.0})] * 2
+@pytest.mark.parametrize("quantity, duration, bought_by", [
+    (8760.0, 4.0, [{"p1": 1.0}, {"p1": 1.0}]), (QUANTITY, 5.0, [{"p1": 1.0}, {"p1": 1.0}, {"p2": 1.0}])])
+def test_hours_that_the_rolls_do_not_reach_get_no_part(tmp_path, caplog, quantity, duration, bought_by):
+    rolls = {**ROLLING, "rolling_duration": pack(duration, "float")}
+    steps = _run(_model(tier_a(quantity), solves=[("st", ["p1", "p2"], rolls)]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx(b) for b in bought_by]
+    assert _shared_lines(caplog) == []
+
+
+def test_an_upper_solve_that_is_cut_plans_with_all_that_is_solved(tmp_path, caplog):
+    upper = {**ROLLING, "rolling_duration": pack(2.0, "float"), "realized_periods": None, "_contains": ["st"]}
+    lower = {**ROLLING, "rolling_solve_jump": pack(1.0, "float"), "rolling_solve_horizon": pack(1.0, "float")}
+    steps = _run(_model(tier_a(8760.0), periods={"p1": PERIODS["p1"]}, clean={"p1": 40.0}, years={"p1": 2.0},
+                        solves=[("up", ["p1"], upper), ("st", ["p1"], lower)]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p1": 1.0}), _approx({"p1": 1.0})]
     assert _shared_lines(caplog) == []
 
 
@@ -420,45 +440,93 @@ def test_no_warning_when_every_solve_may_use_the_whole_quantity(tmp_path, caplog
     assert _shared_lines(caplog) == []
 
 
-def _forecasts() -> "tuple[list, list, dict]":
-    """Entities, values and solve rows of a 1 MW wind unit with the forecasts high (0.5) and low (0.2) of p2; the
-    realized data, no wind, hold in p1 (weight 0, so they are no path of p2)."""
-    first = f"t{PERIODS['p2'][0]:03d}"
+def _forecasts(made: "tuple[str, ...]" = ("t005",), realized: "tuple[str, ...]" = ("p1",)) -> "tuple[list, list, dict]":
+    """Entities, values and solve rows of a 1 MW wind unit with the forecasts high (0.5) and low (0.2) made at the steps
+    *made*; the realized data, no wind, have weight 0, so they are no path.  *realized*: the solve's realized periods."""
     steps = [f"t{i:03d}" for i in range(1, sum(PERIODS["p2"]))]
     entities = [["unit", "wind", None], ["group", "sg", None], ["profile", "wp", None], ["group__unit", ["sg", "wind"], None],
                 ["unit__outputNode", ["wind", "elec"], None], ["unit__node__profile", ["wind", "elec", "wp"], None]]
-    series = pmap([(b, nested([(made, nested([(t, v) for t in steps if t >= made])) for made in at]))
-                   for b, at, v in (("real", (steps[0], first), 0.0), ("high", (first,), 0.5), ("low", (first,), 0.2))])
+    series = pmap([(b, nested([(at, nested([(t, v) for t in steps if t >= at])) for at in times]))
+                   for b, times, v in (("real", sorted({steps[0], *made}), 0.0), ("high", made, 0.5), ("low", made, 0.2))])
     values = [["unit", "wind", "existing", pack(1.0, "float"), "init"],
               ["unit", "wind", "efficiency", pack(1.0, "float"), "init"],
               ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", pack(series, "map"), "init"],
               ["group", "sg", "include_stochastics", pack("yes", "str"), "init"]]
-    branches = pmap([("p2", nested([(b, nested([(first, nested([(realized, weight)]))]))
-                                    for b, realized, weight in (("real", "yes", 0.0), ("high", "no", 1.0),
-                                                                ("low", "no", 3.0))]))])
-    return entities, values, {"stochastic_branches": pack(branches, "map"), "realized_periods": array(["p1"]),
+    of = {p: [t for t in made if first <= int(t[1:]) < first + hours] for p, (first, hours) in PERIODS.items()}
+    branches = pmap([(p, nested([(b, nested([(at, nested([(is_real, weight)])) for at in times]))
+                                 for b, is_real, weight in (("real", "yes", 0.0), ("high", "no", 1.0), ("low", "no", 3.0))]))
+                     for p, times in of.items() if times])
+    return entities, values, {"stochastic_branches": pack(branches, "map"), "realized_periods": array(realized),
                               "dispatch_realization_method": pack("within_solve", "str")}
+
+
+def _with_wind(spec: dict) -> dict:
+    spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
+    return spec
 
 
 def test_every_forecast_path_has_the_whole_total(tmp_path):
     entities, values, rows = _forecasts()
     spec = _model(tier_a(QUANTITY), solves=[("st", ["p1", "p2"], rows)], extra=(entities, values))
-    spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
+    _with_wind(spec)
     (step,) = _run(spec, tmp_path).values()
     assert bought(step) == _approx({"p1": 4.0, "p2_high": THIRD, "p2_low": THIRD})
 
 
+KNOWN_P2 = {"stochastic_branches": pack(pmap([("p2", nested([("real", nested([("t005", nested([("yes", 1.0)]))]))]))]), "map")}
+
+
 def test_the_forecasts_of_a_finished_period_use_no_quota(tmp_path):
     entities, values, rows = _forecasts()
-    first = f"t{PERIODS['p2'][0]:03d}"
-    known = pmap([("p2", nested([("real", nested([(first, nested([("yes", 1.0)]))]))]))])
-    spec = _model(tier_a(QUANTITY), solves=[("s0", ["p2"], {"stochastic_branches": pack(known, "map")}),
-                                            ("st", ["p1", "p2"], rows)], extra=(entities, values))
-    spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
+    spec = _with_wind(_model(tier_a(QUANTITY), solves=[("s0", ["p2"], KNOWN_P2), ("st", ["p1", "p2"], rows)],
+                             extra=(entities, values)))
     before, step = _run(spec, tmp_path).values()
     assert bought(before) == _approx({"p2": 1.0})
     assert bought(step) == _approx({"p1": 2.0, "p2_high": 1.0, "p2_low": 1.6})
+
+
+def test_the_realization_gets_the_part_that_its_stochastic_solve_had(tmp_path, caplog):
+    entities, values, _rows = _forecasts(("t001", "t005"))
+    rows = _forecasts(("t001",))[2]
+    spec = _with_wind(_model(tier_a(QUANTITY), solves=[("st", ["p1", "p2"], rows), ("s2", ["p2"], KNOWN_P2)],
+                             extra=(entities, values)))
+    _plan, realization, later = _run(spec, tmp_path / "later").values()
+    assert (bought(realization), bought(later)) == (_approx({"p1": 4.0}), _approx({"p2": THIRD}))
+    must_run = _must_run(dict.fromkeys(range(1, 5), 1.0), steps=6)
+    spec = _with_wind(_model(tiers([("a", 10.0, QUANTITY)]), solves=[("st", ["p1", "p2"], rows)], clean={"p1": 40.0, "p2": 9.0},
+                             extra=(entities + must_run[0], values + must_run[1])))
+    _plan, realization = _run(spec, tmp_path / "must_run").values()
+    assert bought(realization) == _approx({"p1": 4.0})
+    assert _shared_lines(caplog) == []
+
+
+AHEAD = {**ROLLING, "rolling_solve_horizon": pack(6.0, "float")}
+
+
+def _realized_rolls(steps: dict, solve: str) -> list[dict]:
+    return [bought(step) for name, step in steps.items() if name.startswith(solve)]
+
+
+def test_the_rolls_of_a_realization_solve_get_the_part_of_the_rolls_they_follow(tmp_path, caplog):
+    entities, values, rows = _forecasts(("t001", "t003", "t005"), ("p1", "p2"))
+    spec = _with_wind(_model(tier_a(QUANTITY), solves=[("st", ["p1", "p2"], {**rows, **AHEAD}), ("real", ["p1", "p2"], AHEAD)],
+                             extra=(entities, values)))
+    assert _realized_rolls(_run(spec, tmp_path), "real") == [
+        _approx({"p1": 2.0}), _approx({"p1": 2.0}), _approx({"p2": THIRD})]
+    assert _shared_lines(caplog) == []
+
+
+def test_the_last_stage_of_a_market_design_gets_the_part_of_the_stages_before_it(tmp_path, caplog):
+    design = {"solve_mode": pack("market_design", "str"), "market_stages": array(["da", "rt"])}
+    day_ahead = {**AHEAD, "rolling_solve_jump": pack(6.0, "float")}
+    spec = _model(tier_a(QUANTITY), solves=[("market", ["p1", "p2"], design), ("da", ["p1", "p2"], day_ahead),
+                                            ("rt", ["p1", "p2"], ROLLING)])
+    spec["parameter_values"] = [[*v[:3], array(["market"]), v[4]] if v[:3] == ["model", "flextool", "solves"] else v
+                                for v in spec["parameter_values"]]
+    assert _realized_rolls(_run(spec, tmp_path), "rt") == [
+        _approx({"p1": 2.0}), _approx({"p1": 2.0}), _approx({"p2": THIRD})]
+    assert _shared_lines(caplog) == []
 
 
 # ---------------------------------------------------------------------------
@@ -572,7 +640,7 @@ def test_a_forecast_with_a_ladder_of_its_own(tmp_path):
     entities, values, rows = _forecasts()
     ladder = per_period({"p1": tier_a(math.inf), "p2": tier_a(QUANTITY), "p2_high": tier_a(13140.0)})
     spec = _model(ladder, solves=[("st", ["p1", "p2"], rows)], extra=(entities, values))
-    spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
+    _with_wind(spec)
     (step,) = _run(spec, tmp_path).values()
     assert bought(step) == _approx({"p1": 3.0, "p2_high": 0.0, "p2_low": 2.0 * THIRD})
 

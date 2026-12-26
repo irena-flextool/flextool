@@ -46,7 +46,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from flextool.engine.preprocess._period_reach import PeriodHours
+from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 
 _MODULE_LOGGER = logging.getLogger(__name__)
 
@@ -368,13 +368,15 @@ def period_hours(
     realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
     realized_periods_by_solve: Mapping[str, Collection[str]],
     span: Span,
+    plans: Mapping[str, Sequence[str]],
 ) -> dict[str, dict[str, PeriodHours]]:
     """``{sub-solve: {period: PeriodHours}}`` for every period that a solve of the run holds, sub-solves in run order.
 
     *windows*: the steps that each sub-solve holds, look-ahead included, before the stochastic pass names the periods by
     forecast; *complete_time_list*: those of a complete solve.  Call it on the resolved *realized_time_lists*
     (:func:`resolve_realized_dispatch_overlap`): each hour is then realized once.  Steps compare by time (*span*), so a
-    solve with aggregated steps holds again what an hourly solve realized; a step *span* cannot place, by its name."""
+    solve with aggregated steps holds again what an hourly solve realized; a step *span* cannot place, by its name.
+    *plans* ``{sub-solve: the earlier sub-solves whose plan it realizes}`` (``_realization.plans_realized``)."""
     placed: dict[tuple, frozenset] = {}
 
     def cells(period: str, step: Any) -> frozenset:
@@ -391,6 +393,11 @@ def period_hours(
     periods = list(dict.fromkeys(p for solve in all_solves for p in windows.get(solve, ())))
     realizers = {p: [cs for cs, of_solve in by_solve.items() if p in of_solve] for p in periods}
     run = {p: float(sum(by_solve[cs][p] for cs in realizers[p])) for p in periods}
+    # The hours that some sub-solve of the run holds: rolling_duration cuts the others off.
+    held_by_any: dict[str, set] = {p: set() for p in periods}
+    for solve in all_solves:
+        for p, steps in windows.get(solve, {}).items():
+            held_by_any[p].update(*(cells(p, step) for step in steps))
     done: dict[str, set] = {p: set() for p in periods}
     before = dict.fromkeys(periods, 0.0)
     # The steps of each complete solve that no sub-solve has realized yet, and the hours of all of them.
@@ -400,19 +407,21 @@ def period_hours(
     for solve in all_solves:
         cs = complete_solve.get(solve, solve)
         if cs not in unrealized:
-            unrealized[cs] = {str(p): list(steps) for p, steps in complete_time_list(cs).items()}
+            unrealized[cs] = {p: [step for step in steps if not held_by_any[p].isdisjoint(cells(p, step))]
+                              for p, steps in complete_time_list(cs).items() if p in held_by_any}
             complete[cs] = {p: hours(steps) for p, steps in unrealized[cs].items()}
         rows = out[solve] = {}
         for p in periods:
             held = windows.get(solve, {}).get(p, ())
-            own, length = cs in realizers[p], complete[cs].get(p, 0.0)
-            left = length
+            own = cs in realizers[p]
+            length = left = complete[cs].get(p, 0.0)
             if held and done[p] and not own:
                 unrealized[cs][p] = [step for step in unrealized[cs][p] if done[p].isdisjoint(cells(p, step))]
                 left = hours(unrealized[cs][p])
             rows[p] = PeriodHours(
-                run=run[p], before=before[p], window=hours(held), length=run[p] if own and len(realizers[p]) > 1 else length,
-                left=left, realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held))
+                run=run[p], before=before[p], window=hours(held), length=length, left=left,
+                planned=max((share_reached(out[plan][p])[0] for plan in plans.get(solve, ())), default=0.0),
+                realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held))
         for p, steps in realized_time_lists.get(solve, {}).items():
             if p in realized_periods_by_solve.get(solve, ()):
                 done[p].update(*(cells(p, step) for step in steps))

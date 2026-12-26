@@ -207,6 +207,26 @@ def interleave_realization_rolls(
     return interleaved, parents, windows
 
 
+def plans_realized(order: Iterable[str], realization_parent: Mapping[str, str],
+                   market_rolls: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """``{sub-solve: the earlier sub-solves whose plan it realizes}``, for the sub-solves with such a plan.
+
+    A realization solve, or its roll, realizes the plan of its stochastic solve, or of the roll it follows
+    (*realization_parent*).  A roll of a market stage follows the fixes of the other planning stages, each in its last roll
+    before it (*market_rolls* ``{sub-solve: StageRoll}``).  *order*: the sub-solves in run order."""
+    out: dict[str, tuple[str, ...]] = {}
+    latest: dict[str, dict[str, str]] = {}   # design -> planning stage -> its last roll so far
+    for solve in order:
+        plans = [realization_parent[solve]] if realization_parent.get(solve) in out else []
+        if (roll := market_rolls.get(solve)) is not None:
+            stages = latest.setdefault(roll.design, {})
+            plans += [planned for stage, planned in stages.items() if stage != roll.stage]
+            if not roll.realization:
+                stages[roll.stage] = solve
+        out[solve] = tuple(plans)
+    return {solve: plans for solve, plans in out.items() if plans}
+
+
 def lookahead_in_configured_realization(solve_cfg: Any, realization_solve: str, parent: str) -> str | None:
     """The warning for an author-declared *realization_solve* of the single solve *parent* that holds a period
     outside *parent*'s first to last realized period; ``None`` when it holds none (or *parent* rolls: each

@@ -536,9 +536,11 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     #     it is 0)
     #   weight[d], reached[d] (ladder_run_periods; _period_reach.share_reached), of the hours of period d: H those that
     #   the run realizes, B those realized before this solve, h those that this solve holds, L those of its complete
-    #   solve (H when several solves split d), O the part of L that no earlier solve realized
+    #   solve, O the part of L that no earlier solve realized;  a solve that realizes the plan of others (of a stochastic
+    #   solve, of the earlier stages of a market design) has reached at least what they had
     #     d not held, held again (h has hours of B) or finished by other solves:  weight 0,  reached B / H
-    #     d realized in part by this solve, or B = 0:                             weight 1,  reached (B + h) / L
+    #     d realized in part by this solve:                                       weight 1,  reached (B + h) / H
+    #     d not begun (B = 0):                                                    weight 1,  reached h / L
     #     d begun by other solves, only other hours held:                         weight (H − B) / H · L / O,
     #                                                                             reached (B + (H − B) · h / O) / H
     #   A[c,i,D_k] = Σ_{j ≤ k} (Q[c,i,D_j] − Q[c,i,D_{j−1}]) · F_j;  the stretch j: the periods after D_{j−1} up to D_j

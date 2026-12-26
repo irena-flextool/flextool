@@ -520,6 +520,25 @@ def test_rolling_realization_solve_rolls_follow_the_rolls_they_realize() -> None
     assert interleave_realization_rolls(["p", "q", "x"], {"q": "p"}, {}) == (["p", "q", "x"], {}, {})
 
 
+def test_the_plans_that_a_sub_solve_realizes() -> None:
+    """A realization (roll) realizes the plan of its stochastic solve (roll).  A roll of a market stage follows the last
+    roll before it of each other planning stage: ``id_1`` the first day-ahead roll, ``rt_1`` ``da_0`` and ``id_1``; a design
+    knows no stage of another one."""
+    from types import SimpleNamespace
+
+    from flextool.engine.solve._realization import plans_realized
+
+    def roll(stage: str, design: str = "m") -> SimpleNamespace:
+        return SimpleNamespace(design=design, stage=stage, realization=stage == "rt")
+
+    rolls = {"da_0": roll("da"), "id_0": roll("id"), "rt_0": roll("rt"), "id_1": roll("id"), "rt_1": roll("rt"),
+             "rt_2": roll("rt", "other")}
+    order = ["s", "s_real", "s_roll_0", "r_roll_0", *rolls]
+    assert plans_realized(order, {"s_real": "s", "r_roll_0": "s_roll_0", "r": "s"}, rolls) == {
+        "s_real": ("s",), "r_roll_0": ("s_roll_0",), "id_0": ("da_0",), "rt_0": ("da_0", "id_0"), "id_1": ("da_0",),
+        "rt_1": ("da_0", "id_1")}
+
+
 def test_configured_solve_with_a_lookahead_period_warns(capsys) -> None:
     """An author-declared realization solve of a single solve that also holds a period the stochastic solve does
     not realize dispatches it with the realized data, information the stochastic solve did not have: registered as

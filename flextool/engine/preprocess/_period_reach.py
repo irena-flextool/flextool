@@ -4,7 +4,10 @@ ladder, ``model._commodity_ladder``).
 
 Hours that an earlier solve realized count once, by what was realized in them; that is in the running totals of the run
 (``solve._realized_timeline``), with the weight of the solve that realized it.  A solve that holds such hours again only
-plans them.  Nothing of that plan is realized, so it counts nothing, whatever sample of the period it stands on."""
+plans them.  Nothing of that plan is realized, so it counts nothing, whatever sample of the period it stands on.
+
+A solve that realizes what another one planned over more time (the realization of a stochastic solve, a later stage of
+a market design) has got as far as that plan: with less it could not follow it."""
 from __future__ import annotations
 
 from typing import NamedTuple
@@ -21,9 +24,10 @@ class PeriodHours(NamedTuple):
     """The hours of a period in one sub-solve (``solve._realized_overlap.period_hours``).
 
     ``run``: what the whole run realizes of the period; ``before``: what the sub-solves before this one realized of it;
-    ``window``: what this sub-solve holds of it, look-ahead included; ``length``: what its complete solve holds of it
-    (``run`` when several solves split the period and it is one of them); ``left``: the part of the complete solve's
-    hours that no earlier sub-solve realized (all of them in a period that it realizes, where nothing reads it);
+    ``window``: what this sub-solve holds of it, look-ahead included; ``length``: what its complete solve holds of it,
+    without the hours that ``rolling_duration`` cuts off (no sub-solve of the run holds them); ``left``: the part of
+    ``length`` that no earlier sub-solve realized (nothing reads it in a period that the solve realizes); ``planned``: the
+    part of the period that the sub-solves have reached whose plan this one realizes, 0 without such a plan;
     ``realizes``: whether the complete solve realizes a part of the period; ``again``: whether this sub-solve holds an
     hour that an earlier one realized."""
 
@@ -32,12 +36,13 @@ class PeriodHours(NamedTuple):
     window: float
     length: float
     left: float
+    planned: float
     realizes: bool
     again: bool
 
 
 #: ``solve_data/period_hours``: one row per period of the run.
-PERIOD_HOURS_SCHEMA = {"period": pl.Utf8, **dict.fromkeys(("run", "before", "window", "length", "left"), pl.Float64),
+PERIOD_HOURS_SCHEMA = {"period": pl.Utf8, **dict.fromkeys(("run", "before", "window", "length", "left", "planned"), pl.Float64),
                        "realizes": pl.Boolean, "again": pl.Boolean}
 
 
@@ -50,22 +55,29 @@ def share_reached(hours: PeriodHours) -> tuple[float, float]:
 
                                                                  weight                      reached
         not held, held again, or finished by other solves        0                           before / run
-        realized in part by this solve, or not begun             1                           (before + window) / length
+        realized in part by this solve                           1                           (before + window) / run
+        not begun                                                1                           window / length
         begun by other solves, only other hours of it held       rest / run · length / left  (before + rest · window / left) / run
                                                                                              rest = run − before
+        and ``reached`` is at least ``planned``
 
-    A period that a sub-solve holds again counts as one that it does not hold: a part of it that is still to be realized
-    keeps its share of the time for the solve that realizes it.  Other hours of a begun period (the rest of it, another
-    sample) stand for what is still to be realized.  A solve never holds realized hours of a period that it realizes
-    itself: the last solve that realizes an hour keeps it (``_realized_overlap``)."""
+    A solve that realizes a part of a period divides by what the run realizes of it: nothing is kept for hours that nobody
+    realizes.  A period that a sub-solve holds again counts as one that it does not hold: a part of it that is still to
+    be realized keeps its share of the time for the solve that realizes it.  Other hours of a begun period (the rest of
+    it, another sample) stand for what is still to be realized.  A solve never holds realized hours of a period that it
+    realizes itself: the last solve that realizes an hour keeps it (``_realized_overlap``)."""
     rest = hours.run - hours.before
     finished = hours.before > 0.0 and not hours.realizes and rest <= _HOURS_TOL
     if hours.window <= 0.0 or hours.again or finished:
-        return (min(hours.before / hours.run, 1.0) if hours.run > 0.0 else 0.0), 0.0
-    if hours.realizes or hours.before <= 0.0:
-        return min((hours.before + hours.window) / hours.length, 1.0), 1.0
-    return (min((hours.before + rest * hours.window / hours.left) / hours.run, 1.0),
-            rest / hours.run * hours.length / hours.left)
+        reached, weight = (hours.before / hours.run if hours.run > 0.0 else 0.0), 0.0
+    elif hours.realizes:
+        reached, weight = (hours.before + hours.window) / hours.run, 1.0
+    elif hours.before <= 0.0:
+        reached, weight = hours.window / hours.length, 1.0
+    else:
+        reached = (hours.before + rest * hours.window / hours.left) / hours.run
+        weight = rest / hours.run * hours.length / hours.left
+    return max(min(reached, 1.0), hours.planned), weight
 
 
 def _realized_hours(provider) -> dict[str, float]:

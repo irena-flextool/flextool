@@ -420,6 +420,7 @@ def native_run_model(state, solver) -> int:
         lambda cs: get_active_time(cs, state.solve.timesets_used_by_solves, state.timeline.timeset_durations,
                                    state.timeline.timelines, state.timeline.timesets__timeline),
         realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
+        _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls),
     ) if buys_on_cumulative_ladder(getattr(state, "cascade_input_provider", None)) else {}
 
     # Investment-period overlap: a period's investments should be
