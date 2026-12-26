@@ -296,7 +296,7 @@ def co2_total_limits(d) -> TotalLimits:
         # The solver keeps a row to its feasibility tolerance (HiGHS: 1e-7 of the scaled row), so a solve that uses all that is
         # left can end that much above it.  That is no debt; a solve without removal could not pay it.
         rounding = 1e-7 * max(abs(t.allowed), abs(planned or 0.0), sum(abs(used.get(p, 0.0)) for p in t.periods))
-        owes = g in removes and t.counted and limit < nothing - rounding
+        owes = g in removes and limit < nothing - rounding
         right[t] = limit if owes else max(limit, nothing)
     return TotalLimits(right, spans, reached, counted, order)
 
@@ -344,8 +344,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     #     0 where receded[d] for a d ≤ D
     #   left[g,D] = A[g,D] − Σ_{d ≤ D} (R − R_own)[g,d];  N[g,D] = min(0, A[g,D]) − F[g] · Σ_tier quantity[g,tier]:  nothing left
     #     (0 without a fee and with a cap ≥ 0; −inf with an unlimited last tier).  The right side is at least N in a group that
-    #     cannot remove CO2, where no period of this solve counts, and where it is below N by no more than the solver's
-    #     tolerance.  With removal, where passed[d] for a
+    #     cannot remove CO2, and where it is below N by no more than the solver's tolerance.  With removal, where passed[d] for a
     #     d ≤ D (with a fee: for any d up to the group's last D):
     #     left = max(left, N);  then, where final[d] for every d ≤ D:  left = min(left, Q[g,D] − Σ_{d ≤ D} (R − R_own)[g,d]
     #     + (1 − F[g]) · Σ_tier quantity[g,tier])
