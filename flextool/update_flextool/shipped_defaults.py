@@ -109,7 +109,10 @@ def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, 
         default, normal = shipped[key]
         try:
             parsed = parse() if value is not None else None
-            same = normal_default(parsed, value, type_) == normal
+            # spinedb_api gives most values that it cannot decode as an exception, some as plain JSON; a table is a list.
+            if isinstance(parsed, (Exception, dict)) or isinstance(parsed, list) and type_ != "table":
+                parsed = UNREADABLE
+            same = parsed is not UNREADABLE and normal_default(parsed, value, type_) == normal
         except Exception:  # noqa: BLE001 - whatever a broken value raises, it is named in the message
             parsed, same = UNREADABLE, False
         if not same:
@@ -131,8 +134,8 @@ def _shown(value: Any, shipped: Any = None) -> str:
             return f"{json.dumps(value, ensure_ascii=False)} (text)"
         return value if value and value == " ".join(value.split()) else json.dumps(value, ensure_ascii=False)
     if value is UNREADABLE:
-        return "unreadable"
-    kind = value.type_().replace("_", " ")
+        return repr(value)
+    kind = "table" if isinstance(value, list) else value.type_().replace("_", " ")
     return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}"
 
 

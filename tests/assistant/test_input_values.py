@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 
 import pytest
 
@@ -657,3 +658,21 @@ def test_a_default_that_stops_the_run_is_shown_as_such(tmp_path, tests_db) -> No
     assert (one["value"], one["is_default"]) == (5.0, True) and note in one["notes"]
     several = _call(ctx, "get_parameter", **asked, parameters=["payback_time", "existing"])
     assert json.dumps(note)[1:-1] in json.dumps(several)
+
+
+@pytest.mark.parametrize(("value", "kind", "shown"), [
+    (b'{"a": 1}', "map", "unreadable"), (b'[{"name": "a", "type": "float", "values": [1.0]}]', "table", "a table")])
+def test_a_source_with_an_unreadable_default_is_listed(tmp_path, tests_db, value, kind, shown) -> None:
+    project = tmp_path / "broken"
+    (project / "input_sources").mkdir(parents=True)
+    path = project / "input_sources" / "a.sqlite"
+    shutil.copy(tests_db, path)
+    con = sqlite3.connect(path)
+    try:
+        con.execute("UPDATE parameter_definition SET default_value = ?, default_type = ? WHERE name = 'efficiency' AND "
+                    "entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')", (value, kind))
+        con.commit()
+    finally:
+        con.close()
+    [row] = _call(make_context(project), "list_sources")["sources"]
+    assert row["problem"].endswith(f"set the defaults back: unit.efficiency: {shown} (FlexTool: 1)")

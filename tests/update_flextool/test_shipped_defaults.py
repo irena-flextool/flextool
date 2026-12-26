@@ -157,16 +157,29 @@ def test_the_line_of_a_default(schema_db_url, tmp_path, key, value, line) -> Non
         "  " + line]
 
 
-def test_a_default_that_cannot_be_read_is_named(schema_db_url, tmp_path) -> None:
-    url = _changed(schema_db_url, tmp_path, {("unit", "efficiency"): 0.9})
+def _store(url: str, value: bytes, kind: str) -> None:
+    """The stored default of ``unit.efficiency``, as no FlexTool or Spine tool would write it."""
     con = sqlite3.connect(url.removeprefix("sqlite:///"))
     try:
-        con.execute("UPDATE parameter_definition SET default_value = ? WHERE name = 'efficiency' AND entity_class_id = "
-                    "(SELECT id FROM entity_class WHERE name = 'unit')", (b"{oops",))
+        con.execute("UPDATE parameter_definition SET default_value = ?, default_type = ? WHERE name = 'efficiency' AND "
+                    "entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')", (value, kind))
         con.commit()
     finally:
         con.close()
-    assert _message(url).splitlines()[1] == "  unit.efficiency: unreadable (FlexTool: 1)"
+
+
+#: Stored defaults (value, type) that hold nothing a parameter can have, and a table, which Spine reads as a list.
+BROKEN = [(b"{oops", "float", "unreadable"), (b'{"a": 1}', "map", "unreadable"),
+          (b'{"index_type": "str", "data": 3}', "map", "unreadable"), (b'{"a": 1}', "no_such_type", "unreadable"),
+          (b"[1]", "float", "unreadable"), (b'[{"name": "a", "type": "float", "values": [1.0]}]', "table", "a table")]
+
+
+@pytest.mark.parametrize(("value", "kind", "shown"), BROKEN)
+def test_a_default_that_cannot_be_read_is_named(schema_db_url, tmp_path, value, kind, shown) -> None:
+    url = _changed(schema_db_url, tmp_path, {("unit", "efficiency"): 0.9})
+    _store(url, value, kind)
+    assert _message(url) == ("The input database has 1 default that differs from FlexTool's:\n"
+                             f"  unit.efficiency: {shown} (FlexTool: 1)\n" + WHY + REMEDY)
 
 
 # ── no stop ─────────────────────────────────────────────────────────────────────────────────────────────────────
