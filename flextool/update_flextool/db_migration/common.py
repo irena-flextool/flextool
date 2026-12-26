@@ -948,7 +948,8 @@ def write_former_default(db, cls: str, name: str, old, version: int) -> str:
             add_floor_alternative(db, floor, f"Made by the upgrade to data version {version}: former defaults that these "
                                   "scenarios relied on.  At their lowest rank, so a value in any other alternative wins.",
                                   only=left)
-            homes = (*homes, floor)
+            # An earlier default can have put it into a scenario already: then it can be among the homes.
+            homes = tuple(dict.fromkeys((*homes, floor)))
         for home in homes:
             db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
                                    alternative_name=home, value=value, type=type_)

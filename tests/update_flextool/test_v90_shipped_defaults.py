@@ -159,6 +159,45 @@ def test_every_scenario_reads_what_it_read(schema_db_url, tmp_path, key, default
     assert f"{old} written where a scenario relied on the old one" in text
 
 
+def test_a_scenario_that_an_earlier_default_put_the_new_alternative_in(schema_db_url, tmp_path) -> None:
+    """The profile link leaves only S1 without a value (x hides lo in S3), so S1 gets the new alternative.  The reserve
+    link then leaves S1 and S4: the new alternative, now one of S1's, serves S1, and S4 (y hides lo in S5) needs it
+    too.  The link gets one value there, and S4 gets the alternative."""
+    path = tmp_path / "links.sqlite"
+    scenarios = {"S1": ["x"], "S3": ["lo", "x"], "S4": ["y"], "S5": ["lo", "y"]}
+    with _at_89(schema_db_url, path) as db:
+        _scenarios(db, scenarios)
+        for cls, name in (("connection", "c"), ("profile", "p"), ("reserve", "r"), ("upDown", "up"), ("unit", "u"),
+                          ("node", "n")):
+            db.add_update_item("entity", entity_class_name=cls, name=name)
+            for alternative in ("x", "lo", "y"):
+                db.add_entity_alternative(entity_class_name=cls, entity_byname=(name,), alternative_name=alternative,
+                                          active=True)
+        for (cls, name), byname, values in ((PROFILE, ("c", "p"), {"lo": "fixed", "y": "fixed"}),
+                                            (SHARE, ("r", "up", "u", "n"), {"lo": 0.3})):
+            db.add_entity(entity_class_name=cls, entity_byname=byname)
+            for alternative, value in values.items():
+                raw, kind = to_database(value)
+                db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                                       alternative_name=alternative, value=raw, type=kind)
+    _upgrade(path)
+
+    ranked: dict[str, list[str]] = {}
+    with open_database_mapping(url_of(path)) as db:
+        for row in sorted(db.find_scenario_alternatives(), key=lambda r: r["rank"]):
+            ranked.setdefault(row["scenario_name"], []).append(row["alternative_name"])
+    assert {s: alts[-len(scenarios[s]):] for s, alts in ranked.items()} == scenarios    # the user's stay on top
+
+    def read(key: tuple[str, str], entity: str) -> dict[str, object]:
+        """What each scenario reads: the value of its highest alternative that has one."""
+        values = _values(path, key)
+        return {s: next((values[entity, a] for a in reversed(alts) if (entity, a) in values), "nothing")
+                for s, alts in ranked.items()}
+
+    assert read(PROFILE, "p") == {"S1": "none", "S3": "fixed", "S4": "fixed", "S5": "fixed"}
+    assert read(SHARE, "u") == {"S1": 0.0, "S3": 0.3, "S4": 0.0, "S5": 0.3}
+
+
 def test_a_default_that_is_already_the_new_one_writes_nothing(schema_db_url, tmp_path) -> None:
     path = tmp_path / "links.sqlite"
     with _at_89(schema_db_url, path, {PROFILE: "upper_limit"}) as db:
