@@ -972,6 +972,7 @@
  "tests/update_flextool/test_list_default_restore.py": 64.4,
  "tests/update_flextool/test_migrate_from_oldest_template.py": 220.4,
  "tests/update_flextool/test_migrate_project.py": 0.5,
+ "tests/update_flextool/test_migration_failures_raise.py": 51.7,
  "tests/update_flextool/test_migration_lock_files.py": 33.6,
  "tests/update_flextool/test_migration_refusal_messages.py": 10.3,
  "tests/update_flextool/test_migration_sweep_sources.py": 0.0,
