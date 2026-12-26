@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX, BehaviourChange
 from flextool.update_flextool import db_migration
-from flextool.update_flextool.db_migration import v77, v83, v86
+from flextool.update_flextool.db_migration import v77, v83, v86, v90
 
 CHANGELOG = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
 RELEASE = re.compile(r"^## Release (\S+) \((\d{1,2}\.\d{1,2}\.\d{4})\)")
@@ -90,6 +90,7 @@ def test_migration_markers_are_registered() -> None:
                                                               v86.V86_LIFETIME_MARKER,
                                                               v86.V86_SCHEDULE_MARKER,
                                                               v86.V86_PLAN_START_MARKER,
+                                                              v90.V90_LADDER_MARKER,
                                                               v83.V83_WITHIN_SOLVE_MARKER}
     assert written <= set(BEHAVIOUR_CHANGES)
     assert v83.V83_SEPARATE_DISPATCH_MARKER not in BEHAVIOUR_CHANGES

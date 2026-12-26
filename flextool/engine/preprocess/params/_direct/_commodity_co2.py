@@ -153,10 +153,12 @@ def p_commodity_price_from_source(source: "InputSource",
 # ---------------------------------------------------------------------------
 # Commodity ladder split (price / quantity sub-frames):
 #
-# Spine schema: ``commodity.price_ladder_annual`` is EITHER a depth-2 Map
-# ``(tier → {"price","quantity"} → f64)`` -- the same ladder in every model
-# period -- OR a depth-3 Map ``(period → tier → {"price","quantity"} → f64)``.
-# ``commodity.price_ladder_cumulative`` is depth-2 only, period-agnostic.
+# Spine schema: ``commodity.price_ladder_annual`` and
+# ``commodity.price_ladder_cumulative`` are EITHER a depth-2 Map
+# ``(tier → {"price","quantity"} → f64)`` OR a depth-3 Map
+# ``(period → tier → {"price","quantity"} → f64)``.  Depth 2 is the same annual
+# ladder in every model period; the quantity of a cumulative one is one total
+# over the run (``model._commodity_ladder.cumulative_ladder_params``).
 # Column-name detection would misread a depth-2 ladder (no
 # ``period`` column at all) and any ``x``-labelled ladder (no ``tier`` column
 # either -- the reader names the tier level ``x``/``x_2`` too when its own
@@ -166,8 +168,7 @@ def p_commodity_price_from_source(source: "InputSource",
 # position).  :func:`._param_shapes.resolve_facet_groups` reads each entity's
 # raw label PATH (never its text) and groups by depth instead, so every depth
 # is read on its own, depth-pure view.  We split the resulting long frame into
-# two Params keyed ``(c, i, d)`` (annual) / ``(c, i)`` (cumulative) with
-# ``value`` being the price (resp. quantity) only.
+# the price and the quantity rows.
 
 def _check_ladder_tiers_have_prices(parameter_name: str, long: pl.LazyFrame, dims: tuple[str, ...]) -> None:
     """Raise when a tier of a price ladder has no price (a tier without a quantity is unlimited, but every tier
@@ -190,7 +191,7 @@ def _check_ladder_tiers_have_prices(parameter_name: str, long: pl.LazyFrame, dim
         return
     lines = []
     for row in missing.iter_rows(named=True):
-        where = f" (period {row['d']})" if "d" in row else ""
+        where = f" (period {row['d']})" if row.get("d") is not None else ""
         what = "a quantity but no price" if row["has_quantity"] else "no price"
         lines.append(f"tier '{row['i']}' of commodity '{row['c']}'{where} has {what}")
     raise FlexToolConfigError(
@@ -199,11 +200,11 @@ def _check_ladder_tiers_have_prices(parameter_name: str, long: pl.LazyFrame, dim
 
 
 def _ladder_split(source: "InputSource", parameter_name: str,
-                    *, period_filter: "pl.DataFrame | None") -> tuple[Param | None, Param | None]:
-    """Return ``(price_param, quantity_param)`` from the named ladder parameter, read by shape at every
-    depth it is authored.  ``period_filter`` is the active solve's ``dt`` for the annual ladder (a depth-2
-    group is cross-joined with it -- ``._param_shapes.facet_long_frame``'s "same ladder in every period"
-    rule) and ``None`` for the cumulative ladder (period-agnostic; a depth-2 group is never cross-joined).
+                    *, period_filter: "pl.DataFrame | None") -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
+    """Return the ``(price, quantity)`` rows ``[c, i, d, value]`` of the named ladder parameter, read by shape at every
+    depth it is authored; None without a row.  ``period_filter`` is the active solve's ``dt`` for the annual ladder (a
+    depth-2 group is cross-joined with it -- ``._param_shapes.facet_long_frame``'s "same ladder in every period"
+    rule) and ``None`` for the cumulative ladder, whose depth-2 rows have a null ``d``.
 
     A depth-2 annual group with ``period_filter`` ``None`` or empty (no active solve periods) gives no
     rows for that group -- the same "nothing to broadcast over" outcome the CSV seed gave in that
@@ -222,17 +223,15 @@ def _ladder_split(source: "InputSource", parameter_name: str,
     if not frames:
         return None, None
     long = pl.concat(frames, how="diagonal_relaxed")
+    if "d" not in long.columns:
+        long = long.with_columns(d=pl.lit(None, dtype=pl.Utf8))
     ent_col = groups[0].entity_dim_columns[0]
     base = (long.lazy()
               .rename({ent_col: "c"} if ent_col != "c" else {})
               .filter(pl.col("value").is_not_null())
               .with_columns(pl.col("i").cast(pl.Utf8)))
-    out_dims = ("c", "i", "d") if "d" in long.columns else ("c", "i")
-    price_lf = base.filter(pl.col("facet") == "price").select(*out_dims, "value")
-    qty_lf   = base.filter(pl.col("facet") == "quantity").select(*out_dims, "value")
-    price_df = price_lf.collect()
-    qty_df = qty_lf.collect()
-    _check_ladder_tiers_have_prices(parameter_name, base, out_dims)
-    p_price = Param(out_dims, price_df) if price_df.height > 0 else None
-    p_qty = Param(out_dims, qty_df) if qty_df.height > 0 else None
-    return p_price, p_qty
+    dims = ("c", "i", "d")
+    price = base.filter(pl.col("facet") == "price").select(*dims, "value").collect()
+    quantity = base.filter(pl.col("facet") == "quantity").select(*dims, "value").collect()
+    _check_ladder_tiers_have_prices(parameter_name, base, dims)
+    return price if price.height > 0 else None, quantity if quantity.height > 0 else None

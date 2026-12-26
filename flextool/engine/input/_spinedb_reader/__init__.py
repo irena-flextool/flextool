@@ -29,7 +29,7 @@ from typing import Any
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll
+from flextool.engine.input._spinedb_reader._unroll import _ValueUnroll, first_branch
 from flextool.spinedb_backend._axis_enums import (
     AxisContract,
     load_axis_contract,
@@ -744,7 +744,7 @@ class SpineDbReader(_ValueUnroll):
                 out.append(cur.index_name if cur.index_name else None)
                 if len(cur.values) == 0:
                     break
-                cur = cur.values[0]
+                cur = first_branch(cur)
                 continue
             if isinstance(cur, TimeSeries):
                 out.append("time")

@@ -271,7 +271,7 @@ def test_checks_after_the_process_method_come_in_one_message(tmp_path_factory) -
     assert msg == (
         "capacity_min_coeff must lie in [0, 1]:\n  unit 'coal_plant' output 'west': 1.5"
         "\n\ncommodity 'coal' has price_method='price_ladder_cumulative' but no 'price_ladder_cumulative' value is "
-        "set.  Add a Map(tier -> {price, quantity}) on that parameter.")
+        "set.  Add either a 2d Map(tier -> {price, quantity}) or a 3d Map(period -> Map(tier -> {price, quantity})).")
 
 
 # ---- warnings ----------------------------------------------------------------------------------------------------

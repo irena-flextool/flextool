@@ -15,16 +15,20 @@ user changed them:
 * a period map of ``penalty_up``                                → the same value
 * ``group.inertia_limit`` and ``solve.rolling_duration`` with the text of FlexTool 4.8.1 → the shipped text
 * ``unit.cumulative_max_capacity`` with a text of the user's     → stays
+* ``price_method`` *price_ladder_cumulative* in some alternative of ``coal``, whose ladder has tiers, and of ``gas``,
+  whose ladder is an empty map; ``oil`` has a ladder but its ``price_method`` is not set → the marker names coal
 """
 from __future__ import annotations
 
+import json
 import shutil
 
 import pytest
 from spinedb_api import Map, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.db_migration.v90 import V90_TEXTS, _migrate_v90_schema_batch
+from flextool.update_flextool.db_migration.common import BEHAVIOUR_CHANGE_MARKER_PREFIX
+from flextool.update_flextool.db_migration.v90 import V90_LADDER_MARKER, V90_TEXTS, _migrate_v90_schema_batch
 
 from tests.update_flextool._rerun import diff, snapshot
 
@@ -57,6 +61,17 @@ def path(schema_db_url, tmp_path):
         raw, kind = to_database(_VALUE)
         db.add_parameter_value(entity_class_name="node", entity_byname=("n",), parameter_definition_name="penalty_up",
                                alternative_name="base", value=raw, type=kind)
+        db.add_alternative(name="ladder")
+        for commodity in ("coal", "gas", "oil"):
+            db.add_entity(entity_class_name="commodity", name=commodity)
+        tiers = Map(["1"], [Map(["price", "quantity"], [10.0, 5.0])], index_name="tier")
+        method = "price_ladder_cumulative"
+        for commodity, name, value in (("coal", "price_method", method), ("coal", method, tiers),
+                                       ("gas", "price_method", method), ("gas", method, Map([], [], index_type=str)),
+                                       ("oil", method, tiers)):
+            raw, kind = to_database(value)
+            db.add_parameter_value(entity_class_name="commodity", entity_byname=(commodity,), type=kind, value=raw,
+                                   parameter_definition_name=name, alternative_name="ladder")
         db.commit_session("an upgraded database")
     return path
 
@@ -76,9 +91,17 @@ def test_types_and_groups_of_the_shipped_schema(path) -> None:
     assert types[("group", "co2_price")] == {"float", "1d_map", "2d_map", "4d_map"}
     assert groups[("group", "new_stepduration")] == groups[("timeset", "timeset_weights")] == "timeline"
     assert groups[("group", "include_stochastics")] == "output"
-    assert {(part, key) for part, key, _old, _new in diff(before, after)} == {
+    assert {(part, key) for part, key, _old, _new in diff(before, after) if part != "metadata"} == {
         ("definitions", key) for key in ((_RESERVE, "reserve_duration"), ("node", "penalty_up"), ("group", "co2_price"),
                                          ("group", "new_stepduration"), ("timeset", "timeset_weights"), *_OLD_TEXTS)}
+
+
+def test_the_marker_names_the_commodities_on_a_cumulative_ladder(path) -> None:
+    _step(path)
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        markers = {md["name"]: md["value"] for md in db.get_items("metadata")}
+    assert json.loads(markers[BEHAVIOUR_CHANGE_MARKER_PREFIX + V90_LADDER_MARKER]) == {
+        "since": 90, "commodities": ["coal"]}
 
 
 def test_a_second_run_changes_nothing(path) -> None:

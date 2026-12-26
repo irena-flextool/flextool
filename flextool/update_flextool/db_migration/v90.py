@@ -5,20 +5,26 @@ Several steps added a definition without its type list, or widened the shipped s
 of the databases, so an upgraded database had definitions that a new one has not.  The effect: Spine Toolbox marked a
 legal value (a period + time ``penalty_up``) as a wrong type, and the Excel export of FlexTool 4.8.1 and older left a
 value out whose type list was empty.  One step, :func:`_migrate_v90_schema_batch`, made of one part per table; a
-further change of the same release is a row in a table or a part of its own.  No value is read or rewritten: results
-unchanged, no marker.  The step is run by ``db_migration``.
+further change of the same release is a row in a table or a part of its own.  No value is rewritten.  The step is run
+by ``db_migration``.
+
+``commodity.price_ladder_cumulative`` takes a ladder per period too (:data:`V90_TYPES`), and its quantity is one total
+over the periods that a scenario solves: results change, marker ``cumulative_ladder_one_total``.
 
 The descriptions (:data:`V90_TEXTS`) follow the input checks: a 0 is a value, a cumulative maximum and a switched-on
 group limit must be given, ``rolling_duration`` is above 0."""
 from __future__ import annotations
+
+import json
 
 from flextool.update_flextool.db_migration.common import (
     _commit_step,
     _ensure_parameter_group,
     _pdef_or_none,
     _replace_text_pairs,
+    numeric_leaves,
 )
-from flextool.update_flextool.db_migration.v77 import _v77_union_types
+from flextool.update_flextool.db_migration.v77 import _v77_set_marker, _v77_union_types
 
 _PRE_BUILT = "constraint_cumulative_pre_built_capacity_coeff"
 _TO_PERIOD_TIME = ("float", "1d_map", "2d_map")
@@ -43,7 +49,11 @@ V90_TYPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("reserve__upDown__group", "reservation"): _TO_STOCHASTIC,
     ("unit__inputNode", "other_operational_cost"): _TO_STOCHASTIC,
     ("unit__outputNode", "other_operational_cost"): _TO_STOCHASTIC,
+    ("commodity", "price_ladder_cumulative"): ("2d_map", "3d_map"),
 }
+
+#: The behaviour-change marker of the cumulative price ladders (W-0657): the quantity is one total.
+V90_LADDER_MARKER = "cumulative_ladder_one_total"
 
 #: The parameter group these definitions had in an upgraded database.
 V90_OLD_GROUP = "solve_advanced"
@@ -154,6 +164,19 @@ V90_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
         "- It is a share of the **real demand**: flows between the group's nodes do not count.\n"
         "- **0** allows none without the penalty, and `inf` means no limit.\n",
         _ALL_SHAPES),
+    ("commodity", "price_ladder_cumulative"): (
+        "[CUR/MWh; MWh] Stepped supply curve of the commodity, with a quantity over the whole model for each tier.\n"
+        "- **Works only** with `price_method` `price_ladder_cumulative`.\n"
+        "- Quantity `inf` marks an **unlimited** last tier.\n"
+        "- Rolling solves **carry** the remaining quantities on.\n"
+        "- Index: tier, value: price and quantity.",
+        "[CUR/MWh; MWh] Stepped supply curve, with one total quantity per tier over all solved periods.\n"
+        "- **Works only** with `price_method` `price_ladder_cumulative`.\n"
+        "- A purchase counts for the **years** it represents.\n"
+        "- **Fewer periods** need a smaller quantity.\n"
+        "- Per period, it is the total **up to its end**.\n"
+        "- `inf` means no limit.\n"
+        "- Index: tier, value: price and quantity, optionally under period."),
     ("solve", "rolling_duration"): _bullet(
         "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n",
         "", "- A value must be **above 0**.\n", "- Constant."),
@@ -182,12 +205,33 @@ def _v90_groups(db) -> None:
             db.update_parameter_definition(id=pdef["id"], parameter_group_name=group)
 
 
+def _v90_ladder_marker(db) -> None:
+    """The marker :data:`V90_LADDER_MARKER` (``{"since": 90, "commodities": [...]}``): the commodities with a
+    ``price_ladder_cumulative`` whose ``price_method`` selects it in some alternative, or by the parameter's default.
+    A run names those whose results can differ.  No value is rewritten; idempotent, no commit."""
+    method = _pdef_or_none(db, "commodity", "price_method")
+    if method is None or _pdef_or_none(db, "commodity", "price_ladder_cumulative") is None:
+        return
+    named = "price_ladder_cumulative"
+    chosen = {pv["entity_byname"][0] for pv in db.find_parameter_values(
+        entity_class_name="commodity", parameter_definition_name="price_method") if pv["parsed_value"] == named}
+    commodities = sorted({pv["entity_byname"][0] for pv in db.find_parameter_values(
+        entity_class_name="commodity", parameter_definition_name=named)
+        if numeric_leaves(pv["parsed_value"]) and (method["parsed_value"] == named or pv["entity_byname"][0] in chosen)})
+    if commodities:
+        _v77_set_marker(db, V90_LADDER_MARKER, json.dumps({"since": 90, "commodities": commodities}))
+
+
 def _migrate_v90_schema_batch(db) -> None:
     """All schema changes of database version 89 -> 90, committed at the end: the value types (:func:`_v90_types`) and
-    the parameter groups (:func:`_v90_groups`) of the shipped schema, and the descriptions of the limits
-    (:data:`V90_TEXTS`).  Idempotent."""
-    _v90_types(db)
+    the parameter groups (:func:`_v90_groups`) of the shipped schema, the descriptions of the limits and the cumulative
+    price ladder (:data:`V90_TEXTS`) and the marker of that ladder (:func:`_v90_ladder_marker`).  Idempotent.
+
+    The types come last: when an earlier step of the same migration created the definition, spinedb_api puts its first
+    type list back at the next update of another field (``price_ladder_cumulative``, a database older than 40)."""
     _v90_groups(db)
     _replace_text_pairs(db, V90_TEXTS)
+    _v90_types(db)
+    _v90_ladder_marker(db)
     _commit_step(db, "v90: value types and parameter groups of an upgraded database as in the shipped schema; "
-                     "descriptions of the limits")
+                     "descriptions of the limits and the cumulative price ladder")

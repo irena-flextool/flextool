@@ -36,7 +36,7 @@ from flextool.engine.solve._co2_total_scope import (
     solve_period_views,
     weightless_periods,
 )
-from flextool.engine.solve._ladder_scope import warn_shared_quantity
+from flextool.engine.solve._ladder_scope import report_one_quantity_ladders
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
@@ -446,8 +446,8 @@ def native_run_model(state, solver) -> int:
                                          getattr(state, "cascade_input_provider", None)))
     # A cumulative price ladder with one quantity needs no such solve: the quantity is shared by years, and the log
     # says how.
-    warn_shared_quantity(_period_views, run_calendar, state.solve.solve_period_years_represented,
-                         getattr(state, "cascade_input_provider", None))
+    report_one_quantity_ladders(_period_views, run_calendar, state.solve.solve_period_years_represented,
+                                getattr(state, "cascade_input_provider", None))
 
     # ------------------------------------------------------------------
     # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so

@@ -3,8 +3,8 @@
 Data version 90.  The upgrade gives the parameter definitions of an older database the value types and the parameter
 groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
 `co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
-`new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  No value changes, and results stay the
-same.
+`new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
+per period too.  No value changes; for what changes in the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
@@ -50,7 +50,8 @@ same.
   - A model of one period that represents one year keeps its results.  A model of several years buys less of the limited
     tiers, so its costs rise.  Periods shorter than a year can buy more than before.
   - Solves that each hold only some of the scenario's periods share the quantity by `years_represented`.  What one solve
-    leaves unused moves on to the next, and the run log says how the quantity is shared (W-0408).
+    leaves unused moves on to the next, and the run log says how the quantity is shared (W-0408).  Give the quantity per
+    period, a new form, to choose the parts.
   - A scenario that solves only some periods may use the whole quantity in them: give it one that fits.
 
 ### Fixes
@@ -370,8 +371,15 @@ same.
   In 4.8.0 and 4.8.1 a run with a cancelled `invest_max_period` ended with a `KeyError`.
 - The parameter descriptions and the documentation say what 0, `inf` and no value mean for the flow-group limits, the
   cumulative maximum and the group limits.
+- An empty map in a commodity price ladder counts as not given.  A `price_method` whose ladder is an empty map stops the
+  run and names the commodity; before, the commodity could not be bought, without a word.  An empty map for a period, a
+  tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
 
 ### Improvements
+- `price_ladder_cumulative` takes a ladder per period too (period → tier → `price`, `quantity`), also in Excel.  The
+  quantity is then the total from the start of the model to the end of that period, so more of a resource can be
+  revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and
+  so is a solved period without a ladder.
 - Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a
   comparison of four scenarios in 36 s instead of 41 s.  Each plot is computed once, for the image file and the
   result viewer alike.

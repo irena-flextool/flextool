@@ -25,7 +25,7 @@ Modules, by topic:
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
   (:class:`DatabaseTimeFacts`, :func:`database_time_facts`), the solves that run, the period-axis parameters.
 - ``_time``: timelines without durations, ``inflow`` keyed by period, time-series keys off every timeline.
-- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period annual
+- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period price
   ladders without a period of the solves that run.
 - ``_network``: groups, nodes and connections (capacity margin, group limits and memberships, node connections,
   connection node pairs, units of measure, connection delay and start-up, reserves, ladder methods).

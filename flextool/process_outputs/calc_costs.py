@@ -1,4 +1,3 @@
-import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
@@ -319,15 +318,9 @@ def compute_costs(par, s, v, r) -> None:
         unitsize.index = trade.columns
         mwh = trade.mul(unitsize, axis=1)
 
-        # Tier price: the period-varying annual ladder price where authored, else the period-constant
-        # cumulative ladder price (broadcast over every period present in mwh).
+        # The tier's price in the period (none where the period's ladder does not list the tier: nothing is bought).
         tiers = mwh.columns.droplevel('node')
-        ann_price = par.ladder_price_ann.reindex(index=mwh.index, columns=tiers)
-        cum_price = pd.DataFrame(
-            np.tile(par.ladder_price_cum.reindex(tiers).to_numpy(), (len(mwh.index), 1)),
-            index=mwh.index, columns=tiers,
-        )
-        price = ann_price.fillna(cum_price)
+        price = par.ladder_price.reindex(index=mwh.index, columns=tiers)
         price.columns = mwh.columns
 
         ladder_cost_d = mwh.mul(price)

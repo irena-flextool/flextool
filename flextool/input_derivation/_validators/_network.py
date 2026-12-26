@@ -201,55 +201,20 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
 
 
 def validate_ladder_methods(db, logger: logging.Logger) -> None:
-    """Raise FlexToolConfigError listing every commodity that declares a ladder
-    ``price_method`` but does not have the corresponding ladder parameter
-    set.  Runs before the ladder writers so errors name the offending
-    commodity and expected parameter.
+    """Raise FlexToolConfigError listing every commodity whose ``price_method`` is a price ladder but whose ladder,
+    the parameter of the same name, gives no tier: no value, or an empty map (which cancels the ladder of a lower
+    alternative).  Runs before the ladder writers so errors name the offending commodity and expected parameter.
     """
-    methods = _get_commodity_price_methods(db)
-    ladder_methods = {"price_ladder_annual", "price_ladder_cumulative"}
-    commodities_needing_ladder = {
-        c: m for c, m in methods.items() if m in ladder_methods
-    }
-    if not commodities_needing_ladder:
+    ladders = ("price_ladder_annual", "price_ladder_cumulative")
+    needed = {c: m for c, m in _get_commodity_price_methods(db).items() if m in ladders}
+    if not needed:
         return
-
-    # Collect commodities that HAVE each ladder param (non-None, non-empty).
-    have_cumulative: set[str] = set()
-    have_annual: set[str] = set()
-    for pv in db.find_parameter_values(
-        entity_class_name="commodity",
-        parameter_definition_name="price_ladder_cumulative",
-    ):
-        if pv["type"] is None:
-            continue
-        have_cumulative.add(pv["entity_byname"][0])
-    for pv in db.find_parameter_values(
-        entity_class_name="commodity",
-        parameter_definition_name="price_ladder_annual",
-    ):
-        if pv["type"] is None:
-            continue
-        have_annual.add(pv["entity_byname"][0])
-
-    errors: list[str] = []
-    for commodity, method in sorted(commodities_needing_ladder.items()):
-        expected_param = method  # parameter name matches method name
-        if method == "price_ladder_cumulative" and commodity not in have_cumulative:
-            errors.append(
-                f"commodity '{commodity}' has "
-                f"price_method='price_ladder_cumulative' but no "
-                f"'{expected_param}' value is set.  Add a "
-                f"Map(tier -> {{price, quantity}}) on that parameter."
-            )
-        if method == "price_ladder_annual" and commodity not in have_annual:
-            errors.append(
-                f"commodity '{commodity}' has "
-                f"price_method='price_ladder_annual' but no "
-                f"'{expected_param}' value is set.  Add either a 2d "
-                f"Map(tier -> {{price, quantity}}) or a 3d "
-                f"Map(period -> Map(tier -> {{price, quantity}}))."
-            )
+    given = {(ladder, pv["entity_byname"][0]) for ladder in ladders
+             for pv in db.find_parameter_values(entity_class_name="commodity", parameter_definition_name=ladder)
+             if pv["type"] is not None and (pv["type"] != "map" or _has_hit(pv, lambda v: v == v))}
+    errors = [f"commodity '{commodity}' has price_method='{method}' but no '{method}' value is set.  Add either a 2d "
+              "Map(tier -> {price, quantity}) or a 3d Map(period -> Map(tier -> {price, quantity}))."
+              for commodity, method in sorted(needed.items()) if (method, commodity) not in given]
     if errors:
         raise FlexToolConfigError("\n".join(errors))
 

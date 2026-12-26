@@ -70,9 +70,9 @@ _PAR_DROP = [
     # The level a storage node's first step in a solve starts from (calc_storage_vre): one row per first step.
     'node_state_start',
     'node_inflow', 'commodity_price', 'group_co2_price', 'group_inertia_limit',
-    # ladder_price_ann (commodity price ladder, #57): authored per period, invariant across rolls that
+    # ladder_price (commodity price ladders, #57): per period, invariant across rolls that
     # touch the same period — same keep='last' bucket as commodity_price for symmetry.
-    'ladder_price_ann',
+    'ladder_price',
     'reserve_upDown_group_reservation',
     'reserve_upDown_group_shortfall_scale', 'profile',
     # The per-solve inputs of the ramp envelope (calc_ramp_envelope): the realizing solve's values per step.

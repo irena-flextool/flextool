@@ -833,7 +833,7 @@ class FlexData:
     commodity__tier_cum: pl.DataFrame | None = None              # (c, i)
     p_ladder_ann_price: Param | None = None                      # (c, i, d)
     p_ladder_ann_quantity: Param | None = None                   # (c, i, d)
-    p_ladder_cum_price: Param | None = None                      # (c, i)
+    p_ladder_cum_price: Param | None = None                      # (c, i, d)
     # The total of a tier up to the end of period d; one number for the whole run is at the run's last period.
     p_ladder_cum_quantity: Param | None = None                   # (c, i, d)
     p_commodity_unitsize: Param | None = None                    # (c,)

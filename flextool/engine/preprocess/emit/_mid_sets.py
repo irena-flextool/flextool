@@ -495,9 +495,9 @@ def emit_ci_ladder_cumulative(input_dir: Path, solve_data_dir: Path,
                                *, provider) -> None:
     """Emit ``ci_ladder_cumulative`` to the Provider."""
     cum = _read_csv(
-        input_dir / "commodity_ladder_cumulative.csv", ["commodity", "tier"],
+        input_dir / "commodity_ladder_cumulative.csv", ["commodity", "period", "tier", "price", "quantity"],
         provider=provider,
-    )
+    ).select("commodity", "tier")
     cum = _drop_blank_rows(cum, ["commodity", "tier"])
     with_cum = _read_csv(
         solve_data_dir / "commodity_with_ladder_cumulative.csv", ["commodity"],

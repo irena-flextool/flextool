@@ -186,21 +186,12 @@ def test_shape_labels_facet_positions_are_none() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_commodity_price_ladder_cumulative_entry() -> None:
-    """Spine declares ``("commodity", "price_ladder_cumulative", "map", 2)``
-    in its parameter_value_types — the registry pins the depth-2 facet.
+@pytest.mark.parametrize("ladder", ["price_ladder_annual", "price_ladder_cumulative"])
+def test_commodity_price_ladder_entries(ladder: str) -> None:
+    """Spine declares ``("commodity", ladder, "map", 2)`` (tier → price, quantity) and ``("commodity", ladder, "map",
+    3)`` (the same under a period); the registry accepts both.
     """
-    allowed = PARAM_ALLOWED_SHAPES[("commodity", "price_ladder_cumulative")]
-    assert allowed == {Shape.MAP_TIER_FACET}
-
-
-def test_commodity_price_ladder_annual_entry() -> None:
-    """Spine declares BOTH ``("commodity", "price_ladder_annual", "map", 2)``
-    and ``("commodity", "price_ladder_annual", "map", 3)``; the registry
-    accepts the depth-2 (same per-year limit every period) and the
-    depth-3 (per-period override) variants.
-    """
-    allowed = PARAM_ALLOWED_SHAPES[("commodity", "price_ladder_annual")]
+    allowed = PARAM_ALLOWED_SHAPES[("commodity", ladder)]
     assert allowed == {
         Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     }

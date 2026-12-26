@@ -34,6 +34,20 @@ The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade``
   4 380 / 13 140 = 1/3.  The run realizes 17 520 + 4 380, the quantity.
 * p2 with two forecasts (``wind`` 1 MW at 0.5 / 0.2, so 1 / 1.6 MWh of demand are left): each path has the whole
   quantity: p1 4 MWh and 1/3 in each forecast.
+
+A ladder per period: the quantity is the total from the start of the run to the end of the period.
+
+* p1 8 760, p2 21 900: p1 8 760 / 4 380 = 2 MWh, p2 (21 900 − 8 760) / 13 140 = 1; 100·4 380 + 40·13 140 = 963 600.
+  The same as two solves of one period each.  With ``clean`` at 9 in p1 nothing is bought there and p2 has all
+  21 900 / 13 140 = 5/3.  No total in p1 (``inf``): p1 4 MWh, p2 1/3, as with one quantity.
+* Prices 45 in p1 and 10 in p2: p1 nothing (``clean`` costs 40), p2 5/3; 160·4 380 + (50/3 + 10)·13 140 = 1 051 200.
+* Rolling, p1 4 380, p2 17 520: half of p1 reached, 2 190 / 4 380 = 0.5 MWh, then 0.5, then 13 140 / 13 140 = 1.
+* Only p2 solved: the entry of p1 has no effect, 5/3.  p1 and p3 (the data of p2) solved, p2 not, totals 8 760, 17 520,
+  30 660: p1 2 MWh, p3 (30 660 − 8 760) / 13 140 = 5/3, in one solve and in two.
+* Tier ``a`` listed in p2 only: p1 buys none of it (and ``b`` is dearer than ``clean``), p2 5/3.
+* The forecast ``high`` of p2 has a ladder of its own, total 13 140; p1 has no total and p2 (so ``low``) 21 900.  p1
+  comes first on both paths but the path through ``high`` holds only 13 140: p1 3 MWh (13 140), ``high`` 0, ``low``
+  (21 900 − 13 140) / 13 140 = 2/3.  (A MWh of the quantity saves 30 in p1 on both paths, more than 20 in p2.)
 """
 from __future__ import annotations
 
@@ -74,6 +88,11 @@ def tiers(rows: list[tuple[str, float, float]]) -> dict:
 
 def tier_a(quantity: float, price: float = 10.0) -> dict:
     return tiers([("a", price, quantity), ("b", 60.0, math.inf)])
+
+
+def per_period(ladders: dict[str, dict]) -> dict:
+    """``period → tier → {price, quantity}``."""
+    return pmap([(p, {"type": "map", **ladder}) for p, ladder in ladders.items()], index_name="period")
 
 
 def _model(ladder: dict, *, periods: dict = PERIODS, years: dict = YEARS, clean: dict = CLEAN,
@@ -240,3 +259,112 @@ def test_every_forecast_path_has_the_whole_total(tmp_path):
     spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
     (step,) = _run(spec, tmp_path).values()
     assert bought(step) == _approx({"p1": 4.0, "p2_high": THIRD, "p2_low": THIRD})
+
+
+# ---------------------------------------------------------------------------
+# A ladder per period
+
+TOTALS = {"p1": 8760.0, "p2": 21900.0}
+
+
+def totals_of(totals: dict[str, float]) -> dict:
+    return per_period({p: tier_a(q) for p, q in totals.items()})
+
+
+def test_a_total_per_period(tmp_path, caplog):
+    (step,) = _run(_model(totals_of(TOTALS)), tmp_path / "one").values()
+    assert bought(step) == _approx({"p1": 2.0, "p2": 1.0})
+    assert step.solution.obj == pytest.approx(963_600.0, rel=1e-9)
+    steps = _run(_model(totals_of(TOTALS), solves=CHAIN), tmp_path / "two")
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p2": 1.0})]
+    assert _shared_lines(caplog) == []
+
+
+def test_an_unused_total_moves_on(tmp_path):
+    (step,) = _run(_model(totals_of(TOTALS), clean={"p1": 9.0, "p2": 30.0}), tmp_path).values()
+    assert bought(step) == _approx({"p1": 0.0, "p2": 5.0 / 3.0})
+
+
+def test_no_total_in_a_period_counts_its_purchases_later(tmp_path):
+    (step,) = _run(_model(totals_of({"p1": math.inf, "p2": QUANTITY})), tmp_path).values()
+    assert bought(step) == _approx({"p1": 4.0, "p2": THIRD})
+
+
+def test_the_price_of_the_period_applies(tmp_path):
+    ladder = per_period({"p1": tier_a(TOTALS["p1"], 45.0), "p2": tier_a(TOTALS["p2"], 10.0)})
+    (step,) = _run(_model(ladder), tmp_path).values()
+    assert bought(step) == _approx({"p1": 0.0, "p2": 5.0 / 3.0})
+    assert step.solution.obj == pytest.approx(1_051_200.0, rel=1e-9)
+
+
+def test_rolls_of_a_period_share_what_it_adds(tmp_path):
+    steps = _run(_model(totals_of({"p1": 4380.0, "p2": 17520.0}), solves=[("st", ["p1", "p2"], ROLLING)]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 0.5}), _approx({"p1": 0.5}), _approx({"p2": 1.0})]
+
+
+def test_entries_of_periods_that_are_not_solved_have_no_effect(tmp_path):
+    (step,) = _run(_model(totals_of(TOTALS), periods={"p2": PERIODS["p2"]}, clean={"p2": 30.0},
+                          listed_years=YEARS), tmp_path / "later").values()
+    assert bought(step) == _approx({"p2": 5.0 / 3.0})
+    middle = {"periods": {"p1": PERIODS["p1"], "p3": PERIODS["p2"]}, "years": {"p1": 2.0, "p3": 3.0},
+              "clean": {"p1": 40.0, "p3": 30.0}, "listed_years": {"p1": 2.0, "p2": 4.0, "p3": 3.0}}
+    ladder = totals_of({"p1": 8760.0, "p2": 17520.0, "p3": 30660.0})
+    (step,) = _run(_model(ladder, **middle), tmp_path / "middle").values()
+    assert bought(step) == _approx({"p1": 2.0, "p3": 5.0 / 3.0})
+    steps = _run(_model(ladder, solves=[("s1", ["p1"], {}), ("s3", ["p3"], {})], **middle), tmp_path / "chain")
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p3": 5.0 / 3.0})]
+
+
+def test_a_tier_is_sold_only_in_the_periods_that_list_it(tmp_path):
+    ladder = per_period({"p1": tiers([("b", 60.0, math.inf)]), "p2": tier_a(QUANTITY)})
+    (step,) = _run(_model(ladder), tmp_path).values()
+    assert bought(step) == _approx({"p2": 5.0 / 3.0})
+    assert bought(step, "b") == _approx({"p1": 0.0, "p2": 0.0})
+
+
+def test_a_forecast_with_a_ladder_of_its_own(tmp_path):
+    entities, values, rows = _forecasts()
+    ladder = per_period({"p1": tier_a(math.inf), "p2": tier_a(QUANTITY), "p2_high": tier_a(13140.0)})
+    spec = _model(ladder, solves=[("st", ["p1", "p2"], rows)], extra=(entities, values))
+    spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
+    (step,) = _run(spec, tmp_path).values()
+    assert bought(step) == _approx({"p1": 3.0, "p2_high": 0.0, "p2_low": 2.0 * THIRD})
+
+
+def test_a_total_that_falls_is_an_input_error(tmp_path):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError) as err:
+        _run(_model(totals_of({"p1": 21900.0, "p2": 8760.0}), solves=CHAIN), tmp_path)
+    assert str(err.value).startswith("commodity 'coal', parameter 'price_ladder_cumulative': the quantity of tier 'a' "
+                                     "falls from 21900 (p1) to 8760 (p2). ")
+
+
+EMPTY = {"type": "map", "index_type": "str", "data": []}
+
+
+def test_an_empty_map_gives_nothing(tmp_path):
+    """An empty map cancels what a lower alternative gives: as the ladder of a period that is not solved it has no
+    effect, and as a tier or a quantity it gives no tier in that period (p1 buys no ``a``) and no total."""
+    (step,) = _run(_model(per_period({"p1": EMPTY, "p2": tier_a(QUANTITY)}), periods={"p2": PERIODS["p2"]},
+                          clean={"p2": 30.0}, listed_years=YEARS), tmp_path / "period").values()
+    assert bought(step) == _approx({"p2": 5.0 / 3.0})
+    no_tier = pmap([("a", EMPTY), ("b", nested([("price", 60.0), ("quantity", EMPTY)]))], index_name="tier")
+    (step,) = _run(_model(per_period({"p1": no_tier, "p2": tier_a(QUANTITY)})), tmp_path / "tier").values()
+    assert bought(step) == _approx({"p2": 5.0 / 3.0})
+
+
+@pytest.mark.parametrize("ladder, message", [
+    (per_period({"p2": tier_a(QUANTITY)}), "no ladder for period 'p1'"),
+    (per_period({"p1": EMPTY, "p2": tier_a(QUANTITY)}), "no ladder for period 'p1'"),
+    (per_period({"p1": pmap([("a", EMPTY)], index_name="tier"), "p2": tier_a(QUANTITY)}), "no ladder for period 'p1'"),
+    (pmap([]), "commodity 'coal' has price_method='price_ladder_cumulative' but no 'price_ladder_cumulative' value"),
+    (pmap([("a", nested([("price", None), ("quantity", 5.0)]))], index_name="tier"),
+     "tier 'a' of commodity 'coal' has a quantity but no price"),
+])
+def test_a_solved_period_needs_tiers_and_a_tier_a_price(tmp_path, ladder, message):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError) as err:
+        _run(_model(ladder), tmp_path)
+    assert message in str(err.value)

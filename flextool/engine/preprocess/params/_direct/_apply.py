@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from polar_high import Param
+
 from flextool.engine.input._limit_coverage import without_no_limit_rows, PeriodNeed
 from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_TOTAL_METHOD
 from flextool.engine.preprocess.params._existing import _construction_lag_configured
@@ -510,18 +512,15 @@ def apply_direct_params_b(source: "InputSource",
 
     # ─── commodity ladder split (price / quantity) ──────────────────────
     # _ladder_split returns (price, quantity) — both can be None.
-    # The annual ladder is authored per period: a period label keeps its curve so that the forecast branch periods
+    # A period label keeps its curve so that the forecast branch periods
     # inherit it (_commodity_ladder.inherit_branch_periods); the label itself buys nothing (no dispatch).
-    p_ann_price, p_ann_qty = _ladder_split(source, "price_ladder_annual",
-                                              period_filter=dt_invest)
-    if p_ann_price is not None:
-        flex_data.p_ladder_ann_price = _filter_param_by_periods(p_ann_price, dt_invest)
-    if p_ann_qty is not None:
-        flex_data.p_ladder_ann_quantity = _filter_param_by_periods(p_ann_qty, dt_invest)
-    p_cum_price, p_cum_qty = _ladder_split(source, "price_ladder_cumulative",
-                                              period_filter=None)
-    if p_cum_price is not None:
-        flex_data.p_ladder_cum_price = p_cum_price
-    if p_cum_qty is not None:
-        from flextool.engine.model._commodity_ladder import run_totals
-        flex_data.p_ladder_cum_quantity = run_totals(p_cum_qty.frame, flex_data.ladder_run_periods)
+    ann_price, ann_qty = _ladder_split(source, "price_ladder_annual", period_filter=dt_invest)
+    if ann_price is not None:
+        flex_data.p_ladder_ann_price = _filter_param_by_periods(Param(("c", "i", "d"), ann_price), dt_invest)
+    if ann_qty is not None:
+        flex_data.p_ladder_ann_quantity = _filter_param_by_periods(Param(("c", "i", "d"), ann_qty), dt_invest)
+    cum_price, cum_qty = _ladder_split(source, "price_ladder_cumulative", period_filter=None)
+    if cum_price is not None:
+        from flextool.engine.model._commodity_ladder import cumulative_ladder_params
+        flex_data.p_ladder_cum_price, flex_data.p_ladder_cum_quantity = cumulative_ladder_params(
+            cum_price, cum_qty, flex_data.ladder_run_periods)

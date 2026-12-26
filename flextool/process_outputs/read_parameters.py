@@ -336,6 +336,16 @@ def _node_state_start(flex_data: "FlexData", solution: "Solution", *, solve_name
                            dt=flex_data.dt, row_names=("solve", "period", "time"), col_name="node")
 
 
+def _ladder_price(flex_data: "FlexData", solve_name: str) -> pd.DataFrame:
+    """The price of each tier of the annual and cumulative price ladders, ``(solve, period)`` × ``(commodity, tier)``."""
+    from polar_high import Param
+
+    frames = [p.frame.select("c", "i", "d", "value") for p in (flex_data.p_ladder_ann_price, flex_data.p_ladder_cum_price)
+              if p is not None]
+    return _pdX_multi_col(Param(("c", "i", "d"), pl.concat(frames)) if frames else None, solve_name=solve_name,
+                          col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data)
+
+
 def read_parameters(
     flex_data: "FlexData",
     solution: "Solution",
@@ -515,21 +525,12 @@ def read_parameters(
     )
 
     # Commodity price ladder (#57): tier prices priced from v_trade, not the
-    # flat commodity_price term.  ladder_price_ann varies per period (solve,
-    # period) × (commodity, tier); ladder_price_cum is one price per
-    # (commodity, tier), the same in every period.  commodity_unitsize is the
-    # v_trade → MWh scale, defaulting to 1.0 for every ladder commodity when
-    # unset (same default _commodity_unitsize_param applies in the LP).
-    p.ladder_price_ann = _pdX_multi_col(
-        flex_data.p_ladder_ann_price, solve_name=solve_name,
-        col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data,
-    )
-    _cum_price = getattr(flex_data, "p_ladder_cum_price", None)
-    p.ladder_price_cum = (
-        series_with_multi_index(_cum_price.frame, dims=("c", "i"), names=("commodity", "tier"))
-        if _cum_price is not None and _cum_price.frame.height > 0
-        else pd.Series(dtype=float, index=pd.MultiIndex.from_arrays([[], []], names=("commodity", "tier")))
-    )
+    # flat commodity_price term.  ladder_price: (solve, period) × (commodity,
+    # tier), of the annual and the cumulative ladders (a commodity is on one).
+    # commodity_unitsize is the v_trade → MWh scale, defaulting to 1.0 for
+    # every ladder commodity when unset (same default
+    # _commodity_unitsize_param applies in the LP).
+    p.ladder_price = _ladder_price(flex_data, solve_name)
     _cwl = getattr(flex_data, "commodity_with_ladder", None)
     _unitsize = getattr(flex_data, "p_commodity_unitsize", None)
     if _unitsize is not None and _unitsize.frame.height > 0:

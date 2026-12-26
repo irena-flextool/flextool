@@ -75,7 +75,7 @@ def test_an_unreadable_price_ladder_stops_the_run(tmp_path_factory) -> None:
         derive_commodity_ladder_annual(backend, FlexDataProvider(), logging.getLogger("ladder"))
     assert str(err.value) == (
         "The price ladder of commodity 'coal' cannot be read: price_ladder_annual is a 1-level map.  Give the ladder "
-        "as a map tier → {price, quantity} (price_ladder_annual also as period → tier → {price, quantity}).")
+        "as a map tier → {price, quantity} or period → tier → {price, quantity}.")
 
 
 def test_a_period_map_keyed_by_a_time_step_of_no_timeline_stops_the_run(tmp_path_factory) -> None:

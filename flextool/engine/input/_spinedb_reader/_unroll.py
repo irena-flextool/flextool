@@ -109,6 +109,12 @@ _FIXED_INDEX_COLS: dict[str, dict[int, tuple[str, ...]]] = {
 }
 
 
+def first_branch(level: Any) -> Any:
+    """The value of a non-empty map level that tells the depth and the labels of the levels below it: the first one,
+    an empty map passed over where it can be (it holds no value, so it says nothing about them)."""
+    return next((v for v in level.values if not (hasattr(v, "indexes") and len(v.values) == 0)), level.values[0])
+
+
 class _ValueUnroll:
     """:class:`~flextool.engine.input._spinedb_reader.SpineDbReader` methods that turn parsed values into frames."""
 
@@ -581,7 +587,7 @@ class _ValueUnroll:
                 # Probe the first child value to continue.
                 if len(cur.values) == 0:
                     break
-                cur = cur.values[0]
+                cur = first_branch(cur)
                 continue
             if isinstance(cur, TimeSeries):
                 cols.append("t")

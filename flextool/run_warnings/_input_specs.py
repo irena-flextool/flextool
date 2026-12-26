@@ -441,8 +441,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "the part of the periods reached so far, less what the solves before it bought, so an unused part moves on to "
        "the later periods. The debug log lists every period, the solves that lack some of them, and a period that "
        "two solves give different years.\n\n"
-       "**How to fix:** nothing, if these parts are right. Otherwise give the solves all the periods of the scenario, "
-       "so that the model chooses when to buy."),
+       "**How to fix:** nothing, if these parts are right. Otherwise give the quantity per period (period → tier → "
+       "`price`, `quantity`: the total up to the end of each period), or give the solves all the periods of the "
+       "scenario, so that the model chooses when to buy."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).
     _w("W-0490", "a spinedb_api bug may have changed the value list on {date}",
