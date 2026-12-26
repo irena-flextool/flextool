@@ -50,8 +50,10 @@ per period too.  No value changes; for what changes in the results, see the firs
   - A model of one period that represents one year keeps its results.  A model of several years buys less of the limited
     tiers, so its costs rise.  Periods shorter than a year can buy more than before.
   - Solves that each hold only some of the scenario's periods share the quantity by `years_represented`.  What one solve
-    leaves unused moves on to the next, and the run log says how the quantity is shared (W-0408).  Give the quantity per
-    period, a new form, to choose the parts.
+    leaves unused moves on to the next, and the run log says which part each solve may use at most (W-0408).
+  - The share of a roll or a solve can be smaller than its need.  It then buys the dearer tiers; without an unlimited tier
+    it has no solution, where the run before could have one.  Give the ladder an expensive last tier with `quantity`
+    `inf`, or give the quantity per period, a new form, to choose the parts.
   - A scenario that solves only some periods may use the whole quantity in them: give it one that fits.
 
 ### Fixes

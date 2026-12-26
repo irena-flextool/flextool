@@ -42,6 +42,8 @@ The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade``
   realizes p2, ``s3`` realizes the other 2 h.  s1: 1 of 5 years, 4 380 → 1 MWh.  s2 reaches everything, 17 520 left, and
   its p1 stands for the 2 h still to come (4 380 per MWh): 2 MWh there (8 760), p2 8 760 / 13 140 = 2/3.  s3: 21 900 −
   4 380 − 8 760 = 8 760 → 2 MWh.
+* Tier ``a`` alone, and ``coal_u`` must run 1 MW in p1 (4 MWh, 17 520 < 21 900).  One solve can; ``s1`` {p1} may use
+  8 760, 2 MWh: infeasible, and the message names the ladder.
 * p2 with two forecasts (``wind`` 1 MW at 0.5 / 0.2, so 1 / 1.6 MWh of demand are left): each path has the whole
   quantity: p1 4 MWh and 1/3 in each forecast.
 
@@ -204,7 +206,7 @@ def test_solves_of_their_own_periods_share_the_total_by_years(tmp_path, caplog, 
     assert carried.select("tier", "period", "p_ladder_cum_realized_mwh", "represented").rows() == [
         ("a", "p1", pytest.approx(2.0, abs=1e-9), pytest.approx(8760.0, rel=1e-9))]
     (line,) = _shared_lines(caplog)
-    assert "shared by years over solves: p1 40 %, p2 60 % ('coal')" in line
+    assert "shared by solves, each at most: s1 40 %, s2 100 % ('coal')" in line
 
 
 def test_an_unused_part_moves_on(tmp_path):
@@ -306,6 +308,34 @@ def test_a_solve_between_the_parts_of_a_split_period(tmp_path):
         _approx({"p1": 1.0}), _approx({"p1": 2.0, "p2": 2.0 * THIRD}), _approx({"p1": 2.0})]
 
 
+def test_a_solve_whose_share_is_too_small_names_the_ladder(tmp_path):
+    """The must-run of ``coal_u`` in p1: a lower limit of its profile (0.1 of 10 MW)."""
+    from flextool.engine.input._solve_state import ModelStatusError
+
+    entities = [["profile", "must_run", None], ["unit__node__profile", ["coal_u", "elec", "must_run"], None]]
+    profile = pmap([(f"t{i:03d}", 0.1 if i <= 4 else 0.0) for i in range(1, 7)], index_name="time")
+    values = [["unit__node__profile", ["coal_u", "elec", "must_run"], "profile_method", pack("lower_limit", "str"), "init"],
+              ["profile", "must_run", "profile", pack(profile, "map"), "init"]]
+
+    def spec(solves=None) -> dict:
+        return _model(tiers([("a", 10.0, QUANTITY)]), solves=solves, clean={"p1": 40.0, "p2": 9.0},
+                      extra=(list(entities), list(values)))
+
+    (step,) = _run(spec(), tmp_path / "one").values()
+    assert bought(step) == _approx({"p1": 4.0, "p2": 0.0})
+    with pytest.raises(ModelStatusError, match="Add an expensive unlimited last tier"):
+        _run(spec(CHAIN), tmp_path / "two")
+
+
+@pytest.mark.parametrize("years, solves", [
+    (YEARS, [("s1", ["p1", "p2"], {"realized_periods": array(["p1"])}), CHAIN[1]]),
+    ({"p1": 0.0, "p2": 3.0}, CHAIN)])
+def test_no_warning_when_every_solve_may_use_the_whole_quantity(tmp_path, caplog, years, solves):
+    """s1 looks ahead over everything; or its period represents no years, so it has no part of the quantity."""
+    _run(_model(tier_a(QUANTITY), years=years, solves=solves), tmp_path)
+    assert _shared_lines(caplog) == []
+
+
 def _forecasts() -> "tuple[list, list, dict]":
     """Entities, values and solve rows of a 1 MW wind unit with the forecasts high (0.5) and low (0.2) of p2; the
     realized data, no wind, hold in p1 (weight 0, so they are no path of p2)."""
@@ -359,9 +389,16 @@ def test_an_unused_total_moves_on(tmp_path):
     assert bought(step) == _approx({"p1": 0.0, "p2": 5.0 / 3.0})
 
 
-def test_no_total_in_a_period_counts_its_purchases_later(tmp_path):
-    (step,) = _run(_model(totals_of({"p1": math.inf, "p2": QUANTITY})), tmp_path).values()
+def test_no_total_in_a_period_counts_its_purchases_later(tmp_path, caplog):
+    """So over two solves the total of p2 is divided between p1 and p2, and the log says so."""
+    ladder = totals_of({"p1": math.inf, "p2": QUANTITY})
+    (step,) = _run(_model(ladder), tmp_path / "one").values()
     assert bought(step) == _approx({"p1": 4.0, "p2": THIRD})
+    assert _shared_lines(caplog) == []
+    steps = _run(_model(ladder, solves=CHAIN), tmp_path / "two")
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p2": 1.0})]
+    (line,) = _shared_lines(caplog)
+    assert "shared by solves, each at most: of the total of p2: s1 40 %, s2 100 % ('coal')" in line
 
 
 def test_the_price_of_the_period_applies(tmp_path):

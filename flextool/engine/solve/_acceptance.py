@@ -242,9 +242,18 @@ _FAILURE_HINTS: dict[str, str] = {
 }
 
 
-def _failure_message(solve_name: str, status: str) -> str:
+#: Added to the hint when the model buys on a commodity price ladder (it has the variable ``v_trade``).
+_LADDER_HINT = (
+    "A commodity price ladder without an unlimited tier is such a constraint: a roll, or one of several solves, may use "
+    "only its share of the quantity. Add an expensive unlimited last tier, or give the quantity per period."
+)
+
+
+def _failure_message(solve_name: str, status: str, sol: "Solution") -> str:
     """The acceptance message of the failure status *status* (a key of :data:`_FAILURE_MESSAGES`), with its hint."""
     hint = _FAILURE_HINTS.get(status)
+    if hint and "v_trade" in getattr(sol, "_vars", {}):
+        hint = f"{hint} {_LADDER_HINT}"
     return f"solve for {solve_name} {_FAILURE_MESSAGES[status]}" + (f". {hint}" if hint else "")
 
 
@@ -740,7 +749,7 @@ def classify_acceptance(
             return Acceptance(
                 accepted=False,
                 near_optimal=False,
-                message=_failure_message(solve_name, model_status),
+                message=_failure_message(solve_name, model_status, sol),
                 scaling_hint=None,
                 model_status=model_status,
             )
@@ -784,7 +793,7 @@ def classify_acceptance(
         return Acceptance(
             accepted=False,
             near_optimal=False,
-            message=_failure_message(solve_name, status),
+            message=_failure_message(solve_name, status, sol),
             scaling_hint=_scaling_hint_for_reject(ranges_post, highs_options),
             model_status=status,
         )

@@ -36,13 +36,14 @@ from flextool.engine.solve._co2_total_scope import (
     solve_period_views,
     weightless_periods,
 )
-from flextool.engine.solve._ladder_scope import report_one_quantity_ladders
+from flextool.engine.solve._ladder_scope import report_divided_quantities, solve_reaches
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
+    realized_period_hours,
     run_period_hours,
     split_period_hours,
     warn_realized_dispatch_overlaps,
@@ -205,7 +206,8 @@ def native_run_model(state, solver) -> int:
     active_time_lists.update(_roll_windows)
 
     # The periods of each sub-solve, before the stochastic pass names the periods of a fan by their branches.
-    _sub_solve_periods = {_s: list(active_time_lists.get(_s) or {}) for _s in all_solves}
+    _sub_solve_windows = {_s: dict(active_time_lists.get(_s) or {}) for _s in all_solves}
+    _sub_solve_periods = {_s: list(_window) for _s, _window in _sub_solve_windows.items()}
 
     # NOTE: the realized-dispatch overlap resolution (last-wins) runs
     # AFTER the stochastic pass below (step 3.5), where
@@ -449,10 +451,11 @@ def native_run_model(state, solver) -> int:
         _period_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
         exempt=co2_plan_exempt_instances(_period_views, _co2_total, state.solve, complete_solve,
                                          getattr(state, "cascade_input_provider", None)))
-    # A cumulative price ladder with one quantity needs no such solve: the quantity is shared by years, and the log
-    # says how.
-    report_one_quantity_ladders(_period_views, run_calendar, state.solve.solve_period_years_represented,
-                                getattr(state, "cascade_input_provider", None))
+    # A cumulative price ladder needs no such solve: its quantity is divided by years, and the log says how.
+    report_divided_quantities(
+        solve_reaches(all_solves, complete_solve, _sub_solve_windows,
+                      realized_period_hours(realized_time_lists, {}, _realized_period_names)),
+        run_calendar, state.solve.solve_period_years_represented, getattr(state, "cascade_input_provider", None))
 
     # ------------------------------------------------------------------
     # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so
