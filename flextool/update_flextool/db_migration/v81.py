@@ -5,13 +5,12 @@ from spinedb_api import from_database, to_database
 
 from flextool.update_flextool.db_migration.common import (
     _append_list_members,
-    _attach_list_defaults,
     _commit_step,
     _describe_pv,
-    _detach_list_defaults,
     _ensure_parameter_group,
     _pdef_or_none,
     _remove_items_bounded,
+    _rename_list_members,
     numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
@@ -245,54 +244,10 @@ def _v81_move_values(db) -> None:
 
 
 def _v81_list_member_renames(db) -> None:
-    """Part 4 of v81: the value-list members of :data:`V81_LIST_MEMBER_RENAMES` are renamed.
-
-    Each member is renamed in place (its index, so the list order, is kept); when the new name is already a member
-    (a database built from the current template but stamped with an older version), the old member is removed
-    instead (never a duplicate).  Every stored value, and a default, of every definition that uses the list then
-    reads the new name; each renamed stored value is printed.  Idempotent: a rerun finds the new names.
-
-    A stored value and a default refer to their list member, so a value follows the in-place rename on its own and
-    is found by its old name only before it.  A default that still refers to the old member makes every later update
-    of its definition fail ("not in the list"), so it is cleared before the members change and set to the new name
-    after (:func:`_detach_list_defaults`, :func:`_attach_list_defaults`).
-    """
+    """Part 4 of v81: the value-list members of :data:`V81_LIST_MEMBER_RENAMES` are renamed
+    (:func:`~.common._rename_list_members`).  Idempotent."""
     for list_name, renames in V81_LIST_MEMBER_RENAMES.items():
-        if not db.get_item("parameter_value_list", name=list_name):
-            continue
-        pdefs = [d for d in db.get_items("parameter_definition") if d["parameter_value_list_name"] == list_name]
-        pending = _detach_list_defaults(db, list_name, renames)
-        renamed = []
-        for pdef in pdefs:
-            for pv in db.find_parameter_values(entity_class_name=pdef["entity_class_name"],
-                                               parameter_definition_name=pdef["name"]):
-                parsed = from_database(pv["value"], pv["type"])
-                if isinstance(parsed, str) and parsed in renames:
-                    renamed.append(f"{pv['entity_class_name']} {'/'.join(pv['entity_byname'])} "
-                                   f"{pdef['name']} [{pv['alternative_name']}]: {parsed} -> {renames[parsed]}")
-        items = db.get_items("list_value", parameter_value_list_name=list_name)
-        members = {x["parsed_value"] for x in items}
-        for item in sorted(items, key=lambda x: x["index"]):
-            new = renames.get(item["parsed_value"])
-            if new is None:
-                continue
-            if new in members:
-                db.remove_item("list_value", item["id"])
-            else:
-                val, typ = to_database(new)
-                db.update_list_value(id=item["id"], value=val, type=typ)
-                members.add(new)
-        for pdef in pdefs:
-            # A value of a removed old member (the new name was already a member) still reads the old name.
-            for pv in db.find_parameter_values(entity_class_name=pdef["entity_class_name"],
-                                               parameter_definition_name=pdef["name"]):
-                parsed = from_database(pv["value"], pv["type"])
-                if isinstance(parsed, str) and parsed in renames:
-                    val, typ = to_database(renames[parsed])
-                    db.update_parameter_value(id=pv["id"], value=val, type=typ)
-        _attach_list_defaults(db, pending)
-        if renamed:
-            print("v81: value names changed: " + ", ".join(renamed))
+        _rename_list_members(db, 81, list_name, renames)
 
 
 def _v81_descriptions(db) -> None:

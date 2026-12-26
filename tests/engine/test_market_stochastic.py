@@ -16,7 +16,7 @@ import spinedb_api as api
 
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build, utf8
-from tests.engine.test_market_fixes import STEPS, design, fixes, online_of, run, series, stage, tmap
+from tests.engine.test_market_fixes import LINES, STEPS, design, fixes, line_case, line_mw, online_of, run, series, stage, tmap
 
 pytestmark = pytest.mark.solver
 
@@ -223,6 +223,50 @@ def test_an_arc_with_a_fixed_profile_is_not_tied(tmp_path):
                                  "rt": rt()}, ["market"])
     rows = row_terms(build(steps["da_roll_0"].flex_data), "non_anticipativity_flow")
     assert {name.split("[")[1].split(",")[0] for name in rows} == {"coal", "gas"}
+
+
+#: ``{method: (price of mkt, share of the realized branch, MW sent under a_low and b_high in da, CUR/h of da, of rt)}``.
+SHARES = {"lower_limit": (-1.0, 0.1, [20.0, 60.0], 1540.0, 920.0), "upper_limit": (60.0, 0.5, [20.0, 20.0], -300.0, -300.0)}
+
+
+@pytest.mark.parametrize("line, method", [
+    *((line, method) for method in SHARES for line in LINES),
+    pytest.param("regular", "upper_limit", marks=pytest.mark.nightly_heavy)])
+def test_a_line_is_tied_unless_its_profile_asks_for_flow(tmp_path, line, method):
+    """The line of ``test_market_fixes`` (100 MW towards a market; gas at 30, demand 10) with a profile of 0.2 (``a_low``) and
+    0.6 (``b_high``) by forecast; da fixes its flow.
+
+    *lower_limit*, the market charges 1: a tie would send 60 under both forecasts.  The line is not tied, so da sends 20 and 60:
+    ((30 + 70) · 30 + 20 + 60) / 2 = 1 540 CUR/h.  rt holds the 20 of the first forecast: 30 · 30 + 20 = 920.
+    *upper_limit*, the market pays 60: no flow at all is within every limit, so the line is tied, at 20 MW: 30 · 30 − 20 · 60 =
+    −300, in rt too.
+
+    From the market these are an *upper_limit* below 0 and a *lower_limit* below 0 on the signed flow."""
+    price, real, sent, cost, realized_cost = SHARES[method]
+    by_branch = {"a_low": 0.2, "b_high": 0.6, "real": real}
+
+    def shares(sign: float) -> api.Map:
+        def made(value: float) -> api.Map:
+            return api.Map(list(TIMES), [tmap({t: value for t in STEPS[STEPS.index(at):]}) for at in TIMES],
+                           index_name="analysis_time")
+
+        return api.Map(list(by_branch), [made(sign * v) for v in by_branch.values()], index_name="branch")
+
+    def case():
+        ends = ("regular", *LINES["one_way"][1:]) if line == "regular" else LINES[line]
+        entities, values, active = line_case(*ends, method=method, price=price, shares=shares)
+        return ([*entities, ("group", "sg"), ("group__connection", ("sg", "line"))],
+                [*values, ("group", "sg", "include_stochastics", "yes")], [*active, ("profile", "share")])
+
+    solves = {"market": design("da", "rt"),
+              "da": stage(4.0, 4.0, fixes=fixes("flow", "lines"), stochastic_branches=lowered_branches(),
+                          dispatch_realization_method="within_solve"),
+              "rt": stage(1.0, 1.0, stochastic_branches=lowered_branches())}
+    steps = run(tmp_path, case, solves, ["market"])
+    step = steps["da_roll_0"]
+    assert [line_mw(step, forecast) for forecast in ("p1_a_low", "p1_b_high")] == [dict.fromkeys(STEPS[:4], mw) for mw in sent]
+    assert _objectives(steps, "da_roll_") == pytest.approx([4 * cost] * 2)
+    assert _objectives(steps, "rt_roll_") == pytest.approx([realized_cost] * 8)
 
 
 def lowered_case():

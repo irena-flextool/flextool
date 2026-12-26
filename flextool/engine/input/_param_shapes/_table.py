@@ -55,15 +55,15 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     } for side in ("above_max", "below_min")},
     # ─── group: period-only Params (no time variant) ─────────────────────
-    # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_period}.
+    # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_annual}.
     # Cascade: pd → p (entity_period_calc_params:write_pdGroup).
-    ("group", "co2_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "co2_max_annual"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # Not a value per period but a total up to the end of each (_co2_carry.co2_totals_over_run).
-    ("group", "co2_max_total"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "co2_max_cumulative"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # Compliance fees of the CO2 caps (priced limits): a number or a fee ladder, no time shape (rows per period / one).
-    ("group", "fee_above_co2_max_period"): {
+    ("group", "fee_above_co2_max_annual"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET},
-    ("group", "fee_above_co2_max_total"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
+    ("group", "fee_above_co2_max_cumulative"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
     # Tier-1 silent-default migration (pdGroup_* / p_group_* 1d_map[period]).
     # Each parameter was previously routed through a per-period scalar
     # reader that cross-joined silent-default Maps
@@ -73,7 +73,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # via ``_infer_silent_default_labels`` (allow-list {SCALAR,
     # MAP_PERIOD} ⇒ depth-1 silent default unambiguously resolves to
     # ``period``).  Cascade: pd → p (entity_period_calc_params:write_pdGroup
-    # — same as ``co2_max_period``).
+    # — same as ``co2_max_annual``).
     ("group", "capacity_margin_absolute"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "capacity_margin_relative"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "penalty_capacity_margin"): {Shape.SCALAR, Shape.MAP_PERIOD},

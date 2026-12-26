@@ -1,7 +1,7 @@
 """The capacity margin counts firm and VRE capacity, and the other flows of the group by their value.
 
     Σ_{F ∪ V} (counted capacity − flow) + vq ≥ M + Σ_{n ∈ N(g)} q_up      (the row after substituting the balance)
-    F: firm unit arcs, capacity × availability × capacity_max_coeff;  V: VRE arcs, capacity × profile × availability
+    F: firm unit arcs, capacity × availability × max_share_of_capacity;  V: VRE arcs, capacity × profile × availability
     storage-backed units, connections and consumption by their flow;  energy dumped with vq_state_down does not count
 
 Vehicle (``specs/capacity_margin_design.md`` §8): ``tests.json`` chain ``init, west, coal`` (+ the named

@@ -10,7 +10,7 @@ FlexTool is a linear (or mixed-integer) optimisation model of an energy system. 
     for a sector therefore needs separate fuel nodes for that sector. The emissions of a unit with several
     products (combined heat and power, cogeneration with desalination) are not split between the products.
 
-- **A CO2 limit has no slack.** If the system cannot meet `co2_max_period` or `co2_max_total`, the model leaves demand unserved at the node's `penalty_up` instead (or is infeasible when the node's `penalty_method` is *off*).
+- **A CO2 limit has no slack.** If the system cannot meet `co2_max_annual` or `co2_max_cumulative`, the model leaves demand unserved at the node's `penalty_up` instead (or is infeasible when the node's `penalty_method` is *off*).
 
     Check the slack results of a run with a tight limit; see
     [How to compare emission trajectories](how_to/emissions.md#how-to-compare-emission-trajectories).

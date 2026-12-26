@@ -1,6 +1,6 @@
 """``p_window_fraction`` survives a dump → CSV reload of a roll (#54).
 
-Moved from ``tests/engine/test_co2_max_period_rolling.py`` (c24 S1-8): a
+Moved from ``tests/engine/test_co2_max_annual_rolling.py`` (c24 S1-8): a
 dumped roll (plus the run's metadata CSVs, ``copy_runner_meta``) is
 reloaded with ``_csv_reload.load_from_dump`` (no DB reader), which
 rebuilds the roll's own fraction at the load boundary.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.engine import test_co2_max_period_rolling as _co2
+from tests.engine import test_co2_max_annual_rolling as _co2
 
 pytestmark = pytest.mark.solver
 

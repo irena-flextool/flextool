@@ -77,7 +77,7 @@ from flextool.input_derivation._validators._network import (
 )
 from flextool.input_derivation._validators._processes import (
     validate_min_load_efficiency_inputs,
-    validate_output_min_coeff,
+    validate_min_share_of_min_load,
     validate_piecewise_linear_inputs,
     validate_startup_inputs as validate_startup_inputs,
     validate_unit_input_shares,
@@ -109,7 +109,7 @@ __all__ = [
     "validate_units_of_measure",
     "validate_connection_delay",
     "validate_unit_input_shares",
-    "validate_output_min_coeff",
+    "validate_min_share_of_min_load",
     "validate_node_inflow_not_period",
     "validate_time_series_keys",
     "validate_period_keys",

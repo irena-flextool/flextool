@@ -60,7 +60,7 @@ _INVEST_NAMES = (
 )
 
 PERIOD_ROW_KINDS: dict[str, str] = {
-    "co2_max_period": PATH,
+    "co2_max_annual": PATH,
     "ladder_tier_cap_annual_roll": PATH,
     "maxCumulative_flow_period": PATH,
     "minCumulative_flow_period": PATH,
@@ -80,8 +80,8 @@ PERIOD_ROW_KINDS: dict[str, str] = {
 # name fails the pins (tests/engine/realization_roll/test_period_row_registry.py, registry_gaps) until it is added
 # here or to PERIOD_ROW_KINDS.
 REVIEWED_STEP_LEVEL = frozenset({
-    "capacityMargin", "capacityMargin_coarse", "co2_max_total", "combinedFlowLimit", "combinedFlowLimit_coarse", "co2_max_total_path", "co2_max_total_realized",
-    "co2_max_total_realized_path", "connection_reserve_down",
+    "capacityMargin", "capacityMargin_coarse", "co2_max_cumulative", "combinedFlowLimit", "combinedFlowLimit_coarse", "co2_max_cumulative_path", "co2_max_cumulative_realized",
+    "co2_max_cumulative_realized_path", "connection_reserve_down",
     "connection_reserve_down_coarse", "connection_reserve_down_exact", "connection_reserve_down_exact_coarse",
     "connection_reserve_down_online_integer", "connection_reserve_down_online_integer_coarse",
     "connection_reserve_down_online_linear", "connection_reserve_down_online_linear_coarse", "connection_reserve_up",

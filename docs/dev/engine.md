@@ -83,7 +83,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
 - **Only clears, prunes, relaxes or folds to full load.** Each part sets its fields to `None` (the field lists `RAMP_FIELDS`, `ONLINE_FIELDS`, `RESERVE_FIELDS`, ... in `_reduce_detail.py`), except `relax_integrality` (integer online columns continuous), the full-load efficiency of `min_load_efficiency` and multi-line `piecewise_linear` units under `online*` (a constant_efficiency unit: `p_slope + p_section / W`, `p_section = 0`, `W` the weighted output one unit online gives at full output, `_unit_widths`; a multi-line unit leaves `process_piecewise` and its lines with `p_slope = 1/η(1)` (`W = 1`) or `max_g(α_g·W + β_g) / W`, `_full_load_piecewise`; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under `*_min_limits` the same fold for the `min_load_efficiency` units with a negative `p_section`, `_falling_min_load_eff`, which also leave `process_min_load_eff`) and the pruning of online variables without a use.
 
     Under the `integers*` levels, `online_uses` lists, on the data after the level's removals, the uses of each
-    process's online variables (`ONLINE_USES`: start-up cost, min load / capacity_min_coeff floors, min up / down
+    process's online variables (`ONLINE_USES`: start-up cost, min load / min_share_of_min_load floors, min up / down
     times, the min_load_efficiency section, a written user constraint with `constraint_online_coeff`, a reserve,
     inertia, ramp limits, the parent's commitment pin; non-anticipativity ties are no use). The processes
     without a use lose their online variables: `_prune_online` filters the rows of `PRUNE_FIELDS` (the online sets
@@ -248,8 +248,9 @@ the projection by `params/_projection/_process._profile_method_arc`) and `connec
 `flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage` on the
 connection at the storage's node, and `StorageView.flow_group_links` each `flowGroup__storage` as the connection's
 `flowGroup__connection__node` there (the connection-member code then counts it; the results name it by its storage,
-`out_storage.STORAGE_NAMED_SETS`).  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
-reserve within its charge or discharge profile; its profile rows carry no reserve).
+`out_storage.STORAGE_NAMED_SETS`).  `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`)
+hold a built-in storage's net reserve within its charge or discharge profile (its profile rows carry no reserve), and any other
+connection's reserve at the source of a profiled arc.
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
@@ -316,7 +317,10 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
-Small helpers shared by these live in `_common`. `_capacity` builds the
+Small helpers shared by these live in `_common`. A term that asks what a process takes from or gives to a
+node reads the flow from `_common.net_flow`, and code that evaluates a solution from
+`engine/output/_coarse_flows.net_flow_values`: the reverse flow of a one-variable connection
+(`v_flow_back`) has no arc of its own, so `v_flow` alone leaves it out. `_capacity` builds the
 capacity in service once per solve (`b.cap`, below); every family that
 reads an investment or a retirement takes its frames and sums from there.
 
@@ -342,7 +346,7 @@ PROCESSES = ("process_source_sink", "process_source_sink_eff", "process_source_s
 STORAGE = ("nodeState", "dtttdt", "p_state_upper", "p_state_unitsize")
 ONLINE = ("process_online", "p_online_dt", "p_min_load",
           "dtttdt", "p_process_existing_count")
-# ... INDIRECT, CO2_CAP, CO2_CAP_TOTAL, USER_CSTR, PROFILES, MINLOAD_EFF,
+# ... INDIRECT, CO2_CAP, CO2_CAP_CUMULATIVE, USER_CSTR, PROFILES, MINLOAD_EFF,
 #     STARTUP_COST_LINEAR, STARTUP_COST_INTEGER, RAMP, INVEST, DIVEST
 ```
 
@@ -356,7 +360,7 @@ required field at `None` raises `ValueError`, never a silent degrade.
 | `has_proc` | `process_source_sink` | `PROCESSES` | `v_flow`, flow terms of `nodeBalance_eq`, `maxFlow`, `maxOutputSum` (indirect units), commodity cost. |
 | `has_indirect` | `process_indirect` | `INDIRECT` | `conversion_indirect`, `minInputShare`. |
 | `has_co2_price` | `flow_from_co2_priced` | — (warns and skips without price / content) | CO2 price term in the objective. |
-| `has_co2_cap` / `has_co2_cap_total` | `flow_from_co2_capped[_noEff]` / `flow_from_co2_capped_total[_noEff]` | `CO2_CAP` / `CO2_CAP_TOTAL` | `co2_max_period` / `co2_max_total`. |
+| `has_co2_cap` / `has_co2_cap_cumulative` | `flow_from_co2_capped[_noEff]` / `flow_from_co2_capped_cumulative[_noEff]` | `CO2_CAP` / `CO2_CAP_CUMULATIVE` | `co2_max_annual` / `co2_max_cumulative`. |
 | `has_user_cstr` | `cdt_eq` / `cdt_le` / `cdt_ge` | `USER_CSTR` | `process_constraint_{equal,less_than,greater_than}[_period\|_period_total]` (`_period`: one row per period for constraints without flow or state terms; `_period_total`: one annualised row per period for `constraint_period_method` *period_total*, `constraint_period_total`). |
 | `has_profile` | `process_profile_{upper,lower,fixed}` | `PROFILES` | `profile_flow_*` bounds on `v_flow`. |
 | `has_storage` | `nodeState` | `STORAGE` | `v_state`, state change in `nodeBalance_eq`, `maxState`, start binding, state profiles, reference value. |
@@ -419,7 +423,7 @@ grammar; `tests/docs/test_header_grammar.py` checks it):
   qualifier and is dropped (`v_flow (coarse processes)` is `v_flow`); a
   `label:` before a name is dropped (`<family>_coarse: maxFlow_coarse`).
   `{a,b}` expands to each alternative, `[_x]` is optional
-  (`co2_max_total[_path]` is `co2_max_total` and `co2_max_total_path`).
+  (`co2_max_cumulative[_path]` is `co2_max_cumulative` and `co2_max_cumulative_path`).
   `{sfx}` is the one declared placeholder (`_linear`, `_integer`);
   `<family>` appears only in a label. Each expanded name is an identifier:
   the row or column name the LP carries (OBJ: the term's name).
@@ -1150,12 +1154,12 @@ own part of them, so the objective, the carries above (`f_d_k`, the `represented
 outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
-that is a total over the run (the cumulative price ladder, `co2_max_total`: `model/_run_totals`) counts what was
+that is a total over the run (the cumulative price ladder, `co2_max_cumulative`: `model/_run_totals`) counts what was
 realized in full and the later solve's plan in hours that are realized not at all: `_period_reach.share_reached` gives
 per period of the run the part reached and the weight of the solve's own hours, from `_realized_overlap.period_hours`
 (`solve_data/period_hours`, the schedule of the run) and the realized hours carried.  A solve that realizes
-what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  `co2_max_total` has a second
-row family, `co2_max_total_realized`, over the steps that the solve realizes itself (all but `look_ahead_steps`): it does not
+what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  `co2_max_cumulative` has a second
+row family, `co2_max_cumulative_realized`, over the steps that the solve realizes itself (all but `look_ahead_steps`): it does not
 count on CO2 removal that another solve would realize, so no solve owes for another one.  The warning W-0408
 takes its shares from the same function.  A solve that holds only a part of a split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
 `user_constraint` total below), as a roll does.
@@ -1184,7 +1188,8 @@ The running totals are held there (`TOTALS`):
 | Total | Columns | Read as | Meaning |
 |---|---|---|---|
 | `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
-| `own_co2` | `[group, period, represented]` | `handoff/own_co2` | The represented tonnes of `co2` again, per solve instance: what the earlier rolls of the reading solve emitted.  `co2_max_total` keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves. |
+| `own_co2` | `[group, period, represented]` | `handoff/own_co2` | The represented tonnes of `co2` again, per solve instance: what the earlier rolls of the reading solve emitted.  `co2_max_cumulative` keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves. |
+| `co2_rounding` | `[group, period, value, represented]` | `handoff/co2_rounding` | What the solvers' tolerance leaves open in `co2`: the feasibility tolerance × the gross tonnes (emissions and removal added up; `emit/_co2_accumulators.rounding_of`).  A right side of `co2_max_annual` / `co2_max_cumulative` that asks for removal is that much looser, and W-0655 starts from it. |
 | `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh, represented]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`), in MWh of the solved hours (annual ladder) and × `years_represented` / `period_share` of the realizing solve (cumulative ladder). |
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
@@ -1759,7 +1764,7 @@ decision to `_market_clock.tie_end` (the later of `StageRoll.jump_end` and the d
 committed-window check and the online carry of a predecessor) and the stage's `fixes` in `solve_data/market_ties`
 (`emit_market_ties`; FlexData `na_market_ties` (kind, p), p null for `all`).  Its role is `market`
 (`_non_anticipativity.na_role`): only the fixed decisions of the fixed processes are tied (online, reserve, and the new
-`non_anticipativity_flow` over `fixed_arcs`), never a cell an earlier fix already holds (`_without_fixed`: a fix
+`non_anticipativity_flow` over `fixed_arcs` without the arcs whose profile asks for flow, `_arcs_with_a_floor`), never a cell an earlier fix already holds (`_without_fixed`: a fix
 lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
 (`_realization_tail.realization_roll_method` counts it as top level).  The fixes are kept on the realized timeline:
 a forecast copy's step is placed on its fan's period (`Cell.base`), so a stochastic roll reads each fix at every period
@@ -1798,8 +1803,9 @@ fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole un
 **Lowering** (`preprocess/flex_data/_fix_caps.py`, design §4 rules 1–2).  The cascade, on a market roll
 (`SolveState.current_market_roll`, set by `native_run_model`), after `apply_reduce_detail` and the coarse frames:
 `market_fixes_yield_to_stage_data` lowers `p_fix_flow` / `p_fix_online` in place to the roll's own data in one pass
-(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit), an indirect unit's fixed output sum
-≤ `maxOutputSum`, released below a lower / fixed profile; online: ≤ the units built and `online_limit_cells`, whole
+(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit; a reverse flow F < 0 of a
+one-variable connection ≥ a lower / fixed one), an indirect unit's fixed output sum ≤ `maxOutputSum`, released below a lower /
+fixed profile (on such a connection also above a negative upper / fixed one); online: ≤ the units built and `online_limit_cells`, whole
 units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
 units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in
 `SolveState.current_fix_lowered`; `carried_obligations_yield_to_outages` follows (it cuts the carried up-time only; a
@@ -1808,7 +1814,7 @@ market fix is capped already); then
 fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
 steps.  After the roll solves `close_market_roll` calls `RealizedTimeline.lower` (each cell inside a lowered step ×
 after / before), so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
-multi-output unit (`capacity_min_coeff`).
+multi-output unit (`min_share_of_min_load`).
 
 **Storages and the last resort** (design §4 rules 3–4).  After the min-load coupling
 `flex_data._fix_storage.storage_forward_check` follows each forward-chained storage state node from its carried

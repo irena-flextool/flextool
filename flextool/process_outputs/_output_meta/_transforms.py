@@ -339,7 +339,7 @@ PRICE_RESERVE = Transform(
 PRICE_CO2 = Transform(
     "CUR/t", Semantics.PRICE,
     "CO2 price (shadow price of the CO2 cap).",
-    algebra="−dual(co2_max_period) / s / operational_discount_factor",
+    algebra="−dual(co2_max_annual) / s / operational_discount_factor",
 )
 # Investment duals carry the same convention as invest_cost: CUR/kW for
 # units & connections (CUR/kWh for storage nodes).
@@ -530,14 +530,14 @@ _FLOWGROUP_FEE_D = {'deviation': FLOWGROUP_FEE_DEVIATION_ANNUAL, 'cost': FLOWGRO
 CO2_FEE_DEVIATION_ANNUAL = Transform(
     "t/a", Semantics.ANNUALIZED,
     "CO2 emissions of the group above its cap on the fee tier, per year, settled from the realized emissions: "
-    "co2_max_period the excess over the realized part of the period / period share; co2_max_total the excess over "
+    "co2_max_annual the excess over the realized part of the period / period share; co2_max_cumulative the excess over "
     "the horizon spread over the realized periods by their represented years, / years_represented.",
-    algebra="period: settled t / period_share;  total: settled represented t / years_represented",
+    algebra="annual: settled t / period_share;  cumulative: settled represented t / years_represented",
 )
 CO2_FEE_COST_ANNUAL = Transform(
     "CUR/a", Semantics.ANNUALIZED,
     "Compliance fee of the excess emissions, per year (not discounted).",
-    algebra="settled t · fee / period_share;  total: settled represented t · fee / years_represented",
+    algebra="settled t · fee / period_share;  cumulative: settled represented t · fee / years_represented",
 )
 _CO2_FEE_D = {'deviation': CO2_FEE_DEVIATION_ANNUAL, 'cost': CO2_FEE_COST_ANNUAL}
 #: The compliance fees of the profiles (out_fees): the flow's deviation from its profile in MW (a storage state's in
@@ -685,8 +685,8 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "node_prices_dt_e": PRICE_ENERGY,
     "node_prices_d_e": PRICE_ENERGY,
     "reserve_prices_dt_ppg": PRICE_RESERVE,
-    "co2_price_period_d_g": PRICE_CO2,
-    "co2_price_total_d_g": PRICE_CO2,
+    "co2_price_annual_d_g": PRICE_CO2,
+    "co2_price_cumulative_d_g": PRICE_CO2,
     "dual_invest_effective_unit_d_e": DUAL_INVEST_KW,
     "dual_invest_effective_connection_d_e": DUAL_INVEST_KW,
     "dual_invest_effective_storage_d_e": DUAL_INVEST_KWH,

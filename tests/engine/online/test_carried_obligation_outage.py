@@ -1,6 +1,6 @@
 """Obligations carried in from an earlier solve yield to an outage that solve did not see (fix (a), W-0592).
 
-Where min_load > 0 and availability · κ < min_load (κ the summed capacity_max_coeff of the unit's output measure),
+Where min_load > 0 and availability · κ < min_load (κ the summed max_share_of_capacity of the unit's output measure),
 min load (≥ min_load · online) against the built capacity derated by availability (≤ κ · availability · existing)
 allows at most N = κ · availability · existing / min_load units online (0 where κ < min_load: the online capacity
 ≤ κ · online leaves only online = 0) — ``_mintime.online_limit_cells``; B = the steps where a carried obligation
@@ -38,7 +38,7 @@ Hand-derived oracles (``tests.json``: ``coal_plant`` one 500 MW unit, ``dispatch
   flow ≥ 0.22 − 0.12 = 0.1 = U: flow(t0021) = 0.1 exactly (today 0.212 > 0.1: infeasible).  Availability 0.25:
   U + ρ̄ = 0.37 ≥ 0.332, no cap and no note; the row asks flow(t0021) ≥ 0.212 ≤ 0.25 (feasible today, unchanged).
 * T-a4: one W-0592 line per run, naming coal_plant (the cut also repeats in the next roll).
-* T-a1x (indirect, extraction CHP ``coal_chp``, one unit: capacity_max_coeff heat 1.0, west 0.8, Σ = 1.8): min_load
+* T-a1x (indirect, extraction CHP ``coal_chp``, one unit: max_share_of_capacity heat 1.0, west 0.8, Σ = 1.8): min_load
   0.5, availability a from t0021.  maxOutputSum caps heat + west at a · existing = a, so 0.5 · online ≤ a: N = 2a
   units online at t0021-28 (κ = min(1.8, 1) = 1; with κ = 1.8 the limit would be 3.6a).  The carried minimum
   up-time of 100 h asks between 0.2 and 0.8 units online there (the start-ups of rolls 2-4, capped by the units
@@ -128,9 +128,9 @@ def test_t_a1b_limit_cells_boundary() -> None:
     """The most units online N (``online_limit_cells``), all units online (linear), N = κ · av · count / min_load
     where min_load > 0 and av · κ < min_load:
     u: 2 units, min_load 0.5, availability 0.4 at t1 (N = 0.4 · 2 / 0.5 = 1.6) and 0.6 at t2 (no row: 0.6 ≥ 0.5);
-    z: availability 0 and min_load 0 (no row: online at zero output is feasible); k: capacity_max_coeff 0.4 <
+    z: availability 0 and min_load 0 (no row: online at zero output is feasible); k: max_share_of_capacity 0.4 <
     min_load 0.5: N = 0 at t1 (availability 0.9) and t2 (availability 1); w: availability not authored (1), min_load
-    0.5 (no row); x: indirect with two outputs of capacity_max_coeff 1.0 (Σ 2, κ = min(2, 1) = 1), one unit,
+    0.5 (no row); x: indirect with two outputs of max_share_of_capacity 1.0 (Σ 2, κ = min(2, 1) = 1), one unit,
     availability 0.4 at t1 (N = 0.8, although 2 · 0.4 ≥ 0.5) and 0.6 at t2 (no row); n: availability 0.1, min_load
     0.5, but no existing_count value (no row).  An obligation of 1 unit exceeds N at k t1, k t2 and x t1 only
     (u: 1 ≤ 1.6); one within 1e-9 of N does not."""

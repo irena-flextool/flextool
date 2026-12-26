@@ -19,8 +19,8 @@ Unit detail (``reduce_unit_detail_method``; the parts each value takes are in :d
   ``p_ramp_cost_arc``, and the carried roll-end flow (``p_roll_continue_flow`` and its duration; nothing reads it
   without them).  ``dt_ramp_link`` / ``dt_online_wrap`` / ``dt_ramp_carry`` stay: online_change and the minimum
   up / down times use them as step predecessor.
-* ``min_limits`` — minimum load (``process_minload``, ``p_min_load``), the ``capacity_min_coeff`` floors
-  (``p_process_sink_min_capacity_coef``) and the minimum up / down times with their roll carry.
+* ``min_limits`` — minimum load (``process_minload``, ``p_min_load``), the ``min_share_of_min_load`` floors
+  (``p_process_sink_min_share_of_min_load``) and the minimum up / down times with their roll carry.
 * ``online`` — the online variables (every online set, start-up cost sets, the start-up input draws of
   ``startup_input_method`` with their sets (:data:`STARTUP_FIELDS`; an investment solve then under-counts the start-up
   input, as the start-up cost), the online carry and pin) and with them ``min_limits``; the
@@ -128,7 +128,7 @@ RAMP_FIELDS: tuple[str, ...] = (
     "process_source_sink_ramp_cost", "p_ramp_cost_arc",
     "p_roll_continue_flow", "p_roll_continue_flow_duration",
 )
-MIN_LOAD_FIELDS: tuple[str, ...] = ("process_minload", "p_min_load", "p_process_sink_min_capacity_coef")
+MIN_LOAD_FIELDS: tuple[str, ...] = ("process_minload", "p_min_load", "p_process_sink_min_share_of_min_load")
 MIN_TIME_FIELDS: tuple[str, ...] = (
     "pdt_uptime_set", "pdt_downtime_set", "uptime_lookback", "downtime_lookback",
     "uptime_carry", "downtime_carry", "online_startup_history", "online_min_time",
@@ -136,7 +136,7 @@ MIN_TIME_FIELDS: tuple[str, ...] = (
 #: The start-up input draws (unit__inputNode.startup_input_method / startup_energy): terms on the units started.
 STARTUP_FIELDS: tuple[str, ...] = (
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",
-    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_total",
+    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_cumulative",
 )
 ONLINE_FIELDS: tuple[str, ...] = (
     "process_online", "process_online_linear", "process_online_integer", "p_online_dt",
@@ -151,7 +151,7 @@ ONLINE_FIELDS: tuple[str, ...] = (
 #: classifies every model function that reads the online sets or variables against this list.
 ONLINE_USES: dict[str, str] = {
     "startup_cost": "a start-up cost (pdt_online_linear / pdt_online_integer, startup_cost not 0)",
-    "min_load": "minimum load and the capacity_min_coeff floors (process_minload)",
+    "min_load": "minimum load and the min_share_of_min_load floors (process_minload)",
     "min_up_down": "minimum up / down times (pdt_uptime_set / pdt_downtime_set)",
     "min_load_efficiency": ("the part-load efficiency section (process_min_load_eff; under *_min_limits the units "
                             "with a negative section run at full load first and leave the set)"),
@@ -208,7 +208,7 @@ class ReduceReport:
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
     ``integer_online`` (units / connections with startup_method integer now continuous),
     ``exact`` (exact connections now regular), ``ramp_limits``, ``ramp_costs``, ``min_load``,
-    ``capacity_min_coeff``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
+    ``min_share_of_min_load``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),
     ``min_load_efficiency`` (run at their full-load efficiency: every one under ``online*``, those more efficient
     at min load under ``*_min_limits``), ``piecewise_linear`` (multi-line curves run at their full-load
@@ -308,7 +308,7 @@ def _unit_widths(d: "FlexData", procs: set[str]) -> pl.DataFrame:
       the LP reads;
     * direct unit: ``W = K``, the largest κ over its capped arcs (maxFlow_online: flow ≤ κ·online).
 
-    κ = ``p_arc_max_cap_coef`` (capacity_max_coeff; 1 where absent, clipped at 0), conv =
+    κ = ``p_arc_max_cap_coef`` (max_share_of_capacity; 1 where absent, clipped at 0), conv =
     ``p_process_sink_conversion_flow_coeff`` (1 where absent).  A unit without such arcs has width 0."""
     from flextool.engine.model._common import _capped_arcs, _indirect_sum_arcs
 
@@ -634,12 +634,12 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         clear(RAMP_FIELDS)
     if "min_limits" in parts:
         min_load = _names(d.process_minload)
-        cmin = _positive_names(d.p_process_sink_min_capacity_coef) & min_load
+        cmin = _positive_names(d.p_process_sink_min_share_of_min_load) & min_load
         min_time = _names(d.pdt_uptime_set) | _names(d.pdt_downtime_set)
         if min_load:
             removed["min_load"] = sorted(min_load)
         if cmin:
-            removed["capacity_min_coeff"] = sorted(cmin)
+            removed["min_share_of_min_load"] = sorted(cmin)
         if min_time:
             removed["min_up_down"] = sorted(min_time)
         clear(MIN_LOAD_FIELDS + MIN_TIME_FIELDS)
@@ -802,7 +802,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",
-    "capacity_min_coeff": "capacity_min_coeff floors left out for {}",
+    "min_share_of_min_load": "min_share_of_min_load floors left out for {}",
     "min_up_down": "min up / down times left out for {}",
     "min_load_efficiency": "full-load efficiency (no part-load curve) for {}",
     "piecewise_linear": "full-load efficiency (no part-load curve) for {}",
@@ -814,7 +814,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
 _UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs",
-              "min_load", "capacity_min_coeff", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
+              "min_load", "min_share_of_min_load", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
 _SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
 _NOTE_TEXT: dict[str, str] = {
     "reserves_from_capacity": "the reserves of {} now come from built capacity, not online capacity",

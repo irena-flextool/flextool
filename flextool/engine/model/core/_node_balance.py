@@ -15,6 +15,7 @@ from flextool.engine.model._common import (
     dispatch_periods,
     _var_view,
     d_period_path,
+    net_flow,
     on_paths,
     path_rows,
     path_values,
@@ -594,11 +595,12 @@ def _eq_storage_usage_fix(b: _Build) -> None:
 
     # ─── EQ. ─── node_storage_usage_fix_le ───────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # − Σ_{(p,s,n) ∈ process_source_sink, t} v_flow[p,s,n,d,t]·unitsize[p]·Δt
+    # − Σ_{(p,s,n) ∈ process_source_sink, t} net[p,s,n,d,t]·unitsize[p]·Δt
     # + Σ_{(p,n,k) ∈ process_source_sink_eff, t}
-    #     (v_flow[p,n,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])·Δt
+    #     (net[p,n,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])·Δt
     # + Σ_{(p,n,k) ∈ process_source_sink_noEff, t} v_flow[p,n,k,d,t]·unitsize[p]·Δt
     #   ≤ Σ_{(d_up,d) ∈ period_branch, t_up : ∃t (d,t,t_up) ∈ dtt_timeline_matching} fix_storage_usage[n,d_up,t_up]
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #     (storage_roll_end(usage_cap)[n] instead, where it is given, for d ∈ period_last)
     #   ∀ n ∈ n_fix_storage_usage, (n,d,t_last) ∈ nodeState_last_dt (every period);   Δt = step_duration[d,t]
     #   and, in a roll, ∀ (n,d) ∈ storage_roll_end(usage_cap_period): d a period of the roll before its horizon's
@@ -627,12 +629,12 @@ def _eq_storage_usage_fix(b: _Build) -> None:
     lhs: dict = {}
     into_node = _arcs_at_node(d.process_source_sink, "sink")
     if into_node.height > 0:
-        lhs["sink_flow"] = -Sum(Where(v_flow * d.p_unitsize, into_node) * d.p_step_duration, over=over_arcs_t)
+        lhs["sink_flow"] = -Sum(Where(net_flow(b, into_node) * d.p_unitsize, into_node) * d.p_step_duration, over=over_arcs_t)
     from_node_eff = (_arcs_at_node(d.process_source_sink_eff, "source")
                      if _has_rows(d.process_source_sink_eff) else None)
     if from_node_eff is not None and from_node_eff.height > 0 and d.p_slope is not None:
-        lhs["source_eff"] = Sum(Where(v_flow * d.p_unitsize * d.p_slope, from_node_eff) * d.p_step_duration,
-                                over=over_arcs_t)
+        lhs["source_eff"] = Sum(Where(net_flow(b, from_node_eff) * d.p_unitsize * d.p_slope, from_node_eff)
+                                * d.p_step_duration, over=over_arcs_t)
         if b.has_minload_eff and d.p_section is not None:
             section_idx = from_node_eff.join(d.process_min_load_eff, on="p", how="inner")
             if section_idx.height > 0:

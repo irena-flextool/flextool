@@ -228,9 +228,9 @@ def _co2_master_partition(
     constraints live whole in the master).
 
     A capped emission (``flow_from_co2_capped*``) or removal credit
-    (``flow_to_co2_capped`` / ``_capped_total``, item #19) is on the
+    (``flow_to_co2_capped`` / ``_capped_cumulative``, item #19) is on the
     master side when its arc is master-local.  A start-up draw
-    (``startup_from_co2_capped`` / ``_capped_total``,
+    (``startup_from_co2_capped`` / ``_capped_cumulative``,
     unit__inputNode.startup_input_method) is a term on the unit's
     ``v_startup``: it is on the master side when the unit is a
     master-local process (``master_local_procs``), else on the region
@@ -246,15 +246,15 @@ def _co2_master_partition(
     """
     master_flags_by_g: dict[str, list[bool]] = {}
     for fld in ("flow_from_co2_capped", "flow_from_co2_capped_noEff",
-                "flow_from_co2_capped_total",
-                "flow_from_co2_capped_total_noEff",
-                "flow_to_co2_capped", "flow_to_co2_capped_total"):
+                "flow_from_co2_capped_cumulative",
+                "flow_from_co2_capped_cumulative_noEff",
+                "flow_to_co2_capped", "flow_to_co2_capped_cumulative"):
         df = getattr(data, fld, None)
         if df is None or df.height == 0:
             continue
         for p, source, sink, g in df.select(pl.col("p", "source", "sink", "g").cast(pl.Utf8)).iter_rows():
             master_flags_by_g.setdefault(g, []).append((p, source, sink) in master_local_triples)
-    for fld in ("startup_from_co2_capped", "startup_from_co2_capped_total"):
+    for fld in ("startup_from_co2_capped", "startup_from_co2_capped_cumulative"):
         df = getattr(data, fld, None)
         if df is None or df.height == 0:
             continue

@@ -1,5 +1,5 @@
 """Limits that are a total from the start of the run up to the end of a period, which the solves of the run use up one
-after the other: the cumulative price ladder (``model._commodity_ladder``) and ``co2_max_total`` (``model.core._co2``).
+after the other: the cumulative price ladder (``model._commodity_ladder``) and ``co2_max_cumulative`` (``model.core._co2``).
 
 Both count an amount for the time it stands for (:func:`represented_weights`), share a total by the time reached so far
 (:func:`run_totals`; the periods and their shares: ``run_periods``, ``preprocess._period_reach``) and have one row per

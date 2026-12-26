@@ -321,10 +321,10 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "process_constraint_greater_than_window_total",
     "storage_holding_advance", "storage_holding_advance_group", "storage_holding_delay",
     "storage_holding_delay_group", "storage_holding_baseline", "storage_holding_baseline_group",
-    # Per-path stochastic caps (#52, #58) — model/core/_co2.py ``_eq_co2_max_total`` and
+    # Per-path stochastic caps (#52, #58) — model/core/_co2.py ``_eq_co2_max_cumulative`` and
     # _commodity_ladder.py ``_eq_tier_cap_cumulative`` pass the constraint name as a variable
     # (legacy vs "_path"), so the literal grep above cannot see the "_path" shape.
-    "co2_max_total", "co2_max_total_path", "co2_max_total_realized", "co2_max_total_realized_path",
+    "co2_max_cumulative", "co2_max_cumulative_path", "co2_max_cumulative_realized", "co2_max_cumulative_realized_path",
     "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path",
     # Built-in storage ties — model/_storage_ties.py ``_tie`` takes the family name as an argument.
     "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",

@@ -75,11 +75,11 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     # feature, so they are EMPTIED rather than nulled below.)
     "flow_from_co2_priced", "flow_from_co2_priced_noEff", "flow_to_co2_priced",
     "p_co2_content", "p_co2_price",
-    "group_co2_max_period", "flow_from_co2_capped",
-    "flow_from_co2_capped_noEff", "p_co2_max_period", "group_d_co2_capped",
-    "group_co2_max_total", "flow_from_co2_capped_total",
-    "flow_from_co2_capped_total_noEff", "p_co2_max_total",
-    "flow_to_co2_capped", "flow_to_co2_capped_total",
+    "group_co2_max_annual", "flow_from_co2_capped",
+    "flow_from_co2_capped_noEff", "p_co2_max_annual", "group_d_co2_capped",
+    "group_co2_max_cumulative", "flow_from_co2_capped_cumulative",
+    "flow_from_co2_capped_cumulative_noEff", "p_co2_max_cumulative",
+    "flow_to_co2_capped", "flow_to_co2_capped_cumulative",
     "flow_constraint_idx", "p_flow_constraint_coef", "p_constraint_constant",
     "p_constraint_fee_above", "p_constraint_fee_above_quantity",
     "p_constraint_fee_below", "p_constraint_fee_below_quantity",
@@ -181,12 +181,12 @@ _MASTER_CO2_ARC_FIELDS: tuple[str, ...] = (
 #: ``g``-keyed CO2-cap frames → keep rows of the all-master capped
 #: groups (:func:`_co2_master_partition`).
 _MASTER_CO2_GROUP_FIELDS: tuple[str, ...] = (
-    "group_co2_max_period", "flow_from_co2_capped",
-    "flow_from_co2_capped_noEff", "p_co2_max_period",
+    "group_co2_max_annual", "flow_from_co2_capped",
+    "flow_from_co2_capped_noEff", "p_co2_max_annual",
     "group_d_co2_capped",
-    "group_co2_max_total", "flow_from_co2_capped_total",
-    "flow_from_co2_capped_total_noEff", "p_co2_max_total",
-    "flow_to_co2_capped", "flow_to_co2_capped_total",
+    "group_co2_max_cumulative", "flow_from_co2_capped_cumulative",
+    "flow_from_co2_capped_cumulative_noEff", "p_co2_max_cumulative",
+    "flow_to_co2_capped", "flow_to_co2_capped_cumulative",
 )
 
 #: Pure lookup tables consumed by the kept CO2 rows via joins — carried

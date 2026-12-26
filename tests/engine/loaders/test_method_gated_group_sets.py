@@ -1,8 +1,8 @@
 """The CO2-cap and reserve group sets follow the method, on the DB path as in the solve_data seed (item 84).
 
-* ``group_co2_max_period`` is the set of groups whose ``co2_method`` caps the emissions per period, the same
-  groups the LP gets ``co2_max_period`` rows for.  Before, the DB projection took every group with a
-  ``co2_max_period`` value, so a ``price`` group with a stray value was reported as CO2-limited (84-a).  Such
+* ``group_co2_max_annual`` is the set of groups whose ``co2_method`` caps the emissions per period, the same
+  groups the LP gets ``co2_max_annual`` rows for.  Before, the DB projection took every group with a
+  ``co2_max_annual`` value, so a ``price`` group with a stray value was reported as CO2-limited (84-a).  Such
   a group gets an input warning (the value is ignored).
 * ``reserve_upDown_group`` leaves out ``no_reserve`` groups.  Before, the DB projection kept them, so each got
   shortfall columns ``vq_reserve`` over every time step (84-b), and a model whose only reserve group was
@@ -47,7 +47,7 @@ def _groups(fd, field: str) -> set[str] | None:
 
 
 def _capped_groups(step) -> set[str]:
-    over = cstr_over(build(step.flex_data), "co2_max_period")
+    over = cstr_over(build(step.flex_data), "co2_max_annual")
     return set() if over is None else set(over["g"].to_list())
 
 
@@ -81,45 +81,45 @@ def _vq_reserve_keys(step) -> dict[tuple[str, str, str], int]:
 
 
 # ---------------------------------------------------------------------------
-# 84-a — group_co2_max_period is the LP's capped groups
+# 84-a — group_co2_max_annual is the LP's capped groups
 
 
 def test_co2_period_cap_set_is_the_lp_capped_groups(tmp_path_factory) -> None:
     st = _last(_run(tmp_path_factory, "i84a_plain", [], CO2_CHAIN))
     assert _capped_groups(st) == {"co2_limit"}
-    assert _groups(st.flex_data, "group_co2_max_period") == {"co2_limit"}
+    assert _groups(st.flex_data, "group_co2_max_annual") == {"co2_limit"}
 
 
-def test_co2_max_period_on_a_price_group_is_ignored(tmp_path_factory, coded_log) -> None:
-    """co2_extra: co2_method price, co2_price 10, co2_max_period 100 → not capped, not CO2-limited in the
-    outputs, the same LP as without its co2_max_period, and no warning (an explicit co2_method is a choice).
+def test_co2_max_annual_on_a_price_group_is_ignored(tmp_path_factory, coded_log) -> None:
+    """co2_extra: co2_method price, co2_price 10, co2_max_annual 100 → not capped, not CO2-limited in the
+    outputs, the same LP as without its co2_max_annual, and no warning (an explicit co2_method is a choice).
     Without a co2_method the same cap is a forgotten switch: one warning naming the group (W-0103), with the
     alternative and the method in its debug details."""
     priced = [["group", "co2_extra", "co2_method", b64("price")],
               ["group", "co2_extra", "co2_price", b64(10.0)]]
     steps = _run(tmp_path_factory, "i84a_extra",
-                 priced + [["group", "co2_extra", "co2_max_period", b64(100.0)]],
+                 priced + [["group", "co2_extra", "co2_max_annual", b64(100.0)]],
                  CO2_CHAIN, entities=CO2_EXTRA_ENTITIES)
     log = coded_log()
     ref = _run(tmp_path_factory, "i84a_ref", priced, CO2_CHAIN, entities=CO2_EXTRA_ENTITIES)
     assert "W-0103" not in coded_log()
     st, ref_st = _last(steps), _last(ref)
     assert _capped_groups(st) == {"co2_limit"}
-    assert _groups(st.flex_data, "group_co2_max_period") == {"co2_limit"}
-    assert _groups(st.flex_data, "group_co2_max_total") in (None, set())
+    assert _groups(st.flex_data, "group_co2_max_annual") == {"co2_limit"}
+    assert _groups(st.flex_data, "group_co2_max_cumulative") in (None, set())
     _assert_same_objs(steps, ref)
     tmp = tmp_path_factory.mktemp("i84a_mps")
     assert _mps(st, tmp / "a.mps") == _mps(ref_st, tmp / "b.mps")
     assert "W-0103" not in log
 
-    _run(tmp_path_factory, "i84a_unset", [["group", "co2_extra", "co2_max_period", b64(100.0)]], CO2_CHAIN,
+    _run(tmp_path_factory, "i84a_unset", [["group", "co2_extra", "co2_max_annual", b64(100.0)]], CO2_CHAIN,
          entities=CO2_EXTRA_ENTITIES)
     log = coded_log()
     warnings = [line for line in log.splitlines() if line.startswith("Warning:") and "W-0103" in line]
     assert warnings == [
-        "Warning: group has co2_max_period but its co2_method has no such cap; ignored ('co2_extra') [W-0103]"]
+        "Warning: group has co2_max_annual but its co2_method has no such cap; ignored ('co2_extra') [W-0103]"]
     details = [line for line in log.splitlines() if line.startswith("W-0103 co2_extra: ")]
-    assert len(details) == 1 and "'i84a_unset'" in details[0] and "co2_method 'none' (no period cap)" in details[0]
+    assert len(details) == 1 and "'i84a_unset'" in details[0] and "co2_method 'none' (no annual cap)" in details[0]
 
 
 # ---------------------------------------------------------------------------
@@ -166,9 +166,9 @@ def test_only_no_reserve_groups_switch_reserves_off(tmp_path_factory) -> None:
 
 
 @pytest.mark.parametrize("method, given, missing", [
-    ("period", [], "co2_max_period"),
-    ("period_total", [["group", "co2_limit", "co2_max_total", b64(1.0e7)]], "co2_max_period"),
-    ("price_total", [["group", "co2_limit", "co2_price", b64(10.0)]], "co2_max_total"),
+    ("annual", [], "co2_max_annual"),
+    ("annual_cumulative", [["group", "co2_limit", "co2_max_cumulative", b64(1.0e7)]], "co2_max_annual"),
+    ("price_cumulative", [["group", "co2_limit", "co2_price", b64(10.0)]], "co2_max_cumulative"),
 ])
 def test_co2_cap_method_without_its_value_is_an_input_error(tmp_path_factory, method, given, missing) -> None:
     """co2_limit (group__node coal_market) with the method only, no co2_limit alternative: no limit value

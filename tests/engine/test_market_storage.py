@@ -172,7 +172,7 @@ def test_a_fix_that_breaks_a_user_constraint_takes_the_slack_at_the_node_penalty
 
 
 def _chp():
-    """``chp`` fuel → elec + heat, 100 MW, integer, min load 0.5, capacity_min_coeff 0.5 on heat (heat ≥ 25 MW per
+    """``chp`` fuel → elec + heat, 100 MW, integer, min load 0.5, min_share_of_min_load 0.5 on heat (heat ≥ 25 MW per
     unit online); demand elec 70, 0, heat 30, 0 (repeated); ``gas`` and ``boiler`` 100 MW at 30."""
     g_ent, g_val = _gas()
     entities = [("node", "fuel"), ("node", "heat"), ("commodity", "coal"), ("commodity__node", ("coal", "fuel")),
@@ -185,7 +185,7 @@ def _chp():
               ("node", "fuel", "node_type", "commodity"), ("commodity", "coal", "price", 10.0),
               ("unit", "chp", "existing", 100.0), ("unit", "chp", "efficiency", 1.0),
               ("unit", "chp", "startup_method", "integer"), ("unit", "chp", "min_load", 0.5),
-              ("unit__outputNode", ("chp", "heat"), "capacity_min_coeff", 0.5),
+              ("unit__outputNode", ("chp", "heat"), "min_share_of_min_load", 0.5),
               ("unit", "boiler", "existing", 100.0), ("unit", "boiler", "efficiency", 1.0),
               ("unit__outputNode", ("boiler", "heat"), "other_operational_cost", 30.0), *g_val]
     return entities, values, [("node", "fuel"), ("node", "heat"), ("commodity", "coal"), ("unit", "chp"),

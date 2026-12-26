@@ -11,6 +11,11 @@ realization stage ``rt`` rolls hourly with a one-hour horizon (myopic).
 * Case 2 (flow): ``gas`` 100 MW at 30, storage ``res`` 50 MWh full at the start, ``hydro`` res → elec 100 MW at no
   cost.  Demand 50, 150 at t04.  ``id`` (jump 4, horizon 4) fixes the flows of group ``hydro``.
 * Case 3 (expiry): case 1 with ``da`` horizon 6 and ``rt`` horizon 2.
+* Case 4 (line with a floor): ``gas`` 100 MW at 30, demand 10; a line of 100 MW from elec to a market that charges 1 for
+  each MWh it takes, with a *lower_limit* profile of 0.2 and 0.6 in turn, or the same line written from the market, with an
+  *upper_limit* of −0.2 and −0.6 on its signed flow.  ``id`` (2 h steps) fixes the flow of the line.
+* Case 5 (line with a limit): the line of case 4 with an *upper_limit* or a *fixed* profile of 0.2 and 0.6 in turn (from the
+  market a *lower_limit* or *fixed* one of −0.2 and −0.6); the market pays −10 and 130 in turn.
 """
 from __future__ import annotations
 
@@ -83,6 +88,33 @@ def flow_case() -> tuple[list, list, list]:
     return entities, values, [("unit", "gas"), ("unit", "hydro"), ("node", "res"), ("storage", "res")]
 
 
+#: ``{line: (transfer_method, first node, second node, the sign of its flow towards mkt)}``.
+LINES = {"one_way": ("unidirectional", "elec", "mkt", 1.0), "lossless": ("no_losses_no_variable_cost", "elec", "mkt", 1.0),
+         "lossless_from_market": ("no_losses_no_variable_cost", "mkt", "elec", -1.0)}
+#: A limit on the flow towards mkt is the opposite one on the signed flow of a line written from the market.
+MIRRORED = {"lower_limit": "upper_limit", "upper_limit": "lower_limit", "fixed": "fixed"}
+
+
+def line_case(transfer_method: str, first: str, second: str, sign: float, method: str = "lower_limit", price=-1.0,
+              shares=None, **fees: float) -> tuple[list, list, list]:
+    """The line with a *method* profile on its flow towards mkt: 0.2 and 0.6 in turn, or the map that *shares* makes of the
+    *sign*; mkt pays *price*."""
+    entities = [("unit", "gas"), ("unit__outputNode", ("gas", "elec")), ("node", "mkt"), ("commodity", "power"),
+                ("commodity__node", ("power", "mkt")), ("connection", "line"),
+                ("connection__node__node", ("line", first, second)), ("profile", "share"),
+                ("connection__profile", ("line", "share")), ("group", "lines"), ("group__connection", ("lines", "line"))]
+    values = [("node", "elec", "inflow", series([-10.0] * 8)), ("node", "mkt", "node_type", "commodity"),
+              ("commodity", "power", "price", price),
+              ("unit", "gas", "existing", 100.0), ("unit", "gas", "efficiency", 1.0),
+              ("unit__outputNode", ("gas", "elec"), "other_operational_cost", 30.0),
+              ("connection", "line", "existing", 100.0), ("connection", "line", "efficiency", 1.0),
+              ("connection", "line", "transfer_method", transfer_method),
+              ("profile", "share", "profile", series([0.2 * sign, 0.6 * sign] * 4) if shares is None else shares(sign)),
+              ("connection__profile", ("line", "share"), "profile_method", method if sign > 0 else MIRRORED[method]),
+              *(("connection__profile", ("line", "share"), fee, value) for fee, value in fees.items())]
+    return entities, values, [("unit", "gas"), ("node", "mkt"), ("connection", "line")]
+
+
 def build_db(tmp_dir: Path, case, solves: dict[str, dict], *, top: list[str], timesets=("full",)) -> str:
     case_entities, case_values, active = case()
     entities = [("model", "flextool"), ("timeline", "tl"), ("node", "elec"), *case_entities]
@@ -128,6 +160,19 @@ def flow_mw(step, unit: str) -> dict[str, float]:
     rows = utf8(step.solution.value("v_flow")).filter((pl.col("p") == unit) & (pl.col("sink") == "elec"))
     rows = rows.sort("d", "t")
     return dict(zip(rows["t"].to_list(), (round(v * us, 6) for v in rows["value"].to_list())))
+
+
+def line_mw(step, period: str | None = None) -> dict[str, float]:
+    """``{step: MW}`` that ``line`` carries from elec to mkt, less what it carries back, in a solved sub-solve (in its
+    forecast *period*)."""
+    us = float(utf8(step.flex_data.p_unitsize.frame).filter(pl.col("p") == "line")["value"][0])
+    net: dict[str, float] = {}
+    for name in {"v_flow", "v_flow_back"} & set(step.solution._vars):
+        rows = utf8(step.solution.value(name)).filter((pl.col("p") == "line") & (pl.col("d") == (period or pl.col("d"))))
+        for source, t, value in rows.select("source", "t", "value").iter_rows():
+            forward = (source == "elec") == (name == "v_flow")
+            net[t] = net.get(t, 0.0) + (value if forward else -value) * us
+    return {t: round(net[t], 6) for t in sorted(net)}
 
 
 def realized(steps: dict, prefix: str, of) -> dict[str, float]:
@@ -227,6 +272,44 @@ def test_a_fix_holds_only_in_its_fixing_window(tmp_path):
     for k, cells in expected.items():
         assert fixed_cells(steps[f"rt_roll_{k}"]) == cells, k
     assert realized(steps, "rt", lambda s: online_of(s, "coal")) == dict(zip(STEPS, COAL_PLAN))
+
+
+@pytest.mark.parametrize("line", LINES)
+def test_a_flow_fix_below_a_lower_limit_profile_is_released(tmp_path, line):
+    """Case 4: id sees the mean floor (20 + 60) / 2 = 40 MW and sends no more, since each MWh costs 30 + 1.  rt holds the 40
+    MW where its own floor is 20; where it is 60 the fix is released and the line sends 60.  No fix is broken, so a roll costs
+    its gas and what the market charges, (10 + MW) · 30 + MW: 1 540 and 2 160 per hour, as 8 760 / 8 = 1 095 of them."""
+    solves = {"market": design("id", "rt"), "rt": RT,
+              "id": stage(4.0, 4.0, "full2", new_stepduration=2.0, fixes=fixes("flow", "lines"))}
+    steps = run(tmp_path, lambda: line_case(*LINES[line]), solves, ["market"], timesets=("full", "full2"))
+    assert line_mw(steps["id_roll_0"]) == {"t01": 40.0, "t03": 40.0}
+    assert realized(steps, "rt", line_mw) == dict(zip(STEPS, [40.0, 60.0] * 4))
+    costs = [steps[f"rt_roll_{k}"].solution.obj / 1095.0 for k in range(8)]
+    assert costs == pytest.approx([1540.0, 2160.0] * 4)
+
+
+@pytest.mark.parametrize("line, method, sent, cost", [
+    *((line, "upper_limit", 40.0, -3700.0) for line in LINES),
+    pytest.param("regular", "upper_limit", 40.0, -3700.0, marks=pytest.mark.nightly_heavy),
+    *((line, "fixed", 90.0, -7650.0) for line in LINES)])
+def test_a_flow_fix_beyond_a_profile_limit_is_lowered(tmp_path, line, method, sent, cost):
+    """Case 5: id sees the mean limit of 40 MW and the mean price of 60, more than the 30 of gas, and fixes 40.  In the first
+    hour the limit of rt is 20: the fix is lowered to it and holds, (10 + 20) · 30 + 20 · 10 = 1 100 CUR/h.  Left to itself rt
+    would buy at −10.  In the second hour an *upper_limit* of 60 leaves the 40: 50 · 30 − 40 · 130 = −3 700.
+
+    The *fixed* profile has a fee of 35 on both sides, above the 30 that id would earn by sending more.  It also lowers the fix
+    of the first hour, to 20; in the second the fix is below it and released: gas runs at 100 MW, 90 go to the market and 30
+    of them pay the fee: 3 000 − 90 · 130 + 30 · 35 = −7 650."""
+    solves = {"market": design("id", "rt"), "rt": RT,
+              "id": stage(4.0, 4.0, "full2", new_stepduration=2.0, fixes=fixes("flow", "lines"))}
+    ends = ("regular", *LINES["one_way"][1:]) if line == "regular" else LINES[line]
+    fees = {"fee_above": 35.0, "fee_below": 35.0} if method == "fixed" else {}
+    steps = run(tmp_path, lambda: line_case(*ends, method=method, price=series([-10.0, 130.0] * 4), **fees), solves,
+                ["market"], timesets=("full", "full2"))
+    assert line_mw(steps["id_roll_0"]) == {"t01": 40.0, "t03": 40.0}
+    assert realized(steps, "rt", line_mw) == dict(zip(STEPS, [20.0, sent] * 4))
+    costs = [steps[f"rt_roll_{k}"].solution.obj / 1095.0 for k in range(8)]
+    assert costs == pytest.approx([1100.0, cost] * 4)
 
 
 # ---------------------------------------------------------------------------

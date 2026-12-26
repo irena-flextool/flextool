@@ -146,16 +146,16 @@ def _add_connection_reserve_constraints(b: "_Build") -> None:
     #   s_out = slope[p,d,t] when x_out is v_flow on an arc of process_source_sink_eff, else 1 (power drawn at n per
     #           unit of x_out)
     #   C, M  = the channel arc's maxFlow (maxFlow_back) RHS and invest multiplier (b.flow_upper_rhs,
-    #           b.flow_cap_mult: capacity_max_coeff · availability · existing_count and coef · availability)
+    #           b.flow_cap_mult: max_share_of_capacity · availability · existing_count and coef · availability)
     #   a channel p does not have contributes nothing (x = 0, C = 0, M = 0, s_out = 1)
     # ─── EQ. ─── connection_reserve_{up,down}_online_{linear,integer} ────────
-    #   same LHS without invest terms  ≤  κ · v_online[p,d,t]   (κ = capacity_max_coeff of the up row's
+    #   same LHS without invest terms  ≤  κ · v_online[p,d,t]   (κ = max_share_of_capacity of the up row's
     #   in-channel arc / the down row's out-channel arc; availability derates the built capacity, the row above)
     #   ∀ rows above with p online and that channel present
     # ─── EQ. ─── connection_reserve_{up,down}_exact ──────────────────────────
     #   same LHS − Ū · v_exact_forward[p,d,t]  ≤  0     when that channel is the exact connection's forward arc
     #   same LHS + Ū · v_exact_forward[p,d,t]  ≤  Ū     when it is the reverse arc
-    #   ∀ rows above with p ∈ process_exact;  Ū = p_flow_upper · capacity_max_coeff · availability of the arc
+    #   ∀ rows above with p ∈ process_exact;  Ū = p_flow_upper · max_share_of_capacity · availability of the arc
     # A coarse connection: each family as <family>_coarse, the row's mean over each coarse step
     #   (_coarse_flows.add_cstr): one reserve and one flow per step under the step-mean capacity and availability.
     # A connection's reserve at a node is limited by its net position there: upward reserve by the free capacity
@@ -165,10 +165,12 @@ def _add_connection_reserve_constraints(b: "_Build") -> None:
     # row holds one channel's capacity.  A one-way connection gets a floor at its sending node (upward reserve ≤
     # what it draws there) and its old capacity row at the receiving node; a one-variable connection's rows bound
     # the reserve by its signed flow (C ∓ f).  Reserve at a node the connection does not link is 0.  maxFlow /
-    # maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units); the profile cap
-    # profile_flow_upper_limit keeps the connection's in-arc term (conservative: it does not count stopping the
-    # out-flow), except for a built-in storage's connection, whose net reserve within its charge or discharge
-    # profile has rows of its own (profile_flow_{upper,lower}_limit_reserve, core/_profiles.py).
+    # maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units).  An upper_limit or
+    # lower_limit profile of the connection holds after the reserve is used too (core/_profiles.py): the reserve at
+    # the arc's sink is in profile_flow_{upper,lower}_limit, whose flow is the signed one on a one-variable
+    # connection and the arc's own on a two-way one (conservative: it does not count stopping the opposite flow); the
+    # reserve at the arc's source, and every reserve of a built-in storage's connection, has net-position rows
+    # profile_flow_{upper,lower}_limit_reserve.  A fixed profile does not limit the reserve.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     for ud in ("up", "down"):

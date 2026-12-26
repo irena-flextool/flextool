@@ -590,7 +590,7 @@ def broadcast_to_period(
         # The "scalar stays (entity,)" optimisation of
         # :func:`broadcast_to_period_time` is for Vars/Params consumed
         # exclusively through polar_high's lazy broadcast.  The (entity, d) parameters declared on
-        # :class:`FlexData` (e.g. ``p_co2_max_period``,
+        # :class:`FlexData` (e.g. ``p_co2_max_annual``,
         # ``pd_max_cumulative_flow``) are documented with a ``(g, d)``
         # contract — emitting ``(entity, d)`` keeps the contract
         # consistent across SCALAR / MAP_PERIOD source shapes.

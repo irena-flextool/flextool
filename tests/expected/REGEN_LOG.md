@@ -1815,3 +1815,12 @@ workbook `0` or `value` depending on whether the run also made plots.  Every fil
 **Files.** The first line only, edited by hand; no value line changed (`git diff --stat`: 32 files, 1 line each).
 
 Check: the `test_scenario` cases of the 32 scenarios pass.
+
+## 2026-12-26 — `group_CO2_price_period__d.csv` → `group_CO2_price_annual__d.csv` of `co2_without_measures`, `co2_existing_measures`, `co2_additional_measures`
+
+**Context.** Data version 90 renames `co2_max_period` to `co2_max_annual` and `co2_max_total` to `co2_max_cumulative`, and the
+result tables of their prices with them.
+
+**Files.** Three files renamed with `git mv`, byte-identical.  `tests/scenarios.yaml` names the new files.
+
+Check: the `test_scenario` cases of the three scenarios pass.

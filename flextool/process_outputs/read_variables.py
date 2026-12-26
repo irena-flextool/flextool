@@ -429,8 +429,8 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     v.dual_minInvestGroup_period = _read("v_dual_minInvestGroup_period", ("group",), has_time=False)
     v.dual_minInvestGroup_total = _read("v_dual_minInvestGroup_total", ("group",), has_time=False)
     v.dual_minInvestGroup_cumulative = _read("v_dual_minInvestGroup_cumulative", ("group",), has_time=False)
-    v.dual_co2_max_period = _read("v_dual_co2_max_period", ("group",), has_time=False)
-    v.dual_co2_max_total = _read("v_dual_co2_max_total", ("group",), has_time=False)
+    v.dual_co2_max_annual = _read("v_dual_co2_max_annual", ("group",), has_time=False)
+    v.dual_co2_max_cumulative = _read("v_dual_co2_max_cumulative", ("group",), has_time=False)
     # The capacity margin of each solve with investment periods (engine.output._capacity_margin): long polars
     # frames, one solve after the other with no dedup (an invest solve keeps its rows under its own name); None
     # without a capacity margin.

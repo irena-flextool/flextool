@@ -828,10 +828,10 @@ def _annual_tiers(quantity: float) -> list:
 # ``1_week_rolling_wind`` (stochastics.json) with every branch a forecast and ``hydro_reservoir`` made a commodity
 # node (the ``no_storage_override`` alternative), so no storage state is carried; each roll commits its 24 h jump
 # inside the fan.
-_CO2_PERIOD_CAP = ([["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]],
+_CO2_ANNUAL_CAP = ([["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]],
                    [["commodity", "gas", "co2_content", b64(0.2, "float")],
-                    ["group", "co2_limit", "co2_method", b64("period")],
-                    ["group", "co2_limit", "co2_max_period", _period_map({"period1": 2.0e6})]])
+                    ["group", "co2_limit", "co2_method", b64("annual")],
+                    ["group", "co2_limit", "co2_max_annual", _period_map({"period1": 2.0e6})]])
 _ANNUAL_LADDER = ([], [["commodity", "coal", "price_method", b64("price_ladder_annual")],
                        ["commodity", "coal", "price_ladder_annual", _annual_tiers(1.0e6)]])
 
@@ -846,12 +846,12 @@ def _forecasts_only_without_storage(extra: tuple):
 
 def _period_carry_flex_data(cap_period: str) -> SimpleNamespace:
     """A FlexData stand-in with one fan (label ``p1``, forecasts ``p1_a`` / ``p1_b``), a finite annual ladder
-    tier and a CO2 period cap, both on *cap_period*; every other family absent."""
+    tier and an annual CO2 cap, both on *cap_period*; every other family absent."""
     from polar_high import Param
 
     return SimpleNamespace(
         nodeState=None, dt_non_anticipativity=None, process_online=None, process_reserve_upDown_node_active=None,
-        ci_ladder_cumulative=None, p_ladder_cum_quantity=None, group_co2_max_total=None, recourse_invest=False,
+        ci_ladder_cumulative=None, p_ladder_cum_quantity=None, group_co2_max_cumulative=None, recourse_invest=False,
         period_branch_full=pl.DataFrame({"d": ["p1", "p1", "p2"], "b": ["p1_a", "p1_b", "p2"]}),
         cndi_ladder_ann=pl.DataFrame({"c": ["coal"], "n": ["coal_node"], "d": [cap_period], "i": ["1"]}),
         p_ladder_ann_quantity=Param(("c", "i", "d"), pl.DataFrame(
@@ -860,12 +860,12 @@ def _period_carry_flex_data(cap_period: str) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(("cap_period", "families"), [
-    ("p1", ["annual commodity ladder", "CO2 period cap"]),
-    ("p1_a", ["annual commodity ladder", "CO2 period cap"]),
+    ("p1", ["annual commodity ladder", "annual CO2 cap"]),
+    ("p1_a", ["annual commodity ladder", "annual CO2 cap"]),
     ("p2", []),
 ])
 def test_committed_window_period_carries_only_on_the_fan_period(cap_period: str, families: list) -> None:
-    """An annual ladder tier or a CO2 period cap continues from its own period's realized carry, so a committed
+    """An annual ladder tier or an annual CO2 cap continues from its own period's realized carry, so a committed
     window inside the fan of p1 leaves it undecided only when the cap is on p1 (its label or a forecast of it); a
     cap on another period p2 of the chain continues from a carry the window does not touch."""
     from flextool.engine.solve._realization import _untied_families
@@ -876,7 +876,7 @@ def test_committed_window_period_carries_only_on_the_fan_period(cap_period: str,
 def _rolling_hedge_with_period_carry(data: dict) -> None:
     """:func:`_rolling_hedge` with 100 MW of ``base`` existing (a rolling solve has no investment) fed from a
     commodity node ``fuel`` (commodity ``fuel`` on a finite annual ladder, co2_content 0.5) inside a CO2
-    period-capped group ``co2g``."""
+    annually capped group ``co2g``."""
     _rolling_hedge(data)
     _append_alternative(
         data, "hedge_storage", "period_carry",
@@ -887,8 +887,8 @@ def _rolling_hedge_with_period_carry(data: dict) -> None:
          ["commodity", "fuel", "co2_content", b64(0.5, "float")],
          ["commodity", "fuel", "price_method", b64("price_ladder_annual")],
          ["commodity", "fuel", "price_ladder_annual", _annual_tiers(1.0e6)],
-         ["group", "co2g", "co2_method", b64("period")],
-         ["group", "co2g", "co2_max_period", _period_map({"p2035": 1.0e6, "p2040": 1.0e6})]])
+         ["group", "co2g", "co2_method", b64("annual")],
+         ["group", "co2g", "co2_max_annual", _period_map({"p2035": 1.0e6, "p2040": 1.0e6})]])
 
 
 def _rolling_online_only(data: dict) -> None:
@@ -955,21 +955,21 @@ def _w3(solve: str) -> str:
     ("hedge", "rolling_hedge_period_carry", _rolling_hedge_with_period_carry, "hedge_storage", "stoch_2p_hedge"),
     ("stochastics", "forecasts_only_rolling", lambda d: _all_forecasts(d, "1week_rolling"), "1_week_rolling_wind",
      "1week_rolling"),
-    ("stochastics", "forecasts_only_co2", _forecasts_only_without_storage(_CO2_PERIOD_CAP), "1_week_rolling_wind",
+    ("stochastics", "forecasts_only_co2", _forecasts_only_without_storage(_CO2_ANNUAL_CAP), "1_week_rolling_wind",
      "1week_rolling"),
     ("stochastics", "forecasts_only_ladder", _forecasts_only_without_storage(_ANNUAL_LADDER),
      "1_week_rolling_wind", "1week_rolling"),
     ("t0", "rolling_online_only", _rolling_online_only, "stoch_t0_commit", "stoch_rd"),
     ("t0", "rolling_online_only_min_uptime", _rolling_online_only_min_uptime, "stoch_t0_commit", "stoch_rd"),
 ], ids=["lookahead_fan_storage", "lookahead_fan_online", "lookahead_fan_period_carry", "committed_storage",
-        "committed_co2_period_cap", "committed_annual_ladder", "committed_online", "committed_min_uptime"])
+        "committed_co2_annual_cap", "committed_annual_ladder", "committed_online", "committed_min_uptime"])
 def test_rolling_forecasts_only_within_solve_stops(tmp_path_factory, fixture, name, mutate, scenario,
                                                    solve) -> None:
     """W3 (design rev 7.1 §2.6, §8.2 T-w4): since 4.7.0 a rolling stochastic ``within_solve`` solve realizes each
     jump on its ``realized: yes`` branch, so a forecasts-only fan stops the run before any roll, whether the fan is
     only in a roll's look-ahead (``hedge_storage`` rolling, fan at t0004) or each roll commits its jump inside it
     (``1_week_rolling_wind`` with every branch a forecast; ``stoch_t0_commit`` rolling, horizon 2 / jump 1) and
-    whatever the committed families (storage, CO2 period cap, annual ladder, units online).  Before,
+    whatever the committed families (storage, annual CO2 cap, annual ladder, units online).  Before,
     these ran a roll-start fan (and the committed-window checks stopped the ones that left a carry undecided)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
     tmp = tmp_path_factory.mktemp(f"w3_{name}")

@@ -37,7 +37,7 @@ Modules
 * ``_nested_storage`` — the storage of nested solves: the upper solve's planned levels and the rows that restate
   them in a lower level.
 * ``_nested_co2`` — the CO2 limits of a roll from the plan of the solve that contains it (co2_max_nested_method),
-  its checks before solving and the exemption from seeing every period under co2_max_total.
+  its checks before solving and the exemption from seeing every period under co2_max_cumulative.
 * ``_run_timelines`` — run-scoped timelines: the realization-roll plans, the realized-branch projection, the run's
   time steps and existing cohorts.
 * ``_market_clock`` — the stage clock of a market design: the rolls of its stages merged by (decision time, rank in

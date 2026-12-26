@@ -302,7 +302,7 @@ def _chp_floor(data: dict, name: str, startup: str) -> dict:
             ["commodity", "gas", "price", 100.0],
             ["node", "west", "inflow", -300.0],
             ["node", "heat", "inflow", -500.0],
-            ["unit__outputNode", ["coal_chp", "west"], "capacity_min_coeff",
+            ["unit__outputNode", ["coal_chp", "west"], "min_share_of_min_load",
              0.5],
             ["unit__inputNode", ["coal_chp", "gas_market"],
              "input_share_min", 0.3],

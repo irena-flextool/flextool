@@ -29,6 +29,7 @@ from spinedb_api import Array, Map, export_data, from_database, import_data, to_
 
 # The fixtures' [base64, type] value packing lives with the schema-section
 # generator so that tools in the package need not import from ``tests``.
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.fixture_schema import pack_value as _pack_value
 from flextool.update_flextool.fixture_schema import unpack_value as _unpack_value
 from flextool.update_flextool.fixture_schema import dump_fixture_json
@@ -206,16 +207,23 @@ def name_at_v85(key: tuple[str, str]) -> tuple[str, str]:
     return {old: new for new, old in names_before_v85().items()}.get(key, key)
 
 
-def name_now(key: tuple[str, str], since: int = 85) -> tuple[str, str]:
-    """The ``(class, name)`` at the current data version of the definition *key*, as the steps from *since* on rename
-    it (``common._DEFINITION_RENAMES`` in order: v85 moves it to ``storage``, v86 renames
-    ``storage_nested_fix_method`` and ``fix_storage_periods``)."""
+def name_now(key: tuple[str, str], since: int = 85, up_to: int = FLEXTOOL_DB_VERSION) -> tuple[str, str]:
+    """The ``(class, name)`` at data version *up_to* (the current one) of the definition *key*, as the steps from *since*
+    on rename it (``common._DEFINITION_RENAMES`` in order: v85 moves it to ``storage``, v86 renames
+    ``storage_nested_fix_method`` and ``fix_storage_periods``, v90 the CO2 limits)."""
     from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
 
     for version, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
-        if version >= since and (old_cls, old) == key:
+        if since <= version <= up_to and (old_cls, old) == key:
             key = (new_cls, new)
     return key
+
+
+def name_before_v90(key: tuple[str, str]) -> tuple[str, str]:
+    """The ``(class, name)`` at data version 89 of the definition *key* (its name now)."""
+    from flextool.update_flextool.db_migration.v90_names import V90_RENAMES
+
+    return {(cls, new): (cls, old) for cls, old, new in V90_RENAMES}.get(key, key)
 
 
 def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
@@ -234,26 +242,30 @@ def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
 
 def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its name before v85) as the steps from 85 on write it: :func:`as_v85_writes`,
-    then the v86 and v87 text edits of its current name (:func:`name_now`; ``common.edited_text``, which keeps the rest
+    then the v86 and v87 text edits of its name there (:func:`name_now`; ``common.edited_text``, which keeps the rest
     of an edited text), then the v87 layout (``v87_layout.V87_DESCRIPTION_LAYOUT``: the laid-out text in place of
     exactly its old one), then the v88 texts (``v88_separate_dispatch.TEXTS``, the members it removes left out: in
-    place of exactly the old text, in a database with every extension)."""
+    place of exactly the old text, in a database with every extension), then the v90 texts of its new name
+    (``v90_names.V90_NAME_TEXTS``)."""
     from flextool.update_flextool.db_migration import v86, v87
     from flextool.update_flextool.db_migration.v88_separate_dispatch import TEXTS
     from flextool.update_flextool.extensions import resolve_description
     from flextool.update_flextool.db_migration.common import edited_text
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
+    from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
 
-    text = as_v85_writes(key, text)
+    text, then = as_v85_writes(key, text), name_now(key, up_to=89)
     if text is None:
         return None
     edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
-    text = edited_text(edits.get(name_now(key), ()), text)
-    text = edited_text(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(name_now(key), ()), text)
-    old, laid_out = V87_DESCRIPTION_LAYOUT.get(name_now(key), (None, None))
+    text = edited_text(edits.get(then, ()), text)
+    text = edited_text(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(then, ()), text)
+    old, laid_out = V87_DESCRIPTION_LAYOUT.get(then, (None, None))
     text = laid_out if text == old else text
-    old, new = TEXTS.get(name_now(key), (None, None))
-    return resolve_description(new) if old is not None and text == resolve_description(old) else text
+    old, new = TEXTS.get(then, (None, None))
+    text = resolve_description(new) if old is not None and text == resolve_description(old) else text
+    old, new = V90_NAME_TEXTS.get(name_now(key), (None, None))
+    return new if text == old else text
 
 
 def without_built_in_storages(data: dict) -> dict:
@@ -277,21 +289,21 @@ def without_built_in_storages(data: dict) -> dict:
 
 
 def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
-    """*text* of the definition *key* (its class and name at data version 86) with the v86 text edits undone: the
+    """*text* of the definition *key* (its class and name now or at data version 86) with the v86 text edits undone: the
     description a database at 85 holds (the 4.8.0 shipped text, where the shipped schema has the one of data version 86)."""
     from flextool.update_flextool.db_migration import v86
 
     if text is None:
         return None
     edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
-    for old, new in reversed(edits.get(key, ())):
+    for old, new in reversed(edits.get(name_before_v90(key), ())):
         text = text.replace(new, old)  # an insertion's new part holds its old part: no guard on the old one
     return text
 
 
 def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its class and name now) with the changes of v87 and later undone: the texts
-    data versions 90 and 89 rewrote (``V90_TEXTS``, ``V89_TEXTS``), then the v87 layout
+    data versions 90 and 89 rewrote (``V90_TEXTS``, ``V90_NAME_TEXTS``, ``V89_TEXTS``), then the v87 layout
     (``v87_layout.V87_DESCRIPTION_LAYOUT``, which also names the window user constraints and the max-holding
     baseline), then the commodity price text edits: the description a database at 86 holds, where the shipped schema
     has the one of data version 87."""
@@ -299,13 +311,15 @@ def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
     from flextool.update_flextool.db_migration.v89 import V89_TEXTS
     from flextool.update_flextool.db_migration.v90 import V90_TEXTS
+    from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
 
     if text is None:
         return None
-    for texts in (V90_TEXTS, V89_TEXTS):
+    for texts in (V90_TEXTS, V90_NAME_TEXTS, V89_TEXTS):
         before, after = texts.get(key, (None, None))
         if text == after:
             text = before
+    key = name_before_v90(key)
     old_text, laid_out = V87_DESCRIPTION_LAYOUT.get(key, (None, None))
     if text == laid_out:
         text = old_text
@@ -314,17 +328,40 @@ def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
     return text
 
 
+def with_names_before_v90(data: dict) -> dict:
+    """The fixture data *data* (the JSON import form) with the parameter names and ``co2_method`` choices of data version
+    89 (``v90_names``); the descriptions stay.  A new dict."""
+    import copy
+
+    from flextool.update_flextool.db_migration.v90_names import V90_CO2_CHOICES
+
+    choices = {b64(new)[0]: b64(old)[0] for old, new in V90_CO2_CHOICES.items()}
+
+    def old_choice(value):
+        return [choices.get(value[0], value[0]), *value[1:]]
+
+    data = copy.deepcopy(data)
+    data["parameter_value_lists"] = [[r[0], old_choice(r[1])] if r[0] == "co2_methods" else r
+                                     for r in data["parameter_value_lists"]]
+    for section in ("parameter_definitions", "parameter_types"):
+        data[section] = [[*name_before_v90((r[0], r[1])), *r[2:]] for r in data[section]]
+    data["parameter_values"] = [
+        [pv[0], pv[1], name_before_v90((pv[0], pv[2]))[1],
+         old_choice(pv[3]) if (pv[0], pv[2]) == ("group", "co2_method") else pv[3], *pv[4:]]
+        for pv in data["parameter_values"]]
+    return data
+
+
 def as_v85_data(data: dict) -> dict:
-    """The fixture data *data* (data version 86, the JSON import form) in the vocabulary of data version 85: the v86
+    """The fixture data *data* (the current data version, the JSON import form) in the vocabulary of data version 85: the
+    v90 renames undone (:func:`with_names_before_v90`), the v86
     renames undone (``storage_nested_method`` / ``plans_to_lower_solve_periods`` and the value list), the
     ``lifetime_method`` defaults reinvest_automatic, the definitions, list and member v86 adds gone, and the v86
     descriptions edited back (``v86`` text edits reversed).  The ``lifetime_method`` values the v86 upgrade wrote stay:
     under the old default they change nothing, and the v86 step writes nothing where they are.  A new dict."""
-    import copy
-
     from flextool.update_flextool.db_migration import v86
 
-    data = copy.deepcopy(data)
+    data = with_names_before_v90(data)
     renamed = {(cls, new): old for cls, old, new in v86.V86_RENAMES}
     added = {("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")}
     follow = b64("follow_quantity")[0]

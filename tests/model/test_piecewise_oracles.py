@@ -169,9 +169,9 @@ def _o5() -> tuple:
                            min_load=b64(0.3))))
     vals += [["unit__inputNode", ["CHP", "gas_node"], "conversion_flow_coeff", b64(1.0)],
              ["unit__outputNode", ["CHP", "elec"], "conversion_flow_coeff", b64(1.0)],
-             ["unit__outputNode", ["CHP", "elec"], "capacity_max_coeff", b64(1.0)],
+             ["unit__outputNode", ["CHP", "elec"], "max_share_of_capacity", b64(1.0)],
              ["unit__outputNode", ["CHP", "heat"], "conversion_flow_coeff", b64(0.2)],
-             ["unit__outputNode", ["CHP", "heat"], "capacity_max_coeff", b64(1.0)]]
+             ["unit__outputNode", ["CHP", "heat"], "max_share_of_capacity", b64(1.0)]]
     return ents, vals
 
 
@@ -339,9 +339,9 @@ def _t6(side: str, rolling: bool) -> tuple:
 
     * ``side = "input"``: on unit__inputNode (G, fuel_node) — ramp speeds 0.01 / 0.01, ramp cost 2, profile, coefficient
       1, input_share_max 0.9 — plus on the output a ramp limit up 0.02 (no down limit), ramp cost 1, coefficient 0.5
-      and capacity_max_coeff 0.95;
+      and max_share_of_capacity 0.95;
     * ``side = "output"``: all of it as authored on unit__outputNode (G, elec): speeds min(0.01, 0.02) = 0.01 up and
-      0.01 down, ramp cost 2 + 1 = 3, the profile, coefficient 1 + 0.5 = 1.5, capacity_max_coeff min(0.95, 0.9) =
+      0.01 down, ramp cost 2 + 1 = 3, the profile, coefficient 1 + 0.5 = 1.5, max_share_of_capacity min(0.95, 0.9) =
       0.9."""
     ents_t, vals_t = time_settings(6, ["p2030"], rolling=(4.0, 2.0) if rolling else None)
     cap = ([["constraint", "cap_c", None], ["profile", "prof", None]],
@@ -362,12 +362,12 @@ def _t6(side: str, rolling: bool) -> tuple:
                 [*inp, "constraint_flow_coeff", coeff(1.0)], [*inp, "input_share_max", b64(0.9)],
                 [*out, "ramp_method", b64("both")], [*out, "ramp_speed_up", b64(0.02)],
                 [*out, "ramp_cost", b64(1.0)], [*out, "constraint_flow_coeff", coeff(0.5)],
-                [*out, "capacity_max_coeff", b64(0.95)]]
+                [*out, "max_share_of_capacity", b64(0.95)]]
     else:
         node = "elec"
         vals = [[*out, "ramp_method", b64("both")], [*out, "ramp_speed_up", b64(0.01)],
                 [*out, "ramp_speed_down", b64(0.01)], [*out, "ramp_cost", b64(3.0)],
-                [*out, "constraint_flow_coeff", coeff(1.5)], [*out, "capacity_max_coeff", b64(0.9)]]
+                [*out, "constraint_flow_coeff", coeff(1.5)], [*out, "max_share_of_capacity", b64(0.9)]]
     prof = ([["unit__node__profile", ["G", node, "prof"], None]],
             [["unit__node__profile", ["G", node, "prof"], "profile_method", b64("upper_limit")]])
     return merge((ents_t, vals_t), commodity_node("fuel", "fuel_node", 10.0), balance_node("elec", T6_INFLOW),

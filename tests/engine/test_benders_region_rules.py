@@ -230,8 +230,8 @@ def test_co2_cap_over_two_regions_is_refused_before_any_solve(tmp_path_factory):
             ["group", "co2_cap", None], ["group__node", ["co2_cap", "fuel"], None]]
     vals = [["node", "fuel", "node_type", b64("commodity", "str")],
             ["commodity", "coal", "co2_content", b64(0.3, "float")],
-            ["group", "co2_cap", "co2_method", b64("period", "str")],
-            ["group", "co2_cap", "co2_max_period", b64(1000.0, "float")]]
+            ["group", "co2_cap", "co2_method", b64("annual", "str")],
+            ["group", "co2_cap", "co2_max_annual", b64(1000.0, "float")]]
     url, scen = two_region.build(tmp_path_factory, transfer_method="regular", alt="rules_co2_span",
                                  extra_entities=ents, extra_values=vals)
     calls = []

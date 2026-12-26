@@ -37,7 +37,7 @@ def _realized_cells(timeline, flex_data) -> dict:
 def realized_increments(flex_data, sol, *, provider, work_folder: Path) -> dict[str, "pl.DataFrame | None"]:
     """The sub-solve's own realized part of each running total (``_realized_timeline.TOTALS`` columns), None where it
     has none."""
-    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized
     from flextool.engine.preprocess.emit._flowgroup_accumulators import flowgroup_realized_increment
     from flextool.engine.preprocess.emit._user_constraint_accumulators import user_constraint_realized_increment
     from flextool.engine.preprocess.flex_data._handoff_commodity import (
@@ -47,10 +47,11 @@ def realized_increments(flex_data, sol, *, provider, work_folder: Path) -> dict[
     from flextool.engine.preprocess.flex_data._handoff_storage import storage_usage_realized_increment
 
     sd = work_folder / "solve_data"
-    co2 = co2_realized_increment(flex_data, sol, work_folder=work_folder, provider=provider)
+    co2, rounding = co2_realized(flex_data, sol, work_folder=work_folder, provider=provider)
     return {
         "co2": co2,
         "own_co2": co2.drop("value") if co2 is not None else None,
+        "co2_rounding": rounding,
         "commodity": commodity_realized_increment(sol, sd, flex_data=flex_data, provider=provider),
         "sim_hours": sim_hours_realized_increment(sd, flex_data=flex_data, provider=provider),
         "flowgroup": flowgroup_realized_increment(flex_data, sol),

@@ -305,11 +305,11 @@ def test_varcost_seeds_skipped_without_process_arcs(tmp_path: Path):
 _P_COMMODITY = "commodity,commodityParam,p_commodity\ncoal,co2_content,0.34\ncoal,price,20.0\ngas,co2_content,0.2\n"
 
 
-@pytest.mark.parametrize("gate", ["flow_from_co2_priced", "p_co2_max_period", "p_co2_max_total"])
+@pytest.mark.parametrize("gate", ["flow_from_co2_priced", "p_co2_max_annual", "p_co2_max_cumulative"])
 def test_co2_content_from_p_commodity_when_co2_priced_or_capped(tmp_path: Path, gate: str):
     """CO2-priced flows or either CO2 cap -> ``p_co2_content`` = the ``co2_content`` rows of p_commodity."""
     fd = _seeds(tmp_path, {}, inputs={"p_commodity.csv": _P_COMMODITY},
-                **{"flow_from_co2_priced": None, "p_co2_max_period": None, "p_co2_max_total": None, gate: "set"})
+                **{"flow_from_co2_priced": None, "p_co2_max_annual": None, "p_co2_max_cumulative": None, gate: "set"})
     assert fd.p_co2_content.dims == ("c",)
     assert sorted(fd.p_co2_content.frame.rows()) == [("coal", 0.34), ("gas", 0.2)]
 
@@ -317,7 +317,7 @@ def test_co2_content_from_p_commodity_when_co2_priced_or_capped(tmp_path: Path, 
 def test_co2_content_untouched_without_co2_price_or_cap(tmp_path: Path):
     """No CO2-priced flow and no CO2 cap -> the hook leaves ``p_co2_content`` alone (the loader's None)."""
     fd = _seeds(tmp_path, {}, inputs={"p_commodity.csv": _P_COMMODITY},
-                flow_from_co2_priced=None, p_co2_max_period=None, p_co2_max_total=None)
+                flow_from_co2_priced=None, p_co2_max_annual=None, p_co2_max_cumulative=None)
     assert fd.p_co2_content == "untouched"
 
 

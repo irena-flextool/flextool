@@ -78,7 +78,7 @@ def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1
     time_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_TIME}}
     assert time_only == {("timeset", "timeset_weights")}
     # 86 period-only: 66 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative,
-    # co2_max_total,
+    # co2_max_cumulative,
     # unit__inputNode.startup_energy, node.storage_nested_shortfall_penalty, node / group storage_balance_window,
     # storage_max_advance_time and storage_max_delay_time, flowGroup.flow_window, constraint.constraint_window and the
     # entities' lifetime_technical / payback_time / discount_rate / life_extension_cost / life_extension_years) + the
@@ -95,12 +95,12 @@ def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1
                 (cls, "life_extension_cost"), (cls, "life_extension_years")} <= period_only
     assert ("group", "capacity_margin_relative") in period_only
     assert ("unit__inputNode", "startup_energy") in period_only
-    # 3 period-only that also take a fee ladder: the flow-group cumulative-flow fees and the CO2 period cap's fee
+    # 3 period-only that also take a fee ladder: the flow-group cumulative-flow fees and the annual CO2 cap's fee
     # (no time shape).
     period_ladder = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                      if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET}}
     assert period_ladder == {("flowGroup", "fee_above_max_cumulative_flow"),
-                             ("flowGroup", "fee_below_min_cumulative_flow"), ("group", "fee_above_co2_max_period")}
+                             ("flowGroup", "fee_below_min_cumulative_flow"), ("group", "fee_above_co2_max_annual")}
     # 1 period map only (no constant): the years each period of a solve represents.
     period_map_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_PERIOD}}
     assert period_map_only == {("solve", "years_represented")}
@@ -121,8 +121,8 @@ def test_facet_and_scalar_str_shapes_excluded():
         ("unit", "invest_method"),
         ("connection", "invest_method"),
         ("unit", "piecewise_linear_efficiency"),
-        # A constant or a tier ladder, no period or time map: the CO2 total cap's fee (one row over all periods).
-        ("group", "fee_above_co2_max_total"),
+        # A constant or a tier ladder, no period or time map: the cumulative CO2 cap's fee (one row over all periods).
+        ("group", "fee_above_co2_max_cumulative"),
         # Constants (SCALAR only) and a scalar string: the age of existing capacity, its build year, the model's
         # start year and the rounding of an end of life.
         *((cls, name) for cls in ("node", "unit", "connection")
@@ -162,7 +162,7 @@ def test_known_dual_axis_members_present():
     # Period-only members are included on purpose (so a stray Map(time)
     # raises in the §3.3 check).
     for key in [
-        ("group", "co2_max_period"),
+        ("group", "co2_max_annual"),
         ("unit", "startup_cost"),
         ("connection", "startup_cost"),
         ("unit", "invest_max_period"),

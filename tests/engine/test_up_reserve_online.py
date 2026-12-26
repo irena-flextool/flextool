@@ -2,7 +2,7 @@
 
 Reserve held upward at a node the process delivers into competes with its flow for the units online:
 
-* ``maxFlow_online_<kind>``: ``v_flow + Σ_r v_reserve_up ≤ v_online · availability · capacity_max_coeff``
+* ``maxFlow_online_<kind>``: ``v_flow + Σ_r v_reserve_up ≤ v_online · availability · max_share_of_capacity``
   per capped arc (the reserve at the arc's sink);
 * ``maxOutputSum_online_<kind>``: ``Σ_k v_flow + Σ_k Σ_r v_reserve_up ≤ v_online · availability`` for an
   indirect (multi-output) unit.
@@ -13,7 +13,7 @@ Connections hold their reserve in their own rows (``connection_reserve_*_online_
 tests/engine/test_connection_reserve.py).
 
 Fixtures: ``tests.json`` + override alternatives (built from JSON).  Units: the helpers return MW
-(variable × unitsize); availability and ``capacity_max_coeff`` are 1 for the units used here.
+(variable × unitsize); availability and ``max_share_of_capacity`` are 1 for the units used here.
 """
 from __future__ import annotations
 

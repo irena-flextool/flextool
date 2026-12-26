@@ -18,7 +18,7 @@ NESTED_METHOD_KEY = "input/group__co2_max_nested_method"
 
 _ALLOWANCE_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "unused": pl.Float64, "carried": pl.Float64,
                      "weight": pl.Float64, "years": pl.Float64, "total": pl.Boolean, "position": pl.Int64,
-                     "at_end": pl.Float64, "above": pl.Float64}
+                     "at_end": pl.Float64, "above": pl.Float64, "rounding": pl.Float64}
 
 
 def plan_groups(provider) -> set[str]:
@@ -33,19 +33,19 @@ def plan_groups(provider) -> set[str]:
 
 
 def capped_plan_groups(provider) -> tuple[set[str], set[str]]:
-    """``(period groups, total groups)``: the groups with *cap_from_upper_level* (:func:`plan_groups`) whose
-    ``co2_method`` caps the emissions per period (``co2_max_period``) / over all periods (``co2_max_total``)."""
+    """``(annual groups, cumulative groups)``: the groups with *cap_from_upper_level* (:func:`plan_groups`) whose
+    ``co2_method`` caps the emissions per period (``co2_max_annual``) / over all periods (``co2_max_cumulative``)."""
     groups = plan_groups(provider)
     if not groups or not provider.has("input/group__co2_method"):
         return set(), set()
-    from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS
+    from flextool.engine.preprocess._co2_methods import CO2_MAX_ANNUAL_METHODS, CO2_MAX_CUMULATIVE_METHODS
 
     frame = provider.get("input/group__co2_method")
     if frame is None or frame.height == 0:
         return set(), set()
     method = {str(g): str(m) for g, m in zip(frame["group"].to_list(), frame["co2_method"].to_list())}
-    return ({g for g in groups if method.get(g) in CO2_MAX_PERIOD_METHODS},
-            {g for g in groups if method.get(g) in CO2_MAX_TOTAL_METHODS})
+    return ({g for g in groups if method.get(g) in CO2_MAX_ANNUAL_METHODS},
+            {g for g in groups if method.get(g) in CO2_MAX_CUMULATIVE_METHODS})
 
 
 def _period_values(param) -> dict[str, float]:
@@ -65,16 +65,19 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     step τ (:func:`~flextool.engine.preprocess.emit._co2_accumulators.co2_contributions`, every step, 0 where
     nothing is emitted), in step order.
 
-    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position, at_end, above]``: per (g, d) of a
-    ``co2_max_period`` row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own
-    right-hand side, ``core._co2._co2_period_cap_with_carry``); per (g, d) of a plan period ``weight`` = what a tonne of it
-    counts in the ``co2_max_total`` rows (years_represented[d] / period_share[d], null in a period that counts nothing: an
+    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position, at_end, above, rounding]``: per (g, d) of a
+    ``co2_max_annual`` row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own
+    right-hand side, ``core._co2._co2_annual_cap_with_carry``) and ``above`` = max(0, P / period_share − RHS) / f_d_k, the tonnes a
+    year above the cap in the unit of a fee ladder; per (g, d) of a plan period ``weight`` = what a tonne of it
+    counts in the ``co2_max_cumulative`` rows (years_represented[d] / period_share[d], null in a period that counts nothing: an
     earlier solve realized hours that this one holds again) and ``years`` = years_represented[d]; with ``total`` true per
-    (g, D) of a ``co2_max_total`` row, ``unused`` = M_tot = max(0, RHS_tot[g,D] − Σ_{d ≤ D} weight[d]·E[g,d]) (E: the solve's
+    (g, D) of a ``co2_max_cumulative`` row, ``unused`` = M_tot = max(0, RHS_tot[g,D] − Σ_{d ≤ D} weight[d]·E[g,d]) (E: the solve's
     tonnes of each period it holds; a forecast branch period left out) and ``carried`` = the represented realised CO2 up to
     the end of D, ``at_end`` = carried + max(RHS_tot, Σ weight · E) what may be emitted up to the end of D, ``above`` =
     max(0, Σ weight · E − RHS_tot) / F the tonnes above the cap in the unit of a fee ladder (F: the part of the years that this
-    solve reaches).  ``position``: of the period in the order of time (null without a total cap).
+    solve reaches).  ``rounding``: what the solver's tolerance leaves open in the plan of the period, tonnes, or up to the end
+    of D, represented tonnes (``_co2_accumulators.rounding_of``).  ``position``: of the period in the order of time (null without
+    a cumulative cap).
     Both empty (not None) when there are such groups but no step of a handed period (a stochastic solve without a
     realised branch of it)."""
     if flex_data is None or sol is None or plan_steps is None or plan_steps.height == 0:
@@ -85,7 +88,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     period_rows = getattr(flex_data, "group_d_co2_capped", None)
     period_capped = (keys_utf8(period_rows.select("g", "d")).filter(pl.col("g").is_in(sorted(groups)))
                      if period_rows is not None and period_rows.height > 0 else None)
-    total_rows = getattr(flex_data, "group_co2_max_total", None)
+    total_rows = getattr(flex_data, "group_co2_max_cumulative", None)
     total_capped = (sorted(set(keys_utf8(total_rows.select("g"))["g"].to_list()) & groups)
                     if total_rows is not None and total_rows.height > 0 else [])
     planned_groups = sorted(set(period_capped["g"].to_list() if period_capped is not None else [])
@@ -94,12 +97,12 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
         return None, None
 
     from flextool.engine.model._run_totals import forecast_paths
-    from flextool.engine.model.core._co2 import co2_total_limits
-    from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions
+    from flextool.engine.model.core._co2 import co2_cumulative_limits
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions, rounding_of
 
     contrib = keys_utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
     per_step = (contrib.rename({"g": "group", "period": "d"}).filter(pl.col("group").is_in(planned_groups))
-                .group_by("group", "d", "t").agg(pl.col("contribution").sum()))
+                .group_by("group", "d", "t").agg(pl.col("contribution").sum(), gross=pl.col("contribution").abs().sum()))
     from flextool.engine.preprocess._step_relations import step_position
     order = step_position(flex_data.dt).rename({"pos": "_i"})
     steps = (plan_steps.select(d=pl.col("period").cast(pl.Utf8), t=pl.col("step").cast(pl.Utf8)).unique()
@@ -121,18 +124,24 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
            .agg(pl.col("value").last()).iter_rows()}
     rows: list[tuple] = []
     unused: dict[tuple[str, str], float] = {}
+    above_period: dict[tuple[str, str], float] = {}
     if period_capped is not None and period_capped.height > 0:
-        from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
+        from flextool.engine.model.core._co2 import _co2_annual_cap_with_carry
 
-        rhs = keys_utf8(_co2_period_cap_with_carry(flex_data).frame)
+        rhs = keys_utf8(_co2_annual_cap_with_carry(flex_data).frame)
+        part = _period_values(getattr(flex_data, "p_co2_f_d_k", None))
         for g, d, value in rhs.select("g", "d", "value").iter_rows():
             if g in groups and (g, d) in end and value is not None and d in share:
                 unused[(g, d)] = max(0.0, float(value) * share[d] - end[(g, d)])
-    limits = co2_total_limits(flex_data) if total_capped else None
+                if (reached := part.get(d, 1.0)) > 0.0:
+                    above_period[(g, d)] = max(0.0, end[(g, d)] / share[d] - float(value)) / reached
+    rounding = {(g, d): rounding_of(sol, float(v)) for g, d, v in per_step.group_by("group", "d").agg(pl.col("gross").sum()).iter_rows()}
+    limits = co2_cumulative_limits(flex_data) if total_capped else None
     for g, d in sorted(end):
         w = limits.counted.get(d) if limits is not None else None
         position = limits.order[g].index(d) if g in total_capped else None
-        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None, None))
+        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None,
+                     above_period.get((g, d)), rounding.get((g, d), 0.0)))
     if limits is not None:
         branch = getattr(flex_data, "period_branch", None)
         branches = (set(keys_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())
@@ -151,5 +160,6 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
                 above = max(0.0, planned - right) / limits.reached[g] if limits.reached[g] > 0.0 else 0.0
                 before = sum(carried.get((g, d), 0.0) for d in t.periods)
                 rows.append((g, last, max(0.0, right - planned), before, None, None, True, len(t.periods) - 1,
-                             before + max(right, planned), above))
+                             before + max(right, planned), above,
+                             sum(limits.counted.get(d, 0.0) * rounding.get((g, d), 0.0) for d in t.periods if d not in branches)))
     return plan, pl.DataFrame(rows, schema=_ALLOWANCE_SCHEMA, orient="row")

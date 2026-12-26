@@ -2,7 +2,7 @@
 
 ``validate_basic_sanity`` (``input_derivation.run``, before the parameter read) stops the run on values the model
 cannot use sensibly and warns about values that are likely entered in the wrong unit.  Before the check:
-``efficiency 0`` turned coal_plant off, ``efficiency -0.4`` paid it to run, ``capacity_max_coeff -1`` and a minimum
+``efficiency 0`` turned coal_plant off, ``efficiency -0.4`` paid it to run, ``max_share_of_capacity -1`` and a minimum
 above its maximum ended "infeasible on presolve" without a hint, and ``availability 95`` made more capacity than
 there is, all without a word; a negative ``virtual_unitsize`` (reported as ignored) still multiplied the
 capacity.  A negative ``existing`` is supported (anti-energy) but warned about.  (``existing`` as a time series or keyed by time steps or numbers is
@@ -71,8 +71,8 @@ def test_negative_connection_efficiency_names_the_period(tmp_path_factory) -> No
      "and must lie in [0, 1] (e.g. 0.3 for 30 %)."),
     ("b170_avail_neg", [["unit", "coal_plant", "availability", b64(-0.1)]],
      "unit 'coal_plant' availability = -0.1 (alternative 'b170_avail_neg'): availability must be 0 or above."),
-    ("b170_cmax", [["unit__outputNode", ["coal_plant", "west"], "capacity_max_coeff", b64(-1.0)]],
-     "unit__outputNode 'coal_plant, west' capacity_max_coeff = -1 (alternative 'b170_cmax'): capacity_max_coeff "
+    ("b170_cmax", [["unit__outputNode", ["coal_plant", "west"], "max_share_of_capacity", b64(-1.0)]],
+     "unit__outputNode 'coal_plant, west' max_share_of_capacity = -1 (alternative 'b170_cmax'): max_share_of_capacity "
      "must be 0 or above (it is the share of the capacity this output may use)."),
 ])
 def test_out_of_range_values_are_errors(tmp_path_factory, alt, values, expected) -> None:

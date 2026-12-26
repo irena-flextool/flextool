@@ -1,5 +1,5 @@
 """Checks of unit (process) inputs: min-load efficiency, piecewise-linear efficiency, whole units of existing
-capacity, start-up inputs, input shares, output minimum coefficients and zero conversion coefficients.
+capacity, start-up inputs, input shares, output minimum shares and zero conversion coefficients.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -491,11 +491,7 @@ def validate_unit_input_shares(db, provider, logger: logging.Logger) -> None:
             if any(v < 0.0 or v > 1.0 for v in mins):
                 errors.append(
                     f"unit '{unit}' input '{n}': input_share_min "
-                    f"{_fmt(mins)} is outside [0, 1].  If this database was "
-                    "migrated during development, the value may predate the "
-                    "input_share_min meaning (it was carried over from the "
-                    "old input-side capacity_min_coeff); re-author or "
-                    "delete it")
+                    f"{_fmt(mins)} is outside [0, 1]; re-author or delete it")
             if any(v < 0.0 for v in maxs):
                 errors.append(
                     f"unit '{unit}' input '{n}': input_share_max "
@@ -536,22 +532,22 @@ def _fmt(values: list[float]) -> str:
             else "[" + ", ".join(f"{v:g}" for v in values) + "]")
 
 
-def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
-    """Check ``unit__outputNode.capacity_min_coeff`` against the per-unit
+def validate_min_share_of_min_load(db, provider, logger: logging.Logger) -> None:
+    """Check ``unit__outputNode.min_share_of_min_load`` against the per-unit
     minimum load.
 
     The minimum load is once per unit on the sum of its outputs
     (``Σ outputs ≥ min_load × online capacity``) and carries no
-    coefficient; ``capacity_min_coeff`` is an optional extra floor on one
+    coefficient; ``min_share_of_min_load`` is an optional extra floor on one
     output of a multi-output unit.  Runs once per scenario.
 
-    * Error: an explicit ``capacity_min_coeff`` outside [0, 1].
+    * Error: an explicit ``min_share_of_min_load`` outside [0, 1].
     * Warning: a unit with online variables and ``min_load > 0`` whose
-      explicit output coefficients are all below 1 (0 included — the old
+      explicit values are all below 1 (0 included — the old
       way to lower or switch off the minimum load).
     * Warning: a multi-output online unit whose per-output floors
-      ``Σ_k capacity_min_coeff_k · min_load > 1`` or
-      ``capacity_min_coeff_k · min_load > capacity_max_coeff_k`` may be
+      ``Σ_k min_share_of_min_load_k · min_load > 1`` or
+      ``min_share_of_min_load_k · min_load > max_share_of_capacity_k`` may be
       unable to run while online (static values only; availability and
       time-varying values are not checked).
     (A unit whose outputs all have ``conversion_flow_coeff = 0`` is reported by
@@ -560,13 +556,13 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
     outputs = _arcs(db, "unit__outputNode")
     if not outputs:
         return
-    cmin = _arc_values(db, "unit__outputNode", "capacity_min_coeff")
+    cmin = _arc_values(db, "unit__outputNode", "min_share_of_min_load")
     bad = [f"unit '{u}' output '{n}': {_fmt(v)}"
            for (u, n), v in sorted(cmin.items())
            if any(x < 0.0 or x > 1.0 for x in v)]
     if bad:
         raise FlexToolConfigError(
-            "capacity_min_coeff must lie in [0, 1]:\n  " + "\n  ".join(bad))
+            "min_share_of_min_load must lie in [0, 1]:\n  " + "\n  ".join(bad))
     min_load: dict[str, float] = {}
     for pv in db.find_parameter_values(entity_class_name="unit",
                                        parameter_definition_name="min_load"):
@@ -580,7 +576,7 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
     )
     methods = _process_methods(provider)
     online = {p for p, mth in methods.items() if mth in METHOD_LP | METHOD_MIP}
-    cmax = _arc_values(db, "unit__outputNode", "capacity_max_coeff")
+    cmax = _arc_values(db, "unit__outputNode", "max_share_of_capacity")
     conv = _arc_values(db, "unit__outputNode", "conversion_flow_coeff")
     for unit in sorted(outputs):
         ml = min_load.get(unit, 0.0)
@@ -603,8 +599,8 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
                     if floors[n] * ml > min(cmax.get((unit, n), [1.0])) + 1e-12]
         if total > 1.0 + 1e-9 or over_cap:
             run_warnings.warn("W-0215", unit, details={unit: (
-                f"the floors (capacity_min_coeff x min_load) sum to {total:g} of the capacity"
-                if total > 1.0 + 1e-9 else "the floors exceed capacity_max_coeff on " + ", ".join(over_cap))})
+                f"the floors (min_share_of_min_load x min_load) sum to {total:g} of the capacity"
+                if total > 1.0 + 1e-9 else "the floors exceed max_share_of_capacity on " + ", ".join(over_cap))})
 
 
 def _max_flow_unconstrained(db) -> float:
@@ -632,7 +628,7 @@ def validate_zero_conversion_coeff(db) -> None:
     * W1: a unit with an input whose outputs all have coefficient 0, some of them untied: the unit uses no input
       and those outputs are free (reported once per unit, not again by W2);
     * W2: any other untied arc with coefficient 0;
-    * W3: ``capacity_max_coeff`` / ``capacity_min_coeff`` on an output with coefficient 0: no effect.
+    * W3: ``max_share_of_capacity`` / ``min_share_of_min_load`` on an output with coefficient 0: no effect.
 
     A ``startup_only`` input arc (``startup_input_method``) has no flow: it is skipped.
     """
@@ -682,6 +678,6 @@ def validate_zero_conversion_coeff(db) -> None:
             risk = "a dump load on the node" if side == "input" else "a free source on the node"
             run_warnings.warn("W-0217", (unit, node), side=side, details={
                 (unit, node): f"{risk}, up to max_flow_for_unconstrained_variables ({limit:.15g})"})
-    for param in ("capacity_max_coeff", "capacity_min_coeff"):
+    for param in ("max_share_of_capacity", "min_share_of_min_load"):
         for unit, node in sorted(set(_arc_values(db, "unit__outputNode", param)) & zero["unit__outputNode"]):
             run_warnings.warn("W-0218", (unit, node), details={(unit, node): param})

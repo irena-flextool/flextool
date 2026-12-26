@@ -2,8 +2,8 @@
 constant, a period map, a time map, a period + time map, a tier ladder and a period + tier ladder; and of the four
 flow-group fees (``flowGroup.fee_above_max_cumulative_flow`` ...) in theirs (no time shapes on a cumulative fee), and
 of the profile fees ``fee_above`` / ``fee_below`` of ``unit__node__profile``, ``connection__profile`` and
-``storage__profile`` as constants, period maps and ladders; and of the CO2-cap fees ``group.fee_above_co2_max_period``
-(constant, period map, ladder, period + tier ladder) and ``fee_above_co2_max_total`` (constant, ladder).
+``storage__profile`` as constants, period maps and ladders; and of the CO2-cap fees ``group.fee_above_co2_max_annual``
+(constant, period map, ladder, period + tier ladder) and ``fee_above_co2_max_cumulative`` (constant, ladder).
 
 A fee parameter takes both numbers and ladders (``_param_shapes.LADDER_PARAMS``), so its values are split over two
 kinds of sheet: the numbers go to the class's own constant / periodic / time / multi-index sheets (as
@@ -120,18 +120,18 @@ MULTIDIM_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
 ]
 # (group, parameter, value): every shape each CO2-cap fee takes.
 CO2_CASES: list[tuple[str, str, object]] = [
-    ("g_const", "fee_above_co2_max_period", 100.0),
-    ("g_period", "fee_above_co2_max_period", Map(["p2030", "p2040"], [80.0, 120.0], index_name="period")),
-    ("g_ladder", "fee_above_co2_max_period", _ladder(60.0)),
-    ("g_period_ladder", "fee_above_co2_max_period",
+    ("g_const", "fee_above_co2_max_annual", 100.0),
+    ("g_period", "fee_above_co2_max_annual", Map(["p2030", "p2040"], [80.0, 120.0], index_name="period")),
+    ("g_ladder", "fee_above_co2_max_annual", _ladder(60.0)),
+    ("g_period_ladder", "fee_above_co2_max_annual",
      Map(["p2030", "p2040"], [_ladder(61.0), _ladder(91.0)], index_name="period")),
-    ("g_const", "fee_above_co2_max_total", 70.0),
-    ("g_ladder", "fee_above_co2_max_total", _ladder(65.0)),
+    ("g_const", "fee_above_co2_max_cumulative", 70.0),
+    ("g_ladder", "fee_above_co2_max_cumulative", _ladder(65.0)),
 ]
 _FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL),
                *((cls, f"fee_{side}") for cls in ("unit__node__profile", "connection__profile", "storage__profile")
                  for side in ("above", "below")), *((cls, param) for cls, _b, param, _v in MULTIDIM_CASES),
-               ("group", "fee_above_co2_max_period"), ("group", "fee_above_co2_max_total")}
+               ("group", "fee_above_co2_max_annual"), ("group", "fee_above_co2_max_cumulative")}
 
 
 #: The elements of a multi-dimensional entity, made with it.
@@ -270,7 +270,7 @@ def test_ladder_sheets_are_named_after_their_class(exported) -> None:
     assert {f"{base}_fee_{side}" for base in ("unit_node_profile", "connection_profile", "storage_profile")
             for side in ("above", "below")} <= names
     # The CO2-cap ladder sheets keep their <class>_<parameter> names (30 and 29 characters).
-    assert {"group_fee_above_co2_max_period", "group_fee_above_co2_max_total"} <= names
+    assert {"group_fee_above_co2_max_annual", "group_fee_above_co2_max_cumul"} <= names
 
 
 def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
@@ -290,6 +290,49 @@ def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
         assert plain(values[(name, param)]) == plain(value), (name, param)
     for _cls, byname, param, value in PROFILE_CASES:
         assert plain(values[(byname, param)]) == plain(value), (byname, param)
+
+
+def _with_the_names_of_data_version_89(xlsx, target) -> None:
+    """A copy of the workbook as FlexTool 4.8.1 wrote it: the version cell 89, and every cell that is a parameter or a
+    ``co2_method`` choice which data version 90 renamed (column heads, ``ladder`` rows, values) with the old name."""
+    from flextool.process_inputs.read_self_describing_excel import NAVIGATE_VERSION_LABEL
+    from flextool.update_flextool.db_migration.v90_names import V90_CO2_CHOICES, V90_RENAMES
+
+    old = {new: name for _cls, name, new in V90_RENAMES} | {new: name for name, new in V90_CO2_CHOICES.items()}
+    wb = openpyxl.load_workbook(str(xlsx))
+    try:
+        for sheet in wb:
+            for cell in (cell for row in sheet.iter_rows() for cell in row):
+                if cell.value == NAVIGATE_VERSION_LABEL:
+                    sheet.cell(cell.row, cell.column + 1).value = 89
+                elif isinstance(cell.value, str) and cell.value.removeprefix("parameter: ") in old:
+                    cell.value = cell.value.replace(name := cell.value.removeprefix("parameter: "), old[name])
+        wb.save(str(target))
+    finally:
+        wb.close()
+
+
+def test_a_workbook_with_the_names_of_an_older_data_version_is_imported(tmp_path) -> None:
+    """A workbook of data version 89 names the CO2 limits, their fee ladders and the shares of a unit's output as that
+    version did: the import takes them under those names, and the upgrade renames them."""
+    from flextool.process_inputs import detect_excel_format
+    from flextool.process_inputs.workbook_import import import_workbook
+
+    rows = [("group", ("g",), "co2_method", "price_annual_cumulative"), ("group", ("g",), "co2_price", 3.0),
+            ("group", ("g",), "co2_max_annual", Map(["p2030", "p2040"], [2e6, 1e6], index_name="period")),
+            ("group", ("g",), "co2_max_cumulative", 5e6), ("group", ("g",), "fee_above_co2_max_annual", _ladder(60.0)),
+            ("group", ("g",), "fee_above_co2_max_cumulative", _ladder(65.0)),
+            ("unit__outputNode", ("chp", "heat"), "max_share_of_capacity", 0.8),
+            ("unit__outputNode", ("chp", "heat"), "min_share_of_min_load", 0.5)]
+    entities = [("group", ("g",)), ("unit", ("chp",)), ("node", ("heat",)), ("unit__outputNode", ("chp", "heat"))]
+    url = new_db(tmp_path / "src.sqlite", entities=entities, parameter_values=[(*row, "base") for row in rows])
+    export_to_excel(url, str(tmp_path / "now.xlsx"), include_advanced=True, verbose=False)
+    _with_the_names_of_data_version_89(tmp_path / "now.xlsx", tmp_path / "v89.xlsx")
+    assert detect_excel_format(tmp_path / "v89.xlsx").version == 89
+    import_workbook(tmp_path / "v89.xlsx", tmp_path / "back.sqlite")
+    values = stored_values(f"sqlite:///{(tmp_path / 'back.sqlite').as_posix()}")
+    assert {key[:3]: plain(value) for key, value in values.items() if key[0] in ("group", "unit__outputNode")} == {
+        (cls, byname, name): plain(value) for cls, byname, name, value in rows}
 
 
 def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:

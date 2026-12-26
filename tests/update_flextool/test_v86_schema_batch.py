@@ -286,7 +286,7 @@ def test_definitions_match_the_schema(migrated) -> None:
     keys += [("storage", name) for name in (
         "number_of_existing_storages", "lifetime_method", "lifetime_technical", "age_at_model_start", "build_year",
         "net_salvage_value", "storage_nested_method", "storage_nested_shortfall_penalty")]
-    keys += [("group", "co2_max_nested_method"), ("group", "co2_max_period"), ("group", "co2_max_total"),
+    keys += [("group", "co2_max_nested_method"), ("group", "co2_max_annual"), ("group", "co2_max_cumulative"),
              ("solve", "plans_to_lower_solve_periods")]
     rows = {(r[0], r[1]): r for r in schema["parameter_definitions"]}
     with open_database_mapping(url) as db:

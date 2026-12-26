@@ -26,8 +26,8 @@ def _patch_coarse_two_sink(data: dict) -> dict:
     row holds only its own arcs (#8)."""
     return _overlay(data, name="coarse_two_sink", base="lh2_three_region",
                     entities=[["unit__outputNode", ["liquefier_A", "lh2_B"]]],
-                    values=[["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", 0.5],
-                            ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", 0.5]])
+                    values=[["unit__outputNode", ["liquefier_A", "lh2_B"], "max_share_of_capacity", 0.5],
+                            ["unit__outputNode", ["liquefier_A", "lh2_A"], "max_share_of_capacity", 0.5]])
 
 
 def _coarse_dc_values(storage: bool) -> tuple[list, list]:

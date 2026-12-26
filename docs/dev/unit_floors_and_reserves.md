@@ -2,7 +2,7 @@
 
 Engine notes for `_unit_floors.py`, `model/core/_conversion.py::_eq_min_input_share` and
 `_reserve.reserve_shortfall_scale`. User-facing semantics are in
-`docs/reference/units.md` and `docs/reference/reserves.md` (`min_load`, `capacity_min_coeff`, `input_share_min`,
+`docs/reference/units.md` and `docs/reference/reserves.md` (`min_load`, `min_share_of_min_load`, `input_share_min`,
 Reserves).
 
 ## Output measure
@@ -18,7 +18,7 @@ indirect units are never in it.
 | name | over | row |
 |---|---|---|
 | `minFlow_minload_<kind>` | `(p,d,t) ∈ p_idx`, online ∩ min_load units | `Σ_A v_flow ≥ v_online·min_load + Rdn_p` |
-| `minFlow_output_floor_<kind>` | `(p,p,k,d,t)`, units with ≥ 2 measured outputs, `capacity_min_coeff_k > 0` | `v_flow ≥ v_online·min_load·cmin_k + Rdn_k` |
+| `minFlow_output_floor_<kind>` | `(p,p,k,d,t)`, units with ≥ 2 measured outputs, `min_share_of_min_load_k > 0` | `v_flow ≥ v_online·min_load·cmin_k + Rdn_k` |
 | `minFlow_reserve` | `(p,d,t)`, units with a reducing reserve on A, not covered above | `Σ_A v_flow ≥ Rdn_p` |
 | `minFlow_reserve_arc` | `(p,s,k,d,t)`, reducing reserve on an arc of a multi-output unit or outside A | `v_flow ≥ Rdn_a` |
 | `minInputShare` | `(p,s,p,d,t)`, indirect units with ≥ 2 conv≠0 inputs, `share_s > 0` | `conv_s·in_s ≥ share_s·Σ conv·in` |
@@ -143,7 +143,7 @@ sets `minFlow_minload` / `minFlow_output_floor` use):
 | arc | F |
 |---|---|
 | the only arc of the unit's output measure `A_p` (a direct unit's single arc, or a single-output indirect unit's output) | `min_load` |
-| an output of a multi-output unit with `capacity_min_coeff > 0` | `min_load · capacity_min_coeff` |
+| an output of a multi-output unit with `min_share_of_min_load > 0` | `min_load · min_share_of_min_load` |
 | any other (other outputs, input arcs, units without `min_load`) | 0 |
 
 A single-input indirect unit's own fuel (input) arc also gets `F = 0` here, by design, not oversight:
@@ -223,7 +223,7 @@ its startup term there (a valid, looser bound) and `…_shutdown_branch_<kind>`
 gives the tight bound per branch instead — summing the branches' `v_shutdown`
 into one row would let several mutually-exclusive branches each buy back a
 whole unit of ramp room from the shared trunk step.  κ =
-`capacity_max_coeff` on capped arcs, `p_indirect_input_cap` on input arcs.  `ml`:
+`max_share_of_capacity` on capped arcs, `p_indirect_input_cap` on input arcs.  `ml`:
 `min_load` on output-measured arcs (direct arcs: also for an input-side ramp,
 v_flow is the output); on an indirect unit's input arc the input drawn at min
 load per unit of input limit, `x / input_share_max` with
@@ -361,9 +361,28 @@ node and `x + R↑ ≤ C` (the old maxFlow coupling) at its receiving node; a on
 is 0.  The same capacity may back upward reserve at one end and downward reserve at the other (one
 action serves both), as for units (separate up / down rows).
 
-Kept as they were: `reserve_process_*` (`max_share` × built capacity, c = 1 for connections) and
-`profile_flow_upper_limit`, which keeps the upward-reserve term on the in-arc of a connection with a
-`connection__profile` — conservative: it does not count reserve from stopping the out-flow.
+Kept as it was: `reserve_process_*` (`max_share` × built capacity, c = 1 for connections).
+
+A `connection__profile` with *upper_limit* or *lower_limit* holds after the reserve is used (`core/_profiles.py`).  With
+x the flow of the profiled arc s → k (the signed flow of a one-variable connection), y the flow of the opposite arc
+where the connection has one, σ the slope and K·P the limit:
+
+| reserve | row | rule |
+|---|---|---|
+| at k (raises x: up, lowers x: down) | `profile_flow_{upper,lower}_limit` | `x + R↑ ≤ K·P`, `x − R↓ ≥ K·P` |
+| at s (raises x: down, lowers x: up) | `profile_flow_{upper,lower}_limit_reserve` | `x − y/σ + R↓/σ ≤ K·P`, `x − y/σ − R↑/σ ≥ K·P − K/σ` |
+
+* A one-way or one-variable connection has no y and no `K/σ`: both rows are exact.  A line a → b of 100 MW with
+  *upper_limit* 0.5 that brings 40 MW from b to a holds 90 MW upward at b and 90 MW downward at a, whichever node it is
+  written from.  A negative *upper_limit* (a floor on the reverse flow) works the same.
+* On a two-way connection the row at s counts the opposite flow that the reserve stops; the row at k does not, so it is
+  conservative: 50 MW upward at b in the same case.
+* The two rows are apart because one change of the flow serves the upward reserve at one end and the downward one at
+  the other.
+* A built-in storage's connection has the exact rows at both sides of its arcs (its reserve is always at its node); its
+  profile rows carry no reserve.
+* A *fixed* profile has no reserve term, for units and connections alike: they may hold reserve that would take them
+  off the profile when it is used.
 
 The reverse flow `v_flow_back` also counts in the dynamic and n-1 requirements, their shortfall scale
 and the storage energy rows (reverse orientation of a one-variable connection to a storage node, slope 1),

@@ -56,7 +56,7 @@ def _single_p2020(solve: str) -> list:
 
 
 def _co2_cap(caps: dict[str, float]) -> list:
-    return [["group", "co2_limit", "co2_max_period",
+    return [["group", "co2_limit", "co2_max_annual",
              b64({"index_type": "str", "index_name": "period", "data": [[d, v] for d, v in caps.items()]}, "map")]]
 
 

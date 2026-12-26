@@ -7,7 +7,7 @@ from flextool.engine.model import _capacity
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
 from flextool.engine.input._axis_enums import align_join_dtypes, rename_to_axis
-from flextool.engine.model._common import _has_rows
+from flextool.engine.model._common import _has_rows, net_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
@@ -98,11 +98,13 @@ def _obj_commodity(b: _Build) -> Expr | None:
     # ─── OBJ. ─── commodity_cost_eff ─────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{(p,s,k,c) ∈ flow_from_commodity_eff, (d,t)}
-    #     (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
+    #     (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
     #     · commodity_price[c,d,t] · w_op[d,t]
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # Cost of the commodity c bought from node s by processes with an efficiency: the input is the
     # output flow times slope, plus the section input per online unit (min_load_efficiency units only,
-    # linear and integer online alike).  Price in currency/MWh.
+    # linear and integer online alike).  Price in currency/MWh.  A one-variable connection that delivers to s
+    # (net < 0) is paid the same price, so buying and selling at once earns nothing.
     if _has_rows(buy_eff):
         terms += [Sum(term * d.p_commodity_price * op_factor) for _key, term in _eff_fuel_input(b, buy_eff)]
 
@@ -129,12 +131,14 @@ def _obj_commodity(b: _Build) -> Expr | None:
 
     # ─── OBJ. ─── commodity_sales ────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # − Σ_{(p,s,k,c) ∈ flow_to_commodity, (d,t)} v_flow[p,s,k,d,t]·unitsize[p] · commodity_price[c,d,t] · w_op[d,t]
+    # − Σ_{(p,s,k,c) ∈ flow_to_commodity, (d,t)} net[p,s,k,d,t]·unitsize[p] · commodity_price[c,d,t] · w_op[d,t]
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # Revenue from flows into a commodity node k, sold at the commodity price (negative cost).  Every
-    # process arc counts, with or without efficiency: the sink-side flow is the delivered energy.
+    # process arc counts, with or without efficiency: the sink-side flow is the delivered energy.  A one-variable
+    # connection that takes from k (net < 0) pays the price.
     if _has_rows(sell) and d.p_commodity_price is not None:
         terms.append(-Sum(
-            Where(v_flow * d.p_unitsize, sell)
+            Where(net_flow(b, sell) * d.p_unitsize, sell)
             * d.p_commodity_price * op_factor))
     return _sum_terms(terms)
 
@@ -149,8 +153,9 @@ def _obj_co2_price(b: _Build) -> Expr | None:
     # ─── OBJ. ─── co2_price_eff ──────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{(p,s,k,c,g) ∈ flow_from_co2_priced, (d,t)}
-    #     (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
+    #     (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
     #     · co2_content[c] · co2_price[g,d,t] · w_op[d,t]
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # Cost of the CO2 emitted when processes with an efficiency draw a CO2-bearing commodity c from a
     # node of a CO2-priced group g; content in t/MWh, price in currency/t.  The section term exists
     # for min_load_efficiency units only.
@@ -161,14 +166,15 @@ def _obj_co2_price(b: _Build) -> Expr | None:
     # ─── OBJ. ─── co2_removal_credit ─────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # − Σ_{(p,s,k,c,g) ∈ flow_to_co2_priced, (d,t)}
-    #     v_flow[p,s,k,d,t]·unitsize[p] · co2_content[c] · co2_price[g,d,t] · w_op[d,t]
+    #     net[p,s,k,d,t]·unitsize[p] · co2_content[c] · co2_price[g,d,t] · w_op[d,t]   (net as in co2_price_eff)
     # Credit for flows into the group's priced commodity node(s) — removal (e.g. DAC/BECCS modelled
     # as a flow into a CO2-content commodity node of the priced group g).  No slope or section term:
     # the delivered flow is the physical quantity removed, not a fuel input (mirrors flow_to_commodity,
     # the commodity-sale term).  Ported from GMPL's "Receiving credits for removing CO2" (#19, Q14).
+    # A one-variable connection that takes from the node (net < 0) pays: it emits.
     if _has_rows(getattr(d, "flow_to_co2_priced", None)):
         terms.append(-Sum(
-            Where(b.v_flow * d.p_unitsize, d.flow_to_co2_priced)
+            Where(net_flow(b, d.flow_to_co2_priced) * d.p_unitsize, d.flow_to_co2_priced)
             * d.p_co2_content * d.p_co2_price * b.op_factor))
 
     # ─── OBJ. ─── co2_price_startup ──────────────────────────────────────────

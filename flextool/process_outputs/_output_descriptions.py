@@ -92,8 +92,8 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "group_co2_plan_dt_gp": "The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method "
                             "cap_from_upper_level), per solve: planned (the upper solve's cumulative CO2 of the "
                             "period at the end of each step), realised (the cumulative realised CO2 of the period), "
-                            "limit (what a roll may have emitted in the period by its horizon end) and limit_total "
-                            "(the same for co2_max_total, in tonnes times years_represented / period_share).",
+                            "limit (what a roll may have emitted in the period by its horizon end) and limit_cumulative "
+                            "(the same for co2_max_cumulative, in tonnes times years_represented / period_share).",
     "process_co2_d_eee": "Annual CO2 emissions of each unit and connection flow by commodity and node, by "
                          "period (negative for a removal).",
     # Nodes and node groups
@@ -238,9 +238,9 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                                          "investable storage in each period (positive: more capacity would lower "
                                          "the cost).",
     # Prices of constraints
-    "co2_price_period_d_g": "Shadow price of the per-period CO2 cap of each group, in the currency of the period "
+    "co2_price_annual_d_g": "Shadow price of the annual CO2 cap of each group, in the currency of the period "
                             "(positive when the cap binds).",
-    "co2_price_total_d_g": "Shadow price of the cumulative CO2 cap of each group, in discounted currency per "
+    "co2_price_cumulative_d_g": "Shadow price of the cumulative CO2 cap of each group, in discounted currency per "
                            "tonne, in the solves that realize each period (a stochastic solve: the sum over its "
                            "scenario paths).",
     "reserve_prices_dt_ppg": "Price of each reserve, direction and group in each time step: the cost of one more "
@@ -266,7 +266,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "flowGroup_fee_d_glstp": "Compliance fee of each flow group with a fee on a flow limit in each period, per year: "
                              "the violation per fee tier and its cost (a cumulative limit settled from the realized "
                              "flow).",
-    "group_fee_d_glstp": "Compliance fee of each group with a fee on its co2_max_period or co2_max_total in each period, per year: the excess emissions per fee tier and its cost, settled from the realized emissions.",
+    "group_fee_d_glstp": "Compliance fee of each group with a fee on its co2_max_annual or co2_max_cumulative in each period, per year: the excess emissions per fee tier and its cost, settled from the realized emissions.",
     "profile_fee_dt_eefstp": "Compliance fee of each profile with a fee_above / fee_below (unit, connection or "
                              "storage, node, profile) in each time step: the deviation above or below the profile "
                              "per fee tier and its cost (a curtailment cost: the curtailment).",

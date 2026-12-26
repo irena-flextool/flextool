@@ -48,11 +48,11 @@ INDIRECT: tuple[str, ...] = (
 PIECEWISE: tuple[str, ...] = ("process_piecewise", "p_piecewise_slope", "p_piecewise_intercept")
 
 
-CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_period", "group_d_co2_capped")
+CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_annual", "group_d_co2_capped")
 
 
-CO2_CAP_TOTAL: tuple[str, ...] = ("p_co2_content", "p_co2_max_total",
-                                   "group_co2_max_total", "co2_period_order", "p_years_represented_d")
+CO2_CAP_CUMULATIVE: tuple[str, ...] = ("p_co2_content", "p_co2_max_cumulative",
+                                   "group_co2_max_cumulative", "co2_period_order", "p_years_represented_d")
 
 
 USER_CSTR: tuple[str, ...]   = ("p_constraint_constant",)
@@ -134,7 +134,7 @@ def _check_covers_dt(d, field: str, feature: str, *, positive: bool = False, mes
     """Raise if the (d,)-keyed Param ``field`` lacks a period of ``dt`` (or, with ``positive``, has a
     value that is not finite and above 0).
 
-    co2_max_total multiplies each period's emissions by its years (``p_years_represented_d``); a period
+    co2_max_cumulative multiplies each period's emissions by its years (``p_years_represented_d``); a period
     without a row would silently drop out of the cap.  The loader builds these Params over the dt
     periods, so a gap is a loader bug.
 
@@ -247,9 +247,9 @@ class _Build:
     has_co2_cap_eff: bool = False
     has_co2_cap_noEff: bool = False
     has_co2_cap: bool = False
-    has_co2_cap_total_eff: bool = False
-    has_co2_cap_total_noEff: bool = False
-    has_co2_cap_total: bool = False
+    has_co2_cap_cumulative_eff: bool = False
+    has_co2_cap_cumulative_noEff: bool = False
+    has_co2_cap_cumulative: bool = False
     has_user_cstr: bool = False
     has_profile: bool = False
     has_storage: bool = False

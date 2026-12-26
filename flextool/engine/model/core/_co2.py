@@ -14,6 +14,7 @@ from flextool.engine.model._common import (
     _period_branch_pairs,
     branch_periods_inherit,
     d_period_path,
+    net_flow,
     on_paths,
     path_rows,
     with_share_reached,
@@ -23,19 +24,37 @@ from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
 
 
-def _co2_period_cap_with_carry(d) -> Param:
-    """co2_max_period's remaining budget (Q22): allocated up to the end of this roll's horizon minus
+def _with_rounding(limit: float, covered: float, rounding: float) -> float:
+    """The right side *limit* of a cap: looser by *rounding* where it asks for removal beyond the tonnes *covered* by a fee
+    ladder, but no looser than nothing left (-*covered*).
+
+    *rounding*: the tonnes that the solvers' tolerance leaves open in what the limit is computed from, that is what was
+    realized and the plan of the solve above (``_co2_accumulators.rounding_of``).  A roll that removes at full power, or that
+    cannot remove, could not make up for them."""
+    return min(limit + rounding, -covered) if limit < -covered else limit
+
+
+def _used_tiers(above: "float | None", quantity: float, ladder: bool, part: float) -> float:
+    """What the plan of the solve above has used of a fee's tiers, for a roll that reaches *part* of the time: a *ladder* (a fee
+    with a limited tier) goes on at the tier where the plan ended.  *above*: the plan above the cap, *quantity*: all the
+    tiers, both in the unit of the ladder.  0 with a constant fee: the rolls may emit the plan and pay for what is beyond."""
+    return part * min(above or 0.0, quantity) if ladder else 0.0
+
+
+def _co2_annual_cap_with_carry(d) -> Param:
+    """co2_max_annual's remaining budget (Q22): allocated up to the end of this roll's horizon minus
     what earlier rolls already realized -- the commodity ladder's realized-based carried-budget pattern
-    (#89/#143), reused here because, unmodified, ``co2_max_period`` has the exact bug #38 names for
-    ``co2_max_total``: a period that straddles several overlapping rolling windows (e.g. a 30h window on
+    (#89/#143), reused here because, unmodified, ``co2_max_annual`` has the exact bug #38 names for
+    ``co2_max_cumulative``: a period that straddles several overlapping rolling windows (e.g. a 30h window on
     a 6h jump) gets the FULL per-window cap again on every one of those rolls, since nothing carries
     what was already realized -- over-allowing roughly by the number of rolls touching the period.
 
-    cap[g,d] = co2_max_period[g,d]·f_d_k[d] − co2_cum_realized_tonnes[g,α(d)] / period_share[d]
+    cap[g,d] = co2_max_annual[g,d]·f_d_k[d] − co2_cum_realized_tonnes[g,α(d)] / period_share[d]
 
     Under ``co2_max_nested_method`` *cap_from_upper_level* with a plan from the containing solve, the first term is
-    Q_per[g,α(d)] / period_share[d] instead (``p_co2_plan_quota_period``, tonnes: the upper solve's planned CO2 up to
-    this roll's horizon end plus its unused allowance spread by hours; ``solve._run_model._nested_co2``).
+    Q_per[g,α(d)] / period_share[d] instead (``p_co2_plan_quota_annual``, tonnes: the upper solve's planned CO2 up to
+    this roll's horizon end plus its unused allowance spread by hours; ``solve._run_model._nested_co2``), less the tiers of a
+    fee ladder that a plan above the cap has used (:func:`_used_tiers`).
 
     α(d) is the period label of a forecast branch period d (d itself otherwise): the realization solve carries
     the realized tonnes under the label, and share, f_d_k and the realized tonnes of a forecast come from α(d)
@@ -51,64 +70,75 @@ def _co2_period_cap_with_carry(d) -> Param:
     /period_share the EQ's own LHS carries, so the row is, after that cancels, "this roll's own raw
     window emissions ≤ rate[g,d]·(hours reached so far) − realized tonnes" — feasible by construction for a
     hard cap: an earlier roll could only realize part of its own, smaller, earlier allocation.  With a compliance fee
-    (``fee_above_co2_max_period``) an earlier roll may have realized more than its allocation, so the remainder can be
+    (``fee_above_co2_max_annual``) an earlier roll may have realized more than its allocation, so the remainder can be
     negative; the row's priced deviation keeps it feasible, and the realized excess stays in the carry (no
     forgiveness: the excess is paid once, at settlement, ``output/_co2_fee_settlement``).
+
+    A remainder that asks for removal is looser by the rounding of the solvers (:func:`_with_rounding`).
     """
+    def with_value(rows: pl.DataFrame, name: str, field: str) -> pl.DataFrame:
+        """*rows* with the column *name*: the values of the ``(g, d)`` Param *field*, null where it has no row."""
+        param = getattr(d, field, None)
+        if param is None:
+            return rows.with_columns(pl.lit(None, dtype=pl.Float64).alias(name))
+        return rows.join(branch_periods_inherit(d, param.frame, ("g",)).rename({"value": name}), on=["g", "d"], how="left")
+
     keys = d.group_d_co2_capped.select("g", "d").unique()
-    cap = with_share_reached(d, keys.join(d.p_co2_max_period.frame.rename({"value": "cap"}), on=["g", "d"],
+    cap = with_share_reached(d, keys.join(d.p_co2_max_annual.frame.rename({"value": "cap"}), on=["g", "d"],
                                            how="left"))
     cap = cap.join(branch_periods_inherit(d, d.p_period_share.frame, ()).rename({"value": "share"}),
                    on="d", how="left")
-    realized = getattr(d, "p_co2_cum_realized_tonnes", None)
-    if realized is not None:
-        cap = (cap.join(branch_periods_inherit(d, realized.frame, ("g",)).rename({"value": "realized"}),
-                        on=["g", "d"], how="left")
-               .with_columns(pl.col("realized").fill_null(0.0)))
+    for name, field in (("realized", "p_co2_cum_realized_tonnes"), ("rounding", "p_co2_cum_rounding_tonnes"),
+                        ("quota", "p_co2_plan_quota_annual"), ("above", "p_co2_plan_above_annual"),
+                        ("plan_rounding", "p_co2_plan_rounding_annual")):
+        cap = with_value(cap, name, field)
+    # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the hours share where it has a row
+    # (solve._run_model._nested_co2).
+    cap = cap.with_columns(value=pl.when(pl.col("quota").is_null()).then(pl.col("cap") * pl.col("fdk"))
+                           .otherwise(pl.col("quota") / pl.col("share"))
+                           - pl.col("realized").fill_null(0.0) / pl.col("share"))
+    if (fee := getattr(d, "p_co2_fee_above_max_annual_quantity", None)) is not None:
+        cap = join_aligned(cap, fee.frame.group_by("g", "d").agg(quantity=pl.col("value").sum(), ladder=pl.col("value").is_finite().any()),
+                           on=["g", "d"], how="left").with_columns(pl.col("quantity").fill_null(0.0), pl.col("ladder").fill_null(False))
     else:
-        cap = cap.with_columns(realized=pl.lit(0.0))
-    quota = getattr(d, "p_co2_plan_quota_period", None)
-    if quota is None:
-        cap = cap.with_columns(value=pl.col("cap") * pl.col("fdk") - pl.col("realized") / pl.col("share"))
-    else:
-        # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the hours share where it
-        # has a row (solve._run_model._nested_co2).
-        cap = (cap.join(branch_periods_inherit(d, quota.frame, ("g",)).rename({"value": "quota"}),
-                        on=["g", "d"], how="left")
-               .with_columns(value=pl.when(pl.col("quota").is_null())
-                             .then(pl.col("cap") * pl.col("fdk"))
-                             .otherwise(pl.col("quota") / pl.col("share"))
-                             - pl.col("realized") / pl.col("share")))
-    return Param(("g", "d"), cap.select("g", "d", "value"))
+        cap = cap.with_columns(quantity=pl.lit(0.0), ladder=pl.lit(False))
+    rounding = (pl.col("rounding").fill_null(0.0) + pl.col("plan_rounding").fill_null(0.0)) / pl.col("share")
+    limits = [_with_rounding(value - _used_tiers(above, quantity, ladder, part), part * quantity if part > 0.0 else 0.0, off)
+              for value, above, quantity, ladder, part, off in cap.select("value", "above", "quantity", "ladder", "fdk", rounding).iter_rows()]
+    return Param(("g", "d"), cap.select("g", "d").with_columns(value=pl.Series(limits, dtype=pl.Float64)))
 
 
-def _eq_co2_max_period(b: _Build) -> None:
+def _eq_co2_max_annual(b: _Build) -> None:
     """CO2 emission cap per period."""
-    # A group whose co2_max_period is inf in every period of the solve has no (g, d) left (_direct: an inf period
+    # A group whose co2_max_annual is inf in every period of the solve has no (g, d) left (_direct: an inf period
     # leaves group_d_co2_capped).
     if not b.has_co2_cap or not _has_rows(b.d.group_d_co2_capped):
         return
     m, d = b.m, b.d
     v_flow = b.v_flow
 
-    # ─── EQ. ─── co2_max_period ──────────────────────────────────────────────
+    # ─── EQ. ─── co2_max_annual ──────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped, t}
-    #     (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
+    #     (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
     #     · co2_content[c]·w[d,t]
     #   + Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_noEff, t} v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w[d,t]
-    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped, t} v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w[d,t]
+    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped, t} net[p,s,k,d,t]·unitsize[p]·co2_content[c]·w[d,t]
     #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped, t} v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]
     #       · co2_content[c]·w[d,t]/step_duration[d,t]   (start-up energy: an event, no step_duration)
-    #   ≤ co2_max_period[g,d] · f_d_k[d]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d]
+    #   ≤ co2_max_annual[g,d] · f_d_k[d]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d]
+    #     (a right side that asks for removal, below −f_d_k[d] · Σ_tier quantity[g,d,tier], is looser by the rounding of the
+    #      solvers, up to that value: _with_rounding, _co2_accumulators.rounding_of)
     #     (co2_max_nested_method cap_from_upper_level with a plan:  ≤ Q_per[g,α(d)] / period_share[d]
-    #      −  co2_cum_realized_tonnes[g,α(d)] / period_share[d])
-    #   − f_d_k[d] · Σ_tier vq_co2_max_period[g,tier,d]   on the left, on the (g,d) with fee_above_co2_max_period in d
+    #      −  f_d_k[d] · X[g,α(d)]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d];  X = 0 but with a fee ladder: the tonnes
+    #      a year of U's plan above its own right side / f_d_k,U[d], at most Σ_tier quantity: the roll gets the rest of the ladder)
+    #   − f_d_k[d] · Σ_tier vq_co2_max_annual[g,tier,d]   on the left, on the (g,d) with fee_above_co2_max_annual in d
     #   ∀ (g,d) ∈ group_d_co2_capped;   w = step_duration · timestep_weight / period_share
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #   Q_per[g,d] = P_U[g,d](h) + M_per[g,d]·f_U[d](h): the containing solve U's cumulative planned tonnes of d at
     #     this roll's horizon end h (linear by hours inside a U step), plus U's unused allowance
     #     M_per = max(0, RHS_U[g,d]·period_share_U[d] − P_U[g,d](end of d)) times the share of U's hours of d reached
-    #   group_d_co2_capped = the capped groups × the periods of dt, without the (g,d) where co2_max_period = inf
+    #   group_d_co2_capped = the capped groups × the periods of dt, without the (g,d) where co2_max_annual = inf
     #   (no cap in that period: no row and no carry)
     #   split realization roll (d_period_path): the row on a branch period p_f sums the cells d ∈ {p, p_f} (p its
     #   base period: the jump, then the tail), each at its own weight; no row on p
@@ -119,7 +149,7 @@ def _eq_co2_max_period(b: _Build) -> None:
     #   its period's realized history (the realization solve's carry)
     # Caps the annualised CO2 emissions of a group in each period (tonnes per year): dividing by
     # period_share, the LHS is the emissions of the solve's own steps of d annualised over their hours.
-    # The RHS (_co2_period_cap_with_carry) is this period's remaining budget as of this roll: f_d_k[d]
+    # The RHS (_co2_annual_cap_with_carry) is this period's remaining budget as of this roll: f_d_k[d]
     # (1 outside rolling / chained solves) is the cumulative share of d's hours reached by the end of
     # this roll's horizon, and the realized carrier (0 on the first solve of a chain) is what earlier
     # rolls / solves already emitted for this exact period, net of removal credits (#19) — never
@@ -130,7 +160,8 @@ def _eq_co2_max_period(b: _Build) -> None:
     # for min_load_efficiency units (linear and integer v_online), the section fuel of the units online.
     # noEff processes take neither slope nor section (applying them would over-count).  The removal term
     # (#19, Q14) subtracts flows into the same group's node(s) — e.g. DAC/BECCS — unsplit, no slope, same
-    # measure as flow_to_co2_priced; it only loosens the cap, never tightens it.
+    # measure as flow_to_co2_priced; it only loosens the cap, but for a one-variable connection: the flow that
+    # it takes from the node (net < 0) emits, and that alone keeps the row.
     # Path rows (split realization roll, d_period_path): the row of a branch period p_f sums the cells of its base
     # period p (the jump) and of p_f (the tail), each at its own w; p has no row.  f_d_k[p_f] counts the jump
     # hours, so the RHS is the path's budget.
@@ -155,7 +186,7 @@ def _eq_co2_max_period(b: _Build) -> None:
         )
     if _has_rows(getattr(d, "flow_to_co2_capped", None)):
         lhs["removal"] = -Sum(
-            Where(v_flow * d.p_unitsize, d.flow_to_co2_capped)
+            Where(net_flow(b, d.flow_to_co2_capped) * d.p_unitsize, d.flow_to_co2_capped)
             * d.p_co2_content
             * d.p_step_duration * d.p_timestep_weight / d.p_period_share,
             over=("p", "source", "sink", "c", "t"),
@@ -167,22 +198,22 @@ def _eq_co2_max_period(b: _Build) -> None:
                 over=("p", "n", "c", "t"),
             )
     over = d.group_d_co2_capped
-    if (path := d_period_path(b, "co2_max_period")) is not None:
+    if (path := d_period_path(b, "co2_max_annual")) is not None:
         lhs = {key: on_paths(term, path) for key, term in lhs.items()}
         over = path_rows(over, path)
-    if (fee := _co2_fee_term(b, "co2_max_period", over)) is not None:
+    if (fee := _co2_fee_term(b, "co2_max_annual", over)) is not None:
         lhs["fee_above"] = fee
     m.add_cstr(
-        "co2_max_period",
+        "co2_max_annual",
         over      = over,
         sense     = "<=",
         lhs_terms = lhs,
-        rhs_terms = {"cap": _co2_period_cap_with_carry(d)},
+        rhs_terms = {"cap": _co2_annual_cap_with_carry(d)},
     )
 
 
 class TotalLimits(NamedTuple):
-    """The limits of ``co2_max_total`` in a solve (:func:`co2_total_limits`)."""
+    """The limits of ``co2_max_cumulative`` in a solve (:func:`co2_cumulative_limits`)."""
 
     right: dict[RunTotal, float]     # the right side of each row
     realized: dict[RunTotal, float]  # the same of the rows over the hours that the solve realizes itself, where it needs them
@@ -204,9 +235,9 @@ def _by_group(param: "Param | pl.DataFrame | None") -> dict[tuple[str, ...], dic
 
 def falling_total(key: tuple[str, ...], before: tuple[str, float], after: tuple[str, float]) -> str:
     """The message of a cap that falls from one period to a later one."""
-    return (f"group '{key[0]}', parameter 'co2_max_total': the total falls from {before[1]:g} ({before[0]}) to {after[1]:g} "
+    return (f"group '{key[0]}', parameter 'co2_max_cumulative': the total falls from {before[1]:g} ({before[0]}) to {after[1]:g} "
             f"({after[0]}). A total per period counts from the start of the model to the end of that period, so it cannot "
-            "fall. For a limit per year use co2_max_period.")
+            "fall. For a limit per year use co2_max_annual.")
 
 
 def co2_totals(d) -> tuple[dict[tuple[str, ...], dict[str, float]], dict[str, list[str]]]:
@@ -215,18 +246,23 @@ def co2_totals(d) -> tuple[dict[tuple[str, ...], dict[str, float]], dict[str, li
     order: dict[str, list[str]] = {}
     for g, period in d.co2_period_order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows():
         order.setdefault(g, []).append(period)
-    totals = {key: finite for key, given in _by_group(branch_periods_inherit(d, d.p_co2_max_total.frame, ("g",))).items()
+    totals = {key: finite for key, given in _by_group(branch_periods_inherit(d, d.p_co2_max_cumulative.frame, ("g",))).items()
               if (finite := {p: q for p, q in given.items() if math.isfinite(q)})}
     return totals, order
 
 
 def _groups_with_removal(d) -> set[str]:
-    """The groups of ``co2_max_total`` whose emissions can be negative: a flow into their commodity nodes, or a commodity with a
-    negative ``co2_content``."""
-    out = set() if d.flow_to_co2_capped_total is None else set(d.flow_to_co2_capped_total["g"].cast(pl.Utf8))
+    """The groups of ``co2_max_cumulative`` whose emissions can be negative: a flow into their commodity nodes (also the reverse
+    flow of a one-variable connection), or a commodity with a negative ``co2_content``."""
+    from flextool.engine.model.core._prepare import _two_way_one_var_arcs
+
+    out = set() if d.flow_to_co2_capped_cumulative is None else set(d.flow_to_co2_capped_cumulative["g"].cast(pl.Utf8))
+    two_way = _two_way_one_var_arcs(d)
+    if two_way is not None and d.flow_from_co2_capped_cumulative is not None:
+        out |= set(join_aligned(d.flow_from_co2_capped_cumulative, two_way, on=["p", "source", "sink"], how="semi")["g"].cast(pl.Utf8))
     negative = d.p_co2_content.frame.filter(pl.col("value") < 0.0) if d.p_co2_content is not None else None
     if negative is not None and negative.height:
-        for flows in (d.flow_from_co2_capped_total, d.flow_from_co2_capped_total_noEff):
+        for flows in (d.flow_from_co2_capped_cumulative, d.flow_from_co2_capped_cumulative_noEff):
             if flows is not None:
                 out |= set(join_aligned(flows, negative.select("c"), on="c", how="semi")["g"].cast(pl.Utf8))
     return out
@@ -245,8 +281,8 @@ def _own_steps(d, periods: Iterable[str]) -> tuple[pl.DataFrame, set[str], set[s
     return own.select("d", "t"), set(own["__d"]), set(others["__d"])
 
 
-def co2_total_limits(d) -> TotalLimits:
-    """What each ``co2_max_total`` row of this solve allows (the EQ. headers of :func:`_eq_co2_max_total`), in represented
+def co2_cumulative_limits(d) -> TotalLimits:
+    """What each ``co2_max_cumulative`` row of this solve allows (the EQ. headers of :func:`_eq_co2_max_cumulative`), in represented
     tonnes: the part of each total that belongs to the time reached, less what is realized.
 
     What other solves emitted is taken off down to *nothing left*: 0, or with a compliance fee whose ladder ends what the ladder
@@ -266,7 +302,7 @@ def co2_total_limits(d) -> TotalLimits:
     past, own = _by_group(d.p_co2_cum_realized_represented), _by_group(d.p_co2_own_realized_represented)
     if missing := [f"{key[0]},{p}" for key in totals for p, value in past.get(key, {}).items() if value is None]:
         raise ValueError(
-            f"co2_max_total: the realized CO2 carry has no years_represented / period_share weighted value for {missing}; "
+            f"co2_max_cumulative: the realized CO2 carry has no years_represented / period_share weighted value for {missing}; "
             "the carried budget cannot be computed.  The carrier comes from the realizing solve's extraction "
             "(cumulative_co2 'represented' column).")
     counted = represented_weights(d, sorted(d.dt["d"].cast(pl.Utf8).unique()))
@@ -275,8 +311,9 @@ def co2_total_limits(d) -> TotalLimits:
     spans = {t.key[0]: max((u.periods for u in found if u.key == t.key), key=len) for t in found}
     reached = {g: stretch_shares([len(span) - 1], span, by_period(d, "years"), share["furthest"])[0] for g, span in spans.items()}
     counts = {t.key for t in found if t.counted}
-    plan, plan_realized, above = map(_by_group, (d.p_co2_plan_quota_total, d.p_co2_plan_quota_realized, d.p_co2_plan_above_total))
-    fee = d.p_co2_fee_above_max_total_quantity
+    plan, plan_realized, above = map(_by_group, (d.p_co2_plan_quota_cumulative, d.p_co2_plan_quota_realized, d.p_co2_plan_above_cumulative))
+    left_open, plan_rounding = _by_group(d.p_co2_cum_rounding_represented), _by_group(d.p_co2_plan_rounding_cumulative)
+    fee = d.p_co2_fee_above_max_cumulative_quantity
     covered = {} if fee is None else dict(fee.frame.group_by(pl.col("g").cast(pl.Utf8)).agg(pl.col("value").sum()).iter_rows())
     ladders = set() if fee is None else set(fee.frame.filter(pl.col("value").is_finite())["g"].cast(pl.Utf8).to_list())
     # Tonnes that the fee ladder covers in this solve (inf: it has no end).
@@ -294,20 +331,18 @@ def co2_total_limits(d) -> TotalLimits:
             continue
         before, ladder = sum(used.get(p, 0.0) for p in t.periods), covers.get(g, 0.0)
         by_rolls = sum(own.get(t.key, {}).get(p, 0.0) for p in t.periods)
-        # The solver keeps a row to its feasibility tolerance (HiGHS: 1e-7 of the scaled row), so a solve that uses all that is
-        # left can end that much above it.  That is no debt; a roll without removal could not pay it.  At least one of the
-        # represented tonnes: where emissions and removal cancel out, the net tonnes do not show how large they are.
-        rounding = max(1.0, 1e-7 * max(abs(t.allowed), abs(planned or 0.0), sum(abs(used.get(p, 0.0)) for p in t.periods)))
+        rounding = (sum(left_open.get(t.key, {}).get(p, 0.0) for p in t.periods)
+                    + plan_rounding.get(t.key, {}).get(t.last, 0.0))
 
         def at_least(limit: float, nothing: float) -> float:
-            return limit if g in removes and limit < nothing - rounding else max(limit, nothing)
+            return _with_rounding(limit, ladder, rounding) if g in removes else max(limit, nothing)
 
         def limit_of_part(part: float) -> float:
             nothing = min(part, 0.0) - ladder
             return at_least(max(part - (before - by_rolls), nothing) - by_rolls, nothing)
 
         def limit_of_plan(planned: float) -> float:
-            used_tiers = reached[g] * min(above.get(t.key, {}).get(t.last, 0.0), covered[g]) if g in ladders else 0.0
+            used_tiers = _used_tiers(above.get(t.key, {}).get(t.last), covered.get(g, 0.0), g in ladders, reached[g])
             return at_least(planned - used_tiers - before, -ladder)
 
         # A cap for net removal asks for more the further a solve looks: then the smallest share counts.
@@ -319,33 +354,34 @@ def co2_total_limits(d) -> TotalLimits:
     return TotalLimits(right, realized, spans, reached, counted, order)
 
 
-def _eq_co2_max_total(b: _Build) -> None:
+def _eq_co2_max_cumulative(b: _Build) -> None:
     """CO2 emission cap from the start of the run to the end of a period, one row per scenario path under recourse."""
-    if not b.has_co2_cap_total:
+    if not b.has_co2_cap_cumulative:
         return
     m, d = b.m, b.d
     v_flow = b.v_flow
-    limits = co2_total_limits(d)
+    limits = co2_cumulative_limits(d)
     if not limits.right:
         return
     found = {t.key: sorted(limits.counted) for t in limits.right}
-    of_group = {"g": d.group_co2_max_total.schema["g"]}
+    of_group = {"g": d.group_co2_max_cumulative.schema["g"]}
     is_path, dims, cells, cap = total_rows(d, v_flow, of_group, limits.order, found, limits.right, every_path=True)
 
-    # ─── EQ. ─── co2_max_total[_path] ────────────────────────────────────────
+    # ─── EQ. ─── co2_max_cumulative[_path] ───────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_total, d ≤ D (, d ∈ leaf), t}
-    #     (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
+    # Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_cumulative, d ≤ D (, d ∈ leaf), t}
+    #     (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
     #     · co2_content[c]·w_y[d,t]
-    #   + Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_total_noEff, d ≤ D (, d ∈ leaf), t}
+    #   + Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_cumulative_noEff, d ≤ D (, d ∈ leaf), t}
     #     v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w_y[d,t]
-    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped_total, d ≤ D (, d ∈ leaf), t} v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w_y[d,t]
-    #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped_total, d ≤ D (, d ∈ leaf), t}
+    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped_cumulative, d ≤ D (, d ∈ leaf), t} net[p,s,k,d,t]·unitsize[p]·co2_content[c]·w_y[d,t]
+    #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped_cumulative, d ≤ D (, d ∈ leaf), t}
     #     v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]·co2_content[c]·w_y[d,t]/step_duration[d,t]
-    #   − F[g] · Σ_tier vq_co2_max_total[_path][g,(leaf),tier]   with fee_above_co2_max_total
+    #   − F[g] · Σ_tier vq_co2_max_cumulative[_path][g,(leaf),tier]   with fee_above_co2_max_cumulative
     #   ≤ left[g,D] − Σ_{d ≤ D} R_own[g,d]
-    #   ∀ (g,D) with a finite total Q[g,D] (co2_max_total; one number stands at the last period of the run) after a period of
+    #   ∀ (g,D) with a finite total Q[g,D] (co2_max_cumulative; one number stands at the last period of the run) after a period of
     #     this solve that counts (, leaf ∈ d_leaf when v_flow spans >1 leaf)
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #   w_y[d,t] = step_duration · timestep_weight / period_share[d] · years_represented[d] · weight[d]
     #   weight[d], reached[d], furthest[d] (run_periods; _period_reach.share_reached): weight 0, so no term, in a period that is
     #     finished or of which this solve holds realized hours again; reached the part of its hours that this solve and the
@@ -357,7 +393,10 @@ def _eq_co2_max_total(b: _Build) -> None:
     #     years of the solve that realized them (the w_y its own row gave them);  R_own: the part of this solve's own rolls
     #   left[g,D] = max(A[g,D] − Σ_{d ≤ D} (R − R_own)[g,d], N[g,D]);  N[g,D] = min(0, A[g,D]) − F[g] · Σ_tier quantity[g,tier]:
     #     nothing left (0 without a fee and with a cap ≥ 0; −inf with an unlimited last tier).  The right side is N where it is
-    #     below it by no more than the solver's tolerance, and in a group that cannot remove CO2
+    #     below it in a group that cannot remove CO2
+    #   A right side that asks for removal (below −F[g] · Σ_tier quantity) is looser by the rounding of the solvers, up to that
+    #     value:  Σ_{d ≤ D} tolerance · gross tonnes (emissions + removal) realized in d, and of the plan of U
+    #     (_co2_accumulators.rounding_of)
     #   co2_max_nested_method cap_from_upper_level with a plan for every period of the solve:
     #     left − Σ R_own = Q_plan[g,D] − F[g] · X[g,D] − Σ R;  X = 0 but with a fee ladder: the tonnes of U's plan above its own right
     #     side / F_U, so the plan fills the tiers that it filled in U, and the roll gets the rest of the ladder, not all of it
@@ -368,7 +407,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     #     U's emissions up to D) (for net removal, E < R_U: R_U + G(h)·(E − R_U)) only as far as this solve itself removes that
     #     again by the end of its last hour (solve._run_model._nested_co2)
     # Caps the CO2 emissions of a group from the start of the model to the end of period D (tonnes): each period's
-    # annualised emissions (as in co2_max_period, section fuel included) times the years the period
+    # annualised emissions (as in co2_max_annual, section fuel included) times the years the period
     # represents, summed over the periods — the measure of the model CO2 output.  years_represented is not
     # discounted.  Every period of the run has a part of the cap, by the years it represents, whether or not this solve holds
     # it: a solve or a roll may use the part of the time reached so far, less what was really emitted (R, net of removal
@@ -378,8 +417,8 @@ def _eq_co2_max_total(b: _Build) -> None:
     # allows, nothing is left until the share catches up (N).  With removal a roll can emit more than its part, counting on a
     # removal in a later roll of the same solve; the later rolls stay bound to that (R_own).  With a compliance fee the priced
     # deviation covers what is realized above the cap; it stays in the row, so the next tonne falls on the right tier.
-    # The removal term (#19, Q14) mirrors co2_max_period's: flows into the same group's node(s), unsplit, no slope;
-    # it only loosens the cap.
+    # The removal term (#19, Q14) mirrors co2_max_annual's: flows into the same group's node(s), unsplit, no slope;
+    # it only loosens the cap, but for what a one-variable connection takes from the node there.
     # A compliance fee makes the above side priced: one deviation per group (and path), in tonnes over the horizon (the
     # cap's unit), scaled by F like the cap.  It stands in the row of every total: the excess is the largest one, and a tonne
     # that was paid at one total is not paid again at the next.
@@ -401,26 +440,26 @@ def _eq_co2_max_total(b: _Build) -> None:
             return None if arcs is None else arcs.join(cells, on="g", how="inner")
 
         lhs: dict = {}
-        if b.has_co2_cap_total_eff:
-            for key, term in _eff_fuel_input(b, counted(d.flow_from_co2_capped_total)):
+        if b.has_co2_cap_cumulative_eff:
+            for key, term in _eff_fuel_input(b, counted(d.flow_from_co2_capped_cumulative)):
                 lhs[f"emissions_{key}"] = Sum(
                     term * d.p_co2_content * d.p_step_duration * step_weight / share * d.p_years_represented_d, over=over)
-        if b.has_co2_cap_total_noEff:
+        if b.has_co2_cap_cumulative_noEff:
             lhs["emissions_noEff"] = Sum(
-                Where(v_flow * d.p_unitsize, counted(d.flow_from_co2_capped_total_noEff))
+                Where(v_flow * d.p_unitsize, counted(d.flow_from_co2_capped_cumulative_noEff))
                 * d.p_co2_content * d.p_step_duration * step_weight / share * d.p_years_represented_d, over=over)
-        if _has_rows(getattr(d, "flow_to_co2_capped_total", None)):
+        if _has_rows(getattr(d, "flow_to_co2_capped_cumulative", None)):
             lhs["removal"] = -Sum(
-                Where(v_flow * d.p_unitsize, counted(d.flow_to_co2_capped_total))
+                Where(net_flow(b, d.flow_to_co2_capped_cumulative) * d.p_unitsize, counted(d.flow_to_co2_capped_cumulative))
                 * d.p_co2_content * d.p_step_duration * step_weight / share * d.p_years_represented_d, over=over)
         if b.has_startup_draw:
-            for key, term in _startup_draw(b, counted(getattr(d, "startup_from_co2_capped_total", None))):
+            for key, term in _startup_draw(b, counted(getattr(d, "startup_from_co2_capped_cumulative", None))):
                 lhs[f"emissions_startup_{key}"] = Sum(
                     term * d.p_co2_content * step_weight / share * d.p_years_represented_d, over=("p", "n", "c", "d", "t"))
         return lhs
 
     lhs = emissions(cells, d.p_timestep_weight)
-    name = "co2_max_total_path" if is_path else "co2_max_total"
+    name = "co2_max_cumulative_path" if is_path else "co2_max_cumulative"
     lead = [c for c in dims if c != "d_last"]
     if (fee := _co2_fee_term(b, name, cap.select(lead).unique(maintain_order=True), limits=limits)) is not None:
         lhs["fee_above"] = fee * Param(dims, cap.select(*dims, value=pl.lit(1.0)))
@@ -434,11 +473,11 @@ def _eq_co2_max_total(b: _Build) -> None:
     if not limits.realized:
         return
 
-    # ─── EQ. ─── co2_max_total_realized[_path] ───────────────────────────────
+    # ─── EQ. ─── co2_max_cumulative_realized[_path] ──────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # the left side of co2_max_total[_path][g,D(,leaf)] over the steps (d,t) ∉ look_ahead_steps
+    # the left side of co2_max_cumulative[_path][g,D(,leaf)] over the steps (d,t) ∉ look_ahead_steps
     #   ≤ its right side, with the largest of the three shares A[g,D] in place of the first two
-    #   ∀ (g,D) (, leaf) with a row of co2_max_total[_path] where flows of g can remove CO2 and the periods up to D that count hold
+    #   ∀ (g,D) (, leaf) with a row of co2_max_cumulative[_path] where flows of g can remove CO2 and the periods up to D that count hold
     #     steps that this solve realizes itself (in this roll or in another one, or its realization solve does) and others
     #   co2_max_nested_method cap_from_upper_level with a plan:  the larger of Q_plan[g,D] and E, in place of Q_plan[g,D]
     # What a solve realizes stays within the cap that is left when it starts, net of the removal that it realizes itself.  A
@@ -455,7 +494,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     if fee is not None:
         lhs["fee_above"] = fee * Param(dims, cap.select(*dims, value=pl.lit(1.0)))
     m.add_cstr(
-        "co2_max_total_realized_path" if is_path else "co2_max_total_realized",
+        "co2_max_cumulative_realized_path" if is_path else "co2_max_cumulative_realized",
         over      = cap.select(dims),
         sense     = "<=",
         lhs_terms = lhs,
@@ -468,9 +507,9 @@ def _eq_co2_max_total(b: _Build) -> None:
 
 #: ``row family -> FlexData fee field`` (``p_co2_fee_above_max_<cap>[_quantity]``, params/_co2_fees).
 _FEE_FIELDS: dict[str, str] = {
-    "co2_max_period": "p_co2_fee_above_max_period",
-    "co2_max_total": "p_co2_fee_above_max_total",
-    "co2_max_total_path": "p_co2_fee_above_max_total",
+    "co2_max_annual": "p_co2_fee_above_max_annual",
+    "co2_max_cumulative": "p_co2_fee_above_max_cumulative",
+    "co2_max_cumulative_path": "p_co2_fee_above_max_cumulative",
 }
 
 
@@ -485,39 +524,39 @@ def _co2_fee_term(b: _Build, family: str, over: pl.DataFrame, *, limits: "TotalL
     quantity = getattr(d, f"{_FEE_FIELDS[family]}_quantity", None)
     if fee is None or quantity is None:
         return None
-    keys = ("g", "d") if family == "co2_max_period" else ("g",)
+    keys = ("g", "d") if family == "co2_max_annual" else ("g",)
     rows = over.filter(_priced_limits.priced(over.select(*keys), _priced_limits.fee_keys(quantity, keys)))
     if rows.height == 0:
         return None
     plan = _priced_limits.plan_sides(("above",), ("above",))
     assert plan.variables == ("above",) and plan.moved is None   # a priced hard side keeps the row's sense
-    # ─── VAR. ─── vq_co2_max_period ──────────────────────────────────────────
+    # ─── VAR. ─── vq_co2_max_annual ──────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # vq_co2_max_period[g,tier,d] ∈ [0, quantity[g,d,tier]]
-    #   ∀ (g,d) a row of co2_max_period with fee_above_co2_max_period in d, tier its fee's tiers (a constant or period
+    # vq_co2_max_annual[g,tier,d] ∈ [0, quantity[g,d,tier]]
+    #   ∀ (g,d) a row of co2_max_annual with fee_above_co2_max_annual in d, tier its fee's tiers (a constant or period
     #   fee: one unlimited tier "1"; quantity inf: no upper bound)
     # The annual CO2 emissions of the group above its cap, tCO2/a of the part of the period reached (f_d_k[d] of it
     # counts in the row), split into the tiers of the fee ladder.
-    # ─── VAR. ─── vq_co2_max_total, vq_co2_max_total_path ────────────────────
-    # vq_co2_max_total[g,tier], vq_co2_max_total_path[g,leaf,tier] ∈ [0, quantity[g,tier]]
-    #   ∀ g (g, leaf) with a row of co2_max_total[_path] and fee_above_co2_max_total
+    # ─── VAR. ─── vq_co2_max_cumulative, vq_co2_max_cumulative_path ──────────
+    # vq_co2_max_cumulative[g,tier], vq_co2_max_cumulative_path[g,leaf,tier] ∈ [0, quantity[g,tier]]
+    #   ∀ g (g, leaf) with a row of co2_max_cumulative[_path] and fee_above_co2_max_cumulative
     # The CO2 emissions above the cap, tCO2 of the whole horizon (F[g], the part of the years reached, of it counts in
     # the row); with a total per period the largest excess over any of them.
-    if family == "co2_max_period":
+    if family == "co2_max_annual":
         rows = with_share_reached(d, rows.select("g", "d"))
         scale = Param(("g", "d"), rows.select("g", "d", value="fdk"))
-        var = _priced_limits.add_deviation(b, "vq_co2_max_period", rows.select("g", "d"), quantity)
-        weight = _co2_period_fee_weight(b, rows)
+        var = _priced_limits.add_deviation(b, "vq_co2_max_annual", rows.select("g", "d"), quantity)
+        weight = _co2_annual_fee_weight(b, rows)
     else:
         rows = rows.with_columns(value=pl.col("g").cast(pl.Utf8).replace_strict(limits.reached, return_dtype=pl.Float64))
         scale = Param(("g",), rows.select("g", "value").unique())
         var = _priced_limits.add_deviation(b, f"vq_{family}", rows.drop("value"), quantity)
-        weight = _co2_total_fee_weight(b, rows, limits)
+        weight = _co2_cumulative_fee_weight(b, rows, limits)
     b.co2_fee_slacks[family] = (var, fee, weight)
     return -(_priced_limits.deviation(var) * scale)
 
 
-def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
+def _co2_annual_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
     """``(g, d)`` weight of a period row's fee: f_d_k[d] · inflation_op[d] · bw[d] (``rows``: g, d, fdk)."""
     from flextool.engine.model import _priced_limits
 
@@ -526,7 +565,7 @@ def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
     return Param(("g", "d"), frame.select("g", "d", value=pl.col("fdk") * pl.col("w")))
 
 
-def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, limits: TotalLimits) -> Param:
+def _co2_cumulative_fee_weight(b: _Build, rows: pl.DataFrame, limits: TotalLimits) -> Param:
     """``(g[, leaf])`` weight of a total's fee on *rows* ``(g[, leaf], value)``, value = F[g]: F · P_row · Σ_{d∈D'}
     inflation_op[d] / Σ_{d∈D'} years_represented[d] (D = the periods with time steps up to the group's last total: the
     leaf's under recourse, else the solve's; D' = those of D with years, one period per period label; P_row = the smallest
@@ -545,12 +584,12 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, limits: TotalLimits) ->
     if "leaf" in lead:
         periods = join_aligned(periods, d.d_leaf.select("d", "leaf").unique(), on=["d", "leaf"], how="semi")
     if d.p_inflation_op is None:
-        raise ValueError("priced limits: a CO2 total cap fee needs p_inflation_op")
+        raise ValueError("priced limits: a cumulative CO2 cap fee needs p_inflation_op")
     frame = join_aligned(periods, d.p_inflation_op.frame.select("d", infl="value"), on="d", how="left")
     missing = frame.filter(pl.col("infl").is_null())
     if missing.height > 0:
         raise ValueError("priced limits: no inflation_op for period(s) "
-                         f"{sorted(missing.get_column('d').cast(pl.Utf8).unique().to_list())} of a CO2 total cap fee")
+                         f"{sorted(missing.get_column('d').cast(pl.Utf8).unique().to_list())} of a cumulative CO2 cap fee")
     bw = getattr(d, "pd_branch_weight", None)
     if bw is not None:
         frame = join_aligned(frame, bw.frame.select("d", bw="value"), on="d", how="left")
@@ -589,9 +628,9 @@ def objective_terms(b: _Build):
 
     # ─── OBJ. ─── co2_fee ────────────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # + Σ_{(g,tier,d)} vq_co2_max_period[g,tier,d] · fee_above_co2_max_period[g,d,tier] · f_d_k[d] · inflation_op[d]
+    # + Σ_{(g,tier,d)} vq_co2_max_annual[g,tier,d] · fee_above_co2_max_annual[g,d,tier] · f_d_k[d] · inflation_op[d]
     #                                                                                  · bw[d]
-    # + Σ_{(g,(leaf),tier)} vq_co2_max_total[_path][g,(leaf),tier] · fee_above_co2_max_total[g,tier]
+    # + Σ_{(g,(leaf),tier)} vq_co2_max_cumulative[_path][g,(leaf),tier] · fee_above_co2_max_cumulative[g,tier]
     #       · F · P_row · Σ_{d∈D'} inflation_op[d] / Σ_{d∈D'} years_represented[d]
     #   F = F[g], the part of the years up to the group's last total that is reached;  D = the periods up to it with time
     #   steps (the leaf's under recourse, else the solve's); D' = those of D with years_represented > 0, one per period label

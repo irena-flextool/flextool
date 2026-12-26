@@ -257,7 +257,7 @@ def test_recognise_facet_shape_no_match_outside_facet() -> None:
     shape, regardless of the depth match.
     """
     from flextool.engine.input._param_shapes import _recognise_facet_shape
-    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_period")]  # numeric
+    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_annual")]  # numeric
     assert _recognise_facet_shape([None], allowed) is None
     assert _recognise_facet_shape([None, None], allowed) is None
 

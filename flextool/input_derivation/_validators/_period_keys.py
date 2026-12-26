@@ -12,7 +12,7 @@ import re
 from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
 from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess._co2_methods import CO2_MAX_TOTAL_METHODS
+from flextool.engine.preprocess._co2_methods import CO2_MAX_CUMULATIVE_METHODS
 from flextool import run_warnings
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.spinedb_backend._time_series_maps import stored_as_time_series
@@ -246,7 +246,7 @@ def _ladder_periods(raw: bytes) -> set[str] | None:
 _EVERY_PERIOD: dict[tuple[str, str], tuple[str, frozenset[str]]] = {
     ("commodity", "price_ladder_annual"): ("price_method", frozenset({"price_ladder_annual"})),
     ("commodity", "price_ladder_cumulative"): ("price_method", frozenset({"price_ladder_cumulative"})),
-    ("group", "co2_max_total"): ("co2_method", CO2_MAX_TOTAL_METHODS),
+    ("group", "co2_max_cumulative"): ("co2_method", CO2_MAX_CUMULATIVE_METHODS),
 }
 
 
@@ -262,7 +262,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
 
     The readers join a period map with the solve's periods, so a mistyped key (``y2020`` for ``p2020``, ``2020``,
     ``p2030x``) is dropped without a word: ``existing`` became 0, ``startup_cost`` vanished, an extra key of
-    ``co2_max_period`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
+    ``co2_max_annual`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
     the explicit values of the period-axis parameters (:func:`_period_axis_params`; maps keyed by a constraint or
     by hours are not period maps; a part-load curve's period level is checked with the curve,
     ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only; an unnamed one of a
@@ -302,7 +302,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       selects it: a period of the solves that run (:func:`_used_solve_periods`) without a ladder → error
       (a tier is sold only in the periods that list it, so the commodity could not be bought there; a stochastic
       branch period takes its anchor's ladder);
-    * ``group.co2_max_total`` per period on a group whose ``co2_method`` caps the total: likewise (a total that is left out
+    * ``group.co2_max_cumulative`` per period on a group whose ``co2_method`` caps the cumulative emissions: likewise (a total that is left out
       could mean none, or that of the period before).
 
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period

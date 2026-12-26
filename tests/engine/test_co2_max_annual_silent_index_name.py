@@ -1,22 +1,22 @@
-"""Shape resolver: a Map with the silent-default ``index_name`` on ``group.co2_max_period``.
+"""Shape resolver: a Map with the silent-default ``index_name`` on ``group.co2_max_annual``.
 
-A user database's ``co2_max_period`` scenario failed with::
+A user database's ``co2_max_annual`` scenario failed with::
 
-    ValueError: build_flextool: feature 'co2_max_period' is active but
-    data fields are not populated (None): ['p_co2_max_period'].  Either
+    ValueError: build_flextool: feature 'co2_max_annual' is active but
+    data fields are not populated (None): ['p_co2_max_annual'].  Either
     fill them in the data or don't enable the feature.
 
-Root cause: ``group.co2_max_period`` was authored as a 1d Map whose
+Root cause: ``group.co2_max_annual`` was authored as a 1d Map whose
 ``index_name`` is the spinedb_api silent default (``"x"``), not an
 explicit ``"period"``.  The shape resolver collapsed silent-default labels
 to ``None`` and returned ``None`` from
-:func:`flextool.engine.preprocess.params._direct._commodity_co2.p_co2_max_period_from_source`
+:func:`flextool.engine.preprocess.params._direct._commodity_co2.p_co2_max_annual_from_source`
 — even though the per-parameter allow-list (``{SCALAR, MAP_PERIOD}``)
 admits only one shape at depth 1, so the authoring intent was
 unambiguous.
 
 Meanwhile the CSV-driven feature gate (``_load_co2_cap`` checking
-``solve_data/group_co2_max_period.csv``) lit up because the writer
+``solve_data/group_co2_max_annual.csv``) lit up because the writer
 emits that file off ``group__co2_method`` (independent of the Map
 authoring).  The two layers drifted: feature on, value None →
 ``_check`` raised.
@@ -47,9 +47,9 @@ from flextool.engine.input._param_shapes import (
 def test_silent_default_unique_depth1_period_only() -> None:
     """When the allow-list at depth 1 contains only ``MAP_PERIOD``, a
     silent-default label (``None``) is disambiguated to ``"period"``.
-    Matches ``("group", "co2_max_period")`` — the regression case.
+    Matches ``("group", "co2_max_annual")`` — the regression case.
     """
-    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_period")]
+    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_annual")]
     assert allowed == {Shape.SCALAR, Shape.MAP_PERIOD}
     out = _infer_silent_default_labels([None], allowed)
     assert out == ["period"], (
@@ -77,7 +77,7 @@ def test_silent_default_ambiguous_depth1_period_or_time() -> None:
 
 def test_explicit_label_passthrough_unchanged() -> None:
     """Disambiguation never overwrites an explicit (non-silent) label."""
-    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_period")]
+    allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_annual")]
     out = _infer_silent_default_labels(["period"], allowed)
     assert out == ["period"]
 

@@ -198,6 +198,46 @@ def test_a_scenario_that_an_earlier_default_put_the_new_alternative_in(schema_db
     assert read(SHARE, "u") == {"S1": 0.0, "S3": 0.3, "S4": 0.0, "S5": 0.3}
 
 
+@pytest.mark.parametrize("own", [False, True], ids=["renames", "a_parameter_of_the_users_own"])
+def test_new_names_and_former_defaults_in_one_step(tmp_path_factory, tmp_path, own) -> None:
+    """A real database of version 89 with values under old names and links that rely on the old defaults; scenarios S =
+    [x], T = [x, hi].  The names change with their values (a null too), and the links get what a run read: *none*, and a
+    ``max_share`` of 0 where hi has no 0.3.  *own*: the user has a parameter ``co2_max_cumulative``; the step then
+    commits it under another name before the renames, and the links must still get their values."""
+    path = copy_db(at_version(tmp_path_factory, 89), tmp_path / "both.sqlite")
+    entities = [("group", ("g",)), ("connection", ("c",)), ("profile", ("p",)), ("reserve", ("r",)), ("upDown", ("up",)),
+                ("unit", ("u",)), ("node", ("n",)), ("unit__outputNode", ("u", "n")), (PROFILE[0], ("c", "p")),
+                (SHARE[0], ("r", "up", "u", "n"))]
+    values = [("group", ("g",), "co2_method", "x", "period_total"), ("group", ("g",), "co2_max_total", "x", 500.0),
+              ("group", ("g",), "co2_max_total", "hi", None),
+              ("unit__outputNode", ("u", "n"), "capacity_min_coeff", "x", 0.5),
+              (SHARE[0], ("r", "up", "u", "n"), SHARE[1], "hi", 0.3)]
+    with open_database_mapping(url_of(path)) as db:
+        _scenarios(db, {"S": ["x"], "T": ["x", "hi"]})
+        for cls, byname in entities:
+            db.add_update_item("entity", entity_class_name=cls, entity_byname=byname)
+            if len(byname) == 1:
+                db.add_entity_alternative(entity_class_name=cls, entity_byname=byname, alternative_name="x", active=True)
+        if own:
+            db.add_parameter_definition(entity_class_name="group", name="co2_max_cumulative")
+            values.append(("group", ("g",), "co2_max_cumulative", "x", 7.0))
+        for cls, byname, name, alternative, value in values:
+            raw, kind = to_database(value)
+            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                                   alternative_name=alternative, value=raw, type=kind)
+        db.commit_session("a model")
+    _upgrade(path)
+    with open_database_mapping(url_of(path)) as db:
+        got = {(pv["entity_class_name"], pv["parameter_definition_name"], pv["alternative_name"]): pv["parsed_value"]
+               for pv in db.find_parameter_values()}
+    assert got == {
+        ("group", "co2_method", "x"): "annual_cumulative", ("group", "co2_max_cumulative", "x"): 500.0,
+        ("group", "co2_max_cumulative", "hi"): None, ("unit__outputNode", "min_share_of_min_load", "x"): 0.5,
+        (*PROFILE, "x"): "none", (*SHARE, "x"): 0.0, (*SHARE, "hi"): 0.3,
+        **({("group", "co2_max_cumulative_own", "x"): 7.0} if own else {})}
+    assert _differences(path) == []
+
+
 def test_a_default_that_is_already_the_new_one_writes_nothing(schema_db_url, tmp_path) -> None:
     path = tmp_path / "links.sqlite"
     with _at_89(schema_db_url, path, {PROFILE: "upper_limit"}) as db:

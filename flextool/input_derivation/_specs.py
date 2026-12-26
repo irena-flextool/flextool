@@ -373,9 +373,9 @@ _PARAMETER_SPECS: list[dict] = [
         "filter_in_type": ["float", "str", "bool"],
     },
     {
-        "cl_pars": [("unit__outputNode", "capacity_max_coeff")],
-        "header": "process,sink,p_process_sink_capacity_max_coeff",
-        "filename": "input/p_process_sink_capacity_max_coeff.csv",
+        "cl_pars": [("unit__outputNode", "max_share_of_capacity")],
+        "header": "process,sink,p_process_sink_max_share_of_capacity",
+        "filename": "input/p_process_sink_max_share_of_capacity.csv",
         "filter_in_type": ["float", "str", "bool"],
     },
     {
@@ -728,7 +728,7 @@ _PARAMETER_SPECS: list[dict] = [
     {
         "cl_pars": [("group", "capacity_margin_absolute"),
                     ("group", "capacity_margin_relative"),
-                    ("group", "co2_max_total"),
+                    ("group", "co2_max_cumulative"),
                     ("group", "co2_price"),
                     ("group", "inertia_limit"),
                     ("group", "invest_max_total"),
@@ -846,8 +846,8 @@ _PARAMETER_SPECS: list[dict] = [
     },
     # --- pdt_group (time maps) ---
     {
-        "cl_pars": [("group", "co2_max_period"),
-                    ("group", "co2_max_total"),
+        "cl_pars": [("group", "co2_max_annual"),
+                    ("group", "co2_max_cumulative"),
                     ("group", "co2_price"),
                     ("group", "inertia_limit"),
                     ("group", "invest_max_period"),

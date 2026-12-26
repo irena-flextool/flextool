@@ -58,7 +58,7 @@ def _tier(price: float, quantity: float) -> dict:
 
 def _ladder_spec(*, rolling: bool = False, nested: bool = False, demand: tuple | None = None) -> dict:
     """The model above; *demand*: the MWh of each hour t01-t04 (1 each without)."""
-    spec = _spec(caps=[("co2_max_period", b64(1.0, "float"))], rolling=rolling, nested=nested)
+    spec = _spec(caps=[("co2_max_annual", b64(1.0, "float"))], rolling=rolling, nested=nested)
     spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group")]
     values = [v for v in spec["parameter_values"] if v[0] != "group"
               and not (v[0] == "commodity" and v[2] in ("price", "co2_content"))]

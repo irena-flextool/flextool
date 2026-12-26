@@ -125,27 +125,27 @@ def _patch_profiles(data: dict) -> dict:
 
 
 def _patch_co2_period_total(data: dict) -> dict:
-    """co2_method period_total: co2_max_period AND co2_max_total."""
+    """co2_method annual_cumulative: co2_max_annual AND co2_max_cumulative."""
     return _overlay(
         data, name="co2_period_total", base="multi_year_one_solve_co2_limit",
-        values=[["group", "co2_limit", "co2_method", "period_total"],
-                ["group", "co2_limit", "co2_max_total", 2.0e7]])
+        values=[["group", "co2_limit", "co2_method", "annual_cumulative"],
+                ["group", "co2_limit", "co2_max_cumulative", 2.0e7]])
 
 
 def _patch_co2_cap_minload(data: dict) -> dict:
-    """CO2 price, period cap and total cap on a min_load_efficiency unit
+    """CO2 price, annual cap and cumulative cap on a min_load_efficiency unit
     (linear online): the section fuel of the units online in
-    co2_price_eff, co2_max_period and co2_max_total."""
+    co2_price_eff, co2_max_annual and co2_max_cumulative."""
     return _overlay(
         data, name="co2_cap_minload",
         base=["init", "west", "coal", "co2_limit", "coal_min_load"],
-        values=[["group", "co2_limit", "co2_method", "price_period_total"],
+        values=[["group", "co2_limit", "co2_method", "price_annual_cumulative"],
                 ["group", "co2_limit", "co2_price", 10.0],
-                ["group", "co2_limit", "co2_max_total", 2.5e6]])
+                ["group", "co2_limit", "co2_max_cumulative", 2.5e6]])
 
 
 def _patch_co2_stoch_total(data: dict) -> dict:
-    """co2_max_total (group__node = coal_market) on the stochastic 2-day dispatch -- Q16 (#52)
+    """co2_max_cumulative (group__node = coal_market) on the stochastic 2-day dispatch -- Q16 (#52)
     per-path proof: before the fix the whole-horizon cap summed every forecast branch's
     emissions into one shared row (over-tightens by about the branch count)."""
     return _overlay(
@@ -153,12 +153,12 @@ def _patch_co2_stoch_total(data: dict) -> dict:
         entities=[["group", "co2_limit"],
                   ["group__node", ["co2_limit", "coal_market"]]],
         values=[["commodity", "coal", "co2_content", 0.34],
-                ["group", "co2_limit", "co2_method", "total"],
-                ["group", "co2_limit", "co2_max_total", 1.0e6]])
+                ["group", "co2_limit", "co2_method", "cumulative"],
+                ["group", "co2_limit", "co2_max_cumulative", 1.0e6]])
 
 
 def _patch_co2_period_stoch_rolling(data: dict) -> dict:
-    """co2_max_period (group__node = gas_market) on the rolling stochastic week (horizon 96 h, jump 24 h, a
+    """co2_max_annual (group__node = gas_market) on the rolling stochastic week (horizon 96 h, jump 24 h, a
     fan in every roll plus the realization rolls): each forecast's cap counts its period's realized hours
     (f_d_k) and continues from the realized emissions of the earlier realization rolls (#59)."""
     return _overlay(
@@ -166,8 +166,8 @@ def _patch_co2_period_stoch_rolling(data: dict) -> dict:
         entities=[["group", "co2_limit"],
                   ["group__node", ["co2_limit", "gas_market"]]],
         values=[["commodity", "gas", "co2_content", 0.2],
-                ["group", "co2_limit", "co2_method", "period"],
-                ["group", "co2_limit", "co2_max_period", _pmap({"period1": 2.0e6})]])
+                ["group", "co2_limit", "co2_method", "annual"],
+                ["group", "co2_limit", "co2_max_annual", _pmap({"period1": 2.0e6})]])
 
 
 def _patch_ladder_cum_stoch_rolling(data: dict) -> dict:
@@ -186,15 +186,15 @@ def _patch_ladder_cum_stoch_rolling(data: dict) -> dict:
 
 
 def _patch_co2_total_stoch_rolling(data: dict) -> dict:
-    """co2_max_total (group__node = gas_market, 1e7 t) on the rolling stochastic week: each stochastic roll keeps
+    """co2_max_cumulative (group__node = gas_market, 1e7 t) on the rolling stochastic week: each stochastic roll keeps
     one row per forecast path, every path with the whole remaining budget (#52)."""
     return _overlay(
         data, name="co2_total_stoch_rolling", base="1_week_rolling_wind",
         entities=[["group", "co2_limit"],
                   ["group__node", ["co2_limit", "gas_market"]]],
         values=[["commodity", "gas", "co2_content", 0.2],
-                ["group", "co2_limit", "co2_method", "total"],
-                ["group", "co2_limit", "co2_max_total", 1.0e7]])
+                ["group", "co2_limit", "co2_method", "cumulative"],
+                ["group", "co2_limit", "co2_max_cumulative", 1.0e7]])
 
 
 def _patch_flowgroup_cum_stoch_rolling(data: dict) -> dict:
@@ -209,7 +209,7 @@ def _patch_flowgroup_cum_stoch_rolling(data: dict) -> dict:
 
 def _patch_rk_period_node(data: dict) -> dict:
     """The period-level families a split realization roll sums over a path, on the rolling stochastic week (horizon
-    96 h, jump 24 h): co2_max_period on gas_market (2e6 t), the annual price ladder on coal (tier 1 at 14 up to 1e7
+    96 h, jump 24 h): co2_max_annual on gas_market (2e6 t), the annual price ladder on coal (tier 1 at 14 up to 1e7
     MWh/a, tier 2 at 18), max_cumulative_flow of period1 on coal_plant's output (1500 MW), a balance_within_period
     node ``water`` (inflow 200 MW) feeding ``water_plant`` (300 MW) into demand_node.  The baseline of the realization
     rolls."""
@@ -227,8 +227,8 @@ def _patch_rk_period_node(data: dict) -> dict:
                   ["unit__inputNode", ["water_plant", "water"]],
                   ["unit__outputNode", ["water_plant", "demand_node"]]],
         values=[["commodity", "gas", "co2_content", 0.2],
-                ["group", "co2_limit", "co2_method", "period"],
-                ["group", "co2_limit", "co2_max_period", _pmap({"period1": 2.0e6})],
+                ["group", "co2_limit", "co2_method", "annual"],
+                ["group", "co2_limit", "co2_max_annual", _pmap({"period1": 2.0e6})],
                 ["commodity", "coal", "price_method", "price_ladder_annual"],
                 ["commodity", "coal", "price_ladder_annual", ladder],
                 ["flowGroup", "coal_out", "max_cumulative_flow", _pmap({"period1": 1500.0})],
@@ -359,13 +359,13 @@ def _patch_flowgroup_stochastic_path(data: dict) -> dict:
 
 
 def _patch_co2_period_rolling(data: dict) -> dict:
-    """co2_max_period in a rolling solve over two periods (p2020 and
+    """co2_max_annual in a rolling solve over two periods (p2020 and
     p2025, 2 days each, horizon 30 h / jump 6 h): rolls inside one
     period, rolls across the period boundary and the truncated tail."""
     s = "y2020_2day_dispatch"
     return _overlay(
         data, name="co2_period_rolling", base="coal_co2_limit",
-        values=[["group", "co2_limit", "co2_max_period",
+        values=[["group", "co2_limit", "co2_max_annual",
                  _pmap({"p2020": 1.0e6, "p2025": 0.5e6})],
                 ["solve", s, "period_timeset",
                  _pmap({"p2020": "2day", "p2025": "2day"})],
@@ -388,7 +388,7 @@ def _patch_negcap_indirect(data: dict) -> dict:
         # maxFlow_negCap); the coefficients must sum to 1 for the
         # conversion (efficiency 0.5, input pinned to 2 units) to hold
         values=[["unit__outputNode", ["anti_energy_plant", node],
-                 "capacity_max_coeff", 0.5]
+                 "max_share_of_capacity", 0.5]
                 for node in ("anti_energy_market", "heat")])
 
 

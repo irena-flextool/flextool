@@ -28,7 +28,7 @@ Hand values (design b7 "Oracle", derived independently of the code):
 
 Also: a period_total constraint with a ``constraint_state_coeff`` is a configuration error; every roll of a rolling
 solve writes the row for the part of the period reached by the end of its horizon, less what the earlier rolls
-realized (the co2_max_period pattern, specs/release_4.8.0/realized_store/r5 acceptance 5).
+realized (the co2_max_annual pattern, specs/release_4.8.0/realized_store/r5 acceptance 5).
 """
 from __future__ import annotations
 

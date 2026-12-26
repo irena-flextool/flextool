@@ -7,7 +7,7 @@ output flows".  For an indirect (``nvar``) unit that is ``maxOutputSum``::
     Σ_k out_k (+ Σ_k reserve_up_k) − invest + divest ≤ existing · availability
 
 (``maxOutputSum_online_<kind>``: ``Σ_k out_k ≤ v_online · availability``),
-on top of the per-arc caps ``out_k ≤ capacity · capacity_max_coeff_k``
+on top of the per-arc caps ``out_k ≤ capacity · max_share_of_capacity_k``
 (``maxFlow``).  The input (fuel) arcs carry the input limit
 ``input_share_max · L · availability · capacity`` (default share 1: a
 loose solver-region bound — see ``test_input_share.py``).  The fuel is
@@ -20,7 +20,7 @@ so the largest fuel any single input arc can ever be asked for is::
     in_s ≤ capacity · slope · W / src_conv_s
 
 with ``W = max Σ_k sink_conv_k · x_k`` s.t. ``Σ x_k ≤ 1``,
-``x_k ≤ capacity_max_coeff_k`` (outputs filled in descending
+``x_k ≤ max_share_of_capacity_k`` (outputs filled in descending
 ``sink_conv``).  The bound used to be ``slope · capacity`` (enough fuel for
 ONE output at full capacity).  With several outputs — or with a
 ``conversion_flow_coeff`` above 1 on an output — the loose bound became
@@ -191,11 +191,11 @@ def test_delay_fuel_factor() -> None:
     assert got == pytest.approx({"u_single": 1.0})
 
 
-# ── Indirect output arcs honour capacity_max_coeff ──────────────────────
-def test_indirect_output_capacity_max_coeff_is_enforced(
+# ── Indirect output arcs honour max_share_of_capacity ──────────────────────
+def test_indirect_output_max_share_of_capacity_is_enforced(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """``coal_chp_extraction`` sets ``capacity_max_coeff = 0.8`` on the
+    """``coal_chp_extraction`` sets ``max_share_of_capacity = 0.8`` on the
     electricity output (west), whose demand peaks at 870 MW.  With heat
     demand switched off the SUM cap (1000 MW) is slack, so the per-arc
     cap is the only limit: west must stop at 0.8 · 1000 = 800 MW

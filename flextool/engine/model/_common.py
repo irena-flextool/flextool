@@ -7,9 +7,9 @@ coefficient factors.  Nothing here emits rows or columns.
 
 import polars as pl
 from polar_high import Param, Sum, Where
-from polar_high.engine import Var
+from polar_high.engine import Expr, Var
 
-from flextool.engine.input._axis_enums import filter_isin, rename_to_axis
+from flextool.engine.input._axis_enums import filter_isin, join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._branch import inherit_anchor_period
 
@@ -57,6 +57,18 @@ def _flow_node_view(v_flow: Var, side: str, extra: "dict[str, str] | None" = Non
     return Var(name=v_flow.name,
                dims=tuple(mapping.get(c, c) for c in v_flow.dims),
                frame=v_flow.frame.pipe(rename_to_axis, mapping))
+
+
+def net_flow(b, arcs: pl.DataFrame) -> "Var | Expr":
+    """The flow of the ``arcs`` (p, source, sink, ...) from source to sink, in units of unitsize: ``v_flow``, less
+    ``v_flow_back`` where they hold the arc of a one-variable connection (``no_losses_no_variable_cost``, a DC power-flow
+    line), whose reverse flow has no arc of its own.  For every term that asks what a process takes from or gives to a node;
+    a term that counts each direction (a user constraint, a reserve, the non-synchronous share) reads the two variables."""
+    if b.v_flow_back is None:
+        return b.v_flow
+    keys = ["p", "source", "sink"]
+    back = join_aligned(b.twoway1var_arcs.select(keys), arcs.select(keys), on=keys, how="semi")
+    return b.v_flow - Where(b.v_flow_back, back) if back.height > 0 else b.v_flow
 
 
 def _entity_rows(frame: pl.DataFrame, ent_col: str, members: pl.DataFrame,
@@ -395,7 +407,7 @@ def _coef_factor(pairs: "pl.DataFrame", coef: "Param", keys: list,
     inner join) would DROP any tuple missing from ``coef`` — collapsing the
     term to 0 instead of multiplying by the schema default.  This is the same
     hazard as :func:`_availability_factor`; here it covers static per-arc
-    coefficients (e.g. ``capacity_min_coeff`` keyed ``(p, sink)``).  The join
+    coefficients (e.g. ``min_share_of_min_load`` keyed ``(p, sink)``).  The join
     keys are compared as ``Utf8`` to bridge Enum-vocabulary edges between the
     consumer set and the coefficient Param.
     """
@@ -498,7 +510,7 @@ def branch_periods_inherit(d, frame: pl.DataFrame, group_keys: "tuple[str, ...]"
 def with_share_reached(d, rows: pl.DataFrame) -> pl.DataFrame:
     """``rows`` (with ``d``) plus ``fdk``: f_d_k[α(d)] (``p_co2_f_d_k``, the share of the period's hours reached by the
     end of the solve's horizon; a forecast branch period inheriting its period's), 1.0 where it has no row or is
-    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_period``, the period_total
+    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_annual``, the period_total
     user constraints)."""
     fdk = getattr(d, "p_co2_f_d_k", None)
     if fdk is None:

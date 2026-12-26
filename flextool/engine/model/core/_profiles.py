@@ -3,7 +3,7 @@
 import polars as pl
 from polar_high import Param, Sum, Where
 from flextool.engine.model import _coarse_flows
-from flextool.engine.input._axis_enums import rename_to_axis
+from flextool.engine.input._axis_enums import join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._common import (
     _availability_factor,
@@ -11,6 +11,7 @@ from flextool.engine.model._common import (
     _entity_rows,
     _has_rows,
     _var_view,
+    net_flow,
 )
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build
@@ -99,20 +100,25 @@ def _eq_profiles(b: _Build) -> None:
 
     # ─── EQ. ─── profile_flow_{upper_limit,lower_limit,fixed} ────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_flow[p,s,k,d,t] ± (Σ_r v_reserve[p,r,k,d,t] + Σ_r v_reserve[p,r,s,d,t] · φ[p,s,k,d,t])
+    # net[p,s,k,d,t] ± (Σ_r v_reserve[p,r,k,d,t] + Σ_r v_reserve[p,r,s,d,t] · φ[p,s,k,d,t])
     #   − profile[f,d,t]·av[p,d,t]·invested[p,d]
     #   + profile[f,d,t]·av[p,d,t]·retired[p,d]
     #   ≤ / ≥ / =  profile[f,d,t] · av[p,d,t] · existing_count[p,d]
     #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower,fixed}, (d,t) ∈ dt
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # Bounds a flow by a profile times the built capacity, in units of unitsize.  A connection profile is on every arc
-    # of the connection, except a built-in storage's charge or discharge profile: only the arc into S|state or into
+    # of the connection (the one arc of a one-variable connection carries both directions: the profile bounds the net
+    # flow from its first node to its second), except a built-in storage's charge or discharge profile: only the arc into S|state or into
     # its node (connection__profile_sink).  av = availability, 1 for
     # processes without availability data.  The upper limit adds the reserve that raises the arc's flow
     # (up at the sink; down at a unit's source), the lower limit subtracts the reserve that lowers it (down
     # at the sink; up at a unit's source); a source-side reserve is converted to the arc's flow by φ (1
     # where v_flow is the input, 1/slope on a direct unit's input→output arc).  The fixed profile has no
-    # reserve term.  The invest/divest terms are restricted to the (p,f) pairs of the method's set.  A built-in
-    # storage's connection holds no reserve term here: its net reserve is in profile_flow_*_limit_reserve.
+    # reserve term: a unit or connection may hold reserve that would take it off its fixed profile when used.
+    # The invest/divest terms are restricted to the (p,f) pairs of the method's set.
+    # A connection's row has the reserve at the arc's sink; its reserve at the source, and every reserve of a built-in
+    # storage's connection, is in profile_flow_*_limit_reserve.  On a two-way connection's arc the row is conservative: it
+    # does not count the opposite flow that the reserve can stop.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     # A compliance fee on a hard side (fee_above of an upper_limit or fixed row, fee_below of a lower_limit or fixed
@@ -142,7 +148,7 @@ def _eq_profiles(b: _Build) -> None:
             continue
         over = idx.join(d.dt, how="cross")
         cap_lhs, rhs = flow_limit_terms(b, idx, invested, divested)
-        lhs: dict = {"flow": b.v_flow, **cap_lhs}
+        lhs: dict = {"flow": net_flow(b, idx), **cap_lhs}
         if reserve is not None:
             lhs[reserve_label] = reserve
         lhs.update(source_terms.get(name, {}))
@@ -154,107 +160,108 @@ def _eq_profiles(b: _Build) -> None:
             lhs_terms = lhs,
             rhs_terms = {"limit": rhs},
         )
-    if storage_conns:
-        _eq_storage_profile_reserve(b, storage_conns, invested, divested)
+    _eq_connection_profile_reserve(b, storage_conns, invested, divested)
 
 
-def _eq_storage_profile_reserve(b: _Build, names: list[str], invested, divested) -> None:
-    """profile_flow_{upper,lower}_limit_reserve: a built-in storage's net reserve within its charge or discharge
-    profile (see the EQ. header)."""
+def _eq_connection_profile_reserve(b: _Build, storage_conns: list[str], invested, divested) -> None:
+    """profile_flow_{upper,lower}_limit_reserve: the net reserve of a connection within its profile, at the arc's source and
+    for a built-in storage (*storage_conns*) at its node (see the EQ. header)."""
     d = b.d
-    state = getattr(d, "storage_state_node", None)
-    if not _has_rows(state):
+    conns = _connection_procs(d)
+    if conns is None:
         return
-    states = state["n"].cast(pl.Utf8).to_list()
+    names = conns["p"].to_list()
+    reverse = d.process_source_sink.select("p", pl.col("sink").alias("source"), pl.col("source").alias("sink"))
 
     # ─── EQ. ─── profile_flow_{upper,lower}_limit_reserve ────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # A built-in storage's connection p with a charge or discharge profile f on one arc (connection__profile_sink):
-    # the discharge arc (p,S,X) carries d, the charge arc (p,X,S) carries c (measured into S|state, drawing s·c at
-    # X; s = slope[p,d,t] on an efficiency arc, else 1); its reserve r is held at its node X (net position).
+    # A connection p with a profile f on its arc (p,s,k) and a reserve at the node n of one side of the arc:  x = net[p,s,k]
+    # (as in profile_flow_*), y = v_flow[p,k,s] the flow of the opposite arc where p has one, slope = slope[p,d,t] on an
+    # efficiency arc, else 1 (an arc draws slope · flow at its source).
     # K·P = profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) as in profile_flow_*.
-    #   discharge upper:  d − s·c + r_up                 ≤ K·P
-    #   charge upper:     c − d/s + r_down/s             ≤ K·P
-    #   discharge lower:  d − s·c − r_down               ≥ K·P − s·K
-    #   charge lower:     c − d/s − r_up/s               ≥ K·P − K/s
-    #   ∀ (p,source,sink,f) ∈ process_profile_{upper,lower} with p a built-in storage's connection that holds
-    #   that reserve at X, (d,t) ∈ dt;  K = av·(existing_count + invested − retired)
+    #   n = s:  x − y/slope + Σ_r v_reserve[p,r,down,s]/slope  ≤ K·P              (upper)
+    #           x − y/slope − Σ_r v_reserve[p,r,up,s]/slope    ≥ K·P − K/slope    (lower)
+    #   n = k:  x − slope·y + Σ_r v_reserve[p,r,up,k]          ≤ K·P              (upper)
+    #           x − slope·y − Σ_r v_reserve[p,r,down,k]        ≥ K·P − slope·K    (lower)
+    #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower} with p a connection that holds that reserve at n, (d,t) ∈ dt;  n = k only
+    #   for a built-in storage's connection (its reserve is at its node X, never at S|state);  K = av·(existing_count +
+    #   invested − retired);  without an opposite arc (one-way, one-variable) no y and no K term on the right
     #   a compliance fee on the hard side adds − Σ_tier vq_profile_flow_above (upper) / + Σ_tier vq_profile_flow_below
     #   (lower) to the row, as to the profile row itself (_profile_fees)
-    # After the reserve is used the profiled flow stays within its profile: an upward reserve is the charging the
-    # storage can stop plus the discharge the profile leaves free, a downward reserve the discharge it can stop plus
-    # the charging the profile leaves free (upper limits); a lower limit leaves the profiled flow only what is above
-    # it plus the free capacity of the other arc (K, the same connection).  The profile rows themselves
-    # (profile_flow_*) carry no reserve for these arcs.
+    # After the reserve is used the profiled flow stays within its profile.  Drawing more at s (downward reserve) stops the
+    # opposite flow and then raises x up to its limit; drawing less there (upward) lowers x to its limit and then raises the
+    # opposite flow up to the capacity K.  At k the same with upward and downward exchanged.  One change of the flow serves
+    # the upward reserve at one end and the downward one at the other, so each has a row of its own.  The profile rows
+    # themselves (profile_flow_*) hold the other connections' reserve at k.
     for idx, name, sense in ((d.process_profile_upper, "profile_flow_upper_limit_reserve", "<="),
                              (d.process_profile_lower, "profile_flow_lower_limit_reserve", ">=")):
         if not _has_rows(idx):
             continue
-        rows = _of(idx, names, True)
-        if rows.height == 0:
-            continue
-        slope = _charge_slope(d, rows, states)
-        for discharge in (True, False):
-            part = rows.filter(pl.col("source" if discharge else "sink").cast(pl.Utf8).is_in(states))
-            if part.height == 0:
-                continue
-            side = "sink" if discharge else "source"
-            ud = ("up" if discharge else "down") if sense == "<=" else ("down" if discharge else "up")
-            reserve = _node_reserve(b, ud, side, names, True)
+        for side in ("sink", "source"):
+            ud = "up" if (side == "sink") == (sense == "<=") else "down"
+            holders = storage_conns if side == "sink" else names
+            reserve = _node_reserve(b, ud, side, holders, True)
             if reserve is None:
                 continue
-            # The reserve, the other arc's flow and the other arc's capacity, in units of this arc's flow.
-            factor = slope if discharge else Param(slope.dims, slope.frame.with_columns(value=1.0 / pl.col("value")))
-            other = _var_view(b.v_flow, "__other_arc", {"source": "sink", "sink": "source"})
-            pairs = part.select("p", "f" if "f" in part.columns else "profile").unique()
-            if "f" not in pairs.columns:
-                pairs = pairs.pipe(rename_to_axis, {"profile": "f"})
-            avail = _availability_factor(d, part) if d.p_process_availability is not None else None
-            lhs: dict = {"flow": b.v_flow,
-                         "other_arc_neg": -Where(other * factor, part.select("p", "source", "sink")),
-                         "reserve" if sense == "<=" else "reserve_neg": (
-                             (reserve if discharge else reserve * factor) * (1.0 if sense == "<=" else -1.0))}
-            rhs = d.p_profile_value * b.cap.existing_count_p
+            at_node = (d.process_reserve_upDown_node_active.filter(pl.col("ud") == ud).pipe(rename_to_axis, {"n": side})
+                       .select("p", side).unique())
+            rows = join_aligned(_of(idx, holders, True), at_node, on=["p", side], how="semi")
+            for two_way in (True, False):
+                part = join_aligned(rows, reverse, on=["p", "source", "sink"], how="semi" if two_way else "anti")
+                if part.height > 0:
+                    _add_profile_reserve_rows(b, name, sense, part, side, two_way, reserve, invested, divested)
+
+
+def _add_profile_reserve_rows(b: _Build, name: str, sense: str, part: pl.DataFrame, side: str, two_way: bool, reserve,
+                              invested, divested) -> None:
+    """The rows *name* of the arcs *part* with the *reserve* at their *side*; *two_way*: each has an opposite arc."""
+    d = b.d
+    # The reserve, the opposite arc's flow and its capacity, in units of this arc's flow.
+    slope = _source_slope(d, part)
+    factor = slope if side == "sink" else Param(slope.dims, slope.frame.with_columns(value=1.0 / pl.col("value")))
+    pairs = part.select("p", "f" if "f" in part.columns else "profile").unique()
+    if "f" not in pairs.columns:
+        pairs = pairs.pipe(rename_to_axis, {"profile": "f"})
+    avail = _availability_factor(d, part) if d.p_process_availability is not None else None
+    lhs: dict = {"flow": net_flow(b, part)}
+    if two_way:
+        other = _var_view(b.v_flow, "__other_arc", {"source": "sink", "sink": "source"})
+        lhs["other_arc_neg"] = -Where(other * factor, part.select("p", "source", "sink"))
+    lhs["reserve" if sense == "<=" else "reserve_neg"] = (
+        (reserve if side == "sink" else reserve * factor) * (1.0 if sense == "<=" else -1.0))
+    rhs = d.p_profile_value * b.cap.existing_count_p
+    if avail is not None:
+        rhs = rhs * avail
+    rhs_terms: dict = {"limit": rhs}
+    for key, value, sign in (("profile", d.p_profile_value, 1.0),
+                             *((("free_other", factor, -1.0),) if sense == ">=" and two_way else ())):
+        if key == "free_other":
+            other_cap = factor * b.cap.existing_count_p
+            rhs_terms["other_capacity_neg"] = -(other_cap * avail if avail is not None else other_cap)
+        if invested is not None:
+            term = invested * value
             if avail is not None:
-                rhs = rhs * avail
-            rhs_terms: dict = {"limit": rhs}
-            for key, value, sign in (("profile", d.p_profile_value, 1.0),
-                                     *((("free_other", factor, -1.0),) if sense == ">=" else ())):
-                if key == "free_other":
-                    other_cap = factor * b.cap.existing_count_p
-                    rhs_terms["other_capacity_neg"] = -(other_cap * avail if avail is not None else other_cap)
-                if invested is not None:
-                    term = invested * value
-                    if avail is not None:
-                        term = term * avail
-                    lhs[f"invest_{key}"] = -sign * Where(term, pairs)
-                if divested is not None:
-                    term = divested * value
-                    if avail is not None:
-                        term = term * avail
-                    lhs[f"divest_{key}"] = sign * Where(term, pairs)
-            lhs.update(_profile_fees.flow_plan(b).relax_terms(name))
-            _coarse_flows.add_cstr(
-                b, name,
-                over      = part.join(d.dt, how="cross"),
-                sense     = sense,
-                lhs_terms = lhs,
-                rhs_terms = rhs_terms,
-            )
+                term = term * avail
+            lhs[f"invest_{key}"] = -sign * Where(term, pairs)
+        if divested is not None:
+            term = divested * value
+            if avail is not None:
+                term = term * avail
+            lhs[f"divest_{key}"] = sign * Where(term, pairs)
+    lhs.update(_profile_fees.flow_plan(b).relax_terms(name))
+    _coarse_flows.add_cstr(b, name, over=part.join(d.dt, how="cross"), sense=sense, lhs_terms=lhs, rhs_terms=rhs_terms)
 
 
-def _charge_slope(d, rows: pl.DataFrame, states: list[str]) -> Param:
-    """``[p, d, t]``: power drawn at the node per unit of the charge arc's flow of each connection of *rows* (its
-    slope on an efficiency arc, else 1)."""
+def _source_slope(d, rows: pl.DataFrame) -> Param:
+    """``[p, d, t]``: the power that each connection of *rows* draws at an arc's source per unit of the arc's flow (its slope
+    on an efficiency arc, else 1)."""
     procs = rows.select(pl.col("p").cast(pl.Utf8)).unique()
     eff = getattr(d, "process_source_sink_eff", None)
-    charge_eff = (set() if not _has_rows(eff) else set(
-        eff.filter(pl.col("sink").cast(pl.Utf8).is_in(states))["p"].cast(pl.Utf8).to_list()))
     grid = procs.join(d.dt.select("d", "t"), how="cross")
-    if d.p_slope is not None and charge_eff:
+    if d.p_slope is not None and _has_rows(eff):
         slope = (promote_param_to_dt(d.p_slope, d.dt).collect()
                  .select(pl.col("p").cast(pl.Utf8), pl.col("d"), pl.col("t"), pl.col("value").alias("__s"))
-                 .filter(pl.col("p").is_in(sorted(charge_eff))))
+                 .filter(pl.col("p").is_in(eff["p"].cast(pl.Utf8).unique().to_list())))
         grid = grid.join(slope, on=["p", "d", "t"], how="left")
     else:
         grid = grid.with_columns(pl.lit(None, pl.Float64).alias("__s"))

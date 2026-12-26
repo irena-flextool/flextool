@@ -4,7 +4,7 @@ A limit given as a period map must give a value for every period the solve uses 
 periods; for the investment limits and the capacity margin, every investment period of the solve; for
 ``invest_max_period`` / ``invest_min_period`` with a construction lead time, every period in which an investment
 of the solve starts to operate).  Before, a
-missing period was silent: ``co2_max_period`` became a cap of 0, ``inertia_limit`` no requirement, a missing
+missing period was silent: ``co2_max_annual`` became a cap of 0, ``inertia_limit`` no requirement, a missing
 ``cumulative_min_capacity`` / cumulative / instant flow limit no row; the investment maxima failed with an error
 about another entity.  Now the reader raises ``FlexToolConfigError`` naming the class, the entity, the parameter
 and the missing periods.  A constant applies to every period.  The check only covers limits that are switched on
@@ -15,8 +15,8 @@ Two related fixes:
 - (a) an explicit 0 in ``max_cumulative_flow`` / ``min_cumulative_flow`` / ``max_instant_flow`` /
   ``min_instant_flow`` is a limit of 0 (the net flow into a flowGroup is signed); before it was dropped as
   "no limit".
-- (b) a ``co2_method`` that caps emissions per period (or in total) without a ``co2_max_period``
-  (``co2_max_total``) value is an error; before it was a cap of 0 in every period, or a developer error.
+- (b) a ``co2_method`` that caps emissions per period (or in total) without a ``co2_max_annual``
+  (``co2_max_cumulative``) value is an error; before it was a cap of 0 in every period, or a developer error.
 
 The message says what the missing periods are (periods of the solve, its investment periods, or the periods
 in which its investments start to operate with a construction lead time) and names the solve (and the roll).
@@ -71,21 +71,21 @@ def _bounds(tmp_path_factory, alt: str, values: list, family: str, chain=PLANT_C
 # A missing period is an error
 
 
-def test_co2_max_period_gap_is_an_error(tmp_path_factory) -> None:
-    """``co2_max_period = {p2020: 3e6, p2025: 2.4e6}`` on the four-period solve: p2030 and p2035 are missing
+def test_co2_max_annual_gap_is_an_error(tmp_path_factory) -> None:
+    """``co2_max_annual = {p2020: 3e6, p2025: 2.4e6}`` on the four-period solve: p2030 and p2035 are missing
     (before: a cap of 0 t in both)."""
     with pytest.raises(FlexToolConfigError,
-                       match=r"group 'co2_limit', parameter 'co2_max_period'.*p2030, p2035"):
+                       match=r"group 'co2_limit', parameter 'co2_max_annual'.*p2030, p2035"):
         _run(tmp_path_factory, "c1_co2_gap",
-             [["group", "co2_limit", "co2_max_period", pmap({"p2020": 3.0e6, "p2025": 2.4e6})]],
+             [["group", "co2_limit", "co2_max_annual", pmap({"p2020": 3.0e6, "p2025": 2.4e6})]],
              MULTI_YEAR_CHAIN)
 
 
 def test_lookahead_period_is_checked(tmp_path_factory) -> None:
     """y2020_5week realizes p2020 and looks ahead into p2025: a map with p2020 only misses p2025."""
-    with pytest.raises(FlexToolConfigError, match=r"group 'co2_limit', parameter 'co2_max_period'.*p2025"):
+    with pytest.raises(FlexToolConfigError, match=r"group 'co2_limit', parameter 'co2_max_annual'.*p2025"):
         _run(tmp_path_factory, "c1_co2_lookahead",
-             [["group", "co2_limit", "co2_max_period", pmap({"p2020": 3.0e6})]], LOOKAHEAD_CHAIN)
+             [["group", "co2_limit", "co2_max_annual", pmap({"p2020": 3.0e6})]], LOOKAHEAD_CHAIN)
 
 
 @pytest.mark.parametrize(("flag", "raises"), [("yes", True), ("no", False)])
@@ -165,16 +165,16 @@ def test_explicit_zero_is_a_value(tmp_path_factory) -> None:
 
 
 def test_branch_period_inherits_the_anchor_value(tmp_path_factory) -> None:
-    """stochastics.json 2day_dispatch fans period1 into forecast branches; ``co2_max_period = {period1: 2e6}``
+    """stochastics.json 2day_dispatch fans period1 into forecast branches; ``co2_max_annual = {period1: 2e6}``
     gives no branch period a value of its own, yet every branch period inherits 2e6: no error."""
     values = [["commodity", "gas", "co2_content", b64(0.2)],
-              ["group", "co2_limit", "co2_method", b64("period")],
-              ["group", "co2_limit", "co2_max_period", pmap({"period1": 2.0e6})]]
+              ["group", "co2_limit", "co2_method", b64("annual")],
+              ["group", "co2_limit", "co2_max_annual", pmap({"period1": 2.0e6})]]
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]]
     steps = _run(tmp_path_factory, "c1_stoch", values, ["base", "init", "system", "2day"], entities=entities,
                  fixture_json=STOCH_JSON)
     for step in steps.values():
-        cap = utf8(step.flex_data.p_co2_max_period.frame.lazy().collect())
+        cap = utf8(step.flex_data.p_co2_max_annual.frame.lazy().collect())
         periods = set(utf8(step.flex_data.dt)["d"].to_list())
         assert set(cap["d"].to_list()) == periods
         assert set(cap["value"].to_list()) == {2.0e6}
@@ -219,20 +219,20 @@ def test_max_instant_flow_zero_step_is_a_row(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("sibling", [True, False])
 def test_co2_period_method_without_value_is_an_error(tmp_path_factory, sibling) -> None:
-    """Group co2_price with ``co2_method = price_period`` and no ``co2_max_period``, next to co2_limit that has
+    """Group co2_price with ``co2_method = price_annual`` and no ``co2_max_annual``, next to co2_limit that has
     one (before: a cap of 0) and alone (before: a developer error)."""
     chain = PLANT_CHAIN + (["co2_limit"] if sibling else [])
     with pytest.raises(FlexToolConfigError,
-                       match=r"group 'co2_price', co2_method 'price_period' needs parameter 'co2_max_period'"):
+                       match=r"group 'co2_price', co2_method 'price_annual' needs parameter 'co2_max_annual'"):
         _run(tmp_path_factory, f"c1_co2_noval_{sibling}",
-             [["group", "co2_price", "co2_method", b64("price_period")]], chain)
+             [["group", "co2_price", "co2_method", b64("price_annual")]], chain)
 
 
 def test_co2_total_method_without_value_is_an_error(tmp_path_factory) -> None:
     with pytest.raises(FlexToolConfigError,
-                       match=r"group 'co2_limit', co2_method 'total' needs parameter 'co2_max_total'"):
+                       match=r"group 'co2_limit', co2_method 'cumulative' needs parameter 'co2_max_cumulative'"):
         _run(tmp_path_factory, "c1_co2_total_noval",
-             [["group", "co2_limit", "co2_method", b64("total")]], PLANT_CHAIN + ["co2_limit"])
+             [["group", "co2_limit", "co2_method", b64("cumulative")]], PLANT_CHAIN + ["co2_limit"])
 
 
 # ---------------------------------------------------------------------------

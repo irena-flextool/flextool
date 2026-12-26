@@ -21,6 +21,7 @@ import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v89 import V89_UNUSED_LISTS, _migrate_v89_schema_batch
+from flextool.update_flextool.db_migration.v90_names import V90_CO2_CHOICES
 
 _FOUR = {"has_DC": ["yes"], "has_invest": ["yes"], "optional_output": ["yes", "no"],
          "results": ["summary_only", "limited_period", "limited_period_time", "full_period", "full_period_time"]}
@@ -67,7 +68,8 @@ def test_unused_lists_are_removed(v88_path: Path, tmp_path: Path) -> None:
         migrate_database(url)
     after = _lists(url)
     assert not set(_FOUR) & set(after)
-    assert after == {name: members for name, members in before.items() if name not in _FOUR}
+    renamed = {"co2_methods": [V90_CO2_CHOICES.get(member, member) for member in before["co2_methods"]]}  # by step 90
+    assert after == {name: members for name, members in {**before, **renamed}.items() if name not in _FOUR}
 
 
 def test_a_list_with_a_definition_of_the_user_stays(v88_path: Path, tmp_path: Path) -> None:

@@ -49,7 +49,7 @@ def path(schema_db_url, tmp_path):
         update(_RESERVE, "reserve_duration", parameter_type_list=())
         update("node", "penalty_up", parameter_type_list=("float", "1d_map"))
         update("group", "co2_price", parameter_type_list=("float", "1d_map", "4d_map"))
-        update("group", "co2_max_total", parameter_type_list=("float",))
+        update("group", "co2_max_cumulative", parameter_type_list=("float",))
         update("group", "new_stepduration", parameter_group_name="solve_advanced")
         update("timeset", "timeset_weights", parameter_group_name=None)
         update("group", "include_stochastics", parameter_group_name="output")
@@ -90,12 +90,12 @@ def test_types_and_groups_of_the_shipped_schema(path) -> None:
     assert types[(_RESERVE, "reserve_duration")] == {"float"}
     assert types[("node", "penalty_up")] == {"float", "1d_map", "2d_map", "3d_map"}
     assert types[("group", "co2_price")] == {"float", "1d_map", "2d_map", "4d_map"}
-    assert types[("group", "co2_max_total")] == {"float", "1d_map"}
+    assert types[("group", "co2_max_cumulative")] == {"float", "1d_map"}
     assert groups[("group", "new_stepduration")] == groups[("timeset", "timeset_weights")] == "timeline"
     assert groups[("group", "include_stochastics")] == "output"
     assert {(part, key) for part, key, _old, _new in diff(before, after) if part != "metadata"} == {
         ("definitions", key) for key in ((_RESERVE, "reserve_duration"), ("node", "penalty_up"), ("group", "co2_price"),
-                                         ("group", "co2_max_total"),
+                                         ("group", "co2_max_cumulative"),
                                          ("group", "new_stepduration"), ("timeset", "timeset_weights"), *_OLD_TEXTS)}
 
 

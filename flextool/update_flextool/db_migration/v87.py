@@ -19,6 +19,7 @@ from flextool.update_flextool.db_migration.common import (
     _apply_text_edits,
     _commit_step,
     _ensure_parameter_group,
+    _not_renamed_later,
     _pdef_or_none,
     _remove_items_bounded,
     _replace_text_pairs,
@@ -187,8 +188,8 @@ V87_CO2_FEE_DEFINITIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 
 def _v87_pld_co2_fee_definitions(db) -> None:
     """The compliance fee definitions of the CO2 caps (no default, no value written; results unchanged without a
-    fee).  An existing definition keeps its fields.  Idempotent; no commit."""
-    for cls, name, text, types in V87_CO2_FEE_DEFINITIONS:
+    fee).  An existing definition keeps its fields, also under its later name.  Idempotent; no commit."""
+    for cls, name, text, types in _not_renamed_later(db, 87, V87_CO2_FEE_DEFINITIONS):
         if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
             continue
         _ensure_parameter_group(db, "emission", "8cbb8a", 45)

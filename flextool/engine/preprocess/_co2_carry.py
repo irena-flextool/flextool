@@ -1,6 +1,6 @@
 """The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22): what a solve reads of the CO2 its chain
-already realized (``load_co2_rolling_carry``; the consumers are ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` and
-``co2_total_limits``) and the totals of ``co2_max_total`` on the periods of the run (``co2_totals_over_run``).
+already realized (``load_co2_rolling_carry``; the consumers are ``model/core/_co2.py`` ``_co2_annual_cap_with_carry`` and
+``co2_cumulative_limits``) and the totals of ``co2_max_cumulative`` on the periods of the run (``co2_totals_over_run``).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
 hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  How far
@@ -41,9 +41,8 @@ def _realized_param(provider, key: str, value: str) -> "Param | None":
     return Param(("g", "d"), frame.select("g", "d", value=given))
 
 
-def load_co2_rolling_carry(provider: "object | None"):
-    """``(p_co2_f_d_k, p_co2_cum_realized_tonnes, p_co2_cum_realized_represented, p_co2_own_realized_represented)`` for
-    the CO2 caps' rolling / chained carry (#38, Q22).
+def load_co2_rolling_carry(provider: "object | None") -> "dict[str, Param | None]":
+    """The FlexData fields of the CO2 caps' rolling / chained carry (#38, Q22).
 
     ``p_co2_f_d_k`` — the raw ``solve_data/f_d_k.csv`` Param ``(d,)``: the same per-period "share of
     d's hours reached by the end of this roll's horizon" the commodity ladder's annual tier cap uses
@@ -58,34 +57,39 @@ def load_co2_rolling_carry(provider: "object | None"):
     then treat realized as 0.
 
     ``p_co2_cum_realized_represented`` — the carrier's ``represented`` column: the same tonnes ×
-    years_represented[d] / period_share[d] of the solve that realized them (co2_max_total's LHS units);
+    years_represented[d] / period_share[d] of the solve that realized them (co2_max_cumulative's LHS units);
     null values where the carrier has none.  ``None`` exactly when ``p_co2_cum_realized_tonnes`` is.
 
     ``p_co2_own_realized_represented`` — the part of it that the earlier rolls of this solve instance realized
-    (``handoff/own_co2``)."""
+    (``handoff/own_co2``).
+
+    ``p_co2_cum_rounding_tonnes`` / ``p_co2_cum_rounding_represented`` — what the solvers' tolerance leaves open in the
+    realized tonnes, in the two units (``handoff/co2_rounding``)."""
     if provider is None:
-        return None, None, None, None
+        return {}
     from flextool.engine.preprocess import _provider_keys as K
 
     fdk = _hours_share_reached(provider)
-    return (Param(("d",), fdk) if fdk is not None else None,
-            _realized_param(provider, K.HANDOFF_CUMULATIVE_CO2, "value"),
-            _realized_param(provider, K.HANDOFF_CUMULATIVE_CO2, "represented"),
-            _realized_param(provider, K.HANDOFF_OWN_CO2, "represented"))
+    return {"p_co2_f_d_k": Param(("d",), fdk) if fdk is not None else None,
+            "p_co2_cum_realized_tonnes": _realized_param(provider, K.HANDOFF_CUMULATIVE_CO2, "value"),
+            "p_co2_cum_realized_represented": _realized_param(provider, K.HANDOFF_CUMULATIVE_CO2, "represented"),
+            "p_co2_own_realized_represented": _realized_param(provider, K.HANDOFF_OWN_CO2, "represented"),
+            "p_co2_cum_rounding_tonnes": _realized_param(provider, K.HANDOFF_CO2_ROUNDING, "value"),
+            "p_co2_cum_rounding_represented": _realized_param(provider, K.HANDOFF_CO2_ROUNDING, "represented")}
 
 
 def co2_totals_over_run(flex_data, provider) -> None:
-    """``p_co2_max_total`` ``(g, d)``: the total of each capped group up to the end of period d.  One number stands at the last
+    """``p_co2_max_cumulative`` ``(g, d)``: the total of each capped group up to the end of period d.  One number stands at the last
     period that the run solves; a period map gives the total of each period (that of a period that the run does not solve stays
     and has no effect, ``inf`` is none).  And ``co2_period_order`` ``(g, d)``: the periods of the run in the order of time, per
     group: where the solves do not tell it, the group's own map does (``_total_periods.period_order``)."""
     from flextool.engine.preprocess._total_periods import co2_totals_given, period_order, solve_periods
 
-    capped, cap = flex_data.group_co2_max_total, flex_data.p_co2_max_total
+    capped, cap = flex_data.group_co2_max_cumulative, flex_data.p_co2_max_cumulative
     if capped is None or capped.height == 0 or cap is None:
         return
     if flex_data.run_periods is None:
-        raise ValueError("co2_max_total needs the periods of the run (_period_reach.run_periods_reached).")
+        raise ValueError("co2_max_cumulative needs the periods of the run (_period_reach.run_periods_reached).")
     run, solves, given = flex_data.run_periods["d"].to_list(), solve_periods(provider), co2_totals_given(provider)
     order: list[tuple[str, str]] = []
     totals: list[tuple[str, str, float]] = []
@@ -94,22 +98,24 @@ def co2_totals_over_run(flex_data, provider) -> None:
         order += [(g, d) for d in periods]
         totals += [(g, periods[-1] if d is None else d, total) for d, total in given[g].items()]
     flex_data.co2_period_order = pl.DataFrame(order, schema={"g": pl.Utf8, "d": pl.Utf8}, orient="row")
-    flex_data.p_co2_max_total = Param(("g", "d"), pl.DataFrame(
+    flex_data.p_co2_max_cumulative = Param(("g", "d"), pl.DataFrame(
         totals, schema={"g": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}, orient="row"))
 
 
-def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None, Param | None, Param | None]":
-    """``(p_co2_plan_quota_period, p_co2_plan_quota_total, p_co2_plan_quota_realized, p_co2_plan_above_total)``, all
-    ``(g, d)``: the CO2 limits of this roll from the plan of the solve that contains it (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): tonnes
-    per (group, period) for ``co2_max_period``, represented tonnes per group and period of a total for ``co2_max_total``, the
-    limit of ``co2_max_total_realized`` and the part of the plan that is above that total.  None where the frame has no such row (the hours share applies)."""
-    if provider is None or not provider.has("solve_data/co2_plan_quota"):
-        return None, None, None, None
-    frame = provider.get("solve_data/co2_plan_quota")
+def load_co2_plan_quota(provider) -> dict[str, Param]:
+    """The FlexData fields, all ``(g, d)``, of the CO2 limits of this roll from the plan of the solve that contains it
+    (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): ``p_co2_plan_quota_annual``, tonnes per (group, period)
+    for ``co2_max_annual``; ``p_co2_plan_quota_cumulative``, represented tonnes per group and period of a total for
+    ``co2_max_cumulative``; ``p_co2_plan_quota_realized``, the limit of ``co2_max_cumulative_realized``; for both caps ``.._above_..``,
+    the part of the plan that is above the cap, and ``.._rounding_..``, what the solver's tolerance leaves open in the plan.
+    Without those of a cap that has no row in the frame (the hours share applies)."""
+    frame = provider.get("solve_data/co2_plan_quota") if provider is not None and provider.has("solve_data/co2_plan_quota") else None
     if frame is None or frame.height == 0:
-        return None, None, None, None
-    frame = frame.pipe(rename_to_axis, {"group": "g", "period": "d"}).with_columns(pl.col("value").cast(pl.Float64))
-    totals = frame.filter(pl.col("total"))
-    parts = (frame.filter(~pl.col("total")), totals, *(totals.with_columns(value=column) for column in ("realized", "above")))
-    per, tot, realized, above = (Param(("g", "d"), part.select("g", "d", "value")) if part.height > 0 else None for part in parts)
-    return per, tot, realized, above
+        return {}
+    frame = frame.pipe(rename_to_axis, {"group": "g", "period": "d"})
+    per = {"p_co2_plan_quota_annual": "value", "p_co2_plan_above_annual": "above", "p_co2_plan_rounding_annual": "rounding"}
+    total = {"p_co2_plan_quota_cumulative": "value", "p_co2_plan_quota_realized": "realized", "p_co2_plan_above_cumulative": "above",
+             "p_co2_plan_rounding_cumulative": "rounding"}
+    return {field: Param(("g", "d"), part.select("g", "d", value=pl.col(column).cast(pl.Float64)))
+            for part, fields in ((frame.filter(~pl.col("total")), per), (frame.filter(pl.col("total")), total)) if part.height > 0
+            for field, column in fields.items()}

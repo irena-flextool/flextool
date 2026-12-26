@@ -139,19 +139,19 @@ def _commodity_node_from_flex(
 
 # Emitting-flow frames that contribute to the CO2 emissions set, as
 # ``(field_name, node_column)`` pairs.  The union covers CO2-priced,
-# period-capped and multi-period-total-capped flows.  A process that sits in
+# annually and cumulatively capped flows.  A process that sits in
 # several CO2 groups appears in several of these frames; the union is
 # deduplicated on ``(process, commodity, node)`` so the per-process system
 # total (``calc_costs.emissions_co2_d``) counts each emitting flow exactly
-# once.  Omitting the ``*_total`` pair made ``co2_method = total`` models
+# once.  Omitting the ``*_cumulative`` pair made ``co2_method = cumulative`` models
 # report 0 CO2.
 _CO2_EMISSION_FLOW_ATTRS: tuple[tuple[str, str], ...] = (
     ("flow_from_co2_priced", "source"),
     ("flow_from_co2_priced_noEff", "source"),
     ("flow_from_co2_capped", "source"),
     ("flow_from_co2_capped_noEff", "source"),
-    ("flow_from_co2_capped_total", "source"),
-    ("flow_from_co2_capped_total_noEff", "source"),
+    ("flow_from_co2_capped_cumulative", "source"),
+    ("flow_from_co2_capped_cumulative_noEff", "source"),
 )
 
 # Sink-side removal-credit frames (#19, Q14; c18a): a flow INTO a priced/
@@ -167,7 +167,7 @@ _CO2_EMISSION_FLOW_ATTRS: tuple[tuple[str, str], ...] = (
 _CO2_REMOVAL_FLOW_ATTRS: tuple[tuple[str, str], ...] = (
     ("flow_to_co2_priced", "sink"),
     ("flow_to_co2_capped", "sink"),
-    ("flow_to_co2_capped_total", "sink"),
+    ("flow_to_co2_capped_cumulative", "sink"),
 )
 
 # Flow frames that carry EVERY commodity-consuming arc (built once per
@@ -210,7 +210,7 @@ def _physical_co2_emission_pieces(
     active for it.
 
     ``flow_from_co2_priced`` / ``flow_from_co2_capped`` (and their noEff /
-    total siblings) are empty whenever no ``group`` prices or caps CO2 —
+    cumulative siblings) are empty whenever no ``group`` prices or caps CO2 —
     which silently zeroed every emissions output (model/group/process)
     for a scenario that sets ``commodity.co2_content`` but has no priced
     or capped group on the commodity's node.  ``flow_from_commodity_eff``
@@ -253,6 +253,26 @@ def _startup_co2_emission_pieces(flex_data: "FlexData") -> list[pl.DataFrame]:
         return []
     return [sub.select(pl.col("p").cast(pl.Utf8).alias("process"), pl.col("c").cast(pl.Utf8).alias("commodity"),
                        pl.col("n").cast(pl.Utf8).alias("node"))]
+
+
+def _reverse_flow_pieces(flex_data: "FlexData", attrs: Sequence[tuple[str, str]],
+                         commodities: "list[str] | None" = None) -> list[pl.DataFrame]:
+    """``(process, commodity, node)`` rows of the one-variable connections in the flow frames *attrs* (of *commodities*
+    only, when given): their one arc carries both directions, so a connection that gives to a CO2 node also takes
+    from it, and the other way round."""
+    one_variable = getattr(flex_data, "process_source_sink_2way_1var", None)
+    if one_variable is None or one_variable.height == 0:
+        return []
+    connections = one_variable["p"].cast(pl.Utf8).unique()
+    out = []
+    for field_name, node_col in attrs:
+        fr = getattr(flex_data, field_name, None)
+        if fr is None or fr.height == 0:
+            continue
+        rows = fr.select(process=pl.col("p").cast(pl.Utf8), commodity=pl.col("c").cast(pl.Utf8),
+                         node=pl.col(node_col).cast(pl.Utf8)).filter(pl.col("process").is_in(connections.implode()))
+        out.append(rows if commodities is None else rows.filter(pl.col("commodity").is_in(commodities)))
+    return out
 
 
 def _process_commodity_node_from_flex(
@@ -1133,14 +1153,15 @@ def read_sets(
     # rows for every co2_content commodity consumed, even when no group
     # prices or caps it — ``_CO2_EMISSION_FLOW_ATTRS`` alone is empty in
     # that case and under-reports emissions as 0 (#see read_sets diagnosis).
-    _co2_phys_pc_n = _physical_co2_emission_pieces(flex_data) + _startup_co2_emission_pieces(flex_data)
+    _co2_phys_pc_n = (_physical_co2_emission_pieces(flex_data) + _startup_co2_emission_pieces(flex_data)
+                      + _reverse_flow_pieces(flex_data, (("flow_to_commodity", "sink"),), _co2_content_commodities(flex_data)))
     s.process__commodity__node_co2 = _process_commodity_node_from_flex(
         flex_data, attrs=_CO2_EMISSION_FLOW_ATTRS, extra_pieces=_co2_phys_pc_n,
     )
     # (#19, Q14; c18a) Removal-credit set, sibling of the emission-side set
     # above but keyed by the crediting process and its SINK node.
     s.process__commodity__node_co2_removal = _process_commodity_node_from_flex(
-        flex_data, attrs=_CO2_REMOVAL_FLOW_ATTRS,
+        flex_data, attrs=_CO2_REMOVAL_FLOW_ATTRS, extra_pieces=_reverse_flow_pieces(flex_data, _CO2_EMISSION_FLOW_ATTRS),
     )
     s.group_co2_price = pd.Index([], name="group", dtype="object")
     s.group_co2_limit = pd.Index([], name="group", dtype="object")
@@ -1151,12 +1172,12 @@ def read_sets(
                 .to_pandas()["g"].tolist(),
             name="group",
         )
-    # Groups limited by either the per-period cap (``co2_max_period``) or the
-    # multi-period total cap (``co2_max_total``).  Both feed the group-level
-    # CO2 attribution; omitting the total cap dropped ``co2_method = total``
+    # Groups limited by either the annual cap (``co2_max_annual``) or the
+    # cumulative cap (``co2_max_cumulative``).  Both feed the group-level
+    # CO2 attribution; omitting the cumulative cap dropped ``co2_method = cumulative``
     # groups from the group CO2 reports.
     _limit_groups: list = []
-    for _cap in (flex_data.group_co2_max_period, flex_data.group_co2_max_total):
+    for _cap in (flex_data.group_co2_max_annual, flex_data.group_co2_max_cumulative):
         if _cap is not None and _cap.height > 0:
             _gcol = _cap.columns[0]
             _limit_groups += (_cap.select(_gcol).unique()
@@ -1171,7 +1192,7 @@ def read_sets(
     # outside a genuinely multi-leaf stochastic solve.  Used by the CO2
     # outputs to report per scenario path instead of pooling every leaf's
     # periods into one number (the output-side analogue of c18c's
-    # ``co2_max_total_path`` cap fix).
+    # ``co2_max_cumulative_path`` cap fix).
     s.d_leaf = _multi_index_or_empty(
         flex_data.d_leaf, dims=("d", "leaf"), names=("period", "leaf"),
     )

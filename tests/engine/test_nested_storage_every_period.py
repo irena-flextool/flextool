@@ -16,7 +16,7 @@ import pytest
 
 from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds
-from tests.engine._unit_db import b64, build, make_db, run, utf8
+from tests.engine._unit_db import b64, build, inactive, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -76,6 +76,46 @@ def test_fix_usage_in_every_period(tmp_path_factory) -> None:
     caps = {k: hi for k, (_lo, hi) in _rows(steps["dp"], "node_storage_usage_fix_le").items()}
     assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
                     "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
+
+
+_NO_LOSSES = "no_losses_no_variable_cost"
+
+
+@pytest.mark.parametrize("battery", [
+    pytest.param(("regular", "west", "battery"), id="regular", marks=pytest.mark.nightly_heavy),
+    pytest.param((_NO_LOSSES, "west", "battery"), id="lossless"),
+    pytest.param((_NO_LOSSES, "battery", "west"), id="lossless_from_the_battery"),
+    pytest.param(None, id="built_in")])
+def test_fix_usage_counts_charge_and_discharge(tmp_path_factory, battery) -> None:
+    """The planned usage is discharge less charge, also where one variable is both: over a lossless connection written
+    either way, and for a storage with *round_trip_simultaneous_allowed* and efficiency 1.
+
+    west needs 10 MWh at t0002 and 15 at t0004; coal runs at t0001 and t0003 only.  So the full battery of 20 MWh gives 10,
+    takes 5 at t0003 and gives 15.  Rolls of 3 h (jump 2 h): roll 0 may use 10 by the end of p2020 and must have taken 5 by
+    t0003, roll 1 may use −5 + 15 = 10.  Every solve buys the 5 MWh at 50 CUR/MWh, in one of the two hours of p2025, so for
+    4 380 h a year over 5 years: 5 475 000.  Before: caps 0, −5, −5 or 10, 0, 15."""
+    vals = [v for v in _values("fix_usage", rolling=True) if v[0] != "connection" and v[2] != "inflow"]
+    off = {f"t{i:04d}": float(i not in (2, 4)) for i in range(1, 73)}
+    vals += [["node", "west", "inflow", b64_map({t: {"t0002": -10.0, "t0004": -15.0}.get(t, 0.0) for t in off}, "time")],
+             ["unit", "coal_plant", "availability", b64_map(off, "time")]]
+    chain, ents = _CHAIN, list(_ENTITIES)
+    if battery is None:
+        chain, state = ["init", "west", "coal", "battery_round_trip"], "battery_built_in|state"
+        vals = [[c, "battery_built_in", *rest] if c == "storage" else [c, e, *rest] for c, e, *rest in vals]
+        vals += [["storage", "battery_built_in", p, b64(v)] for p, v in (
+            ("storage_method", "round_trip_simultaneous_allowed"), ("efficiency", 1.0), ("unit_size_flow", 20.0),
+            ("storage_binding_method", "bind_forward_only"))]
+    else:
+        (method, *nodes), state = battery, "battery"
+        ents += [["connection", "line", None], ["connection__node__node", ["line", *nodes], None]]
+        vals += [inactive("connection", "battery_inverter"), ["connection", "line", "transfer_method", b64(method)],
+                 ["connection", "line", "existing", b64(20.0)], ["connection", "line", "efficiency", b64(1.0)]]
+    url, scen = make_db(tmp_path_factory, alt="nse_net", values=vals, base_chain=chain, entities=ents)
+    steps = run(tmp_path_factory, url, scen)
+    caps = {k.split("[")[1].rstrip("]").split(",", 1)[1]: hi for name in ("dp_roll_0", "dp_roll_1") for k, (_lo, hi)
+            in row_bounds(build(steps[name].flex_data), "node_storage_usage_fix_le", f"{state},").items()}
+    assert caps == pytest.approx({"p2020,t0002": 10.0, "p2025,t0003": -5.0, "p2025,t0004": 10.0})
+    assert [s.solution.obj for s in steps.values()] == pytest.approx([5 * 50 * 4380 * 5.0] * 3)
 
 
 def test_fix_quantity_at_a_period_end_inside_a_roll(tmp_path_factory) -> None:

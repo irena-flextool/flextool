@@ -3,16 +3,16 @@ WHOLE built capacity (existing + invested − divested).
 
 FlexTool semantics:
 
-* ``capacity_max_coeff`` / ``capacity_min_coeff`` — fraction of the unit's
+* ``max_share_of_capacity`` / ``min_share_of_min_load`` — fraction of the unit's
   capacity available to (imposed on) the edge.  ``0`` is a ZERO cap.
 * ``conversion_flow_coeff = 0`` — the edge leaves the conversion equation
   and every per-edge capacity / ramp / min-load constraint (the
   hydro-pass-through pattern): it is uncapped.
-* Capacity multipliers (``capacity_max_coeff``, ``availability``, ramp
+* Capacity multipliers (``max_share_of_capacity``, ``availability``, ramp
   speed) scale ``existing + Σ invest − Σ divest`` — the .mod's
   ``v_flow ≤ coef · availability · (existing + invest − divest)``.  They
   used to multiply only the existing part, so an output with
-  ``capacity_max_coeff = 0.2`` on a unit investing 900 MW could deliver
+  ``max_share_of_capacity = 0.2`` on a unit investing 900 MW could deliver
   900 MW instead of 180 MW.
 * ``invest_retire_no_limit`` lifts every investment limit, exactly like
   ``invest_no_limit``.
@@ -78,13 +78,13 @@ def _const(series: pl.Series, value: float, **kw) -> None:
     assert series.to_list() == pytest.approx([value] * series.len(), **kw)
 
 
-# ── capacity_max_coeff with investment ──────────────────────────────────
+# ── max_share_of_capacity with investment ──────────────────────────────────
 WEST = 600.0
 HEAT = 300.0
 
 
 def test_indirect_output_coeff_scales_invested_capacity(tmp_path_factory):
-    """Greenfield CHP, ``capacity_max_coeff = 0.2`` on the heat output:
+    """Greenfield CHP, ``max_share_of_capacity = 0.2`` on the heat output:
     300 MW of heat needs 300 / 0.2 = 1500 MW BUILT (the west output and
     the output sum fit inside it).  With the coefficient applied only to
     the existing part, 900 MW of investment delivered 900 MW of heat."""
@@ -93,7 +93,7 @@ def test_indirect_output_coeff_scales_invested_capacity(tmp_path_factory):
                   values=no_ratio_constraint() + _greenfield(CHP) + [
                       demand("west", WEST), demand("heat", HEAT),
                       ["unit__outputNode", [CHP, "heat"],
-                       "capacity_max_coeff", b64(0.2, "float")]])
+                       "max_share_of_capacity", b64(0.2, "float")]])
     assert _invested(step, CHP) == pytest.approx(HEAT / 0.2, rel=1e-6)
     _const(_flow(step, CHP, CHP, "heat"), HEAT, rel=1e-6)
     _const(_flow(step, CHP, CHP, "west"), WEST, rel=1e-6)
@@ -101,14 +101,14 @@ def test_indirect_output_coeff_scales_invested_capacity(tmp_path_factory):
 
 def test_indirect_output_zero_coeff_is_zero_cap_with_investment(
         tmp_path_factory):
-    """``capacity_max_coeff = 0`` is a ZERO cap, also on invested
+    """``max_share_of_capacity = 0`` is a ZERO cap, also on invested
     capacity: no heat, investment sized for west only."""
     step = solve(tmp_path_factory, alt="capcoef_chp_zero_invest",
                   base_chain=CHP_CHAIN,
                   values=no_ratio_constraint() + _greenfield(CHP) + [
                       demand("west", WEST), demand("heat", HEAT),
                       ["unit__outputNode", [CHP, "heat"],
-                       "capacity_max_coeff", b64(0.0, "float")]])
+                       "max_share_of_capacity", b64(0.0, "float")]])
     assert _invested(step, CHP) == pytest.approx(WEST, rel=1e-6)
     _const(_flow(step, CHP, CHP, "heat"), 0.0, abs=1e-6)
     _const(_flow(step, CHP, CHP, "west"), WEST, rel=1e-6)
@@ -116,27 +116,27 @@ def test_indirect_output_zero_coeff_is_zero_cap_with_investment(
 
 def test_indirect_output_zero_coeff_is_zero_cap_in_dispatch(
         tmp_path_factory):
-    """Existing 1000 MW CHP, ``capacity_max_coeff = 0`` on heat: the heat
+    """Existing 1000 MW CHP, ``max_share_of_capacity = 0`` on heat: the heat
     output is pinned to zero (it used to be treated as uncapped)."""
     step = solve(tmp_path_factory, alt="capcoef_chp_zero_dispatch",
                   base_chain=CHP_CHAIN,
                   values=no_ratio_constraint() + [
                       demand("west", 700.0), demand("heat", 1000.0),
                       ["unit__outputNode", [CHP, "heat"],
-                       "capacity_max_coeff", b64(0.0, "float")]])
+                       "max_share_of_capacity", b64(0.0, "float")]])
     _const(_flow(step, CHP, CHP, "heat"), 0.0, abs=1e-6)
     _const(_flow(step, CHP, CHP, "west"), 700.0, rel=1e-6)
 
 
 def test_direct_output_coeff_scales_invested_capacity(tmp_path_factory):
-    """Direct unit (``coal_plant``), ``capacity_max_coeff = 0.2`` on its
+    """Direct unit (``coal_plant``), ``max_share_of_capacity = 0.2`` on its
     output: 600 MW needs 3000 MW built."""
     step = solve(tmp_path_factory, alt="capcoef_direct_invest",
                   base_chain=PLANT_CHAIN,
                   values=_greenfield(PLANT) + [
                       demand("west", WEST),
                       ["unit__outputNode", [PLANT, "west"],
-                       "capacity_max_coeff", b64(0.2, "float")]])
+                       "max_share_of_capacity", b64(0.2, "float")]])
     assert _invested(step, PLANT) == pytest.approx(WEST / 0.2, rel=1e-6)
     _const(_flow(step, PLANT, "coal_market", "west"), WEST, rel=1e-6)
 
@@ -233,7 +233,7 @@ def test_min_coeff_floor_scales_with_invested_capacity(tmp_path_factory):
     serving a flat 600 MW with one 100 MW dip.  A prohibitive startup cost
     keeps the whole built capacity online, so in the dip the unit floor
     ``v_online · min_load`` binds at 0.4 · 600 = 240 MW — the floor follows
-    the INVESTED capacity.  (``capacity_min_coeff`` no longer scales the
+    the INVESTED capacity.  (``min_share_of_min_load`` no longer scales the
     unit floor; this test used to lower it with 0.8 on the output.)"""
     dip = "t0010"
     step = solve(tmp_path_factory, alt="mincoef_invest",
@@ -272,9 +272,9 @@ def test_ramp_limit_follows_invested_capacity(tmp_path_factory):
                                                    rel=1e-6)
 
 
-def test_ramp_limit_scales_with_capacity_max_coeff(tmp_path_factory):
+def test_ramp_limit_scales_with_max_share_of_capacity(tmp_path_factory):
     """Existing 1000 MW ``coal_plant`` with ``ramp_speed_up = 0.001``
-    (0.06 of capacity per hour) and ``capacity_max_coeff = 0.5``: the
+    (0.06 of capacity per hour) and ``max_share_of_capacity = 0.5``: the
     hourly increase is capped at 0.001 · 60 · 0.5 · 1000 = 30 MW and the
     demand series (rising by up to 44 MW/h) makes it bind."""
     step = solve(tmp_path_factory, alt="ramp_coef",
@@ -282,7 +282,7 @@ def test_ramp_limit_scales_with_capacity_max_coeff(tmp_path_factory):
                   values=[
                       ["unit", PLANT, "existing", b64(1000.0, "float")],
                       ["unit__outputNode", [PLANT, "west"],
-                       "capacity_max_coeff", b64(0.5, "float")]])
+                       "max_share_of_capacity", b64(0.5, "float")]])
     flow = _flow(step, PLANT, "coal_market", "west")
     steps = flow.to_list()
     # between consecutive steps (the first step has no predecessor).

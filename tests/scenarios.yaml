@@ -116,9 +116,9 @@
     - unit__inputNode__dt.csv
     - costs__dt.csv
 
-# Extraction CHP with conversion_flow_coeff / capacity_max_coeff
+# Extraction CHP with conversion_flow_coeff / max_share_of_capacity
 # split.  efficiency = 0.9, flow_coef {elec: 2, heat: 0.2},
-# capacity_max_coeff {elec: 0.8, heat: 1.0}. The backpressure fix
+# max_share_of_capacity {elec: 0.8, heat: 1.0}. The backpressure fix
 # constraint is deactivated so the model has extraction freedom. The
 # golden captures dispatch shares in the operating envelope; a
 # regression that re-introduces conversion_flow_coeff into maxFlow
@@ -958,7 +958,7 @@
   group: combined
   csvs:
     - group_CO2__d.csv
-    - group_CO2_price_period__d.csv
+    - group_CO2_price_annual__d.csv
     - costs_discounted.csv
     - summary_solve.csv
   # Cap 3.0e6 t/a does not bind: 4 x 5 x 131.4 = 2628.0.
@@ -969,7 +969,7 @@
   group: combined
   csvs:
     - group_CO2__d.csv
-    - group_CO2_price_period__d.csv
+    - group_CO2_price_annual__d.csv
     - costs_discounted.csv
     - summary_solve.csv
   # Caps 2.0, 1.8, 1.6, 1.4 Mt/a all bind: 5 x (4 x 210.24 - 35.294118 x 6.8)
@@ -981,7 +981,7 @@
   group: combined
   csvs:
     - group_CO2__d.csv
-    - group_CO2_price_period__d.csv
+    - group_CO2_price_annual__d.csv
     - costs_discounted.csv
     - summary_solve.csv
   # Caps 2.0, 1.5, 1.0, 0.5 Mt/a all bind: 5 x (4 x 210.24 - 35.294118 x 5.0)

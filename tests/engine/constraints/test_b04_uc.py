@@ -248,10 +248,10 @@ def test_uptime_downtime_invest_interaction(toy_uc_3t):
 
 
 # ---------------------------------------------------------------------------
-# B4.13 — the min-load floor is per unit; capacity_min_coeff has no effect on a unit with one output.
+# B4.13 — the min-load floor is per unit; min_share_of_min_load has no effect on a unit with one output.
 
-def test_capacity_min_coeff_has_no_effect_on_a_unit_with_one_output(toy_uc_3t):
-    """``capacity_min_coeff`` restricts how a unit with two or more outputs splits its minimum load between them (an
+def test_min_share_of_min_load_has_no_effect_on_a_unit_with_one_output(toy_uc_3t):
+    """``min_share_of_min_load`` restricts how a unit with two or more outputs splits its minimum load between them (an
     extra floor on one output, ``minFlow_output_floor``).  A unit with one output has nothing to split: the coefficient
     adds no row and does not scale the unit's floor, ``v_flow ≥ v_online · min_load`` (``minFlow_minload``, one row per
     ``(p, d, t)``).
@@ -284,11 +284,11 @@ def test_capacity_min_coeff_has_no_effect_on_a_unit_with_one_output(toy_uc_3t):
     vf0 = sol0.value("v_flow").sort(["d", "t"])["value"].to_list()
     assert all(v == pytest.approx(0.4, rel=1e-6) for v in vf0), vf0
 
-    # capacity_min_coeff = 0.5 on (u, n): the same rows and the same flow.
+    # min_share_of_min_load = 0.5 on (u, n): the same rows and the same flow.
     coef = Param(("p", "sink"),
         pl.DataFrame({"p": ["u"], "sink": ["n"], "value": [0.5]}))
     capped = dataclasses.replace(d, p_inflow=p_inflow, p_penalty_down=p_pen_dn,
-                                 p_process_sink_min_capacity_coef=coef)
+                                 p_process_sink_min_share_of_min_load=coef)
     pb1, sol1 = _solve(capped)
     assert sol1.optimal
     assert not any(n.startswith("minFlow_output_floor")

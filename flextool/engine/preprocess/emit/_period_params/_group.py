@@ -46,7 +46,7 @@ from flextool.engine.preprocess.emit._vectorize import (
 
 # flextool_base.dat L196-201 — group period param taxonomies.
 _GROUP_PERIOD_PARAM: frozenset[str] = frozenset((
-    "capacity_margin_absolute", "capacity_margin_relative", "co2_price", "co2_max_period", "co2_max_total",
+    "capacity_margin_absolute", "capacity_margin_relative", "co2_price", "co2_max_annual", "co2_max_cumulative",
     "inertia_limit", "invest_max_period", "invest_min_period",
     "max_cumulative_flow", "min_cumulative_flow", "non_synchronous_limit",
     "penalty_inertia", "penalty_non_synchronous",

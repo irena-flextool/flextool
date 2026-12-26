@@ -23,7 +23,7 @@ Units convert energy (or matter) from one form to another (e.g. open cycle gas t
   
       - the sum of the unit's output flows >= min_load * online capacity
       
-      The output flows are the ones that define the unit's capacity: all outputs with a non-zero `conversion_flow_coeff` (for a unit with one input and one output, its single flow; for a unit without outputs, its input). Inputs never have their own minimum: a unit with several inputs can run on any mix of them (use `input_share_min` to require a share of an input). The floor is not scaled by `availability`: availability derates the unit's capacity (the flow ≤ capacity × `availability`), so with an availability below `min_load` the unit can still be online with fewer units online (at most capacity × `availability` / `min_load`). `capacity_min_coeff` on an output does not lower this floor; to lower or switch off the minimum load, lower `min_load` (0 switches it off; no value means 0, so a unit with an online variable does not need a `min_load`). Downward reserve (and upward reserve at an input node, i.e. reduced consumption) offered by the unit cannot take its outputs below this floor (see [Reserves](reserves.md)).
+      The output flows are the ones that define the unit's capacity: all outputs with a non-zero `conversion_flow_coeff` (for a unit with one input and one output, its single flow; for a unit without outputs, its input). Inputs never have their own minimum: a unit with several inputs can run on any mix of them (use `input_share_min` to require a share of an input). The floor is not scaled by `availability`: availability derates the unit's capacity (the flow ≤ capacity × `availability`), so with an availability below `min_load` the unit can still be online with fewer units online (at most capacity × `availability` / `min_load`). `min_share_of_min_load` on an output does not lower this floor; to lower or switch off the minimum load, lower `min_load` (0 switches it off; no value means 0, so a unit with an online variable does not need a `min_load`). Downward reserve (and upward reserve at an input node, i.e. reduced consumption) offered by the unit cannot take its outputs below this floor (see [Reserves](reserves.md)).
 
 	- `efficiency_at_min_load` - [-] Output / input at minimum load, like `efficiency` (e.g. 0.4; may be above 1). Efficiency of a `min_load_efficiency` unit at its minimum load; the fuel use is linear between minimum load at this efficiency and full load at `efficiency`. Matters only for a unit with a `min_load` above 0 (with `min_load` 0 the unit uses `efficiency`). Without a value (or for the periods or timesteps a map leaves out) the unit uses `efficiency` at minimum load too, i.e. a flat curve as with *constant_efficiency*, while its minimum load still applies; a warning names such units. Constant, period, time or period+time.
 
@@ -190,29 +190,27 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
     **With a minimum-load section.** When the unit has a `min_load_efficiency` section and an output coefficient other than 1, `efficiency` and `efficiency_at_min_load` are no longer the unit's energy efficiencies. The section is per unit of native output capacity and is not weighted by the output coefficient. The full-load energy efficiency is then `sink_flow_coef / (sink_flow_coef·slope⁰ + section⁰)`.
 
-    **A zero coefficient.** `conversion_flow_coeff = 0` takes the edge out of every per-edge capacity, ramp and min-load constraint. This is the hydro pass-through pattern. The edge stays uncapped: a zero coefficient is not folded into the slope and section, which would divide by zero or make the input free. Only `max_flow_for_unconstrained_variables` (model, default 1 000 000) bounds such a flow, so tie it to another flow with a user constraint (`constraint_flow_coeff`), a flowGroup `max_instant_flow` / `max_cumulative_flow` or an *upper_limit* / *fixed* profile. FlexTool warns about a zero-coefficient flow with none of these (a flowGroup minimum does not tie it: it bounds only from below), about a unit with an input whose outputs all have coefficient 0 (it uses no input, its outputs are free), and about `capacity_max_coeff` / `capacity_min_coeff` on a zero-coefficient output (no effect).
+    **A zero coefficient.** `conversion_flow_coeff = 0` takes the edge out of every per-edge capacity, ramp and min-load constraint. This is the hydro pass-through pattern. The edge stays uncapped: a zero coefficient is not folded into the slope and section, which would divide by zero or make the input free. Only `max_flow_for_unconstrained_variables` (model, default 1 000 000) bounds such a flow, so tie it to another flow with a user constraint (`constraint_flow_coeff`), a flowGroup `max_instant_flow` / `max_cumulative_flow` or an *upper_limit* / *fixed* profile. FlexTool warns about a zero-coefficient flow with none of these (a flowGroup minimum does not tie it: it bounds only from below), about a unit with an input whose outputs all have coefficient 0 (it uses no input, its outputs are free), and about `max_share_of_capacity` / `min_share_of_min_load` on a zero-coefficient output (no effect).
 
-- `capacity_max_coeff` (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.
+- `max_share_of_capacity` (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.
 
-    **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `capacity_max_coeff` adds a cap on each output. On a unit with one output it is the share of the capacity that the unit can use. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.
+    **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `max_share_of_capacity` adds a cap on each output. On a unit with one output it is the share of the capacity that the unit can use. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.
 
     **Where it applies.** In `maxFlow`, in `maxToSource` (reverse direction of a 2-way unit), in `minToSink_1var` (reverse-direction cap of a 2-way unit with one flow variable), in the online flow cap and in the ramp constraints, up and down. The ramp limit always scales with the capacity ceiling.
 
-- `capacity_min_coeff` (unit--outputNode) - [factor 0..1, default 0] Optional extra floor on this output of a unit with several outputs. Constant.
+- `min_share_of_min_load` (unit--outputNode) - [factor 0..1, default 0] Optional extra floor on this output of a unit with several outputs. Constant.
 
-    While the unit is online, `output >= capacity_min_coeff × min_load × online capacity`. The unit's own `min_load` applies once to the sum of its outputs and is not scaled by this coefficient. The coefficient restricts how the unit splits its output between two or more outputs, so it has no effect on a unit with one output. The default 0 means no separate floor on this output. Downward reserve on this output cannot take it below the floor.
+    While the unit is online, `output >= min_share_of_min_load × min_load × online capacity`. The unit's own `min_load` applies once to the sum of its outputs and is not scaled by this share. The share restricts how the unit splits its output between two or more outputs, so it has no effect on a unit with one output. The default 0 means no separate floor on this output. Downward reserve on this output cannot take it below the floor.
 
 - `input_share_max` (unit--inputNode) - [factor, default 1] The largest share of the unit's full-load input energy that this input may supply. Input energy is the flow × `conversion_flow_coeff`. Constant.
 
-    **The limit.** The input flow is limited to `input_share_max × availability × capacity × L`. `L` is the input flow that runs the unit at full output from this input alone: `L = (slope × W + section) / conversion_flow_coeff_input`. `W` is the largest output-side input energy per unit of capacity that the outputs can demand. To find it, fill the outputs in descending `conversion_flow_coeff` order, each up to its `capacity_max_coeff`, until their sum reaches the capacity. Then `W = Σ conversion_flow_coeff × fill`.
+    **The limit.** The input flow is limited to `input_share_max × availability × capacity × L`. `L` is the input flow that runs the unit at full output from this input alone: `L = (slope × W + section) / conversion_flow_coeff_input`. `W` is the largest output-side input energy per unit of capacity that the outputs can demand. To find it, fill the outputs in descending `conversion_flow_coeff` order, each up to its `max_share_of_capacity`, until their sum reaches the capacity. Then `W = Σ conversion_flow_coeff × fill`.
 
     **Choosing a value.** The default 1 lets this input alone run the unit at full output, so there is no real limit. Values above 1 act like 1. With two inputs at 0.6 each, neither can run the unit at full output alone, but together they can. An input with lower energy content needs no smaller share: its `conversion_flow_coeff` already raises its flow limit.
 
     **How it enters the model.** When the unit has no investment or retirement in the solve, the limit is a bound on the flow variable. Otherwise it scales with the invested and retired capacity in `maxFlow`. The source-side ramp limits scale with the same input limit. Inputs with `conversion_flow_coeff = 0` are not limited.
 
-    **Units with one input and one output, or no output.** On a direct-conversion unit an `input_share_max` you set caps the flow at `input_share_max × capacity`. If the output has a `capacity_max_coeff`, the smaller of the two applies. On a unit without outputs, it is the share of the unit's capacity available to the input.
-
-    **Older databases.** This parameter used to be `capacity_max_coeff` on unit--inputNode. Migration renames it.
+    **Units with one input and one output, or no output.** On a direct-conversion unit an `input_share_max` you set caps the flow at `input_share_max × capacity`. If the output has a `max_share_of_capacity`, the smaller of the two applies. On a unit without outputs, it is the share of the unit's capacity available to the input.
 
 - `input_share_min` (unit--inputNode) - [factor 0..1, default 0] While the unit runs, the smallest share of its *current* input energy that this input must supply. Constant.
 
@@ -222,7 +220,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
     **Errors and warnings.** These are errors: a share above the same input's `input_share_max`, a share outside 0..1, shares of a unit's inputs that sum above 1, and a share on a unit that has an input with a negative `conversion_flow_coeff`. The share has no effect on an input with `conversion_flow_coeff = 0` or on a unit with a single input; FlexTool gives a warning.
 
-    **Older databases.** Migration renamed the old `capacity_min_coeff` on unit--inputNode to `input_share_min`. It deleted the stored values, because they had a different meaning. Set the share again if you used the old parameter.
+    **Databases from before FlexTool 4.1.0.** The upgrade deleted the values of the parameter that this one replaced, because they had a different meaning. Set the share again if you used it.
 
 - `other_operational_cost` - [CUR/MWh] Other operational variable costs for energy flows. Constant, period, time, period+time or stochastic time.
 - `inertia_constant` - [MWs/MW] Inertia constant of the unit at this node. Constant.
@@ -240,7 +238,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
     **Interactions.** A start-up from zero pays both `startup_cost` and the ramp cost of the flow it adds. A `conversion_flow_coeff` of 0 removes the ramp limit of the flow but not its ramp cost. Reserves are not charged. With a ramp cost, the price at a node where a ramp-costed unit sets the price and its flow does not change is not unique: it can lie up to 2 × `ramp_cost` / step duration [CUR/MWh] above or below that unit's marginal cost. A negative `ramp_cost` is an error.
 - `ramp_speed_up` - [share of capacity per minute] Maximum ramp up speed, as a share of capacity per minute. Needs `ramp_method` `ramp_limit` or `both`. Constant. Without a value there is no limit in that direction (a unit may limit only its ramp up, or only its ramp down). The speed must be above 0: a negative speed, or 0 with `ramp_method` `ramp_limit` or `both`, stops the run with an input error.
 
-    **The limit.** Between two consecutive time steps the flow may rise by at most `ramp_speed_up × 60 × (average duration of the two steps in hours) × capacity`. The capacity is that of the side: `capacity_max_coeff` × capacity on an output, the input limit of `input_share_max` on an input. A speed of 1/60 or more on hourly steps never binds within a period.
+    **The limit.** Between two consecutive time steps the flow may rise by at most `ramp_speed_up × 60 × (average duration of the two steps in hours) × capacity`. The capacity is that of the side: `max_share_of_capacity` × capacity on an output, the input limit of `input_share_max` on an input. A speed of 1/60 or more on hourly steps never binds within a period.
 
     **Coarse time steps.** Time steps aggregated with a solve's `new_stepduration` ramp from each other as consecutive steps. A unit or connection between coarse nodes (a group's `new_stepduration`) ramps between its coarse steps, with their durations. With 24-h steps, a speed of 1/1440 or more never binds within a period.
 
@@ -271,7 +269,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
 <div class="coeff-patterns" markdown>
 
-| case | conversion_flow_coeff | capacity_max_coeff / input_share_max | capacity_min_coeff / input_share_min |
+| case | conversion_flow_coeff | max_share_of_capacity / input_share_max | min_share_of_min_load / input_share_min |
 |---|---|---|---|
 | standard unit, 1 source + 1 sink | 1 (default) | 1 (default) | 0 (default; the unit's `min_load` applies to its output) |
 | hydro pass-through (water sink on hydro plant) | 0 (tie the flow with a user constraint) | any (skipped) | any (skipped) |
@@ -284,7 +282,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 </div>
 
 !!! note "Output coefficients do not change the caps"
-    On a unit--outputNode, `conversion_flow_coeff` acts only in the efficiency (conversion) equation. The node balance gets the flow itself. The capacity caps come from `capacity_max_coeff`. The floors come from the unit's `min_load` (on the sum of its outputs) and, on a unit with two or more outputs, the optional `capacity_min_coeff` of each output.
+    On a unit--outputNode, `conversion_flow_coeff` acts only in the efficiency (conversion) equation. The node balance gets the flow itself. The capacity caps come from `max_share_of_capacity`. The floors come from the unit's `min_load` (on the sum of its outputs) and, on a unit with two or more outputs, the optional `min_share_of_min_load` of each output.
 
 ## Units constrained by profiles
 

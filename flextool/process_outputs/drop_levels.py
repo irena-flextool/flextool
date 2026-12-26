@@ -34,7 +34,7 @@ _V_DROP = [
     # the max-side totals, not per (entity/group, period).
     'dual_minInvest_period', 'dual_minCumulative',
     'dual_minInvestGroup_period', 'dual_minInvestGroup_cumulative',
-    # dual_co2_max_period and dual_co2_max_total have their own hour-weighted
+    # dual_co2_max_annual and dual_co2_max_cumulative have their own hour-weighted
     # reduction below (Q22) -- a period that straddles several rolling windows needs an
     # average over the rolls that realize it, not "last roll wins".
 ]
@@ -283,7 +283,7 @@ def _drop_unrealized_forecast_periods(par: SimpleNamespace, s: SimpleNamespace, 
 def _co2_price_weighted(
     v_dual: pd.DataFrame, step_duration: pd.Series, dt_realize_dispatch: pd.MultiIndex,
 ) -> pd.DataFrame:
-    """Hour-weighted average of ``dual_co2_max_period`` or ``dual_co2_max_total`` across rolls (Q22).
+    """Hour-weighted average of ``dual_co2_max_annual`` or ``dual_co2_max_cumulative`` across rolls (Q22).
 
     A period that straddles several rolling windows (the roll boundary
     falls inside the period, not at its edge) gets one dual per roll that
@@ -353,11 +353,11 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     # trade: each roll's realized part of the period's purchase, added up (_trade_realized).
     v.trade = _trade_realized(v.trade)
 
-    # dual_co2_max_period, dual_co2_max_total (Q22): hour-weighted average across rolls instead
+    # dual_co2_max_annual, dual_co2_max_cumulative (Q22): hour-weighted average across rolls instead
     # of the plain keep='last' dedup above -- see _co2_price_weighted.
     # par.step_duration / s.dt_realize_dispatch are still solve-indexed here
     # (their own drops happen further down).
-    for attr in ('dual_co2_max_period', 'dual_co2_max_total'):
+    for attr in ('dual_co2_max_annual', 'dual_co2_max_cumulative'):
         setattr(v, attr, _co2_price_weighted(getattr(v, attr), par.step_duration, s.dt_realize_dispatch))
 
     # Solve-only indexes (``dual_maxInvest_total`` became solve-only when its reader

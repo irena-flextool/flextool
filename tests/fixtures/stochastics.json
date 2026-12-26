@@ -1064,42 +1064,42 @@
     [
       "co2_methods",
       [
-        "InBlcmlvZCI=",
+        "ImFubnVhbCI=",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InRvdGFsIg==",
+        "ImN1bXVsYXRpdmUi",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InByaWNlX3BlcmlvZCI=",
+        "InByaWNlX2FubnVhbCI=",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InByaWNlX3RvdGFsIg==",
+        "InByaWNlX2N1bXVsYXRpdmUi",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InBlcmlvZF90b3RhbCI=",
+        "ImFubnVhbF9jdW11bGF0aXZlIg==",
         "str"
       ]
     ],
     [
       "co2_methods",
       [
-        "InByaWNlX3BlcmlvZF90b3RhbCI=",
+        "InByaWNlX2FubnVhbF9jdW11bGF0aXZlIg==",
         "str"
       ]
     ],
@@ -3276,6 +3276,28 @@
     ],
     [
       "group",
+      "co2_max_annual",
+      [
+        null,
+        null
+      ],
+      null,
+      "[tCO2/a] Largest annual CO2 emissions of the group in each period.\n- **Works only** with a `co2_method` that has `annual`.\n- A rolling solve **splits** it over its rolls by `co2_max_nested_method`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
+      "emission"
+    ],
+    [
+      "group",
+      "co2_max_cumulative",
+      [
+        null,
+        null
+      ],
+      null,
+      "[tCO2] Largest CO2 emissions of the group over all the periods that the scenario solves.\n- **Works only** with a `co2_method` that has `cumulative`.\n- Each period counts its annual emissions times its **`years_represented`**.\n- Solves **share** the limit by years, and what is unused moves on.\n- Per period, it is the total **up to its end**, and `inf` means no limit there.\n- Constant or period.",
+      "emission"
+    ],
+    [
+      "group",
       "co2_max_nested_method",
       [
         "ImV2ZW5seV9vdmVyX3RpbWUi",
@@ -3287,35 +3309,13 @@
     ],
     [
       "group",
-      "co2_max_period",
-      [
-        null,
-        null
-      ],
-      null,
-      "[tCO2/a] Largest annual CO2 emissions of the group in each period.\n- **Works only** with a `co2_method` that has `period`.\n- A rolling solve **splits** it over its rolls by `co2_max_nested_method`.\n- `inf` means **no limit** in that period.\n- Constant or period.",
-      "emission"
-    ],
-    [
-      "group",
-      "co2_max_total",
-      [
-        null,
-        null
-      ],
-      null,
-      "[tCO2] Largest CO2 emissions of the group over all the periods that the scenario solves.\n- **Works only** with a `co2_method` that has `total`.\n- Each period counts its annual emissions times its **`years_represented`**.\n- Solves **share** the limit by years, and what is unused moves on.\n- Per period, it is the total **up to its end**, and `inf` means no limit there.\n- Constant or period.",
-      "emission"
-    ],
-    [
-      "group",
       "co2_method",
       [
         "Im5vbmUi",
         "str"
       ],
       "co2_methods",
-      "[choice] Which CO2 price and limits apply to the group's emissions.\n- `none` (default): the group has **no** CO2 price or limit.\n- `price`: the emissions pay **`co2_price`**.\n- `period`: the emissions stay within **`co2_max_period`**.\n- `total`: the emissions stay within **`co2_max_total`**.\n- `price_period`, `price_total`, `period_total`, `price_period_total`: the **combinations** of these.",
+      "[choice] Which CO2 price and limits apply to the group's emissions.\n- `none` (default): the group has **no** CO2 price or limit.\n- `price`: the emissions pay **`co2_price`**.\n- `annual`: the emissions of a year stay within **`co2_max_annual`** in each period.\n- `cumulative`: the emissions of all solved periods stay within **`co2_max_cumulative`**.\n- `price_annual`, `price_cumulative`, `annual_cumulative`, `price_annual_cumulative`: the **combinations** of these.",
       "emission"
     ],
     [
@@ -3364,24 +3364,24 @@
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       [
         null,
         null
       ],
       null,
-      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_period`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.",
+      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_annual`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.",
       "emission"
     ],
     [
       "group",
-      "fee_above_co2_max_total",
+      "fee_above_co2_max_cumulative",
       [
         null,
         null
       ],
       null,
-      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_total`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, or a ladder: a map over tier of price and quantity.",
+      "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_cumulative`, instead of a hard cap.\n- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n- The CO2 price of the cap is **at most** the fee.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, or a ladder: a map over tier of price and quantity.",
       "emission"
     ],
     [
@@ -5960,28 +5960,6 @@
     ],
     [
       "unit__outputNode",
-      "capacity_max_coeff",
-      [
-        "MS4w",
-        "float"
-      ],
-      null,
-      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
-      "basics"
-    ],
-    [
-      "unit__outputNode",
-      "capacity_min_coeff",
-      [
-        "MC4w",
-        "float"
-      ],
-      null,
-      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
-      "basics"
-    ],
-    [
-      "unit__outputNode",
       "constraint_flow_coeff",
       [
         null,
@@ -6023,6 +6001,28 @@
       "yes_no",
       "[yes/no] Whether the unit's flow at this node counts as non-synchronous generation.\n- It counts in the **non-synchronous limit** of the node's groups.",
       "network"
+    ],
+    [
+      "unit__outputNode",
+      "max_share_of_capacity",
+      [
+        "MS4w",
+        "float"
+      ],
+      null,
+      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__outputNode",
+      "min_share_of_min_load",
+      [
+        "MC4w",
+        "float"
+      ],
+      null,
+      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
+      "basics"
     ],
     [
       "unit__outputNode",
@@ -6941,33 +6941,33 @@
     ],
     [
       "group",
+      "co2_max_annual",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "co2_max_annual",
+      "map",
+      1
+    ],
+    [
+      "group",
+      "co2_max_cumulative",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "co2_max_cumulative",
+      "map",
+      1
+    ],
+    [
+      "group",
       "co2_max_nested_method",
       "str",
       0
-    ],
-    [
-      "group",
-      "co2_max_period",
-      "float",
-      0
-    ],
-    [
-      "group",
-      "co2_max_period",
-      "map",
-      1
-    ],
-    [
-      "group",
-      "co2_max_total",
-      "float",
-      0
-    ],
-    [
-      "group",
-      "co2_max_total",
-      "map",
-      1
     ],
     [
       "group",
@@ -7025,37 +7025,37 @@
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "float",
       0
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "map",
       1
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "map",
       2
     ],
     [
       "group",
-      "fee_above_co2_max_period",
+      "fee_above_co2_max_annual",
       "map",
       3
     ],
     [
       "group",
-      "fee_above_co2_max_total",
+      "fee_above_co2_max_cumulative",
       "float",
       0
     ],
     [
       "group",
-      "fee_above_co2_max_total",
+      "fee_above_co2_max_cumulative",
       "map",
       2
     ],
@@ -9215,18 +9215,6 @@
     ],
     [
       "unit__outputNode",
-      "capacity_max_coeff",
-      "float",
-      0
-    ],
-    [
-      "unit__outputNode",
-      "capacity_min_coeff",
-      "float",
-      0
-    ],
-    [
-      "unit__outputNode",
       "constraint_flow_coeff",
       "map",
       1
@@ -9247,6 +9235,18 @@
       "unit__outputNode",
       "is_non_synchronous",
       "str",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "max_share_of_capacity",
+      "float",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "min_share_of_min_load",
+      "float",
       0
     ],
     [

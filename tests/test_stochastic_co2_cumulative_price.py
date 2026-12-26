@@ -1,14 +1,14 @@
-"""The total CO2 price of a stochastic solve (item 183).
+"""The cumulative CO2 price of a stochastic solve (item 183).
 
 A stochastic solve with several scenario paths has one cumulative CO2 cap row per path
-(``co2_max_total_path[g, D, leaf]``, each with the whole budget and only its own path's emissions) instead of the
-one ``co2_max_total[g, D]`` row of a deterministic solve, and the output used to read only the latter:
-``co2_price_total_d_g`` was missing.  It is now the price of one more tonne of the budget: one tonne more raises
+(``co2_max_cumulative_path[g, D, leaf]``, each with the whole budget and only its own path's emissions) instead of the
+one ``co2_max_cumulative[g, D]`` row of a deterministic solve, and the output used to read only the latter:
+``co2_price_cumulative_d_g`` was missing.  It is now the price of one more tonne of the budget: one tonne more raises
 every path's row, so the price is the sum of the path duals (each carries its path's branch weight).
 
 Oracle (relational, independent of the new code): a stochastic solve whose two forecasts (weights 1 : 3) are
 identical is the deterministic solve twice over, weighted 0.25 / 0.75 — the same dispatch, the same objective,
-and so the same marginal value of the budget.  Its ``co2_price_total_d_g`` must equal the deterministic solve's
+and so the same marginal value of the budget.  Its ``co2_price_cumulative_d_g`` must equal the deterministic solve's
 (60 CUR/t, below), and each path's raw dual must be its
 branch weight times the deterministic dual (the weighted-copies identity, which also pins that the paths are
 summed, not averaged or taken from one path).
@@ -77,8 +77,8 @@ def _fixture(tmp: Path) -> Path:
         ["node", "gas_node", "node_type", b64("commodity", "str"), "co2"],
         ["commodity", "gas", "price", b64(10.0, "float"), "co2"],
         ["commodity", "gas", "co2_content", b64(0.5, "float"), "co2"],
-        ["group", GROUP, "co2_method", b64("total", "str"), "co2"],
-        ["group", GROUP, "co2_max_total", b64(CAP, "float"), "co2"],
+        ["group", GROUP, "co2_method", b64("cumulative", "str"), "co2"],
+        ["group", GROUP, "co2_max_cumulative", b64(CAP, "float"), "co2"],
     ]
     # det = the same model without the fan; its p2040 wind is the forecasts' plain 0.85 profile.
     data["alternatives"].append(["plain", "The forecasts' plain wind profile, no fan"])
@@ -98,7 +98,7 @@ def _fixture(tmp: Path) -> Path:
 
 
 def _run(url: str, scenario: str, wf: Path, solver_config_dir: Path) -> "tuple[pd.DataFrame, Solution]":
-    """Run ``scenario`` through the full output pipeline; ``co2_price_total_d_g`` and the solution."""
+    """Run ``scenario`` through the full output pipeline; ``co2_price_cumulative_d_g`` and the solution."""
     import os
 
     os.chdir(wf)
@@ -116,14 +116,14 @@ def _run(url: str, scenario: str, wf: Path, solver_config_dir: Path) -> "tuple[p
         flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider(),
     )
-    # co2_price_total_d_g is written as group_CO2_price_total__d (default_plots.yaml).
-    price = pd.read_csv(wf / "output_csv" / scenario / "group_CO2_price_total__d.csv").set_index("period")
+    # co2_price_cumulative_d_g is written as group_CO2_price_cumulative__d (default_plots.yaml).
+    price = pd.read_csv(wf / "output_csv" / scenario / "group_CO2_price_cumulative__d.csv").set_index("period")
     return price, last.solution
 
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory, test_solver_config_dir) -> dict:
-    tmp = tmp_path_factory.mktemp("co2_total_price")
+    tmp = tmp_path_factory.mktemp("cumulative_price")
     url = new_db(tmp / "stoch_co2_total.sqlite", _fixture(tmp))
     return {scen: _run(url, scen, tmp_path_factory.mktemp(scen), test_solver_config_dir)
             for scen in ("co2_det", "co2_stoch")}
@@ -132,11 +132,11 @@ def runs(tmp_path_factory, test_solver_config_dir) -> dict:
 @pytest.mark.slow
 @pytest.mark.solver
 def test_stochastic_total_co2_price_equals_the_deterministic_one(runs) -> None:
-    """Identical forecasts: the stochastic ``co2_price_total_d_g`` is the deterministic one, period by period."""
+    """Identical forecasts: the stochastic ``co2_price_cumulative_d_g`` is the deterministic one, period by period."""
     det, _ = runs["co2_det"]
     stoch, _ = runs["co2_stoch"]
     assert GROUP in det.columns and det[GROUP].abs().min() > 1.0   # the cap binds (positive price)
-    assert GROUP in stoch.columns, "no total CO2 price in the stochastic solve (item 183)"
+    assert GROUP in stoch.columns, "no cumulative CO2 price in the stochastic solve (item 183)"
     common = det.index.intersection(stoch.index)
     assert len(common) > 0
     for d in common:
@@ -151,8 +151,8 @@ def test_each_path_dual_is_its_branch_weight_times_the_deterministic_dual(runs) 
     price, det = runs["co2_det"]
     _, stoch = runs["co2_stoch"]
     assert price[GROUP].to_list() == pytest.approx([60.0] * len(price), rel=1e-6)
-    (det_dual,) = det.constraint_dual("co2_max_total")["dual"].to_list()
+    (det_dual,) = det.constraint_dual("co2_max_cumulative")["dual"].to_list()
     assert det_dual < 0.0                                       # a binding <= cap: negative dual
-    path = stoch.constraint_dual("co2_max_total_path")
+    path = stoch.constraint_dual("co2_max_cumulative_path")
     assert {key.split(",")[-1]: dual for key, dual in path.select("key", "dual").iter_rows()} == {
         leaf: pytest.approx(w * det_dual, rel=1e-6) for leaf, w in WEIGHTS.items()}

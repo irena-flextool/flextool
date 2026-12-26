@@ -304,6 +304,61 @@ def _attach_list_defaults(db, pending: list[tuple[object, str]]) -> None:
         db.update_parameter_definition(id=pdef_id, default_value=val, default_type=typ)
 
 
+def _rename_list_members(db, version: int, list_name: str, renames: dict[str, str]) -> None:
+    """Rename the members of value list *list_name* by *renames* ``{old member: new member}`` (no list: nothing).
+
+    Each member is renamed in place (its index, so the list order, is kept); when the new name is already a member
+    (a database built from the current template but stamped with an older version, or a member the user added), the
+    old member is removed instead (never a duplicate).  Every stored value, and a default, of every definition that
+    uses the list then reads the new name; each renamed stored value is printed.  Idempotent: a rerun finds the new
+    names.
+
+    A stored value and a default refer to their list member, so a value follows the in-place rename on its own and
+    is found by its old name only before it.  A default that still refers to the old member makes every later update
+    of its definition fail ("not in the list"), so it is cleared before the members change and set to the new name
+    after (:func:`_detach_list_defaults`, :func:`_attach_list_defaults`).
+    """
+    if not db.get_item("parameter_value_list", name=list_name):
+        return
+    pdefs = [d for d in db.get_items("parameter_definition") if d["parameter_value_list_name"] == list_name]
+    pending = _detach_list_defaults(db, list_name, renames)
+    renamed = []
+    for pdef in pdefs:
+        for pv in db.find_parameter_values(entity_class_name=pdef["entity_class_name"],
+                                           parameter_definition_name=pdef["name"]):
+            parsed = from_database(pv["value"], pv["type"])
+            if isinstance(parsed, str) and parsed in renames:
+                renamed.append(f"{pv['entity_class_name']} {'/'.join(pv['entity_byname'])} "
+                               f"{pdef['name']} [{pv['alternative_name']}]: {parsed} -> {renames[parsed]}")
+    items = db.get_items("list_value", parameter_value_list_name=list_name)
+    members = {x["parsed_value"] for x in items}
+    for item in sorted(items, key=lambda x: x["index"]):
+        new = renames.get(item["parsed_value"])
+        if new is None:
+            continue
+        if new in members:
+            db.remove_item("list_value", item["id"])
+        else:
+            val, typ = to_database(new)
+            db.update_list_value(id=item["id"], value=val, type=typ)
+            members.add(new)
+    for pdef in pdefs:
+        # A value of a removed old member (the new name was already a member) still reads the old name.
+        _rename_values(db, pdef["entity_class_name"], pdef["name"], renames)
+    _attach_list_defaults(db, pending)
+    if renamed:
+        print(f"v{version}: value names changed: " + ", ".join(renamed))
+
+
+def _rename_values(db, cls: str, name: str, renames: dict[str, str]) -> None:
+    """The stored text values of definition *cls*.*name* that *renames* ``{old: new}`` names, in every alternative."""
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        parsed = from_database(pv["value"], pv["type"])
+        if isinstance(parsed, str) and parsed in renames:
+            val, typ = to_database(renames[parsed])
+            db.update_parameter_value(id=pv["id"], value=val, type=typ)
+
+
 def remove_parameters_manual(db,obj_param_names):
     sq_def = db.object_parameter_definition_sq
     id_list = []
@@ -484,6 +539,13 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     # v86: the storage plan renames (v86.V86_RENAMES).
     (86, "storage", "storage_nested_fix_method", "storage", "storage_nested_method"),
     (86, "solve", "fix_storage_periods", "solve", "plans_to_lower_solve_periods"),
+    # v90: the names of the CO2 limits and of the shares of a unit's outputs.
+    (90, "group", "co2_max_period", "group", "co2_max_annual"),
+    (90, "group", "co2_max_total", "group", "co2_max_cumulative"),
+    (90, "group", "fee_above_co2_max_period", "group", "fee_above_co2_max_annual"),
+    (90, "group", "fee_above_co2_max_total", "group", "fee_above_co2_max_cumulative"),
+    (90, "unit__outputNode", "capacity_max_coeff", "unit__outputNode", "max_share_of_capacity"),
+    (90, "unit__outputNode", "capacity_min_coeff", "unit__outputNode", "min_share_of_min_load"),
 )
 
 #: The definition names a later step brings back after an earlier step removed or renamed them: (class, name) ->
@@ -500,6 +562,16 @@ _REUSED_DEFINITIONS: dict[tuple[str, str], tuple[int, tuple[tuple[str, str, bool
     ("model", "discount_offset_operations"): (82, (("model", "social_discount_rate", True),
                                                    ("model", "inflation_offset_operations", False))),
 }
+
+
+def renamed_to(cls: str, name: str) -> tuple[str, str]:
+    """The ``(class, name)`` that the definition *cls*.*name* of an older data version has now; its own when no step
+    renames it."""
+    key = (cls, name)
+    for _version, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
+        if (old_cls, old) == key:
+            key = (new_cls, new)
+    return key
 
 
 def _later_definition(db, version: int, cls: str, name: str) -> tuple[str, str] | None:
@@ -528,6 +600,19 @@ def _upsert_definition(db, version: int, cls: str, name: str, **fields) -> None:
         _already_applied(version, f"{cls}.{name} is {later[0]}.{later[1]}")
         return
     db.add_update_item("parameter_definition", entity_class_name=cls, name=name, **fields)
+
+
+def _not_renamed_later(db, version: int, rows: list) -> list:
+    """The definition rows *rows* ``[class, name, ...]`` that step *version* adds, without those that the database has under
+    a later name (:func:`_later_definition`): the step is already applied to them."""
+    out = []
+    for row in rows:
+        later = _later_definition(db, version, row[0], row[1])
+        if later is None:
+            out.append(row)
+        else:
+            _already_applied(version, f"{row[0]}.{row[1]} is {later[0]}.{later[1]}")
+    return out
 
 
 def _reused_later(db, version: int, cls: str, name: str) -> bool:
@@ -644,7 +729,7 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
 
 def is_laid_out(text: str) -> bool:
     """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`) or
-    a later step rewrites it (:data:`.v89.V89_TEXTS`, :data:`.v90.V90_TEXTS`): the text edits of the earlier steps
+    a later step rewrites it (:data:`.v89.V89_TEXTS`, :data:`.v90_names.V90_NAME_TEXTS`, :data:`.v90.V90_TEXTS`): the text edits of the earlier steps
     leave it alone, so an earlier step run again on a database at 87 or later (a stamp below its content) changes
     nothing that the walk on would not restore."""
     return text in _laid_out_texts()
@@ -655,8 +740,9 @@ def _laid_out_texts() -> frozenset[str]:
     from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
     from flextool.update_flextool.db_migration.v89 import V89_TEXTS
     from flextool.update_flextool.db_migration.v90 import V90_TEXTS
+    from flextool.update_flextool.db_migration.v90_names import V90_NAME_TEXTS
 
-    return LAID_OUT_TEXTS | {new for texts in (V89_TEXTS, V90_TEXTS) for _old, new in texts.values()}
+    return LAID_OUT_TEXTS | {new for texts in (V89_TEXTS, V90_NAME_TEXTS, V90_TEXTS) for _old, new in texts.values()}
 
 
 def edited_text(edits, text: str) -> str:

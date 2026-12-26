@@ -6,7 +6,7 @@ headroom below the current flow:
 
 * ``minFlow_minload_<kind>``: ``Σ outputs − Rdn ≥ v_online · min_load``;
 * ``minFlow_output_floor_<kind>``: ``out_k − Rdn_k ≥ v_online · min_load ·
-  capacity_min_coeff_k``;
+  min_share_of_min_load_k``;
 * ``minFlow_reserve``: ``Σ outputs − Rdn ≥ 0`` for other units;
 * ``minFlow_reserve_arc``: ``v_flow − Rdn ≥ 0`` per arc of a multi-output
   unit or outside the output measure (an indirect unit's input).
@@ -147,12 +147,12 @@ def test_multi_output_unit_down_reserve_per_arc(tmp_path_factory) -> None:
 
 def test_multi_output_unit_reserve_with_floors(tmp_path_factory) -> None:
     """Online CHP (min_load 0.4) with a per-output floor on west
-    (``capacity_min_coeff`` 0.5): west − down ≥ 0.2 · online and
+    (``min_share_of_min_load`` 0.5): west − down ≥ 0.2 · online and
     west + heat − down ≥ 0.4 · online."""
     step = _chp_reserve(tmp_path_factory, "dr_chp_floor",
                         [demand("west", 300.0), demand("heat", 500.0),
                          ["unit__outputNode", [CHP, "west"],
-                          "capacity_min_coeff", b64(0.5, "float")]]
+                          "min_share_of_min_load", b64(0.5, "float")]]
                         + uc(CHP, 0.4))
     west, heat = flow(step, CHP, CHP, "west"), flow(step, CHP, CHP, "heat")
     down = reserve(step, CHP, "rx", "west")

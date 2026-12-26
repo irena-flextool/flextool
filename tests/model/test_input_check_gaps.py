@@ -234,12 +234,12 @@ def test_time_name_and_period_key_errors_come_in_one_message(tmp_path_factory) -
 
 
 def test_checks_after_the_process_method_come_in_one_message(tmp_path_factory) -> None:
-    """``capacity_min_coeff`` outside [0, 1] and a ladder price method without its ladder: one error."""
+    """``min_share_of_min_load`` outside [0, 1] and a ladder price method without its ladder: one error."""
     msg = _error(tmp_path_factory, "together_after", [
-        ["unit__outputNode", ["coal_plant", "west"], "capacity_min_coeff", b64(1.5)],
+        ["unit__outputNode", ["coal_plant", "west"], "min_share_of_min_load", b64(1.5)],
         ["commodity", "coal", "price_method", b64("price_ladder_cumulative", "str")]], PLANT_CHAIN)
     assert msg == (
-        "capacity_min_coeff must lie in [0, 1]:\n  unit 'coal_plant' output 'west': 1.5"
+        "min_share_of_min_load must lie in [0, 1]:\n  unit 'coal_plant' output 'west': 1.5"
         "\n\ncommodity 'coal' has price_method='price_ladder_cumulative' but no 'price_ladder_cumulative' value is "
         "set.  Add either a 2d Map(tier -> {price, quantity}) or a 3d Map(period -> Map(tier -> {price, quantity})).")
 

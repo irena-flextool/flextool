@@ -44,7 +44,7 @@ Modules
   processes.
 * ``_process``: ramp limits and ramp cost, profile links, online and min-load units.
 * ``_storage``: storage nodes, the built-in storage classes, start / end methods.
-* ``_groups``: CO2 period-cap groups, constraint sense partitions, group slack sets, reserves, investment filters.
+* ``_groups``: CO2 annual-cap groups, constraint sense partitions, group slack sets, reserves, investment filters.
 * ``_commodity``: commodity price ladders.
 * ``_apply``: the catalogue ``SIMPLE_PROJECTIONS`` and :func:`apply_projection_params`.
 

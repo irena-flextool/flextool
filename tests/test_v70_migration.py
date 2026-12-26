@@ -124,15 +124,15 @@ def test_input_values_move_to_input_share(tmp_path: Path, capsys) -> None:
         assert {"input_share_max", "input_share_min"} <= in_defs
         assert "capacity_max_coeff" not in in_defs
         assert "capacity_min_coeff" not in in_defs
-        assert {"capacity_max_coeff", "capacity_min_coeff"} <= _definitions(
-            db, "unit__outputNode")
+        assert {"max_share_of_capacity", "min_share_of_min_load"} <= _definitions(
+            db, "unit__outputNode")  # the names of version 90
 
         assert _values(db, "unit__inputNode") == {
             ("input_share_max", ("plant", "fuel"), "alt"): 0.6,
         }
         assert _values(db, "unit__outputNode") == {
-            ("capacity_max_coeff", ("plant", "elec"), "alt"): 0.8,
-            ("capacity_min_coeff", ("plant", "elec"), "Base"): 0.5,
+            ("max_share_of_capacity", ("plant", "elec"), "alt"): 0.8,
+            ("min_share_of_min_load", ("plant", "elec"), "Base"): 0.5,
         }
 
         share_max = db.get_parameter_definition_item(
@@ -151,11 +151,11 @@ def test_input_values_move_to_input_share(tmp_path: Path, capsys) -> None:
         for d in (share_max, share_min):
             assert "fuel" not in d["description"].lower()
         out_max = db.get_parameter_definition_item(
-            entity_class_name="unit__outputNode", name="capacity_max_coeff")
+            entity_class_name="unit__outputNode", name="max_share_of_capacity")
         assert out_max["description"] == as_written_now(("unit__outputNode", "capacity_max_coeff"), _v78_new_description(
             "unit__outputNode", "capacity_max_coeff", _V70_CAPACITY_MAX_COEFF_DESCRIPTION))
         out_min = db.get_parameter_definition_item(
-            entity_class_name="unit__outputNode", name="capacity_min_coeff")
+            entity_class_name="unit__outputNode", name="min_share_of_min_load")
         assert out_min["description"] == as_written_now(("unit__outputNode", "capacity_min_coeff"), _v78_new_description(
             "unit__outputNode", "capacity_min_coeff", _V70_CAPACITY_MIN_COEFF_DESCRIPTION))
         assert from_database(out_min["default_value"],
@@ -252,11 +252,11 @@ def test_output_min_coeff_cleanup(tmp_path: Path, capsys) -> None:
     try:
         db.fetch_all()
         assert _values(db, "unit__outputNode") == {
-            ("capacity_min_coeff", ("chp", "elec"), "Base"): 1.0,
-            ("capacity_max_coeff", ("chp", "heat"), "Base"): 0.5,
-            ("capacity_min_coeff", ("rivend", "elec"), "Base"): 0.0,
-            ("capacity_min_coeff", ("keep", "elec"), "alt"): 0.4,
-            ("capacity_max_coeff", ("keep", "elec"), "Base"): 0.4,
+            ("min_share_of_min_load", ("chp", "elec"), "Base"): 1.0,
+            ("max_share_of_capacity", ("chp", "heat"), "Base"): 0.5,
+            ("min_share_of_min_load", ("rivend", "elec"), "Base"): 0.0,
+            ("min_share_of_min_load", ("keep", "elec"), "alt"): 0.4,
+            ("max_share_of_capacity", ("keep", "elec"), "Base"): 0.4,
         }
     finally:
         db.close()

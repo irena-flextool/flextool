@@ -4,8 +4,8 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
 ``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
 
-    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "CO2 period cap",
-               "CO2 total cap")
+    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "annual CO2 cap",
+               "cumulative CO2 cap")
     entity     the limit's entity (the constraint, the flow group, the CO2 group; a profile row's entity, node and
                profile joined by ENTITY_SEPARATOR)
     side       above / below
@@ -358,12 +358,12 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     inv − div); the tier is the fee's one tier (its label from ``quantity``: a one-tier ladder keeps its own)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
     from flextool.engine.output._capacity_margin import with_units_in_service
-    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._coarse_flows import net_flow_values
     dt = non_value_utf8(flex_data.dt.select("d", "t"))
     tiers = non_value_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
     rows = (non_value_utf8(cells.select("p", "source", "sink", "f", "d"))
             .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
-    flows = var_values(sol, flex_data, "v_flow")
+    flows = net_flow_values(sol, flex_data)
     flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
     rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
     profile = non_value_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
@@ -443,7 +443,7 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
             # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
             # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
-            # A limit over the whole run (the CO2 total cap): every realized period's rows, from a solve that
+            # A limit over the whole run (the cumulative CO2 cap): every realized period's rows, from a solve that
             # realizes steps (the last one wins them all).
             report.filter(kind == SETTLED_RUN) if dispatch.height > 0 else report.clear(),
         ], how="vertical_relaxed")

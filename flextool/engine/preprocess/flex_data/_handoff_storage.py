@@ -19,9 +19,9 @@ def _storage_usage_mwh(sol, flex_data, nodes: set, steps_df: "pl.DataFrame | Non
             and flex_data is not None
             and "v_flow" in getattr(sol, "_vars", {})):
         return None
-    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._coarse_flows import net_flow_values, var_values
 
-    v_flow_long = var_values(sol, flex_data, "v_flow")
+    v_flow_long = net_flow_values(sol, flex_data)
     if v_flow_long is not None and v_flow_long.height > 0:
         fs_steps_fu = (steps_df
             .select(alias_to_axis("period", "d"),
@@ -72,7 +72,7 @@ def _storage_usage_mwh(sol, flex_data, nodes: set, steps_df: "pl.DataFrame | Non
             .join(unitsize_frame, on="p", how="left")
             .with_columns(pl.col("us").fill_null(1.0)))
 
-        # n-as-sink: inflow contribution (negative, raw v_flow * unitsize).
+        # n-as-sink: inflow contribution (negative, raw net flow * unitsize).
         # Mirrors constraint LHS sink_flow term (model._eq_storage_usage_fix).
         # Applied to all sink arcs touching nodes regardless of
         # eff vs noEff partition.

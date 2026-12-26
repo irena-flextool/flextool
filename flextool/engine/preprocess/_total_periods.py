@@ -28,13 +28,13 @@ def listed_periods(provider, commodity: str) -> list[str]:
 
 
 def co2_totals_given(provider) -> dict[str, dict["str | None", float]]:
-    """``{group: {period: co2_max_total}}`` of the input, the period None for one number; a map keeps its own order (the
+    """``{group: {period: co2_max_cumulative}}`` of the input, the period None for one number; a map keeps its own order (the
     input frames do, the database reader sorts its rows)."""
     out: dict[str, dict[str | None, float]] = {}
     for key, value, period in (("input/p_group", "p_group", None), ("input/pdt_group", "pt_group", "time")):
         if provider is None or not provider.has(key):
             continue
-        rows = provider.get(key).filter(pl.col("groupParam") == "co2_max_total")
+        rows = provider.get(key).filter(pl.col("groupParam") == "co2_max_cumulative")
         name = pl.lit(None, dtype=pl.Utf8) if period is None else pl.col(period).cast(pl.Utf8)
         for group, at, total in rows.select(pl.col("group").cast(pl.Utf8), at=name, total=pl.col(value).cast(pl.Float64)).iter_rows():
             out.setdefault(group, {})[at] = total

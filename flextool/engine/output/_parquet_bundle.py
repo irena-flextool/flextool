@@ -221,10 +221,10 @@ for _spec in (
        note="MinInvestGroup-total dual; only emitted when group invest floor set."),
     _v("v_dual_minInvestGroup_cumulative", ("group",), has_time=False,
        note="MinInvestGroup-cumulative dual; only emitted when group invest floor set."),
-    _v("v_dual_co2_max_period",   ("group",), has_time=False,
-       note="CO2 cap dual (per-period); only emitted when CO2 cap set."),
-    _v("v_dual_co2_max_total",    ("group",), has_time=False,
-       note="CO2 cap dual (total horizon) of one more tonne for each period; only emitted when total CO2 cap set."),
+    _v("v_dual_co2_max_annual", ("group",), has_time=False,
+       note="CO2 cap dual (annual cap); only emitted when CO2 cap set."),
+    _v("v_dual_co2_max_cumulative", ("group",), has_time=False,
+       note="CO2 cap dual (cumulative cap) of one more tonne for each period; only emitted when cumulative CO2 cap set."),
     _v("v_obj", ("objective",), has_period=False, has_time=False,
        note="Objective value (un-scaled); one row per solve."),
 ):
@@ -314,8 +314,8 @@ for _key, _producer, _note in (
     ("CO2_d",                      "out_costs.CO2",            "Per-period whole-model CO2 emissions."),
     ("CO2_d_g",                    "out_costs.CO2",            "Per-(period,group) CO2 emissions."),
     ("process_co2_d_eee",          "out_costs.CO2",            "Per-process CO2 contribution; only when CO2-emitting commodities present."),
-    ("co2_price_period_d_g",       "out_ancillary.co2_duals",  "CO2 price per period; only when CO2 cap active."),
-    ("co2_price_total_d_g",        "out_ancillary.co2_duals",  "CO2 price (total horizon); only when total CO2 cap active."),
+    ("co2_price_annual_d_g",       "out_ancillary.co2_duals",  "CO2 price of the annual cap; only when it is active."),
+    ("co2_price_cumulative_d_g",   "out_ancillary.co2_duals",  "CO2 price of the cumulative cap; only when it is active."),
 ):
     REGISTRY[_key] = _proc(
         _key, note=_note, producer=f"flextool.process_outputs.{_producer}",

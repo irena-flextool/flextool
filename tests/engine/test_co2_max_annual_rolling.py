@@ -1,4 +1,4 @@
-"""``co2_max_period`` in rolling solves applies to each roll's own window (#54).
+"""``co2_max_annual`` in rolling solves applies to each roll's own window (#54).
 
 A roll of a rolling solve is a synthetic sub-solve: its ``p_period_share`` is the complete (parent) solve's
 share, so each roll compared its window's emissions, annualised as if they covered the whole solve, with the
@@ -32,7 +32,7 @@ FIX = FLEXTOOL_ROOT / "tests" / "fixtures"
 
 
 def _cap(values: dict[str, float]) -> list:
-    return ["group", "co2_limit", "co2_max_period", b64_map(values)]
+    return ["group", "co2_limit", "co2_max_annual", b64_map(values)]
 
 
 def _rolling(horizon: float, jump: float) -> list:
@@ -89,15 +89,15 @@ def _tonnes(step) -> dict[str, float]:
 
 
 def _dual(step) -> list[float]:
-    return step.solution.constraint_dual("co2_max_period")["dual"].to_list()
+    return step.solution.constraint_dual("co2_max_annual")["dual"].to_list()
 
 
 def _carry(fd, d: str) -> tuple[float, float, float]:
     """``(f_d_k[d], co2_cum_realized_tonnes[d], period_share[d])`` as carried into this roll's build
-    (#38) -- the inputs ``_co2_period_cap_with_carry`` (``model/core/_co2.py``) turns into the
-    roll's RHS: ``cap[d] = co2_max_period[d]*f_d_k[d] - co2_cum_realized_tonnes[d]/period_share[d]``, so
+    (#38) -- the inputs ``_co2_annual_cap_with_carry`` (``model/core/_co2.py``) turns into the
+    roll's RHS: ``cap[d] = co2_max_annual[d]*f_d_k[d] - co2_cum_realized_tonnes[d]/period_share[d]``, so
     in raw (non-annualised) tonnes the roll's own-window emissions must satisfy
-    ``emissions[d] <= co2_max_period[d]*f_d_k[d]*period_share[d] - co2_cum_realized_tonnes[d]``.
+    ``emissions[d] <= co2_max_annual[d]*f_d_k[d]*period_share[d] - co2_cum_realized_tonnes[d]``.
     Defaults (1.0, 0.0) match the helper's own fallback: a period outside ``f_d_k`` is fully reached
     (pre-chain / pre-rolling behaviour); the first roll of a chain carries no realized total yet."""
     fdk_p = getattr(fd, "p_co2_f_d_k", None)
@@ -149,9 +149,9 @@ def test_cumulative_budget_caps_each_rolls_window(tmp_path_factory) -> None:
     """Rolling 24 h / 12 h (window > jump, so windows overlap): the owner's carried budget (#38) --
     allocation through this roll's horizon end minus what earlier rolls already realized -- caps
     each roll's own-window emissions, not the flat per-window rate of a per-window check:
-    ``emissions[p2020] <= co2_max_period[p2020]*f_d_k[p2020]*period_share[p2020] -
+    ``emissions[p2020] <= co2_max_annual[p2020]*f_d_k[p2020]*period_share[p2020] -
     co2_cum_realized_tonnes[p2020]`` (raw tonnes; see ``_carry``'s docstring for the derivation from
-    ``_co2_period_cap_with_carry``).
+    ``_co2_annual_cap_with_carry``).
 
     Roll 0's window [0,24) is allowed the full cap through hour 24 (f_d_k=0.5): 3.0e6*0.5*(48/8760) =
     8219.18 t, all of it unrealized slack since nothing was realized before roll 0 -- the window emits
@@ -214,7 +214,7 @@ def boundary_runs(tmp_path_factory) -> dict:
     for warm in (True, False):
         wf = tmp_path_factory.mktemp(f"co2roll_boundary_w{int(warm)}")
         # The cold run also writes the CSV dump (no effect on the LP) and a snapshot (``csv_workdir``), so a
-        # roll can be reloaded from disk (tests/csv_reload/test_co2_max_period_rolling.py).
+        # roll can be reloaded from disk (tests/csv_reload/test_co2_max_annual_rolling.py).
         out[warm] = run_chain_from_db(url, scen, warm=warm, keep_solutions=True, work_folder=wf,
                                       csv_dump=not warm)
         if not warm:
@@ -378,8 +378,8 @@ def test_stochastic_rolls_fraction(tmp_path_factory, monkeypatch) -> None:
 STOCH_ENTITIES = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]]
 STOCH_CAP = 2.0e6
 STOCH_VALUES = [["commodity", "gas", "co2_content", b64(0.2, "float")],
-                ["group", "co2_limit", "co2_method", b64("period", "str")],
-                ["group", "co2_limit", "co2_max_period", b64_map({"period1": STOCH_CAP})]]
+                ["group", "co2_limit", "co2_method", b64("annual", "str")],
+                ["group", "co2_limit", "co2_max_annual", b64_map({"period1": STOCH_CAP})]]
 STOCH_SOLVE = "1week_rolling"
 FORECASTS = ("period1_lower", "period1_mid", "period1_upper")
 
@@ -404,7 +404,7 @@ def _period_values(p) -> dict[str, float]:
 def _forecast_rhs(fd) -> dict[str, float]:
     from tests.engine._lp_rows import row_bounds
 
-    rows = row_bounds(build(fd), "co2_max_period", "co2_limit,")
+    rows = row_bounds(build(fd), "co2_max_annual", "co2_limit,")
     return {nm[nm.index(",") + 1:-1]: ub for nm, (_lb, ub) in rows.items()}
 
 
@@ -431,12 +431,12 @@ STOCH_TOTAL_CAP = 1.0e7
 
 @pytest.fixture(scope="module")
 def stochastic_total_rolls(tmp_path_factory) -> dict:
-    """The rolling week with ``co2_max_total`` = 1e7 t on gas_market (co2_method total)."""
+    """The rolling week with ``co2_max_cumulative`` = 1e7 t on gas_market (co2_method cumulative)."""
     from flextool.engine import run_chain_from_db
 
     values = [["commodity", "gas", "co2_content", b64(0.2, "float")],
-              ["group", "co2_limit", "co2_method", b64("total", "str")],
-              ["group", "co2_limit", "co2_max_total", b64(STOCH_TOTAL_CAP, "float")]]
+              ["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+              ["group", "co2_limit", "co2_max_cumulative", b64(STOCH_TOTAL_CAP, "float")]]
     url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_total", values=values, base_chain=scenario_chain(FIX / "stochastics.json", "1_week_rolling_wind"),
                         entities=STOCH_ENTITIES, fixture_json=FIX / "stochastics.json")
     steps = run_chain_from_db(url, scen, keep_solutions=True, work_folder=tmp_path_factory.mktemp("co2tot_fan_w"))
@@ -445,7 +445,7 @@ def stochastic_total_rolls(tmp_path_factory) -> dict:
 
 
 def test_stochastic_total_cap_reached_share_counts_each_hour_once(stochastic_total_rolls) -> None:
-    """``co2_max_total``'s reached share counts the period once, whatever the forecasts of it: roll k reaches min(24k + 96, 168) / 168 of the week (years_represented 1, one
+    """``co2_max_cumulative``'s reached share counts the period once, whatever the forecasts of it: roll k reaches min(24k + 96, 168) / 168 of the week (years_represented 1, one
     period; the last roll, its jump only, 168 / 168); adding the period's own (24k + 24) / 168 on top of a
     forecast's f_d_k would count the realized hours twice."""
     steps = stochastic_total_rolls
@@ -470,7 +470,7 @@ def _gas_tonnes(step) -> float:
 
 
 def test_stochastic_forecast_period_cap_carries_realized_history(stochastic_fan_rolls) -> None:
-    """Each forecast's ``co2_max_period`` RHS continues from its period's realized emissions:
+    """Each forecast's ``co2_max_annual`` RHS continues from its period's realized emissions:
     ``2e6 · f_d_k − R_k / period_share``, R_k = the tonnes the jumps of rolls 0..k−1 emitted (read from their
     ``period1`` cells), period_share = 168/8760; the last roll's row is on period1 (f_d_k 1).  Before item 59 a
     forecast joined the realized carrier on its own name, found nothing and took R = 0, so every forecast could emit
@@ -492,7 +492,7 @@ def test_stochastic_forecast_period_cap_carries_realized_history(stochastic_fan_
 
 
 def test_stochastic_rolls_total_cap_per_forecast_path(stochastic_total_rolls) -> None:
-    """Every roll with forecasts keeps one ``co2_max_total`` row per forecast path, each with the whole remaining budget
+    """Every roll with forecasts keeps one ``co2_max_cumulative`` row per forecast path, each with the whole remaining budget
     and the emissions of the jump (``period1``) and its own forecast; before, a roll had no scenario paths and summed
     the three forecasts' emissions into one row against one budget (about 3× too tight).
 
@@ -522,43 +522,43 @@ def test_stochastic_rolls_total_cap_per_forecast_path(stochastic_total_rolls) ->
     for k in range(6):
         fd = stochastic_total_rolls[f"{STOCH_SOLVE}_roll_{k}"].flex_data
         pb = build(fd)
-        assert row_bounds(pb, "co2_max_total", "") == {}, k
-        rows = row_bounds(pb, "co2_max_total_path", "co2_limit,")
-        assert set(rows) == {f"co2_max_total_path[co2_limit,period1,{f.removeprefix('period1_')}]" for f in FORECASTS}, k
+        assert row_bounds(pb, "co2_max_cumulative", "") == {}, k
+        rows = row_bounds(pb, "co2_max_cumulative_path", "co2_limit,")
+        assert set(rows) == {f"co2_max_cumulative_path[co2_limit,period1,{f.removeprefix('period1_')}]" for f in FORECASTS}, k
         want = STOCH_TOTAL_CAP * min(24 * k + 96, 168) / 168 - realized * 8760 / 168
         if k == 1:
             assert realized == pytest.approx(23_545.152764 / 0.9 * 0.2, rel=1e-6)
             assert want == pytest.approx(1e7 * 120 / 168 - realized * 8760 / 168, rel=1e-12)
         for nm, (_lb, ub) in rows.items():
             assert ub == pytest.approx(want, rel=1e-9), (k, nm)
-        for nm, terms in row_terms(pb, "co2_max_total_path", "co2_limit,").items():
+        for nm, terms in row_terms(pb, "co2_max_cumulative_path", "co2_limit,").items():
             periods = {col.rsplit(",", 2)[-2] for col in terms if col.startswith("v_flow[")}
             assert periods == {"period1", f"period1_{nm[nm.rindex(',') + 1:-1]}"}, (k, nm, periods)
         realized += _gas_tonnes(stochastic_total_rolls[f"{STOCH_SOLVE}_roll_{k}"])
     # The last roll is its jump only: one row, the whole remaining budget (reached share 1).
     pb = build(stochastic_total_rolls[f"{STOCH_SOLVE}_roll_6"].flex_data)
-    assert row_bounds(pb, "co2_max_total_path", "") == {}
-    rows = row_bounds(pb, "co2_max_total", "")
-    assert set(rows) == {"co2_max_total[co2_limit,period1]"}
-    assert rows["co2_max_total[co2_limit,period1]"][1] == pytest.approx(STOCH_TOTAL_CAP - realized * 8760 / 168, rel=1e-9)
+    assert row_bounds(pb, "co2_max_cumulative_path", "") == {}
+    rows = row_bounds(pb, "co2_max_cumulative", "")
+    assert set(rows) == {"co2_max_cumulative[co2_limit,period1]"}
+    assert rows["co2_max_cumulative[co2_limit,period1]"][1] == pytest.approx(STOCH_TOTAL_CAP - realized * 8760 / 168, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------
-# co2_max_total binding across rolls: the realized carry is weighted like the LHS
+# co2_max_cumulative binding across rolls: the realized carry is weighted like the LHS
 
 YEARS_5 = [["solve", SOLVE, "years_represented", b64_map({"p2020": 5.0, "p2025": 5.0})]]
 BINDING_TOTAL_CAP = 2.0e7
 
 
 def _total_cap(cap: float) -> list:
-    return [["group", "co2_limit", "co2_method", b64("total", "str")],
-            ["group", "co2_limit", "co2_max_total", b64(cap, "float")]]
+    return [["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+            ["group", "co2_limit", "co2_max_cumulative", b64(cap, "float")]]
 
 
 def test_rolling_total_cap_binds_at_the_budget(tmp_path_factory) -> None:
-    """A binding ``co2_max_total`` lets a rolling solve emit the budget, not more.
+    """A binding ``co2_max_cumulative`` lets a rolling solve emit the budget, not more.
 
-    p2020 + p2025, 2 days (48 one-hour steps) each, years_represented 5 each: co2_max_total's LHS weighs a tonne
+    p2020 + p2025, 2 days (48 one-hour steps) each, years_represented 5 each: co2_max_cumulative's LHS weighs a tonne
     of either period by years_represented / period_share = 5 / (48/8760) = 912.5.  Rolling 48 h / 48 h: roll 0 is
     p2020, roll 1 is p2025, every hour is realized once.  Roll 0 reaches 5·1 / (5 + 5) = 0.5 of the represented
     years, so it may emit 0.5·C represented tonnes; roll 1 reaches 1.0 and may emit C − E_0·912.5.  Unconstrained,
@@ -571,7 +571,7 @@ def test_rolling_total_cap_binds_at_the_budget(tmp_path_factory) -> None:
     single = list(_run(tmp_path_factory, "co2tot_single", values).values())
     assert len(single) == 1
     assert sum(_tonnes(single[0]).values()) * weight == pytest.approx(BINDING_TOTAL_CAP, rel=1e-6)
-    assert single[0].solution.constraint_dual("co2_max_total")["dual"].to_list()[0] != 0.0
+    assert single[0].solution.constraint_dual("co2_max_cumulative")["dual"].to_list()[0] != 0.0
 
     rolls = list(_run(tmp_path_factory, "co2tot_roll48", values + _rolling(48.0, 48.0)).values())
     assert [st.solve_name for st in rolls] == [_roll(0), _roll(1)]
@@ -579,7 +579,7 @@ def test_rolling_total_cap_binds_at_the_budget(tmp_path_factory) -> None:
     assert represented[0] == pytest.approx(0.5 * BINDING_TOTAL_CAP, rel=1e-6)
     assert sum(represented) == pytest.approx(BINDING_TOTAL_CAP, rel=1e-6)
     for st in rolls:
-        (dual,) = st.solution.constraint_dual("co2_max_total")["dual"].to_list()
+        (dual,) = st.solution.constraint_dual("co2_max_cumulative")["dual"].to_list()
         assert dual != 0.0, st.solve_name
     # roll 1 carries roll 0's p2020 tonnes at the weight its row gave them; a carried row without that weighted
     # value cannot give a budget: refused, not counted as 0
@@ -589,13 +589,13 @@ def test_rolling_total_cap_binds_at_the_budget(tmp_path_factory) -> None:
     assert carry["value"][0] == pytest.approx(represented[0], rel=1e-9)
     unknown = type(fd.p_co2_cum_realized_represented)(
         ("g", "d"), fd.p_co2_cum_realized_represented.frame.with_columns(value=pl.lit(None, dtype=pl.Float64)))
-    with pytest.raises(ValueError, match=r"co2_max_total: the realized CO2 carry .*co2_limit,p2020"):
+    with pytest.raises(ValueError, match=r"co2_max_cumulative: the realized CO2 carry .*co2_limit,p2020"):
         build(dataclasses.replace(fd, p_co2_cum_realized_represented=unknown))
 
 
 def test_stochastic_rolling_week_total_cap_binds_at_the_budget(tmp_path_factory) -> None:
     """The rolling stochastic week (7 rolls, each realizing its 24 h jump and looking ahead with the forecasts made
-    at its end) with a binding ``co2_max_total`` = 1e6 t: the realized week emits exactly the budget.
+    at its end) with a binding ``co2_max_cumulative`` = 1e6 t: the realized week emits exactly the budget.
 
     One period of 168 h, years_represented 1: the LHS weighs a tonne by 1 / (168/8760) = 8760/168.  Roll k reaches
     min(24k + 96, 168)/168 of the week on each path (its jump and one forecast's hours after it), so it may emit
@@ -608,8 +608,8 @@ def test_stochastic_rolling_week_total_cap_binds_at_the_budget(tmp_path_factory)
 
     cap = 1.0e6
     values = [["commodity", "gas", "co2_content", b64(0.2, "float")],
-              ["group", "co2_limit", "co2_method", b64("total", "str")],
-              ["group", "co2_limit", "co2_max_total", b64(cap, "float")]]
+              ["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+              ["group", "co2_limit", "co2_max_cumulative", b64(cap, "float")]]
     url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_total_binding", values=values,
                         base_chain=scenario_chain(FIX / "stochastics.json", "1_week_rolling_wind"), entities=STOCH_ENTITIES, fixture_json=FIX / "stochastics.json")
     steps = run_chain_from_db(url, scen, keep_solutions=True,
@@ -621,6 +621,6 @@ def test_stochastic_rolling_week_total_cap_binds_at_the_budget(tmp_path_factory)
         weighted += _gas_tonnes(st) * 8760 / 168
         # the jump and each forecast's hours after it share the budget reached by the path
         assert weighted <= cap * min(24 * k + 96, 168) / 168 * (1 + 1e-9), k
-    (dual,) = rolls[-1].solution.constraint_dual("co2_max_total")["dual"].to_list()
+    (dual,) = rolls[-1].solution.constraint_dual("co2_max_cumulative")["dual"].to_list()
     assert dual != 0.0
     assert weighted == pytest.approx(cap, rel=1e-6)

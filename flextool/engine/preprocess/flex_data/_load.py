@@ -63,7 +63,7 @@ from flextool.engine.preprocess.flex_data._load_topology import (
 )
 from flextool.engine.preprocess.flex_data._load_co2 import (
     _load_co2_cap,
-    _load_co2_cap_total,
+    _load_co2_cap_cumulative,
     _load_co2_price,
     _load_startup_inputs,
     _startup_co2_sets,
@@ -116,7 +116,7 @@ def _years_represented_boundary(dt: "pl.DataFrame | None", db_reader, provider,
 
     Built only from the provider's canonical ``solve_data/p_years_represented.csv`` (the parent solve's
     years, also for stochastic branch periods).  Without a provider or without that CSV the source arm
-    would give every period one year silently, so the Param stays None: a ``co2_max_total`` build then
+    would give every period one year silently, so the Param stays None: a ``co2_max_cumulative`` build then
     raises and the outputs use their own fallback.  A header-only CSV (``years_represented`` not
     authored) deliberately keeps the default of one year per period.
     """
@@ -420,18 +420,17 @@ def load_flextool(source: "Path | str | FlexInputSource",
             inp, sd, proc["pss_eff"], dt, pss_noEff=proc.get("pss_noEff"),
             pss=proc.get("pss"), provider=provider,
             startup_emitters=startup["startup_from_co2_capped"] is not None)
-        (g_co2_max_total, flow_co2_cap_total, flow_co2_cap_total_noEff,
-         co2_max_total_p, flow_co2_cap_total_rem) = _load_co2_cap_total(
+        (g_co2_max_cumulative, flow_co2_cap_cumulative, flow_co2_cap_cumulative_noEff,
+         co2_max_cumulative_p, flow_co2_cap_cumulative_rem) = _load_co2_cap_cumulative(
             inp, sd, proc["pss_eff"], pss_noEff=proc.get("pss_noEff"),
             pss=proc.get("pss"), provider=provider,
-            startup_emitters=startup["startup_from_co2_capped_total"] is not None)
-        # The total cap counts only the groups with a cap value (the loader's gate).
-        if startup["startup_from_co2_capped_total"] is not None:
-            kept = (None if g_co2_max_total is None else startup["startup_from_co2_capped_total"].join(
-                g_co2_max_total.select(pl.col("g").cast(pl.Utf8)).unique(), on="g", how="semi"))
-            startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
-        co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_own_realized_rep = load_co2_rolling_carry(provider)
-        co2_plan_quota_period, co2_plan_quota_total, co2_plan_quota_realized, co2_plan_above_total = load_co2_plan_quota(provider)
+            startup_emitters=startup["startup_from_co2_capped_cumulative"] is not None)
+        # The cumulative cap counts only the groups with a cap value (the loader's gate).
+        if startup["startup_from_co2_capped_cumulative"] is not None:
+            kept = (None if g_co2_max_cumulative is None else startup["startup_from_co2_capped_cumulative"].join(
+                g_co2_max_cumulative.select(pl.col("g").cast(pl.Utf8)).unique(), on="g", how="semi"))
+            startup["startup_from_co2_capped_cumulative"] = kept if kept is not None and kept.height > 0 else None
+        co2_carry = {**load_co2_rolling_carry(provider), **load_co2_plan_quota(provider)}
 
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
@@ -596,25 +595,30 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flow_from_co2_priced_noEff = flow_co2_p_noEff,
             flow_to_co2_priced = flow_co2_p_rem,
 
-            group_co2_max_period = g_co2_max,
+            group_co2_max_annual = g_co2_max,
             flow_from_co2_capped = flow_co2_cap,
             flow_from_co2_capped_noEff = flow_co2_cap_noEff,
             flow_to_co2_capped = flow_co2_cap_rem,
             group_d_co2_capped = g_d_capped,
 
-            group_co2_max_total = g_co2_max_total,
-            flow_from_co2_capped_total = flow_co2_cap_total,
-            flow_from_co2_capped_total_noEff = flow_co2_cap_total_noEff,
-            flow_to_co2_capped_total = flow_co2_cap_total_rem,
-            p_co2_max_total = co2_max_total_p,
-            p_co2_f_d_k = co2_f_d_k,
-            p_co2_cum_realized_tonnes = co2_cum_realized,
-            p_co2_cum_realized_represented = co2_cum_realized_rep,
-            p_co2_own_realized_represented = co2_own_realized_rep,
-            p_co2_plan_quota_period = co2_plan_quota_period,
-            p_co2_plan_quota_total = co2_plan_quota_total,
-            p_co2_plan_quota_realized = co2_plan_quota_realized,
-            p_co2_plan_above_total = co2_plan_above_total,
+            group_co2_max_cumulative = g_co2_max_cumulative,
+            flow_from_co2_capped_cumulative = flow_co2_cap_cumulative,
+            flow_from_co2_capped_cumulative_noEff = flow_co2_cap_cumulative_noEff,
+            flow_to_co2_capped_cumulative = flow_co2_cap_cumulative_rem,
+            p_co2_max_cumulative = co2_max_cumulative_p,
+            p_co2_f_d_k = co2_carry.get("p_co2_f_d_k"),
+            p_co2_cum_realized_tonnes = co2_carry.get("p_co2_cum_realized_tonnes"),
+            p_co2_cum_realized_represented = co2_carry.get("p_co2_cum_realized_represented"),
+            p_co2_own_realized_represented = co2_carry.get("p_co2_own_realized_represented"),
+            p_co2_cum_rounding_tonnes = co2_carry.get("p_co2_cum_rounding_tonnes"),
+            p_co2_cum_rounding_represented = co2_carry.get("p_co2_cum_rounding_represented"),
+            p_co2_plan_quota_annual = co2_carry.get("p_co2_plan_quota_annual"),
+            p_co2_plan_above_annual = co2_carry.get("p_co2_plan_above_annual"),
+            p_co2_plan_rounding_annual = co2_carry.get("p_co2_plan_rounding_annual"),
+            p_co2_plan_quota_cumulative = co2_carry.get("p_co2_plan_quota_cumulative"),
+            p_co2_plan_quota_realized = co2_carry.get("p_co2_plan_quota_realized"),
+            p_co2_plan_above_cumulative = co2_carry.get("p_co2_plan_above_cumulative"),
+            p_co2_plan_rounding_cumulative = co2_carry.get("p_co2_plan_rounding_cumulative"),
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
             user_constraint_realized = _uc_carry.load_user_constraint_carry(provider),
 
@@ -849,7 +853,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # solve, roll, nested and stochastic sub-solve).
         _apply_coarse_frames(flex_data, sd, provider=provider)
 
-        # Limits that are a total over the periods of the run (the cumulative price ladder, co2_max_total).
+        # Limits that are a total over the periods of the run (the cumulative price ladder, co2_max_cumulative).
         flex_data.run_periods = run_periods_reached(provider) if provider is not None else None
         flex_data.look_ahead_steps = look_ahead_steps(provider) if provider is not None else None
         co2_totals_over_run(flex_data, provider)

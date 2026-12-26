@@ -6,13 +6,13 @@
   reverse-direction demand, verifies ``maxFlow_back`` binds at
   ``existing/unitsize`` and that ``v_angle`` honours its loose ±π bounds.
 
-* ``test_b10_co2_max_period_g_d_cardinality`` — covers **B10-4**:
+* ``test_b10_co2_max_annual_g_d_cardinality`` — covers **B10-4**:
   two groups, two periods; only ``(g1, d1)`` carries a cap.  Asserts
-  ``co2_max_period`` emits exactly one row (the (g, d) cross-product is
+  ``co2_max_annual`` emits exactly one row (the (g, d) cross-product is
   filtered through ``group_d_co2_capped``, NOT inflated to 2×2=4).
 
-* ``test_b10_co2_max_total_constraint_emitted_and_binds`` — covers the
-  multi-period ``co2_max_total`` port (sibling of ``co2_max_period``;
+* ``test_b10_co2_max_cumulative_constraint_emitted_and_binds`` — covers the
+  multi-period ``co2_max_cumulative`` port (sibling of ``co2_max_annual``;
   v3.32.0 .mod:4019-4055).  Extends ``toy_2node_chp`` over two periods
   with a CO2 content + a horizon-wide cap that is forced to bind, and
   verifies (a) the constraint name is emitted, (b) row count equals the
@@ -197,7 +197,7 @@ def test_b09_v_angle_bounds_and_back_flow_capacity():
 
 
 # ---------------------------------------------------------------------------
-# B10-4 — co2_max_period emits exactly one row per (g, d) in
+# B10-4 — co2_max_annual emits exactly one row per (g, d) in
 # group_d_co2_capped — NOT a g × d cross-product over all periods.
 
 def _toy_2node_chp_with_co2(d: FlexData, *, two_periods: bool = False,
@@ -205,7 +205,7 @@ def _toy_2node_chp_with_co2(d: FlexData, *, two_periods: bool = False,
                               ) -> FlexData:
     """Add CO2 cap wiring on top of toy_2node_chp.  ``caps`` maps
     ``(g, d) → cap`` and pins both ``group_d_co2_capped`` and
-    ``p_co2_max_period``.
+    ``p_co2_max_annual``.
     """
     # Mark FUEL with co2_content=2.0; the input arc fuel→chp goes through
     # the eff partition (slope=1.0, no skew).
@@ -231,13 +231,13 @@ def _toy_2node_chp_with_co2(d: FlexData, *, two_periods: bool = False,
         p_co2_content=p_co2_content,
         flow_from_co2_capped=flow_from_co2_capped,
         group_d_co2_capped=g_d,
-        p_co2_max_period=p_cap,
+        p_co2_max_annual=p_cap,
         p_window_fraction=p_frac,
     )
 
 
-def test_b10_co2_max_period_g_d_cardinality(toy_2node_chp):
-    """Covers B10-4 — ``co2_max_period`` row count matches
+def test_b10_co2_max_annual_g_d_cardinality(toy_2node_chp):
+    """Covers B10-4 — ``co2_max_annual`` row count matches
     ``group_d_co2_capped``, NOT ``groups × periods``.
 
     Setup: extend toy_2node_chp with a 2nd period d2 (same wiring) and
@@ -285,19 +285,19 @@ def test_b10_co2_max_period_g_d_cardinality(toy_2node_chp):
     pb, sol = _solve(d2)
     assert sol.optimal
     # Hand-calc: row count == len(group_d_co2_capped) == 2.
-    assert pb.cstr_row_count("co2_max_period") == 2, (
-        f"co2_max_period row count {pb.cstr_row_count('co2_max_period')} != 2 "
+    assert pb.cstr_row_count("co2_max_annual") == 2, (
+        f"co2_max_annual row count {pb.cstr_row_count('co2_max_annual')} != 2 "
         f"— (g, d) filter dropped or cross-product inflated")
 
 
 # ---------------------------------------------------------------------------
-# B.10 — co2_max_total port: emitted, single row per capped group, binds.
+# B.10 — co2_max_cumulative port: emitted, single row per capped group, binds.
 
 def _toy_2node_chp_with_co2_total(d: FlexData, *,
                                     cap: float,
                                     extra_periods: tuple[str, ...] = (),
                                     ) -> FlexData:
-    """Add ``co2_max_total`` wiring on top of toy_2node_chp.  ``cap`` is
+    """Add ``co2_max_cumulative`` wiring on top of toy_2node_chp.  ``cap`` is
     the horizon-wide tonnes-equivalent cap on group ``g1``.  When
     ``extra_periods`` is non-empty, the (d, t) timeline is extended with
     one period per name (each carrying a single timestep ``t01``); this
@@ -305,7 +305,7 @@ def _toy_2node_chp_with_co2_total(d: FlexData, *,
     """
     p_co2_content = Param(("c",),
         pl.DataFrame({"c": ["FUEL"], "value": [2.0]}))
-    flow_from_co2_capped_total = pl.DataFrame({
+    flow_from_co2_capped_cumulative = pl.DataFrame({
         "p": ["chp"], "source": ["fuel"], "sink": ["chp"],
         "c": ["FUEL"], "g": ["g1"]})
     g_set = pl.DataFrame({"g": ["g1"]})
@@ -319,9 +319,9 @@ def _toy_2node_chp_with_co2_total(d: FlexData, *,
         pl.DataFrame({"d": periods, "value": [1.0] * len(periods)}))
     new = dataclasses.replace(d,
         p_co2_content=p_co2_content,
-        flow_from_co2_capped_total=flow_from_co2_capped_total,
-        group_co2_max_total=g_set,
-        p_co2_max_total=p_cap,
+        flow_from_co2_capped_cumulative=flow_from_co2_capped_cumulative,
+        group_co2_max_cumulative=g_set,
+        p_co2_max_cumulative=p_cap,
         co2_period_order=run.select(g=pl.lit("g1"), d="d"),
         run_periods=run,
         p_years_represented_d=p_years,
@@ -371,8 +371,8 @@ def _toy_2node_chp_with_co2_total(d: FlexData, *,
     )
 
 
-def test_b10_co2_max_total_constraint_emitted_and_binds(toy_2node_chp):
-    """Covers the v3.32.0 ``co2_max_total`` port — multi-period CO2 cap
+def test_b10_co2_max_cumulative_constraint_emitted_and_binds(toy_2node_chp):
+    """Covers the v3.32.0 ``co2_max_cumulative`` port — multi-period CO2 cap
     aggregating emissions across the whole horizon.  See .mod:4019-4055.
 
     Setup: extend toy_2node_chp from 1 period (d1, 2t) to 2 periods (d1,
@@ -391,7 +391,7 @@ def test_b10_co2_max_total_constraint_emitted_and_binds(toy_2node_chp):
     must bind; the engine's slack (vq_state_up / vq_state_down on
     nodeBalance, penalty 1e6) absorbs the unmet demand so the LP stays
     feasible.  Asserts:
-      (a) ``co2_max_total`` constraint name registered;
+      (a) ``co2_max_cumulative`` constraint name registered;
       (b) row count = 1 (one capped group, NOT one row per period);
       (c) the LP solves to optimality and the cap actually binds —
           slack is non-zero, confirming the constraint is the binding
@@ -403,11 +403,11 @@ def test_b10_co2_max_total_constraint_emitted_and_binds(toy_2node_chp):
     pb, sol = _solve(d)
     assert sol.optimal, "LP infeasible — slack on nodeBalance should keep it solvable"
     names = set(pb.cstr_names())
-    assert "co2_max_total" in names, (
-        f"co2_max_total constraint missing from {sorted(names)}")
+    assert "co2_max_cumulative" in names, (
+        f"co2_max_cumulative constraint missing from {sorted(names)}")
     # (b) one row per capped group.
-    assert pb.cstr_row_count("co2_max_total") == 1, (
-        f"co2_max_total row count {pb.cstr_row_count('co2_max_total')} != 1 "
+    assert pb.cstr_row_count("co2_max_cumulative") == 1, (
+        f"co2_max_cumulative row count {pb.cstr_row_count('co2_max_cumulative')} != 1 "
         f"— expected one row per capped group (NOT per period)")
     # (c) cap binds — slack absorbs the over-cap demand.  Sum slack
     # across both directions and all (n, d, t) cells; non-zero means
@@ -418,7 +418,7 @@ def test_b10_co2_max_total_constraint_emitted_and_binds(toy_2node_chp):
     total_slack = (slack_up["value"].sum() if slack_up is not None else 0.0) \
                   + (slack_dn["value"].sum() if slack_dn is not None else 0.0)
     assert total_slack > 1e-6, (
-        f"total nodeBalance slack {total_slack} ≈ 0 — co2_max_total cap "
+        f"total nodeBalance slack {total_slack} ≈ 0 — co2_max_cumulative cap "
         f"didn't bind, which contradicts the hand-calc (cap=60 < min "
         f"unconstrained emissions ≈ 120)")
 

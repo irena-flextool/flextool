@@ -170,12 +170,16 @@ def _combine_facet_records(
     disambiguator: when two canonical params share the same outer-axes
     shape (``price_ladder_annual`` and ``price_ladder_cumulative`` both allow a 2d ``(tier,)`` Map, so do
     ``fee_above`` and ``fee_below``), matching on ``outer_axes`` alone would silently pick whichever the
-    registry happens to list first, relabelling the parameter.
+    registry happens to list first, relabelling the parameter.  A workbook of an older data version names a
+    parameter as that version did, and is written to a database of it, so the workbook's name is kept.
 
     Records that don't match the registry's facet vocabulary pass through
     unchanged.
     """
+    from flextool.update_flextool.db_migration.common import renamed_to
+
     facet_targets = _registry_facet_targets()
+    own_name = ladder_parameter or sheet_name
 
     # Bucket key: (entity_class, entity_byname, alternative, outer_index_tuple)
     # where outer_index_tuple is the (axis, value)... part of the row.
@@ -210,9 +214,9 @@ def _combine_facet_records(
         if not candidates:
             # No registered shape matches; treat as a normal record.
             continue
-        named = [cand for cand in candidates if cand[0] == (ladder_parameter or sheet_name)]
+        named = [cand for cand in candidates if (ec, cand[0]) == renamed_to(ec, own_name)]
         if named:
-            match = named[0]
+            match = (own_name, *named[0][1:])
         elif ladder_parameter:
             raise ValueError(
                 f"The '{LADDER_ROW}' row names '{ladder_parameter}', but a ladder of entity class '{ec}' with the "

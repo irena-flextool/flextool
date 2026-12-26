@@ -343,14 +343,14 @@ VARIABLE_SPECS: list[VariableSpec] = [
     # Python processing applies the extra ``/1000`` (scaled RHS) and
     # ``/inflation`` corrections — not our concern here.
     VariableSpec(
-        name="co2_max_period", col_names=("group",),
+        name="co2_max_annual", col_names=("group",),
         has_time=False, source="row_dual",
         value_scale=_INV_SCALE_THE_OBJECTIVE,
-        output_name="v_dual_co2_max_period",
+        output_name="v_dual_co2_max_annual",
     ),
     # Not in VARIABLE_SPECS (handled by dedicated writers below):
-    # * v_dual_co2_max_total — a tonne counts in the rows of several totals
-    #   and scenario paths (see write_v_dual_co2_max_total below).
+    # * v_dual_co2_max_cumulative — a tonne counts in the rows of several totals
+    #   and scenario paths (see write_v_dual_co2_max_cumulative below).
     # * v_dual_node_balance — per-period inflation scaling needs a
     #   custom writer (see write_v_dual_node_balance below).
     # * v_dual_node_balance_period — the period price of balance_within_period

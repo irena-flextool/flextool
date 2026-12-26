@@ -192,8 +192,8 @@ class TimeSeriesResults:
     market_imbalance_online_dt_e: pd.DataFrame | None = None
     market_imbalance_flow_dt_eee: pd.DataFrame | None = None
     market_imbalance_reserve_dt_eppe: pd.DataFrame | None = None
-    co2_price_period_d_g: pd.DataFrame | None = None
-    co2_price_total_d_g: pd.DataFrame | None = None
+    co2_price_annual_d_g: pd.DataFrame | None = None
+    co2_price_cumulative_d_g: pd.DataFrame | None = None
     process_co2_d_eee: pd.DataFrame | None = None
     process_reserve_average_d_eppe: pd.DataFrame | None = None
     process_reserve_upDown_node_dt_eppe: pd.DataFrame | None = None

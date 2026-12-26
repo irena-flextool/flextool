@@ -1,7 +1,7 @@
 """The slack summary keeps compliance fees apart from slack penalties (priced limits, all fee families).
 
 The run writes a user-constraint fee table (rps below its target: 4 000 CUR/a in the first period, 0 in the second),
-a CO2-cap fee table (co2g's period cap: 87 600 CUR/a in the first period) and the annualized costs with a slack
+a CO2-cap fee table (co2g's annual cap: 87 600 CUR/a in the first period) and the annualized costs with a slack
 penalty line (``upward slack penalty`` 1.5 M CUR) and two fee lines (``user constraint period fee`` 0.004 M CUR,
 ``CO2 fee`` 0.0876 M CUR).  Expected: the fee tables' cost entries and the fee lines under ``compliance_fees``; the
 penalty line alone under ``penalty_costs``.
@@ -26,8 +26,8 @@ def _tables(folder: Path) -> None:
                                      names=["constraint", "side", "tier", "quantity"])
     write_result(folder, "constraint_fee_d_cstp", pd.DataFrame([[100.0, 4_000.0], [0.0, 0.0]], index=periods,
                                                                columns=cols), "coal")
-    cols = pd.MultiIndex.from_tuples([("co2g", "period", "above", "1", "deviation"),
-                                      ("co2g", "period", "above", "1", "cost")],
+    cols = pd.MultiIndex.from_tuples([("co2g", "annual", "above", "1", "deviation"),
+                                      ("co2g", "annual", "above", "1", "cost")],
                                      names=["group", "limit", "side", "tier", "quantity"])
     write_result(folder, "group_fee_d_glstp", pd.DataFrame([[4_380.0, 87_600.0], [0.0, 0.0]], index=periods,
                                                            columns=cols), "coal")
@@ -50,7 +50,7 @@ def test_fees_are_listed_apart_from_the_penalties(tmp_path: Path, tests_db: Path
     fees = payload["compliance_fees"]
     assert {t["table"]: t["entries"] for t in fees["tables"]} == {
         "constraint_fee_d_cstp": [{"entity": ["rps", "below", "1"], "period": first, "value": 4_000.0}],
-        "group_fee_d_glstp": [{"entity": ["co2g", "period", "above", "1"], "period": first, "value": 87_600.0}],
+        "group_fee_d_glstp": [{"entity": ["co2g", "annual", "above", "1"], "period": first, "value": 87_600.0}],
     }
     assert sorted((e["category"], e["value"]) for e in fees["costs"]["entries"]) == [
         ("CO2 fee", 0.0876), ("user constraint period fee", 0.004)]

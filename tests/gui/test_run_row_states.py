@@ -180,7 +180,7 @@ def test_the_warning_outcomes_follow_the_principles():
     assert shown <= set(CHANGES_MODEL) and all(WARNINGS[code].changes_model for code in shown)
     assert not log & set(CHANGES_MODEL) and log <= set(WARNINGS)
     assert retired <= RETIRED and not retired & set(WARNINGS) and not retired & set(CHANGES_MODEL)
-    assert WARNINGS["W-0214"].message == "output coefficients below 1 do not lower the minimum load"
+    assert WARNINGS["W-0214"].message == "min_share_of_min_load below 1 does not lower the minimum load"
 
 
 # ---------------------------------------------------------------------------

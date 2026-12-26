@@ -18,7 +18,7 @@ deviation, the fee and its cost.  This module writes the fee tables and the cost
   its node) and the profile; ``deviation`` in MW (MWh of storage level on a state profile), per year Σ_t deviation ·
   step_duration · weight / period share (MWh/a; MWh·h/a on a state);
 * ``group_fee_d_glstp`` period × (group, limit, side, tier, quantity), per year: the CO2 caps' settled excess
-  ``deviation`` [t/a] (``period``: the excess over the realized part of the period / period share; ``total``: the
+  ``deviation`` [t/a] (``annual``: the excess over the realized part of the period / period share; ``cumulative``: the
   excess over the horizon spread over the realized periods by their represented years, / years_represented) and
   ``cost`` [CUR/a], likewise.
 
@@ -26,7 +26,7 @@ Cost lines (:func:`fee_cost_lines`), each only in a run that has its fee: per st
 ``instant flow fee`` and ``profile fee`` (``costs_dt_p``, then annualised and discounted like the other operating
 costs), per period ``user constraint period fee`` (a year's cost), ``cumulative flow fee`` (the settled fee of the
 period, annualised by the period share like an operating cost) and ``CO2 fee`` (the settled fees of the CO2 caps:
-a period cap's annualised by the period share, a total cap's by years_represented), discounted with the operations
+an annual cap's annualised by the period share, a cumulative cap's by years_represented), discounted with the operations
 factor.
 """
 from __future__ import annotations
@@ -45,8 +45,8 @@ PROFILE_LINE = "profile fee"
 #: The cost line of the settled fees of the CO2 caps (both families) and their report families
 #: (``engine.output._co2_fee_settlement``; this module does not import the engine).
 CO2_LINE = "CO2 fee"
-CO2_PERIOD_CAP = "CO2 period cap"
-CO2_TOTAL_CAP = "CO2 total cap"
+CO2_ANNUAL_CAP = "annual CO2 cap"
+CO2_CUMULATIVE_CAP = "cumulative CO2 cap"
 #: ``line -> (family, level)`` of the per-step cost lines and ``line -> ((family, level), ...)`` of the per-period
 #: ones (report rows ``family`` / ``level``).
 STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step"),
@@ -55,7 +55,7 @@ STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step")
 PERIOD_LINES: dict[str, tuple[tuple[str, str], ...]] = {
     PERIOD_LINE: (("user constraint", "period"),),
     CUMULATIVE_FLOW_LINE: (("cumulative flow", "settled"),),
-    CO2_LINE: ((CO2_PERIOD_CAP, "settled"), (CO2_TOTAL_CAP, "settled")),
+    CO2_LINE: ((CO2_ANNUAL_CAP, "settled"), (CO2_CUMULATIVE_CAP, "settled")),
 }
 _FAMILY = "user constraint"
 _PROFILE_FAMILY = "profile"
@@ -166,10 +166,10 @@ def flowgroup_fees(par, s, v, r, debug):
 
 
 def _annual_settled(frame: pd.DataFrame, family: str, par) -> pd.DataFrame:
-    """A settled table (index period) per year: a CO2 total cap's rows (represented tonnes over the period's
+    """A settled table (index period) per year: a cumulative CO2 cap's rows (represented tonnes over the period's
     years) over years_represented, the other families' (the amount over the realized part of the period) over the
     period share."""
-    if family == CO2_TOTAL_CAP:
+    if family == CO2_CUMULATIVE_CAP:
         return frame.div(par.years_represented_d.reindex(frame.index), axis=0)
     return frame.div(par.complete_period_share_of_year.reindex(frame.index), axis=0)
 
@@ -177,7 +177,7 @@ def _annual_settled(frame: pd.DataFrame, family: str, par) -> pd.DataFrame:
 def co2_fees(par, s, v, r, debug):
     """``group_fee_d_glstp`` (module docstring); none without a fee."""
     parts = []
-    for family, limit in ((CO2_PERIOD_CAP, "period"), (CO2_TOTAL_CAP, "total")):
+    for family, limit in ((CO2_ANNUAL_CAP, "annual"), (CO2_CUMULATIVE_CAP, "cumulative")):
         settled = _rows(v, "settled", family)
         if settled is None:
             continue

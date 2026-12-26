@@ -4,9 +4,9 @@ Data version 90.  The upgrade gives the parameter definitions of an older databa
 groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
 `co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
 `new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
-per period too, and `co2_max_total` a period map.  No stored
-value changes; the links that relied on a default that is new here get their old value written.  For what changes in
-the results, see the first section below.
+per period too, and `co2_max_cumulative` (before `co2_max_total`) a period map.  Some parameters and choices have new names.
+No stored value changes; the links that relied on a default that is new here get their old value written.  For what
+changes in the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
 - **A database whose defaults differ from FlexTool's no longer runs.**  The run stops before it reads the data and names
@@ -17,6 +17,30 @@ the results, see the first section below.
   - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
     empty.
   - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
+
+- **New names: the CO2 limits are *annual* and *cumulative*, and the shares of a unit's outputs say what they are shares of.**
+  *Annual* is per year in each period, *cumulative* is over the periods that the scenario solves.  The upgrade renames them
+  in your database, and no result changes.
+
+  | Before | Now |
+  |---|---|
+  | `co2_max_period` | `co2_max_annual` |
+  | `co2_max_total` | `co2_max_cumulative` |
+  | `fee_above_co2_max_period`, `fee_above_co2_max_total` | `fee_above_co2_max_annual`, `fee_above_co2_max_cumulative` |
+  | `co2_method` *period*, *total* | *annual*, *cumulative* |
+  | `co2_method` *price_period*, *price_total* | *price_annual*, *price_cumulative* |
+  | `co2_method` *period_total*, *price_period_total* | *annual_cumulative*, *price_annual_cumulative* |
+  | `unit__outputNode` `capacity_max_coeff` | `max_share_of_capacity` |
+  | `unit__outputNode` `capacity_min_coeff` | `min_share_of_min_load` |
+  | results `group_CO2_price_period__d`, `group_CO2_price_total__d` | `group_CO2_price_annual__d`, `group_CO2_price_cumulative__d` |
+
+  - Change these yourself where they use an old name: your own scripts and queries, your own plot settings (the tables
+    `co2_price_period_d_g` and `co2_price_total_d_g` are `co2_price_annual_d_g` and `co2_price_cumulative_d_g`), and lists of
+    result tables.  An Excel workbook that an earlier FlexTool exported can still be imported.
+  - In the results, `group_fee_d_glstp` names the limit *annual* or *cumulative* (before *period*, *total*), and
+    `group_co2_plan_dt_gp` has `limit_cumulative` (before `limit_total`).  Old results keep their names: run the scenario again
+    before you compare it with a new run.
+  - A parameter of your own that already has one of the new names is kept as `<name>_own`; the upgrade says so.
 
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
   the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
@@ -51,7 +75,7 @@ the results, see the first section below.
 
 - **The `quantity` of a cumulative price ladder is one total over all the periods that the scenario solves**, as its
   documentation says.  A purchase counts for the time it stands for: a sample week is scaled up to its year and
-  multiplied by `years_represented`, as `co2_max_total` counts emissions.
+  multiplied by `years_represented`, as `co2_max_cumulative` counts emissions.
   - Before, this held only for one period that represents one year.  One period of 5 years could buy 25 times the
     quantity, and two periods of one year twice the quantity.  Releases before 4.2.0 did not scale the purchases up at
     all.
@@ -64,11 +88,14 @@ the results, see the first section below.
     `inf`, or give the quantity per period, a new form, to choose the parts.
   - A scenario that solves only some periods may use the whole quantity in them: give it one that fits.
 
-- **`co2_max_total` counts what was really emitted when several solves share it.**  A solve that holds a period again which
-  an earlier solve has realized no longer counts its own plan there.  Before, in releases 4.7.1 to 4.8.1, such a run could
-  emit more than the cap or had to stay well below it, and `fee_above_co2_max_total` was settled on too few tonnes.  With
-  `co2_max_nested_method` *cap_from_upper_level* (4.8.0, 4.8.1) a finished period could be emitted twice.
-  - Affected: runs with this cap in which two or more solves follow each other, and two kinds of runs of one solve:
+- **`co2_max_cumulative` (before `co2_max_total`) counts what was really emitted when several solves share it.**  A
+  solve that holds a period again which an earlier solve has realized no longer counts its own plan there.  Before, in
+  releases 4.7.1 to 4.8.1, such a run could emit more than the cap or had to stay well below it, and
+  `fee_above_co2_max_cumulative` was settled on too few tonnes.  With `co2_max_nested_method` *cap_from_upper_level*
+  (4.8.0, 4.8.1) a finished period could be emitted twice.
+  - Affected: runs with this cap in which two or more solves follow each other, and three kinds of runs of one solve:
+    - a solve that looks ahead over periods that it does not realize, and plans to remove CO2 there: it emits less than before,
+      as this removal no longer counts (see below);
     - a market design: its real-time stage may now emit what the day-ahead stage planned.  Before, it could get less and
       leave demand unserved;
     - a stochastic solve that realizes only some of its periods, with a fee: the fee is settled against the part of the cap
@@ -84,8 +111,24 @@ the results, see the first section below.
     more than it was able to remove.  Now they emit less, and no solve owes for another one.  To emit early and remove later,
     let one solve, single or rolling, realize all the periods.
   - Time that `rolling_duration` cuts off keeps no part of the cap, so such a run may emit more than before.
-  - `co2_price_total_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
+  - `co2_price_cumulative_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
     every period showed the price of the last roll or solve.
+
+- **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
+  connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
+  commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its
+  second.
+  - With the commodity node second, energy bought cost nothing, and buying and selling at once earned money.  With the
+    commodity node first, energy sold earned nothing.
+  - Price ladders, `co2_price`, `co2_max_annual` and `co2_max_cumulative` missed the same flows, so a run could emit more
+    than its cap.
+  - Costs, investments and emissions of such models change: run them again.  They now get the results of a *regular*
+    connection with `efficiency` 1.
+  - The results show energy bought in `commodity_cost` and energy sold in `commodity_sales`, and the cost tables add up to the
+    objective.  Before, a purchase could stand as a negative sale, and its CO2 was missing where no group had a CO2 price or
+    cap.
+  - Lossless connections between other nodes change only with a *lower_limit* or *fixed* profile, a negative *upper_limit*, a
+    profile fee, an *upper_limit* on a connection that also holds reserve, or a *fix_usage* storage (see Fixes).
 
 ### Fixes
 - **The upgrade could limit a unit by a profile that did not limit it before**, in releases 4.8.0 and 4.8.1.  The examples of
@@ -113,7 +156,7 @@ the results, see the first section below.
     - a *piecewise_linear* unit with online variables (a `startup_method`, or a curve that rises from its first point)
       and a curve of three or more points, or of two points with a falling efficiency, whose full output weighted by
       `conversion_flow_coeff` is not equal to its capacity: for example an output with a `conversion_flow_coeff` of 2,
-      or a single output with a `capacity_max_coeff` below 1.
+      or a single output with a `max_share_of_capacity` below 1.
 
     Any two units of the solve count; they need not be connected.  Other solves are unchanged.
   - A unit less efficient at min load (the usual case) used too little fuel: with `efficiency` 0.5,
@@ -149,16 +192,45 @@ the results, see the first section below.
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
   message says what to do: buy the commodity in one region, or solve without Benders decomposition.  A ladder whose tiers
   are all unlimited no longer stops the run.
-- **`co2_max_total` no longer stops a roll when the rolls before it have used up the cap** (releases 4.2.0 to 4.8.1: "infeasible").
-  It happened in large systems, where the rounding of the solver left a limit just below 0 tonnes, and in a rolling solve that
-  goes on over a period which it does not realize: its last rolls look less far ahead and got a limit below 0.
-- A run that ends above `co2_max_total` says so in the log (W-0655), with the tonnes: a cap for net removal when nobody solved
-  the last part of it.
-- **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
+- **The plan of a *fix_usage* storage counts charge and discharge over a lossless connection** (`transfer_method`
+  *no_losses_no_variable_cost*; wrong since 4.0.0), and over the storage's own flow with `storage_method`
+  *round_trip_simultaneous_allowed* and `efficiency` 1 (since 4.8.0).  Before, only one of the two counted, both in the use
+  that the containing solve planned and in the limit of the solve below it, so that solve could use too much or too little.
+- **A *lower_limit* or *fixed* profile holds on a lossless connection**, as documented: it limits the signed flow, from the
+  first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
+  could deliver 50, and a negative *upper_limit*, which asks for flow from the second node to the first, had no solution.  A
+  profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways at once could avoid it.
+  In a market design, a flow that an earlier stage fixed beyond the limit is lowered to it, and a stochastic stage plans one flow
+  for all its forecasts unless the profile asks for flow: a *fixed* one, a *lower_limit* above 0 or an *upper_limit* below 0.
+- **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
+  break the limit before.  Models with a profile and a reserve on the same connection are affected; units are not.
+  - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
+    *upper_limit* of 0.5 that sends 40 MW could hold 60 MW of downward reserve at its first node; now 10.
+  - A two-way connection (*regular*, *variable_cost_only*, *exclusive_mip*) did not count its downward reserve under an
+    *upper_limit*, nor its upward reserve at the node that a *lower_limit* makes it draw from.
+  - A lossless connection also counts the reverse flow that its reserve can stop, so it can hold more than before: the same line
+    with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
+  - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
+    what is above the limit.
+  - A *fixed* profile does not limit the reserve, as before.
+- **`co2_max_cumulative` and `co2_max_annual` no longer stop a roll when the rolls before it have used up the cap**
+  (releases 4.2.0 to 4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0
+  tonnes, or asked for a trifle more CO2 removal than a roll below a plan (`co2_max_nested_method`
+  *cap_from_upper_level*) is able to do: in systems of some GW, mostly with removal.  Such a limit is now looser by 1e-7
+  of the tonnes emitted and removed.  With `co2_max_cumulative` it also happened in a rolling solve that goes on over a
+  period which it does not realize: its last rolls look less far ahead and got a limit below 0.
+- A run that ends above `co2_max_cumulative` says so in the log (W-0655), with the tonnes: a cap for net removal when
+  nobody solved the last part of it.
+- **A fee ladder in `fee_above_co2_max_cumulative` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
   documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
   was not affected.
-- `fee_above_co2_max_total` had too large a weight in the objective of a run with a period of 0 `years_represented` (4.8.0,
-  4.8.1): the model could keep to the cap although the fee was cheaper.
+- **Rolls below a plan no longer get the tiers of a CO2 fee ladder that the plan has used** (`fee_above_co2_max_annual`
+  as a ladder with a limited tier and `co2_max_nested_method` *cap_from_upper_level*; 4.8.0, 4.8.1).  Before, they could
+  emit more than the plan at the price of the first tiers, also beyond the end of the ladder.
+- **A negative `co2_max_cumulative` or `co2_max_annual` (net removal) also holds when nothing in the group can emit
+  CO2.**  Before, the cap was left out of such a group without a word, so nothing had to be removed.
+- `fee_above_co2_max_cumulative` had too large a weight in the objective of a run with a period of 0 `years_represented`
+  (4.8.0, 4.8.1): the model could keep to the cap although the fee was cheaper.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
 - **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does
@@ -225,8 +297,8 @@ the results, see the first section below.
     input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
     (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
     only (W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
-  - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".  Its text and the
-    reference say what `capacity_min_coeff` is for: it restricts how a unit splits its output between two or more
+  - W-0214 says what the run does: "min_share_of_min_load below 1 does not lower the minimum load".  Its text and the
+    reference say what `min_share_of_min_load` is for: it restricts how a unit splits its output between two or more
     outputs, and has no effect on a unit with one output.
 - The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
   follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
@@ -466,10 +538,10 @@ the results, see the first section below.
   quantity is then the total from the start of the model to the end of that period, so more of a resource can be
   revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and
   so is a solved period without a ladder.
-- `co2_max_total` takes a period map too, also in Excel: the total from the start of the model to the end of each period, as
-  the quantity of a cumulative price ladder.  A constant stays one total for all periods, and `inf` sets no total at the end
-  of a period.  A total that falls from one period to the next is an input error, and so is a solved period without a
-  value.  `fee_above_co2_max_total` is paid once, on the largest excess over any of the totals.
+- `co2_max_cumulative` takes a period map too, also in Excel: the total from the start of the model to the end of each
+  period, as the quantity of a cumulative price ladder.  A constant stays one total for all periods, and `inf` sets no
+  total at the end of a period.  A total that falls from one period to the next is an input error, and so is a solved
+  period without a value.  `fee_above_co2_max_cumulative` is paid once, on the largest excess over any of the totals.
 - Plots and scenario comparisons are written faster: the outputs of a test model with 62 plots in 8.6 s instead of 11.2 s, a
   comparison of four scenarios in 36 s instead of 41 s.  Each plot is computed once, for the image file and the
   result viewer alike.
