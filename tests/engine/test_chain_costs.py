@@ -619,7 +619,6 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
     built from the schema JSON."""
     import spinedb_api as api
 
-
     def m(d: dict, name: str):
         return api.Map(list(d), list(d.values()), index_name=name)
 

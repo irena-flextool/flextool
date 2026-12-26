@@ -46,7 +46,6 @@ CURVES = {
 
 
 def _db(tmp_path_factory, curves: dict) -> str:
-
     path = tmp_path_factory.mktemp("piecewise_reader") / "db.sqlite"
     new_db(path)
     url = f"sqlite:///{path}"

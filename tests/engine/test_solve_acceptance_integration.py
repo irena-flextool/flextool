@@ -26,6 +26,7 @@ from flextool.engine.input._solve_state import FlexToolSolveError
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
@@ -182,21 +183,12 @@ _IPM_UNKNOWN_ARGUMENTS = [["solver", "ipm"], ["run_crossover", "off"], ["presolv
 def _lh2_ipm_unknown_db(tmp_path, values: list) -> str:
     """The three-region LH2 investment fixture as scenario ``custom`` with :data:`_IPM_UNKNOWN_ARGUMENTS` and the
     overlay *values*; returns the migrated database's URL."""
-    import importlib.util
     import json
-    import sys
     from pathlib import Path
 
-
     repo = Path(__file__).resolve().parents[2]
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, repo / "tools" / "lp_snapshot.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
     data = json.loads((repo / "tests" / "fixtures" / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
-    data = sys.modules[name]._overlay(data, name="custom", base="lh2_three_region_trade_invest", values=[
+    data = lp_snapshot()._overlay(data, name="custom", base="lh2_three_region_trade_invest", values=[
         *values,
         ["solve", "lh2_trade_invest", "solver_arguments",
          {"index_type": "str", "index_name": "x", "data": _IPM_UNKNOWN_ARGUMENTS}]])

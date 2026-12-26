@@ -74,7 +74,6 @@ def _build_db_with_map(tmp_path: Path, *, dim: int) -> str:
     ``energy_margin_adder`` (+ ``inflow_adder`` method) set on ``NODE``."""
     from spinedb_api import Map, import_data
 
-
     url = new_db(tmp_path / f"map{dim}d.sqlite", FIXTURE_JSON)
 
     if dim == 2:

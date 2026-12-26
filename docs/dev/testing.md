@@ -470,6 +470,30 @@ The autouse fixture `_reset_flextool_module_caches` in
 `tests/conftest.py` clears the LP-scaling module cache around every
 test so scenarios that share solve names cannot cross-contaminate.
 
+## Small databases
+
+A test of a small model builds its own database, solves it and reads it back
+with three shared modules.  The data and the hand values stand in the test.
+`tests/test_invariant_guards.py` (`SHARED_TEST_HELPERS`) refuses a new copy
+of these helpers.
+
+| What | Function |
+|---|---|
+| A fixture with a few rows on top (one alternative, one scenario) | `tests.engine._unit_db.make_db` |
+| A database from a fixture, changed fixture data, or rows on the shipped schema | `tests.db_utils.new_db` |
+| Values as the fixtures pack them | `tests.db_utils.b64(value)`, `b64_map({"p2020": 5.0})`, `b64_map(steps, "time")` |
+| The alternatives of a scenario | `tests.db_utils.scenario_chain` |
+| Run it; share the run of one model within a module | `tests.engine._unit_db.run`, `RunCache` |
+| The written results | `tests.engine._unit_db.write_run_outputs` |
+| Rows, bounds and costs of the LP by name; two LPs are the same | `tests.engine._lp_rows`: `row_terms`, `row_bounds`, `lp_by_name`, `assert_same_lp` |
+| Through a workbook and back; stored values; values to compare | `tests.db_utils`: `round_trip`, `db_of_workbook`, `stored_values`, `plain` |
+| An empty database at an old data version | `tests.update_flextool._rerun.at_version` |
+
+The schema and the fixtures are built once per process and copied, which saves
+about 0.4 s per database.  None of the three modules loads the engine when it is
+imported, so tests of workbooks, upgrades and the window can use them.  The strict
+autoscale mode is on for every test (`tests/conftest.py`); a test never sets it.
+
 ## Adding a new test
 
 - **Engine unit test.** Drop a `test_*.py` file into

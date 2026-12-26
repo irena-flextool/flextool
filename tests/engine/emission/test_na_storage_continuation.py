@@ -75,7 +75,6 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     """Build + cascade-run the storage-bearing variant's ``stoch``
     scenario; returns the finished run (:class:`tests._support.load.ScenarioRun`)."""
 
-
     from tests._support.load import run_scenario
 
     spec = json.loads(

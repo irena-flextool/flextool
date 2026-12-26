@@ -539,7 +539,6 @@ NOTICE_ID = "annuity_over_payback_time"
 
 
 def _notice_lines(tmp_path_factory, log, alt: str, values: list) -> list[str]:
-
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
     from tests.engine._unit_db import make_db

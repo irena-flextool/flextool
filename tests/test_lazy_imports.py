@@ -59,6 +59,13 @@ def test_the_window_module_leaves_the_engine_and_the_viewer_for_later():
     assert not any(loaded.values()), loaded
 
 
+def test_the_shared_test_helpers_do_not_load_the_engine():
+    """A test of a workbook, an upgrade or the window builds its databases without the engine."""
+    loaded = _modules_after("import tests.db_utils, tests.engine._unit_db, tests.engine._lp_rows",
+                            ["flextool.engine", "polar_high"])
+    assert loaded == {"flextool.engine": False, "polar_high": False}
+
+
 def test_a_project_open_outside_a_test_build_does_not_load_the_engine():
     """``storage_conversion.pending_test_copies`` (every source refresh) returns ``[]`` before importing the
     storage flattener, which imports the engine."""

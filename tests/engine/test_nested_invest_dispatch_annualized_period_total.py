@@ -94,7 +94,6 @@ def _build_mini_nested_db(db_path: Path) -> str:
     """
     from spinedb_api import Array, Map
 
-
     steps = [f"t{i:04d}" for i in range(1, DISPATCH_HOURS + 1)]
     raw_values = [
         # 8 hourly timesteps, 1 h each.

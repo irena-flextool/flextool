@@ -1,4 +1,6 @@
-"""``make_db``: a fixture with exactly the rows of the override on top.
+"""The shared test helpers: packed values, a fixture with an override, the comparison of values and of LPs.
+
+``make_db``: a fixture with exactly the rows of the override on top.
 
 ``make_db`` copies the database of the fixture and imports the override into the copy.  The rows below are written out by
 hand; the copy must hold the same as the whole fixture imported with them, and so must a fixture that a test changes
@@ -6,13 +8,17 @@ hand; the copy must hold the same as the whole fixture imported with them, and s
 """
 from __future__ import annotations
 
+import base64
 import json
+import types
 
 import pytest
+from spinedb_api import Array, Map
 
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import b64_map, new_db, plain
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, make_db
 
 VALUES = [["node", "west", "inflow", b64(-500.0, "float")],
@@ -91,3 +97,47 @@ def test_without_entities_only_the_alternative_values_and_scenario() -> None:
     assert data["parameter_values"] == before["parameter_values"]
     assert data["alternatives"][-1] == ["solo", ""]
     assert data["scenario_alternatives"][-2:] == [["solo_test", "init", "solo"], ["solo_test", "solo", None]]
+
+
+@pytest.mark.parametrize("packed, text, kind", [
+    (b64(5), "5.0", "float"), (b64(0.4, "float"), "0.4", "float"), (b64("linear"), '"linear"', "str"),
+    (b64(True), "true", "bool"), (b64(None), "null", None), (b64(["p1", "p2"]), '{"value_type": "str", "data": ["p1", "p2"]}', "array"),
+    (b64({"index_type": "str", "data": [["p1", 2.0]]}), '{"index_type": "str", "data": [["p1", 2.0]]}', "map"),
+    (b64_map({"p1": 2.0}), '{"index_type": "str", "index_name": "period", "data": [["p1", 2.0]]}', "map"),
+    (b64_map({"t1": 2.0}, None), '{"index_type": "str", "data": [["t1", 2.0]]}', "map"),
+], ids=["int", "given_type", "text", "yes_no", "null", "texts", "map", "named_map", "unnamed_map"])
+def test_a_value_is_packed_as_the_fixtures_pack_it(packed, text, kind) -> None:
+    assert [base64.b64decode(packed[0]).decode(), packed[1]] == [text, kind]
+
+
+def test_values_that_differ_in_an_index_name_only_are_not_equal() -> None:
+    def tiers(index_name: str) -> Map:
+        return Map(["1", "2"], [10.0, 20.0], index_name=index_name)
+
+    assert plain(tiers("tier")) == ("tier", (("1", 10.0), ("2", 20.0)))
+    assert plain(tiers("tier")) != plain(tiers("period"))
+    assert plain(Map(["p1"], [tiers("tier")])) != plain(Map(["p1"], [tiers("period")]))
+    assert plain(Array(["a", "b"])) == ("array", ("a", "b"))
+
+
+#: min x + 2 y, x + 3 y >= 4 (row ``r``), 0 <= x <= 5, y in {0, 1}.
+LP = {"row_names": ["r"], "col_names": ["x", "y"], "col_ptr": [0, 1, 2], "row_idx": [0, 0], "val": [1.0, 3.0],
+      "row_lb": [4.0], "row_ub": [float("inf")], "sense_char": [">"], "col_obj": [1.0, 2.0], "col_lb": [0.0, 0.0],
+      "col_ub": [5.0, 1.0], "col_int": [False, True]}
+
+
+def _problem(**changed):
+    return types.SimpleNamespace(canonicalise=lambda: types.SimpleNamespace(**{**LP, **changed}))
+
+
+def test_the_same_lp() -> None:
+    assert_same_lp(_problem(), _problem())
+
+
+@pytest.mark.parametrize("changed", [
+    {"row_names": ["q"]}, {"col_names": ["y", "x"]}, {"col_ptr": [0, 2, 2]}, {"row_idx": [0, 1]}, {"val": [1.0, 3.5]},
+    {"row_lb": [4.5]}, {"row_ub": [9.0]}, {"sense_char": ["="]}, {"col_obj": [1.0, 2.5]}, {"col_lb": [0.0, 1.0]},
+    {"col_ub": [6.0, 1.0]}, {"col_int": [False, False]}], ids=lambda changed: next(iter(changed)))
+def test_an_lp_that_differs_in_one_place(changed) -> None:
+    with pytest.raises(AssertionError, match=next(iter(changed))):
+        assert_same_lp(_problem(), _problem(**changed))

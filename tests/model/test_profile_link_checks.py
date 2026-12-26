@@ -122,7 +122,6 @@ def test_explicit_none_and_profiles_with_data_are_silent(tmp_path_factory) -> No
 
 # A built-in storage's profile links are named as entered, whatever internal part the view puts them on.
 def _built_in(method: str, target: str, profile_method: str | None) -> tuple[list, list]:
-
     raw = {"storage_method": method, "unit_size_energy": 10.0, "unit_size_flow": 1.0}
     values = [["storage", "S", k, b64(v)] for k, v in raw.items()]
     values.append(["storage__profile", ["S", "ghost"], "profile_target", b64(target)])

@@ -24,6 +24,7 @@ from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 
+
 STEPS = ("t01", "t02", "t03", "t04")
 PERIODS = {"p1": "ts_a", "p2": "ts_b"}
 #: The 2-D period parameters a split solve of model A / B carries.

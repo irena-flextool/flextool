@@ -21,7 +21,7 @@ import sys
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._unit_db import BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, build, make_db, utf8
 
 pytestmark = pytest.mark.solver
@@ -348,7 +348,7 @@ def test_stochastic_rolls_fraction(tmp_path_factory, monkeypatch) -> None:
     period ``period1`` holds the 24 h jump, each forecast the hours after it, min(72, 144 − 24k); the last roll
     (k = 6) is its jump only."""
     seen = _record_builds(monkeypatch, 7)
-    _run_until_stop(tmp_path_factory, "co2roll_stoch_roll", [], _stoch_chain(), FIX / "stochastics.json")
+    _run_until_stop(tmp_path_factory, "co2roll_stoch_roll", [], scenario_chain(FIX / "stochastics.json", "1_week_rolling_wind"), FIX / "stochastics.json")
     assert len(seen) == 7 and not any("__realized_dispatch" in s[0] for s in seen), [s[0] for s in seen]
     for k, (name, hours, share, frac) in enumerate(seen):
         assert all(share[d] == pytest.approx(168.0, rel=1e-12) for d in share), (name, share)
@@ -358,21 +358,6 @@ def test_stochastic_rolls_fraction(tmp_path_factory, monkeypatch) -> None:
         assert set(frac) == (set(FORECASTS) if k < 6 else set()), (name, frac)
         for d in frac:
             assert frac[d] == pytest.approx(min(72, 144 - 24 * k) / 168, rel=1e-12), (name, d)
-
-
-def _stoch_chain() -> list[str]:
-    import json
-
-    data = json.loads((FIX / "stochastics.json").read_text())
-    rows = [r for r in data["scenario_alternatives"] if r[0] == "1_week_rolling_wind"]
-    nxt = {a: b for _, a, b in rows}
-    first = [a for a in nxt if a not in set(nxt.values())]
-    assert len(first) == 1
-    chain, alt = [], first[0]
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +388,7 @@ FORECASTS = ("period1_lower", "period1_mid", "period1_upper")
 def stochastic_fan_rolls(tmp_path_factory) -> dict:
     from flextool.engine import run_chain_from_db
 
-    url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_fan", values=STOCH_VALUES, base_chain=_stoch_chain(),
+    url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_fan", values=STOCH_VALUES, base_chain=scenario_chain(FIX / "stochastics.json", "1_week_rolling_wind"),
                         entities=STOCH_ENTITIES, fixture_json=FIX / "stochastics.json")
     steps = run_chain_from_db(url, scen, keep_solutions=True, work_folder=tmp_path_factory.mktemp("co2roll_fan_w"))
     assert steps and all(st.solution is not None for st in steps.values())
@@ -452,7 +437,7 @@ def stochastic_total_rolls(tmp_path_factory) -> dict:
     values = [["commodity", "gas", "co2_content", b64(0.2, "float")],
               ["group", "co2_limit", "co2_method", b64("total", "str")],
               ["group", "co2_limit", "co2_max_total", b64(STOCH_TOTAL_CAP, "float")]]
-    url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_total", values=values, base_chain=_stoch_chain(),
+    url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_total", values=values, base_chain=scenario_chain(FIX / "stochastics.json", "1_week_rolling_wind"),
                         entities=STOCH_ENTITIES, fixture_json=FIX / "stochastics.json")
     steps = run_chain_from_db(url, scen, keep_solutions=True, work_folder=tmp_path_factory.mktemp("co2tot_fan_w"))
     assert steps and all(st.solution is not None for st in steps.values())
@@ -627,7 +612,7 @@ def test_stochastic_rolling_week_total_cap_binds_at_the_budget(tmp_path_factory)
               ["group", "co2_limit", "co2_method", b64("total", "str")],
               ["group", "co2_limit", "co2_max_total", b64(cap, "float")]]
     url, scen = make_db(tmp_path_factory, alt="co2roll_stoch_total_binding", values=values,
-                        base_chain=_stoch_chain(), entities=STOCH_ENTITIES, fixture_json=FIX / "stochastics.json")
+                        base_chain=scenario_chain(FIX / "stochastics.json", "1_week_rolling_wind"), entities=STOCH_ENTITIES, fixture_json=FIX / "stochastics.json")
     steps = run_chain_from_db(url, scen, keep_solutions=True,
                               work_folder=tmp_path_factory.mktemp("co2tot_fan_binding_w"))
     rolls = [steps[f"{STOCH_SOLVE}_roll_{k}"] for k in range(7)]

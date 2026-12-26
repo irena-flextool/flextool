@@ -822,7 +822,6 @@ def paths_db(tmp_path_factory) -> tuple[str, Path]:
     a marker file: ``item236_paths`` (HiGHS file options with full paths in ``solver_arguments``) and
     ``item236_names`` (the same options with plain file names): (url, folder)."""
 
-
     folder = tmp_path_factory.mktemp("item236_paths")
     data = json.loads((TESTS_DIR / "fixtures" / "tests.json").read_text(encoding="utf-8"))
     precommand = f"{sys.executable} -c \"open(r'{folder / 'precommand_ran'}', 'w').close()\""

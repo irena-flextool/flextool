@@ -23,29 +23,18 @@ itself produced.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import polars as pl
 
 from tests._support.fields import field_diff
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
 STOCH_JSON = REPO / "tests" / "fixtures" / "stochastics.json"
-
-
-def _lps():
-    name = "_lp_snapshot_for_ladder_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
 
 
 def _tier(price: float, quantity: float, index_name: str = "x") -> dict:
@@ -84,7 +73,7 @@ def _patch_ladder_ann_depth2_exact(data: dict) -> dict:
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == "price_ladder_annual"
                 and v[4] == "ladder_ann_on")]
-    return _lps()._overlay(data, name="ladder_ann_depth2_exact", base="coal_ladder_annual",
+    return lp_snapshot()._overlay(data, name="ladder_ann_depth2_exact", base="coal_ladder_annual",
                            values=[["commodity", "coal", "price_ladder_annual", ladder]])
 
 
@@ -114,7 +103,7 @@ def _patch_ladder_cum_silent_exact(data: dict) -> dict:
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == "price_ladder_cumulative"
                 and v[4] == "ladder_cum_on")]
-    return _lps()._overlay(data, name="ladder_cum_silent_exact", base="coal_ladder_cumulative",
+    return lp_snapshot()._overlay(data, name="ladder_cum_silent_exact", base="coal_ladder_cumulative",
                            values=[["commodity", "coal", "price_ladder_cumulative", ladder]])
 
 
@@ -148,7 +137,7 @@ def _patch_ladder_ann_all_x(data: dict) -> dict:
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == "price_ladder_annual"
                 and v[4] == "ladder_ann_on")]
-    return _lps()._overlay(data, name="ladder_ann_all_x", base="coal_ladder_annual",
+    return lp_snapshot()._overlay(data, name="ladder_ann_all_x", base="coal_ladder_annual",
                            values=[["commodity", "coal", "price_ladder_annual", ladder]])
 
 
@@ -179,13 +168,13 @@ def _patch_ladder_mixed_depths(data: dict) -> dict:
     ladder2 = {"index_type": "str", "rank": 2, "index_name": "x",
               "data": [["1", _tier(50.0, 2.0)], ["2", _tier(60.0, float("inf"))]]}
     data["parameter_values"] = list(data["parameter_values"]) + [
-        ["commodity", "coal2", "price_ladder_annual", _lps()._pack(ladder2), "ladder_ann_on"]]
+        ["commodity", "coal2", "price_ladder_annual", lp_snapshot()._pack(ladder2), "ladder_ann_on"]]
     return data
 
 
 def test_mixed_depths_each_commodity_keeps_its_own(tmp_path_factory):
     data = json.loads(TESTS_JSON.read_text())
-    data = _lps()._overlay(data, name="ladder_mixed_depths", base="coal_ladder_annual", values=[])
+    data = lp_snapshot()._overlay(data, name="ladder_mixed_depths", base="coal_ladder_annual", values=[])
     data = _patch_ladder_mixed_depths(data)
     fd = _flex_data_of(tmp_path_factory, data, "ladder_mixed_depths", "lad_d")
 
@@ -219,7 +208,7 @@ def _patch_ladder_depth2_multi_year(data: dict) -> dict:
     fixture authors no ladder on ``multi_year``'s chain, so this just adds one)."""
     ladder = {"index_type": "str", "rank": 2, "index_name": "x",
               "data": [["1", _tier(20.0, 1.0)], ["2", _tier(30.0, float("inf"))]]}
-    return _lps()._overlay(data, name="ladder_depth2_multi_year", base="multi_year", values=[
+    return lp_snapshot()._overlay(data, name="ladder_depth2_multi_year", base="multi_year", values=[
         ["commodity", "coal", "price_ladder_annual", ladder]])
 
 
@@ -250,7 +239,7 @@ def test_stochastic_depth2_excludes_branch_periods(tmp_path_factory):
     ladder3 = {"index_type": "str", "rank": 3, "index_name": "period",
               "data": [["period1", {"type": "map", "index_type": "str", "rank": 2, "index_name": "x",
                                      "data": [["1", _tier(20.0, 1.0)], ["2", _tier(30.0, float("inf"))]]}]]}
-    lps = _lps()
+    lps = lp_snapshot()
     case_data = lps._overlay(json.loads(STOCH_JSON.read_text()), name="ladder_stoch_case",
                              base="2_day_stochastic_dispatch", values=[
                                  ["commodity", "coal", "price_ladder_annual", ladder2]])

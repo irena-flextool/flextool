@@ -822,7 +822,7 @@ def _annual_tiers(quantity: float) -> list:
     def tier(price, q):
         return {"type": "map", "index_type": "str", "rank": 1, "data": [["price", price], ["quantity", q]]}
     return b64({"index_type": "str", "rank": 2, "index_name": "tier",
-         "data": [["1", tier(5.0, quantity)], ["2", tier(30.0, float("inf"))]]}, "map")
+                "data": [["1", tier(5.0, quantity)], ["2", tier(30.0, float("inf"))]]}, "map")
 
 
 # ``1_week_rolling_wind`` (stochastics.json) with every branch a forecast and ``hydro_reservoir`` made a commodity
@@ -931,13 +931,7 @@ def _rolling_online_only_min_uptime(data: dict) -> None:
 
 
 def _flowgroup_path(invest_method: str):
-    import importlib.util
-    name = "_lp_snapshot_for_realization"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, FLEXTOOL_ROOT / "tools" / "lp_snapshot.py")
-        sys.modules[name] = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sys.modules[name])
-    lps = sys.modules[name]
+    lps = lp_snapshot()
     base = ["init", "base", "stoch", "ws", "na_window", "divest"] + (
         ["invest_none"] if invest_method == "none" else [])
     data = lps._overlay(json.loads(HEDGE.read_text(encoding="utf-8")), name="flowgroup_path", base=base,

@@ -308,7 +308,6 @@ def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
 
 @pytest.mark.parametrize("shape", ["period", "one_tier_ladder"])
 def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
-
     other = {"period": b64(pmap([("p1", 20.0)], index_name="period"), "map"),
              "one_tier_ladder": ladder([("1", 20.0, None)])}[shape]
     for rolling in (False, True):

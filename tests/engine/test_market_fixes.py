@@ -84,7 +84,6 @@ def flow_case() -> tuple[list, list, list]:
 
 
 def build_db(tmp_dir: Path, case, solves: dict[str, dict], *, top: list[str], timesets=("full",)) -> str:
-
     case_entities, case_values, active = case()
     entities = [("model", "flextool"), ("timeline", "tl"), ("node", "elec"), *case_entities]
     entities += [("timeset", ts) for ts in timesets] + [("solve", s) for s in solves]

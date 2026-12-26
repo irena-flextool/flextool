@@ -280,7 +280,6 @@ def test_solver_precommand_is_never_run(tmp_path, monkeypatch) -> None:
     process (the command would come from the input database, so it must never reach a shell)."""
     import subprocess
 
-
     marker = tmp_path / "precommand_ran"
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data = lp_snapshot()._overlay(

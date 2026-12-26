@@ -75,7 +75,6 @@ def design(*stages: str) -> dict:
 
 
 def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str]) -> str:
-
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "full"), ("node", "tank"), ("node", "load"),
                 ("unit", "dis"), ("unit", "gen"), ("unit__inputNode", ("dis", "tank")),
                 ("unit__outputNode", ("dis", "load")), ("unit__outputNode", ("gen", "tank"))]

@@ -127,7 +127,6 @@ def test_timeblock_fix_start_rolling_pins_the_end_of_the_rolls_timeblock_part(tm
 
 
 def _stochastic_db(tmp_path_factory, alt: str, values: list) -> tuple[str, str]:
-
     data = json.loads((REPO / "tests" / "fixtures" / "stochastics.json").read_text())
     data = lp_snapshot()._overlay(data, name=alt, base="2_day_stochastic_dispatch", values=values)
     work = tmp_path_factory.mktemp(alt)

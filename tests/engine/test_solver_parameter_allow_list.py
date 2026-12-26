@@ -33,6 +33,7 @@ from flextool.run_options import RunOptions
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 _NO_FLAGS = RunOptions.from_env({})
@@ -440,16 +441,7 @@ def two_solve_db(tmp_path_factory) -> str:
     * ``unused_refused``: the model runs ``y2020_2day_dispatch`` only; ``y2020_fullYear_dispatch``, which it does
       not run, has the same ``MIPGap``;
     * ``settings_file_refused``: ``y2020_2day_dispatch`` on Gurobi with ``solver_arguments`` ``InputFile``."""
-    import importlib.util
-    import sys
-
-
-    name = "_lp_snapshot_for_tests"  # the fixture overlay helpers, loaded as make_check_db.py loads them
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        sys.modules[name] = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sys.modules[name])
-    lps = sys.modules[name]
+    lps = lp_snapshot()
     bad = ["solve", _OTHER_SOLVE, "solver_arguments", {"index_type": "str", "index_name": "x", "data": [["MIPGap", 0.01]]}]
     data = json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text(encoding="utf-8"))
     base = ["init", "west", "coal"]

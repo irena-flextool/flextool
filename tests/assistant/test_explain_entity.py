@@ -507,7 +507,6 @@ def uom_explain_ctx(tmp_path_factory):
     from flextool.process_outputs._output_meta import UnitContext, derive_column_meta
     from tests.assistant.test_unit_of_measure_tools import SCENARIO
 
-
     root = tmp_path_factory.mktemp("uom_explain")
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data["alternatives"].append(["uom", "water in m3"])

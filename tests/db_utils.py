@@ -324,7 +324,6 @@ def as_v85_data(data: dict) -> dict:
 
     from flextool.update_flextool.db_migration import v86
 
-
     data = copy.deepcopy(data)
     renamed = {(cls, new): old for cls, old, new in v86.V86_RENAMES}
     added = {("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")}

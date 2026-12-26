@@ -103,6 +103,35 @@ TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/update_flextool/test_settings_param_sync.py",
 })
 
+#: What a test takes from the shared helpers instead of a copy of its own: a pattern, the helper, and the modules that
+#: may use the pattern (a folder ends with a slash).
+SHARED_TEST_HELPERS: tuple[tuple[re.Pattern[str], str, tuple[str, ...]], ...] = (
+    (re.compile(r"b64encode\("), "tests.db_utils.b64 / b64_map (a packed value)", (
+        "tests/db_utils.py", "tests/fixtures/",
+        "tests/engine/test_label_order_invariance.py",  # the texts inside packed values, renamed
+        # the bytes a database holds, not a value of a test
+        "tests/update_flextool/_raw_seed.py", "tests/update_flextool/test_release_seeds.py",
+        "tests/update_flextool/test_v88_within_solve_designs.py")),
+    (re.compile(r"json_to_db\((?:[^()]|\([^()]*\))*\)\s*\n\s*(?:\w+\.)?migrate_database\(\w+\)"
+                r"|migrate_database\(\s*json_to_db\((?:[^()]|\([^()]*\))*\)\)"),
+     "tests.db_utils.new_db (a fixture at the current version)", ("tests/conftest.py", "tests/fixtures/")),
+    (re.compile(r"\bif \w+ not in (?:set\()?\w+\.values\(\)"), "tests.db_utils.scenario_chain",
+     ("tests/db_utils.py",)),
+    (re.compile(r'spec_from_file_location\([^)]*"lp_snapshot\.py"'), "tests.engine._lp_rows.lp_snapshot",
+     ("tests/engine/_lp_rows.py",)),
+    (re.compile(r"\.col_ptr\b"), "tests.engine._lp_rows (row_terms, lp_by_name, assert_same_lp)", (
+        "tests/engine/_lp_rows.py",
+        # each sums or splits the matrix in its own way
+        "tests/engine/test_existing_unit_count.py", "tests/engine/test_reserve_group_demand.py",
+        "tests/engine/test_reserve_group_outputs.py", "tests/engine/test_reserve_n_1_total.py",
+        "tests/engine/test_startup_input.py", "tests/model/test_piecewise_oracles.py")),
+    (re.compile(r'(?:setenv\(|environ\[)\s*"FLEXTOOL_AUTOSCALE_STRICT"(?:,|\]\s*=)\s*"1"'),
+     "nothing: tests/conftest.py sets the strict mode for every test", (
+        # their other tests run without it
+        "tests/engine/autoscale/test_scaling_guard.py", "tests/engine/autoscale/test_scaling_guard_runs.py",
+        "tests/engine/realization_roll/test_period_row_registry.py", "tests/engine/test_benders_scaling_guard.py")),
+)
+
 MAX_MODULE_LINES = 1500
 GROWTH_SLACK = 150
 
@@ -156,6 +185,39 @@ def test_template_reader_list_has_no_stale_entries():
     sources = _sources("tests")
     stale = sorted(rel for rel in TEMPLATE_DB_READERS if not _TEMPLATE_DB.search(sources.get(rel, "")))
     assert not stale, f"Drop from TEMPLATE_DB_READERS (no longer name a template database): {stale}"
+
+
+def _own_copies(sources: dict[str, str]) -> dict[str, str]:
+    """``{module: the shared helper}`` of the modules in *sources* that hold a helper of :data:`SHARED_TEST_HELPERS`
+    themselves."""
+    return {rel: helper for pattern, helper, allowed in SHARED_TEST_HELPERS for rel, text in sources.items()
+            if not rel.startswith(allowed) and pattern.search(text)}
+
+
+def test_no_test_module_has_its_own_copy_of_a_shared_helper():
+    found = _own_copies({rel: text for rel, text in _sources("tests").items()
+                         if not rel.startswith(("tests/csv_reload/", "tests/test_invariant_guards.py"))})
+    assert not found, f"use the shared helper instead of a copy (docs/dev/testing.md, 'Small databases'): {found}"
+
+
+@pytest.mark.parametrize("text", [
+    "def _pack(v):\n    return [base64.b64encode(json.dumps(v).encode()).decode(), 'float']\n",
+    'url = json_to_db(work / "f.json", work / "f.sqlite")\n    migrate_database(url)\n',
+    'migrate_database(json_to_db(FIXTURES / "tests.json", path))\n',
+    "alt = next(a for a in nxt if a not in set(nxt.values()))\n",
+    'spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")\n',
+    "for k in range(m.col_ptr[c], m.col_ptr[c + 1]):\n",
+    'monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")\n',
+], ids=["pack", "build", "build_in_one", "chain", "lp_snapshot", "matrix", "strict"])
+def test_a_copy_of_a_shared_helper_is_found(text):
+    assert _own_copies({"tests/model/test_new.py": text})
+
+
+def test_the_modules_that_may_copy_a_shared_helper_still_do():
+    sources = _sources("tests")
+    stale = [(module, helper) for pattern, helper, allowed in SHARED_TEST_HELPERS for module in allowed
+             if not any(rel.startswith(module) and pattern.search(text) for rel, text in sources.items())]
+    assert not stale, stale
 
 
 def test_emit_renders_value_columns_without_a_cast():

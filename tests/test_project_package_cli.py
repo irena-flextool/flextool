@@ -41,7 +41,6 @@ T_NEW = 1_750_000_000_987_654_321
 
 @pytest.fixture(scope="module")
 def db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-
     path = tmp_path_factory.mktemp("package_db") / "model.sqlite"
     new_db(path)
     return path

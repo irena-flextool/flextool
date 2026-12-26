@@ -21,7 +21,8 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.fields import field_diff
 from tests.db_utils import new_db
-from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
+from tests.engine._lp_rows import lp_snapshot
+from tests.engine.test_ladder_by_shape import TESTS_JSON, _tier
 from flextool.update_flextool.db_handle import open_database_mapping
 
 #: (price, quantity) of the three tiers, cheapest first; the last tier is unlimited.
@@ -48,7 +49,7 @@ def _data(kind: str, name: str, ladder: dict, extra: list = ()) -> dict:
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == param and v[4] == _ALT[kind])]
-    return _lps()._overlay(data, name=name, base=_BASE[kind],
+    return lp_snapshot()._overlay(data, name=name, base=_BASE[kind],
                            values=[["commodity", "coal", param, ladder], *extra])
 
 

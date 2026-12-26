@@ -132,7 +132,6 @@ def _map(template: dict, coeff: float) -> list:
 def _run(tmp_path: Path, patch) -> tuple[dict, Path]:
     from flextool.engine import run_chain_from_db
 
-
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     patch(data)
     url = new_db(tmp_path / "db.sqlite", data)

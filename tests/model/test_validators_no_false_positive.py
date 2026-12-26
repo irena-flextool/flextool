@@ -28,6 +28,7 @@ import spinedb_api as api
 
 from flextool._resources import package_data_path
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import new_db
 from flextool.update_flextool.db_handle import open_database_mapping
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -72,16 +73,14 @@ EXPECTED = {
 def _build(json_path: Path, work: Path) -> str:
     from flextool.update_flextool.db_migration import migrate_database
     from flextool.update_flextool.initialize_database import initialize_database
-    from tests.db_utils import json_to_db
 
     sqlite = (work / f"{json_path.stem}.sqlite").resolve()
     if json_path.parent.name == "canonical_databases":
         initialize_database(str(json_path), str(sqlite))
         url = f"sqlite:///{sqlite}"
-    else:
-        url = json_to_db(json_path, sqlite)
-    migrate_database(url)
-    return url
+        migrate_database(url)
+        return url
+    return new_db(sqlite, json_path)
 
 
 #: The subquery makers the scenario filter overrides (``spinedb_api.filters.scenario_filter``); restoring them is how

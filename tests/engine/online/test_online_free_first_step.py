@@ -197,7 +197,6 @@ def _two_periods(data: dict) -> dict:
 def _run_rolling(tmp_path: Path, patch) -> dict:
     from flextool.engine import run_chain_from_db
 
-
     url = new_db(tmp_path / "db.sqlite", patch(json.loads(ROLLING_FIXTURE.read_text())))
     work = tmp_path / "work"
     work.mkdir()

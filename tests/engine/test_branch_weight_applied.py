@@ -103,7 +103,6 @@ def _rewrite_branch_weights(
     ``sqlite:///`` URL.
     """
 
-
     data = json.loads(json_path.read_text(encoding="utf-8"))
     rewritten = False
     for row in data["parameter_values"]:

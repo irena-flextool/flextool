@@ -19,8 +19,9 @@ from flextool.engine.input._param_shapes import _SHAPE_LABELS, Shape, shape_rank
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.fields import field_diff
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine._unit_db import CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
-from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
+from tests.engine.test_ladder_by_shape import TESTS_JSON, _tier
 from flextool.update_flextool.db_handle import open_database_mapping
 
 CHAIN = ["init", "west", "coal_chp", "heat", "coal"]
@@ -82,7 +83,7 @@ def test_period_name_on_the_tier_level_of_a_ladder_is_an_error(tmp_path_factory)
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == "price_ladder_annual")]
-    data = _lps()._overlay(data, name="lp_ladder_period", base="coal_ladder_annual",
+    data = lp_snapshot()._overlay(data, name="lp_ladder_period", base="coal_ladder_annual",
                            values=[["commodity", "coal", "price_ladder_annual", ladder]])
     work = tmp_path_factory.mktemp("lp_ladder_period")
     url = new_db(work / "f.sqlite", data)

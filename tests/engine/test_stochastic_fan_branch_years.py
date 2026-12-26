@@ -108,7 +108,6 @@ NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 
 
 def _notice_lines(tmp_path_factory, log, alt: str, chain: list[str], marker: bool) -> list[str]:
-
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
 

@@ -529,7 +529,6 @@ def _check(tmp_path_factory, alt: str, values: list, entities: list, methods: di
     """``check(db, provider)`` on the scenario-filtered database of the model."""
     import spinedb_api as api
 
-
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
     with open_database_mapping(url) as db:
         db.fetch_all("entity")

@@ -115,7 +115,6 @@ class TestXlsxWorkflow(unittest.TestCase):
         )
         self.assertTrue(target_db.exists(), "SQLite database was not created")
 
-
         with open_database_mapping(f"sqlite:///{target_db}") as db:
             scenarios = [x["name"] for x in db.get_scenario_items()]
 
@@ -184,7 +183,6 @@ class TestXlsxWorkflow(unittest.TestCase):
             0,
             f"Conversion failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
         )
-
 
         with open_database_mapping(target_url) as db:
             scenarios = {x["name"] for x in db.get_scenario_items()}

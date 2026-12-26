@@ -19,7 +19,6 @@ Hand-derived expectations (``--scaling basic``: no Layer 2, model values = what 
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import subprocess
@@ -28,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_utils import b64, new_db
+from tests.db_utils import b64, new_db, scenario_chain
 
 TEST_DIR = Path(__file__).resolve().parents[2]
 from flextool.engine import _behaviour_changes, run_chain_from_db  # noqa: E402
@@ -51,22 +50,12 @@ def _hours(values: list[float]) -> dict:
 def _scenario_db(root: Path, name: str, values: list) -> str:
     """``tests.json`` plus alternative ``name`` (``values``: ``[class, entity, parameter, value]``) on
     top of ``coal_co2_limit``, as scenario ``name``; built from JSON and migrated."""
-    data = json.loads((TEST_DIR / "fixtures" / "tests.json").read_text())
-    rows = [r for r in data["scenario_alternatives"] if r[0] == BASE]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    chain.append(name)
-    data["alternatives"].append([name, ""])
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, b64(val), name])
-    data["scenarios"].append([name, False, ""])
-    for a, b in zip(chain, chain[1:] + [None]):
-        data["scenario_alternatives"].append([name, a, b])
-    return new_db(root / f"{name}.sqlite", data)
+    fixture = TEST_DIR / "fixtures" / "tests.json"
+    chain = [*scenario_chain(fixture, BASE), name]
+    return new_db(root / f"{name}.sqlite", fixture, alternatives=[(name, "")], scenarios=[(name, False, "")],
+                  scenario_alternatives=[(name, a, b) for a, b in zip(chain, [*chain[1:], None])],
+                  parameter_values=[[cls, entity, parameter, b64(value), name]
+                                    for cls, entity, parameter, value in values])
 
 
 def _co2(value: float) -> list:
