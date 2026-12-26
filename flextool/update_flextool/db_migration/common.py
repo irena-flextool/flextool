@@ -846,11 +846,12 @@ def plan_scenario_writes(scenarios, wanted, *, current=None, fallback=None, igno
         unmet=unmet)
 
 
-def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: bool = False) -> None:
+def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: bool = False, only=None) -> None:
     """The alternative *name* at one rank below the lowest of every scenario that has alternatives (a scenario that
     already has it is left as it is): values written there are what a scenario reads where none of its own
     alternatives has a value, in every scenario.  *empty_scenarios*: a scenario without alternatives gets it at rank
-    1 too (it read the definition defaults that the floor keeps).  No commit."""
+    1 too (it read the definition defaults that the floor keeps).  *only*: these scenarios instead of every one.  No
+    commit."""
     db.add_update_item("alternative", name=name, description=description)
     lowest: dict[str, int] = {s["name"]: 2 for s in db.find_scenarios()} if empty_scenarios else {}
     holding = set()
@@ -859,5 +860,97 @@ def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: b
         if sa["alternative_name"] == name:
             holding.add(sa["scenario_name"])
     for scenario, rank in sorted(lowest.items()):
-        if scenario not in holding:
+        if scenario not in holding and (only is None or scenario in only):
             db.add_update_item("scenario_alternative", scenario_name=scenario, alternative_name=name, rank=rank - 1)
+
+
+# --- a default that a step changes (or puts back) where scenarios relied on what a run read until then --------------
+
+def scenarios_or_all(db) -> dict[str, list[str]]:
+    """:func:`scenario_alternatives` without the scenarios that hold no alternative (they run nothing); all alternatives
+    as :data:`NO_SCENARIO` when none is left."""
+    scenarios = {s: alts for s, alts in scenario_alternatives(db).items() if alts}
+    return scenarios or {NO_SCENARIO: [a["name"] for a in db.get_items("alternative")]}
+
+
+def former_default_homes(held, scenarios: dict[str, list[str]], absent=()) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Where the former default of one entity goes, so that every scenario reads what it read: ``(alternatives,
+    scenarios that none of them can serve)``.  Pure.
+
+    *held*: the alternatives with a value of the entity; *scenarios* ``{scenario: [alternative, ...]}``, lowest rank
+    first; *absent*: the scenarios whose model does not have the entity (they read nothing).  A scenario without a value
+    needs one in an alternative of its own.  An alternative is fit when it ranks below the value read in each scenario
+    that has both.  The fit alternative that serves the most scenarios is taken first (then the lowest rank), until all
+    are served or none is left."""
+    present = {s: alts for s, alts in scenarios.items() if s not in absent}
+    read = {s: winning_alternative(alts, held) for s, alts in present.items()}
+    left = [s for s in present if read[s] is None]
+    valued = [(alts, alts.index(read[s])) for s, alts in present.items() if read[s] is not None]
+    candidates = [a for a in dict.fromkeys(a for s in left for a in present[s])
+                  if all(a not in alts or alts.index(a) < at for alts, at in valued)]
+    homes = []
+    while left and (best := max(candidates, key=lambda a: sum(a in present[s] for s in left), default=None)) is not None:
+        served = [s for s in left if best in present[s]]
+        if not served:
+            break
+        homes.append(best)
+        left = [s for s in left if s not in served]
+    return tuple(homes), tuple(left)
+
+
+def scenarios_without(db, entity_class: str, bynames, scenarios) -> dict[tuple, frozenset]:
+    """``{byname: scenarios}`` whose model does not have the entity of *entity_class*: it, or one of the entities it
+    joins, is switched off there (:func:`inactive_in_scenarios`)."""
+    bynames = sorted(bynames)
+    off: dict[tuple, set] = {byname: set() for byname in bynames}
+    for scenario, byname in inactive_in_scenarios(db, entity_class, bynames, scenarios):
+        off[byname].add(scenario)
+    dimensions = db.item(db.mapped_table("entity_class"), name=entity_class)["dimension_name_list"] or ()
+    for at, dimension in enumerate(dimensions):
+        inactive: dict[str, set] = {}
+        for scenario, name in inactive_in_scenarios(db, dimension, {byname[at] for byname in bynames}, scenarios):
+            inactive.setdefault(name, set()).add(scenario)
+        for byname in bynames:
+            off[byname] |= inactive.get(byname[at], set())
+    return {byname: frozenset(names) for byname, names in off.items()}
+
+
+def write_former_default(db, cls: str, name: str, old, version: int) -> str:
+    """Write *old*, what a run read until data version *version*, for the entities of *cls* that a scenario has in its
+    model and reads without a value of *name*.  A null row reads as no value, so it gets *old* where it stands.  The
+    other entities get it in :func:`former_default_homes`; the scenarios that no alternative of theirs can serve get the
+    new alternative ``former_defaults_from_v<version>_migration`` at their lowest rank.  An entity without any value that
+    no scenario has in its model gets *old* too, where an alternative can hold it.  Returns how many were written in
+    which alternatives, as text (``""``: none).  No commit."""
+    floor = f"former_defaults_from_v{version}_migration"
+    scenarios = scenarios_or_all(db)
+    value, type_ = to_database(old)
+    held: dict[tuple, set[str]] = {}
+    written: dict[str, int] = {}
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        held.setdefault(tuple(pv["entity_byname"]), set()).add(pv["alternative_name"])
+        if pv["parsed_value"] is None:
+            db.update_parameter_value(id=pv["id"], value=value, type=type_)
+            written[pv["alternative_name"]] = written.get(pv["alternative_name"], 0) + 1
+    # A set: a file from before the SpineDB entity schema can hold two entities of the same members, with one value key.
+    bynames = {tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)}
+    without = scenarios_without(db, cls, bynames, scenarios)
+    plans: dict[tuple, tuple] = {}
+    for byname in sorted(bynames):
+        key = (frozenset(held.get(byname, ())), without[byname])
+        if key not in plans:
+            homes, left = former_default_homes(key[0], scenarios, key[1])
+            if not homes and not left and not key[0]:  # in no scenario's model, and no value at all
+                homes, _left = former_default_homes(key[0], scenarios)
+            plans[key] = (homes, left)
+        homes, left = plans[key]
+        if left:
+            add_floor_alternative(db, floor, f"Made by the upgrade to data version {version}: former defaults that these "
+                                  "scenarios relied on.  At their lowest rank, so a value in any other alternative wins.",
+                                  only=left)
+            homes = (*homes, floor)
+        for home in homes:
+            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                                   alternative_name=home, value=value, type=type_)
+            written[home] = written.get(home, 0) + 1
+    return ", ".join(f"{n} in alternative {a}" for a, n in sorted(written.items()))

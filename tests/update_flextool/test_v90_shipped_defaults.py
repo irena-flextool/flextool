@@ -10,8 +10,11 @@ Scenarios, lowest rank first: S1 = [x], S2 = [x, hi], S3 = [lo, x].  What the li
 ``unset``             no value                    -> old in x: every scenario has it
 ``above``             hi                          -> S1 and S3 read none: old in x; S2 still reads hi
 ``own``               x                           -> every scenario reads it: nothing
-``below``             lo                          -> S1 and S2 read none and share x, but x hides lo in S3: the floor
+``below``             lo                          -> S1 and S2 read none; x would hide lo in S3, so S2 gets old in hi and
+                                                     S1, which has only x, the floor (a new alternative, in S1 only)
 ``cancelled``         x, and a null in hi         -> S2 read none: old in place of the null
+``switched_off``      hi, the link off in x       -> S1 and S3 do not have it: nothing
+``nowhere``           no value, off everywhere    -> no scenario has it; old in x, for whoever switches it on
 ====================  =====================================================================================
 
 *old* is the database's own default for ``profile_method`` (*none* without one), and 0 for ``max_share`` whatever the
@@ -29,12 +32,10 @@ from spinedb_api import to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
-from flextool.update_flextool.db_migration.common import NO_SCENARIO
+from flextool.update_flextool.db_migration.common import NO_SCENARIO, former_default_homes
 from flextool.update_flextool.db_migration.v90 import (
     V90_CHANGED_DEFAULTS,
-    V90_FLOOR,
     V90_METHOD_DEFAULTS,
-    default_home,
 )
 from flextool.update_flextool.shipped_defaults import default_differences, normal_default, shipped_method_defaults
 
@@ -47,7 +48,11 @@ SHARE = ("reserve__upDown__unit__node", "max_share")
 FORMER = {PROFILE: "none", ("storage__profile", "profile_method"): "none", SHARE: None,
           ("reserve__upDown__connection__node", "max_share"): None, ("reserve__upDown__storage", "max_share"): None}
 SCENARIOS = {"S1": ["x"], "S2": ["x", "hi"], "S3": ["lo", "x"]}
-HELD = {"unset": (), "above": ("hi",), "own": ("x",), "below": ("lo",), "cancelled": ("x", "hi")}
+FLOOR = "former_defaults_from_v90_migration"
+HELD = {"unset": (), "above": ("hi",), "own": ("x",), "below": ("lo",), "cancelled": ("x", "hi"),
+        "switched_off": ("hi",), "nowhere": ()}
+#: ``{link: {alternative: active}}``: the links that a scenario does not have.
+SWITCHED = {"switched_off": {"x": False, "hi": True}, "nowhere": {"x": False}}
 
 
 def _set_default(db, cls: str, name: str, value) -> None:
@@ -90,22 +95,30 @@ def _scenarios(db, scenarios: dict) -> None:
 
 
 def _links(db, key: tuple[str, str], value) -> None:
-    """The links of :data:`HELD` with *value* where they hold one; ``cancelled`` has a null in ``hi``."""
+    """The links of :data:`HELD` with *value* where they hold one; ``cancelled`` has a null in ``hi``.  The entities they
+    join are in every scenario (active in x)."""
+    def join(entity_class: str, name: str) -> None:
+        db.add_update_item("entity", entity_class_name=entity_class, name=name)
+        db.add_entity_alternative(entity_class_name=entity_class, entity_byname=(name,), alternative_name="x",
+                                  active=True)
+
     cls, name = key
     if cls == PROFILE[0]:
-        db.add_entity(entity_class_name="connection", name="c")
+        join("connection", "c")
         others = [("c",), ()]
         varying = "profile"
     else:
-        for part, entity in (("reserve", "r"), ("node", "n")):
-            db.add_entity(entity_class_name=part, name=entity)
-        db.add_update_item("entity", entity_class_name="upDown", name="up")
+        for part, entity in (("reserve", "r"), ("upDown", "up"), ("node", "n")):
+            join(part, entity)
         others = [("r", "up"), ("n",)]
         varying = "unit"
     for link, alternatives in HELD.items():
-        db.add_entity(entity_class_name=varying, name=link)
+        join(varying, link)
         byname = (*others[0], link, *others[1])
         db.add_entity(entity_class_name=cls, entity_byname=byname)
+        for alternative, active in SWITCHED.get(link, {}).items():
+            db.add_entity_alternative(entity_class_name=cls, entity_byname=byname, alternative_name=alternative,
+                                      active=active)
         for alternative in alternatives:
             raw, kind = to_database(None if (link, alternative) == ("cancelled", "hi") else value)
             db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
@@ -135,12 +148,13 @@ def test_every_scenario_reads_what_it_read(schema_db_url, tmp_path, key, default
     text = _upgrade(path)
     assert _values(path, key) == {
         ("unset", "x"): old, ("above", "hi"): value, ("above", "x"): old, ("own", "x"): value, ("below", "lo"): value,
-        ("below", V90_FLOOR): old, ("cancelled", "x"): value, ("cancelled", "hi"): old}
+        ("below", "hi"): old, ("below", FLOOR): old, ("cancelled", "x"): value, ("cancelled", "hi"): old,
+        ("switched_off", "hi"): value, ("nowhere", "x"): old}
     with open_database_mapping(url_of(path)) as db:
         ranked = {}
         for row in sorted(db.find_scenario_alternatives(), key=lambda r: r["rank"]):
             ranked.setdefault(row["scenario_name"], []).append(row["alternative_name"])
-    assert ranked == {s: [V90_FLOOR, *alts] for s, alts in SCENARIOS.items()}
+    assert ranked == {**SCENARIOS, "S1": [FLOOR, "x"]}
     assert _differences(path) == []
     assert f"{old} written where a scenario relied on the old one" in text
 
@@ -155,34 +169,64 @@ def test_a_default_that_is_already_the_new_one_writes_nothing(schema_db_url, tmp
     assert stored_values(url_of(path)) == before
 
 
-@pytest.mark.parametrize(("held", "scenarios", "home"), [
-    ((), {NO_SCENARIO: ["Base", "b"]}, "Base"),               # a database without scenarios
-    (("b",), {NO_SCENARIO: ["Base", "b"]}, None),
-    ((), {"S1": ["a"], "S2": ["b"]}, V90_FLOOR),              # no alternative that both have
-    (("a",), {"S1": ["a", "b"], "S2": ["b", "a"], "S3": ["b"]}, V90_FLOOR),  # b would hide a in S1
-    (("a",), {"S1": ["b", "a"], "S2": ["b"]}, "b"),
-    (("other",), {"S1": ["a", "b"]}, "a"),                    # the value is in no scenario
+@pytest.mark.parametrize(("held", "scenarios", "absent", "homes", "left"), [
+    ((), {NO_SCENARIO: ["Base", "b"]}, (), ("Base",), ()),               # a database without scenarios
+    (("b",), {NO_SCENARIO: ["Base", "b"]}, (), (), ()),
+    ((), {"S1": ["a"], "S2": ["b"]}, (), ("a", "b"), ()),                # no alternative that both have: one each
+    ((), {"S1": ["c", "a"], "S2": ["b", "a"]}, (), ("a",), ()),          # the one that serves both
+    (("a",), {"S1": ["a", "b"], "S2": ["b", "a"], "S3": ["b"]}, (), (), ("S3",)),  # b would hide a in S1
+    (("a",), {"S1": ["a", "b"], "S3": ["b"]}, ("S1",), ("b",), ()),      # S1 does not have the entity
+    (("a",), {"S1": ["b", "a"], "S2": ["b"]}, (), ("b",), ()),
+    (("other",), {"S1": ["a", "b"]}, (), ("a",), ()),                    # the value is in no scenario
+    ((), {"S1": ["a"]}, ("S1",), (), ()),
 ])
-def test_default_home(held, scenarios, home) -> None:
-    assert default_home(held, scenarios) == home
+def test_former_default_homes(held, scenarios, absent, homes, left) -> None:
+    assert former_default_homes(held, scenarios, absent) == (homes, left)
 
 
 def test_emptied_method_defaults_are_put_back(schema_db_url, tmp_path) -> None:
-    """Every method default emptied, one unit and one unit profile link that rely on them: nothing is written on the
-    unit.  The unit profile link gets *none*: without a default a run did not apply its profile."""
+    """Every method default emptied, and entities that rely on them.  A run used FlexTool's default for the unit: nothing
+    is written.  It read none for the profile link and *node_is_the_storage* for the storage: written.  It did not
+    enforce the constraint: named, nothing written."""
     path = tmp_path / "emptied.sqlite"
     with _at_89(schema_db_url, path, dict.fromkeys(shipped_method_defaults())) as db:
         _scenarios(db, {"S1": ["x"]})
-        for cls, name in (("unit", "u"), ("node", "n"), ("profile", "p")):
+        for cls, name in (("unit", "u"), ("node", "n"), ("profile", "p"), ("storage", "s"), ("constraint", "c")):
             db.add_entity(entity_class_name=cls, name=name)
         db.add_entity(entity_class_name="unit__node__profile", entity_byname=("u", "n", "p"))
     assert len(_differences(path)) == 58 + 3  # and the three max_share
     text = _upgrade(path)
     assert _differences(path) == []
     with open_database_mapping(url_of(path)) as db:
-        assert [(pv["entity_byname"], pv["parameter_definition_name"], pv["alternative_name"], pv["parsed_value"])
-                for pv in db.find_parameter_values()] == [(("u", "n", "p"), "profile_method", "x", "none")]
-    assert "v90: 55 empty method default(s) put back" in text
+        assert {(pv["entity_byname"], pv["parameter_definition_name"], pv["alternative_name"], pv["parsed_value"])
+                for pv in db.find_parameter_values()} == {(("u", "n", "p"), "profile_method", "x", "none"),
+                                                          (("s",), "storage_method", "x", "node_is_the_storage")}
+    assert "v90: 53 empty method default(s) put back" in text and "  constraint c (scenario S1)" in text.splitlines()
+
+
+def test_the_constraints_that_now_apply_are_named(schema_db_url, tmp_path) -> None:
+    """Scenarios of :data:`SCENARIOS` with ``constraint.sense`` emptied.  ``own`` (a sense in x) is read with it in all;
+    ``above`` (in hi) lacks it in S1 and S3; ``cancelled`` (in x, null in hi) in S2; ``off`` has none and is switched
+    off in x, the top of S1 and S3, but on in hi, the top of S2."""
+    path = tmp_path / "senses.sqlite"
+    with _at_89(schema_db_url, path, {("constraint", "sense"): None}) as db:
+        _scenarios(db, SCENARIOS)
+        for name, values in {"own": {"x": "equal"}, "above": {"hi": "less_than"},
+                             "cancelled": {"x": "equal", "hi": None}, "off": {}}.items():
+            db.add_entity(entity_class_name="constraint", name=name)
+            for alternative, sense in values.items():
+                raw, kind = to_database(sense)
+                db.add_parameter_value(entity_class_name="constraint", entity_byname=(name,), value=raw, type=kind,
+                                       parameter_definition_name="sense", alternative_name=alternative)
+        for alternative, active in (("x", False), ("hi", True)):
+            db.add_entity_alternative(entity_class_name="constraint", entity_byname=("off",),
+                                      alternative_name=alternative, active=active)
+    before = stored_values(url_of(path))
+    text = _upgrade(path)
+    assert [line for line in text.splitlines() if line.startswith("  constraint ")] == [
+        "  constraint above (scenarios S1, S3)", "  constraint cancelled (scenario S2)", "  constraint off (scenario S2)"]
+    assert "results can change" in text and "constraint.sense" not in text
+    assert stored_values(url_of(path)) == before and _differences(path) == []
 
 
 def test_another_default_the_user_changed_stays(schema_db_url, tmp_path) -> None:
@@ -268,7 +312,7 @@ def test_the_step_run_again_changes_nothing(schema_db_url, tmp_path) -> None:
 
 def test_the_tables_are_the_shipped_method_defaults() -> None:
     table = {(cls, name): member for cls, methods in V90_METHOD_DEFAULTS.items() for name, member in methods.items()}
-    table.update({key: change.new for key, change in V90_CHANGED_DEFAULTS.items() if key[1] == "profile_method"})
+    table.update({key: change.new for key, change in V90_CHANGED_DEFAULTS.items() if key[1] != "max_share"})
     assert table == shipped_method_defaults()
 
 

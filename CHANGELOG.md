@@ -82,6 +82,13 @@ the results, see the first section below.
     every period showed the price of the last roll or solve.
 
 ### Fixes
+- **The upgrade could limit a unit by a profile that did not limit it before**, in releases 4.8.0 and 4.8.1.  The examples of
+  FlexTool 4.0.0 to 4.1.1 have no default for `profile_method` of `unit__node__profile`, and a run up to 4.7.3 did not
+  apply the profile of a link without a method of its own.  The upgrade to data version 87 set the default *upper_limit*,
+  so such a link began to limit its unit (for example *RoR_plant* of the hydro reservoir example).
+  - A database upgraded from FlexTool 4.7.3 or older now keeps its results: the upgrade writes *none* on these links.
+  - A database that 4.8.0 or 4.8.1 upgraded is not changed: give such a link `profile_method` *none* if its profile
+    should not limit the unit.
 - **A profile link without its own `profile_method` now reads the forecasts of its profile**, in releases 4.0.0 to 4.8.1 it
   did not count when FlexTool decided whether a profile has forecasts.
   - Affected: a profile with a value per forecast (a stochastic profile) whose only links in a group with
@@ -437,18 +444,23 @@ the results, see the first section below.
 - **New links work without a method or a share.**  `profile_method` of a `storage__profile` and a `connection__profile` link
   now defaults to *upper_limit*, as that of a `unit__node__profile` link, and `max_share` of a reserve link (unit,
   connection or storage) to 1, the whole capacity.  Before, a link without them did nothing.
-  - An upgraded database keeps its results: the upgrade writes the old value (*none*, or a `max_share` of 0) for each link
-    that a scenario read without one, and prints how many.  It goes into an alternative of yours that all those scenarios
-    have; where there is none, into a new one, `former_defaults_from_v90_migration`, at the bottom of every scenario.
+  - An upgraded database keeps its results: where a scenario has such a link in its model and reads no value for it, the
+    upgrade writes the old value (*none*, or a `max_share` of 0) and prints how many.  It uses an alternative that the
+    scenario has.  Only a scenario where that would hide a value of another scenario gets a new alternative,
+    `former_defaults_from_v90_migration`, at its bottom.
   - A link added after the upgrade to a profile without a value in the scenario stops the run with a message, as a
     `unit__node__profile` link does.
   - A new link that should only raise the reserve requirement (`increase_reserve_ratio`) and hold no reserve needs
     `max_share` 0.
   - The warnings about such links (W-0110 and W-0306) are gone.
 - **The upgrade puts empty method defaults back.**  Databases that began as an example of FlexTool 3.23 to 4.1.1, or that an
-  old Spine library damaged, have method parameters without a default where FlexTool ships one.  Results do not change:
-  a run used FlexTool's default there.  Where the lost default had kept the start of storages fixed
-  (`storage_start_end_method`), the upgrade names the storages to check.
+  old Spine library damaged, have method parameters without a default where FlexTool ships one.  A run used
+  FlexTool's default there, or the upgrade writes what it used (a storage without a `storage_method` was
+  *node_is_the_storage*), so results do not change, with one exception.
+  - The exception is an empty default of `constraint` `sense`: a user constraint without a sense of its own was not enforced
+    and now applies as *equal*.  The upgrade names these constraints and their scenarios; give them the sense you mean.
+  - Where the lost default had kept the start of storages fixed (`storage_start_end_method`), the upgrade names the
+    storages to check.
   - Note W-0491 and the window's message "Method parameter defaults lost in an old upgrade" are gone, and
     `flextool-repair-value-list` no longer asks about empty defaults: nothing is left for them to do after the upgrade.
   - `flextool-repair-value-list` no longer keeps a changed `invest_method` default: it restores FlexTool's, or leaves the

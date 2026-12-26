@@ -80,6 +80,17 @@ def database_content(url: str) -> dict:
         }
 
 
+def with_former_shares(content: dict) -> dict:
+    """The :func:`database_content` *content* of ``tests.json`` with what the upgrade to data version 90 adds.  Each of its
+    four reserve links has its ``max_share`` in the alternative ``reserve`` or ``reserve_n_1`` only, and is in the model
+    wherever its unit and ``west`` are.  So a scenario with the unit and without that alternative read no share, no
+    reserve: the upgrade writes 0 in ``init``, the lowest alternative of all those scenarios."""
+    links = [(reserve, "up", unit, "west") for reserve in ("n_1", "primary") for unit in ("coal_plant", "wind_plant")]
+    zeros = {("reserve__upDown__unit__node", link, "max_share", "init"): (b"0.0", "float") for link in links}
+    assert not zeros.keys() & content["values"].keys()
+    return {**content, "values": {**content["values"], **zeros}}
+
+
 def test_a_version_80_database_migrates_to_the_same_database(tmp_path) -> None:
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db, without_built_in_storages
@@ -94,7 +105,7 @@ def test_a_version_80_database_migrates_to_the_same_database(tmp_path) -> None:
     # The built-in storages cannot be in a version 80 database (the helper leaves them out): compare without them.
     (tmp_path / "new.json").write_text(json.dumps(without_built_in_storages(data)), encoding="utf-8")
     new_url = json_to_db(tmp_path / "new.json", tmp_path / "new.sqlite")
-    migrated, direct = database_content(old_url), database_content(new_url)
+    migrated, direct = database_content(old_url), with_former_shares(database_content(new_url))
     assert any(k[2] == "lifetime_technical" for k in migrated["values"])
     assert not any(k[2] == "payback_time" for k in migrated["values"])
     for part in direct:

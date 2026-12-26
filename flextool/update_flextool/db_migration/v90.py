@@ -28,17 +28,17 @@ from typing import NamedTuple
 from spinedb_api import to_database
 
 from flextool.update_flextool.db_migration.common import (
-    NO_SCENARIO,
     _commit_step,
     _ensure_parameter_group,
     _pdef_or_none,
     _replace_text_pairs,
     _staged_version,
-    add_floor_alternative,
+    inactive_in_scenarios,
     numeric_leaves,
-    scenario_alternatives,
+    scenarios_or_all,
     scenarios_text,
-    winning_alternative,
+    winning_value,
+    write_former_default,
 )
 from flextool.update_flextool.db_migration.v77 import (
     _v77_set_marker,
@@ -100,21 +100,22 @@ class ChangedDefault(NamedTuple):
     only_empty: bool = False
 
 
-#: ``{(class, name): change}``.  ``unit__node__profile`` ships its default since version 56; it is here because a run took
-#: an empty one as *none* (no limit), where the other method defaults (:data:`V90_METHOD_DEFAULTS`) are used when empty.
+#: ``{(class, name): change}``.  The two of ``only_empty`` are here because a run did not take an empty default as
+#: FlexTool's, unlike those of :data:`V90_METHOD_DEFAULTS`: a unit's profile link then had no limit (version 87 fills
+#: that default in older databases, with the same writes), and a storage was *node_is_the_storage*.
 V90_CHANGED_DEFAULTS: dict[tuple[str, str], ChangedDefault] = {
     ("connection__profile", "profile_method"): ChangedDefault("upper_limit", unset="none"),
     ("storage__profile", "profile_method"): ChangedDefault("upper_limit", unset="none"),
     ("unit__node__profile", "profile_method"): ChangedDefault("upper_limit", unset="none", only_empty=True),
+    ("storage", "storage_method"): ChangedDefault("round_trip_combined_limit", unset="node_is_the_storage",
+                                                  only_empty=True),
     ("reserve__upDown__unit__node", "max_share"): ChangedDefault(1.0, unset=0.0, applied=False),
     ("reserve__upDown__connection__node", "max_share"): ChangedDefault(1.0, unset=0.0, applied=False),
     ("reserve__upDown__storage", "max_share"): ChangedDefault(1.0, unset=0.0, applied=False),
 }
-#: Made only where no alternative of the database can hold a link's old default (:func:`default_home`).
-V90_FLOOR = "former_defaults_from_v90_migration"
 
 #: ``{class: {name: FlexTool's member}}``: the method defaults that are put back where they are empty.  A run already
-#: used these members when none was stored.
+#: used these members when none was stored (each reader: ``test_list_default_parity``), but for :data:`_SENSE`.
 V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
     "commodity": {
         "price_method": "price"},
@@ -146,9 +147,8 @@ V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
     "storage": {
         "end_of_life_method": "closest_seam", "invest_method": "not_allowed", "is_non_synchronous": "no",
         "lifetime_method": "reinvest_choice", "other_operational_cost_method": "discharge_only",
-        "storage_binding_method": "bind_forward_only", "storage_method": "round_trip_combined_limit",
-        "storage_nested_method": "fix_nothing", "storage_solve_horizon_method": "free",
-        "storage_start_end_method": "fix_nothing"},
+        "storage_binding_method": "bind_forward_only", "storage_nested_method": "fix_nothing",
+        "storage_solve_horizon_method": "free", "storage_start_end_method": "fix_nothing"},
     "storage__profile": {
         "profile_target": "state"},
     "unit": {
@@ -159,6 +159,9 @@ V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
     "unit__outputNode": {
         "is_non_synchronous": "no", "ramp_method": "none"},
 }
+#: Without this default a constraint without a sense of its own was not enforced, and no member means that: the default
+#: is put back and the constraints that now apply are printed (:func:`_v90_constraints_that_now_apply`).
+_SENSE = ("constraint", "sense")
 _STORAGE_START = ("storage", "storage_start_end_method")
 #: The FlexTool 3.x step after which list defaults could be stored in a form that a later Spine library lost, its first
 #: date, the start of the version 77 commit, and the default that step wrote on the storages that relied on it.
@@ -357,61 +360,10 @@ def _v90_ladder_marker(db) -> None:
         _v77_set_marker(db, V90_LADDER_MARKER, json.dumps({"since": 90, "commodities": commodities}))
 
 
-def default_home(held, scenarios: dict[str, list[str]]) -> str | None:
-    """The alternative that gets the old default of a link whose values stand in the alternatives *held*, so that every
-    scenario reads what it read.  Pure; *scenarios* ``{scenario: [alternative, ...]}``, lowest rank first.
-
-    ``None``: every scenario reads a value of the link.  Else the first alternative (in rank order) that all the
-    scenarios without a value share, and that in no other scenario ranks above the value read there; :data:`V90_FLOOR`
-    when there is none."""
-    without = [alts for alts in scenarios.values() if winning_alternative(alts, held) is None]
-    if not without:
-        return None
-    others = [(alts, alts.index(winning_alternative(alts, held))) for alts in scenarios.values() if alts not in without]
-    for home in without[0]:
-        if all(home in alts for alts in without) and all(
-                home not in alts or alts.index(home) < read for alts, read in others):
-            return home
-    return V90_FLOOR
-
-
-def _v90_write_old_default(db, cls: str, name: str, old, scenarios) -> dict[str, int]:
-    """Write *old* for the links of *cls* that a scenario reads without a value of *name*: ``{alternative: links}``.  A
-    null row reads as no value, so it gets *old* where it stands; the other links get it in :func:`default_home`."""
-    value, type_ = to_database(old)
-    held: dict[tuple, set[str]] = {}
-    written: dict[str, int] = {}
-    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
-        held.setdefault(tuple(pv["entity_byname"]), set()).add(pv["alternative_name"])
-        if pv["parsed_value"] is None:
-            db.update_parameter_value(id=pv["id"], value=value, type=type_)
-            written[pv["alternative_name"]] = written.get(pv["alternative_name"], 0) + 1
-    homes: dict[frozenset, str | None] = {}
-    # A set: a file from before the SpineDB entity schema can hold two links of the same members, one key for a value.
-    for link in sorted({tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)}):
-        at = frozenset(held.get(link, ()))
-        if at not in homes:
-            homes[at] = default_home(at, scenarios)
-        home = homes[at]
-        if home is None:
-            continue
-        if home == V90_FLOOR:
-            add_floor_alternative(db, V90_FLOOR, "Made by the upgrade to data version 90: the former defaults of the "
-                                  "links that a scenario read without a value (profile_method none, max_share 0).  "
-                                  "At the lowest rank of every scenario, so a value in any other alternative wins.")
-        db.add_parameter_value(entity_class_name=cls, entity_byname=link, parameter_definition_name=name,
-                               alternative_name=home, value=value, type=type_)
-        written[home] = written.get(home, 0) + 1
-    return written
-
-
 def _v90_changed_defaults(db) -> None:
     """The defaults of :data:`V90_CHANGED_DEFAULTS`: each link that a run read without a value gets what it read
-    (:func:`_v90_write_old_default`), then the definition gets the new default, so no result changes.  Nothing is
+    (:func:`~.common.write_former_default`), then the definition gets the new default, so no result changes.  Nothing is
     written in a database already at 90 (the template sync runs the step again).  Idempotent; no commit."""
-    scenarios = {s: alts for s, alts in scenario_alternatives(db).items() if alts}
-    if not scenarios:  # no scenario, or only empty ones: every alternative as one
-        scenarios = {NO_SCENARIO: [a["name"] for a in db.get_items("alternative")]}
     before = _staged_version(db) < 90
     for (cls, name), change in V90_CHANGED_DEFAULTS.items():
         pdef = _pdef_or_none(db, cls, name)
@@ -422,9 +374,8 @@ def _v90_changed_defaults(db) -> None:
             continue
         old = default if change.applied and default is not None else change.unset
         if before and old != change.new:
-            written = _v90_write_old_default(db, cls, name, old, scenarios)
-            if written:
-                where = ", ".join(f"{n} in alternative {a}" for a, n in sorted(written.items()))
+            where = write_former_default(db, cls, name, old, 90)
+            if where:
                 print(f"v90: the default {name} of {cls} is now {change.new}; {old} written where a scenario relied on "
                       f"the old one (results unchanged): {where}")
         if default != change.new:
@@ -434,8 +385,9 @@ def _v90_changed_defaults(db) -> None:
 
 def _v90_method_defaults(db) -> None:
     """The empty method defaults of :data:`V90_METHOD_DEFAULTS` put back; nothing is written on entities, since a run
-    used the same member when none was stored.  A default that is not empty stays.  Before ``storage_start_end_method``
-    is put back, the storages to check are printed (:func:`_v90_free_starts`).  Idempotent; no commit."""
+    used the same member when none was stored.  The exception, ``constraint.sense``, and the storages to check when
+    ``storage_start_end_method`` is put back are printed (:func:`_v90_constraints_that_now_apply`,
+    :func:`_v90_free_starts`).  A default that is not empty stays.  Idempotent; no commit."""
     definitions = {(d["entity_class_name"], d["name"]): d for d in db.find_parameter_definitions()}
     restored = []
     for cls, methods in V90_METHOD_DEFAULTS.items():
@@ -445,12 +397,37 @@ def _v90_method_defaults(db) -> None:
                 continue
             if (cls, name) == _STORAGE_START:
                 _v90_free_starts(db)
+            if (cls, name) == _SENSE:
+                _v90_constraints_that_now_apply(db, member)
             value, type_ = to_database(member)
             db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=type_)
-            restored.append(f"{cls}.{name}")
+            if (cls, name) != _SENSE:
+                restored.append(f"{cls}.{name}")
     if restored:
         print(f"v90: {len(restored)} empty method default(s) put back to FlexTool's (results unchanged): "
               f"{', '.join(restored)}")
+
+
+def _v90_constraints_that_now_apply(db, member: str) -> None:
+    """Print the constraints that an active scenario reads without a ``sense``: until now they were not enforced, and
+    the default *member* that is put back enforces them."""
+    scenarios = scenarios_or_all(db)
+    senses: dict[str, dict[str, object]] = {}
+    for pv in db.find_parameter_values(entity_class_name=_SENSE[0], parameter_definition_name=_SENSE[1]):
+        senses.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = pv["parsed_value"]
+    names = sorted(e["entity_byname"][0] for e in db.find_entities(entity_class_name=_SENSE[0]))
+    off = inactive_in_scenarios(db, _SENSE[0], names, scenarios)
+    lines = []
+    for name in names:
+        using = [s for s, alts in scenarios.items()
+                 if (s, name) not in off and winning_value(alts, senses.get(name, {})) is None]
+        if using:
+            lines.append(f"  constraint {name} ({scenarios_text(using)})")
+    print(f"v90: the default sense of constraint was empty and is {member} again.")
+    if lines:
+        print("v90: these constraints have no sense of their own.  Until now they were not enforced; now they apply as "
+              f"{member} (results can change).  Give them the sense you mean, or remove them:")
+        print("\n".join(lines))
 
 
 def _v90_free_starts(db) -> None:
