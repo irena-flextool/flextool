@@ -358,12 +358,12 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     inv − div); the tier is the fee's one tier (its label from ``quantity``: a one-tier ladder keeps its own)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
     from flextool.engine.output._capacity_margin import with_units_in_service
-    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._coarse_flows import net_flow_values
     dt = non_value_utf8(flex_data.dt.select("d", "t"))
     tiers = non_value_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
     rows = (non_value_utf8(cells.select("p", "source", "sink", "f", "d"))
             .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
-    flows = var_values(sol, flex_data, "v_flow")
+    flows = net_flow_values(sol, flex_data)
     flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
     rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
     profile = non_value_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())

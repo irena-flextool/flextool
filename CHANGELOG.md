@@ -92,6 +92,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   - The results show energy bought in `commodity_cost` and energy sold in `commodity_sales`, and the cost tables add up to the
     objective.  Before, a purchase could stand as a negative sale, and its CO2 was missing where no group had a CO2 price or
     cap.
+  - Nothing changes for lossless connections between other nodes, except with a *lower_limit* or *fixed* profile, a profile
+    fee or a *fix_usage* storage (see Fixes).
 
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
@@ -143,6 +145,10 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   *no_losses_no_variable_cost*; wrong since 4.0.0), and over the storage's own flow with `storage_method`
   *round_trip_simultaneous_allowed* and `efficiency` 1 (since 4.8.0).  Before, only one of the two counted, both in the use
   that the containing solve planned and in the limit of the solve below it, so that solve could use too much or too little.
+- **A *lower_limit* or *fixed* profile holds on a lossless connection**, as documented: it limits the signed flow, from the
+  first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
+  could deliver 50.  A profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways
+  at once could avoid it.
 - **`co2_max_total` no longer stops a roll when the rolls before it have used up the cap** (releases 4.2.0 to 4.8.1: "infeasible").
   It happened in large systems, where the rounding of the solver left a limit just below 0 tonnes, and in a rolling solve that
   goes on over a period which it does not realize: its last rolls look less far ahead and got a limit below 0.

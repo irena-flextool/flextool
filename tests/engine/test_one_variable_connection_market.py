@@ -9,6 +9,9 @@ nothing.
 Model: ``lossless_2way`` of ``tests.json``.  ``line`` (200 MW) joins node lw, with the inflow of each case, to ``mkt``, a node
 of commodity ``power``.  Balance penalties 1 000 CUR/MWh.  A solve of n steps of 1 h stands for 8 760 h a year, so each step for
 8 760 / n.  Every case holds for a *regular* line and for the lossless one written either way.
+
+A profile limits the signed flow, from the first node to the second.  In the same releases it limited ``v_flow`` alone, so the
+reverse flow could cancel a *lower_limit* or *fixed* profile, and flow both ways at once could avoid a profile fee.
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ pytestmark = pytest.mark.solver
 LOSSLESS = "no_losses_no_variable_cost"
 #: ``{case: (transfer_method, first node, second node)}``.
 LINES = {"regular": ("regular", "lw", "mkt"), "lossless": (LOSSLESS, "lw", "mkt"),
-         "lossless_from_market": (LOSSLESS, "mkt", "lw")}
+         "lossless_from_market": (LOSSLESS, "mkt", "lw"), "one_way": ("unidirectional", "lw", "mkt")}
 SOLVE = "lossless_2way_solve"
 CO2 = 0.5       # t/MWh of the commodity in the CO2 cases
 _RUNS = RunCache()
@@ -246,3 +249,38 @@ def test_a_solve_does_not_count_on_removal_over_the_line_that_another_solve_real
         *co2_group(co2_method="total", co2_max_total=100 * CO2 * 4380.0)], entities=TWO_SOLVES)
     assert objectives(steps, 4380.0) == pytest.approx([48000.0, -4000.0])
     assert tonnes(out) == pytest.approx((100 - 200) * CO2 * 4380.0)
+
+
+# ---------------------------------------------------------------------------
+# Profile
+# ---------------------------------------------------------------------------
+
+
+def with_profile(share: float, method: str, **fees: float) -> list:
+    return [["profile", "share", "profile", b64_map({"t0001": share, "t0002": share}, "time")],
+            *(["connection__profile", ["line", "share"], p, b64(v)] for p, v in {"profile_method": method, **fees}.items())]
+
+
+PROFILE = [["profile", "share", None], ["connection__profile", ["line", "share"], None]]
+one_direction = pytest.mark.parametrize("line", [pytest.param("one_way", marks=pytest.mark.nightly_heavy), "lossless"])
+
+
+@pytest.mark.parametrize("method, sent, short, spilled", [("lower_limit", 160, 10, 0), ("fixed", 120, 10, 40)])
+@one_direction
+def test_a_profile_holds_the_signed_flow(tmp_path_factory, line: str, method: str, sent: int, short: int, spilled: int) -> None:
+    """0.3 of 200 MW is 60.  lw has 100 and then 50 MW, sold at 20.  *lower_limit*: it sends 100, and 60 of which 10 are not there.
+    *fixed*: 60 and 60, so 40 are spilled first and 10 are short then.  At 1 000 CUR per MWh short or spilled: 6 800 and 47 600."""
+    steps, _out = solved(tmp_path_factory, line, [*time_steps(100, 50), ["commodity", "power", "price", b64(20.0)],
+                                                  *with_profile(0.3, method)], entities=PROFILE, out=False)
+    assert objectives(steps, 4380.0) == pytest.approx([(short + spilled) * 1000 - sent * 20])
+
+
+@one_direction
+def test_a_profile_fee_counts_the_signed_flow(tmp_path_factory, line: str) -> None:
+    """An *upper_limit* of 100 MW with a fee of 40 CUR per MWh below it; the market charges 5 for a MWh that it takes, spilling costs
+    2.  Sending is cheaper than spilling and paying the fee: 100, and 50 with 50 below.  150 · 5 + 50 · 40 = 2 750 CUR/h."""
+    steps, out = solved(tmp_path_factory, line, [
+        *time_steps(100, 50), ["commodity", "power", "price", b64(-5.0)], ["node", "lw", "penalty_down", b64(2.0)],
+        *with_profile(0.5, "upper_limit", fee_below=40.0)], entities=PROFILE)
+    assert objectives(steps, 4380.0) == pytest.approx([2750.0])
+    assert sorted(costs(out).values()) == pytest.approx([150 * 5 * 4380 / 1e6, 50 * 40 * 4380 / 1e6])

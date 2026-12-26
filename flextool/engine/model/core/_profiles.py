@@ -11,6 +11,7 @@ from flextool.engine.model._common import (
     _entity_rows,
     _has_rows,
     _var_view,
+    net_flow,
 )
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build
@@ -99,13 +100,15 @@ def _eq_profiles(b: _Build) -> None:
 
     # ─── EQ. ─── profile_flow_{upper_limit,lower_limit,fixed} ────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_flow[p,s,k,d,t] ± (Σ_r v_reserve[p,r,k,d,t] + Σ_r v_reserve[p,r,s,d,t] · φ[p,s,k,d,t])
+    # net[p,s,k,d,t] ± (Σ_r v_reserve[p,r,k,d,t] + Σ_r v_reserve[p,r,s,d,t] · φ[p,s,k,d,t])
     #   − profile[f,d,t]·av[p,d,t]·invested[p,d]
     #   + profile[f,d,t]·av[p,d,t]·retired[p,d]
     #   ≤ / ≥ / =  profile[f,d,t] · av[p,d,t] · existing_count[p,d]
     #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower,fixed}, (d,t) ∈ dt
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # Bounds a flow by a profile times the built capacity, in units of unitsize.  A connection profile is on every arc
-    # of the connection, except a built-in storage's charge or discharge profile: only the arc into S|state or into
+    # of the connection (the one arc of a one-variable connection carries both directions: the profile bounds the net
+    # flow from its first node to its second), except a built-in storage's charge or discharge profile: only the arc into S|state or into
     # its node (connection__profile_sink).  av = availability, 1 for
     # processes without availability data.  The upper limit adds the reserve that raises the arc's flow
     # (up at the sink; down at a unit's source), the lower limit subtracts the reserve that lowers it (down
@@ -142,7 +145,7 @@ def _eq_profiles(b: _Build) -> None:
             continue
         over = idx.join(d.dt, how="cross")
         cap_lhs, rhs = flow_limit_terms(b, idx, invested, divested)
-        lhs: dict = {"flow": b.v_flow, **cap_lhs}
+        lhs: dict = {"flow": net_flow(b, idx), **cap_lhs}
         if reserve is not None:
             lhs[reserve_label] = reserve
         lhs.update(source_terms.get(name, {}))

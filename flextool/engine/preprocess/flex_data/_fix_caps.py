@@ -12,8 +12,8 @@ frames, and next to :func:`flex_data._load_ramp_online.carried_obligations_yield
    * *flow caps* — |F| ≤ the arc's ``maxFlow`` RHS (existing × capacity coefficient × availability; the same bound
      on the reverse of a 2-way 1-variable arc); F > 0 ≤ an ``upper_limit`` / ``fixed`` profile ×
      availability × existing; the fixed outputs of an indirect unit ≤ its ``maxOutputSum`` (scaled down together).
-     A flow fix below a ``lower_limit`` or ``fixed`` profile is released there (the stage
-     decides it): it could only be met by raising it;
+     A flow fix below a ``lower_limit`` or ``fixed`` profile, or above a negative ``upper_limit`` or ``fixed`` one (a
+     connection with one signed flow), is released there (the stage decides it): it could only be met by raising it;
    * *online caps* — ≤ the units built and ≤ the units the derated capacity holds at min load
      (``params._mintime.online_limit_cells``, the W-0592 limit); whole units for an integer unit unless the solve
      relaxes integers (the fix is the rounded mean, as ``online_fix_eq_integer`` holds it);
@@ -196,20 +196,22 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
         cap = _profile_cells(fd, flows, kind)
         if cap is not None:
             flows = _apply(flows, cap, _FLOW, log, "MW", why)
-    # A 2-way 1-variable arc fixes its net flow v_flow − v_flow_back; its profile binds v_flow: no floor to release.
-    twoway = getattr(fd, "process_source_sink_2way_1var", None)
-    twoway = keys_utf8(twoway.select(_ARC)) if twoway is not None and twoway.height > 0 else None
-    for kind, why in (("lower", "below the lower-limit profile"), ("fixed", "below the fixed profile")):
-        floor = _profile_cells(fd, flows, kind)
-        if floor is None:
+    # Released where the profile asks for more flow than the fix; on a one-variable connection, whose flow has a sign, also
+    # backwards (a negative limit).
+    signed = getattr(fd, "process_source_sink_2way_1var", None)
+    signed = keys_utf8(signed.select(_ARC)) if signed is not None and signed.height > 0 else None
+    for kind, sign, why in (("lower", 1.0, "below the lower-limit profile"), ("fixed", 1.0, "below the fixed profile"),
+                            ("upper", -1.0, "above the upper-limit profile"), ("fixed", -1.0, "above the fixed profile")):
+        limit = _profile_cells(fd, flows, kind) if sign > 0.0 or signed is not None else None
+        if limit is None:
             continue
-        if twoway is not None:
-            floor = floor.join(twoway, on=_ARC, how="anti")
-        below = (flows.join(floor, on=_FLOW, how="inner")
-                 .filter(pl.col("value") < pl.col("cap") - _TOL * pl.max_horizontal(pl.lit(1.0), pl.col("cap").abs())))
-        if below.height > 0:
-            log.record(below.with_columns(__after=pl.lit(None, pl.Float64)), _FLOW, "MW", why)
-            flows = flows.join(below.select(_FLOW), on=_FLOW, how="anti")
+        if sign < 0.0:
+            limit = limit.join(signed, on=_ARC, how="semi")
+        asks_more = (flows.join(limit, on=_FLOW, how="inner").filter(
+            sign * pl.col("value") < sign * pl.col("cap") - _TOL * pl.max_horizontal(pl.lit(1.0), pl.col("cap").abs())))
+        if asks_more.height > 0:
+            log.record(asks_more.with_columns(__after=pl.lit(None, pl.Float64)), _FLOW, "MW", why)
+            flows = flows.join(asks_more.select(_FLOW), on=_FLOW, how="anti")
     sum_arcs = _indirect_sum_arcs(fd)
     fue = getattr(fd, "p_flow_upper_existing", None)
     if sum_arcs is not None and fue is not None:
