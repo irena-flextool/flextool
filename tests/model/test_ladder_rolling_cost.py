@@ -29,6 +29,11 @@ tier in that proportion).  With uneven demand (``inflow`` per hour):
   of it: 35 per 4 h, 0.07665 M; R1 (cap 0.75 − 0.5) and the later rolls draw nothing.  (By hours: 0.25 / 0.75, 1 MWh
   for 2, 17.5.)  The realized dispatch is the single solve's, the cost is not: the rolling tier cap is paced by the
   hours reached (R0 may use half of tier 1), as the ladder documents.  Nested: the rolling one.
+
+A commodity may have both ladders (one per alternative, or both in one); ``price_method`` selects.  Beside the annual one
+above, a cumulative ladder at a tenth of its prices: tier 1 1 CUR/MWh up to 2190 MWh in all (1 MWh of the 4 h, 1 year),
+tier 2 2 CUR/MWh.  The single solve's cost is 70 · 2190 with the annual ladder and (1 + 3 · 2) · 2190 = 7 · 2190 =
+0.01533 M CUR with the cumulative one.
 """
 from __future__ import annotations
 
@@ -113,5 +118,19 @@ def test_ladder_purchase_realized_by_energy(tmp_path, demand, shape):
     """A roll's realized ladder purchase is the part its realized steps draw (module docstring)."""
     _steps, pq = _results(_ladder_spec(rolling=shape == "rolling", nested=shape == "nested", demand=demand), tmp_path)
     expected = UNEVEN[demand, shape] * 2190.0 / 1e6
+    assert _annual_line(pq, "commodity_cost") == pytest.approx([expected], rel=1e-9)
+    assert _unit_commodity_cost(pq) == pytest.approx([expected], rel=1e-9)
+
+
+@pytest.mark.parametrize("method, per_4h", [("price_ladder_annual", 70.0), ("price_ladder_cumulative", 7.0)])
+def test_the_cost_is_that_of_the_ladder_that_price_method_selects(tmp_path, method, per_4h):
+    """The commodity has both ladders (module docstring)."""
+    spec = _ladder_spec()
+    cumulative = pmap([("1", _tier(1.0, 2190.0)), ("2", _tier(2.0, math.inf))], index_name="tier")
+    spec["parameter_values"] = [v for v in spec["parameter_values"] if v[2] != "price_method"] + [
+        ["commodity", "coal", "price_method", pack(method, "str"), "init"],
+        ["commodity", "coal", "price_ladder_cumulative", pack(cumulative, "map"), "init"]]
+    _steps, pq = _results(spec, tmp_path)
+    expected = per_4h * 2190.0 / 1e6
     assert _annual_line(pq, "commodity_cost") == pytest.approx([expected], rel=1e-9)
     assert _unit_commodity_cost(pq) == pytest.approx([expected], rel=1e-9)

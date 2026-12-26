@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import polars as pl
 
+from flextool.engine.input._axis_enums import filter_isin
 from flextool.process_outputs._inmemory_helpers import (
     series_with_index,
     series_with_multi_index,
@@ -337,11 +338,15 @@ def _node_state_start(flex_data: "FlexData", solution: "Solution", *, solve_name
 
 
 def _ladder_price(flex_data: "FlexData", solve_name: str) -> pd.DataFrame:
-    """The price of each tier of the annual and cumulative price ladders, ``(solve, period)`` × ``(commodity, tier)``."""
+    """The price of each tier of the price ladder that a commodity's ``price_method`` selects (it may have both
+    ladders), ``(solve, period)`` × ``(commodity, tier)``."""
     from polar_high import Param
 
-    frames = [p.frame.select("c", "i", "d", "value") for p in (flex_data.p_ladder_ann_price, flex_data.p_ladder_cum_price)
-              if p is not None]
+    frames = []
+    for price, commodities in ((flex_data.p_ladder_ann_price, flex_data.commodity_with_ladder_annual),
+                               (flex_data.p_ladder_cum_price, flex_data.commodity_with_ladder_cumulative)):
+        if price is not None and commodities is not None:
+            frames.append(filter_isin(price.frame, "c", commodities["c"]).select("c", "i", "d", "value"))
     return _pdX_multi_col(Param(("c", "i", "d"), pl.concat(frames)) if frames else None, solve_name=solve_name,
                           col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data)
 
@@ -526,7 +531,7 @@ def read_parameters(
 
     # Commodity price ladder (#57): tier prices priced from v_trade, not the
     # flat commodity_price term.  ladder_price: (solve, period) × (commodity,
-    # tier), of the annual and the cumulative ladders (a commodity is on one).
+    # tier), of the ladder that each commodity's price_method selects.
     # commodity_unitsize is the v_trade → MWh scale, defaulting to 1.0 for
     # every ladder commodity when unset (same default
     # _commodity_unitsize_param applies in the LP).

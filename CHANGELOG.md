@@ -375,6 +375,9 @@ per period too.  No value changes; for what changes in the results, see the firs
   period, a tier listed in only some of the periods was free and unlimited in the others, so the commodity cost nothing
   there and the model used too much of it.  Now a tier is not sold in a period that does not list it.  Run such
   scenarios again.  Ladders with the same tiers in every period, and ladders without periods, are not affected.
+- **Wrong commodity cost in the results of a commodity with both price ladders, in releases 4.2.0 to 4.8.1.**  With
+  `price_ladder_annual` and `price_ladder_cumulative` both given and `price_method` *price_ladder_cumulative*, the cost
+  tables used the prices of the annual ladder.  The solution and its total cost were right.
 - An empty map in a commodity price ladder counts as not given.  A `price_method` whose ladder is an empty map stops the
   run and names the commodity; before, the commodity could not be bought, without a word.  An empty map for a period, a
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
