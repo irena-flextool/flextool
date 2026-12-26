@@ -517,7 +517,7 @@
  "tests/engine/test_scenario_workdir.py": 0.0,
  "tests/engine/test_schema_shape_consistency.py": 0.4,
  "tests/engine/test_self_discharge.py": 250.5,
- "tests/engine/test_separate_dispatch_equivalence.py": 118.0,
+ "tests/engine/test_separate_dispatch_equivalence.py": 32.6,
  "tests/engine/test_separate_dispatch_noinvest_capacity.py": 9.5,
  "tests/engine/test_silent_default_index_pdt.py": 0.1,
  "tests/engine/test_silent_label_params.py": 129.5,
