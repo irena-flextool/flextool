@@ -75,6 +75,9 @@ D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net
        emit 8 760 net, not more: a tonne saves 30 in p1, so 2 there, and 0 in p2.  sz: nothing left: coal 2, removal 2.
        The same for a solve that follows a plan (*cap_from_upper_level*), p1 only, demand 2 MW in the first two hours: ``u`` plans
        to burn 6 and to remove 4; ``s1`` burns 2 in its hours, not 4.
+       A stochastic solve of p1 and p2 that realizes p1, cap 8 760, removal in p2 only, two forecasts: on each path p1 has 2, and the
+       forecasts of p2 remove what they burn, 1 and 1.6.  Forecasts from the first step: the same, though p1 needs 2 and 3.2
+       there, and the realization, which has no wind and needs 4, has 2 too.
     8. D2 with a fee.  35: more than the 30 that a tonne saves in p1: 4 there, as without a fee.  25: all 8 are burned and s1 counts
        the fee for 17 520 t; in p2 a tonne saves 20 < 25: 0; in p3 removal at 2 costs less than the fee: coal 2, removal 2 + 17 520 /
        13 140 = 10/3.  The run ends at the cap, so nothing is paid.
@@ -474,6 +477,15 @@ def test_removal_in_hours_of_a_period_that_another_solve_realizes_gives_no_room(
     assert by_step["t001"] + by_step["t002"] == pytest.approx(2.0, abs=1e-7)
     assert by_step.get("t005", 0.0) + by_step.get("t006", 0.0) == pytest.approx(0.0, abs=1e-7)
     assert (_mwh(sz), _mwh(sz, "dac")) == (_approx({"p1": 2.0}), _approx({"p1": 2.0}))
+
+
+@pytest.mark.parametrize("made, planned", [("t005", [{"p1": 2.0}]), ("t001", [{"p1_high": 2.0, "p1_low": 2.0}, {"p1": 2.0}])])
+def test_no_forecast_path_counts_on_removal_that_another_solve_would_realize(tmp_path, made, planned):
+    entities, values, rows = lad._forecasts((made,))
+    spec = _model(8760.0, steps=6, extra=(entities, values), solves=[("st", ["p1", "p2"], rows)], removal=(2.0, {5: 4.0, 6: 4.0}))
+    st, *realization = lad._run(lad._with_wind(spec), tmp_path).values()
+    assert [_mwh(st), *map(_mwh, realization)] == [_approx({**planned[0], "p2_high": 1.0, "p2_low": 1.6}), *map(_approx, planned[1:])]
+    assert {p: mwh for p, mwh in _mwh(st, "dac").items() if p.startswith("p2")} == _approx({"p2_high": 1.0, "p2_low": 1.6})
 
 
 @pytest.mark.parametrize("fee, burned, removed", [(35.0, [4.0, 0.0, 2.0], 2.0), (25.0, [8.0, 0.0, 2.0], 10.0 / 3.0)])
