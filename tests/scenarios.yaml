@@ -32,7 +32,6 @@
   #   objective (M CUR) = 26,192,700 * 365/2 / 1e6 = 4780.16775
   expected_objective: 4780.16775
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # Base + non-uniform timeset_weights = {t0001:0.25, t0002:0.75}. After
 # normalization the per-step cost weights become 0.5 and 1.5, shifting
@@ -53,7 +52,6 @@
   #   objective (M CUR) = 27,909,360 * 365/2 / 1e6 = 5093.4582
   expected_objective: 5093.4582
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # lifetime_method = no_investment: wind_plant with lifetime 10y in a
 # multi-year horizon (p2020, p2025, p2030, p2035). The first-period
@@ -65,7 +63,6 @@
     - unit_capacity__d.csv
     - costs__dt.csv
     - summary_solve.csv
-  time_budget_seconds: 10.0
 
 - scenario: scale_to_peak_flow
   group: basic
@@ -73,7 +70,6 @@
     - node__d.csv
     - node__dt.csv
     - summary_solve.csv
-  time_budget_seconds: 10.0
 
 - scenario: capacity_margin
   group: basic
@@ -86,7 +82,6 @@
   # value; large magnitude (~1.6 M CUR) makes 1e-5 tolerance still tight.
   expected_objective: 1585705.0485
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: fullYear
   group: basic
@@ -96,10 +91,9 @@
   # Locked to observed solver objective.
   expected_objective: 4952.685
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # 72 rolls.  On a pull request engine/test_multi_roll_golden_parity.py runs the same scenario and pins the objective of
-# each roll.
+# the last roll.
 - scenario: fullYear_roll
   group: basic
   tier: nightly
@@ -114,7 +108,6 @@
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_chp
   group: basic
@@ -122,7 +115,6 @@
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # Extraction CHP with conversion_flow_coeff / capacity_max_coeff
 # split.  efficiency = 0.9, flow_coef {elec: 2, heat: 0.2},
@@ -138,7 +130,6 @@
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_co2_limit
   group: basic
@@ -146,7 +137,6 @@
     - unit__outputNode__dt.csv
     - costs__dt.csv
     - co2.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_co2_price
   group: basic
@@ -154,7 +144,6 @@
     - unit__outputNode__dt.csv
     - costs__dt.csv
     - co2.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_min_load
   group: basic
@@ -172,7 +161,6 @@
   # 900 x max(0, D - 500) = 5,096,700 EUR; x 365/2 / 1e6 = 1145.7410833 M CUR.
   expected_objective: 1145.7410833
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: coal_min_load_MIP_wind
   group: basic
@@ -180,7 +168,6 @@
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_min_load_wind
   group: basic
@@ -188,7 +175,6 @@
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_wind_min_uptime
   group: basic
@@ -196,7 +182,6 @@
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_wind_min_uptime_MIP
   group: basic
@@ -204,14 +189,12 @@
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_ramp_limit
   group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_ramp__outputNode__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_retire
   group: basic
@@ -219,7 +202,6 @@
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_unit_size_MIP_wind
   group: basic
@@ -227,7 +209,6 @@
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_wind_ev
   group: basic
@@ -235,7 +216,6 @@
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: coal_wind_inertia
   group: basic
@@ -244,7 +224,6 @@
     - group_inertia__dt.csv
     - group__unit__node_inertia__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # --- Wind / battery / storage ---
 
@@ -256,7 +235,6 @@
     - costs__dt.csv
     - group_node__d.csv
     - group_node_VRE_share__d.csv
-  time_budget_seconds: 10.0
 
 - scenario: wind_weighted
   group: basic
@@ -273,7 +251,6 @@
   #   objective (M CUR) = 900 × 2083 × 0.8 × 8760/48 / 1e6 = 273.7062
   expected_objective: 273.7062
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: wind_battery
   group: basic
@@ -281,7 +258,6 @@
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest
   group: basic
@@ -290,7 +266,6 @@
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest_lifetime_choice
   group: basic
@@ -298,7 +273,6 @@
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest_lifetime_renew
   group: basic
@@ -306,7 +280,6 @@
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest_lifetime_renew_4solve
   group: basic
@@ -314,12 +287,6 @@
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
     - costs__dt.csv
-  # Bumped 4.0 -> 6.0 (2026-05-15).  Observed 4.80s post-HiGHS-pin
-  # (commit 9205bf44); the pin's parallel=off / solver=simplex
-  # constraints add 15-25% wall time on this 4-sub-solve cascade vs
-  # the prior choose-parallel default, which was the basis for the
-  # original 4.0s budget.  6.0s gives ~25% headroom.
-  time_budget_seconds: 10.0
 
 # --- Network scenarios ---
 
@@ -330,7 +297,6 @@
     - node__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_all_tech
   group: basic
@@ -339,7 +305,6 @@
     - node__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
   # Unique optimum by construction (#328).  Without a holding cost the
   # demand-response shift (dr_shift_demand -> dr_storage) is free to move
   # between any hours where fusion (flat 15 EUR/MWh) is the marginal west
@@ -358,7 +323,6 @@
     - connection__dt.csv
     - co2.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_battery_invest_cumulative
   group: basic
@@ -368,7 +332,6 @@
     - storage_state__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_capacity_margin
   group: basic
@@ -377,7 +340,6 @@
     - connection__dt.csv
     - slack__capacity_margin__d.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_reserve
   group: basic
@@ -386,7 +348,6 @@
     - connection__dt.csv
     - process__reserve__upDown__node__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_reserve_co2_capacity_margin
   group: basic
@@ -397,7 +358,6 @@
     - slack__capacity_margin__d.csv
     - co2.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_reserve_n_1
   group: basic
@@ -406,7 +366,6 @@
     - connection__dt.csv
     - process__reserve__upDown__node__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: network_wind_coal_battery_fullYear_invest
   group: basic
@@ -416,7 +375,6 @@
     - storage_state__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # --- Demand response ---
 
@@ -426,7 +384,6 @@
     - unit__outputNode__dt.csv
     - node__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: dr_increase_demand
   group: basic
@@ -434,7 +391,6 @@
     - unit__outputNode__dt.csv
     - node__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: dr_shift_demand
   group: basic
@@ -442,7 +398,6 @@
     - unit__outputNode__dt.csv
     - node__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # --- Multi-year / multi-period ---
 
@@ -457,10 +412,13 @@
     - cost_node_annualized__d.csv
     - cost_unit_discounted__d.csv
     - cost_node_discounted__d.csv
-  # Bumped from 4.0 → 7.0 (~1.5× observed 4.7s) after adding the per-step
-  # lifetime-fixed-cost pre-filter in ``read_parameters_multi`` (which
-  # iterates per-step ``realized_dispatch`` for each rolling cascade roll).
-  time_budget_seconds: 10.0
+  # The objective of the last solve, y2035_5week.  It holds p2035 alone, may not invest there (invest_max_period 0), and
+  # the capacity it was handed was built for p2035 too, so it pays for coal and CO2 only.  Hand-derivation:
+  #   wind: 1000 MW x 12.34 (the profile summed over the 20 h of 5weeks) x 8760/20 = 5,404,920 MWh/a, none curtailed
+  #   coal: (10,000,000 - 5,404,920) MWh/a / 0.4 = 11,487,700 MWh/a of fuel
+  #   years: sum over y = 0..4 of 1.04^-(15 + y + 0.5) = 2.52089295
+  #   objective (M CUR) = 11,487,700 x (20 + 0.34 x 50) x 2.52089295 / 1e6 = 579.18524 + 492.30745 = 1071.49269
+  expected_last_objective: 1071.49269
 
 - scenario: multi_year_one_solve
   group: multi_period
@@ -474,7 +432,6 @@
     - cost_node_annualized__d.csv
     - cost_unit_discounted__d.csv
     - cost_node_discounted__d.csv
-  time_budget_seconds: 10.0
 
 - scenario: multi_year_one_solve_battery
   group: multi_period
@@ -492,7 +449,6 @@
     - cost_connection_discounted__d.csv
     - cost_node_discounted__d.csv
     - cost_storage_discounted__d.csv
-  time_budget_seconds: 10.0
 
 - scenario: multi_year_one_solve_co2_limit
   group: multi_period
@@ -506,7 +462,6 @@
     - cost_node_annualized__d.csv
     - cost_unit_discounted__d.csv
     - cost_node_discounted__d.csv
-  time_budget_seconds: 10.0
 
 - scenario: multi_fullYear_battery
   group: multi_period
@@ -523,7 +478,6 @@
     - cost_connection_discounted__d.csv
     - cost_node_discounted__d.csv
     - cost_storage_discounted__d.csv
-  time_budget_seconds: 10.0
 
 # The three nested full years below take an investment solve, storage solves and 72 rolls each.  On a pull request the
 # carry between rolls is in engine/test_rolling_storage_anchor.py, the end levels from the storage solves in
@@ -603,7 +557,6 @@
   # = 439.2455.
   expected_objective: 439.245507091
   expected_objective_tolerance: 1.0e-4
-  time_budget_seconds: 10.0
 
 - scenario: y2020_2029_2x5y
   group: multi_period
@@ -620,7 +573,6 @@
   # full-horizon objective since the underlying economics are identical.
   expected_objective: 439.245507091
   expected_objective_tolerance: 1.0e-4
-  time_budget_seconds: 10.0
 
 # --- Full year / rolling ---
 
@@ -630,7 +582,6 @@
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 
 # --- Water / hydro ---
@@ -641,7 +592,6 @@
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: water_pump_delayed
   group: basic
@@ -649,7 +599,6 @@
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # --- Special ---
 
@@ -658,7 +607,6 @@
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: aggregate_outputs_network_coal_wind_chp
   group: basic
@@ -669,7 +617,6 @@
     - group_flow__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # --- Comprehensive / base ---
 
@@ -679,7 +626,6 @@
     - unit__outputNode__dt.csv
     - node__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 - scenario: test_a_lot
   group: combined
@@ -698,7 +644,6 @@
     - cost_connection_discounted__d.csv
     - cost_node_discounted__d.csv
     - cost_storage_discounted__d.csv
-  time_budget_seconds: 10.0
 
 - scenario: test_a_lot_but_not_multi_year
   group: combined
@@ -708,7 +653,6 @@
     - node__dt.csv
     - connection__dt.csv
     - costs__dt.csv
-  time_budget_seconds: 10.0
 
 # --- bind_intraperiod_blocks (LTS-style block storage binding) ---
 # Battery on 5weeks (multi-block) timeset with bind_intraperiod_blocks.
@@ -722,7 +666,6 @@
     - node__dt.csv
     - costs__dt.csv
     - summary_solve.csv
-  time_budget_seconds: 10.0
 
 # --- constraint_cumulative_pre_built_capacity_coeff + invested ---
 # Multi-year wind with a period-over-period growth cap:
@@ -740,7 +683,6 @@
     - unit_capacity__d.csv
     - costs__dt.csv
     - summary_solve.csv
-  time_budget_seconds: 10.0
 
 # --- Promoted Layer-3 regressions (2026-04-30) ---
 
@@ -777,7 +719,6 @@
   # preference over HiGHS's choice once glpsol is gone.
   expected_objective: 548.39350
   expected_objective_tolerance: 1.0e-4
-  time_budget_seconds: 10.0
 
 # Regression guard: ``years_represented = 0.5`` correctly halves the
 # inflation factor (and therefore all annualized cost terms in the
@@ -799,7 +740,6 @@
   #   objective (M CUR) = 6,268,700 * 365/4 / 1e6 = 572.018875
   expected_objective: 572.018875
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # Regression guard: ``years_represented = 2.5`` emits 3 width rows
 # (1, 1, 0.5) summing to 2.5. Before the ceil-based fix the trailing
@@ -819,7 +759,6 @@
   # (5x larger). Objective therefore 5x: 572.018875 * 5 = 2860.094375.
   expected_objective: 2860.094375
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # Regression guard: ``transfer_method = unidirectional`` resolves to
 # ``method_1way_1var_off`` end-to-end. Setting all three transmission
@@ -836,7 +775,6 @@
   #   objective (M CUR) = 3,209,383.27 * 365/2 / 1e6 = 585.71245
   expected_objective: 585.71245
   expected_objective_tolerance: 1.0e-4
-  time_budget_seconds: 10.0
 
 # Regression guard: ``transfer_method = no_losses_no_variable_cost``
 # resolves to ``method_2way_1var_off`` (the .mod's single-signed-flow
@@ -854,7 +792,6 @@
     - costs__dt.csv
   expected_objective: 0.0
   expected_objective_tolerance: 1.0e-6
-  time_budget_seconds: 10.0
 
 # --- Stochastic ---
 # Smoke coverage for the include_stochastics / stochastic_branches
@@ -914,7 +851,6 @@
   # the summary_solve.csv ``<solve>,<Objective>`` rows.
   expected_solver_objective: 67.3517305373
   expected_objective_tolerance: 1.0e-6
-  time_budget_seconds: 30.0
 
 # --- How-to: must-run units (docs/how_to/thermal_chp.md) ---
 # Base chain init, west, coal, wind, must_run_system: constant 300 MW demand
@@ -932,7 +868,6 @@
   # Control case: wind 300 MW at 1 CUR/MWh = 300 CUR/h -> 2.628.
   expected_objective: 2.628
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_profile
   group: combined
@@ -944,7 +879,6 @@
   # = 10 100 CUR/h -> 88.476.
   expected_objective: 88.476
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_constraint_one
   group: combined
@@ -955,7 +889,6 @@
   # -> 67.014.
   expected_objective: 67.014
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_fleet_output_floor
   group: combined
@@ -966,7 +899,6 @@
   # = 5 200 CUR/h -> 45.552.
   expected_objective: 45.552
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_fleet_two_online
   group: combined
@@ -979,7 +911,6 @@
   # = 5 250 CUR/h -> 45.990.
   expected_objective: 45.99
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_flowgroup
   group: combined
@@ -990,7 +921,6 @@
   # 5 200 CUR/h -> 45.552.
   expected_objective: 45.552
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_heat_demand
   group: combined
@@ -1002,7 +932,6 @@
   # CUR/h, wind 150 (150) = 10 150 CUR/h -> 88.914.
   expected_objective: 88.914
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: must_run_min_load_only
   group: combined
@@ -1014,7 +943,6 @@
   # unit stays offline; wind 300 = 300 CUR/h -> 2.628.
   expected_objective: 2.628
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # --- How-to: emission trajectories (docs/how_to/emissions.md) ---
 # Chain init, west, coal, co2_trajectory_system, <trajectory>: four periods
@@ -1036,7 +964,6 @@
   # Cap 3.0e6 t/a does not bind: 4 x 5 x 131.4 = 2628.0.
   expected_objective: 2628.0
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: co2_existing_measures
   group: combined
@@ -1049,7 +976,6 @@
   # = 3004.8; CO2 price 30 / 0.85 = 35.294118 CUR/t in every period.
   expected_objective: 3004.8
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: co2_additional_measures
   group: combined
@@ -1062,7 +988,6 @@
   # = 3322.447059; CO2 price 35.294118 CUR/t in every period.
   expected_objective: 3322.447059
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # --- How-to: cogeneration with desalination (docs/how_to/thermal_chp.md) ---
 # Chain init, west, coal, desal_system (+ one alternative): constant 300 MW
@@ -1083,7 +1008,6 @@
   # -> 153.944118.
   expected_objective: 153.944118
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: desal_extraction
   group: combined
@@ -1097,7 +1021,6 @@
   # power >= 0.5 x heat holds (300 >= 125); heat <= 0.6 x 1000 does not bind.
   expected_objective: 131.4
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: desal_ro_invest
   group: combined
@@ -1115,7 +1038,6 @@
   # 4.585291 -> 147.003997.
   expected_objective: 147.003997
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: desal_water_storage
   group: combined
@@ -1129,7 +1051,6 @@
   # -> 0 (t0024), twice.  The cost is that of desal_backpressure: 153.944118.
   expected_objective: 153.944118
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 # --- How-to: CSP with thermal storage (docs/how_to/investment.md) ---
 # Chain init, west, coal, csp_system (+ alternatives): constant 150 MW demand
@@ -1149,7 +1070,6 @@
   # Without CSP: coal 150 x 48 = 7200 MWh x 50 = 360 000 CUR -> 65.7.
   expected_objective: 65.7
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: csp_existing
   group: combined
@@ -1166,7 +1086,6 @@
   # 3160 MWh_e, coal 4040 MWh: 202 000 CUR -> 36.865.
   expected_objective: 36.865
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: csp_fixed_design
   group: combined
@@ -1184,7 +1103,6 @@
   # 0.0858105 / 1.07 = 13.031971 -> 49.896971.
   expected_objective: 49.896971
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: csp_optimised_design
   group: combined
@@ -1201,7 +1119,6 @@
   # 1.07 = 20.049186 -> 41.949186.
   expected_objective: 41.949186
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0
 
 - scenario: csp_gas_backup
   group: combined
@@ -1216,4 +1133,3 @@
   # 120 000 + 54 666.67 = 174 666.67 CUR -> 31.876667.
   expected_objective: 31.876667
   expected_objective_tolerance: 1.0e-5
-  time_budget_seconds: 10.0

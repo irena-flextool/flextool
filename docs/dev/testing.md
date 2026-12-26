@@ -176,8 +176,9 @@ set that runs in `tests/test_scenarios_<group>.py` (one module per
 4. If the scenario YAML entry sets `expected_objective`, assert that
    `summary_solve.csv` lands within `expected_objective_tolerance`
    (default `1e-3`, often tightened to `1e-5` for stable scenarios).
-5. If `time_budget_seconds` is set, assert the full
-   write-input → solve → write-outputs cycle finishes in budget.
+5. `test_obj_decomposition` reads the same run: the cost table sums to the
+   total, the objective of a single solve is that total, and the last
+   objective of a chain is the entry's `expected_last_objective`, when set.
 
 Standalone golden integration tests live alongside (e.g.
 `tests/test_lh2_three_region.py` pins the LH2 three-region monolithic

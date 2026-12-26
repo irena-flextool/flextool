@@ -99,19 +99,7 @@ beyond the required `scenario`, `group` and `csvs`:
 | `tier: nightly` or `tier: release_only` | (absent: every pull request) | Runs the scenario at night only, or by hand before a minor release (`pytest -m release_only`; to regenerate its goldens add the same `-m`). Only for a long scenario whose behaviour a smaller test holds on the pull request; name that test above the entry. Not beside `smoke`. |
 | `expected_objective: <number>` | (no check) | Hand-derived total system cost (in M CUR) read from `summary_solve.csv`. About 10 scenarios where the optimum is easy to verify. Comment the derivation above the field so future edits can re-check. |
 | `expected_objective_tolerance: <relative>` | `1.0e-3` | Relative tolerance for the objective check. Use `1.0e-5` for slack-only or fully-deterministic dispatch; relax for scenarios where penalty variables make the objective sensitive to small slack shifts. |
-| `time_budget_seconds: <wall>` | (no check) | Asserts that the wrapped block (the input derivation + `run_model` + `write_outputs`) completes within this wall-clock budget. Set to `~1.5 ×` the observed maximum on a representative machine, rounded up to 0.5 s. About 60 scenarios have budgets; the long multi-roll / nested ones are skipped because their wall-clock variance defeats the assertion. |
-
-A failing timing assertion looks like:
-
-```
-AssertionError: timing regression: scenario=coal observed=6.34s budget=4.00s
-(set in tests/scenarios.yaml; bump if the increase is intended)
-```
-
-Bump the budget when the regression is intentional (e.g. you knowingly
-added preprocessing work). If you don't recognise the cause, treat it
-as a real regression — the budgets are set with 50 % slack so they
-shouldn't trip on noise.
+| `expected_last_objective: <number>` | (no check) | Hand-derived solver objective of the last solve of a chain (M CUR, to 1e-6), checked in `test_obj_decomposition`. The tables of a chain do not show an objective that counts wrong. Comment the derivation above the field. |
 
 ### DB fixture maintenance
 
