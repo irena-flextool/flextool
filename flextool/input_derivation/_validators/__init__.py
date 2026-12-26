@@ -34,6 +34,8 @@ Modules, by topic:
 - ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves; a unit and a
   connection of one name).
 - ``_constraint_keys``: keys of the user-constraint coefficients that name no constraint.
+- ``_limits``: limits that a method or switch needs and the scenario does not give, and the group limits with their
+  switches (:data:`GROUP_LIMITS`).
 - ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
 
 The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors

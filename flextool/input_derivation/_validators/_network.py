@@ -17,7 +17,6 @@ from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
-    GROUP_LIMITS,
     _arc_values,
     _arcs,
     _effective_values,
@@ -32,6 +31,7 @@ from flextool.input_derivation._validators._common import (
     _str_values,
     _where,
 )
+from flextool.input_derivation._validators._limits import GROUP_LIMITS, given_limit
 
 
 def _get_commodity_price_methods(db) -> dict[str, str]:
@@ -123,7 +123,7 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
       limit).  A method / flag set explicitly to another value is a choice and is not reported;
     * a switched-on limit that is 0 throughout (W-0112, log only): the limit applies as given.  A 0 among other
       values is a period or time step without a requirement and is not reported.  A switched-on limit without a value
-      is an error (``_sanity._missing_group_limits``);
+      is an error (``_limits.missing_limits``);
     * ``co2_max_period`` / ``co2_max_total`` (any value, 0 included: a cap of 0 is a limit) on a group without a
       ``co2_method`` value, whose default has no period / total cap: the limit is ignored.  An explicit
       ``co2_method`` without that cap is a choice and is not reported.  The reverse (a capping method without
@@ -131,16 +131,17 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     """
     for row in GROUP_LIMITS:
         switches = _effective_values(db, "group", row.switch)
-        for g, values in sorted(_explicit_values(db, "group", row.limit).items()):
-            if not values:
-                continue
+        # A value without a number (an empty map cancels the value of a lower alternative) is no limit.
+        values = {g: v for g, v in _explicit_values(db, "group", row.limit).items() if v}
+        default_limit = given_limit(db, "group", row.limit).default
+        for g in sorted(set(values) | (set(switches) if default_limit is not None else set())):
             value, default = switches.get(g, (None, True))
-            zero = all(v == 0.0 for v in values)
+            zero = all(v == 0.0 for v in values.get(g, [default_limit]))
             if value == row.on:
                 if zero:
                     run_warnings.warn("W-0112", g, limit=row.limit,
                                       details={g: f"{row.switch} {row.on}: 0 {row.zero}"})
-            elif default and (row.zero_acts or not zero):
+            elif default and g in values and (row.zero_acts or not zero):
                 run_warnings.warn("W-0101", g, limit=row.limit, details={g: f"{row.switch} is not set"})
     default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])

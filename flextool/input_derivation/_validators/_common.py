@@ -1,7 +1,7 @@
 """Row access and value readers the validators share: parameter-value rows (:func:`_pv_rows`), explicit
 values of a class or an arc, string values, a method's value or default (:func:`_effective_values`), the numeric
-screens (:func:`_first_bad`, :func:`_raw_numbers`, :func:`_bad_hit`, :func:`_has_hit`), the message helper
-:func:`_where` and the group limits with their switches (:data:`GROUP_LIMITS`).
+screens (:func:`_first_bad`, :func:`_raw_numbers`, :func:`_bad_hit`, :func:`_has_hit`) and the message helper
+:func:`_where`.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -11,38 +11,11 @@ import json
 import re
 import warnings
 from collections.abc import Iterable
-from typing import NamedTuple
 
 import numpy as np
 
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.spinedb_backend._storage_view_mapping import is_projected
-
-
-class GroupLimit(NamedTuple):
-    """A limit of a ``group`` that a method or flag switches on."""
-
-    limit: str
-    switch: str
-    on: str
-    #: What the limit does at 0 ("0 ...").
-    zero: str
-    #: The value that means no limit, as advice ("" where 0 already asks for nothing).
-    no_limit: str
-    #: Whether a 0 limits anything: a 0 on a group without the switch is then a forgotten switch too.
-    zero_acts: bool
-
-
-_MARGIN_ZERO = "asks for capacity to cover the demand without a margin"
-GROUP_LIMITS: tuple[GroupLimit, ...] = (
-    GroupLimit("capacity_margin_absolute", "capacity_margin_method", "absolute", _MARGIN_ZERO,
-               "-inf sets no requirement", True),
-    GroupLimit("capacity_margin_relative", "capacity_margin_method", "relative_of_peak_demand", _MARGIN_ZERO,
-               "-inf sets no requirement", True),
-    GroupLimit("inertia_limit", "has_inertia", "yes", "sets no requirement", "", False),
-    GroupLimit("non_synchronous_limit", "has_non_synchronous", "yes",
-               "allows no non-synchronous supply without the penalty", "inf sets no limit", True),
-)
 
 
 class _RowsView:

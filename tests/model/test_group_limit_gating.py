@@ -369,6 +369,19 @@ def test_a_switch_that_is_on_by_default_is_not_forgotten(tmp_path_factory) -> No
     assert got.names("W-0112", limit="inertia_limit") == ["heat"]
 
 
+def test_a_default_limit_of_zero_warns(tmp_path_factory) -> None:
+    """An ``inertia_limit`` of 0 as the parameter's default, read for every group while none has its own: electricity,
+    whose flag is on, is named; the other groups, without the flag, have no limit of their own that is ignored."""
+    def zero_by_default(data: dict) -> None:
+        (row,) = [row for row in data["parameter_definitions"] if row[:2] == ["group", "inertia_limit"]]
+        row[2] = scalar(0.0)
+
+    got = _checked(tmp_path_factory, "warn_default_zero", [["group", "electricity", "has_inertia", s("yes")]],
+                   mutate=zero_by_default)
+    assert got.names("W-0112", limit="inertia_limit") == ["electricity"]
+    assert "W-0101" not in got.codes()
+
+
 def test_a_switched_on_limit_of_zero_warns(tmp_path_factory) -> None:
     """The method / flag on with a limit that is 0 throughout: a warning in the log (W-0112) that says what the 0
     does.  A 0 among other values is an hour or a period without a requirement: no warning."""

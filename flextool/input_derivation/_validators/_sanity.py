@@ -29,16 +29,12 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess.params._existing import (
     DIVEST_NOT_ALLOWED,
     INVEST_NOT_ALLOWED,
-    LIMIT_METHODS,
-    REQUIRED_MAXIMA,
 )
 from flextool import run_warnings
 from flextool.input_derivation._method_constants import RAMP_LIMIT_METHOD
 from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
-    GROUP_LIMITS,
     _bad_hit,
-    _effective_values,
     _entity_names,
     _has_hit,
     _parsed_then_evict,
@@ -47,6 +43,7 @@ from flextool.input_derivation._validators._common import (
     _str_values,
     _where,
 )
+from flextool.input_derivation._validators._limits import missing_limits
 
 
 # ---------------------------------------------------------------------------
@@ -240,6 +237,9 @@ class _UserRows:
             param = _STORAGE_NAME.get(param, param)
         return [pv for pv in _pv_rows(self._src, cls, param) if not is_projected(pv)]
 
+    def find_entities(self, *, entity_class_name: str) -> list:
+        return self._db.find_entities(entity_class_name=entity_class_name)
+
 
 # invest_method values that forbid investing / retiring: the one definition in preprocess/params/_existing.py.
 _NO_INVEST = INVEST_NOT_ALLOWED
@@ -367,40 +367,6 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
         run_warnings.warn_grouped("W-0225", lifeless, cls=cls)
 
 
-#: What a 0 does, for each of :data:`REQUIRED_MAXIMA` by its first word.
-_ZERO_MAXIMUM = {"invest": "forbids the investment", "retire": "forbids the retirement",
-                 "cumulative": "allows no capacity in service"}
-
-
-def _not_given(what: str, name: str, value: str, default: bool, limit: str, advice: str) -> str:
-    """The error for a method or switch *name* = *value* (*default*: from the parameter's default value) of *what*
-    that reads *limit*, which the scenario does not give."""
-    return (f"{what} has {name} {value}{' (the default)' if default else ''}, which reads {limit}, but the scenario "
-            f"gives no {limit}. Give it a value: {advice}.")
-
-
-def _missing_maxima(src, cls: str) -> list[str]:
-    """The entities of *cls* whose ``invest_method`` (their own, or the parameter's default) reads a maximum
-    (:data:`REQUIRED_MAXIMA`) that the scenario does not give.  A missing maximum has no meaning of its own: 0
-    forbids the investment, the retirement or all capacity in service, ``inf`` sets no limit."""
-    given = {name: _entities_with(src, cls)(name) for name in REQUIRED_MAXIMA}
-    return [_not_given(f"{cls} '{ent}'", "invest_method", method, default, name,
-                       f"0 {_ZERO_MAXIMUM[name.split('_')[0]]}, inf sets no limit")
-            for ent, (method, default) in sorted(_effective_values(src, cls, "invest_method").items())
-            for name in REQUIRED_MAXIMA if method in LIMIT_METHODS[name] and ent not in given[name]]
-
-
-def _missing_group_limits(src) -> list[str]:
-    """The groups whose method or flag (their own, or the parameter's default) switches on a limit
-    (:data:`GROUP_LIMITS`) that the scenario does not give."""
-    return [_not_given(f"group '{group}'", row.switch, row.on, default, row.limit,
-                       f"0 {row.zero}" + (f", {row.no_limit}" if row.no_limit else ""))
-            for row in GROUP_LIMITS
-            for given in [_entities_with(src, "group")(row.limit)]
-            for group, (value, default) in sorted(_effective_values(src, "group", row.switch).items())
-            if value == row.on and group not in given]
-
-
 def validate_basic_sanity(src) -> None:
     """Values that make no sense, or are almost surely a typing mistake (#170).
 
@@ -421,11 +387,9 @@ def validate_basic_sanity(src) -> None:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
       applies to every period, a period that only one of the two names is not compared), ``invest_min/max_total``,
       ``retire_min/max_total`` (unit, connection, node, storage, group); the problem would be infeasible;
-    * a maximum the entity's ``invest_method`` (its own, or the parameter's default) reads and the scenario does not
-      give (:func:`_missing_maxima`, :data:`REQUIRED_MAXIMA`; unit, connection, storage, group); 0 and ``inf`` are
-      values;
-    * a capacity margin, inertia limit or non-synchronous limit that a group switches on and the scenario does not
-      give (:func:`_missing_group_limits`);
+    * a maximum the ``invest_method`` of a unit, connection, storage or group reads, or a capacity margin, inertia
+      limit or non-synchronous limit that a group switches on, that would act and is not given
+      (:func:`._limits.missing_limits`); 0 and ``inf`` are values;
     * ``lifetime_technical`` or ``payback_time`` ≤ 0 on a unit / connection / node that can invest or retire
       (``invest_method`` other than ``not_allowed``): the investment would be charged for no years.
     * no ``lifetime_technical`` on a unit / connection / node whose annuity needs it (:func:`_missing_lifetime`):
@@ -548,9 +512,7 @@ def validate_basic_sanity(src) -> None:
                             f"{lo} or raise {hi}.")
                         break
 
-    for cls in ("unit", "connection", "storage", "group"):  # a node has no invest_method of its own
-        errors.extend(_missing_maxima(src, cls))
-    errors.extend(_missing_group_limits(src))
+    errors.extend(missing_limits(src))
     for cls in _CAPACITY_CLASSES:
         investing = {e for e, m in methods[cls].items() if m != "not_allowed"}
         for name in (LIFETIME_TECHNICAL, PAYBACK_TIME):

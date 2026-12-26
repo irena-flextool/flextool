@@ -872,14 +872,17 @@ def test_a_tied_flow_limit_and_the_own_limit_in_different_alternatives_is_named(
     assert "x_tsplit_b_test" in reasons
 
 
-def test_a_storage_without_the_maximum_its_method_reads_is_not_converted(tmp_path_factory) -> None:
+@pytest.mark.parametrize("own", [None, b64({"index_type": "str", "index_name": "period", "data": []}, "map")],
+                         ids=["none", "empty_map"])
+def test_a_storage_without_the_maximum_its_method_reads_is_not_converted(tmp_path_factory, own) -> None:
     """The tied case with invest_period on the storage and the connection and only the connection's
-    invest_max_period 15: the storage's missing invest_max_period is an input error of the old model, so the
-    conversion does not turn it into a valid storage with the energy limit 30.  Refused, the reason names it."""
+    invest_max_period 15: the storage's missing invest_max_period (or an empty map, which cancels a value) is an input
+    error of the old model, so the conversion does not turn it into a valid storage with the energy limit 30.
+    Refused, the reason names it."""
     from tests.model.test_round_trip_storage import R3_BASE
 
-    path, _scenarios = _make(tmp_path_factory, "x_tlim_missing", _base(**R3_BASE),
-                             _tied_with_limits("invest_period", "invest_max_period", 15.0, None))
+    path, _scenarios = _make(tmp_path_factory, f"x_tlim_missing_{own is None}", _base(**R3_BASE),
+                             _tied_with_limits("invest_period", "invest_max_period", 15.0, own))
     _out, result = _flatten(path)
     assert not result.converted
     reasons = " ".join(result.refused["bat"])

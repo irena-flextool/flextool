@@ -348,7 +348,7 @@ def p_entity_max_units_from_source(source: "InputSource",
                 continue  # defensive; piu is the period_in_use list
             if (e, d) in ed_invest_cumulative:
                 # The maximum is given (a missing one is an input error,
-                # input_derivation._validators._missing_maxima), and a period map that leaves out an
+                # input_derivation._validators._limits), and a period map that leaves out an
                 # investment period of the solve is refused in pass 1b (``require_period_coverage``): the 0.0
                 # is only reached for a period the solve does not invest in.
                 v = (existing_map.get((e, d), 0.0) + p_unc if (e, d) in cmc_unlimited
@@ -357,7 +357,7 @@ def p_entity_max_units_from_source(source: "InputSource",
                 v = existing_map.get((e, d), 0.0)
                 in_period = (e, d) in ed_invest_period
                 # The maxima a period / total method reads are given (a missing one is an input error,
-                # input_derivation._validators._missing_maxima; a period map covers the investment periods).
+                # input_derivation._validators._limits; a period map covers the investment periods).
                 if in_period and not in_total:
                     v += imp_map[(e, d)]
                 if in_total and not in_period:

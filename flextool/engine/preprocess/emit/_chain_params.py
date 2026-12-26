@@ -295,13 +295,13 @@ def _compute_p_entity_capacity_max_chain(
                 max_capacity[(e, d)] = 0.0
                 continue
             if (e, d) in invest_cumulative:
-                # The maximum is given (input_derivation._validators._missing_maxima).
+                # The maximum is given (input_derivation._validators._limits).
                 v = (all_existing.get((e, d), 0.0) + p_unc if (e, d) in cmc_unlimited
                      else cum_max_cap.get((e, d), 0.0))
             else:
                 v = all_existing.get((e, d), 0.0)
                 in_period = (e, d) in invest_period
-                # The maxima a period / total method reads are given (input_derivation._validators._missing_maxima).
+                # The maxima a period / total method reads are given (input_derivation._validators._limits).
                 if in_period and not in_total:
                     v += invest_max_period[(e, d)]
                 if in_total and not in_period:
