@@ -282,7 +282,7 @@ only when a cheaper test of the same behaviour stays in the per-commit run.
 - **gui-tests** — the Tk tests under xvfb (see "GUI
   tests" below).
 - **enum-mode** — nightly and on a manual run, non-gating: the axis-Enum
-  mode LP parity.
+  mode LP parity and the switch that turns the mode on.
 
 ### What CI runs, and when
 
@@ -322,13 +322,36 @@ for a test that is in no run. Change the table there, here and in the workflow t
 with its other markers), a test (`@pytest.mark.<marker>`) or one case
 (`pytest.param(..., marks=pytest.mark.<marker>)`):
 
-- `nightly_heavy`, the nightly tier: only when a faster test of the same behaviour stays on the pull request. A branch
-  that changes what only the tier tests, an old migration step for example, runs the tier by hand:
-  `gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true`.
+- `nightly_heavy`, the nightly tier: only when a faster test of the same behaviour stays on the pull request, and only
+  when the move saves about 10 s or more. To find that faster test, break the code in a scratch copy and see it fail.
+  `STAND_INS` of `tests/test_ci_shape.py` names these tests; the check fails when one of them leaves the pull request.
+  A golden scenario takes `tier: nightly` (or `tier: release_only`) in `tests/scenarios.yaml` instead.
 - `platform`, the platform list: only when the outcome can depend on the system, as with solver processes, command
   lines, file locks or solver results at a tolerance. Keep the list short: Windows takes about 1.6 times as long as
   Linux. A module that is skipped off Linux gains nothing from it.
 - `dev_tools`: a test that reads the repository's source, or that tests a tool only developers run.
+
+The nightly tier holds:
+
+| What | On a pull request instead |
+|---|---|
+| The database upgrade steps up to version 84: each step alone, run again, stopped half-way | The stored values of the old steps followed to the current version, the schema of the oldest template, the newest step run again and killed; steps 85 and later in full |
+| The files of FlexTool 3.0 to 3.5, a very large database, the markers and notices an old step prints or stores, the tool that repairs databases of 2024 (its command line, the real upgrades) | Nothing for the first three; the repair itself |
+| FlexTool 2 import: twelve solves against the FlexTool 2 equations | The imported values, and one solve |
+| The full-year goldens `fullYear_roll` and two of the three nested ones (the third is `release_only`) | Smaller runs of the storage carry, the nested end levels and the output tables |
+| The evaluation tool of the assistant, and its scenario view on 88 of 92 scenarios | The scoring, grading and question set; four scenarios |
+| Second variants of slow engine tests (`marks=pytest.mark.nightly_heavy` in the parameter lists) | The first variant |
+
+**A branch that touches these runs the tier by hand**, since otherwise the break shows on `main` the next morning: the
+old steps (`flextool/update_flextool/db_migration/v01_v25.py` to `v84_branching.py`, among them `v77.py`), their shared
+helpers (`common.py`), and the `spinedb-api` version in `pyproject.toml`, on which every step runs:
+
+```bash
+gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true
+```
+
+It takes one Linux job; `gh run list --workflow tests-nightly.yml --branch <branch>` shows it. A run on a branch opens
+no issue.
 
 ### GUI tests
 

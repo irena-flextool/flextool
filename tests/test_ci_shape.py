@@ -72,6 +72,68 @@ SHAPE = {
         Cell("ubuntu-latest", "3.11", 4, OTHER_CELLS), Cell("ubuntu-latest", "3.12", 4, OTHER_CELLS)},
 }
 
+UPGRADE, RANKED = "tests/update_flextool/", "tests/update_flextool/test_scenario_ranked_steps.py"
+IMPORT, RAMP = "tests/process_inputs/test_ft2_import.py::", "tests/process_outputs/test_ramp_envelope_engine.py::"
+VIEW = "tests/assistant/test_input_scenario_view_matches_filter.py::test_view_equals_the_scenario_filter"
+
+#: What the nightly tier and the by-hand goldens hold at length -> the tests of the pull request that hold it too: each
+#: was seen to fail when the code was broken in the way the longer test is there for (a module, a test or a case).
+STAND_INS = {
+    "the old upgrade steps": [
+        RANKED,
+        *(f"{UPGRADE}test_migrate_from_oldest_template.py::test_{name}" for name in (
+            "oldest_version_migrates_with_its_coefficients", "the_oldest_template_ends_with_the_shipped_schema")),
+        *(f"{UPGRADE}test_release_seeds.py::test_{name}[v3_22_0]" for name in (
+            "a_clean_migration_reaches_the_current_lists", "v83_rerun_on_its_own_result_converges",
+            "a_kill_after_the_v83_commit_converges", "the_classes_end_active_by_default_as_shipped")),
+        f"{UPGRADE}test_scenario_write_plan.py",
+        f"{UPGRADE}test_migration_failures_raise.py::test_no_step_catches_a_failing_commit",
+        f"{UPGRADE}test_interrupted_migration_steps.py::test_failed_migration_restores_the_file",
+        f"{UPGRADE}test_v83_minimum_time_method.py::test_m1_planner",
+        f"{UPGRADE}test_v83_dispatch_realization_method.py::test_planner",
+        f"{UPGRADE}test_v83_realization_notices.py::test_planner"],
+    "the repair of databases of 2024": [
+        f"{UPGRADE}test_value_list_repair_write.py", f"{UPGRADE}test_value_list_repair_suspects.py",
+        f"{UPGRADE}test_list_default_repair.py"],
+    "the FlexTool 2 import": [
+        *(f"{IMPORT}test_{name}" for name in (
+            "imported_model_solves_with_must_run", "output2_report_lines", "chp_output2_rows_follow_ft2",
+            "invested_capacity_without_capacity_is_not_counted_twice",
+            "min_load_sensitivity_gives_the_unit_its_online_parameters",
+            "use_online_off_gives_no_min_load_or_min_load_efficiency", "storage_with_inflow_keeps_its_free_spill",
+            "charging_is_limited_by_its_efficiency_on_the_storage_side",
+            "a_unit_group_counts_a_storage_unit_once_and_its_storage_apart"))],
+    "storages of an upgraded or converted database": [
+        "tests/engine/test_storage_start_rules_v77.py::test_storage_steps_write_the_three_rewrites_once",
+        "tests/engine/test_behaviour_change_notices.py::test_the_storages_that_the_new_default_frees_are_named",
+        "tests/model/test_flatten_storages.py::test_round_trip_twins_become_the_built_in_storage",
+        "tests/model/test_round_trip_storage.py::test_twin_of_node_is_the_storage_and_a_connection"],
+    "the full-year goldens": [
+        "tests/engine/test_rolling_storage_anchor.py",
+        "tests/engine/test_rolling_storage_scopes.py::test_fix_usage_is_cumulative_over_rolls",
+        "tests/engine/test_chain_costs.py::test_nested_invest_and_dispatch_solves_report_the_single_solve",
+        "tests/engine/test_multi_roll_golden_parity.py::test_fullYear_roll_matches_v3320_golden"],
+    "the evaluation tool and the scenario view": [
+        "tests/assistant/grounding/test_grading_v2.py", "tests/assistant/grounding/test_grounding_scorer.py",
+        "tests/assistant/llm/test_session_checkpoint.py::test_a_resumed_turn_sends_the_same_requests_as_one_retried",
+        *(f"{VIEW}[{scenario}]" for scenario in ("all", "coal", "lossless_2way", "desal_extraction"))],
+    "the second variants of slow engine tests": [
+        "tests/engine/test_solution_noise.py", "tests/engine/test_realization_startup_methods.py",
+        "tests/engine/test_bind_within_period.py::test_hourly_matches_one_block_per_period_timeblock[e1]",
+        "tests/engine/test_allocator.py::test_polars_first_gets_the_same_decay_as_flextool_first",
+        *(f"tests/engine/test_solve_copy.py::test_{name}" for name in (
+            "a_look_ahead_split_counts_from_the_model_start", "each_split_solve_keeps_the_fans_of_the_periods_it_realizes",
+            "year_rows_with_a_realized_branch_run_the_documented_chain")),
+        *(f"tests/engine/test_rp_multi_period.py::test_{name}" for name in (
+            "variant_order_on_two_periods", "shared_base_names_one_chain_per_period",
+            "rp_matches_hourly_reference[ws-e2]", "rp_matches_hourly_reference[fo-e1]")),
+        *(f"{RAMP}test_{name}" for name in (
+            "case7_online_changes_reserve_and_availability_at_next_step", "rolling_seam_row_reads_the_next_roll",
+            "case10_time_varying_efficiency_converts_each_step", "case4b_branch_point_row_reads_the_realized_branch",
+            "constant_and_equivalent_map_efficiency_give_the_same_envelope[single]",
+            "line_within_envelope_existing_fixtures[wind_battery]"))],
+}
+
 
 # --- reading the workflow files -------------------------------------------------------------------------------
 
@@ -296,6 +358,32 @@ def test_every_test_is_in_a_run_of_the_latest_linux(suite):
     assert len(suite) > 10_000
     pull_request, nightly = _cells("tests.yml", "pull_request"), _cells("tests-nightly.yml", "schedule")
     assert _in_no_run(suite, pull_request, nightly) == []
+
+
+@pytest.mark.parametrize("what", STAND_INS)
+def test_what_a_longer_test_holds_at_night_is_on_the_pull_request_too(suite, what):
+    [linux] = [c for c in _cells("tests.yml", "pull_request") if c.os == "ubuntu-latest"]
+    on_pull_request = _selected(suite, linux)
+    for name in STAND_INS[what]:
+        tests = {n for n in suite if n == name or n.startswith((f"{name}::", f"{name}["))}
+        assert tests, f"{name}: no such test; name the one that took its place"
+        assert tests <= on_pull_request, name
+
+
+#: ``tier`` of ``tests/scenarios.yaml``; every other golden scenario runs on the pull request.
+GOLDEN_TIERS = {
+    "fullYear_roll": "nightly_heavy", "multi_fullYear_battery_nested_24h_invest_one_solve": "nightly_heavy",
+    "multi_fullYear_battery_nested_multi_invest": "nightly_heavy",
+    "multi_fullYear_battery_nested_sample_invest_one_solve": "release_only"}
+
+
+def test_the_goldens_that_do_not_run_on_a_pull_request(suite):
+    """Both tests of a scenario have its tier: the second would solve it again for itself."""
+    tier = {n: m & {"nightly_heavy", *OPT_IN} for n, m in suite.items() if n.startswith("tests/test_scenarios_")}
+    found = {n: marks for n, marks in tier.items() if marks}
+    module = {name: "basic" if name == "fullYear_roll" else "multi_period" for name in GOLDEN_TIERS}
+    assert found == {f"tests/test_scenarios_{module[name]}.py::{test}[{name}]": {marker}
+                     for name, marker in GOLDEN_TIERS.items() for test in ("test_scenario", "test_obj_decomposition")}
 
 
 def test_a_folder_left_out_of_the_linux_run_is_named(suite):
