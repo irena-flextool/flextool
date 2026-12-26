@@ -292,8 +292,9 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       entity without a word, ``_param_shapes._resolve._silent_entity_axes``).
 
     * ``commodity.price_ladder_annual`` / ``price_ladder_cumulative`` per period on a commodity whose ``price_method``
-      selects it: a period of the solves that run (:func:`_used_solve_periods`) without a ladder → error (the commodity would be
-      free and unlimited in that period; a stochastic branch period takes its anchor's ladder).
+      selects it: a period of the solves that run (:func:`_used_solve_periods`) without a ladder → error
+      (a tier is sold only in the periods that list it, so the commodity could not be bought there; a stochastic
+      branch period takes its anchor's ladder).
 
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
     (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,
@@ -399,9 +400,9 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
                         if missing:
                             gap_errors.append(
                                 f"{where}: no ladder for period{'' if len(missing) == 1 else 's'} {_shown(missing)}, "
-                                "where the solves that run need one (without it the commodity would be free and "
-                                "unlimited there). Give a ladder for every period, or a two-level ladder (tier → "
-                                "price, quantity) for all periods.")
+                                "where the solves that run need one (a tier is sold only in the periods that list "
+                                "it). Give a ladder for every period, or a two-level ladder (tier → price, "
+                                "quantity) for all periods.")
             if finding is None:
                 continue
             code, keys, bad = finding

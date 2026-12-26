@@ -315,11 +315,15 @@ def test_entries_of_periods_that_are_not_solved_have_no_effect(tmp_path):
     assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p3": 5.0 / 3.0})]
 
 
-def test_a_tier_is_sold_only_in_the_periods_that_list_it(tmp_path):
-    ladder = per_period({"p1": tiers([("b", 60.0, math.inf)]), "p2": tier_a(QUANTITY)})
-    (step,) = _run(_model(ladder), tmp_path).values()
+@pytest.mark.parametrize("method, quantity", [("price_ladder_cumulative", QUANTITY), ("price_ladder_annual", 7300.0)])
+def test_a_tier_is_sold_only_in_the_periods_that_list_it(tmp_path, method, quantity):
+    """The annual quantity 7 300 MWh is 7 300 · 2/8760 = 5/3 MWh in the 2 h of p2, as the cumulative one."""
+    ladder = per_period({"p1": tiers([("b", 60.0, math.inf)]), "p2": tier_a(quantity)})
+    (step,) = _run(_model(ladder, method=method), tmp_path).values()
     assert bought(step) == _approx({"p2": 5.0 / 3.0})
     assert bought(step, "b") == _approx({"p1": 0.0, "p2": 0.0})
+    # p1: 4 h of clean at 40; p2: 5/3 MWh at 10 and 1/3 at 30.
+    assert step.solution.obj == pytest.approx(160.0 * 4380.0 + 80.0 / 3.0 * 13140.0, rel=1e-9)
 
 
 def test_a_forecast_with_a_ladder_of_its_own(tmp_path):

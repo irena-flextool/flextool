@@ -371,6 +371,10 @@ per period too.  No value changes; for what changes in the results, see the firs
   In 4.8.0 and 4.8.1 a run with a cancelled `invest_max_period` ended with a `KeyError`.
 - The parameter descriptions and the documentation say what 0, `inf` and no value mean for the flow-group limits, the
   cumulative maximum and the group limits.
+- **A free commodity from an annual price ladder, in every release since 3.27.0.**  With `price_ladder_annual` given per
+  period, a tier listed in only some of the periods was free and unlimited in the others, so the commodity cost nothing
+  there and the model used too much of it.  Now a tier is not sold in a period that does not list it.  Run such
+  scenarios again.  Ladders with the same tiers in every period, and ladders without periods, are not affected.
 - An empty map in a commodity price ladder counts as not given.  A `price_method` whose ladder is an empty map stops the
   run and names the commodity; before, the commodity could not be bought, without a word.  An empty map for a period, a
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.

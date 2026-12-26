@@ -184,8 +184,8 @@ def test_ladder_without_a_solve_period_stops_the_run(tmp_path_factory) -> None:
         _period_check(url, scen)
     assert str(err.value) == GAP_HEADER + (
         "commodity 'coal', parameter 'price_ladder_annual' (alternative 'lad_gap'): no ladder for period 'p2025', "
-        "where the solves that run need one (without it the commodity would be free and unlimited there). Give a "
-        "ladder for every period, or a two-level ladder (tier → price, quantity) for all periods.")
+        "where the solves that run need one (a tier is sold only in the periods that list it). Give a ladder for "
+        "every period, or a two-level ladder (tier → price, quantity) for all periods.")
 
 
 def test_ladder_with_a_mistyped_period_stops_the_run(tmp_path_factory) -> None:
@@ -198,8 +198,8 @@ def test_ladder_with_a_mistyped_period_stops_the_run(tmp_path_factory) -> None:
         "commodity 'coal', parameter 'price_ladder_annual' (alternative 'lad_typo'): map key 'y2025' is not a "
         "period. Did you mean 'p2025'?") + KEY_ESCAPE + "\n" + GAP_HEADER + (
         "commodity 'coal', parameter 'price_ladder_annual' (alternative 'lad_typo'): no ladder for period 'p2025', "
-        "where the solves that run need one (without it the commodity would be free and unlimited there). Give a "
-        "ladder for every period, or a two-level ladder (tier → price, quantity) for all periods.")
+        "where the solves that run need one (a tier is sold only in the periods that list it). Give a ladder for "
+        "every period, or a two-level ladder (tier → price, quantity) for all periods.")
 
 
 def test_ladder_covering_the_solve_periods_passes(tmp_path_factory) -> None:

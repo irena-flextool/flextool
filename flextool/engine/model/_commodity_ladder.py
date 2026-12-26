@@ -242,18 +242,21 @@ def inherit_branch_periods(flex_data, provider) -> None:
 
 
 def drop_unlisted_tiers(flex_data) -> None:
-    """A tier is sold only in the periods whose cumulative ladder lists it: the other cells leave the ladder sets.
-    Every listed tier has a price (the reader raises otherwise), so a cell without a price row is not listed; with a
-    purchase variable it would be free and, without a quantity, unlimited."""
-    cells, price = getattr(flex_data, "cndi_ladder_cum", None), getattr(flex_data, "p_ladder_cum_price", None)
-    if not _has_rows(cells) or price is None:
-        return
-    on = ["c", "i", "d"]
-    unlisted = join_aligned(cells, price.frame.select(on), on=on, how="anti")
-    if unlisted.height == 0:
-        return
-    for name in ("cndi_ladder_cum", "cndi_ladder"):
-        setattr(flex_data, name, join_aligned(getattr(flex_data, name), unlisted, on=["c", "n", "d", "i"], how="anti"))
+    """A tier is sold only in the periods whose ladder lists it: the other cells leave the ladder sets.  Every listed
+    tier has a price (the reader raises otherwise), so a cell without a price row is not listed; with a purchase
+    variable it would be free and, without a quantity, unlimited."""
+    for ladder in ("ann", "cum"):
+        own = f"cndi_ladder_{ladder}"
+        cells, price = getattr(flex_data, own, None), getattr(flex_data, f"p_ladder_{ladder}_price", None)
+        if not _has_rows(cells) or price is None:
+            continue
+        on = ["c", "i", "d"]
+        unlisted = join_aligned(cells, price.frame.select(on), on=on, how="anti")
+        if unlisted.height == 0:
+            continue
+        for name in (own, "cndi_ladder"):
+            setattr(flex_data, name, join_aligned(
+                getattr(flex_data, name), unlisted, on=["c", "n", "d", "i"], how="anti"))
 
 
 # ---------------------------------------------------------------------------
