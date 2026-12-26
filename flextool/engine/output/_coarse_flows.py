@@ -18,6 +18,7 @@ Every such reader goes through this module:
 
 * :func:`var_values` — ``Solution.value`` of a variable on every fine step (CO2 accumulator, fix_usage handoff,
   the ramp and online roll carries, the online pin and history handoffs);
+* :func:`net_flow_values` — the flows, those of a one-variable connection as its net flow;
 * :func:`expand_coarse` — the same for an LP-shaped long frame;
 * :func:`expand_value_keys` — the HiGHS-name reader of the output parquets
   (:func:`flextool.process_outputs.read_highs_solution.extract_variable`).
@@ -125,6 +126,18 @@ def var_values(sol, flex_data, name: str) -> "pl.DataFrame | None":
     if name not in COARSE_VARS or frame is None or frame.height == 0:
         return frame
     return expand_coarse(frame, flex_data, mode=COARSE_VARS[name], p=frame.columns[0], name=name)
+
+
+def net_flow_values(sol, flex_data) -> "pl.DataFrame | None":
+    """``[p, source, sink, d, t, value]``: ``v_flow`` on every fine step (:func:`var_values`), less ``v_flow_back`` on the
+    arc of a one-variable connection: its flow from source to sink, negative where it runs the other way."""
+    flow = var_values(sol, flex_data, "v_flow")
+    back = var_values(sol, flex_data, "v_flow_back")
+    if flow is None or flow.height == 0 or back is None or back.height == 0:
+        return flow
+    keys = ["p", "source", "sink", "d", "t"]
+    return (flow.join(back.select(*keys, __back="value"), on=keys, how="left", maintain_order="left")
+            .select(*keys, value=pl.col("value") - pl.col("__back").fill_null(0.0)))
 
 
 def var_is_integer(sol, name: str) -> bool:

@@ -94,7 +94,7 @@ def stage_schedule(sol, flex_data, fixes: dict[str, str],
                                        pl.col("t").alias("step"), pl.col("value").cast(pl.Float64)))
         out[ONLINE] = pl.concat(parts) if parts else empty_fixes(ONLINE)
     if FLOW in fixes:
-        out[FLOW] = _flow_schedule(sol, flex_data, _members(group_process, fixes[FLOW]), var_values)
+        out[FLOW] = _flow_schedule(sol, flex_data, _members(group_process, fixes[FLOW]))
     if RESERVE in fixes:
         out[RESERVE] = _reserve_schedule(sol, flex_data, _members(group_process, fixes[RESERVE]), var_values)
     return out
@@ -114,21 +114,18 @@ def _reserve_schedule(sol, flex_data, members: "list[str] | None", var_values) -
                     (pl.col("value").cast(pl.Float64) * pl.col("__us").fill_null(1.0)).alias("value")))
 
 
-def _flow_schedule(sol, flex_data, members: "list[str] | None", var_values) -> pl.DataFrame:
+def _flow_schedule(sol, flex_data, members: "list[str] | None") -> pl.DataFrame:
+    from flextool.engine.output._coarse_flows import net_flow_values
+
     arc_cols = ("p", "source", "sink")
-    flows = var_values(sol, flex_data, "v_flow")
+    flows = net_flow_values(sol, flex_data)
     pss = getattr(flex_data, "process_source_sink", None)
     if flows is None or flows.height == 0 or pss is None or pss.height == 0:
         return empty_fixes(FLOW)
     arcs = fixed_arcs(pss)
     if members is not None:
         arcs = arcs.filter(pl.col("p").is_in(members))
-    keys = (*arc_cols, "d", "t")
-    net = keys_utf8(flows, keys).join(arcs, on=list(arc_cols), how="semi")
-    back = var_values(sol, flex_data, "v_flow_back")
-    if back is not None and back.height > 0:
-        net = (net.join(keys_utf8(back, keys).select(*keys, pl.col("value").alias("__back")), on=list(keys), how="left")
-               .with_columns(pl.col("value") - pl.col("__back").fill_null(0.0)))
+    net = keys_utf8(flows, (*arc_cols, "d", "t")).join(arcs, on=list(arc_cols), how="semi")
     unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
     return (net.join(unitsize, on="p", how="left")
             .select(pl.col("p").alias("process"), "source", "sink", pl.col("d").alias("period"),
