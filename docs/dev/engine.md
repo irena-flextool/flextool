@@ -305,7 +305,10 @@ group / cumulative / flow-group limits), `_commodity_ladder`,
 `_dc_power_flow`, `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
-Small helpers shared by these live in `_common`. `_capacity` builds the
+Small helpers shared by these live in `_common`. A term that asks what a process takes from or gives to a
+node reads the flow from `_common.net_flow`, and code that evaluates a solution from
+`engine/output/_coarse_flows.net_flow_values`: the reverse flow of a one-variable connection
+(`v_flow_back`) has no arc of its own, so `v_flow` alone leaves it out. `_capacity` builds the
 capacity in service once per solve (`b.cap`, below); every family that
 reads an investment or a retirement takes its frames and sums from there.
 
