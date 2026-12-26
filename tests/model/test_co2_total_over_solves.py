@@ -84,7 +84,8 @@ E.  *Fee* above the cap, settled once from what was emitted.
     7. B2's solves, ``clean`` 60 / 30 / 25, totals 8 760 / 21 900 / 43 800, a ladder 5 up to 4 380 t that ends.  s1 has the whole
        ladder: 13 140 t, 3 in p1.  At s2 the ladder of the time reached is 5/8 · 4 380 = 2 737.5 t, less than what s1 used of it
        above the total of p1; that total is over and stops nobody.  s2: 21 900 + 2 737.5 − 13 140 → 0.875; s3: 43 800 + 4 380 −
-       24 637.5 = 23 542.5 → 1.791667.  4 380 t, 21 900 CUR.
+       24 637.5 = 23 542.5 → 1.791667.  4 380 t, 21 900 CUR.  The same where the group could remove CO2 at 100 CUR/t, which
+       nobody does.  With 8 760 for p2 too, s2 has nothing left, 0, and s3 more than its 2 MWh.
     8. p1 of 0 years, cap 13 140, fee 17: a tonne in p2 saves 20, so 2 are burned there and 13 140 t pay 17 each.  (4.8.1: the
        objective had 4/3 of the fee, 22.7, as if p1 had a year: 1 in p2.)
     9. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
@@ -489,11 +490,14 @@ def test_the_rolls_below_a_plan_within_the_cap_burn_what_it_planned(tmp_path):
     assert sum(tonnes for tonnes, _cost in _settled(tmp_path).values()) == pytest.approx(0.0, abs=1e-3)
 
 
-def test_a_fee_ladder_that_a_look_ahead_has_used_does_not_stop_a_later_solve(tmp_path):
-    spec = _model({"p1": 8760.0, "p2": 21900.0, "p3": 43800.0}, fee=[("t1", 5.0, 4380.0)], solves=AHEAD_THEN_ONE_EACH,
-                  **{**P3, "clean": {"p1": 60.0, "p2": 30.0, "p3": 25.0}})
+@pytest.mark.parametrize("total_p2, removal, in_p2, in_p3", [
+    (21900.0, None, 0.875, 23542.5 / 13140.0), (21900.0, (100.0, {1: 1.0}), 0.875, 23542.5 / 13140.0),
+    (8760.0, (100.0, {1: 1.0}), 0.0, 2.0)])
+def test_a_fee_ladder_that_a_look_ahead_has_used_does_not_stop_a_later_solve(tmp_path, total_p2, removal, in_p2, in_p3):
+    spec = _model({"p1": 8760.0, "p2": total_p2, "p3": 43800.0}, fee=[("t1", 5.0, 4380.0)], solves=AHEAD_THEN_ONE_EACH,
+                  removal=removal, **{**P3, "clean": {"p1": 60.0, "p2": 30.0, "p3": 25.0}})
     s1, s2, s3 = _coal(spec, tmp_path)
-    assert (s1["p1"], s2, s3) == (pytest.approx(3.0, abs=1e-7), _approx({"p2": 0.875}), _approx({"p3": 23542.5 / 13140.0}))
+    assert (s1["p1"], s2, s3) == (pytest.approx(3.0, abs=1e-7), _approx({"p2": in_p2}), _approx({"p3": in_p3}))
     settled = _settled(tmp_path)
     assert [sum(column) for column in zip(*settled.values())] == pytest.approx([4380.0, 21900.0])
 

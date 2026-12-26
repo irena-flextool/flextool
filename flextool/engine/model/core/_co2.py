@@ -242,7 +242,8 @@ def co2_total_limits(d) -> TotalLimits:
     * in the rolls of the solve that made it: each keeps to the plan of the roll before it (not a roll that looks less far
       ahead than one before it: it may not hold the hours of the plan);
     * in another solve that reaches as far as every solve before it;
-    * in the last one that realizes something under the total, down to the whole total: nobody after it can pay.
+    * in the last one that realizes something under the total, down to the whole total (and the whole fee ladder): nobody
+      after it can pay.
 
     A roll that follows the plan of the solve that contains it gets what that solve planned; below a plan above the cap, a fee
     ladder goes on at the tier where the plan ended.
@@ -266,8 +267,9 @@ def co2_total_limits(d) -> TotalLimits:
     fee = d.p_co2_fee_above_max_total_quantity
     covered = {} if fee is None else dict(fee.frame.group_by(pl.col("g").cast(pl.Utf8)).agg(pl.col("value").sum()).iter_rows())
     ladders = set() if fee is None else set(fee.frame.filter(pl.col("value").is_finite())["g"].cast(pl.Utf8).to_list())
-    # Tonnes that the fee ladder covers in this solve (inf: it has no end).
+    # Tonnes that the fee ladder covers in this solve (inf: it has no end), and those that it covers only later in the run.
     covers = {g: reached[g] * quantity if reached[g] > 0.0 else 0.0 for g, quantity in covered.items() if g in reached}
+    covers_later = {g: covered[g] - tonnes if math.isfinite(tonnes) else math.inf for g, tonnes in covers.items()}
     removes = _groups_with_removal(d)
     right: dict[RunTotal, float] = {}
     for t in found:
@@ -288,8 +290,8 @@ def co2_total_limits(d) -> TotalLimits:
             # The ladder grows with the time reached up to the last total, so it can cover less here than it did before.
             if any(passed[p] for p in (spans[g] if g in covers else t.periods)):
                 left = max(left, nothing)
-            if all(final[p] for p in t.periods):
-                left = min(left, t.total - (realized - by_rolls))
+            if g in removes and all(final[p] for p in t.periods):
+                left = min(left, t.total + covers_later.get(g, 0.0) - (realized - by_rolls))
             limit = left - by_rolls
         # The solver keeps a row to its feasibility tolerance (HiGHS: 1e-7 of the scaled row), so a solve that uses all that is
         # left can end that much above it.  That is no debt; a solve without removal could not pay it.
@@ -345,7 +347,8 @@ def _eq_co2_max_total(b: _Build) -> None:
     #     cannot remove CO2, where no period of this solve counts, and where it is below N by no more than the solver's
     #     tolerance.  With removal, where passed[d] for a
     #     d ≤ D (with a fee: for any d up to the group's last D):
-    #     left = max(left, N);  then, where final[d] for every d ≤ D:  left = min(left, Q[g,D] − Σ_{d ≤ D} (R − R_own)[g,d])
+    #     left = max(left, N);  then, where final[d] for every d ≤ D:  left = min(left, Q[g,D] − Σ_{d ≤ D} (R − R_own)[g,d]
+    #     + (1 − F[g]) · Σ_tier quantity[g,tier])
     #   co2_max_nested_method cap_from_upper_level with a plan for every period of the solve:
     #     left − Σ R_own = Q_plan[g,D] − F[g] · X[g,D] − Σ R;  X = 0 but with a fee ladder: the tonnes of U's plan above its own right
     #     side / F_U, so the plan fills the tiers that it filled in U, and the roll gets the rest of the ladder, not all of it
