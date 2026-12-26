@@ -60,7 +60,9 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   an earlier solve has realized no longer counts its own plan there.  Before, in releases 4.7.1 to 4.8.1, such a run could
   emit more than the cap or had to stay well below it, and `fee_above_co2_max_total` was settled on too few tonnes.  With
   `co2_max_nested_method` *cap_from_upper_level* (4.8.0, 4.8.1) a finished period could be emitted twice.
-  - Affected: runs with this cap in which two or more solves follow each other, and two kinds of runs of one solve:
+  - Affected: runs with this cap in which two or more solves follow each other, and three kinds of runs of one solve:
+    - a solve that looks ahead over periods that it does not realize, and plans to remove CO2 there: it emits less than before,
+      as this removal no longer counts (see below);
     - a market design: its real-time stage may now emit what the day-ahead stage planned.  Before, it could get less and
       leave demand unserved;
     - a stochastic solve that realizes only some of its periods, with a fee: the fee is settled against the part of the cap
