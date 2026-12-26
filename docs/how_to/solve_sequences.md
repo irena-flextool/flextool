@@ -70,7 +70,9 @@ plans, fill a storage with it and use the storage in the time that it does reali
 realizes p1, solve 2 holds p1 and p2 and realizes p2, and fuel is cheap in p1 and expensive in p2. Solve 1 does not see
 p2 and buys what p1 needs. Solve 2 fills the storage in its own p1 and empties it in p2. The results then show less
 purchase than use: the difference is at most what the storages hold where the repeated time ends. You can see it as a
-jump of the storage level between the two solves. This is so for every price, not only for price ladders.
+jump of the storage level between the two solves. This is so for every price, not only for price ladders. On a
+cumulative price ladder it can happen at equal prices too, because the repeated plan buys the cheapest tier without a
+limit.
 
 **The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
 starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm. With

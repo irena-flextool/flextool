@@ -1143,8 +1143,9 @@ scaling sums its own complete steps).  A period that earlier solves realized and
 plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  The cumulative price ladder counts what was
 realized in full and the later solve's plan in hours that are realized not at all: `_period_reach.share_reached` gives
 per period of the run the part reached and the weight of the solve's own hours, from `_realized_overlap.period_hours`
-(`solve_data/period_hours`, the schedule of the run) and the realized hours carried.  The warning W-0408 takes its
-shares from the same function.  A solve that holds only a part of a split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
+(`solve_data/period_hours`, the schedule of the run) and the realized hours carried.  A solve that realizes
+what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  The warning W-0408
+takes its shares from the same function.  A solve that holds only a part of a split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
 `user_constraint` total below), as a roll does.
 
 The other attributes are not carriers: `cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade
