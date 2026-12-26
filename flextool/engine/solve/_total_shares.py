@@ -1,6 +1,6 @@
 """The log warning for a limit over the periods of the run that is divided over several solves (W-0408): the quantity of a
 cumulative price ladder and the CO2 cap ``co2_max_total``.  And the notice that a ladder's quantity is one total (W-0657,
-an upgraded database).
+an upgraded database), and the warning when the run ends above the CO2 cap (W-0655).
 
 Such a limit is a total over periods: one number over all the periods that the run solves, a total per period over the
 period and those before it that have no total of their own.  A solve that does not reach
@@ -206,3 +206,36 @@ def report_divided_totals(period_hours: Mapping[str, Mapping[str, PeriodHours]],
     for (what, shown), details in lines.items():
         run_warnings.warn_grouped("W-0408", sorted(details), what=what, shares=shown,
                                   details={name: every + different for name, every in details.items()})
+
+
+def report_exceeded_totals(emitted: "pl.DataFrame | None", solves: Sequence[Sequence[str]], run_calendar: pl.DataFrame, provider,
+                           source) -> None:
+    """The warning W-0655 after the last solve, for a group without a compliance fee that is above a ``co2_max_total``.  Each
+    solve keeps to what is left of the cap, so this is for a cap for net removal whose last part nobody solved, and for
+    emissions given from outside the run.  *emitted*: the running total ``co2`` (``_realized_timeline.TOTALS``); *source*: the
+    input reader; the other arguments: :func:`report_divided_totals`."""
+    from flextool import run_warnings
+    from flextool.engine.input._param_shapes import resolve_ladder_param
+    from flextool.engine.preprocess.params._run_calendar import run_calendar_from_frame
+
+    calendar = run_calendar_from_frame(run_calendar)
+    if calendar is None or provider is None or emitted is None:
+        return
+    held = {period for periods in solves for period in periods}
+    fee, ladders = resolve_ladder_param(source, "group", "fee_above_co2_max_total") if source is not None else (None, ())
+    priced = {g for of in (fee, *ladders) if of is not None and of.frame is not None for g in of.frame[of.entity_dim_columns[0]].cast(pl.Utf8)}
+    tonnes = {(g, d): value for g, d, value in emitted.select(pl.col("group", "period").cast(pl.Utf8), "represented").iter_rows()}
+    for group, (totals, listed) in _limited_groups(provider).items():
+        order = period_order([period for period in calendar.years_represented if period in held], solves, listed)
+        for period, _tier, limit in totals.iter_rows():
+            last = period or order[-1]
+            if group in priced or last not in order:
+                continue
+            used = [tonnes.get((group, p)) or 0.0 for p in order[:order.index(last) + 1]]
+            # Ten times the rounding of the solver that the rows of the cap leave out of account.
+            if sum(used) - limit > 1e-6 * max(abs(limit), sum(map(abs, used))):
+                run_warnings.warn_grouped("W-0655", [group], tonnes=_tonnes(sum(used)), period=last, limit=_tonnes(limit))
+
+
+def _tonnes(value: float) -> str:
+    return f"{value:,.0f}" if abs(value) >= 1000.0 else f"{value:.4g}"

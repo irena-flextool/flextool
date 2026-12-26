@@ -183,6 +183,8 @@ class FlexData:
     # time reached.  None: the hours share applies.
     p_co2_plan_quota_period: Param | None = None  # (g, d)
     p_co2_plan_quota_total: Param | None = None   # (g, d)
+    # The limit of what the solve realizes itself (co2_max_total_realized): what is left of the cap, whatever the plan.
+    p_co2_plan_quota_realized: Param | None = None   # (g, d)
     # Tonnes of that plan above co2_max_total, in the unit of the fee ladder: the tiers that the plan has used.
     p_co2_plan_above_total: Param | None = None   # (g, d)
     flowgroup_realized: pl.DataFrame | None = None  # (g, d) realized flow-group history, _flowgroup_accumulators
@@ -852,9 +854,11 @@ class FlexData:
     # ─── The periods of the run (limits that are a total over them: model/_run_totals) ─────
     # Every period, whether or not this solve holds it: the years it represents, the share of its hours reached by this
     # solve and the earlier ones, what this solve's own amounts there count for (1; 0 where it holds realized hours again;
-    # less in a period that others have begun), whether an earlier solve, or an earlier roll of this one, looked further
-    # ahead in it, and whether nobody after this solve realizes hours of it (_period_reach.run_periods_reached).  None in a run without such a limit.
-    run_periods: pl.DataFrame | None = None                      # (d, years, reached, weight, passed, receded, final)
+    # less in a period that others have begun), the share reached by the roll of this solve that looked furthest ahead so far,
+    # and the share realized when this solve has realized its own hours of this window (_period_reach.run_periods_reached).  None in a run without such a limit.
+    run_periods: pl.DataFrame | None = None                      # (d, years, reached, weight, furthest, realized)
+    # The steps of this solve that no roll of it realizes, d the period of a forecast branch period; None without one.
+    look_ahead_steps: pl.DataFrame | None = None                 # (d, t)
 
     # ─── Stochastic / multi-branch operational data ──────────────────────
     # All fields populated only when the active solve actually runs a

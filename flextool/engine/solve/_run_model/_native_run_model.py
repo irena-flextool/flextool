@@ -35,6 +35,7 @@ from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
+    look_ahead_steps,
     period_hours,
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
@@ -59,7 +60,7 @@ from flextool.engine.solve import _carry_routing
 from flextool.engine.solve import _realization
 from flextool.engine.solve import _realization_tail
 from flextool.engine.solve._realized_timeline import RealizedTimeline, clock_from_time_index
-from flextool.engine.solve._total_shares import has_total_over_the_run, report_divided_totals
+from flextool.engine.solve._total_shares import has_total_over_the_run, report_divided_totals, report_exceeded_totals
 from flextool.engine.input._timeline import (
     get_active_time,
     make_step_jump,
@@ -408,13 +409,17 @@ def native_run_model(state, solver) -> int:
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
     # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
     _run_solve_periods = run_solve_periods(all_solves, _sub_solve_periods, complete_solve)
+    _with_total = has_total_over_the_run(getattr(state, "cascade_input_provider", None))
+    _look_ahead = look_ahead_steps(
+        all_solves, complete_solve, _sub_solve_windows, realized_time_lists, _realized_period_names,
+        spans_of_time_index(_time_index), realization_parent, parent_roll) if _with_total else {}
     _period_hours = period_hours(
         all_solves, complete_solve, _sub_solve_windows,
         lambda cs: get_active_time(cs, state.solve.timesets_used_by_solves, state.timeline.timeset_durations,
                                    state.timeline.timelines, state.timeline.timesets__timeline),
         realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
-        _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls), parent_roll,
-    ) if has_total_over_the_run(getattr(state, "cascade_input_provider", None)) else {}
+        _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls), _look_ahead, parent_roll,
+    ) if _with_total else {}
 
     # Investment-period overlap: a period's investments should be
     # realized by one solve only.  Warning only (the maintainer decides
@@ -939,6 +944,10 @@ def native_run_model(state, solver) -> int:
             _provider_keys.SOLVE_DATA_PERIOD_HOURS,
             pl.DataFrame([(_p, *_h) for _p, _h in _period_hours.get(solve, {}).items()], orient="row",
                          schema=PERIOD_HOURS_SCHEMA))
+        sub_solve_provider.put(
+            _provider_keys.SOLVE_DATA_LOOK_AHEAD_STEPS,
+            pl.DataFrame([(_p, _step.timestep) for _p, _steps in _look_ahead.get(solve, {}).items() for _step in _steps],
+                         orient="row", schema={"period": pl.Utf8, "step": pl.Utf8}))
         sub_solve_provider.put(RUN_CALENDAR_KEY, run_calendar)
         sub_solve_provider.put(RUN_EXISTING_COHORT_KEY, run_existing_cohort)
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END,
@@ -1598,6 +1607,10 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_windows_to_provider(realized_timeline, solve, sub_solve_provider,
                                                                     produced=True)
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
+    if _with_total:
+        report_exceeded_totals(
+            realized_timeline.total("co2"), list(_run_solve_periods.values()), run_calendar,
+            getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
 
     if len(state.solve.model_solve) > 1:
         message = (

@@ -30,10 +30,10 @@ class PeriodHours(NamedTuple):
     ``length`` that no earlier sub-solve realized (nothing reads it in a period that the solve realizes); ``planned``: the
     part of the period that the sub-solves have reached whose plan this one realizes, 0 without such a plan;
     ``realizes``: whether the complete solve realizes a part of the period; ``again``: whether this sub-solve holds an
-    hour that an earlier one realized; ``passed``: whether an earlier sub-solve has reached more of the period than this
-    one (it looked further ahead); ``receded``: whether that was a roll of the same solve instance (the rolls of a solve that
-    go on over a period that it does not realize reach less of it towards its end); ``final``: whether no later sub-solve
-    realizes an hour of the period, but for those that carry out the plan of this one."""
+    hour that an earlier one realized; ``own``: the part of ``window`` that the solve realizes itself, in this roll or in
+    another one (or its realization solve does); ``furthest``: the largest part of the period that a roll of the solve has
+    reached so far, this one included (the rolls that go on over a period that their solve does not realize reach less of it
+    towards its end)."""
 
     run: float
     before: float
@@ -43,14 +43,13 @@ class PeriodHours(NamedTuple):
     planned: float
     realizes: bool
     again: bool
-    passed: bool
-    receded: bool
-    final: bool
+    own: float
+    furthest: float
 
 
 #: ``solve_data/period_hours``: one row per period of the run.
 PERIOD_HOURS_SCHEMA = {"period": pl.Utf8, **dict.fromkeys(("run", "before", "window", "length", "left", "planned"), pl.Float64),
-                       **dict.fromkeys(("realizes", "again", "passed", "receded", "final"), pl.Boolean)}
+                       **dict.fromkeys(("realizes", "again"), pl.Boolean), "own": pl.Float64, "furthest": pl.Float64}
 
 
 def share_reached(hours: PeriodHours) -> tuple[float, float]:
@@ -97,12 +96,20 @@ def _realized_hours(provider) -> dict[str, float]:
     return {str(p): float(h) for p, h in frame.select("period", "p_ladder_cum_sim_hours").iter_rows()}
 
 
+def look_ahead_steps(provider) -> "pl.DataFrame | None":
+    """``[d, t]``: the steps of the sub-solve that no roll of its solve realizes; None without one."""
+    if not provider.has(K.SOLVE_DATA_LOOK_AHEAD_STEPS):
+        return None
+    frame = provider.get(K.SOLVE_DATA_LOOK_AHEAD_STEPS)
+    return frame.select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t")) if frame.height else None
+
+
 def run_periods_reached(provider, held: "Mapping[str, float] | None" = None) -> "pl.DataFrame | None":
-    """``[d, years, reached, weight, passed, receded, final]``: every period that the sub-solves of the run hold, in run order, whether or not
+    """``[d, years, reached, weight, furthest, realized]``: every period that the sub-solves of the run hold, in run order, whether or not
     this one holds it (a period that ``rolling_duration`` cuts off is in the run calendar only, and nobody solves it):
     the years it represents (of the first solve that holds it, ``_run_calendar``), its :func:`share_reached`, with
-    the realized hours that the run carries (an ``override_provider`` may replace them), and ``passed``,
-    ``receded`` and ``final`` (:class:`PeriodHours`).  A stochastic period counts once.  *held* ``{period: hours}``: how far the sub-solve has got up
+    the realized hours that the run carries (an ``override_provider`` may replace them), ``furthest``
+    (:class:`PeriodHours`) and ``realized``, the part that is realized when the solve has realized its own hours of this window.  A stochastic period counts once.  *held* ``{period: hours}``: how far the sub-solve has got up
     to a step, in place of all that it holds and of the plan that it realizes.  None without the frames (a load outside a
     run, or a run without a limit that needs them)."""
     from flextool.engine.preprocess.params._run_calendar import read_run_calendar
@@ -118,8 +125,8 @@ def run_periods_reached(provider, held: "Mapping[str, float] | None" = None) -> 
     hours = {period: of._replace(before=before.get(period, 0.0)) for period, of in hours.items()}
     if held is not None:
         hours = {period: of._replace(window=held.get(period, 0.0), planned=0.0) for period, of in hours.items()}
-    rows = [(period, calendar.years_represented[period], *share_reached(hours[period]), hours[period].passed,
-             hours[period].receded, hours[period].final)
+    rows = [(period, calendar.years_represented[period], *(share := share_reached(of := hours[period])),
+             max(share[0], of.furthest), share_reached(of._replace(window=of.own, planned=0.0))[0])
             for period in calendar.years if period in hours]
     return pl.DataFrame(rows, schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64, "weight": pl.Float64,
-                                      **dict.fromkeys(("passed", "receded", "final"), pl.Boolean)}, orient="row")
+                                      "furthest": pl.Float64, "realized": pl.Float64}, orient="row")

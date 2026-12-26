@@ -16,8 +16,6 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess._co2_carry import warn_total_exceeded
-
 
 def _realized_cells(timeline, flex_data) -> dict:
     """period → the clock cells of the sub-solve's realized steps of the period (None for a step the clock cannot
@@ -75,7 +73,6 @@ def write_realized_totals(timeline, *, sol, flex_data, provider, work_folder: Pa
             base = {d: next((c.base for c in placed if c is not None), d) for d, placed in cells.items()}
             frame = frame.with_columns(pl.col("period").replace_strict(base, default=pl.col("period")))
         timeline.write_total(quantity, frame)
-    warn_total_exceeded(flex_data, timeline.total("co2"), cells)
 
 
 __all__ = ["realized_increments", "write_realized_totals"]

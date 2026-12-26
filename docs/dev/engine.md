@@ -1143,9 +1143,9 @@ that is a total over the run (the cumulative price ladder, `co2_max_total`: `mod
 realized in full and the later solve's plan in hours that are realized not at all: `_period_reach.share_reached` gives
 per period of the run the part reached and the weight of the solve's own hours, from `_realized_overlap.period_hours`
 (`solve_data/period_hours`, the schedule of the run) and the realized hours carried.  A solve that realizes
-what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  Three flags per period
-tell `core/_co2.co2_total_limits` which solve owes a CO2 debt (removal that was planned and not yet done): `passed` (an earlier
-solve reached more), `receded` (an earlier roll of the same solve did) and `final` (nobody realizes hours of it later).  The warning W-0408
+what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  `co2_max_total` has a second
+row family, `co2_max_total_realized`, over the steps that the solve realizes itself (all but `look_ahead_steps`): it does not
+count on CO2 removal that another solve would realize, so no solve owes for another one.  The warning W-0408
 takes its shares from the same function.  A solve that holds only a part of a split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
 `user_constraint` total below), as a roll does.
 

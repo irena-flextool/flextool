@@ -57,7 +57,6 @@ class RunTotal(NamedTuple):
     key: tuple[str, ...]
     last: str                   # it is the total up to the end of this period
     leaf: str                   # the scenario path; "" without recourse
-    total: float                # what may be used from the start of the run
     allowed: float              # the part of it that belongs to the time reached so far
     periods: tuple[str, ...]    # the periods of the run up to *last*, in the order of time
     counted: bool               # a period of this solve whose amounts count lies in them
@@ -76,7 +75,7 @@ def _scenario_paths(d, periods: Iterable[str]) -> dict[str, set[str]]:
 
 def run_totals(d, totals: Mapping[tuple[str, ...], Mapping[str, float]], order: Mapping[str, Sequence[str]],
                counted: Iterable[str], realized: Mapping[tuple[str, ...], Mapping[str, float]],
-               falls: Callable[..., str]) -> list[RunTotal]:
+               falls: Callable[..., str], reached: "Mapping[str, float] | None" = None) -> list[RunTotal]:
     """The totals on each scenario path of this solve, each with the part of it that the run may have used up by the time
     this solve reaches::
 
@@ -87,9 +86,10 @@ def run_totals(d, totals: Mapping[tuple[str, ...], Mapping[str, float]], order: 
     (:func:`represented_weights`); *realized* ``{key: {period: amount}}`` of the solves before this one.
 
     A total that ``adds`` nothing says the same as the one before it.  *falls* ``(key, (period, total), (period, total))``
-    gives the message of the input error that a total is lower than the one before it."""
+    gives the message of the input error that a total is lower than the one before it.  *reached* ``{period: share}`` in place
+    of the share that this solve has reached."""
     anchor, counted = branch_anchors(d), set(counted)
-    years, reached = by_period(d, "years"), by_period(d, "reached")
+    years, reached = by_period(d, "years"), by_period(d, "reached") if reached is None else reached
     out: list[RunTotal] = []
     for leaf, on_path in sorted(_scenario_paths(d, counted).items()):
         for key, given in totals.items():
@@ -105,7 +105,7 @@ def run_totals(d, totals: Mapping[tuple[str, ...], Mapping[str, float]], order: 
             allowed, before, start, used = 0.0, 0.0, 0, realized.get(key, {})
             for (k, total), share in zip(limits, stretch_shares([k for k, _q in limits], names, years, reached)):
                 allowed += (total - before) * share
-                out.append(RunTotal(key, names[k], leaf, total, allowed, tuple(names[:k + 1]), any(j <= k for j in held),
+                out.append(RunTotal(key, names[k], leaf, allowed, tuple(names[:k + 1]), any(j <= k for j in held),
                                     any(j in held or names[j] in used for j in range(start, k + 1))))
                 before, start = total, k + 1
     return out

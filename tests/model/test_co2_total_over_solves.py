@@ -39,35 +39,48 @@ B.  *Shares by years.*
        names the cap.
     8. One solve of p1 and p2 that rolls 2 h, alone or below an upper solve: 1/5, 2/5, all → 1, 1, 1, as before.
     9. ``s1`` {p1, p2} realizes p1 in rolls of 1 h that look 6 h ahead, and goes on over p2.  Every roll of p1 reaches all: 1 each,
-       17 520.  The roll of all p2 has 4 380 left, 1/3.  The last one holds half of p2: 3.5 of 5 years, 15 330 − 17 520 < 0:
-       nothing, not "no solution" (as 4.8.1).  ``s2`` realizes p2, 1/3.  The same with a removal that costs 35 a tonne, more than
-       the 30 that a tonne of the cap saves, and only in the first hour of p2.
+       17 520.  The roll of all p2 has 4 380 left, 1/3.  The last one holds half of p2, 3.5 of 5 years: its solve has looked at
+       all before, so it has the same 4 380, 1/3, not "no solution" (as 4.8.1: 15 330 − 17 520 < 0).  ``s2`` realizes p2, 1/3.
+       The same with a removal that costs 35 a tonne, more than the 30 that a tonne of the cap saves, in the first hour of p2.
     10. 50 GW in every hour, 5 years each, so a tonne of p1 stands for 10 950: a cap of 1.1 Gt is 100 456.6 MWh, which ``s1``
        {p1, p2, p3} burns in p1, where a tonne saves most.  Nothing is left for s2 {p2, p3} and s3 {p3}.  The solver keeps the
        row of s1 to its tolerance: a few kilograms of the 1.1 Gt more are no debt.  The same with a
-       removal (35 CUR/t, in p1 only) and 1 Gt, where it is half a tonne.
+       removal (35 CUR/t, in p1 only) and 1 Gt, where it is half a tonne, and for one solve in rolls of 4 h that look 8 h ahead.
     11. A cap of 0 is not divided: nothing is burned, and the log says nothing.
 C.  *Solves that realize the plan of another one* reach as far as that plan.  A stochastic solve of p1 and p2 with forecasts
     from its first step (realized wind 0): the realization of p1 has all, 4; ``s2`` {p2} then 1/3.  A realization solve that rolls (2 h) with its
     stochastic solve (2 h / 6 h, realized wind 0): 2, 2, then 4 380 → 1/3.  The same for the real-time stage of a market design.
     ``s0`` {p2}, then ``st`` {p1, p2 with two forecasts that leave 1 and 1.6 MWh}: s0 3/5, 1; st 8 760 → 2, the forecasts of the
     finished p2 what they need.
-D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net of the coal price).
+D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net of the coal price).  A solve does not count on
+    removal that it does not realize itself: what it realizes, all its rolls together, stays within the cap that was left.
     1. Cap 8 760, ``clean`` 9 in p1, solves as A; removal at 5 CUR/t, 0.5 MW in s1's p1, 2 MW in s2's p1, another 2 h.  s1 removes
        2 t in p1 (−8 760), so 17 520 are left: 4/3 in p2.  What s2 plans to remove in p1 counts nothing.  (4.8.1: 2, in all
        17 520 t.)
-    2. Cap 17 520, solves as B2, demand 2 MW in p1, removal 4 MW at 2 CUR/t in p3 only.  s1 emits 8 (35 040, twice the cap) and
-       plans the removal; s2 cannot remove: 0, not "no solution"; s3 owes 17 520: coal 2 (26 280) and removal
-       (26 280 + 17 520) / 13 140 = 10/3.  In all 17 520.
+    2. Cap 17 520, solves as B2, demand 2 MW in p1, removal 4 MW at 2 CUR/t in p3 only.  s1 plans it, but emits 17 520 → 4 in p1,
+       not 8; in p2 and p3 its plan uses the removal: 2 and 2, 4 removed.  s2 cannot remove: 0.  s3 has nothing left: coal 2 and
+       removal 2.  In all 17 520.  (One solve would emit 8 in p1 and pay it back in p3.)
     3. Cap 17 520, which s1 {p1, p2, p3} uses in p1; ``s2`` rolls 1 h / 2 h over p2, p3, removal 2 MW at 5 CUR/t in the second
        hour of each.  Roll 1 emits 1 and plans to remove it.  Roll 2 keeps to that: coal 1 − removal 2 = −1, so no coal in the
        first hour of p3.  Then +1 and −1: in all 17 520.
-    4. Cap 0, p1 only: rolls 1 h / 2 h under an upper solve, which looks further ahead than all of them; demand in the first
-       hour, removal in the second only.  +1, −1, 0, 0.  (If a roll's own debt were forgiven, the last roll had no solution.)
-    5. D2's cap and demand, removal in p2 and p3.  s1 {p1, p2, p3} emits 8 (35 040) and plans the removal; ``s2`` {p2} is the last
-       solve, p3 is never solved.  It does not reach as far as s1, but nobody can pay after it: 17 520 are due.  Coal 2, removal
-       2 + 17 520 / 13 140 = 10/3.  Without s2 the run ends with 35 040 t, and the log says so.
-    6. A cap for net removal, −8 760, p1 only, no demand, rolls of 1 h under an upper solve: a quarter in each, 0.5 t.
+    4. Cap 0, p1 only: rolls 1 h / 2 h under an upper solve; demand in the first hour, removal in the second only.  +1, −1, 0, 0.
+       (If a roll's own debt were forgiven, the last roll had no solution.)
+    5. The removal in one period only, p2, and a later solve without it.  D2's cap and demand, solves as B2: s1 4; s2 coal 2 and
+       removal 2; s3 nothing left, 0.  Nobody owes anything.
+    6. *cap_from_upper_level*: cap 0, demand 1 MW, p1 to p3 of 2 h and 1 year each, removal 1.5 MW in p2 and p3.  ``u`` plans 2 t in p1
+       and removes them in p2 and p3.  ``d1`` {p1} does not hold the removal: 0, though the plan has 2.  When coal must run in p1,
+       d1 has no solution, and the message says that removal of another solve gives no room.
+    7. s1 realizes the first 2 of the 4 h of p1 and p2, but holds p1 whole; ``sz`` realizes the rest of p1.  Cap 8 760, demand 1 MW,
+       removal 4 MW at 2 CUR/t in the third and fourth hour of p1.  p1 is one period of 4 h.  s1: its two hours of p1 and p2 may
+       emit 8 760 net, not more: a tonne saves 30 in p1, so 2 there, and 0 in p2.  sz: nothing left: coal 2, removal 2.
+       The same for a solve that follows a plan (*cap_from_upper_level*), p1 only, demand 2 MW in the first two hours: ``u`` plans
+       to burn 6 and to remove 4; ``s1`` burns 2 in its hours, not 4.
+    8. D2 with a fee.  35: more than the 30 that a tonne saves in p1: 4 there, as without a fee.  25: all 8 are burned and s1 counts
+       the fee for 17 520 t; in p2 a tonne saves 20 < 25: 0; in p3 removal at 2 costs less than the fee: coal 2, removal 2 + 17 520 /
+       13 140 = 10/3.  The run ends at the cap, so nothing is paid.
+    9. A cap for net removal, −8 760.  p1 only, no demand, rolls of 1 h under an upper solve: a quarter in each, 0.5 t.  p1 and p2,
+       no demand, removal 0.2 MW in p1 and 1 MW in p2: ``s1`` {p1, p2} realizes p1, 2 of 5 years, 3 504 t → 0.8; ``s2`` {p2} the rest,
+       5 256 / 13 140 = 0.4.  Without s2 the run ends at −3 504 t, above the cap, and the log says so.
 E.  *Fee* above the cap, settled once from what was emitted.
     1. A2's solves with s2's own p1, fee 5: coal throughout, 17 520 + 26 280 = 43 800: 21 900 t above the cap, 109 500 CUR, by
        years 8 760 t on p1 and 13 140 t on p2.  (4.8.1: 13 140 t, 65 700 CUR.)
@@ -89,7 +102,8 @@ E.  *Fee* above the cap, settled once from what was emitted.
     8. p1 of 0 years, cap 13 140, fee 17: a tonne in p2 saves 20, so 2 are burned there and 13 140 t pay 17 each.  (4.8.1: the
        objective had 4/3 of the fee, 22.7, as if p1 had a year: 1 in p2.)
     9. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
-F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.
+F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.  D2: a
+    tonne more for what s1 realizes saves 30 in p1; in p2 20; in p3 it saves a removal, 2.
 G.  *A total per period*, from the start of the model to the end of the period.
     1. p1 8 760, p2 21 900: 2 in p1, (21 900 − 8 760) / 13 140 = 1 in p2; (20 + 80) · 4 380 + (10 + 30) · 13 140 = 963 600 CUR, in one
        solve or in two (438 000 and 525 600).  A tonne in p2 is worth 20, one in p1, which counts in both totals, 30.
@@ -239,9 +253,12 @@ def test_the_plan_of_an_upper_solve_leaves_out_a_finished_period(tmp_path, caplo
 
     solves = [("u1", ["p1", "p2"], upper("d1", ["p1"])), ("d1", ["p1"], lad.ROLLING),
               ("u2", ["p1", "p2"], upper("d2", ["p1", "p2"])), ("d2", ["p2"], lad.ROLLING)]
-    u1, *d1, u2, d2 = _coal(_model(CAP, nested=True, solves=solves), tmp_path)
+    steps = lad._run(_model(CAP, nested=True, solves=solves), tmp_path)
+    u1, *d1, u2, d2 = map(_mwh, steps.values())
     assert (u1, d1) == (_approx({"p1": 4.0, "p2": THIRD}), [_approx({"p1": 2.0})] * 2)
     assert (u2["p2"], d2) == (pytest.approx(THIRD, abs=1e-7), _approx({"p2": THIRD}))
+    allowance = steps["u2"].handoff.co2_plan_allowance.filter(~pl.col("total"))
+    assert dict(allowance.select("period", "weight").iter_rows()) == {"p1": None, "p2": pytest.approx(13140.0)}   # per planned tonne
     assert lad._shared_lines(caplog) == []   # d1 and d2 take their limits from the plans, not by years
 
 
@@ -313,7 +330,7 @@ def test_the_rolls_of_one_solve_share_the_cap_over_time(tmp_path, caplog, nest):
 def test_a_roll_that_looks_less_far_ahead_than_one_before_it_is_not_stopped(tmp_path, removal):
     rolls = {**lad.ROLLING, "rolling_solve_jump": b64(1.0), "rolling_solve_horizon": b64(6.0), "realized_periods": b64(["p1"])}
     *s1, s2 = _coal(_model(CAP, removal=removal, solves=[("s1", ["p1", "p2"], rolls), lad.BOTH[1]]), tmp_path)
-    assert s1 == [*(_approx({"p1": hours, "p2": THIRD}) for hours in (4.0, 3.0, 2.0, 1.0)), _approx({"p2": THIRD}), _approx({"p2": 0.0})]
+    assert s1 == [*(_approx({"p1": hours, "p2": THIRD}) for hours in (4.0, 3.0, 2.0, 1.0)), *[_approx({"p2": THIRD})] * 2]
     assert s2["p2"] == pytest.approx(THIRD, abs=1e-7)
 
 
@@ -341,16 +358,19 @@ def test_a_solve_whose_share_is_too_small_names_the_cap(tmp_path):
         _coal(spec(lad.CHAIN), tmp_path / "two")
 
 
+@pytest.mark.parametrize("rolls", [False, True])
 @pytest.mark.parametrize("cap, removal", [(1.1e9, None), (1e9, (35.0, {1: 1.0}))])
-def test_what_the_solver_rounds_is_no_debt_in_a_large_system(tmp_path, cap, removal):
-    solves = [AHEAD_THEN_ONE_EACH[0], ("s2", ["p2", "p3"], {"realized_periods": b64(["p2"])}), ("s3", ["p3"], {})]
+def test_what_the_solver_rounds_is_no_debt_in_a_large_system(tmp_path, cap, removal, rolls):
+    solves = ([("st", ["p1", "p2", "p3"], {**lad.ROLLING, "rolling_solve_jump": b64(4.0), "rolling_solve_horizon": b64(8.0)})] if rolls else
+              [AHEAD_THEN_ONE_EACH[0], ("s2", ["p2", "p3"], {"realized_periods": b64(["p2"])}), ("s3", ["p3"], {})])
     spec = _model(cap, removal=removal, solves=solves, demand=dict.fromkeys(range(1, 9), 50000.0),
                   **{**P3, "years": dict.fromkeys(P3["years"], 5.0)})
     spec["parameter_values"] = [[*v[:3], b64(1e6), v[4]] if v[0] == "unit" and v[2] == "existing" else v
                                 for v in spec["parameter_values"]]
-    s1, s2, s3 = ({p: mwh * 1e6 / 10.0 for p, mwh in coal.items()} for coal in _coal(spec, tmp_path))   # units of 1e6 MW, not 10
-    assert s1 == {"p1": pytest.approx(cap / 10950.0, rel=1e-8), "p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}
-    assert (s2, s3) == ({"p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}, {"p3": pytest.approx(0.0, abs=1e-3)})
+    first, *later = ({p: mwh * 1e6 / 10.0 for p, mwh in coal.items()} for coal in _coal(spec, tmp_path))   # units of 1e6 MW, not 10
+    assert first == {"p1": pytest.approx(cap / 10950.0, rel=1e-8), "p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}
+    assert len(later) == (1 if rolls else 2)
+    assert [mwh for coal in later for mwh in coal.values()] == pytest.approx([0.0] * (2 if rolls else 3), abs=1e-3)
 
 
 def test_a_cap_of_zero_is_not_divided(tmp_path, caplog):
@@ -408,12 +428,61 @@ def test_removal_that_is_planned_again_in_a_finished_period_counts_nothing(tmp_p
     assert _mwh(s2)["p2"] == pytest.approx(4.0 * THIRD, abs=1e-7)
 
 
-def test_a_solve_that_does_not_reach_the_planned_removal_is_not_stopped_and_the_last_one_owes_it(tmp_path):
-    s1, s2, s3 = lad._run(_model(17520.0, solves=AHEAD_THEN_ONE_EACH, demand=dict.fromkeys(range(1, 5), 2.0),
-                                 removal=(2.0, {7: 4.0, 8: 4.0}), **P3), tmp_path).values()
-    assert _mwh(s1) == _approx({"p1": 8.0, "p2": 2.0, "p3": 2.0})
-    assert _mwh(s2) == _approx({"p2": 0.0})
-    assert (_mwh(s3), _mwh(s3, "dac")) == (_approx({"p3": 2.0}), _approx({"p3": 10.0 / 3.0}))
+TWICE_IN_P1 = dict.fromkeys(range(1, 5), 2.0)
+
+
+@pytest.mark.parametrize("where, plan, second, third", [
+    ({7: 4.0, 8: 4.0}, {"p1": 0.0, "p2": 0.0, "p3": 4.0}, (0.0, 0.0), (2.0, 2.0)),
+    ({5: 4.0, 6: 4.0}, {"p1": 0.0, "p2": 4.0, "p3": 0.0}, (2.0, 2.0), (0.0, 0.0))])
+def test_a_solve_does_not_count_on_removal_that_another_one_would_realize(tmp_path, where, plan, second, third):
+    s1, s2, s3 = lad._run(_model(17520.0, solves=AHEAD_THEN_ONE_EACH, demand=TWICE_IN_P1, removal=(2.0, where), **P3),
+                          tmp_path).values()
+    assert (_mwh(s1), _mwh(s1, "dac")) == (_approx({"p1": 4.0, "p2": 2.0, "p3": 2.0}), _approx(plan))
+    assert (_mwh(s2)["p2"], _mwh(s2, "dac")["p2"]) == pytest.approx(second, abs=1e-7)
+    assert (_mwh(s3)["p3"], _mwh(s3, "dac")["p3"]) == pytest.approx(third, abs=1e-7)
+
+
+def test_a_plan_that_removes_later_is_no_licence_for_the_solve_below_it(tmp_path):
+    from flextool.engine.input._solve_state import ModelStatusError
+
+    def spec(**more) -> dict:
+        upper = {"realized_periods": None, "_contains": ["d1"], "plans_to_lower_solve_periods": b64(["p1"])}
+        three = {p: (1 + 2 * k, 2) for k, p in enumerate(("p1", "p2", "p3"))}
+        return _model(0.0, nested=True, periods=three, years=dict.fromkeys(three, 1.0), clean=dict.fromkeys(three, 40.0),
+                      removal=(5.0, dict.fromkeys(range(3, 7), 1.5)), solves=[("u", list(three), upper), ("d1", ["p1"], {})], **more)
+
+    u, d1 = _coal(spec(), tmp_path / "free")
+    assert (u, d1) == (_approx({"p1": 2.0, "p2": 2.0, "p3": 2.0}), _approx({"p1": 0.0}))
+    with pytest.raises(ModelStatusError, match="CO2 removal that another solve would realize gives it no more room"):
+        _coal(spec(extra=lad._must_run({1: 1.0, 2: 1.0})), tmp_path / "must_run")
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_removal_in_hours_of_a_period_that_another_solve_realizes_gives_no_room(tmp_path, planned):
+    rest = [["timeset", "ts_rest", "timeline", b64("tl"), "init"],
+            ["timeset", "ts_rest", "timeset_duration", b64_map({"t003": 2.0}, "time"), "init"]]
+    sz = ("sz", ["p1"], {"period_timeset": lad._period_timesets(p1="ts_rest")})
+    upper = {"realized_periods": None, "_contains": ["s1"], "plans_to_lower_solve_periods": b64(["p1"])}
+    model = (dict(nested=True, solves=[("u", ["p1"], upper), ("s1", ["p1"], {}), sz], demand={1: 2.0, 2: 2.0},
+                  periods={"p1": (1, 4)}, years={"p1": 2.0}, clean={"p1": 40.0})
+             if planned else dict(solves=[("s1", ["p1", "p2"], {}), sz]))
+    *plan, s1, sz = lad._run(_model(8760.0, removal=(2.0, {3: 4.0, 4: 4.0}), extra=([["timeset", "ts_rest", None]], rest), **model),
+                             tmp_path).values()
+    assert [(_mwh(u), _mwh(u, "dac")) for u in plan] == ([(_approx({"p1": 6.0}), _approx({"p1": 4.0}))] if planned else [])
+    flow = s1.solution.value("v_flow").with_columns(pl.col("p", "d", "t").cast(pl.Utf8)).filter(pl.col("p") == "coal_u")
+    by_step = dict(flow.group_by("t").agg(pl.col("value").sum() * 10.0).iter_rows())
+    assert by_step["t001"] + by_step["t002"] == pytest.approx(2.0, abs=1e-7)
+    assert by_step.get("t005", 0.0) + by_step.get("t006", 0.0) == pytest.approx(0.0, abs=1e-7)
+    assert (_mwh(sz), _mwh(sz, "dac")) == (_approx({"p1": 2.0}), _approx({"p1": 2.0}))
+
+
+@pytest.mark.parametrize("fee, burned, removed", [(35.0, [4.0, 0.0, 2.0], 2.0), (25.0, [8.0, 0.0, 2.0], 10.0 / 3.0)])
+def test_a_solve_counts_the_fee_for_what_it_realizes_above_the_cap(tmp_path, fee, burned, removed):
+    steps = lad._run(_model(17520.0, fee=fee, solves=AHEAD_THEN_ONE_EACH, demand=TWICE_IN_P1, removal=(2.0, {7: 4.0, 8: 4.0}), **P3),
+                     tmp_path).values()
+    assert [_mwh(step)[p] for step, p in zip(steps, P3["periods"])] == pytest.approx(burned, abs=1e-7)
+    assert _mwh(list(steps)[-1], "dac")["p3"] == pytest.approx(removed, abs=1e-7)
+    assert sum(tonnes for tonnes, _cost in _settled(tmp_path).values()) == pytest.approx(0.0, abs=1e-3)
 
 
 def test_the_rolls_of_a_solve_keep_their_own_debt(tmp_path):
@@ -429,24 +498,7 @@ def test_the_rolls_of_a_solve_keep_their_own_debt(tmp_path):
         pytest.approx(x, abs=1e-7) for x in ((1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (0.0, 0.0))]
 
 
-def test_the_last_solve_owes_what_is_above_the_cap_though_it_does_not_reach_as_far_as_the_first(tmp_path, caplog):
-    def run(solves: list, folder) -> list:
-        return list(lad._run(_model(17520.0, solves=solves, demand=dict.fromkeys(range(1, 5), 2.0),
-                                    removal=(2.0, dict.fromkeys(range(5, 9), 4.0)), **P3), folder).values())
-
-    def above() -> list[str]:
-        return [r.getMessage() for r in caplog.records if "W-0655" in r.getMessage()]
-
-    _s1, s2 = run(AHEAD_THEN_ONE_EACH[:2], tmp_path / "two")
-    assert (_mwh(s2), _mwh(s2, "dac")) == (_approx({"p2": 2.0}), _approx({"p2": 10.0 / 3.0}))
-    assert above() == []
-    (s1,) = run(AHEAD_THEN_ONE_EACH[:1], tmp_path / "one")
-    assert _mwh(s1)["p1"] == pytest.approx(8.0, abs=1e-7)
-    (line,) = above()
-    assert "emissions above co2_max_total: 35,040 t CO2 by the end of p3, limit 17,520 t ('co2g')" in line
-
-
-def test_a_cap_for_net_removal_is_shared_over_time(tmp_path):
+def test_the_rolls_below_an_upper_solve_share_a_cap_for_net_removal_over_time(tmp_path):
     each_hour = {**lad.ROLLING, "rolling_solve_jump": b64(1.0), "rolling_solve_horizon": b64(1.0)}
     solves = [("up", ["p1"], {"realized_periods": None, "_contains": ["st"]}), ("st", ["p1"], each_hour)]
     spec = _model(-8760.0, periods={"p1": (1, 4)}, years={"p1": 2.0}, clean={"p1": 40.0}, solves=solves,
@@ -456,14 +508,32 @@ def test_a_cap_for_net_removal_is_shared_over_time(tmp_path):
     assert [_mwh(roll, "dac") for roll in rolls] == [_approx({"p1": 0.5})] * 4
 
 
+def test_solves_share_a_cap_for_net_removal_by_years(tmp_path, caplog):
+    def run(solves: list, folder) -> list:
+        return [_mwh(step, "dac") for step in lad._run(_model(
+            -8760.0, solves=solves, demand=dict.fromkeys(range(1, 7), 0.0),
+            removal=(5.0, {**dict.fromkeys(range(1, 5), 0.2), 5: 1.0, 6: 1.0})), folder).values()]
+
+    def above() -> list[str]:
+        return [r.getMessage() for r in caplog.records if "W-0655" in r.getMessage()]
+
+    s1, s2 = run([lad.BOTH[0], ("s2", ["p2"], {})], tmp_path / "two")
+    assert (s1, s2) == (_approx({"p1": 0.8, "p2": 0.4}), _approx({"p2": 0.4}))
+    assert above() == []
+    assert run([lad.BOTH[0]], tmp_path / "one") == [_approx({"p1": 0.8, "p2": 0.4})]
+    (line,) = above()
+    assert "emissions above co2_max_total: -3,504 t CO2 by the end of p2, limit -8,760 t ('co2g')" in line
+
+
 # ---------------------------------------------------------------------------
 # E. The fee, F. the price
 
 
-def test_the_fee_is_settled_on_all_that_was_emitted(tmp_path):
+def test_the_fee_is_settled_on_all_that_was_emitted(tmp_path, caplog):
     s1, s2 = _coal(_model(CAP, fee=5.0, solves=lad.BOTH), tmp_path)
     assert (s1, s2["p2"]) == (_approx({"p1": 4.0, "p2": 2.0}), pytest.approx(2.0, abs=1e-7))
     assert _settled(tmp_path) == {("1", "p1"): pytest.approx((8760.0, 43800.0)), ("1", "p2"): pytest.approx((13140.0, 65700.0))}
+    assert not [r for r in caplog.records if "W-0655" in r.getMessage()]   # what is above the cap is paid for
 
 
 @pytest.mark.parametrize("beyond", [[], [("t2", 50.0, None)]])
@@ -534,6 +604,15 @@ def test_the_price_of_a_period_is_that_of_the_solve_that_realized_it(tmp_path):
     prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_total_d_g.parquet")
     (column,) = [c for c in prices.columns if "co2g" in c]
     assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 0.0, "p2": 20.0})
+
+
+def test_the_price_counts_the_limit_of_what_a_solve_realizes_itself(tmp_path):
+    from tests.engine._unit_db import write_run_outputs
+
+    steps = lad._run(_model(17520.0, solves=AHEAD_THEN_ONE_EACH, demand=TWICE_IN_P1, removal=(2.0, {7: 4.0, 8: 4.0}), **P3), tmp_path)
+    prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_total_d_g.parquet")
+    (column,) = [c for c in prices.columns if "co2g" in c]
+    assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 30.0, "p2": 20.0, "p3": 2.0})
 
 
 # ---------------------------------------------------------------------------

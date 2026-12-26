@@ -1,7 +1,6 @@
 """The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22): what a solve reads of the CO2 its chain
 already realized (``load_co2_rolling_carry``; the consumers are ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` and
-``co2_total_limits``), the totals of ``co2_max_total`` on the periods of the run (``co2_totals_over_run``) and the warning when
-the run ends above one (``warn_total_exceeded``).
+``co2_total_limits``) and the totals of ``co2_max_total`` on the periods of the run (``co2_totals_over_run``).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
 hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  How far
@@ -9,9 +8,6 @@ the run has got in each period, and what a period that earlier solves have reali
 ``run_periods`` (``_period_reach``), the same for the cumulative price ladder.
 """
 from __future__ import annotations
-
-import math
-from collections.abc import Collection
 
 import polars as pl
 from polar_high import Param
@@ -102,50 +98,18 @@ def co2_totals_over_run(flex_data, provider) -> None:
         totals, schema={"g": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}, orient="row"))
 
 
-def warn_total_exceeded(flex_data, emitted: "pl.DataFrame | None", realizes: Collection[str]) -> None:
-    """The warning W-0655 for a group that is above its ``co2_max_total``, and above what a fee ladder that ends covers, when
-    nobody can change it any more: after the last sub-solve that realizes something up to the end of the total.  *emitted*: the
-    running total ``co2`` after this sub-solve (``solve._realized_timeline.TOTALS``); *realizes*: the periods of which this
-    sub-solve realizes hours."""
-    cap, order, run = flex_data.p_co2_max_total, flex_data.co2_period_order, flex_data.run_periods
-    if cap is None or order is None or run is None or emitted is None:
-        return
-    final = set(run.filter(pl.col("final"))["d"].cast(pl.Utf8))
-    fee = flex_data.p_co2_fee_above_max_total_quantity
-    ladder = {} if fee is None else dict(fee.frame.group_by(pl.col("g").cast(pl.Utf8)).agg(pl.col("value").sum()).iter_rows())
-    tonnes = {(g, d): value for g, d, value in emitted.select(pl.col("group", "period").cast(pl.Utf8), "represented").iter_rows()}
-    names: dict[str, list[str]] = {}
-    for g, d in order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows():
-        names.setdefault(g, []).append(d)
-    for g, last, total in cap.frame.select(pl.col("g", "d").cast(pl.Utf8), "value").sort("g", "d").iter_rows():
-        limit = total + ladder.get(g, 0.0)
-        periods = names[g][:names[g].index(last) + 1] if last in names.get(g, ()) else []
-        if math.isinf(limit) or not final.issuperset(periods) or not set(periods) & set(realizes):
-            continue
-        used = [tonnes.get((g, d)) or 0.0 for d in periods]
-        # Ten times the rounding of the solver that the rows of the cap leave out of account.
-        if sum(used) - limit > 1e-6 * max(abs(limit), sum(map(abs, used))):
-            from flextool import run_warnings
-
-            run_warnings.warn_grouped("W-0655", [g], tonnes=_tonnes(sum(used)), period=last, limit=_tonnes(limit))
-
-
-def _tonnes(value: float) -> str:
-    return f"{value:,.0f}" if abs(value) >= 1000.0 else f"{value:.4g}"
-
-
-def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None, Param | None]":
-    """``(p_co2_plan_quota_period, p_co2_plan_quota_total, p_co2_plan_above_total)``, all ``(g, d)``: the CO2 limits of this
-    roll from the plan of the solve that contains it (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): tonnes
-    per (group, period) for ``co2_max_period``, represented tonnes per group and period of a total for ``co2_max_total``, and
-    the part of the plan that is above that total.  None where the frame has no such row (the hours share applies)."""
+def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None, Param | None, Param | None]":
+    """``(p_co2_plan_quota_period, p_co2_plan_quota_total, p_co2_plan_quota_realized, p_co2_plan_above_total)``, all
+    ``(g, d)``: the CO2 limits of this roll from the plan of the solve that contains it (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): tonnes
+    per (group, period) for ``co2_max_period``, represented tonnes per group and period of a total for ``co2_max_total``, the
+    limit of ``co2_max_total_realized`` and the part of the plan that is above that total.  None where the frame has no such row (the hours share applies)."""
     if provider is None or not provider.has("solve_data/co2_plan_quota"):
-        return None, None, None
+        return None, None, None, None
     frame = provider.get("solve_data/co2_plan_quota")
     if frame is None or frame.height == 0:
-        return None, None, None
+        return None, None, None, None
     frame = frame.pipe(rename_to_axis, {"group": "g", "period": "d"}).with_columns(pl.col("value").cast(pl.Float64))
     totals = frame.filter(pl.col("total"))
-    parts = (frame.filter(~pl.col("total")), totals, totals.with_columns(value="above"))
-    per, tot, above = (Param(("g", "d"), part.select("g", "d", "value")) if part.height > 0 else None for part in parts)
-    return per, tot, above
+    parts = (frame.filter(~pl.col("total")), totals, *(totals.with_columns(value=column) for column in ("realized", "above")))
+    per, tot, realized, above = (Param(("g", "d"), part.select("g", "d", "value")) if part.height > 0 else None for part in parts)
+    return per, tot, realized, above

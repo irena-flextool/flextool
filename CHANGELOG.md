@@ -69,9 +69,12 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
     Any other single or rolling solve, alone or under one upper solve, keeps its results.
   - Solves that hold only some of the scenario's periods no longer stop the run.  They share the cap by
     `years_represented`, what one solve leaves unused moves on to the next, and the run log says which part each solve may
-    use at most (W-0408).  A solve that must emit more than its part has no solution, nor has one that cannot remove the CO2
-    which earlier solves emitted above the cap in view of a later removal: give the cap per period, a new form, or a fee.
-    A run that ends above the cap says so (W-0655).
+    use at most (W-0408).  A solve that must emit more than its part has no solution: give the cap per period, a new form,
+    or a fee.
+  - With CO2 removal, a solve counts only on the removal that it realizes itself.  Before, the first solves of a chain could
+    emit far more than the cap because they planned to remove CO2 in the last periods, and the last solve could be left with
+    more than it was able to remove.  Now they emit less, and no solve owes for another one.  To emit early and remove later,
+    let one solve, single or rolling, realize all the periods.
   - Time that `rolling_duration` cuts off keeps no part of the cap, so such a run may emit more than before.
   - `co2_price_total_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
     every period showed the price of the last roll or solve.
@@ -125,6 +128,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
 - **`co2_max_total` no longer stops a roll when the rolls before it have used up the cap** (releases 4.2.0 to 4.8.1: "infeasible").
   It happened in large systems, where the rounding of the solver left a limit just below 0 tonnes, and in a rolling solve that
   goes on over a period which it does not realize: its last rolls look less far ahead and got a limit below 0.
+- A run that ends above `co2_max_total` says so in the log (W-0655), with the tonnes: a cap for net removal when nobody solved
+  the last part of it.
 - **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
   documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
   was not affected.

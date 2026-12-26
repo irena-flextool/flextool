@@ -18,7 +18,7 @@ NESTED_METHOD_KEY = "input/group__co2_max_nested_method"
 
 _ALLOWANCE_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "unused": pl.Float64, "carried": pl.Float64,
                      "weight": pl.Float64, "years": pl.Float64, "total": pl.Boolean, "position": pl.Int64,
-                     "above": pl.Float64}
+                     "at_end": pl.Float64, "above": pl.Float64}
 
 
 def plan_groups(provider) -> set[str]:
@@ -65,15 +65,16 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     step τ (:func:`~flextool.engine.preprocess.emit._co2_accumulators.co2_contributions`, every step, 0 where
     nothing is emitted), in step order.
 
-    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position, above]``: per (g, d) of a
+    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position, at_end, above]``: per (g, d) of a
     ``co2_max_period`` row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own
     right-hand side, ``core._co2._co2_period_cap_with_carry``); per (g, d) of a plan period ``weight`` = what a tonne of it
     counts in the ``co2_max_total`` rows (years_represented[d] / period_share[d], null in a period that counts nothing: an
     earlier solve realized hours that this one holds again) and ``years`` = years_represented[d]; with ``total`` true per
     (g, D) of a ``co2_max_total`` row, ``unused`` = M_tot = max(0, RHS_tot[g,D] − Σ_{d ≤ D} weight[d]·E[g,d]) (E: the solve's
     tonnes of each period it holds; a forecast branch period left out) and ``carried`` = the represented realised CO2 up to
-    the end of D, ``above`` = max(0, Σ weight · E − RHS_tot) / F the tonnes above the cap in the unit of a fee ladder (F: the
-    part of the years that this solve reaches).  ``position``: of the period in the order of time (null without a total cap).
+    the end of D, ``at_end`` = carried + max(RHS_tot, Σ weight · E) what may be emitted up to the end of D, ``above`` =
+    max(0, Σ weight · E − RHS_tot) / F the tonnes above the cap in the unit of a fee ladder (F: the part of the years that this
+    solve reaches).  ``position``: of the period in the order of time (null without a total cap).
     Both empty (not None) when there are such groups but no step of a handed period (a stochastic solve without a
     realised branch of it)."""
     if flex_data is None or sol is None or plan_steps is None or plan_steps.height == 0:
@@ -131,7 +132,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     for g, d in sorted(end):
         w = limits.counted.get(d) if limits is not None else None
         position = limits.order[g].index(d) if g in total_capped else None
-        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None))
+        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position, None, None))
     if limits is not None:
         branch = getattr(flex_data, "period_branch", None)
         branches = (set(keys_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())
@@ -148,6 +149,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
             if g in total_capped:
                 planned = sum(limits.counted.get(d, 0.0) * emitted.get((g, d), 0.0) for d in t.periods)
                 above = max(0.0, planned - right) / limits.reached[g] if limits.reached[g] > 0.0 else 0.0
-                rows.append((g, last, max(0.0, right - planned), sum(carried.get((g, d), 0.0) for d in t.periods), None, None,
-                             True, len(t.periods) - 1, above))
+                before = sum(carried.get((g, d), 0.0) for d in t.periods)
+                rows.append((g, last, max(0.0, right - planned), before, None, None, True, len(t.periods) - 1,
+                             before + max(right, planned), above))
     return plan, pl.DataFrame(rows, schema=_ALLOWANCE_SCHEMA, orient="row")

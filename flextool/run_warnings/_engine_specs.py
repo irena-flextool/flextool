@@ -1220,15 +1220,15 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     WarningSpec(
         code="W-0655",
         message="emissions above co2_max_total: {tonnes} t CO2 by the end of {period}, limit {limit} t",
-        title="CO2 emissions above the total cap",
+        title="CO2 emissions above the total cap at the end of the run",
         topic=_SOLVES,
         body=(
-            "The solves of the run emitted more CO2 than the group's `co2_max_total` allows (with a fee ladder that ends: "
-            "more than the cap and the ladder), and no later solve can remove it. This happens with CO2 removal: a solve "
-            "that looks ahead may emit more now because it plans to remove CO2 later, and here nobody realized that part "
-            "of the plan. The line gives the tonnes of all represented years up to the end of the period of the limit.\n\n"
-            "**How to fix:** let the scenario's solves realize all the periods that a solve looks ahead to, or let the last "
-            "solve hold hours in which CO2 can be removed. Give the cap per period to limit how much can be postponed."
+            "The run emitted more CO2 than the group's `co2_max_total` allows. The line gives the tonnes of all represented "
+            "years up to the end of the period of the limit. Each solve keeps to its part of the limit, so this happens when "
+            "the limit is negative (net removal) and the scenario's solves do not realize all the periods that they hold: "
+            "each removes the part of its own time.\n\n"
+            "**How to fix:** let the scenario's solves realize all the periods, or give the limit that belongs to the periods "
+            "they realize."
         ),
     ),
     WarningSpec(

@@ -77,7 +77,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       storage{Invest,Divest,DivestBuilt,Extend}Tie (built-in storages) [_storage_ties]
   Conversion          conversion_indirect (delayed inputs from [_delay]); conversion_piecewise (part-load curves of
                       piecewise_linear units); minInputShare
-  Emissions & user    co2_max_period, co2_max_total; process_constraint_{equal,less_than,greater_than}[_period]
+  Emissions & user    co2_max_period, co2_max_total[_realized]; process_constraint_{equal,less_than,greater_than}[_period]
   Storage state       maxState; profile_state_{upper_limit,lower_limit,fixed};
                       storage_state_start_binding_cyclic_period; storage_within_solve_path_end,
                       storage_state_fan_start (stochastic fans); storage_split_path_end (split realization

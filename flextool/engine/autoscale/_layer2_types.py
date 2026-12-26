@@ -599,6 +599,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # "_path"), so the literal-grep test cannot see it.  Registered EXACTLY, same reason as the
     # entity/group total-cap _path families above.
     "co2_max_total_path": CstrFamily(QuantityType.EMISSION_MASS),
+    # The same over the steps that the solve realizes itself.
+    "co2_max_total_realized": CstrFamily(QuantityType.EMISSION_MASS),
+    "co2_max_total_realized_path": CstrFamily(QuantityType.EMISSION_MASS),
 
     # ── Unit-commitment (online / startup / shutdown / minimum times).
     # All DIMENSIONLESS — they bound counts.

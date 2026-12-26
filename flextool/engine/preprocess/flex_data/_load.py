@@ -39,7 +39,7 @@ from flextool.engine.preprocess.params._branch import (
     solve_branch_anchor_pairs,
 )
 from flextool.engine.preprocess._co2_carry import co2_totals_over_run, load_co2_plan_quota, load_co2_rolling_carry
-from flextool.engine.preprocess._period_reach import run_periods_reached
+from flextool.engine.preprocess._period_reach import look_ahead_steps, run_periods_reached
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.emit._base_steps import NEW_STEP_BASE_STEPS
 from flextool.engine.preprocess.emit import _flowgroup_accumulators as _fg
@@ -431,7 +431,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 g_co2_max_total.select(pl.col("g").cast(pl.Utf8)).unique(), on="g", how="semi"))
             startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
         co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_own_realized_rep = load_co2_rolling_carry(provider)
-        co2_plan_quota_period, co2_plan_quota_total, co2_plan_above_total = load_co2_plan_quota(provider)
+        co2_plan_quota_period, co2_plan_quota_total, co2_plan_quota_realized, co2_plan_above_total = load_co2_plan_quota(provider)
 
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
@@ -613,6 +613,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_co2_own_realized_represented = co2_own_realized_rep,
             p_co2_plan_quota_period = co2_plan_quota_period,
             p_co2_plan_quota_total = co2_plan_quota_total,
+            p_co2_plan_quota_realized = co2_plan_quota_realized,
             p_co2_plan_above_total = co2_plan_above_total,
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
             user_constraint_realized = _uc_carry.load_user_constraint_carry(provider),
@@ -850,6 +851,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         # Limits that are a total over the periods of the run (the cumulative price ladder, co2_max_total).
         flex_data.run_periods = run_periods_reached(provider) if provider is not None else None
+        flex_data.look_ahead_steps = look_ahead_steps(provider) if provider is not None else None
         co2_totals_over_run(flex_data, provider)
         # Commodity ladders: a cumulative ladder without a period covers the periods of the run, and the forecast
         # branch periods of a stochastic solve get their anchor period's tier curve.  Runs after every producer of

@@ -69,7 +69,8 @@ def write_v_dual_co2_max_total(
     tonne of ``co2_max_total`` for that period, in the unit of the objective per represented tonne.
 
     The rows of the cap are ``co2_max_total[g, D]`` and, in a stochastic solve with several scenario paths,
-    ``co2_max_total_path[g, D, leaf]``: a total from the start of the run to the end of period D.  A tonne emitted in period d
+    ``co2_max_total_path[g, D, leaf]``: a total from the start of the run to the end of period D; and the same with
+    ``_realized`` over the hours that the solve realizes itself.  A tonne emitted (and realized) in period d
     counts in the row of every total that ends at d or later, on every path (each path's dual carries its branch
     weight), so its dual is the sum of those rows'.  0 for a group without such a row in this solve.  No file without a
     group with a total cap, or in a solve that realizes no period."""
@@ -79,7 +80,8 @@ def write_v_dual_co2_max_total(
         return None
     place = {(g, d): k for k, (g, d) in enumerate(flex_data.co2_period_order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows())}
     price = {(d, g): 0.0 for d in periods for g in sorted(capped["g"].cast(pl.Utf8).unique())}
-    for name, columns in (("co2_max_total", ("group", "last")), ("co2_max_total_path", ("group", "last", "leaf"))):
+    for name, columns in ((f"co2_max_total{rows}{path}", ("group", "last", *leaf)) for rows in ("", "_realized")
+                          for path, leaf in (("", ()), ("_path", ("leaf",)))):
         duals = extract_variable(h, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
                                  value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective),
                                  row_names_cache=row_names_cache, row_dual=row_dual)

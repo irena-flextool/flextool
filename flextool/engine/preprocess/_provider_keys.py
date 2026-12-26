@@ -84,6 +84,9 @@ SOLVE_DATA_RUN_SOLVE_PERIODS = "solve_data/run_solve_periods"
 # (_period_reach.PeriodHours, from _realized_overlap.period_hours).  Written for every sub-solve; header-only in a run
 # without a limit that reads it (a commodity bought on a cumulative price ladder).
 SOLVE_DATA_PERIOD_HOURS = "solve_data/period_hours"
+# (period, step) the steps of this sub-solve that neither it nor another roll of its solve realizes
+# (_realized_overlap.look_ahead_steps); written as period_hours is.
+SOLVE_DATA_LOOK_AHEAD_STEPS = "solve_data/look_ahead_steps"
 # (period, step, hour, duration, calendar, piece_start, piece_end) where each step of the sub-solve lies in time, the
 # base of the time windows (solve._run_model._step_clock; read by model/_windows.py).  Written for every sub-solve.
 SOLVE_DATA_STEP_CLOCK = "solve_data/step_clock"
@@ -113,10 +116,11 @@ SOLVE_DATA_STORAGE_ROLL_END = "solve_data/storage_roll_end"
 # the fix_quantity / fix_usage rows (FlexData dtt_timeline_matching) and by the fix_price reference-price derive.
 SOLVE_DATA_TIMELINE_MATCHING_MAP = "solve_data/timeline_matching_map"
 SOLVE_DATA_CO2_CUM_REALIZED_TONNES = "solve_data/co2_cum_realized_tonnes"
-# (group, period, value, total, above) the CO2 limit (tonnes) of each roll from the upper solve's plan (co2_max_nested_method
-# cap_from_upper_level; _run_model._nested_co2): a row per capped (group, period) of co2_max_period, and with total true a
-# row per co2_max_total (represented tonnes), period the one at whose end the total stands, above the
-# tonnes of the plan above it (over the share of the years that the plan reaches).  Header-only when none.
+# (group, period, value, total, realized, above) the CO2 limit (tonnes) of each roll from the upper solve's plan
+# (co2_max_nested_method cap_from_upper_level; _run_model._nested_co2): a row per capped (group, period) of co2_max_period, and
+# with total true a row per co2_max_total (represented tonnes), period the one at whose end the total stands, realized the
+# limit of what the solve realizes itself (what is left of the cap, whatever the plan), above the tonnes of the plan above the
+# cap (over the share of the years that the plan reaches).  Header-only when none.
 SOLVE_DATA_CO2_PLAN_QUOTA = "solve_data/co2_plan_quota"
 SOLVE_DATA_LADDER_CUM_SIM_HOURS = "solve_data/ladder_cum_sim_hours"
 SOLVE_DATA_LADDER_CUM_REALIZED_MWH = "solve_data/ladder_cum_realized_mwh"
