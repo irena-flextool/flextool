@@ -564,6 +564,16 @@ _REUSED_DEFINITIONS: dict[tuple[str, str], tuple[int, tuple[tuple[str, str, bool
 }
 
 
+def renamed_to(cls: str, name: str) -> tuple[str, str]:
+    """The ``(class, name)`` that the definition *cls*.*name* of an older data version has now; its own when no step
+    renames it."""
+    key = (cls, name)
+    for _version, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
+        if (old_cls, old) == key:
+            key = (new_cls, new)
+    return key
+
+
 def _later_definition(db, version: int, cls: str, name: str) -> tuple[str, str] | None:
     """The later name of definition *cls*.*name* (as step *version* knows it) in *db* when the definition itself is
     absent: the database then has the renames of :data:`_DEFINITION_RENAMES` made after *version*.  ``None`` when the
