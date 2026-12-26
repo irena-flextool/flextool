@@ -683,10 +683,11 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         ``rolling_solve_horizon`` (how far a roll looks ahead) and ``rolling_solve_jump`` (the interval between
         roll starts) must both be given and > 0, and the horizon must be at least the jump: a shorter horizon
         leaves the hours between the end of one roll and the start of the next unsolved.  ``rolling_duration`` is
-        optional: no value (read as -1) is the whole timeline.
+        optional: no value (read as -1) is the whole timeline.  It is checked where it is read (:meth:`_reads_duration`).
         """
         running = dict.fromkeys(
             s for solves in list(self.model_solve.values()) + list(self.contains_solves.values()) for s in solves)
+        reads_duration = self._reads_duration()
         problems: list[str] = []
         for s in running:
             mode = self.solve_modes.get(s)
@@ -694,10 +695,10 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                 continue
             jump, horizon, duration = self.rolling_times[s] if s in self.rolling_times else (None, None, -1)
             try:
-                rolls = duration is None or float(duration) == -1.0 or float(duration) > 0.0
+                valid = duration is None or float(duration) == -1.0 or float(duration) > 0.0
             except (TypeError, ValueError):
-                rolls = False
-            if not rolls:
+                valid = False
+            if not valid and s in reads_duration:
                 problems.append(f"solve '{s}' has rolling_duration {duration}: give a positive number of hours, or no "
                                 "value for the whole timeline of the solve")
             if mode == MARKET_DESIGN:
@@ -721,6 +722,17 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                     "never solved: make the horizon at least as long as the jump")
         if problems:
             raise FlexToolConfigError("; ".join(problems))
+
+    def _reads_duration(self) -> set[str]:
+        """The solves whose own ``rolling_duration`` the run reads: those of ``model.solves`` and those inside a solve
+        of the run that does not roll.  A solve inside a rolling solve covers one jump of it
+        (``RecursiveSolveBuilder._process_rolling_solve``)."""
+        out = {s for solves in self.model_solve.values() for s in solves}
+        for parent in self.solves_in_run(stages=False) if self.model_solve else ():
+            if self.solve_modes.get(parent) != "rolling_window":
+                children = self.contains_solves.get(parent) or []
+                out.update([children] if isinstance(children, str) else children)
+        return out
 
     def make_roll_counter(self) -> dict[str, int]:
         """Return a roll counter initialised to 0 for every rolling-window
