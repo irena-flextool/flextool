@@ -85,6 +85,11 @@ MESSAGES: dict[str, str] = {
     "none_active": ("No {entity_class} listed here is part of scenario {scenario}: inactive_in_scenario lists them. "
                     "Their stored values are not used in this scenario."),
     "no_value": "No alternative of the scenario sets this value and the parameter has no default.",
+    "changed_default": ("The default of {entity_class}.{parameter} in this database is not FlexTool's ({shipped}): "
+                        "FlexTool does not run the database until it is."),
+    # {problem}: the lines of shipped_defaults.difference_line.
+    "changed_defaults": ("A run of this database stops, because {n} of its defaults are not FlexTool's. Give the values "
+                         "to the entities that should have them and set the defaults back: {problem}"),
     "no_parameter_named": ("Name the parameter to read (parameter), or several (parameters). get_entity lists every "
                            "value an entity has."),
     "too_many_names": ("One get_parameter call reads at most {max_parameters} parameters and {max_entities} "
@@ -222,7 +227,7 @@ FREE_TEXT = frozenset({"problem", "start"})
 #: FlexTool's own words and numbers: cut to NAME_MAX.
 PLAIN = frozenset({"what", "span", "relation", "use", "type", "example", "n", "db", "tool", "max_parameters",
                    "max_entities", "parameters", "entities", "usable", "consequence", "extension",
-                   "extension_name"})
+                   "extension_name", "shipped"})
 _CLASSES = (NAMES_QUOTED, LISTS, MESSAGES_QUOTED, FREE_TEXT, PLAIN)
 
 Redact = Callable[[str], str]

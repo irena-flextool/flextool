@@ -14,9 +14,11 @@ Fixture facts used below (all from tests.json):
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
+from flextool.assistant.context import make_context
 from flextool.assistant.inputs._values import RUN_TIME_NOTE
 from flextool.assistant.registry import call_tool
 
@@ -620,3 +622,38 @@ def test_value_key_tells_values_apart_that_their_summary_does_not() -> None:
     ts = TimeSeriesVariableResolution(["2020-01-01T00:00", "2020-01-01T01:00"], [1.0, 2.0], False, False)
     later = TimeSeriesVariableResolution(["2020-01-01T01:00", "2020-01-01T02:00"], [1.0, 2.0], False, False)
     assert value_key(ts) != value_key(later)
+
+
+def test_a_default_that_stops_the_run_is_shown_as_such(tmp_path, tests_db) -> None:
+    """``unit.efficiency`` 0.9 and ``unit.payback_time`` 5 as defaults (FlexTool: 1, and none); coal_chp has no
+    ``payback_time``.  The source's problem says that a run stops, and why."""
+    from spinedb_api import to_database
+
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    project = tmp_path / "changed"
+    (project / "input_sources").mkdir(parents=True)
+    path = project / "input_sources" / "a.sqlite"
+    shutil.copy(tests_db, path)
+    ctx = make_context(project)
+    [row] = _call(ctx, "list_sources")["sources"]
+    assert "problem" not in row
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        for name, value in (("efficiency", 0.9), ("payback_time", 5.0)):
+            raw, kind = to_database(value)
+            pdef = db.get_item("parameter_definition", entity_class_name="unit", name=name)
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        db.commit_session("defaults changed")
+    ctx = make_context(project)
+    [row] = _call(ctx, "list_sources")["sources"]
+    assert row["problem"] == (
+        "A run of this database stops, because 2 of its defaults are not FlexTool's. Give the values to the entities "
+        "that should have them and set the defaults back: unit.efficiency: 0.9 (FlexTool: 1); unit.payback_time: 5 "
+        "(FlexTool: empty)")
+    note = ('The default of "unit"."payback_time" in this database is not FlexTool\'s (empty): FlexTool does not run the '
+            "database until it is.")
+    asked = {"entity_class": "unit", "entity": ["coal_chp"], "scenario": "coal_chp"}
+    one = _call(ctx, "get_parameter", **asked, parameter="payback_time")
+    assert (one["value"], one["is_default"]) == (5.0, True) and note in one["notes"]
+    several = _call(ctx, "get_parameter", **asked, parameters=["payback_time", "existing"])
+    assert json.dumps(note)[1:-1] in json.dumps(several)

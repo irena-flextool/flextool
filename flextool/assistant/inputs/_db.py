@@ -25,15 +25,19 @@ stored per entity (:meth:`InputDB.parameters_of`) never goes stale: a changed fi
 """
 from __future__ import annotations
 
+import functools
 import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flextool.assistant.errors import ToolError
 from flextool.sqlite_url import read_only_uri_of_posix
+
+if TYPE_CHECKING:
+    from flextool.update_flextool.shipped_defaults import DefaultDifference
 
 FETCHED = (
     "alternative", "scenario", "scenario_alternative", "entity_class", "entity", "entity_alternative",
@@ -159,6 +163,20 @@ class InputDB:
         if self._notices is None:
             self._notices = _behaviour_notices(self.markers) if self.markers else []
         return self._notices
+
+    @functools.cached_property
+    def changed_defaults(self) -> dict[tuple[str, str | None], DefaultDifference]:
+        """``{(class, parameter or None for the class's activity): difference}``: the defaults that are not FlexTool's,
+        so that a run of this database stops.  Empty for a database of another data version: the version is then what
+        stops the run."""
+        if version_status(self.version) != "current":
+            return {}
+        from flextool.update_flextool.shipped_defaults import differences
+
+        found = differences(((d.entity_class, d.name, d.default_value, d.default_type, d.default)
+                             for d in self.definitions.values()),
+                            ((c.name, c.active_by_default) for c in self.classes.values()))
+        return {(d.entity_class, d.parameter): d for d in found}
 
     def __post_init__(self) -> None:
         self._by_name = {cls: {e.name: e for e in ents.values()} for cls, ents in self.entities.items()}
