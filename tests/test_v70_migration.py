@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from spinedb_api import DatabaseMapping, Map, from_database, import_data, to_database
 
 from flextool.update_flextool.db_migration import migrate_database
@@ -34,6 +35,10 @@ from flextool.update_flextool.db_migration.v78 import _v78_new_description
 
 from tests.db_utils import as_written_now
 from flextool.update_flextool.db_handle import open_database_mapping
+
+#: The nightly tier.  On a pull request update_flextool/test_scenario_ranked_steps follows the values of this step:
+#: maxima, deleted input minima, and output minima that are out of range or left by step 36.
+pytestmark = pytest.mark.nightly_heavy
 
 
 def _build_v69_db(url: str) -> None:

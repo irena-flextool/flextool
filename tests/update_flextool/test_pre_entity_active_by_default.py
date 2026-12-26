@@ -33,6 +33,9 @@ from flextool.update_flextool.db_migration.v56_methods import V56_FLOOR
 from tests.update_flextool._raw_seed import build, read_seed
 from tests.update_flextool._rerun import diff, migrate, snapshot, url_of
 
+#: The nightly tier: files of FlexTool 3.0 to 3.5 have no test on a pull request.
+pytestmark = pytest.mark.nightly_heavy
+
 SEED = Path(__file__).parent / "data" / "release_seeds" / "v3_0_0.json"
 #: The shipped schema's ``active_by_default`` (``spinedb_schema.json``).
 SHIPPED = {"constraint": True, "reserve__upDown__unit__node": True, "reserve__upDown__connection__node": True,

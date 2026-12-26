@@ -25,6 +25,9 @@ from flextool.update_flextool.db_migration._repair_early_examples import DEFAULT
 
 from tests.update_flextool._rerun import diff, migrate, quiet, restamp_file, snapshot, url_of, version_of
 
+#: The nightly tier: the example files of FlexTool 3.45 to 4.1.1 have no test on a pull request.
+pytestmark = pytest.mark.nightly_heavy
+
 SEEDS = Path(__file__).parent / "data" / "early_examples"
 SEED_NAMES = ("v3_45_0_templates_examples", "v4_0_0_templates_examples", "v4_1_1_howto_demand")
 

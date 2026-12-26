@@ -38,6 +38,10 @@ from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import resolve_description
 
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 OLD = tuple(v82.V82_PARAMETER_RENAMES)
 NEW = tuple(v82.V82_PARAMETER_RENAMES.values())
 #: Stored at 80: (alternative index, old name, value).

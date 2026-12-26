@@ -31,6 +31,9 @@ from flextool.update_flextool.initialize_database import initialize_database
 from tests.db_utils import json_to_db, name_now
 from flextool.update_flextool.db_handle import open_database_mapping
 
+#: The nightly tier.  On a pull request test_scenario_write_plan has the two helpers the steps use for it.
+pytestmark = pytest.mark.nightly_heavy
+
 SEED = Path(__file__).resolve().parent / "data" / "v75_seed_stoch_two_period.json"
 V25_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v25.json")
 V2_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v2.json")

@@ -155,6 +155,7 @@ def test_minimum_time_methods_at_82(release) -> None:
         assert ("none" in _members(db, "minimum_time_methods")) == TRAITS[release["name"]][3]
 
 
+@pytest.mark.nightly_heavy
 def test_staged_migration_equals_the_one_shot(release, tmp_path) -> None:
     path = copy_db(release[82], tmp_path / "db.sqlite")
     migrate(path)
@@ -215,6 +216,7 @@ def _startups(db) -> dict:
             db.find_parameter_values(entity_class_name="unit", parameter_definition_name="startup_method")}
 
 
+@pytest.mark.nightly_heavy
 def test_part_1_rows_added_at_82(release, tmp_path) -> None:
     """A unit of each M1 row added to the seed at 82 gets the row's ``minimum_time_method`` writes and marker at
     83; its ``startup_method`` values stay (linear and no_startup are not renamed).  A row with an explicit ``none``
@@ -225,6 +227,7 @@ def test_part_1_rows_added_at_82(release, tmp_path) -> None:
     assert [failure for row in rows for failure in _m1_row(release[82], tmp_path, row)] == []
 
 
+@pytest.mark.nightly_heavy
 def test_a_stochastic_solve_without_a_method_gets_within_solve(release, tmp_path) -> None:
     """Part 5: a solve whose ``stochastic_branches`` in ``base`` wins in S, with no method, gets ``within_solve`` in
     ``base``; the definition default becomes ``deterministic``."""
@@ -262,6 +265,7 @@ def test_the_classes_end_active_by_default_as_shipped(release) -> None:
                 for c in SHIPPED_ACTIVE_BY_DEFAULT} == SHIPPED_ACTIVE_BY_DEFAULT
 
 
+@pytest.mark.nightly_heavy
 def test_step_by_step_equals_the_one_shot(release, tmp_path) -> None:
     """Each step in a migration of its own (the file reopened after each) ends where one run does, and at the shipped
     ``active_by_default`` (item 1023: v3.0.0 step by step ended with ``constraint`` off)."""

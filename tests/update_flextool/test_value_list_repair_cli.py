@@ -37,6 +37,9 @@ from flextool.update_flextool import value_list_write as vw
 from tests.update_flextool._value_list_cases import (VERSION_PREFIX, add_commit, clear_defaults, make_hit,
                                                      make_lost_defaults, member_id, sql, write_items)
 
+#: The nightly tier: the command around the repair.  On a pull request test_value_list_repair_write has the repair.
+pytestmark = pytest.mark.nightly_heavy
+
 ROOT = Path(__file__).resolve().parents[2]
 LOST = ["unit.conversion_method", "solve.solve_mode", "storage.storage_start_end_method"]
 

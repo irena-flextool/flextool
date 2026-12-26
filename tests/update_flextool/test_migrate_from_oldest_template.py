@@ -151,6 +151,7 @@ def _leave_failed_v35_state(url: str, stamp: int, stray_default: bytes | None = 
         db.commit_session(f"steps 23..34 of a failed migration under stamp {stamp}")
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("stamp", [22, *(pytest.param(s, marks=pytest.mark.release_only) for s in (17, 11))])
 def test_a_failed_older_migration_completes_as_the_clean_one(tmp_path_factory, stamp, v2_path) -> None:
     """Steps 23..34 applied under stamp 22 or 17 (a database of that version) or 11 (a version-0 database: the
@@ -164,6 +165,7 @@ def test_a_failed_older_migration_completes_as_the_clean_one(tmp_path_factory, s
     assert _full_definitions(url) == v2_path["full_definitions"]
 
 
+@pytest.mark.nightly_heavy
 def test_an_empty_flow_coefficient_with_a_null_default_is_removed(tmp_path_factory, v2_path) -> None:
     """A definition without a default that went through a JSON export and import has the default ``null`` (not SQL
     NULL); it is still the empty flow_coefficient (stamp 34: only v35 and later run)."""
@@ -176,6 +178,7 @@ def test_an_empty_flow_coefficient_with_a_null_default_is_removed(tmp_path_facto
     assert _unit_node_values(url) == v2_path["values"]
 
 
+@pytest.mark.nightly_heavy
 def test_a_flow_coefficient_with_values_stops_v35(tmp_path_factory) -> None:
     """A ``flow_coefficient`` holding a value beside ``coefficient`` is not the empty one of v23: v35 stops with a
     message and the database stays at 34."""
@@ -193,6 +196,7 @@ def test_a_flow_coefficient_with_values_stops_v35(tmp_path_factory) -> None:
         assert _version(db) == 34
 
 
+@pytest.mark.nightly_heavy
 def test_a_v24_database_without_either_time_structure_stops_v25(tmp_path_factory) -> None:
     """Without ``timeblockSet`` and without the v25 result, v25 stops with a message (it does not skip)."""
     url = _build(tmp_path_factory.mktemp("no_timeblockset") / "db.sqlite", "flextool_template_v2.json", 24)
@@ -205,6 +209,7 @@ def test_a_v24_database_without_either_time_structure_stops_v25(tmp_path_factory
         assert _version(db) == 24
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize(("cls", "name"), [("unit", "constraint_capacity_coefficient"),
                                            ("solve", "period_timeblockSet")])
 def test_a_deleted_v22_definition_is_recreated_by_v23(tmp_path_factory, v2_path, cls, name) -> None:

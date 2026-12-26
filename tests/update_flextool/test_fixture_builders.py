@@ -81,6 +81,7 @@ def _diff(built: dict, committed: dict) -> list[str]:
     return lines
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", list(BUILDERS))
 def test_builder_reproduces_committed_fixture_data(name: str, tmp_path: Path) -> None:
     build, fixture = BUILDERS[name]

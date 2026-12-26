@@ -249,6 +249,7 @@ def _marker(db) -> dict | None:
     return None
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
 def test_m1_part_on_a_v82_database(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
     values, scenarios, defaults, writes, undecided, _db = CASES[name]
@@ -295,6 +296,7 @@ def _input_startup_class(url: str, scenario: str, unit: str) -> str | None:
     return next((st for p, st in pm.select("process", "startup").iter_rows() if p == unit), None)
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
 def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
     """``online`` / ``need`` of the planner equal the run's process classification (startup ≠ no_startup in
@@ -323,6 +325,7 @@ def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, 
         assert (online, set(need)) == (engine_online, engine_need), s
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("name", DB_ROWS)
 def test_m3_gated_rows_after_part_1_keep_the_needed_times(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
     """M3 after the engine gate (C rev 3 §10.3): on the database part 1 migrated, the gated ``_process_min_time``
@@ -360,6 +363,7 @@ PLAIN = CASES["plain"][0]
 FT2_OFF = CASES["ft2_off"][0]
 
 
+@pytest.mark.nightly_heavy
 def test_a_both_default_writes_nothing(v82_schema_db_url: str, tmp_path: Path) -> None:
     with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": PLAIN, "f": FT2_OFF}, {"S1": ["base"], "S2": ["base", "off"]}, {"minimum_time_method": "both"})
@@ -368,6 +372,7 @@ def test_a_both_default_writes_nothing(v82_schema_db_url: str, tmp_path: Path) -
         assert _marker(db) is None
 
 
+@pytest.mark.nightly_heavy
 def test_a_raw_null_default_is_no_default(v82_schema_db_url: str, tmp_path: Path) -> None:
     """The v3.x shape: ``default_value = b'null'``, ``default_type NULL`` (not NULL as a raw column)."""
     url = _schema_copy(v82_schema_db_url, tmp_path)
@@ -395,6 +400,7 @@ def _raw(url: str, sql: str, *args) -> None:
         con.close()
 
 
+@pytest.mark.nightly_heavy
 def test_a_list_without_none_gets_it_and_off_reads_none(v82_schema_db_url: str, tmp_path: Path) -> None:
     """The v3.33.0 shape: [min_uptime, min_downtime, both]."""
     url = _schema_copy(v82_schema_db_url, tmp_path)
@@ -411,6 +417,7 @@ def test_a_list_without_none_gets_it_and_off_reads_none(v82_schema_db_url: str, 
         assert _methods(db) == {("u", "base"): "min_downtime", ("u", "off"): "none"}
 
 
+@pytest.mark.nightly_heavy
 def test_a_corrupted_list_gets_min_uptime_back(v82_schema_db_url: str, tmp_path: Path) -> None:
     """Item D: the first member overwritten with none, [none, min_downtime, both].  A value that was min_uptime now
     reads none and stays (explicit); min_uptime is appended and the plain unit gets it."""
@@ -430,6 +437,7 @@ def test_a_corrupted_list_gets_min_uptime_back(v82_schema_db_url: str, tmp_path:
         assert _methods(db) == {("old", "base"): "none", ("u", "base"): "min_uptime"}
 
 
+@pytest.mark.nightly_heavy
 def test_a_scenario_where_the_unit_is_inactive_is_ignored(v82_schema_db_url: str, tmp_path: Path) -> None:
     """In S2 [base, dead] u is switched off; counted, its no_startup in dead would get a none."""
     with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
@@ -439,6 +447,7 @@ def test_a_scenario_where_the_unit_is_inactive_is_ignored(v82_schema_db_url: str
         assert _methods(db) == {("u", "base"): "min_downtime"}
 
 
+@pytest.mark.nightly_heavy
 def test_no_scenario_reads_all_alternatives_as_one(v82_schema_db_url: str, tmp_path: Path) -> None:
     with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": PLAIN}, {}, {})
@@ -446,6 +455,7 @@ def test_no_scenario_reads_all_alternatives_as_one(v82_schema_db_url: str, tmp_p
         assert _methods(db) == {("u", "base"): "min_uptime"}
 
 
+@pytest.mark.nightly_heavy
 def test_marker_merges_writes_and_replaces_undecided(v82_schema_db_url: str, tmp_path: Path) -> None:
     masking = CASES["masking_conflict"][0]
     with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
@@ -460,6 +470,7 @@ def test_marker_merges_writes_and_replaces_undecided(v82_schema_db_url: str, tmp
                                  "E in scenario S1", ["S2"]]]}
 
 
+@pytest.mark.nightly_heavy
 def test_rerun_writes_nothing_and_logs_already_applied(v82_schema_db_url: str, tmp_path: Path,
                                                        caplog: pytest.LogCaptureFixture) -> None:
     """In the session (a rerun of the part) and after the commit (a kill after the v83 commit, then a rerun)."""
@@ -490,6 +501,7 @@ def test_rerun_writes_nothing_and_logs_already_applied(v82_schema_db_url: str, t
     assert [r.getMessage() for r in applied] == [f"{m.ALREADY_APPLIED_PREFIX} v83 minimum_time_method: already written"]
 
 
+@pytest.mark.nightly_heavy
 def test_guard_stops_on_a_changed_member_without_a_commit(v82_schema_db_url: str, tmp_path: Path,
                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     url = _schema_copy(v82_schema_db_url, tmp_path)
@@ -514,6 +526,7 @@ def test_guard_stops_on_a_changed_member_without_a_commit(v82_schema_db_url: str
         assert _marker(db) is None
 
 
+@pytest.mark.nightly_heavy
 def test_guard_removal_form(v82_schema_db_url: str, tmp_path: Path) -> None:
     """A planned removal passes; a planned removal that did not happen stops."""
     with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
@@ -529,6 +542,7 @@ def test_guard_removal_form(v82_schema_db_url: str, tmp_path: Path) -> None:
             v83._v83_check_members(db, "minimum_time_methods", before)
 
 
+@pytest.mark.nightly_heavy
 def test_undecided_unit_is_printed(v82_schema_db_url: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"mc": CASES["masking_conflict"][0]}, {"S1": ["E", "base"], "S2": ["base"]}, {})

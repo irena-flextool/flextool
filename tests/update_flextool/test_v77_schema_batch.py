@@ -25,6 +25,10 @@ from flextool.update_flextool.db_migration import migrate_database
 from tests.update_flextool._rerun import v75b_url
 from flextool.update_flextool.db_handle import open_database_mapping
 
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 MARKER = "flextool_behaviour_change:user_constraint_prebuilt_nets_retirements"
 ABSENT = ("node", "energy_margin_adder")  # deleted from the seed: the migration must not re-create it
 

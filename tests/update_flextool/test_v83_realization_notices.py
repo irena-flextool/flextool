@@ -154,6 +154,7 @@ def _seed(url: str) -> None:
         db.commit_session("seed")
 
 
+@pytest.mark.nightly_heavy
 def test_batch_lists_the_solves(v82_schema_db_url: str, tmp_path: Path) -> None:
     """The batch (part 5, then part 3) on :func:`_seed`; the rerun on its own result changes no marker."""
     url = _copy(v82_schema_db_url, tmp_path)
@@ -174,6 +175,7 @@ def test_batch_lists_the_solves(v82_schema_db_url: str, tmp_path: Path) -> None:
     assert _markers(url) == expected
 
 
+@pytest.mark.nightly_heavy
 def test_no_marker_without_a_listed_solve(v82_schema_db_url: str, tmp_path: Path) -> None:
     """A single within_solve solve and a rolling within_solve one without stochastic_branches: nothing listed, no
     marker written."""
@@ -191,6 +193,7 @@ def test_no_marker_without_a_listed_solve(v82_schema_db_url: str, tmp_path: Path
     assert _markers(url) == {}
 
 
+@pytest.mark.nightly_heavy
 def test_a_stored_list_is_kept(v82_schema_db_url: str, tmp_path: Path) -> None:
     """A marker already holding another solve keeps it; the new solve is appended."""
     url = _copy(v82_schema_db_url, tmp_path)

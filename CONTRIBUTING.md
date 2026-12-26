@@ -64,9 +64,22 @@ convention") is deselected by default; run it with
 Tests of the nightly tier carry the `nightly_heavy` marker. A local `pytest tests/`
 runs them like any other test; CI runs them only at night, on the latest Linux
 (`tests-nightly.yml`). Mark a test `nightly_heavy` only when a faster test of the
-same behaviour stays in the pull request's run. When your branch changes what only
-the tier tests (an old migration step, for example), run the tier on it:
-`gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true`.
+same behaviour stays in the pull request's run.
+
+**Before you merge a pull request that touches an old database upgrade step**, run the
+tier on its branch: the tests of the single steps are in the nightly tier only, so a
+break would show on `main` the next morning. This holds for
+`flextool/update_flextool/db_migration/v01_v25.py` to `v84_branching.py` (`v77.py`
+among them), for `common.py` in the same folder, and for the `spinedb-api` version in
+`pyproject.toml`:
+
+```bash
+gh workflow run tests-nightly.yml --ref <branch> -f tier_only=true
+gh run list --workflow tests-nightly.yml --branch <branch>     # its run, one Linux job
+```
+
+[docs/dev/testing.md](docs/dev/testing.md) "What CI runs, and when" lists what else the
+nightly tier holds.
 
 Fringe, expensive tests (kill and restamp grids, old shipped files, determinism
 probes) carry the `release_only` marker: no CI job runs them, the default

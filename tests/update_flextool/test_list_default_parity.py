@@ -18,6 +18,10 @@ import pytest
 from flextool.update_flextool import list_default_restore as ldr
 from tests.update_flextool._value_list_cases import clear_defaults
 
+#: The nightly tier.  On a pull request test_list_default_restore finds the empty defaults; here a model is solved with
+#: them.
+pytestmark = pytest.mark.nightly_heavy
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 ALL = sorted(".".join(k) for k in ldr.reference())
 

@@ -32,6 +32,10 @@ from tests.update_flextool._rerun import (LEGACY_LAST_CONTENT, TEMPLATES, Kill, 
                                           commit_messages, copy_db, diff, kill_after_commit, kill_and_rerun, migrate,
                                           quiet, restamp_file, seed_data, snapshot, url_of, version_of)
 
+#: The nightly tier: the steps before the newest.  On a pull request test_release_seeds runs the newest one again and
+#: kills it half-way.
+pytestmark = pytest.mark.nightly_heavy
+
 
 #: The steps whose rerun on their own result failed (an item looked up after the step removed or renamed it, or a
 #: raw commit with nothing to commit) or changed values (v37 flipped the flipped coefficient back).
@@ -279,7 +283,6 @@ def test_a_kill_in_a_step_leaves_the_previous_steps_stamp(v2_chain, tmp_path) ->
 
 
 
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
 def test_the_rename_registry_matches_the_migration_chain(v2_chain) -> None:
     """Every rename of ``_DEFINITION_RENAMES`` happens at its version in the clean chain (the old name there before,
     gone after; the new name there after), and every definition name that is absent between two presences is in

@@ -25,6 +25,9 @@ from flextool.update_flextool.frozen import read_db_version_ro
 
 from tests.update_flextool._rerun import already_applied_records
 
+#: The nightly tier.  On a pull request test_scenario_ranked_steps has the v70 rules, on a small database.
+pytestmark = pytest.mark.nightly_heavy
+
 #: Units in the large database.  Each one deletes one input value and, on even units, one output leftover: 1650
 #: scattered values of one table, the input ones alone above the 1000 runs one SQLite DELETE accepts.
 LARGE = 1100

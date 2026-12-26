@@ -149,6 +149,7 @@ def test_storage_suspects(tmp_path, schema_db_url) -> None:
         assert [s.kind for s in found] == [vs.DEFAULT]
 
 
+@pytest.mark.nightly_heavy
 def test_storage_suspects_judge_a_node_start_by_when_it_was_set(tmp_path) -> None:
     """A database that really went through the upgrades: at data version 76 storage node A has its start 0.5 in
     base and the node ``storage_start_end_method`` default cannot be read (``NULL``, the bug), and the file has the
@@ -324,6 +325,7 @@ def test_note_record_hash_covers_the_full_empty_set(tmp_path, schema_db_url) -> 
     assert ldr.list_defaults_lost_ro(out) == ldr.LostDefaults((STORAGE,), _hash([STORAGE]))
 
 
+@pytest.mark.nightly_heavy
 def test_a_repair_recorded_before_v85_still_ends_the_note(tmp_path, v84_schema_db_url) -> None:
     """A data version 84 database with the fingerprint and the empty defaults ``node.storage_binding_method`` and
     ``solve.solve_mode``, repaired with both kept: its part B record carries the hash of those two names.  v85

@@ -104,6 +104,7 @@ def _copy(chain: dict, version: int, tmp_path) -> object:
     return path
 
 
+@pytest.mark.nightly_heavy
 def test_a_refused_list_removal_stops_v42(v2_steps, tmp_path, monkeypatch):
     # The v2 template has the output_node_flows and output_results lists that v42 removes.
     path = _copy(v2_steps, 41, tmp_path)
@@ -122,6 +123,7 @@ def test_a_refused_list_removal_stops_v42(v2_steps, tmp_path, monkeypatch):
     assert len(refused) == 1
 
 
+@pytest.mark.nightly_heavy
 def test_a_failed_step_leaves_the_file_as_it_was(v2_steps, tmp_path, monkeypatch):
     path = _copy(v2_steps, 41, tmp_path)
     before = path.read_bytes()
@@ -138,6 +140,7 @@ def test_a_failed_step_leaves_the_file_as_it_was(v2_steps, tmp_path, monkeypatch
     assert path.read_bytes() == before
 
 
+@pytest.mark.nightly_heavy
 def test_an_unreadable_solver_arguments_value_stops_v56(v2_steps, tmp_path):
     path = _copy(v2_steps, 55, tmp_path)
     with open_database_mapping(url_of(path)) as db:
@@ -174,6 +177,7 @@ GROUP_ARMS = [
 ]
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize(("version", "group", "definition"), GROUP_ARMS, ids=[f"v{v}" for v, _, _ in GROUP_ARMS])
 def test_a_step_skips_a_missing_parameter_group(v2_steps, tmp_path, version, group, definition):
     path = _copy(v2_steps, version - 1, tmp_path)
@@ -185,6 +189,7 @@ def test_a_step_skips_a_missing_parameter_group(v2_steps, tmp_path, version, gro
         assert not db.get_item("parameter_group", name=group)
 
 
+@pytest.mark.nightly_heavy
 def test_v51_skips_both_group_attachments(v2_steps, tmp_path):
     path = _copy(v2_steps, 50, tmp_path)
     _remove_group(path, "solve_advanced")
@@ -193,6 +198,7 @@ def test_v51_skips_both_group_attachments(v2_steps, tmp_path):
     assert _group_of(path, "group", "decomposition_method") is None
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("version", [53, 55])
 def test_storage_binding_steps_name_the_missing_list(v2_steps, tmp_path, version):
     path = _copy(v2_steps, version - 1, tmp_path)
@@ -209,6 +215,7 @@ def _v56_db(v2_steps, tmp_path) -> DatabaseMapping:
     return open_database_mapping(url_of(_copy(v2_steps, 55, tmp_path)))
 
 
+@pytest.mark.nightly_heavy
 def test_v56_is_enabled_skips_an_absent_class_and_names_what_it_misses(v2_steps, tmp_path):
     from flextool.update_flextool.db_migration.v56_methods import _migrate_v56_reactivate_is_enabled_parameter
 
@@ -229,6 +236,7 @@ V56_CHECKS = [
 ]
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize(("function", "definition", "message", "before"), V56_CHECKS,
                          ids=[message for _, _, message, _ in V56_CHECKS])
 def test_v56_verifications_raise_their_own_message(v2_steps, tmp_path, monkeypatch, function, definition, message,

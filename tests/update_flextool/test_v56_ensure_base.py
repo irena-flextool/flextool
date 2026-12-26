@@ -29,6 +29,10 @@ from flextool.update_flextool.initialize_database import initialize_database
 from tests.update_flextool._rerun import (commit_messages, copy_db, diff, kill_and_rerun, migrate, quiet, restamp_file,
                                           snapshot, url_of, version_of)
 
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 TEMPLATES = package_data_path("schemas/pre_v26")
 FLOOR = "default_node_type_from_migration"
 V56_FLOOR = "former_defaults_from_v56_migration"

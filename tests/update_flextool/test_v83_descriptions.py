@@ -23,6 +23,10 @@ from tests.update_flextool.test_v83_schema_batch import (
     _assert_second_open_commits_nothing, _copy, _definition, _migrate, _path, _raw, _shipped_texts, _values)
 from flextool.update_flextool.db_handle import open_database_mapping
 
+#: The nightly tier: an old step, which a released FlexTool has run.  On a pull request test_scenario_ranked_steps
+#: follows its stored values to the current version and test_migrate_from_oldest_template compares the schema.
+pytestmark = pytest.mark.nightly_heavy
+
 NEW_CO2_METHOD = ("[choice] Choice of the CO2 method: none, price, period, total, price_period, price_total, "
                   "period_total, price_period_total")
 OLD_CO2_METHOD = NEW_CO2_METHOD.replace(": none,", ": no_method,")
