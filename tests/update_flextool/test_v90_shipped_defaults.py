@@ -206,7 +206,8 @@ def test_the_storages_whose_start_became_free_are_named(schema_db_url, tmp_path,
 
     def put(db, storage: str, *values) -> None:
         db.add_entity(entity_class_name="storage", name=storage)
-        db.add_entity_alternative(entity_class_name="storage", entity_byname=(storage,), alternative_name="x", active=True)
+        db.add_entity_alternative(entity_class_name="storage", entity_byname=(storage,), alternative_name="x",
+                                  active=True)
         for name, value in values:
             raw, kind = to_database(value)
             db.add_parameter_value(entity_class_name="storage", entity_byname=(storage,), alternative_name="x",

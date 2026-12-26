@@ -7,8 +7,9 @@ output's folder) is ever written; the source is never opened for writing, and th
    against is read); then one spinedb_api session on the snapshot and one commit with the
    message ``value_list_history.REPAIR_COMMIT`` in every run.  It restores the members missing from R's list with
    ``import_data`` (guarded: no existing member may change), writes each ``set:`` answer (``to_database(member)``,
-   as the v77 step writes a list default, so a default is stored as a ``list_value_ref``), removes the frozen marker (a repaired copy of a frozen database is not frozen; the label goes to
-   the ``.txt`` side file), and writes the record when it is due (``RECORD_KEY``).
+   as the v77 step writes a list default, so a default is stored as a ``list_value_ref``), removes
+   the frozen marker (a repaired copy of a frozen database is not frozen; the label goes to the ``.txt`` side file), and
+   writes the record when it is due (``RECORD_KEY``).
 2. Verify, read-only with ``sqlite3``: every ``set:`` reads its member as a ``list_value_ref`` with an ASCII-digit
    payload; every other suspect row and every row no suspect names is unchanged; R's list holds every shipped
    member and ``cumulative_limits``; no text-form default is left; the metadata rows (name and value) changed only by

@@ -100,8 +100,8 @@ class ChangedDefault(NamedTuple):
     only_empty: bool = False
 
 
-#: ``{(class, name): change}``.  ``unit__node__profile`` ships its default since version 56; it is here because a run took an
-#: empty one as *none* (no limit), where the other method defaults (:data:`V90_METHOD_DEFAULTS`) are used when empty.
+#: ``{(class, name): change}``.  ``unit__node__profile`` ships its default since version 56; it is here because a run took
+#: an empty one as *none* (no limit), where the other method defaults (:data:`V90_METHOD_DEFAULTS`) are used when empty.
 V90_CHANGED_DEFAULTS: dict[tuple[str, str], ChangedDefault] = {
     ("connection__profile", "profile_method"): ChangedDefault("upper_limit", unset="none"),
     ("storage__profile", "profile_method"): ChangedDefault("upper_limit", unset="none"),
@@ -113,8 +113,8 @@ V90_CHANGED_DEFAULTS: dict[tuple[str, str], ChangedDefault] = {
 #: Made only where no alternative of the database can hold a link's old default (:func:`default_home`).
 V90_FLOOR = "former_defaults_from_v90_migration"
 
-#: ``{class: {name: FlexTool's member}}``: the method defaults that are put back where they are empty.  A run already used
-#: these members when none was stored.
+#: ``{class: {name: FlexTool's member}}``: the method defaults that are put back where they are empty.  A run already
+#: used these members when none was stored.
 V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
     "commodity": {
         "price_method": "price"},
@@ -464,7 +464,8 @@ def _v90_free_starts(db) -> None:
     if not v77 or not any(comment == name and date >= since for date, comment in commits.values()):
         return
     methods, starts, ends, scenarios, inactive = _v77_storage_inputs(db, _STORAGE_START[0])
-    origins = value_origins(next((md["value"] for md in db.get_items("metadata") if md["name"] == V85_ORIGINS_KEY), None))
+    origins = value_origins(next(
+        (md["value"] for md in db.get_items("metadata") if md["name"] == V85_ORIGINS_KEY), None))
     set_in = {(pv["entity_byname"][0], pv["alternative_name"]): getattr(pv["commit_id"], "db_id", pv["commit_id"])
               for pv in db.find_parameter_values(entity_class_name=_STORAGE_START[0],
                                                  parameter_definition_name="storage_state_start")}
@@ -474,7 +475,8 @@ def _v90_free_starts(db) -> None:
         commit = origins.get((storage, "storage_state_start", alternative), (None, set_in.get(key)))[1]
         if commit is None or commit < min(v77):
             using = [s for s, alts in scenarios.items() if alternative in alts]
-            lines.append(f"  storage {storage} [{alternative}] ({scenarios_text(using) if using else 'in no scenario'})")
+            where = scenarios_text(using) if using else "in no scenario"
+            lines.append(f"  storage {storage} [{alternative}] ({where})")
     if lines:
         print("v90: an old Spine library had lost the default storage_start_end_method (fix_start) of this database, "
               "so these storages start free although they have a start value.  Give them storage_start_end_method "

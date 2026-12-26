@@ -15,8 +15,8 @@ Finnish locale saves ``;``), any other encoding refused ("save as CSV UTF-8").  
   parse as the same number, ``001`` vs ``1``, ``1.5`` vs ``1,5``) give a warning, and the row is applied.
 - ``answer``: ``keep``, ``set:<member>``, ``skip``, or empty (no answer), in any case.  ``set:`` must name a member
   of the suspect's own list, or a member the write restores into R's list; a method parameter default takes only
-  FlexTool's default (``set:not_allowed``) and no ``keep``.  ``--write-answers`` leaves ``answer`` empty: a pre-selected answer (the
-  ``suggestion`` column) is never an answer until the user writes it there.
+  FlexTool's default (``set:not_allowed``) and no ``keep``.  ``--write-answers`` leaves ``answer`` empty:
+  a pre-selected answer (the ``suggestion`` column) is never an answer until the user writes it there.
 
 **Plan** (:func:`make_plan`): what the write sets, keeps and skips, and whether the record is due.  It counts only
 explicit answers; a ``set:`` to the member the item reads already counts as ``keep`` (with a warning).  The record

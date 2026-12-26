@@ -3,8 +3,8 @@
 The tool never changes the database it is given: it writes a repaired copy (default ``<stem>_repaired.sqlite`` next
 to it) with two side files, the applied answers (``.value_list_repair.csv``, replayable with ``--answers``) and a
 report (``.value_list_repair.txt``).  The work is done by ``flextool.update_flextool.value_list_*``; this
-module is the command line: one question for the method parameter defaults (Enter / ``e`` / ``x`` / ``q``), then one per similarity group (``e`` answers each item of the
-group), a summary and a confirm, the answers-file route when there is no terminal, and the exit codes:
+module is the command line: one question for the method parameter defaults (Enter / ``e`` / ``x`` / ``q``), then one per
+similarity group (``e`` answers each item of the group), a summary and a confirm, the answers-file route when there is no terminal, and the exit codes:
 
 ====  ==========================================================================================================
 0     copy written (with or without a record); nothing to do; W-0490 does not apply; rerun on a repaired copy;
