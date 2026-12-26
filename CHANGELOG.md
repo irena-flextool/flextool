@@ -139,6 +139,10 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
   message says what to do: buy the commodity in one region, or solve without Benders decomposition.  A ladder whose tiers
   are all unlimited no longer stops the run.
+- **The plan of a *fix_usage* storage counts charge and discharge over a lossless connection** (`transfer_method`
+  *no_losses_no_variable_cost*; wrong since 4.0.0), and over the storage's own flow with `storage_method`
+  *round_trip_simultaneous_allowed* and `efficiency` 1 (since 4.8.0).  Before, only one of the two counted, both in the use
+  that the containing solve planned and in the limit of the solve below it, so that solve could use too much or too little.
 - **`co2_max_total` no longer stops a roll when the rolls before it have used up the cap** (releases 4.2.0 to 4.8.1: "infeasible").
   It happened in large systems, where the rounding of the solver left a limit just below 0 tonnes, and in a rolling solve that
   goes on over a period which it does not realize: its last rolls look less far ahead and got a limit below 0.
