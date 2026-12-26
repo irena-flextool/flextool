@@ -14,9 +14,24 @@
 - **Expected values are derived independently** — from the fixture JSON, the docs and the EQ headers, written down in
   a comment — never copied from the new code's output.  Prefer relational assertions (twin == case, warm == cold,
   constant == map, conservation).  A regression test fails before the fix and passes after.
+- **A test must be able to fail:**
+  - One that compares two runs of the current code names the one-sided code it guards; otherwise it compares with a
+    hand value.
+  - Expected counts and values are literals, never an attribute of the object under test.
+  - It asserts one value a user would read; "it runs" is allowed once per command.  A replay checks what was sent.
+  - Absence is asserted against the full list of names.  A missing committed file fails the test, never skips it.
+  - An upgrade test starts below its step and asserts that version first.
+  - A shape test gives each period its own value; a unit rule is tested with two different units in one model.
+  - A window test presses the control.
+  - Before calling a test redundant, break the code and see the other test fail.
 - **Test economy:** add tests for result correctness (one regression test per fix that changes LP results or
   invested amounts).  Validation-only and reader fixes are proven by `lp_snapshot`; other test ideas go to
   `specs/test_proposals.md`.  Keep finer-grained tests that localise a failure even when a broader gate covers it.
+- **Where a test runs** (`docs/dev/testing.md` "What CI runs, and when"; `tests/test_ci_shape.py` fails for a test in no
+  run): on Linux 3.14 on every pull request; outside `tests/engine` and `tests/model` on Windows and macOS too.
+  `nightly_heavy`: at night on Linux 3.14 only, when a faster test of the same behaviour stays on the pull request.
+  `platform`: a test of those two folders whose outcome can depend on the system.  `dev_tools`: static guards and tests
+  of our tools, Linux 3.14 only.
 - **Goldens** change only with an explanation: `tests/expected/REGEN_LOG.md` entry, named scenarios only.
 - **Folders** are named by what is tested (`tests/model/`, `tests/engine/<area>/`), never by implementation layer;
   avoid a basename that already exists elsewhere under `tests/` (collection clash).
