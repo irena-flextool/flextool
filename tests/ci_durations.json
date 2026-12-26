@@ -687,7 +687,7 @@
  "tests/model/test_capacity_margin_flow_credit.py": 126.0,
  "tests/model/test_capacity_margin_invest_periods.py": 314.0,
  "tests/model/test_co2_cap_fees.py": 150.0,
- "tests/model/test_co2_total_over_solves.py": 90.0,
+ "tests/model/test_co2_total_over_solves.py": 260.0,
  "tests/model/test_ladder_cumulative_total.py": 55.0,
  "tests/model/test_ladder_rolling_cost.py": 30.0,
  "tests/model/test_overlap_aggregated_steps.py": 25.0,
