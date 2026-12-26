@@ -14,7 +14,8 @@ a database and never looks at the values (design: ``specs/two_stage_fix_D_invest
 Only SQLite files are checked: a database on a server (not a ``sqlite:///`` URL) is never checked.
 
 TODO(v5.0.0): remove this module, W-0490 (``run_warnings/_input_specs.py``), its call sites
-(``engine/solve/_orchestration/_entry.py``, ``gui/input_sources.py`` ``value_list_findings``, the
+(``engine/solve/_orchestration/_entry.py``, ``gui/input_sources.py`` ``value_list_findings``,
+``engine/input/_db_reader.py`` and ``assistant/inputs/_db.py`` ``overwritten_defaults``, the
 ``value_list_check`` message in ``gui/messages.py`` and ``gui/message_sources.py``), the repair tool ``flextool-repair-value-list``
 (``update_flextool/value_list_repair.py``, ``value_list_suspects.py``, ``value_list_archive.py``,
 ``value_list_answers.py``, ``value_list_write.py``,
@@ -188,6 +189,20 @@ def warn_at_run_start(db_url: str) -> None:
     for f in possible_value_list_overwrite_ro(path):
         details = {name: f"migrated from data version {f.start} to {f.end} on {f.date}" for name in f.lists}
         run_warnings.warn_grouped(CODE, f.lists, details=details, per_run=True, run_log=True, date=f.date)
+
+
+def overwritten_defaults(path: str | Path | None, found) -> tuple[str, ...]:
+    """The defaults (``class.parameter``) among the differences *found* (``shipped_defaults.default_differences``) that
+    the fault of W-0490 probably changed: the default is the member that a session of *path* appended to the
+    definition's value list.  ``()`` for a database without a finding, or not a local file."""
+    from flextool.update_flextool.shipped_schema import shipped_schema
+
+    if path is None or not found:
+        return ()
+    members = {name: APPENDED.get(f.step) for f in possible_value_list_overwrite_ro(path) for name in f.lists}
+    parameters = shipped_schema().parameters
+    return tuple(f"{d.entity_class}.{d.parameter}" for d in found if d.parameter is not None and d.value is not None
+                 and d.value == members.get(parameters[(d.entity_class, d.parameter)].value_list))
 
 
 def _dmy(date: str) -> str:

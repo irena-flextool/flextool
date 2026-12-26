@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import Any, NamedTuple
 
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
@@ -148,22 +148,43 @@ def difference_line(difference: DefaultDifference) -> str:
     return f"{cls}.{parameter}: {_shown(value, shipped)} (FlexTool: {_shown(shipped)})"
 
 
-def differences_message(found: list[DefaultDifference]) -> str:
-    """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do."""
+def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = ()) -> str:
+    """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do.
+
+    *overwritten*: the parameters (``class.parameter``) among them that an old Spine library probably changed
+    (``value_list_history.overwritten_defaults``).  Their values must not go to the entities: the repair tool puts them
+    right, and the general advice is for the other differences only."""
     lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
     if len(found) > MESSAGE_LINES:
         lines.append(f"  and {len(found) - MESSAGE_LINES} more")
-    parameters = [d for d in found if d.parameter is not None]
-    if any(d.value is not None for d in parameters):
-        what = ["FlexTool does not run such a database: a changed default would count for some entities and not for "
-                "others.", "To put it right, give the value to the entities that should have it and set the default "
-                "back to FlexTool's."]
-    elif parameters:      # only empty ones: nobody chose them, and there is no value to give
-        what = ["FlexTool does not run such a database. To put it right, set the defaults to FlexTool's."]
+    others = [d for d in found if d.parameter is not None and f"{d.entity_class}.{d.parameter}" not in overwritten]
+    changed = any(d.value is not None for d in others)
+    # Only empty ones: nobody chose them, and there is no value to give.
+    advice = ("give the value to the entities that should have it and set the default back to FlexTool's." if changed
+              else "set the defaults to FlexTool's." if others else "")
+    refusal = "FlexTool does not run such a database"
+    if changed:
+        what = [f"{refusal}: a changed default would count for some entities and not for others."]
     else:
-        what = ["FlexTool does not run such a database."]
-    if len(parameters) < len(found):
+        what = [f"{refusal}."]
+    if overwritten:
+        what.append(f"An old fault in a Spine library has probably changed {listed(overwritten)} to cumulative_limits "
+                    "(warning W-0490). Do not give this value to the entities. The command flextool-repair-value-list "
+                    "writes a repaired copy of the database.")
+        if advice:
+            what.append(f"For the others, in the repaired copy: {advice}")
+    elif changed:
+        what.append(f"To put it right, {advice}")
+    elif advice:
+        what[0] += f" To put it right, {advice}"
+    if any(d.parameter is None for d in found):
         what.append("For an entity class, set active_by_default back and give the entities their own entity "
                     "alternatives.")
     count = "1 default that differs" if len(found) == 1 else f"{len(found)} defaults that differ"
     return "\n".join([f"The input database has {count} from FlexTool's:", *lines, *what])
+
+
+def listed(names: Collection[str]) -> str:
+    """``a, b and c``."""
+    *first, last = names
+    return f"{', '.join(first)} and {last}" if first else last

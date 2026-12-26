@@ -25,10 +25,15 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.run_record import read_status_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool import value_list_answers as va
+from flextool.update_flextool import value_list_repair as vr
+from flextool.update_flextool import value_list_suspects as vs
+from flextool.update_flextool import value_list_write as vw
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.db_utils import FIXTURES, new_db
 from tests.update_flextool._rerun import restamp
+from tests.update_flextool._value_list_cases import make_hit
 
 REPO = Path(__file__).resolve().parents[2]
 WHY = "FlexTool does not run such a database: a changed default would count for some entities and not for others.\n"
@@ -180,6 +185,57 @@ def test_a_default_that_cannot_be_read_is_named(schema_db_url, tmp_path, value, 
     _store(url, value, kind)
     assert _message(url) == ("The input database has 1 default that differs from FlexTool's:\n"
                              f"  unit.efficiency: {shown} (FlexTool: 1)\n" + WHY + REMEDY)
+
+
+# ── a default that an old Spine library changed (W-0490) ────────────────────────────────────────────────────────
+
+THREE = ("  connection.invest_method: cumulative_limits (FlexTool: not_allowed)\n"
+         "  storage.invest_method: cumulative_limits (FlexTool: not_allowed)\n")
+OLD_FAULT = ("An old fault in a Spine library has probably changed connection.invest_method, storage.invest_method and "
+             "unit.invest_method to cumulative_limits (warning W-0490). Do not give this value to the entities. The "
+             "command flextool-repair-value-list writes a repaired copy of the database.")
+
+
+def test_the_defaults_of_the_old_fault_point_to_the_repair_tool(schema_db_url, tmp_path) -> None:
+    """``make_hit``: the three ``invest_method`` defaults read *cumulative_limits*, and the history has the session.
+    A run of the repaired copy does not stop."""
+    case = make_hit(tmp_path, schema_db_url)
+    url = f"sqlite:///{case.path.as_posix()}"
+    assert _message(url) == (
+        "The input database has 3 defaults that differ from FlexTool's:\n" + THREE
+        + "  unit.invest_method: cumulative_limits (FlexTool: not_allowed)\n"
+        "FlexTool does not run such a database.\n" + OLD_FAULT)
+    output = tmp_path / "repaired.sqlite"
+    a = vr.analyse(vr.snapshot(case.path, tmp_path, name="snapshot.sqlite"))
+    found = vs.suspects(a)
+    vw.write_copy(a, va.make_plan(a, found, {s.item: va.Answer(va.SET, "not_allowed") for s in found}), output,
+                  source=case.path)
+    _check(f"sqlite:///{output.as_posix()}")
+
+
+@pytest.mark.parametrize(("key", "value", "line", "why", "rest"), [
+    (("unit", "efficiency"), 0.9, "  unit.efficiency: 0.9 (FlexTool: 1)\n", WHY,
+     "\nFor the others, in the repaired copy: give the value to the entities that should have it and set the default back "
+     "to FlexTool's."),
+    (("unit", "efficiency"), None, "  unit.efficiency: empty (FlexTool: 1)\n", "FlexTool does not run such a database.\n",
+     "\nFor the others, in the repaired copy: set the defaults to FlexTool's."),
+    (("unit", None), True, "  unit (entity class): active_by_default yes (FlexTool: no)\n",
+     "FlexTool does not run such a database.\n", "\n" + CLASSES),
+], ids=["changed", "empty", "class"])
+def test_other_differences_beside_the_old_fault(schema_db_url, tmp_path, key, value, line, why, rest) -> None:
+    case = make_hit(tmp_path, schema_db_url)
+    url = f"sqlite:///{case.path.as_posix()}"
+    with open_database_mapping(url) as db:
+        _set(db, {key: value})
+        db.commit_session("another default")
+    assert _message(url) == (
+        "The input database has 4 defaults that differ from FlexTool's:\n" + THREE + line
+        + "  unit.invest_method: cumulative_limits (FlexTool: not_allowed)\n" + why + OLD_FAULT + rest)
+
+
+def test_the_same_default_without_the_history_is_the_users(schema_db_url, tmp_path) -> None:
+    text = _message(_changed(schema_db_url, tmp_path, {("unit", "invest_method"): "cumulative_limits"}))
+    assert text.endswith(REMEDY) and "W-0490" not in text
 
 
 # ── no stop ─────────────────────────────────────────────────────────────────────────────────────────────────────

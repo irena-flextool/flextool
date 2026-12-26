@@ -90,6 +90,10 @@ MESSAGES: dict[str, str] = {
     # {problem}: the lines of shipped_defaults.difference_line.
     "changed_defaults": ("A run of this database stops, because {n} of its defaults are not FlexTool's. Give the values "
                          "to the entities that should have them and set the defaults back: {problem}"),
+    # {what}: the parameters that an old Spine library changed (W-0490).
+    "overwritten_defaults": ("A run of this database stops, because {n} of its defaults are not FlexTool's. An old fault "
+                             "in a Spine library has probably changed {what}: do not give their values to the entities, "
+                             "but repair the database first with flextool-repair-value-list. {problem}"),
     "no_parameter_named": ("Name the parameter to read (parameter), or several (parameters). get_entity lists every "
                            "value an entity has."),
     "too_many_names": ("One get_parameter call reads at most {max_parameters} parameters and {max_entities} "

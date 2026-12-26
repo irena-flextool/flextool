@@ -178,6 +178,13 @@ class InputDB:
                             ((c.name, c.active_by_default) for c in self.classes.values()))
         return {(d.entity_class, d.parameter): d for d in found}
 
+    @functools.cached_property
+    def overwritten_defaults(self) -> tuple[str, ...]:
+        """The :attr:`changed_defaults` that an old Spine library probably changed (W-0490)."""
+        from flextool.update_flextool.value_list_history import overwritten_defaults
+
+        return overwritten_defaults(self.path, list(self.changed_defaults.values()))
+
     def __post_init__(self) -> None:
         self._by_name = {cls: {e.name: e for e in ents.values()} for cls, ents in self.entities.items()}
         stored: dict[tuple[str, Byname], set[str]] = {}

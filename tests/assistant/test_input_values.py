@@ -676,3 +676,18 @@ def test_a_source_with_an_unreadable_default_is_listed(tmp_path, tests_db, value
         con.close()
     [row] = _call(make_context(project), "list_sources")["sources"]
     assert row["problem"].endswith(f"set the defaults back: unit.efficiency: {shown} (FlexTool: 1)")
+
+
+def test_the_old_spine_fault_is_not_given_to_the_entities(tmp_path, schema_db_url) -> None:
+    """``make_hit``: three ``invest_method`` defaults that an old Spine library changed (W-0490)."""
+    from tests.update_flextool._value_list_cases import make_hit
+
+    project = tmp_path / "hit"
+    (project / "input_sources").mkdir(parents=True)
+    make_hit(project / "input_sources", schema_db_url)
+    [row] = _call(make_context(project), "list_sources")["sources"]
+    assert row["problem"].startswith(
+        "A run of this database stops, because 3 of its defaults are not FlexTool's. An old fault in a Spine library has "
+        "probably changed connection.invest_method, storage.invest_method and unit.invest_method: do not give their "
+        "values to the entities, but repair the database first with flextool-repair-value-list. ")
+    assert "unit.invest_method: cumulative_limits (FlexTool: not_allowed)" in row["problem"]
