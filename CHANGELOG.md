@@ -204,9 +204,14 @@ No value changes; for what changes in the results, see the first section below.
   (wrong since 4.8.0, where the curve has several lines).  The profile limits the unit's output, but its `fee_above` or
   `fee_below` stayed with the input.  So the profile stayed hard on a side that a fee should have made soft, and a curtailment
   cost was charged on the fuel.  With the profile at the output the fee was right.
-- **A storage that goes one way at a time keeps the *lower_limit* of its charge or discharge when it provides reserve**
-  (`round_trip_exclusive_mip`, wrong since 4.8.0).  It counted on the other direction, which it cannot use in that step: a
-  storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
+- **A storage keeps the profiles of its charge and discharge when it provides reserve** (wrong since 4.8.0, in these cases):
+  - *round_trip_exclusive_mip* with a *lower_limit*: it counted on the other direction, which it cannot use in that step.  A
+    storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
+  - *round_trip_combined_limit* with a *lower_limit*: it counted on the whole capacity for the other direction, beside the
+    limited one that shares it.
+  - Profiles on both the charge and the discharge: each was kept on its own, not both together.
+- **A run stopped with "constraint 'profile_flow_upper_limit_reserve' already declared"** when a storage had an *upper_limit* (or a
+  *lower_limit*) on both its charge and its discharge and provided upward and downward reserve (4.8.0 and 4.8.1).
 - **`co2_max_cumulative` and `co2_max_annual` no longer stop a roll when the rolls before it have used up the cap**
   (releases 4.2.0 to 4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0
   tonnes, or asked for a trifle more CO2 removal than a roll below a plan (`co2_max_nested_method`

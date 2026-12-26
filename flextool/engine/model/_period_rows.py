@@ -51,6 +51,7 @@ _INVEST_NAMES = (
     "non_anticipativity_divest_n", "non_anticipativity_divest_p",
     "non_anticipativity_invest_n", "non_anticipativity_invest_p",
     # the energy / flow ties of built-in storages (model/_storage_ties.py)
+    *(f"storage_profiles_reserve_{ud}{coarse}" for ud in ("up", "down") for coarse in ("", "_coarse")),
     "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",
     # rows of invest and capacity terms only (core._user_constraints._eq_user_constraints)
     "process_constraint_equal_period", "process_constraint_less_than_period",

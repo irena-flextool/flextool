@@ -129,7 +129,9 @@ upward reserve is the charging it can stop plus the discharge the profile leaves
 its downward reserve is the discharge it can stop plus the charging the profile leaves free; a `lower_limit` keeps
 the profiled flow from dropping below it, and the reserve then comes from the other direction (a *charge_only* or
 *discharge_only* storage has none, nor has a *round_trip_exclusive_mip* one in that step: it can stop only what is above
-the limit). With a `fixed` profile both hold: a fixed discharge leaves the charge that the storage can stop or add.
+the limit; with *round_trip_combined_limit* the other direction has the capacity that the limit leaves). With a `fixed`
+profile both hold: a fixed discharge leaves the charge that the storage can stop or add. With profiles on both flows the
+reserve is what the two leave together: none, when both are fixed.
 `reserve_duration` works as for a storage node: the storage holds the energy for its upward reserve (divided by the
 discharge efficiency) and the room for its downward reserve. The charging it can stop also counts as discharged
 energy there (as for any connection).

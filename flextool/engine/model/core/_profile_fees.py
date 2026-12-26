@@ -32,7 +32,7 @@ from polar_high.engine import Expr
 from flextool.engine.input._axis_enums import align_join_dtypes
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _priced_limits
-from flextool.engine.model._common import net_flow
+from flextool.engine.model._common import _var_view, net_flow
 from flextool.engine.model.core._context import _Build
 from flextool.engine.preprocess.params._profile_fees import ARC_KEYS, HARD_SIDES, NODE_KEYS, SIDES
 
@@ -64,11 +64,21 @@ class _Plan:
         also hold the fixed arcs with reserve (``_profiles._row_arcs``), with the fees of the fixed profile."""
         method = next((m for m in HARD_SIDES if family.endswith(m) or family.endswith(f"{m}_reserve")), None)
         methods = {method, "fixed"} if self.kind == "flow" else {method}
-        out = {}
-        for side in HARD_SIDES.get(method, ()):
-            if methods & set(self.relaxed.get(side, ())):
-                out[f"fee_{side}"] = _priced_limits.deviation(self.vars[side]) * _SIGN[side]
-        return out
+        return {f"fee_{side}": self._term(self.vars[side], side) for side in HARD_SIDES.get(method, ())
+                if methods & set(self.relaxed.get(side, ()))}
+
+    def relax_term(self, side: str, *, opposite: bool = False) -> "Expr | None":
+        """The left-side term of a row that holds a flow and its reserve on *side* of its profile; with *opposite* of the profile
+        ``f_other`` on the opposite arc.  None when no such profile has a fee there."""
+        if not {"upper_limit" if side == "above" else "lower_limit", "fixed"} & set(self.relaxed.get(side, ())):
+            return None
+        var = self.vars[side]
+        return self._term(_var_view(var, "__other_arc", {"source": "sink", "sink": "source", "f": "f_other"}) if opposite else var,
+                          side)
+
+    @staticmethod
+    def _term(var, side: str) -> "Expr":
+        return _priced_limits.deviation(var) * _SIGN[side]
 
 
 def flow_plan(b: _Build) -> _Plan:

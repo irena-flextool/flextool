@@ -381,8 +381,12 @@ where the connection has one, σ the slope and K·P the limit:
   the other.
 * A built-in storage's connection has the exact rows at both sides of its arcs (its reserve is always at its node); its
   profile rows carry no reserve.
-* The opposite flow of a *round_trip_exclusive_mip* storage can only rise while the storage is set to that direction:
-  its K is `Ū·(1 − v_exact_forward)` (of the forward arc's row), so a storage that must discharge cannot count on charging.
+* What the opposite flow can reach (K in the row of a *lower_limit*) depends on the storage: with
+  *round_trip_exclusive_mip* it is `Ū·(1 − v_exact_forward)` (of the forward arc's row), so a storage that must discharge
+  cannot count on charging; with *round_trip_combined_limit* K − K·P, as the two flows share the capacity.
+* A storage with a limit on both its charge y and its discharge x (`storage_profiles_reserve_{up,down}`):
+  `x − σy + R↑ ≤ K·P_x − σ·K·P_y` with an upper limit of x and a lower one of y, `x − σy − R↓ ≥ K·P_x − σ·K·P_y` the other
+  way round.  With one limit only, the rows above count on all of the other flow.
 * A unit with an arc for each input and output (`_profiles._far_reserves`): the profile rows of its only energy input also
   hold the reserve at its outputs, `x + Σ_o slope·conv_o/conv_in·R↑_o ≤ K·P`, those of its only output (with one input)
   the reserve at the input.  Of a `piecewise_linear` unit the line that changes the profiled flow most counts

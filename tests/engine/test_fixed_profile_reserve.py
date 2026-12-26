@@ -79,9 +79,11 @@ def _store(method: str) -> dict:
 
 
 def _profiles(flow: tuple, *profiles: tuple, node: str = "w", target: str | None = None) -> dict:
-    """The profiles ``(profile_method, value, fees)`` of *flow*; a unit's are at *node*, a storage's on its *target*."""
+    """The profiles ``(profile_method, value, fees)`` of *flow*; a unit's are at *node*, a storage's on its *target*, or each on
+    the target it names itself, ``(…, target)``."""
     rows: dict = {}
-    for i, (method, value, fees) in enumerate(profiles):
+    for i, (method, value, fees, *own) in enumerate(profiles):
+        target = own[0] if own else target
         ends = (flow[1], node, f"p{i}") if flow == PLANT else (flow[1], f"p{i}")
         rows[("profile", f"p{i}")] = {"profile": value}
         rows[(LINKS[flow][1], ends)] = {"profile_method": method, **fees, **({"profile_target": target} if target else {})}
@@ -188,6 +190,59 @@ def test_the_lower_limit_of_a_storage_that_goes_one_way_at_a_time(tmp_path, targ
     run = _Run(tmp_path, _system(20.0), _store("round_trip_exclusive_mip"),
                _profiles(STORE, ("lower_limit", 0.3, {}), target=target), _reserve(STORE, {product: 1000.0}))
     assert run.held == pytest.approx({product: held})
+
+
+@pytest.mark.parametrize("target, product", [("charge", "up@w"), ("discharge", "down@w")])
+def test_the_lower_limit_of_a_storage_whose_flows_share_the_capacity(tmp_path, target, product) -> None:
+    """*round_trip_combined_limit*, 100 MW for both flows together, at least 60 of charge: it charges at 100, and after its
+    upward reserve is used 60 are left, so it can discharge at 40: (100 − 60) / 0.9 + 40.  The other way round 40 stopped and 40
+    of charge, 40 / 0.9 at w.  Before (since 4.8.0) it counted on 100 MW of the other flow beside the 60."""
+    run = _Run(tmp_path, _system(20.0), _store("round_trip_combined_limit"),
+               _profiles(STORE, ("lower_limit", 0.6, {}), target=target), _reserve(STORE, {product: 1000.0}))
+    assert run.held == pytest.approx({product: 40 + 40 / 0.9})
+
+
+def test_a_storage_with_a_lower_limit_on_both_flows(tmp_path) -> None:
+    """At least 30 MW of charge and of discharge.  At w it can give 100 − 30 / 0.9 = 66.67 at most and take 100 / 0.9 − 30 = 81.11,
+    so its two reserves are 147.78 together, whatever it does; it gives 18.89, as the downward one is 100 at most.  Each MW short
+    of the two requirements of 1,000 costs 100."""
+    run = _Run(tmp_path, _system(20.0), _store("round_trip_simultaneous_allowed"),
+               _profiles(STORE, ("lower_limit", 0.3, {}, "charge"), ("lower_limit", 0.3, {}, "discharge")), _reserve(STORE, AT_W))
+    most, least = 100 - 30 / 0.9, 30 - 100 / 0.9
+    assert run.held == pytest.approx({"up@w": most - (100 + least), "down@w": 100.0})
+    assert run.cost["s"] == pytest.approx((200 - (100 + least)) * 20 + (2000 - (most - least)) * 100)
+
+
+@pytest.mark.parametrize("charge_fees, discharge_fees, need, held, fee", [
+    ({}, {}, AT_W, 0.0, 0.0), ({}, {"fee_above": 35.0}, {"up@w": 9.0}, 9.0, 9 * 35),
+    ({"fee_below": 35.0}, {}, {"up@w": 9.0}, 9.0, 9 * 0.9 * 35), ({"fee_above": 35.0}, {}, {"down@w": 9.0}, 9.0, 9 * 0.9 * 35),
+    ({}, {"fee_below": 35.0}, {"down@w": 9.0}, 9.0, 9 * 35)],
+    ids=["no_fee", "more_discharge", "less_charge", "more_charge", "less_discharge"])
+def test_a_storage_with_both_flows_fixed(tmp_path, charge_fees, discharge_fees, need, held, fee) -> None:
+    """Charge and discharge fixed at 30 MW each (33.33 of charge at w): neither can change, so there is no reserve.  With a fee on
+    one side of one of them, that change gives the reserve: 9 MW at w are 9 of discharge or 8.1 of charge into the storage."""
+    run = _Run(tmp_path, _system(20.0), _store("round_trip_simultaneous_allowed"),
+               _profiles(STORE, ("fixed", 0.3, charge_fees, "charge"), ("fixed", 0.3, discharge_fees, "discharge")),
+               _reserve(STORE, need))
+    assert run.held == pytest.approx(dict.fromkeys(need, held), abs=1e-5)
+    if fee:
+        assert run.cost["s"] == pytest.approx((200 - 30 + 30 / 0.9) * 20 + fee)
+
+
+def test_limits_of_both_kinds_of_flow_in_one_model(tmp_path) -> None:
+    """The rows of a one-way and of a two-way line, and of both flows of a storage, stand side by side (the run stopped before,
+    "already declared").  With a flow of at most 50 MW each way, the two lines can together draw 100 more at x than they do, and
+    they do nothing.  The storage holds 50 − d + c / 0.9 up and d + (50 − c) / 0.9 down, together 50 + 50 / 0.9 whatever its flows
+    are; as neither is more than 100, it discharges 100 − 50 / 0.9.  Each MW short of the three requirements of 1,000 costs 100."""
+    second = {("node", "x"): {"inflow": 0.0}, ("connection", "two_way"): {"existing": 100.0, "transfer_method": "regular"},
+              ("connection__node__node", ("two_way", "x", "w")): {}, ("connection__profile", ("two_way", "p0")): {
+                  "profile_method": "upper_limit"},
+              ("reserve__upDown__connection__node", ("down@x", "down", "two_way", "x")): {"max_share": 1.0, "reliability": 1.0}}
+    limits = {("profile", "ps"): {"profile": 0.5}, **{("storage__profile", ("store", p)): {
+        "profile_method": "upper_limit", "profile_target": target} for p, target in (("ps", "charge"), ("p0", "discharge"))}}
+    run = _Run(tmp_path, _system(20.0), _line("unidirectional"), _profiles(LINE, ("upper_limit", 0.5, {})),
+               _reserve(LINE, {"down@x": 1000.0}), second, _store("round_trip_simultaneous_allowed"), limits, _reserve(STORE, AT_W))
+    assert run.cost["s"] == pytest.approx((100 + 50 / 0.9) * 20 + (1000 - 100) * 100 + (2000 - 50 - 50 / 0.9) * 100)
 
 
 @pytest.mark.parametrize("parts, profile, node, need, held", [
