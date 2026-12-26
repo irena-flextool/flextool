@@ -91,9 +91,16 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 - A maximum that the `invest_method` reads and the scenario does not give (unit, connection, storage, group):
   `invest_max_period` / `retire_max_period`, `invest_max_total` / `retire_max_total`, and `cumulative_max_capacity` with
   *cumulative_limits*. Give 0 to forbid, `inf` for no limit. A method that comes from the parameter's default value
-  counts too; the message then says "(the default)".
-- A group limit that is switched on and has no value: `capacity_margin_absolute` / `capacity_margin_relative` with their
-  `capacity_margin_method`, `inertia_limit` with `has_inertia`, `non_synchronous_limit` with `has_non_synchronous`.
+  counts too; the message then says "(the default)". A default method, and *cumulative_limits* with only a
+  `cumulative_min_capacity`, are asked for the maximum only where it would act: a solve of the run invests (it has
+  `invest_periods` and does not roll), and a group has a member that may invest, retire or have its life extended.
+- A group limit that is switched on and has no value, where it would act: `capacity_margin_absolute` /
+  `capacity_margin_relative` with their `capacity_margin_method` (a solve of the run invests), `inertia_limit` with
+  `has_inertia` and `non_synchronous_limit` with `has_non_synchronous` (not left out of every solve by
+  `reduce_system_detail_method`). The group must have a balance node: a CO2 group of fuel nodes is not asked.
+- For both: an empty map (it cancels the value of a lower alternative) is no value. The parameter's default value is a
+  value where FlexTool reads it: for every entity while no entity of the class has a value of its own, and never for a
+  total.
 - `ramp_speed_up` / `ramp_speed_down` of 0 on a flow whose `ramp_method` limits ramps (also a 0 from the parameter's
   default value), or below 0: leave the speed empty for no limit.
 - `lifetime_technical` or `payback_time` at or below 0 on an entity that can invest or retire (the investment would be charged for no years).

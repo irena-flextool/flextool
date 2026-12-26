@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 #         {(p, source, sink) in process_source_sink :
 #             ( sum{(p, source, m) in process_node_ramp_method
 #                   : m in ramp_limit_method} 1
-#               && p_process_source[p, source, 'ramp_speed_up'] > 0
+#               && p_process_source[p, source, 'ramp_speed_up'] is given
 #             )};
 
 
