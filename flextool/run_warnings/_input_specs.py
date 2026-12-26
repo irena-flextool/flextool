@@ -433,7 +433,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(results written by an earlier FlexTool are not plotted at all: re-run the scenario). The plot settings "
        "file is not changed.\n\n"
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
-    _w("W-0408", "{what} shared by solves, each at most: {shares}",
+    _w("W-0408", "limit {what} shared by solves, each at most: {shares}",
        "Total over the whole run divided over several solves", _COMMODITIES,
        "A `quantity` of a commodity's `price_ladder_cumulative` and a group's `co2_max_total` are totals over all the "
        "periods that the scenario solves or, given per period, up to the end of that period. At least one "

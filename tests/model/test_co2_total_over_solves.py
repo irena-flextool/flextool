@@ -46,6 +46,7 @@ B.  *Shares by years.*
        {p1, p2, p3} burns in p1, where a tonne saves most.  Nothing is left for s2 {p2, p3} and s3 {p3}.  The solver keeps the
        row of s1 to its tolerance: a few kilograms of the 1.1 Gt more are no debt.  The same with a
        removal (35 CUR/t, in p1 only) and 1 Gt, where it is half a tonne.
+    11. A cap of 0 is not divided: nothing is burned, and the log says nothing.
 C.  *Solves that realize the plan of another one* reach as far as that plan.  A stochastic solve of p1 and p2 with forecasts
     from its first step (realized wind 0): the realization of p1 has all, 4; ``s2`` {p2} then 1/3.  A realization solve that rolls (2 h) with its
     stochastic solve (2 h / 6 h, realized wind 0): 2, 2, then 4 380 → 1/3.  The same for the real-time stage of a market design.
@@ -344,6 +345,11 @@ def test_what_the_solver_rounds_is_no_debt_in_a_large_system(tmp_path, cap, remo
     s1, s2, s3 = ({p: mwh * 1e6 / 10.0 for p, mwh in coal.items()} for coal in _coal(spec, tmp_path))   # units of 1e6 MW, not 10
     assert s1 == {"p1": pytest.approx(cap / 10950.0, rel=1e-8), "p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}
     assert (s2, s3) == ({"p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}, {"p3": pytest.approx(0.0, abs=1e-3)})
+
+
+def test_a_cap_of_zero_is_not_divided(tmp_path, caplog):
+    assert _coal(_model(0.0, solves=lad.CHAIN), tmp_path) == [_approx({"p1": 0.0}), _approx({"p2": 0.0})]
+    assert lad._shared_lines(caplog) == []
 
 
 # ---------------------------------------------------------------------------

@@ -51,15 +51,15 @@ def co2_total_groups(provider) -> list[str]:
 
 
 def _limited_groups(provider) -> dict[str, tuple[pl.DataFrame, list[str]]]:
-    """``{group: ([period, tier] of its finite totals, the periods of its own map)}`` of :func:`co2_total_groups`; a null
-    period for one number, the tier empty (the form of a ladder's totals)."""
+    """``{group: ([period, tier, total] of its finite totals, the periods of its own map)}`` of :func:`co2_total_groups`; a
+    null period for one number, the tier empty (the form of a ladder's totals)."""
     given = co2_totals_given(provider)
     out = {}
     for group in co2_total_groups(provider):
         totals = given.get(group, {})
-        finite = [(period, "") for period, total in totals.items() if math.isfinite(total)]
+        finite = [(period, "", total) for period, total in totals.items() if math.isfinite(total)]
         if finite:
-            out[group] = (pl.DataFrame(finite, schema={"period": pl.Utf8, "tier": pl.Utf8}, orient="row"),
+            out[group] = (pl.DataFrame(finite, schema={"period": pl.Utf8, "tier": pl.Utf8, "total": pl.Float64}, orient="row"),
                           [period for period in totals if period is not None])
     return out
 
@@ -88,7 +88,7 @@ def _sub_solve_reaches(period_hours: Mapping[str, Mapping[str, PeriodHours]],
 
 
 def _limited_tiers(provider) -> pl.DataFrame | None:
-    """``[commodity, period, tier]`` of the finite quantities, in the order of the ladders' own maps, of the commodities
+    """``[commodity, period, tier, total]`` of the finite quantities, in the order of the ladders' own maps, of the commodities
     bought on a cumulative ladder (``price_method`` *price_ladder_cumulative*, a node); None without one."""
     from flextool.engine.model._commodity_ladder import _INF_SENTINEL
 
@@ -99,7 +99,7 @@ def _limited_tiers(provider) -> pl.DataFrame | None:
     limited = (ladder.filter(pl.col("quantity").cast(pl.Float64) < _INF_SENTINEL)
                .join(on_ladder.select("commodity"), on="commodity", how="semi", maintain_order="left")
                .join(nodes.select("commodity"), on="commodity", how="semi", maintain_order="left"))
-    return limited.select("commodity", "period", "tier") if limited.height else None
+    return limited.select("commodity", "period", "tier", total=pl.col("quantity").cast(pl.Float64)) if limited.height else None
 
 
 def _percent(share: float) -> str:
@@ -110,14 +110,19 @@ def _divided_totals(tiers: pl.DataFrame, order: "list[str]", years: "dict[str, f
                     reaches: "list[SubSolveReach]") -> "list[tuple[str, list[tuple[str, float]]]]":
     """``[(total, [(solve, share)])]`` of one commodity or group: per total that at least one solve cannot use in full, the
     part that each solve using it may use at most, the largest of its rolls.  A total that follows another one gets the
-    part of what it adds: that is what the row allows, whatever the two totals are.  *tiers* ``[period, tier]`` of
-    the finite totals (a null period: one number for the whole run); *order*: the periods of the run in the order of time."""
+    part of what it adds: that is what the row allows, whatever the two totals are; one that adds nothing (a total of 0) divides
+    nothing.  *tiers* ``[period, tier, total]`` of the finite totals (a null period: one number for the whole run); *order*: the
+    periods of the run in the order of time."""
     out: list[tuple[str, list[tuple[str, float]]]] = []
     for (_tier,), rows in tiers.group_by("tier", maintain_order=True):
         one_number = rows["period"][0] is None
         ends = [len(order) - 1] if one_number else sorted(order.index(p) for p in set(rows["period"]) & set(order))
+        amounts = dict(rows.select("period", "total").iter_rows())
+        upto = [amounts[None if one_number else order[k]] for k in ends]
         parts = [(r, stretch_shares(ends, order, years, r.reached)) for r in reaches]
         for j, k in enumerate(ends):
+            if upto[j] == (upto[j - 1] if j else 0.0):
+                continue
             stretch = {p for p in order[(ends[j - 1] + 1 if j else 0):k + 1] if years[p] > 0.0}
             shares: dict[str, float] = {}
             for r, part in parts:
