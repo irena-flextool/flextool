@@ -335,7 +335,7 @@ PROCESSES = ("process_source_sink", "process_source_sink_eff", "process_source_s
 STORAGE = ("nodeState", "dtttdt", "p_state_upper", "p_state_unitsize")
 ONLINE = ("process_online", "p_online_dt", "p_min_load",
           "dtttdt", "p_process_existing_count")
-# ... INDIRECT, CO2_CAP, CO2_CAP_TOTAL, USER_CSTR, PROFILES, MINLOAD_EFF,
+# ... INDIRECT, CO2_CAP, CO2_CAP_CUMULATIVE, USER_CSTR, PROFILES, MINLOAD_EFF,
 #     STARTUP_COST_LINEAR, STARTUP_COST_INTEGER, RAMP, INVEST, DIVEST
 ```
 
@@ -349,7 +349,7 @@ required field at `None` raises `ValueError`, never a silent degrade.
 | `has_proc` | `process_source_sink` | `PROCESSES` | `v_flow`, flow terms of `nodeBalance_eq`, `maxFlow`, `maxOutputSum` (indirect units), commodity cost. |
 | `has_indirect` | `process_indirect` | `INDIRECT` | `conversion_indirect`, `minInputShare`. |
 | `has_co2_price` | `flow_from_co2_priced` | — (warns and skips without price / content) | CO2 price term in the objective. |
-| `has_co2_cap` / `has_co2_cap_total` | `flow_from_co2_capped[_noEff]` / `flow_from_co2_capped_total[_noEff]` | `CO2_CAP` / `CO2_CAP_TOTAL` | `co2_max_period` / `co2_max_total`. |
+| `has_co2_cap` / `has_co2_cap_cumulative` | `flow_from_co2_capped[_noEff]` / `flow_from_co2_capped_cumulative[_noEff]` | `CO2_CAP` / `CO2_CAP_CUMULATIVE` | `co2_max_annual` / `co2_max_cumulative`. |
 | `has_user_cstr` | `cdt_eq` / `cdt_le` / `cdt_ge` | `USER_CSTR` | `process_constraint_{equal,less_than,greater_than}[_period\|_period_total]` (`_period`: one row per period for constraints without flow or state terms; `_period_total`: one annualised row per period for `constraint_period_method` *period_total*, `constraint_period_total`). |
 | `has_profile` | `process_profile_{upper,lower,fixed}` | `PROFILES` | `profile_flow_*` bounds on `v_flow`. |
 | `has_storage` | `nodeState` | `STORAGE` | `v_state`, state change in `nodeBalance_eq`, `maxState`, start binding, state profiles, reference value. |
@@ -412,7 +412,7 @@ grammar; `tests/docs/test_header_grammar.py` checks it):
   qualifier and is dropped (`v_flow (coarse processes)` is `v_flow`); a
   `label:` before a name is dropped (`<family>_coarse: maxFlow_coarse`).
   `{a,b}` expands to each alternative, `[_x]` is optional
-  (`co2_max_total[_path]` is `co2_max_total` and `co2_max_total_path`).
+  (`co2_max_cumulative[_path]` is `co2_max_cumulative` and `co2_max_cumulative_path`).
   `{sfx}` is the one declared placeholder (`_linear`, `_integer`);
   `<family>` appears only in a label. Each expanded name is an identifier:
   the row or column name the LP carries (OBJ: the term's name).
@@ -1143,12 +1143,12 @@ own part of them, so the objective, the carries above (`f_d_k`, the `represented
 outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
-that is a total over the run (the cumulative price ladder, `co2_max_total`: `model/_run_totals`) counts what was
+that is a total over the run (the cumulative price ladder, `co2_max_cumulative`: `model/_run_totals`) counts what was
 realized in full and the later solve's plan in hours that are realized not at all: `_period_reach.share_reached` gives
 per period of the run the part reached and the weight of the solve's own hours, from `_realized_overlap.period_hours`
 (`solve_data/period_hours`, the schedule of the run) and the realized hours carried.  A solve that realizes
-what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  `co2_max_total` has a second
-row family, `co2_max_total_realized`, over the steps that the solve realizes itself (all but `look_ahead_steps`): it does not
+what another one planned (`_realization.plans_realized`) has reached at least what that plan had.  `co2_max_cumulative` has a second
+row family, `co2_max_cumulative_realized`, over the steps that the solve realizes itself (all but `look_ahead_steps`): it does not
 count on CO2 removal that another solve would realize, so no solve owes for another one.  The warning W-0408
 takes its shares from the same function.  A solve that holds only a part of a split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
 `user_constraint` total below), as a roll does.
@@ -1177,8 +1177,8 @@ The running totals are held there (`TOTALS`):
 | Total | Columns | Read as | Meaning |
 |---|---|---|---|
 | `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
-| `own_co2` | `[group, period, represented]` | `handoff/own_co2` | The represented tonnes of `co2` again, per solve instance: what the earlier rolls of the reading solve emitted.  `co2_max_total` keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves. |
-| `co2_rounding` | `[group, period, value, represented]` | `handoff/co2_rounding` | What the solvers' tolerance leaves open in `co2`: the feasibility tolerance × the gross tonnes (emissions and removal added up; `emit/_co2_accumulators.rounding_of`).  A right side of `co2_max_period` / `co2_max_total` that asks for removal is that much looser, and W-0655 starts from it. |
+| `own_co2` | `[group, period, represented]` | `handoff/own_co2` | The represented tonnes of `co2` again, per solve instance: what the earlier rolls of the reading solve emitted.  `co2_max_cumulative` keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves. |
+| `co2_rounding` | `[group, period, value, represented]` | `handoff/co2_rounding` | What the solvers' tolerance leaves open in `co2`: the feasibility tolerance × the gross tonnes (emissions and removal added up; `emit/_co2_accumulators.rounding_of`).  A right side of `co2_max_annual` / `co2_max_cumulative` that asks for removal is that much looser, and W-0655 starts from it. |
 | `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh, represented]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`), in MWh of the solved hours (annual ladder) and × `years_represented` / `period_share` of the realizing solve (cumulative ladder). |
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |

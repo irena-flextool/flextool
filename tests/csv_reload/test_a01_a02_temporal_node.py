@@ -121,7 +121,7 @@ def test_period_share_without_a_dt_period_raises(tiny_workdir):
     """A workdir whose ``complete_period_share_of_year_calc.csv`` lacks a period of dt does not load.
 
     Every operational cost of a period is divided by its share (``op_factor``) and the
-    ``co2_max_period`` cap is scaled by its window fraction, so a dt period without a share would drop
+    ``co2_max_annual`` cap is scaled by its window fraction, so a dt period without a share would drop
     out of the objective and the caps.  The load boundary refuses it, naming the period.
 
     Reload-only seed (c24 S1-7): see the module docstring; moved to tests/csv_reload/ by c24 S1-8.

@@ -447,7 +447,7 @@ def native_run_model(state, solver) -> int:
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
-    # A limit over the periods of the run (a cumulative price ladder, co2_max_total) is divided by years over the solves
+    # A limit over the periods of the run (a cumulative price ladder, co2_max_cumulative) is divided by years over the solves
     # that hold some of them, and the log says how.
     report_divided_totals(
         _period_hours, complete_solve, list(_run_solve_periods.values()), run_calendar,

@@ -150,7 +150,7 @@ def branch_periods_inherit_carry(frame: pl.DataFrame,
 
     Apply it in each consumer that reads the carry per period, never once where the handoff is read:
     several consumers sum a carry over the periods (the cumulative ladder's realized purchases, the
-    ``co2_max_total`` realized emissions, the fold of finished periods into ``f_d_k``), and a copy per
+    ``co2_max_cumulative`` realized emissions, the fold of finished periods into ``f_d_k``), and a copy per
     forecast would be counted again in every such sum.
     """
     if pairs is not None and not isinstance(pairs, pl.DataFrame):

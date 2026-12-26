@@ -63,7 +63,7 @@ See [Slack and penalty values](../results.md#slack-and-penalty-values).
 
 A solve of a sequence can hold time that an earlier solve has realized, for example when every solve holds all the
 periods and each realizes one of them. It plans that time again, but this plan is not realized: the results, their
-costs, the quantities bought on a cumulative price ladder and the emissions under `co2_max_total` come from the solve that
+costs, the quantities bought on a cumulative price ladder and the emissions under `co2_max_cumulative` come from the solve that
 realized the time.
 
 **A storage can bring energy out of such a plan that nobody bought.** The later solve can buy fuel in the time it only
@@ -355,7 +355,7 @@ To create a storage solve:
 
 - `solve` parameter `plans_to_lower_solve_periods`: Array of periods for which the storage solve hands its plans (the planned storage levels) to the dispatch solve it contains. Should be the same as `realized_periods` for the dispatch solve. (Called `fix_storage_periods` before FlexTool 4.8.0.)
 - `storage` parameter `storage_nested_method`: *fix_quantity*, *follow_quantity*, *fix_price* or *fix_usage* (called `storage_nested_fix_method` before FlexTool 4.8.0)
-- `group` parameter `co2_max_nested_method`: *cap_from_upper_level* (optional) for a group with `co2_max_period` or `co2_max_total`: the storage solve then also hands its planned CO2 emissions for the periods of `plans_to_lower_solve_periods`, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls emitted. Without it (*evenly_over_time*) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.
+- `group` parameter `co2_max_nested_method`: *cap_from_upper_level* (optional) for a group with `co2_max_annual` or `co2_max_cumulative`: the storage solve then also hands its planned CO2 emissions for the periods of `plans_to_lower_solve_periods`, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls emitted. Without it (*evenly_over_time*) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.
 
 To create an investment_solve:
 

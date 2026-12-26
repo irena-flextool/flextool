@@ -1,7 +1,7 @@
 """``inf`` in a limit is "no limit" for that period: the row is not built.
 
 A period-map (or constant) limit whose value is ``inf`` (``-inf`` for a lower limit) in a period has no row for that
-(entity, period); before, ``co2_max_period = inf`` was a free row (−inf, inf), a margin of ``-inf`` a free row, and
+(entity, period); before, ``co2_max_annual = inf`` was a free row (−inf, inf), a margin of ``-inf`` a free row, and
 a huge finite stand-in such as 1e18 reached the LP as a right-hand side.  The criterion, in single, rolling and
 stochastic solves:
 
@@ -123,7 +123,7 @@ def test_dispatch_limits_without_a_limit_in_one_period(tmp_path_factory, rolling
             return b64_map({"p2020": infinite if no_limit else finite, "p2025": finite})
 
         return (ROLLING if rolling else TWO_PERIODS) + NON_SYNC + [
-            ["group", "co2_limit", "co2_max_period", limit(INF, 1.0e9)],
+            ["group", "co2_limit", "co2_max_annual", limit(INF, 1.0e9)],
             ["flowGroup", FLOW_GROUP, "max_cumulative_flow", limit(INF, 1.0e6)],
             ["flowGroup", FLOW_GROUP, "min_cumulative_flow", limit(-INF, -1.0e6)],
             ["flowGroup", FLOW_GROUP, "max_instant_flow", _instant_time_map(INF if no_limit else 1.0e5, 1.0e5)],
@@ -135,36 +135,36 @@ def test_dispatch_limits_without_a_limit_in_one_period(tmp_path_factory, rolling
                    entities=FLOW_ENTITIES) for no_limit in (True, False))
     assert len(a) > 2 if rolling else len(a) == 1
     _assert_lp_minus(a, b, (
-        "co2_max_period[co2_limit,p2020]", f"maxCumulative_flow_period[{FLOW_GROUP},p2020]",
+        "co2_max_annual[co2_limit,p2020]", f"maxCumulative_flow_period[{FLOW_GROUP},p2020]",
         f"minCumulative_flow_period[{FLOW_GROUP},p2020]", f"maxInstant_flow[{FLOW_GROUP},p2020,t0005]",
         f"maxInstant_flow[{FLOW_GROUP},p2025,t0005]", f"process_constraint_greater_than[{FLOOR},p2020,",
         "non_sync_constraint[electricity,p2020,"), ("vq_non_synchronous[electricity,p2020,",))
 
 
 def test_a_constant_without_a_limit_has_no_row(tmp_path_factory) -> None:
-    """A constant inf sets no limit in any period: no co2_max_period row (before: a free row), neither the row of the
+    """A constant inf sets no limit in any period: no co2_max_annual row (before: a free row), neither the row of the
     solve total nor of the period for max_cumulative_flow, no row of a less_than constraint."""
     a, b = (_steps(tmp_path_factory, f"inf_constant_{no_limit}", [
-        ["group", "co2_limit", "co2_max_period", b64(INF if no_limit else 1.0e9)],
+        ["group", "co2_limit", "co2_max_annual", b64(INF if no_limit else 1.0e9)],
         ["flowGroup", FLOW_GROUP, "max_cumulative_flow", b64(INF if no_limit else 1.0e6)],
         ["constraint", FLOOR, "sense", b64("less_than")],
         ["constraint", FLOOR, "constant", b64(INF if no_limit else 1.0e6)]], DISPATCH_CHAIN,
         entities=FLOW_ENTITIES) for no_limit in (True, False))
-    _assert_lp_minus(a, b, ("co2_max_period[", "maxCumulative_flow_solve[", "maxCumulative_flow_period[",
+    _assert_lp_minus(a, b, ("co2_max_annual[", "maxCumulative_flow_solve[", "maxCumulative_flow_period[",
                             f"process_constraint_less_than[{FLOOR},"))
 
 
 def test_forecasts_inherit_no_limit(tmp_path_factory) -> None:
-    """The stochastic 2-day dispatch: the branch periods inherit the inf of co2_max_period and the -inf of
+    """The stochastic 2-day dispatch: the branch periods inherit the inf of co2_max_annual and the -inf of
     min_instant_flow in period1, so no forecast has a cap row or a minimum flow row."""
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None],
                 ["flowGroup", "fg", None], ["flowGroup__unit__node", ["fg", "gas_plant", "demand_node"], None]]
     a, b = (_steps(tmp_path_factory, f"inf_stochastic_{no_limit}", [
-        ["commodity", "gas", "co2_content", b64(0.2)], ["group", "co2_limit", "co2_method", b64("period")],
-        ["group", "co2_limit", "co2_max_period", b64_map({"period1": INF if no_limit else 1.0e9})],
+        ["commodity", "gas", "co2_content", b64(0.2)], ["group", "co2_limit", "co2_method", b64("annual")],
+        ["group", "co2_limit", "co2_max_annual", b64_map({"period1": INF if no_limit else 1.0e9})],
         ["flowGroup", "fg", "min_instant_flow", b64_map({"period1": -INF if no_limit else -1.0e5})]], STOCH_CHAIN,
         entities=entities, fixture_json=STOCH_JSON) for no_limit in (True, False))
-    _assert_lp_minus(a, b, ("co2_max_period[", "minInstant_flow["))
+    _assert_lp_minus(a, b, ("co2_max_annual[", "minInstant_flow["))
 
 
 @pytest.mark.parametrize(("sense", "value"), [("equal", INF), ("greater_than", INF), ("less_than", -INF)])
@@ -204,7 +204,7 @@ def test_investment_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
                                                            "p2030": 100.0, "p2035": 100.0})],
                 ["group", "wind_coal", "invest_method", b64("invest_period")],
                 ["group", "wind_coal", "invest_max_period", limit(INF, 1.0e5, 1.0e5)],
-                ["group", "co2_limit", "co2_max_period",
+                ["group", "co2_limit", "co2_max_annual",
                  b64_map({d: INF if no_limit and d == "p2025" else 1.0e9 for d in YEARS})],
                 ["group", "capacity_margin", "capacity_margin_absolute", limit(-INF, -1.0e3, 100.0)]]
 
@@ -213,7 +213,7 @@ def test_investment_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
     bound = f"maxInvest_var_bound[{PLANT},p2020]"
     _assert_lp_minus(a, b, (
         f"maxInvest_entity_period_p[{PLANT},p2020]", "maxInvestGroup_entity_period_p[wind_coal,p2020]",
-        "co2_max_period[co2_limit,p2025]", "capacityMargin[capacity_margin,p2020,"),
+        "co2_max_annual[co2_limit,p2025]", "capacityMargin[capacity_margin,p2020,"),
         ("vq_capacity_margin[capacity_margin,p2020]",), apart=(bound,))
     assert _bound_mw(a, bound) == pytest.approx(500.0 + 1.0e6, rel=1e-9)
     assert _bound_mw(b, bound) == pytest.approx(500.0 + 300.0, rel=1e-9)
@@ -254,7 +254,7 @@ def test_cumulative_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
 
 
 @pytest.mark.parametrize(("cls", "ent", "param", "value", "chain"), [
-    ("group", "co2_limit", "co2_max_period", -INF, CO2_CHAIN),
+    ("group", "co2_limit", "co2_max_annual", -INF, CO2_CHAIN),
     ("group", "electricity", "inertia_limit", INF, ["init", "west", "coal", "wind", "inertia"]),
 ])
 def test_opposite_infinity_is_an_error(tmp_path_factory, cls, ent, param, value, chain) -> None:
@@ -263,18 +263,18 @@ def test_opposite_infinity_is_an_error(tmp_path_factory, cls, ent, param, value,
 
 
 def test_huge_finite_limit_warns_once_and_is_kept(tmp_path_factory, coded_log) -> None:
-    """co2_max_period = 1e15 in p2020 of a rolling solve: one warning (not one per roll) naming the group, the
+    """co2_max_annual = 1e15 in p2020 of a rolling solve: one warning (not one per roll) naming the group, the
     parameter, the period and the value, suggesting inf; the p2020 cap rows keep a finite upper bound of that size
     (the value is used as given, not dropped)."""
     steps = _steps(tmp_path_factory, "inf_huge",
-                   ROLLING + [["group", "co2_limit", "co2_max_period", b64_map({"p2020": 1.0e15, "p2025": 1.0e9})]],
+                   ROLLING + [["group", "co2_limit", "co2_max_annual", b64_map({"p2020": 1.0e15, "p2025": 1.0e9})]],
                    CO2_CHAIN)
     out = coded_log()
-    msg = "Warning: limit has a very large value (numerically unstable) ('group co2_limit, co2_max_period') [W-0514]"
+    msg = "Warning: limit has a very large value (numerically unstable) ('group co2_limit, co2_max_annual') [W-0514]"
     assert out.count(msg) == 1, out[-2000:]
-    assert "W-0514 group co2_limit, co2_max_period: p2020 (1e+15)" in out
+    assert "W-0514 group co2_limit, co2_max_annual: p2020 (1e+15)" in out
     rows, _ = lp_by_name(list(steps.values())[0].flex_data)
-    caps = [ub for r, (_lb, ub, _c) in rows.items() if r.startswith("co2_max_period[co2_limit,p2020]")]
+    caps = [ub for r, (_lb, ub, _c) in rows.items() if r.startswith("co2_max_annual[co2_limit,p2020]")]
     assert caps and all(math.isfinite(ub) and ub > 1.0e14 for ub in caps)
 
 

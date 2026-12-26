@@ -11,7 +11,7 @@ import re
 
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS
+from flextool.engine.preprocess._co2_methods import CO2_MAX_ANNUAL_METHODS, CO2_MAX_CUMULATIVE_METHODS
 from flextool import run_warnings
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
@@ -124,8 +124,8 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     * a switched-on limit that is 0 throughout (W-0112, log only): the limit applies as given.  A 0 among other
       values is a period or time step without a requirement and is not reported.  A switched-on limit without a value
       is an error (``_limits.missing_limits``);
-    * ``co2_max_period`` / ``co2_max_total`` (any value, 0 included: a cap of 0 is a limit) on a group without a
-      ``co2_method`` value, whose default has no period / total cap: the limit is ignored.  An explicit
+    * ``co2_max_annual`` / ``co2_max_cumulative`` (any value, 0 included: a cap of 0 is a limit) on a group without a
+      ``co2_method`` value, whose default has no annual / cumulative cap: the limit is ignored.  An explicit
       ``co2_method`` without that cap is a choice and is not reported.  The reverse (a capping method without
       the value) is an error of the parameter read (``params/_direct.require_co2_cap_values``).
     """
@@ -147,8 +147,8 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name="co2_method")
                if pv["type"] is not None}
-    for limit, capping, kind in (("co2_max_period", CO2_MAX_PERIOD_METHODS, "period"),
-                                 ("co2_max_total", CO2_MAX_TOTAL_METHODS, "total")):
+    for limit, capping, kind in (("co2_max_annual", CO2_MAX_ANNUAL_METHODS, "annual"),
+                                 ("co2_max_cumulative", CO2_MAX_CUMULATIVE_METHODS, "cumulative")):
         for g, alt in sorted(_explicit_value_alternatives(db, "group", limit).items()):
             if g in methods:
                 continue    # an explicit co2_method: a choice

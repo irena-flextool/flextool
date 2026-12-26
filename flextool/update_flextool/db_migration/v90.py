@@ -9,8 +9,10 @@ further change of the same release is a row in a table or a part of its own.  No
 by ``db_migration``.
 
 ``commodity.price_ladder_cumulative`` takes a ladder per period too (:data:`V90_TYPES`), and its quantity is one total
-over the periods that a scenario solves: results change, marker ``cumulative_ladder_one_total``.  ``group.co2_max_total``
+over the periods that a scenario solves: results change, marker ``cumulative_ladder_one_total``.  The cumulative CO2 limit
 takes a period map too, the total up to the end of each period.
+
+New names of parameters and choices: :mod:`.v90_names`.
 
 The descriptions (:data:`V90_TEXTS`) follow the input checks: a 0 is a value, a cumulative maximum and a switched-on
 group limit must be given, ``rolling_duration`` is above 0."""
@@ -26,6 +28,7 @@ from flextool.update_flextool.db_migration.common import (
     numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker, _v77_union_types
+from flextool.update_flextool.db_migration.v90_names import rename_v90
 
 _PRE_BUILT = "constraint_cumulative_pre_built_capacity_coeff"
 _TO_PERIOD_TIME = ("float", "1d_map", "2d_map")
@@ -51,7 +54,7 @@ V90_TYPES: dict[tuple[str, str], tuple[str, ...]] = {
     ("unit__inputNode", "other_operational_cost"): _TO_STOCHASTIC,
     ("unit__outputNode", "other_operational_cost"): _TO_STOCHASTIC,
     ("commodity", "price_ladder_cumulative"): ("2d_map", "3d_map"),
-    ("group", "co2_max_total"): ("float", "1d_map"),
+    ("group", "co2_max_cumulative"): ("float", "1d_map"),
 }
 
 #: The behaviour-change marker of the cumulative price ladders (W-0657): the quantity is one total.
@@ -179,18 +182,6 @@ V90_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
         "- Per period, it is the total **up to its end**.\n"
         "- `inf` means no limit.\n"
         "- Index: tier, value: price and quantity, optionally under period."),
-    ("group", "co2_max_total"): (
-        "[tCO2] Largest CO2 emissions of the group over the whole model horizon.\n"
-        "- **Works only** with a `co2_method` that has `total`.\n"
-        "- Each period counts its annual emissions times its **`years_represented`**.\n"
-        "- Rolling solves and chains **pass the remaining budget** on (`co2_max_nested_method`).\n"
-        "- Constant.",
-        "[tCO2] Largest CO2 emissions of the group over all the periods that the scenario solves.\n"
-        "- **Works only** with a `co2_method` that has `total`.\n"
-        "- Each period counts its annual emissions times its **`years_represented`**.\n"
-        "- Solves **share** the limit by years, and what is unused moves on.\n"
-        "- Per period, it is the total **up to its end**, and `inf` means no limit there.\n"
-        "- Constant or period."),
     ("solve", "rolling_duration"): _bullet(
         "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n",
         "", "- A value must be **above 0**.\n", "- Constant."),
@@ -237,15 +228,17 @@ def _v90_ladder_marker(db) -> None:
 
 
 def _migrate_v90_schema_batch(db) -> None:
-    """All schema changes of database version 89 -> 90, committed at the end: the value types (:func:`_v90_types`) and
+    """All schema changes of database version 89 -> 90, committed at the end: the new names
+    (:func:`~.v90_names.rename_v90`, first: the other parts know the new ones), the value types (:func:`_v90_types`) and
     the parameter groups (:func:`_v90_groups`) of the shipped schema, the descriptions of the limits and the cumulative
     price ladder (:data:`V90_TEXTS`) and the marker of that ladder (:func:`_v90_ladder_marker`).  Idempotent.
 
     The types come last: when an earlier step of the same migration created the definition, spinedb_api puts its first
     type list back at the next update of another field (``price_ladder_cumulative``, a database older than 40)."""
+    rename_v90(db)
     _v90_groups(db)
     _replace_text_pairs(db, V90_TEXTS)
     _v90_types(db)
     _v90_ladder_marker(db)
-    _commit_step(db, "v90: value types and parameter groups of an upgraded database as in the shipped schema; "
+    _commit_step(db, "v90: new names; value types and parameter groups of an upgraded database as in the shipped schema; "
                      "descriptions of the limits and the cumulative price ladder")

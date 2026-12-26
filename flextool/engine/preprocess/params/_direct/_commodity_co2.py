@@ -19,7 +19,7 @@ from flextool.engine.input._param_shapes import (
 )
 from flextool.engine.input._limit_coverage import PeriodNeed, require_period_coverage
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_PERIOD_METHOD
+from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_ANNUAL_METHOD
 from flextool.engine.preprocess.params._direct._common import _gate_needed, _names_with_method, _entity_scalar_explicit
 
 if TYPE_CHECKING:
@@ -55,7 +55,7 @@ def p_commodity_unitsize_from_source(source: "InputSource") -> Param | None:
 
 
 # ---------------------------------------------------------------------------
-# §1.4 — CO2: group price + period cap
+# §1.4 — CO2: group price + annual cap
 
 def p_co2_price_from_source(source: "InputSource",
                              period_filter: pl.DataFrame | None = None,
@@ -74,12 +74,12 @@ def p_co2_price_from_source(source: "InputSource",
     return broadcast_to_period_time(resolved, "g", period_filter)
 
 
-def p_co2_max_period_from_source(source: "InputSource",
+def p_co2_max_annual_from_source(source: "InputSource",
                                   period_filter: pl.DataFrame | None = None,
                                   *,
                                   need_periods: "PeriodNeed | None" = None,
                                   ) -> Param | None:
-    """``group.co2_max_period`` → ``Param(("g", "d"))``.
+    """``group.co2_max_annual`` → ``Param(("g", "d"))``.
 
     Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period].  CSV path keys this off
@@ -91,17 +91,17 @@ def p_co2_max_period_from_source(source: "InputSource",
     Param unconditionally — the consumer decides whether to wire it.
 
     A group whose ``co2_method`` caps the emissions per period must give
-    ``co2_max_period`` (:func:`require_co2_cap_values`), and its period map
+    ``co2_max_annual`` (:func:`require_co2_cap_values`), and its period map
     must cover ``need_periods`` (the solve's periods;
     :func:`require_period_coverage`): either gap would otherwise be a cap of 0.
     """
-    require_co2_cap_values(source, "co2_max_period", _CO2_MAX_PERIOD_METHOD)
+    require_co2_cap_values(source, "co2_max_annual", _CO2_MAX_ANNUAL_METHOD)
     resolved = resolve_param_shape(
-        source, "group", "co2_max_period", period_filter=period_filter)
-    active = (_names_with_method(source, "group", "co2_method", _CO2_MAX_PERIOD_METHOD)
+        source, "group", "co2_max_annual", period_filter=period_filter)
+    active = (_names_with_method(source, "group", "co2_method", _CO2_MAX_ANNUAL_METHOD)
               if _gate_needed(need_periods, resolved) else None)
     return require_period_coverage(
-        resolved, "g", period_filter, entity_class="group", parameter_name="co2_max_period",
+        resolved, "g", period_filter, entity_class="group", parameter_name="co2_max_annual",
         need_periods=need_periods, active=active, limit_side="upper")
 
 
@@ -109,7 +109,7 @@ def require_co2_cap_values(source: "InputSource", parameter_name: str, methods: 
     """Raise :class:`FlexToolConfigError` naming every group whose ``co2_method`` is one of ``methods``
     but which gives no ``parameter_name`` (neither a constant nor a map).
 
-    Without the check such a group gets a CO2 cap of 0 in every period (``co2_max_period``) or a
+    Without the check such a group gets a CO2 cap of 0 in every period (``co2_max_annual``) or a
     developer error when no group gives a value at all.
     """
     gated = _names_with_method(source, "group", "co2_method", methods)

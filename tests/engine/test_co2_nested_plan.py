@@ -11,15 +11,15 @@ node ``fuel`` (commodity with ``co2_content`` 1 t/MWh), 100 CUR/MWh; group ``cg`
 10000 CUR/MWh, so each roll burns all the CO2 it may.  ``up``: single solve over the 96 h, contains ``disp``, hands
 plans for p1.  ``disp``: rolling, horizon 30 h, jump 24 h.  s = 96/8760 (1/s = 91.25), y = 1.
 
-A1 ``co2_max_period`` 21900 t/a (240 t): ``up`` burns 240 t in t1-48 (P(30) ∈ [114, 210], P(48) = 240).  Roll 0
+A1 ``co2_max_annual`` 21900 t/a (240 t): ``up`` burns 240 t in t1-48 (P(30) ∈ [114, 210], P(48) = 240).  Roll 0
   may burn P(30) by t30, so it realises at least P(30) − 42 ≥ 72 t; roll 1 may burn 240 − r0 ≤ 168 = the need in
   t25-48: realised 240 t.  evenly_over_time: 240·30/96 = 75 by t30, 240·54/96 = 135 by t54: 135 t.
-A2 ``co2_max_period`` 32850 t/a (360 t): ``up`` is unique, P(h) = 7·min(h, 48), unused allowance M = 360 − 336 = 24.
+A2 ``co2_max_annual`` 32850 t/a (360 t): ``up`` is unique, P(h) = 7·min(h, 48), unused allowance M = 360 − 336 = 24.
   Roll 0 quota 210 + 24·30/96 = 217.5 t (row RHS 217.5·91.25 = 19846.875), roll 1 quota 336 + 24·54/96 = 349.5 t
   (RHS (349.5 − 168)·91.25 = 16561.875): gas 336 t.  evenly_over_time: 112.5 by t30, 202.5 by t54: 202.5 t.
     A stochastic ``disp`` that forks at the start of p2 (p2 like p1): each forecast period's row in roll 0 ends at
     the forecast's last step u0006, limit 42 + 24·6/96 = 43.5 t.
-A3 two periods p1 (as above) and p2 (availability 1.0: no need), ``co2_max_total`` 21900 t represented (240 t).
+A3 two periods p1 (as above) and p2 (availability 1.0: no need), ``co2_max_cumulative`` 21900 t represented (240 t).
   ``up`` burns 240 t in p1; the lower realises 240 t in p1.  evenly_over_time: 240·(54/96)/2 = 67.5 t.
     With ``disp`` over p1 only, the plan exempts it from seeing every period (``up`` does): 240 t.
 A4 three levels: a representative-period solve ``inv`` without ``plans_to_lower_solve_periods`` contains ``up``, which
@@ -98,7 +98,7 @@ def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: f
                                           **({u: (0.2 if stochastic_p2 and i < 48 else 1.0)
                                               for i, u in enumerate(_steps("u"))} if second_period else {})},
                                          "time")),
-        ("group", "cg", "co2_method", "period" if cap_total is None else "total"),
+        ("group", "cg", "co2_method", "annual" if cap_total is None else "cumulative"),
         ("group", "cg", "co2_max_nested_method", method),
         ("solve", "disp", "solve_mode", "rolling_window"),
         ("solve", "disp", "rolling_solve_horizon", 102.0 if stochastic_p2 else 30.0),
@@ -108,9 +108,9 @@ def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: f
         ("solve", "disp", "realized_periods", api.Array(lower)),
     ]
     if cap_total is None:
-        values.append(("group", "cg", "co2_max_period", cap_period))
+        values.append(("group", "cg", "co2_max_annual", cap_period))
     else:
-        values.append(("group", "cg", "co2_max_total", cap_total))
+        values.append(("group", "cg", "co2_max_cumulative", cap_total))
     top = "disp"
     if shape in ("nested", "three"):
         entities.append(("solve", "up"))
@@ -184,7 +184,7 @@ def _gas(steps) -> float:
 
 
 def _quota(roll, total: bool = False) -> dict:
-    param = getattr(roll.flex_data, "p_co2_plan_quota_total" if total else "p_co2_plan_quota_period")
+    param = getattr(roll.flex_data, "p_co2_plan_quota_cumulative" if total else "p_co2_plan_quota_annual")
     if param is None:
         return {}
     frame = param.frame.with_columns([pl.col(c).cast(pl.Utf8) for c in param.frame.columns if c != "value"])
@@ -193,10 +193,10 @@ def _quota(roll, total: bool = False) -> dict:
 
 
 def _period_rhs(roll, period: str = "p1") -> float:
-    """The right-hand side of the roll's co2_max_period row of (cg, period), from the roll's own data."""
-    from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
+    """The right-hand side of the roll's co2_max_annual row of (cg, period), from the roll's own data."""
+    from flextool.engine.model.core._co2 import _co2_annual_cap_with_carry
 
-    frame = _co2_period_cap_with_carry(roll.flex_data).frame
+    frame = _co2_annual_cap_with_carry(roll.flex_data).frame
     frame = frame.with_columns(pl.col("g").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
     return float(frame.filter((pl.col("g") == "cg") & (pl.col("d") == period))["value"][0])
 
@@ -257,7 +257,7 @@ def test_total_cap_evenly_over_time(tmp_path_factory):
 
 
 def test_total_cap_of_a_lower_solve_without_every_period(tmp_path_factory):
-    """A3 with ``disp`` over p1 only: its co2_max_total follows ``up``'s plan: 240 t."""
+    """A3 with ``disp`` over p1 only: its co2_max_cumulative follows ``up``'s plan: 240 t."""
     assert _gas(_run(tmp_path_factory, cap_total=21900.0, second_period=True,
                      lower_periods=["p1"])) == pytest.approx(240.0, abs=TOL)
 
@@ -278,7 +278,7 @@ def test_representative_period_upper_refused(tmp_path_factory):
 
 
 def test_representative_period_upper_without_a_cap_in_its_periods(tmp_path_factory):
-    """A5 (a) with co2_max_period inf (no limit in p1): no group is capped in the listed period, so the
+    """A5 (a) with co2_max_annual inf (no limit in p1): no group is capped in the listed period, so the
     representative-period ``inv`` may list it (e.g. for its storage plans); nothing limits the gas: 336 t."""
     assert _gas(_run(tmp_path_factory, shape="rp_direct", rp_plans=True,
                      cap_period=float("inf"))) == pytest.approx(336.0, abs=TOL)

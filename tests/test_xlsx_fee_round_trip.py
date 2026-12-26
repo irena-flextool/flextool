@@ -2,8 +2,8 @@
 constant, a period map, a time map, a period + time map, a tier ladder and a period + tier ladder; and of the four
 flow-group fees (``flowGroup.fee_above_max_cumulative_flow`` ...) in theirs (no time shapes on a cumulative fee), and
 of the profile fees ``fee_above`` / ``fee_below`` of ``unit__node__profile``, ``connection__profile`` and
-``storage__profile`` as constants, period maps and ladders; and of the CO2-cap fees ``group.fee_above_co2_max_period``
-(constant, period map, ladder, period + tier ladder) and ``fee_above_co2_max_total`` (constant, ladder).
+``storage__profile`` as constants, period maps and ladders; and of the CO2-cap fees ``group.fee_above_co2_max_annual``
+(constant, period map, ladder, period + tier ladder) and ``fee_above_co2_max_cumulative`` (constant, ladder).
 
 A fee parameter takes both numbers and ladders (``_param_shapes.LADDER_PARAMS``), so its values are split over two
 kinds of sheet: the numbers go to the class's own constant / periodic / time / multi-index sheets (as
@@ -120,18 +120,18 @@ MULTIDIM_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
 ]
 # (group, parameter, value): every shape each CO2-cap fee takes.
 CO2_CASES: list[tuple[str, str, object]] = [
-    ("g_const", "fee_above_co2_max_period", 100.0),
-    ("g_period", "fee_above_co2_max_period", Map(["p2030", "p2040"], [80.0, 120.0], index_name="period")),
-    ("g_ladder", "fee_above_co2_max_period", _ladder(60.0)),
-    ("g_period_ladder", "fee_above_co2_max_period",
+    ("g_const", "fee_above_co2_max_annual", 100.0),
+    ("g_period", "fee_above_co2_max_annual", Map(["p2030", "p2040"], [80.0, 120.0], index_name="period")),
+    ("g_ladder", "fee_above_co2_max_annual", _ladder(60.0)),
+    ("g_period_ladder", "fee_above_co2_max_annual",
      Map(["p2030", "p2040"], [_ladder(61.0), _ladder(91.0)], index_name="period")),
-    ("g_const", "fee_above_co2_max_total", 70.0),
-    ("g_ladder", "fee_above_co2_max_total", _ladder(65.0)),
+    ("g_const", "fee_above_co2_max_cumulative", 70.0),
+    ("g_ladder", "fee_above_co2_max_cumulative", _ladder(65.0)),
 ]
 _FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL),
                *((cls, f"fee_{side}") for cls in ("unit__node__profile", "connection__profile", "storage__profile")
                  for side in ("above", "below")), *((cls, param) for cls, _b, param, _v in MULTIDIM_CASES),
-               ("group", "fee_above_co2_max_period"), ("group", "fee_above_co2_max_total")}
+               ("group", "fee_above_co2_max_annual"), ("group", "fee_above_co2_max_cumulative")}
 
 
 #: The elements of a multi-dimensional entity, made with it.
@@ -270,7 +270,7 @@ def test_ladder_sheets_are_named_after_their_class(exported) -> None:
     assert {f"{base}_fee_{side}" for base in ("unit_node_profile", "connection_profile", "storage_profile")
             for side in ("above", "below")} <= names
     # The CO2-cap ladder sheets keep their <class>_<parameter> names (30 and 29 characters).
-    assert {"group_fee_above_co2_max_period", "group_fee_above_co2_max_total"} <= names
+    assert {"group_fee_above_co2_max_annual", "group_fee_above_co2_max_cumul"} <= names
 
 
 def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:

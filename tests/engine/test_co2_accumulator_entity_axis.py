@@ -7,8 +7,8 @@ axis ``p``.  The accumulator prefers ``p_all_entity_unitsize`` and
 used to ``.select(pl.col("p"))`` unconditionally — which raised
 ``ColumnNotFoundError: unable to find column "p"; valid columns:
 ["e","value"]`` for every model that actually reaches this code path
-(an active ``co2_method=total`` cap on a rolling solve).  No shipped
-fixture used ``co2_method=total``, so the bug was latent from the v4
+(an active ``co2_method=cumulative`` cap on a rolling solve).  No shipped
+fixture used ``co2_method=cumulative``, so the bug was latent from the v4
 root until a real production model exercised it.
 
 This test crafts the minimal frames that drive the emission branch and
@@ -90,7 +90,7 @@ def _flex_data(*, unitsize_axis: str) -> SimpleNamespace:
     fd.p_process_source_conversion_flow_coeff = None
     fd.p_process_sink_conversion_flow_coeff = None
     fd.group_node = pl.DataFrame({"g": ["cap_grp"], "n": ["coal_node"]})
-    # co2_max_total's weight of a realized tonne: years_represented / period_share = 5 / 0.25 = 20.
+    # co2_max_cumulative's weight of a realized tonne: years_represented / period_share = 5 / 0.25 = 20.
     fd.p_period_share = Param(("d",), pl.DataFrame({"d": ["p1"], "value": [0.25]}))
     fd.p_years_represented_d = Param(("d",), pl.DataFrame({"d": ["p1"], "value": [5.0]}))
 
@@ -111,7 +111,7 @@ def _flex_data(*, unitsize_axis: str) -> SimpleNamespace:
 def _provider() -> _Provider:
     return _Provider({
         "input/group__co2_method": pl.DataFrame(
-            {"group": ["cap_grp"], "co2_method": ["total"]}
+            {"group": ["cap_grp"], "co2_method": ["cumulative"]}
         ),
         "solve_data/commodity_node_co2": pl.DataFrame(
             {"commodity": ["coal"], "node": ["coal_node"]}
@@ -134,10 +134,10 @@ def _v_flow() -> pl.DataFrame:
 #   content * value * us * dur * rpw
 #   = 100 * 10 * 5 * 2 * 1 = 10000.0 tonnes
 # (co2_content is already CO2 tons per MWh, docs/reference/commodities.md -- no further unit conversion; a
-# stray /1000 here used to undercount a thousandfold against what the LP's own co2_max_period /
-# co2_max_total / co2_price_eff rows count directly, #38.)
+# stray /1000 here used to undercount a thousandfold against what the LP's own co2_max_annual /
+# co2_max_cumulative / co2_price_eff rows count directly, #38.)
 _EXPECTED_TONNES = 10000.0
-# In co2_max_total's units: 10000 t · years_represented 5 / period_share 0.25.
+# In co2_max_cumulative's units: 10000 t · years_represented 5 / period_share 0.25.
 _EXPECTED_REPRESENTED = 200000.0
 
 
@@ -182,7 +182,7 @@ def test_accumulator_carries_prior_cumulative(tmp_path) -> None:
 
 def test_accumulator_prior_without_represented_stays_unknown(tmp_path) -> None:
     """Earlier tonnes without a represented value (a period the realizing solve had no period share for) leave the
-    co2_max_total-weighted sum unknown (null) instead of counting them as 0 or as raw tonnes."""
+    co2_max_cumulative-weighted sum unknown (null) instead of counting them as 0 or as raw tonnes."""
     prior = pl.DataFrame({"group": ["cap_grp"], "period": ["p1"], "value": [3.5], "represented": [None]},
                          schema_overrides={"represented": pl.Float64})
     own = co2_realized_increment(_flex_data(unitsize_axis="e"), _Sol(_v_flow()), work_folder=tmp_path,

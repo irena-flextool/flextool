@@ -643,7 +643,7 @@ def test_co2_accumulator_counts_every_step_of_a_coarse_flow(tmp_path) -> None:
         process_coarse_step=pl.DataFrame({"p": ["u1"] * 3, "d": ["p1"] * 3, "b_first": ["t1"] * 3, "t": steps,
                                           "w": [1.0 / 3.0] * 3}))
     provider = _Provider({
-        "input/group__co2_method": pl.DataFrame({"group": ["cap_grp"], "co2_method": ["total"]}),
+        "input/group__co2_method": pl.DataFrame({"group": ["cap_grp"], "co2_method": ["cumulative"]}),
         "solve_data/commodity_node_co2": pl.DataFrame({"commodity": ["coal"], "node": ["coal_node"]})})
 
     def flows(ts):

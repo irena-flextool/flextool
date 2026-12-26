@@ -38,7 +38,7 @@ from flextool.engine.model.core._invest import (
     _eq_retired_existing,
 )
 from flextool.engine.model.core._conversion import _eq_conversion, _eq_conversion_piecewise, _eq_min_input_share
-from flextool.engine.model.core._co2 import _eq_co2_max_period, _eq_co2_max_total
+from flextool.engine.model.core._co2 import _eq_co2_max_annual, _eq_co2_max_cumulative
 from flextool.engine.model.core._co2 import objective_terms as _obj_co2_fees
 from flextool.engine.model.core._user_constraints import _eq_user_constraints, _obj_user_constraint_fees
 from flextool.engine.model.core._storage_state import (
@@ -150,8 +150,8 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_conversion,
         _eq_conversion_piecewise,
         _eq_min_input_share,
-        _eq_co2_max_period,
-        _eq_co2_max_total,
+        _eq_co2_max_annual,
+        _eq_co2_max_cumulative,
         _eq_user_constraints,
         _eq_max_state,
         _eq_state_profiles,

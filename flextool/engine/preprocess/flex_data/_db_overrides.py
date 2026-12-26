@@ -328,7 +328,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # The lineage frames come from the same ``apply_lineage_frames`` call
         # single solves make (it does not touch ``period_in_use_set``): without
         # ``d_leaf`` the per-path families (cumulative ladder tier cap,
-        # co2_max_total, cumulative flow limits, invest totals) pooled every
+        # co2_max_cumulative, cumulative flow limits, invest totals) pooled every
         # forecast of a roll into one row.  A roll without a fan gets a single
         # ``__anchor`` leaf, so its rows stay the legacy ones.
         #

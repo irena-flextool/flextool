@@ -55,7 +55,7 @@ def _entity_class_members(provider: "object | None", set_name: str) -> set[str]:
     return set(frame.to_series(0).cast(pl.Utf8).to_list())
 
 
-def write_v_dual_co2_max_total(
+def write_v_dual_co2_max_cumulative(
     h: "highspy.Highs",
     *,
     solve_name: str,
@@ -65,22 +65,22 @@ def write_v_dual_co2_max_total(
     row_names_cache: "Sequence[str] | None" = None,
     row_dual: "object | None" = None,
 ) -> "Path | None":
-    """Write ``v_dual_co2_max_total__{solve}.parquet``: per realized period (row) and group (column) the dual of one more
-    tonne of ``co2_max_total`` for that period, in the unit of the objective per represented tonne.
+    """Write ``v_dual_co2_max_cumulative__{solve}.parquet``: per realized period (row) and group (column) the dual of one more
+    tonne of ``co2_max_cumulative`` for that period, in the unit of the objective per represented tonne.
 
-    The rows of the cap are ``co2_max_total[g, D]`` and, in a stochastic solve with several scenario paths,
-    ``co2_max_total_path[g, D, leaf]``: a total from the start of the run to the end of period D; and the same with
+    The rows of the cap are ``co2_max_cumulative[g, D]`` and, in a stochastic solve with several scenario paths,
+    ``co2_max_cumulative_path[g, D, leaf]``: a total from the start of the run to the end of period D; and the same with
     ``_realized`` over the hours that the solve realizes itself.  A tonne emitted (and realized) in period d
     counts in the row of every total that ends at d or later, on every path (each path's dual carries its branch
     weight), so its dual is the sum of those rows'.  0 for a group without such a row in this solve.  No file without a
-    group with a total cap, or in a solve that realizes no period."""
-    capped = getattr(flex_data, "group_co2_max_total", None)
+    group with a cumulative cap, or in a solve that realizes no period."""
+    capped = getattr(flex_data, "group_co2_max_cumulative", None)
     periods = _load_canonical_d_order(solve_name, flex_data=flex_data)
     if capped is None or capped.height == 0 or not periods:
         return None
     place = {(g, d): k for k, (g, d) in enumerate(flex_data.co2_period_order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows())}
     price = {(d, g): 0.0 for d in periods for g in sorted(capped["g"].cast(pl.Utf8).unique())}
-    for name, columns in ((f"co2_max_total{rows}{path}", ("group", "last", *leaf)) for rows in ("", "_realized")
+    for name, columns in ((f"co2_max_cumulative{rows}{path}", ("group", "last", *leaf)) for rows in ("", "_realized")
                           for path, leaf in (("", ()), ("_path", ("leaf",)))):
         duals = extract_variable(h, name, columns, solve_name=solve_name, has_time=False, has_period=False, source="row_dual",
                                  value_scale=_resolve_inv_scale_the_objective(scale_the_objective=scale_the_objective),
@@ -92,7 +92,7 @@ def write_v_dual_co2_max_total(
     frame = pd.Series(price).unstack().reindex(periods)
     frame.index = pd.MultiIndex.from_product([[solve_name], periods], names=["solve", "period"])
     frame.columns.name = "group"
-    path = Path(output_dir) / f"v_dual_co2_max_total__{solve_name}.parquet"
+    path = Path(output_dir) / f"v_dual_co2_max_cumulative__{solve_name}.parquet"
     write_lean_parquet(frame, path)
     return path
 

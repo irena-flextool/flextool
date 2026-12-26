@@ -2,7 +2,7 @@
 
 A roll that holds a period in part writes the constraint's row for the part of the period reached by the end of its
 horizon, less what earlier rolls and solves realized (``model/core/_user_constraints._eq_user_constraints_period_total``,
-the pattern of ``co2_max_period`` and the flow groups' cumulative limits).  This module measures a solve's part of that
+the pattern of ``co2_max_annual`` and the flow groups' cumulative limits).  This module measures a solve's part of that
 history: per (constraint, period) over the solve's realized steps (``flex_data.realized_dispatch``)
 
     value = Σ_t sd·tw·X[cn,d,t],   hours = Σ_t sd·tw

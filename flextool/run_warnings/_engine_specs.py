@@ -1219,11 +1219,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0655",
-        message="emissions above co2_max_total: {tonnes} t CO2 by the end of {period}, limit {limit} t",
-        title="CO2 emissions above the total cap at the end of the run",
+        message="emissions above co2_max_cumulative: {tonnes} t CO2 by the end of {period}, limit {limit} t",
+        title="CO2 emissions above the cumulative cap at the end of the run",
         topic=_SOLVES,
         body=(
-            "The run emitted more CO2 than the group's `co2_max_total` allows. The line gives the tonnes of all represented "
+            "The run emitted more CO2 than the group's `co2_max_cumulative` allows. The line gives the tonnes of all represented "
             "years up to the end of the period of the limit. Each solve keeps to its part of the limit, so this happens when "
             "the limit is negative (net removal) and the scenario's solves do not realize all the periods that they hold: "
             "each removes the part of its own time.\n\n"
@@ -1237,7 +1237,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Compliance fee 0 on a CO2 cap",
         topic=_INPUTS,
         body=(
-            "The group has `fee_above_co2_max_period` or `fee_above_co2_max_total` 0 (as a constant, or as an "
+            "The group has `fee_above_co2_max_annual` or `fee_above_co2_max_cumulative` 0 (as a constant, or as an "
             "unlimited ladder tier). Emitting above the cap costs nothing, so the cap no longer limits anything there. "
             "The warning is printed once per run; the debug log names the fee.\n\n"
             "**How to fix:** give the fee the price of an excess tonne (e.g. the excess-emission penalty), or leave "

@@ -104,7 +104,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "p_connection_susceptance", "p_pdt_varCost_source", "p_pdt_varCost_sink", "p_pdt_varCost_process",
     # start-up input draws (STARTUP_FIELDS): their nodes are the unit's region's or shared (_validate_startup_nodes)
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",
-    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_total",
+    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_cumulative",
 )
 
 _BY_ARC: tuple[str, ...] = (
@@ -143,13 +143,13 @@ _BY_ENTITY: tuple[str, ...] = (
 
 _BY_GROUP: tuple[str, ...] = (
     # CO2 price / cap groups (their capped and priced flows are arc rows below)
-    "p_co2_price", "group_co2_max_period", "p_co2_max_period", "group_d_co2_capped", "group_co2_max_total",
-    "p_co2_max_total", "co2_period_order", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented",
+    "p_co2_price", "group_co2_max_annual", "p_co2_max_annual", "group_d_co2_capped", "group_co2_max_cumulative",
+    "p_co2_max_cumulative", "co2_period_order", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented",
     "p_co2_own_realized_represented", "p_co2_cum_rounding_tonnes", "p_co2_cum_rounding_represented",
-    "p_co2_plan_quota_period", "p_co2_plan_above_period", "p_co2_plan_rounding_period", "p_co2_plan_quota_total",
-    "p_co2_plan_quota_realized", "p_co2_plan_above_total", "p_co2_plan_rounding_total",
-    "p_co2_fee_above_max_period", "p_co2_fee_above_max_period_quantity",
-    "p_co2_fee_above_max_total", "p_co2_fee_above_max_total_quantity",
+    "p_co2_plan_quota_annual", "p_co2_plan_above_annual", "p_co2_plan_rounding_annual", "p_co2_plan_quota_cumulative",
+    "p_co2_plan_quota_realized", "p_co2_plan_above_cumulative", "p_co2_plan_rounding_cumulative",
+    "p_co2_fee_above_max_annual", "p_co2_fee_above_max_annual_quantity",
+    "p_co2_fee_above_max_cumulative", "p_co2_fee_above_max_cumulative_quantity",
     # group investment / retirement / cumulative-capacity limits
     "g_invest_total", "g_divest_total", "g_invest_cumulative", "g_invest_period", "g_divest_period",
     "p_group_invest_max_period", "p_group_invest_min_period", "p_group_retire_max_period",
@@ -234,8 +234,8 @@ def _rules() -> dict[str, Rule]:
     add(CONSTRAINT_FLOW_TERMS, (("p", ARC), ("cn", CONSTRAINT)))
     # CO2 terms of flows: (p, source, sink, c, g)
     add(("flow_from_co2_priced", "flow_from_co2_priced_noEff", "flow_to_co2_priced", "flow_from_co2_capped",
-         "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_total",
-         "flow_from_co2_capped_total_noEff", "flow_to_co2_capped_total"), (("p", ARC), ("g", GROUP)))
+         "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_cumulative",
+         "flow_from_co2_capped_cumulative_noEff", "flow_to_co2_capped_cumulative"), (("p", ARC), ("g", GROUP)))
     # reserve providers: (p, r, ud, n, …)
     add(("prundt", "process_reserve_upDown_node_active", "process_reserve_upDown_node_increase_reserve_ratio",
          "process_reserve_upDown_node_large_failure_ratio", "p_process_reserve_upDown_node_reliability",

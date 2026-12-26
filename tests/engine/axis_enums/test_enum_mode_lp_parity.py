@@ -15,7 +15,7 @@ Each of these fixtures crashed in Enum mode before its site was fixed:
 * ``invest_limits`` — minInvest_entity_period and the group per-period invest rows (entity-union vs process);
 * ``stoch_t0_commit`` — non_anticipativity_online: the forecast star's period labels on the branch axis;
 * ``ramp_roll_span`` — maxOnline's carried-step anti join (a Utf8 cast against the Enum steps);
-* ``co2_period_total`` — the co2_max_total cap's arc / CO2-node join;
+* ``co2_period_total`` — the co2_max_cumulative cap's arc / CO2-node join;
 * ``coal_co2_limit`` — the rolling CO2 accumulator's concat of producers (node vs entity-union Enum);
 * ``test_a_lot`` — the rolling CO2 accumulator's attribution of arc endpoints to groups;
 * ``nested_fix_quantity`` — the fix-quantity handoff's unitsize frame (Utf8 literal vs node Enum);

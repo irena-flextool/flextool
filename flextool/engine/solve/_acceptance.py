@@ -249,11 +249,11 @@ _LADDER_HINT = (
 )
 
 
-#: Added to the hint when the model has a cap on the total CO2 emissions (a row of ``co2_max_total``).
-_CO2_TOTAL_HINT = (
-    "The CO2 cap co2_max_total is such a constraint: a roll, or one of several solves, may use only its share of the cap. "
+#: Added to the hint when the model has a cap on the cumulative CO2 emissions (a row of ``co2_max_cumulative``).
+_CO2_CUMULATIVE_HINT = (
+    "The CO2 cap co2_max_cumulative is such a constraint: a roll, or one of several solves, may use only its share of the cap. "
     "CO2 removal that another solve would realize gives it no more room. "
-    "Give the cap per period, or one solve all the periods, or the cap a fee_above_co2_max_total."
+    "Give the cap per period, or one solve all the periods, or the cap a fee_above_co2_max_cumulative."
 )
 
 
@@ -262,8 +262,8 @@ def _failure_message(solve_name: str, status: str, sol: "Solution") -> str:
     hint = _FAILURE_HINTS.get(status)
     if hint and "v_trade" in getattr(sol, "_vars", {}):
         hint = f"{hint} {_LADDER_HINT}"
-    if hint and any(row.startswith("co2_max_total") for row in getattr(sol, "row_names", None) or ()):
-        hint = f"{hint} {_CO2_TOTAL_HINT}"
+    if hint and any(row.startswith("co2_max_cumulative") for row in getattr(sol, "row_names", None) or ()):
+        hint = f"{hint} {_CO2_CUMULATIVE_HINT}"
     return f"solve for {solve_name} {_FAILURE_MESSAGES[status]}" + (f". {hint}" if hint else "")
 
 

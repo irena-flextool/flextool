@@ -39,7 +39,7 @@ in brackets; keep the item if the training needs another choice.
 
 **Fees and price variants**
 - `connection__profile`, `storage__profile`, `unit__node__profile`: `fee_above`, `fee_below`
-- `group`: `fee_above_co2_max_period`, `fee_above_co2_max_total`
+- `group`: `fee_above_co2_max_annual`, `fee_above_co2_max_cumulative`
 - `commodity`: `price_method` [price], `price_ladder_annual`, `price_ladder_cumulative`; list `price_method`
 - `storage`: `other_operational_cost_method` [discharge_only]; list `other_operational_cost_methods`
 

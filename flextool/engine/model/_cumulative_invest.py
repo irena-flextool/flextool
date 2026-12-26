@@ -1019,7 +1019,7 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
 
     # r[d] = (years_represented[d] / period_share[d]), normalised to 1.0 at its own maximum, so
     # equal periods (tw=1, one years_represented per period) give r=1 and the row stays
-    # byte-identical to the legacy unweighted-hours measure (co2_max_total uses the same ratio,
+    # byte-identical to the legacy unweighted-hours measure (co2_max_cumulative uses the same ratio,
     # without the normalisation it does not need: its RHS is per-g already, this one isn't).
     ratio = (d.p_years_represented_d.frame.rename({"value": "years"})
              .join(d.p_period_share.frame.rename({"value": "share"}), on="d", how="inner")

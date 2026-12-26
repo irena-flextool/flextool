@@ -1581,10 +1581,10 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_speee, y_gxbxe]
           legend: shared
-  'CO2 period limited shadow price':
+  'CO2 annual limit shadow price':
     group: 5
     order: 4
-    co2_price_period_d_g:
+    co2_price_annual_d_g:
       default:
         variant: p
         map_dimensions_for_plots: [d_g, s_b]
@@ -1598,7 +1598,7 @@ plots:
   'CO2 cumulative limit shadow price':
     group: 5
     order: 5
-    co2_price_total_d_g:
+    co2_price_cumulative_d_g:
       default:
         variant: p
         map_dimensions_for_plots: [d_g, s_b]
@@ -2654,8 +2654,8 @@ rename:
   market_imbalance_online_dt_e: [market_imbalance_online__dt, true]
   market_imbalance_flow_dt_eee: [market_imbalance_flow__dt, true]
   market_imbalance_reserve_dt_eppe: [market_imbalance_reserve__dt, true]
-  co2_price_period_d_g: [group_CO2_price_period__d, true]
-  co2_price_total_d_g: [group_CO2_price_total__d, true]
+  co2_price_annual_d_g: [group_CO2_price_annual__d, true]
+  co2_price_cumulative_d_g: [group_CO2_price_cumulative__d, true]
   node_d_ep: [node__d, true]
   node_dt_ep: [node__dt, true]
   node_ramp_envelope_dt_ep: [node_ramp_envelope__dt, true]

@@ -110,17 +110,17 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [CO2 ton per MWh] Constant.
     ('co2_max_nested_method', 'group'): QuantityType.DIMENSIONLESS,
     # [choice] How a rolling solve splits the group's CO2 limits over its rolls: evenly_over_time, cap_from_upper_level.
-    ('co2_max_period', 'group'): QuantityType.EMISSION_MASS,
+    ('co2_max_annual', 'group'): QuantityType.EMISSION_MASS,
     # [tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus...
-    ('co2_max_total', 'group'): QuantityType.EMISSION_MASS,
+    ('co2_max_cumulative', 'group'): QuantityType.EMISSION_MASS,
     # [tCO2] Largest CO2 emissions over the whole model horizon. Each period counts its annual emissions times its years_represented. Rolling solv...
     ('co2_method', 'group'): QuantityType.DIMENSIONLESS,
-    # Choice of the CO2 method: none, price, period, total, price_period, price_total, period_total, price_period_total
+    # Choice of the CO2 method: none, price, annual, cumulative and their combinations
     ('co2_price', 'group'): QuantityType.PRICE_PER_MASS,
     # [CUR/ton] CO2 price for a group of nodes. Constant, period or time.
     # Compliance fees of the CO2 caps [CUR/tCO2] (a ladder's tier quantities in tCO2/a or tCO2).
-    ('fee_above_co2_max_period', 'group'): QuantityType.PRICE_PER_MASS,
-    ('fee_above_co2_max_total', 'group'): QuantityType.PRICE_PER_MASS,
+    ('fee_above_co2_max_annual', 'group'): QuantityType.PRICE_PER_MASS,
+    ('fee_above_co2_max_cumulative', 'group'): QuantityType.PRICE_PER_MASS,
     ('construction_lead_time', 'connection'): QuantityType.DURATION,
     # [years] Construction lead time: capacity ordered in a period becomes available this many years later (snapped to a period boundary). Constant or period.
     ('construction_lead_time', 'node'): QuantityType.DURATION,

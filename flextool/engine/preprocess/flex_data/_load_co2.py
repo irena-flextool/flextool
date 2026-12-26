@@ -88,14 +88,14 @@ def _load_startup_inputs(inp: Path, sd: Path, dt: pl.DataFrame, pss: "pl.DataFra
 
 def _startup_co2_sets(inp: Path, sd: Path, startup_pn: "pl.DataFrame | None", *,
                       provider: "object | None" = None) -> dict:
-    """``startup_from_co2_priced`` / ``_capped`` / ``_capped_total`` (p, n, c, g), Utf8: the start-up input nodes
-    ``startup_pn`` (p, n) at a node of a CO2-priced / co2_max_period / co2_max_total group that carries a
+    """``startup_from_co2_priced`` / ``_capped`` / ``_capped_cumulative`` (p, n, c, g), Utf8: the start-up input nodes
+    ``startup_pn`` (p, n) at a node of a CO2-priced / co2_max_annual / co2_max_cumulative group that carries a
     CO2-bearing commodity c (the gcn sets of :func:`_load_co2_price` / :func:`_load_co2_cap` /
-    :func:`_load_co2_cap_total`).  Built apart from those loaders' arc gates, so a group whose only emitter is a
-    start-up draw is still priced and capped.  The total-cap set is filtered to the groups with a cap value by
+    :func:`_load_co2_cap_cumulative`).  Built apart from those loaders' arc gates, so a group whose only emitter is a
+    start-up draw is still priced and capped.  The cumulative-cap set is filtered to the groups with a cap value by
     the caller."""
     out = {"startup_from_co2_priced": None, "startup_from_co2_capped": None,
-           "startup_from_co2_capped_total": None}
+           "startup_from_co2_capped_cumulative": None}
     if startup_pn is None or startup_pn.height == 0:
         return out
     if not (_provider_has(provider, "solve_data/commodity_node_co2", sd / "commodity_node_co2.csv")
@@ -107,8 +107,8 @@ def _startup_co2_sets(inp: Path, sd: Path, startup_pn: "pl.DataFrame | None", *,
     g_node = g_node.select(pl.col("group").cast(pl.Utf8).alias("g"), pl.col("node").cast(pl.Utf8).alias("n"))
     pn = startup_pn.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8))
     for field, key in (("startup_from_co2_priced", "group_co2_price"),
-                       ("startup_from_co2_capped", "group_co2_max_period"),
-                       ("startup_from_co2_capped_total", "group_co2_max_total")):
+                       ("startup_from_co2_capped", "group_co2_max_annual"),
+                       ("startup_from_co2_capped_cumulative", "group_co2_max_cumulative")):
         if not _provider_has(provider, f"solve_data/{key}", sd / f"{key}.csv"):
             continue
         groups = _provider_read(provider, f"solve_data/{key}", sd / f"{key}.csv")
@@ -199,10 +199,10 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     rows stay on without an emitting arc."""
     if pss_eff is None and pss_noEff is None and not startup_emitters:
         return (None, None, None, None, None)
-    p = sd / "group_co2_max_period.csv"
-    if not _provider_has(provider, "solve_data/group_co2_max_period", p):
+    p = sd / "group_co2_max_annual.csv"
+    if not _provider_has(provider, "solve_data/group_co2_max_annual", p):
         return (None, None, None, None, None)
-    g_max = _provider_read(provider, "solve_data/group_co2_max_period", p).pipe(rename_to_axis, {"group":"g"})
+    g_max = _provider_read(provider, "solve_data/group_co2_max_annual", p).pipe(rename_to_axis, {"group":"g"})
     if g_max.height == 0:
         return (None, None, None, None, None)
     cn_co2 = _provider_read(provider, "solve_data/commodity_node_co2",
@@ -226,7 +226,7 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
             .select("p","source","sink","c","g"))
         if flow_to_co2_capped.height == 0:
             flow_to_co2_capped = None
-    # The .mod's co2_max_period sums emissions over (p, source, sink)
+    # The .mod's co2_max_annual sums emissions over (p, source, sink)
     # for processes whose source is a CO2-priced node — but with
     # different formulae for eff vs noEff.  eff is multiplied by
     # ``pdtProcess_slope[p, d, t]`` (the conversion-efficiency factor);
@@ -234,7 +234,7 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # therefore split the set into two and handle each leg separately
     # — using a single combined set with the eff-style slope multiplier
     # would over-count noEff processes' emissions (e.g. coal_chp's
-    # slope=1.111 inflates its CO2 by ~11%, breaking co2_max_period
+    # slope=1.111 inflates its CO2 by ~11%, breaking co2_max_annual
     # parity on multi-period fixtures with non-trivial CHP shares).
     flow_from_co2_capped_eff = None
     flow_from_co2_capped_noEff = None
@@ -254,7 +254,7 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     if (flow_from_co2_capped_eff is None and flow_from_co2_capped_noEff is None and flow_to_co2_capped is None
             and not startup_emitters):
         return (None, None, None, None, None)
-    # ``p_co2_max_period`` comes from ``params._direct`` (``p_co2_max_period_from_source``).
+    # ``p_co2_max_annual`` comes from ``params._direct`` (``p_co2_max_annual_from_source``).
     # The solve's periods in dt order (a plain unique() returns them in an order that changes from run to run).
     period = dt.select("d").unique(maintain_order=True)
     return (g_max, flow_from_co2_capped_eff, flow_from_co2_capped_noEff,
@@ -289,37 +289,36 @@ def _co2_capped_emitter_arcs(groups: pl.DataFrame, inp: Path, sd: Path, pss_eff:
     return gcn, flows[0], flows[1]
 
 
-def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
+def _load_co2_cap_cumulative(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
                           pss_noEff: pl.DataFrame | None = None,
                           *,
                           pss: pl.DataFrame | None = None,
                           provider: "object | None" = None,
                           startup_emitters: bool = False):
-    """Sibling of :func:`_load_co2_cap` for the multi-period total cap.
+    """Sibling of :func:`_load_co2_cap` for the cumulative cap.
 
-    Mirrors the period-cap topology (``group_co2_max_period.csv`` → eff /
+    Mirrors the annual-cap topology (``group_co2_max_annual.csv`` → eff /
     noEff (p, source, sink, c, g) frames) but the gate set comes from
-    ``solve_data/group_co2_max_total.csv`` (groups whose ``group__co2_method``
-    is ``total`` / ``price_total`` / ``period_total`` — already projected
-    by :func:`_leaf_sets.write_co2_method_sets`).  The cap value
+    ``solve_data/group_co2_max_cumulative.csv`` (groups whose ``group__co2_method``
+    has the cumulative cap — already projected by :func:`_leaf_sets.write_co2_method_sets`).  The cap value
     is read from the canonical ``solve_data/pdGroup.csv`` slice
-    (``param == 'co2_max_total'``); flextool preprocessing broadcasts the
+    (``param == 'co2_max_cumulative'``); flextool preprocessing broadcasts the
     Spine scalar across periods, so we collapse to one row per group by
     taking the maximum (all rows carry the same value when authored as
     a scalar).
 
-    Returns a 5-tuple (g_max_total, flow_eff, flow_noEff, p_co2_max_total,
-    flow_to_co2_capped_total) — the last is the (#19) removal credit:
+    Returns a 5-tuple (g_max_cumulative, flow_eff, flow_noEff, p_co2_max_cumulative,
+    flow_to_co2_capped_cumulative) — the last is the (#19) removal credit:
     sink-side flow into the same capped group's node(s), unsplit (no slope).
-    ``startup_emitters``: a start-up draw emits in a total-capped group (:func:`_startup_co2_sets`), so the cap
+    ``startup_emitters``: a start-up draw emits in a cumulatively capped group (:func:`_startup_co2_sets`), so the cap
     row stays on without an emitting arc.
     """
     if pss_eff is None and pss_noEff is None and not startup_emitters:
         return (None, None, None, None, None)
-    p = sd / "group_co2_max_total.csv"
-    if not _provider_has(provider, "solve_data/group_co2_max_total", p):
+    p = sd / "group_co2_max_cumulative.csv"
+    if not _provider_has(provider, "solve_data/group_co2_max_cumulative", p):
         return (None, None, None, None, None)
-    g_max = _provider_read(provider, "solve_data/group_co2_max_total", p).pipe(rename_to_axis, {"group": "g"})
+    g_max = _provider_read(provider, "solve_data/group_co2_max_cumulative", p).pipe(rename_to_axis, {"group": "g"})
     if g_max.height == 0:
         return (None, None, None, None, None)
     gcn, flow_eff, flow_noEff = _co2_capped_emitter_arcs(g_max, inp, sd, pss_eff, pss_noEff, provider=provider)
@@ -328,27 +327,27 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # (#19) Removal credit — same cap group's node(s), unsplit, no slope
     # (mirrors flow_to_co2_capped).  A group that can only remove CO2 keeps
     # its cap: below 0 it asks for net removal.
-    flow_to_co2_capped_total = None
+    flow_to_co2_capped_cumulative = None
     if pss is not None and pss.height > 0:
         rem = (join_aligned(pss.select("p", "source", "sink"), gcn, left_on="sink", right_on="n")
             .select("p", "source", "sink", "c", "g"))
         if rem.height > 0:
-            flow_to_co2_capped_total = rem
-    if flow_eff is None and flow_noEff is None and flow_to_co2_capped_total is None and not startup_emitters:
+            flow_to_co2_capped_cumulative = rem
+    if flow_eff is None and flow_noEff is None and flow_to_co2_capped_cumulative is None and not startup_emitters:
         return (None, None, None, None, None)
-    # Read the cap value from pdGroup.csv (param='co2_max_total').  Legacy
+    # Read the cap value from pdGroup.csv (param='co2_max_cumulative').  Legacy
     # preprocessing writes one row per (group, period) by broadcasting the
     # Spine scalar; we collapse via max() per group (all per-period rows
     # share the same value when authored as a scalar).  pdGroup writes 0 for
     # a group without a value, but only the gate set g_max is kept, and a
-    # total-method group must have a value (require_co2_cap_values), so a 0
+    # group with a cumulative method must have a value (require_co2_cap_values), so a 0
     # here is a cap of 0, a limit like any other.
     p_cap = None
     pdg = sd / "pdGroup.csv"
     if _provider_has(provider, "solve_data/pdGroup", pdg):
         df = _provider_read(provider, "solve_data/pdGroup", pdg)
         if df.height > 0 and {"group", "param", "value"}.issubset(df.columns):
-            sliced = (df.filter(pl.col("param") == "co2_max_total")
+            sliced = (df.filter(pl.col("param") == "co2_max_cumulative")
                         .pipe(rename_to_axis, {"group": "g"})
                         .with_columns(pl.col("value").cast(pl.Float64,
                                                             strict=False))
@@ -360,7 +359,7 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
                 p_cap = Param(("g",), sliced.select("g", "value"))
     if p_cap is None:
         # Without a cap there's nothing to bind — bail out so the
-        # consumer leaves ``has_co2_cap_total`` false.
+        # consumer leaves ``has_co2_cap_cumulative`` false.
         return (None, None, None, None, None)
     # Restrict the gate set to groups that actually carry a cap value.
     cap_groups = p_cap.frame.select("g")
@@ -373,11 +372,11 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
         flow_noEff = flow_noEff.join(cap_groups, on="g", how="inner")
         if flow_noEff.height == 0:
             flow_noEff = None
-    if flow_to_co2_capped_total is not None:
-        flow_to_co2_capped_total = flow_to_co2_capped_total.join(
+    if flow_to_co2_capped_cumulative is not None:
+        flow_to_co2_capped_cumulative = flow_to_co2_capped_cumulative.join(
             cap_groups, on="g", how="inner")
-        if flow_to_co2_capped_total.height == 0:
-            flow_to_co2_capped_total = None
-    if flow_eff is None and flow_noEff is None and flow_to_co2_capped_total is None and not startup_emitters:
+        if flow_to_co2_capped_cumulative.height == 0:
+            flow_to_co2_capped_cumulative = None
+    if flow_eff is None and flow_noEff is None and flow_to_co2_capped_cumulative is None and not startup_emitters:
         return (None, None, None, None, None)
-    return (g_max, flow_eff, flow_noEff, p_cap, flow_to_co2_capped_total)
+    return (g_max, flow_eff, flow_noEff, p_cap, flow_to_co2_capped_cumulative)

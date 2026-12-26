@@ -1,8 +1,8 @@
 """Two solves that realize the same hours of a period with differently aggregated steps count those hours once.
 
 The model of ``tests/model/test_co2_cap_fees._spec``: 1 h steps t01-t04 in one period p1 of 4 h, 1 year, demand 1 MW,
-``coal_u`` burns coal (10 CUR/MWh, 1 t/MWh), ``clean`` costs 40 CUR/MWh.  ``co2g`` has ``co2_max_period`` 2190 t/a
-(1 t over the 4 h) with ``fee_above_co2_max_period`` 20: coal with the fee (30) is cheaper than clean (40), so coal
+``coal_u`` burns coal (10 CUR/MWh, 1 t/MWh), ``clean`` costs 40 CUR/MWh.  ``co2g`` has ``co2_max_annual`` 2190 t/a
+(1 t over the 4 h) with ``fee_above_co2_max_annual`` 20: coal with the fee (30) is cheaper than clean (40), so coal
 runs in every hour and every tonne above the allowance pays 20.
 
 The chain ``s1`` → ``s2``: ``s1`` realizes all of p1 in hourly steps; ``s2`` realizes t03-t04 as one 2 h step
@@ -39,7 +39,7 @@ from tests.model.test_co2_cap_fees import FACTOR, _annual_line, _coal, _costs, _
 pmap = scm.pmap
 pytestmark = pytest.mark.solver
 
-CAPS = [("co2_max_period", b64(2190.0)), ("fee_above_co2_max_period", b64(20.0))]
+CAPS = [("co2_max_annual", b64(2190.0)), ("fee_above_co2_max_annual", b64(20.0))]
 
 
 def _chain(spec: dict, *, s1_rolling: bool = False, s2_start: str = "t03", s2_hours: float = 2.0,
@@ -85,7 +85,7 @@ def test_later_coarse_step_takes_the_hours_it_covers(tmp_path, monkeypatch):
     assert _coal(s2) == pytest.approx([1.0], abs=1e-9)   # one 2 h step at 1 MW
     carried = totals["s1"][K.HANDOFF_CUMULATIVE_CO2].select("period", "value", "represented").rows()
     assert carried == [("p1", pytest.approx(2.0, abs=1e-9), pytest.approx(2.0 * FACTOR, rel=1e-9))]
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 period cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "CO2 annual cap")
     assert settled["deviation"].to_list() == pytest.approx([3.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([60.0], abs=1e-7)
     out = tmp_path / "out"

@@ -368,9 +368,9 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
 def co2_duals(par, s, v, r, debug):
     """CO2 emission-cap shadow prices in Currency / tCO2 (positive = cost).
 
-    Units: the polars ``co2_max_period`` / ``co2_max_total`` constraints
+    Units: the polars ``co2_max_annual`` / ``co2_max_cumulative`` constraints
     (``model/core/``) carry the cap RHS in **raw tonnes** (input
-    ``co2_max_period`` is ``[tCO2]``) against a tonnes LHS
+    ``co2_max_annual`` is ``[tCO2]``) against a tonnes LHS
     (``v_flow·unitsize·p_co2_content``), so the raw dual is already
     **Δobj / Δ(tonnes) = Currency/tCO2** — there is NO ÷1000.  (The legacy
     ``.mod`` divided both sides by 1000 and the dual needed a ÷1000 to undo
@@ -387,9 +387,9 @@ def co2_duals(par, s, v, r, debug):
     The cumulative (total) cap has no single period to un-discount against
     (it spans all periods in the sum, each weighted by the years it
     represents), so it is reported in NPV currency per horizon tonne (same
-    convention as investment duals).  ``v.dual_co2_max_total`` gives per period
+    convention as investment duals).  ``v.dual_co2_max_cumulative`` gives per period
     what one more tonne of the budget for that period is worth, in every path of a
-    stochastic solve (``write_v_dual_co2_max_total``, item 183), in the solves that
+    stochastic solve (``write_v_dual_co2_max_cumulative``, item 183), in the solves that
     realized the period.
     """
     import pandas as pd
@@ -397,23 +397,23 @@ def co2_duals(par, s, v, r, debug):
     results = []
     periods = s.d_realized_period
 
-    # Period-limited shadow price: (period × group) in nominal Currency/tCO2
-    if not v.dual_co2_max_period.empty:
-        co2_period_price = (-v.dual_co2_max_period).astype(float)
-        co2_period_price = co2_period_price.div(
-            par.inflation_factor_operations_solve.reindex(co2_period_price.index), axis=0
+    # Shadow price of the annual cap: (period × group) in nominal Currency/tCO2
+    if not v.dual_co2_max_annual.empty:
+        annual_price = (-v.dual_co2_max_annual).astype(float)
+        annual_price = annual_price.div(
+            par.inflation_factor_operations_solve.reindex(annual_price.index), axis=0
         )
         # The raw dual of a forecast-branch period carries that branch's probability; normal outputs hold
         # realized periods only, whose branch weight is 1, so the dual needs no un-weighting.
-        co2_period_price.columns.name = 'group'
-        co2_period_price.index.name = 'period'
-        results.append((co2_period_price, 'co2_price_period_d_g'))
+        annual_price.columns.name = 'group'
+        annual_price.index.name = 'period'
+        results.append((annual_price, 'co2_price_annual_d_g'))
 
     # Cumulative limit shadow price: (period × group), kept in NPV currency (no single period to un-discount against).
-    if not v.dual_co2_max_total.empty:
-        co2_total_price = (-v.dual_co2_max_total).astype(float).reindex(pd.Index(periods, name='period'))
-        co2_total_price.columns.name = 'group'
-        results.append((co2_total_price, 'co2_price_total_d_g'))
+    if not v.dual_co2_max_cumulative.empty:
+        cumulative_price = (-v.dual_co2_max_cumulative).astype(float).reindex(pd.Index(periods, name='period'))
+        cumulative_price.columns.name = 'group'
+        results.append((cumulative_price, 'co2_price_cumulative_d_g'))
 
     return results
 
@@ -556,7 +556,7 @@ def slack_variables(par, s, v, r, debug):
 
 
 #: The parameters of ``group_co2_plan_dt_gp``, in column order (engine.output._co2_plan).
-CO2_PLAN_PARAMETERS = ("planned", "realised", "limit", "limit_total")
+CO2_PLAN_PARAMETERS = ("planned", "realised", "limit", "limit_cumulative")
 
 
 def co2_plan(par, s, v, r, debug):
@@ -564,7 +564,7 @@ def co2_plan(par, s, v, r, debug):
     *cap_from_upper_level*, ``group_co2_plan_dt_gp``, tonnes): rows (solve, period, time), columns (group, parameter):
     ``planned`` the upper solve's cumulative CO2 of the period at the end of each step, ``realised`` the cumulative
     realised CO2 of the period at each realised step, ``limit`` what a roll may have emitted in the period by its
-    horizon end (at that step), ``limit_total`` the same for ``co2_max_total`` (represented tonnes).  Each solve
+    horizon end (at that step), ``limit_cumulative`` the same for ``co2_max_cumulative`` (represented tonnes).  Each solve
     keeps its own rows.  Nothing without such a group."""
     report = getattr(v, "co2_plan_report", None)
     if report is None or report.height == 0:

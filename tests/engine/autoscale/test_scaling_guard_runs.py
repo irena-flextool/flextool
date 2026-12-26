@@ -4,7 +4,7 @@ Each case appends one alternative to scenario ``coal_co2_limit`` (one solve, ``y
 period p2020, 48 hourly steps; ``tests/highs.opt`` sets the primal tolerance to 1e-8, so the window is
 [1e-7, 1e10] and 17 decades fit):
 
-* ``co2_max_period`` of group ``co2_limit`` set to a finite placeholder (1e18 …).  The smallest
+* ``co2_max_annual`` of group ``co2_limit`` set to a finite placeholder (1e18 …).  The smallest
   meaningful limit is ``maxFlow`` of coal_plant (existing 1 × availability 1 = 1).
 * the rolling cases split the solve into two 24 h rolls and give coal_plant an availability of 1 in roll 1
   and ``a`` in roll 2, so roll 2's smallest limit is ``a``.
@@ -59,7 +59,7 @@ def _scenario_db(root: Path, name: str, values: list) -> str:
 
 
 def _co2(value: float) -> list:
-    return ["group", "co2_limit", "co2_max_period", _map("period", {"p2020": value})]
+    return ["group", "co2_limit", "co2_max_annual", _map("period", {"p2020": value})]
 
 
 def _rolling(roll2_availability: float) -> list:
@@ -153,7 +153,7 @@ def test_error_stops_before_any_solver_runs(dbs, tmp_path, monkeypatch):
     text = str(exc.value)
     for part in (f"Solve {SOLVE} cannot be scaled", "span 18.0 decades", "(1 … 1e+18)", "at most 17 fit",
                  "primal feasibility tolerance 1e-08, solver options",
-                 "Largest:  1e+18 (model units) in co2_max_period (constraint right-hand side) at "
+                 "Largest:  1e+18 (model units) in co2_max_annual (constraint right-hand side) at "
                  "g=co2_limit, d=p2020", 'a stand-in for "no limit"? Use inf',
                  "Smallest: 1 (model units) in maxFlow (constraint right-hand side)",
                  "p=coal_plant, source=coal_market, sink=west, d=p2020",
@@ -163,7 +163,7 @@ def test_error_stops_before_any_solver_runs(dbs, tmp_path, monkeypatch):
     # The pre-solve report is written before the stop.
     tree = _yaml(tmp_path)
     assert tree["guard"]["verdict"] == "error"
-    assert tree["guard"]["findings"]["bound_rhs"]["entries"]["max"][0]["family"] == "co2_max_period"
+    assert tree["guard"]["findings"]["bound_rhs"]["entries"]["max"][0]["family"] == "co2_max_annual"
 
 
 def test_guard_that_cannot_run_says_so_once(dbs, tmp_path, monkeypatch, coded_log):

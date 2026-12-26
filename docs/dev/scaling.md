@@ -96,7 +96,7 @@ option already set (`bound_source: external`) and picks no bound scale of its ow
 ## The scaling guard
 
 After FlexTool's scaling, some models still have limits too far apart for
-the solver: a period CO2 cap of `1e18` used as "no limit" next to a
+the solver: an annual CO2 cap of `1e18` used as "no limit" next to a
 capacity of `0.5` spans 18 decades, and no single scale lets HiGHS enforce
 the small one while it still reads the large one accurately.  The solve
 would then return a result that silently breaks the small limits (or fail
@@ -115,7 +115,7 @@ basic` (no Layer 2), or in full mode when Layer 2 cannot shrink the value
 ```
 Solve y2030 cannot be scaled into a range the solver handles accurately.
   Limits and bounds span 18.3 decades after FlexTool's scaling (0.5 … 1e+18); at most 17 fit (primal feasibility tolerance 1e-07, HiGHS default).
-  Largest:  1e+18 (model units) in co2_max_period (constraint right-hand side) at g=co2_cap, d=y2030 — a stand-in for "no limit"? Use inf.
+  Largest:  1e+18 (model units) in co2_max_annual (constraint right-hand side) at g=co2_cap, d=y2030 — a stand-in for "no limit"? Use inf.
   Smallest: 0.5 (model units) in maxFlow (constraint right-hand side), 412 values within 10x of it, e.g. at:
       p=..., source=..., sink=..., d=y2030, t=t0001
       ...

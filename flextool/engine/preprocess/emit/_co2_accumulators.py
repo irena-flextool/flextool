@@ -4,7 +4,7 @@ For each realized ``(d, t)`` (``flex_data.realized_dispatch``): the draw from th
 ``co2_content`` (:func:`~flextool.engine.preprocess.emit._commodity_node_draw.commodity_node_draw`: flow × slope on eff
 arcs, min-load section fuel, start-up draws, minus the flow delivered to the node).  No further unit conversion:
 ``co2_content`` is already CO2 tons per MWh (``docs/reference/commodities.md``), the same measure core/'s
-``co2_max_period`` / ``co2_max_total`` / ``co2_price_eff`` rows use directly — an extra ``/1000`` here
+``co2_max_annual`` / ``co2_max_cumulative`` / ``co2_price_eff`` rows use directly — an extra ``/1000`` here
 would silently undercount the carried realized total a thousandfold against what the LP itself counts.
 Attribute to groups via ``group_node``.  The run's realized timeline adds the solves' parts up; a later solve
 reads the total realized before it under ``K.HANDOFF_CUMULATIVE_CO2``.
@@ -36,18 +36,17 @@ def _read_co2_capped_groups(
     work_folder: Path,
     *, provider: "object | None" = None,
 ) -> set[str]:
-    """Active CO2-*capped* groups (``co2_max_period`` or ``co2_max_total``, #38, Q22) from
+    """Active CO2-*capped* groups (``co2_max_annual`` or ``co2_max_cumulative``, #38, Q22) from
     ``input/group__co2_method.csv``.
 
-    Both caps' carried-budget RHS (``_co2_period_cap_with_carry``, ``co2_total_limits`` in
+    Both caps' carried-budget RHS (``_co2_annual_cap_with_carry``, ``co2_cumulative_limits`` in
     ``model/core/``) need this roll's realized tonnes, so the gate is the union of
-    ``_leaf_sets._CO2_MAX_PERIOD_METHOD`` and ``_leaf_sets._CO2_MAX_TOTAL_METHOD`` — every method that
-    carries an actual cap (plain ``price``/``price_period``/``price_total`` excluded: pricing alone has
-    no RHS to carry).  Originally gated on ``_CO2_MAX_TOTAL_METHOD`` alone, which silently dropped every
-    period-only-capped group (``co2_method="period"``, no ``"total"``): the realized carrier came back
-    empty for them every roll, so ``co2_max_period``'s cap re-granted its own fraction-scaled allocation
+    ``_leaf_sets._CO2_MAX_ANNUAL_METHOD`` and ``_leaf_sets._CO2_MAX_CUMULATIVE_METHOD`` — every method that
+    carries an actual cap (plain ``price`` excluded: pricing alone has no RHS to carry).  Originally gated on
+    ``_CO2_MAX_CUMULATIVE_METHOD`` alone, which silently dropped every group with only the annual cap
+    (``co2_method="annual"``): the realized carrier came back empty for them every roll, so ``co2_max_annual``'s cap re-granted its own fraction-scaled allocation
     with nothing subtracted (#38 regression caught by
-    ``test_co2_max_period_rolling.py::test_rolling_without_lookahead_equals_single_solve``).
+    ``test_co2_max_annual_rolling.py::test_rolling_without_lookahead_equals_single_solve``).
 
     Provider-only — returns an empty set if
     the Provider doesn't carry the frame.  Cascade callers always
@@ -59,10 +58,10 @@ def _read_co2_capped_groups(
     if df.height == 0 or {"group", "co2_method"} - set(df.columns):
         return set()
     from flextool.engine.preprocess.emit._leaf_sets import (
-        _CO2_MAX_PERIOD_METHOD,
-        _CO2_MAX_TOTAL_METHOD,
+        _CO2_MAX_ANNUAL_METHOD,
+        _CO2_MAX_CUMULATIVE_METHOD,
     )
-    capped_methods = _CO2_MAX_PERIOD_METHOD | _CO2_MAX_TOTAL_METHOD
+    capped_methods = _CO2_MAX_ANNUAL_METHOD | _CO2_MAX_CUMULATIVE_METHOD
     return set(
         df.filter(pl.col("co2_method").is_in(list(capped_methods)))
         ["group"].cast(pl.Utf8).to_list()
@@ -126,12 +125,12 @@ def co2_realized(flex_data, sol, *, work_folder: Path, provider: "object | None"
     without a capped group or a realized tonne.  The rounding is what the solver's tolerance leaves open in the tonnes
     (:func:`rounding_of`); it adds up over the solves, as each can end that much above what the one before it left.
 
-    ``value`` is the physical tonnes (co2_max_period's carry, divided by the period share there).  ``represented``
-    is the same tonnes in co2_max_total's units: each realized step's tonnes × ``years_represented[d] /
-    period_share[d]`` of THIS (realizing) solve, the weight co2_max_total's LHS gives the step's emissions.  It is
+    ``value`` is the physical tonnes (co2_max_annual's carry, divided by the period share there).  ``represented``
+    is the same tonnes in co2_max_cumulative's units: each realized step's tonnes × ``years_represented[d] /
+    period_share[d]`` of THIS (realizing) solve, the weight co2_max_cumulative's LHS gives the step's emissions.  It is
     computed here because a period finished by an earlier solve of a chain need not be in a later solve's
     ``p_period_share``, and a chained solve can dispatch a period at a different share.  A realized period that THIS
-    solve has no ``p_period_share`` row for gets a null, which co2_max_total refuses (``co2_total_limits``).
+    solve has no ``p_period_share`` row for gets a null, which co2_max_cumulative refuses (``co2_cumulative_limits``).
     ``p_years_represented_d`` absent means 1 year per period (its loader's default).
 
     ``realized_dispatch`` (below) holds no cell of a stochastic fan: the period label (the original period name) has
@@ -217,7 +216,7 @@ def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
 def with_represented(realized: pl.DataFrame, flex_data, value: str = "value") -> pl.DataFrame:
     """``realized`` ``[…, period, <value>]`` plus ``represented`` = value · years_represented[d] / period_share[d] of
     the extracting solve (null where the solve has no period_share row for d): the amount in the units of the limits
-    over the whole run (``co2_max_total``, the cumulative flow-group limits, the cumulative price ladder)."""
+    over the whole run (``co2_max_cumulative``, the cumulative flow-group limits, the cumulative price ladder)."""
     share = _param_frame(getattr(flex_data, "p_period_share", None), "d").select(
         pl.col("d").cast(pl.Utf8).alias("_pk"), pl.col("value").cast(pl.Float64).alias("share"))
     years_p = getattr(flex_data, "p_years_represented_d", None)

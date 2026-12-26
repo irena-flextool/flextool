@@ -7,6 +7,7 @@ from flextool.update_flextool.db_migration.common import (
     _commit_step,
     _detach_list_defaults,
     _later_definition,
+    _not_renamed_later,
     _reused_later,
     _upsert_definition,
     add_new_parameters,
@@ -45,7 +46,8 @@ def _migrate_v15(db) -> None:
         ("unit", "invest_forced"), ("unit", "retire_forced"), ("connection", "invest_forced"),
         ("connection", "retire_forced"), ("node", "invest_forced"), ("node", "retire_forced"))
         if not _reused_later(db, 15, cls, name)])
-    add_parameters_manual(db, [["group", "co2_max_period", "no_method", "co2_methods", "[tCO2] Annualized maximum limit for emitted CO2 in each period."]])
+    add_parameters_manual(db, _not_renamed_later(db, 15, [
+        ["group", "co2_max_period", "no_method", "co2_methods", "[tCO2] Annualized maximum limit for emitted CO2 in each period."]]))
 
 
 def _migrate_v17(db) -> None:

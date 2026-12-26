@@ -326,8 +326,8 @@ def _patch_lossless_market(data: dict) -> dict:
                 ["commodity", "power", "price", 20.0], ["commodity", "power", "co2_content", 0.5],
                 ["commodity", "gas_l", "price_method", "price_ladder_annual"],
                 ["commodity", "gas_l", "price_ladder_annual", ladder],
-                ["group", "co2g", "co2_method", "price_period_total"], ["group", "co2g", "co2_price", 30.0],
-                ["group", "co2g", "co2_max_period", 50000.0], ["group", "co2g", "co2_max_total", 40000.0],
+                ["group", "co2g", "co2_method", "price_annual_cumulative"], ["group", "co2g", "co2_price", 30.0],
+                ["group", "co2g", "co2_max_annual", 50000.0], ["group", "co2g", "co2_max_cumulative", 40000.0],
                 ["profile", "floor", "profile", -0.1], ["connection__profile", ["from_fuel", "floor"], "profile_method", "lower_limit"],
                 *(["connection", line, "transfer_method", "no_losses_no_variable_cost"] for line in lines),
                 *(["connection", line, "existing", 50.0] for line in lines)])

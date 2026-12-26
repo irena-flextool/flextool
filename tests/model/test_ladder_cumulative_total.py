@@ -150,7 +150,7 @@ def _model(ladder: dict, *, periods: dict = PERIODS, years: dict = YEARS, clean:
     """The model above.  *solves* ``(name, periods, {parameter: packed value})``, all in ``model.solves`` but those an
     earlier one contains; *listed_years*: the ``years_represented`` of every solve (default: those of its own
     periods); *extra*: more entities and values."""
-    spec = _spec(caps=[("co2_max_period", b64(1.0, "float"))])
+    spec = _spec(caps=[("co2_max_annual", b64(1.0, "float"))])
     solves = solves or [("st", list(periods), {})]
     steps = [f"t{i:03d}" for i in range(1, max(a + h for a, h in periods.values()))]
     spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group") and e[0] not in ("solve", "timeset")]

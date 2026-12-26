@@ -236,11 +236,11 @@ def test_co2_price_of_the_start_up_input(tmp_path_factory, coal_co2, extra) -> N
 
 
 def test_co2_cap_binds_on_the_start_up_input_alone(tmp_path_factory) -> None:
-    """coal_co2 0 and a co2_max_period of 35 000 t/a on the group: the oil draw is the only emitter, so the cap
+    """coal_co2 0 and a co2_max_annual of 35 000 t/a on the group: the oil draw is the only emitter, so the cap
     allows start-ups of 35 000 / (2190 · 2 · 100 · 0.27) = 0.29596 units (all at t0002, where they serve both
     hours) instead of 0.6."""
-    values = _values(coal_co2=0.0, extra=[["group", "co2g", "co2_method", b64("period")],
-                                          ["group", "co2g", "co2_max_period", b64(35000.0)]])
+    values = _values(coal_co2=0.0, extra=[["group", "co2g", "co2_method", b64("annual")],
+                                          ["group", "co2g", "co2_max_annual", b64(35000.0)]])
     step = _step(tmp_path_factory, "su_co2_cap", values, _entities(CO2_GROUP))
     assert _var(step, "v_startup_linear", "cp") == pytest.approx([0.0, 35000.0 / (ANNUAL * 2 * 100 * 0.27), 0.0, 0.0],
                                                                  abs=1e-7)
@@ -384,8 +384,8 @@ def test_period_map_equals_constant(tmp_path_factory, case) -> None:
 def test_rolling_co2_carry_counts_the_start_up_input(tmp_path_factory) -> None:
     """Rolling solve, 3-h horizon, 2-h jump: the start-up at t0002 is in roll 1's realized part, so the CO2 carried
     into roll 2 for the capped group over coal_n and oil_n is oil 32.4 t + coal 150 MWh · 0.34 = 51 t = 83.4 t."""
-    values = _values(extra=[["group", "co2g", "co2_method", b64("period")],
-                            ["group", "co2g", "co2_max_period", b64(1e9)], *_rolling(3.0, 2.0)])
+    values = _values(extra=[["group", "co2g", "co2_method", b64("annual")],
+                            ["group", "co2g", "co2_max_annual", b64(1e9)], *_rolling(3.0, 2.0)])
     steps, _wf, _scen = _steps(tmp_path_factory, "su_roll_co2", values, _entities(CO2_GROUP))
     rolls = list(steps.values())
     assert len(rolls) == 2
@@ -870,21 +870,21 @@ def test_co2_cap_partition_counts_the_start_up_draws() -> None:
 
 def test_co2_cap_loaders_keep_a_start_up_only_emitter_without_arcs() -> None:
     """With no efficiency arcs at all (pss_eff and pss_noEff None), a start-up draw in a capped group still keeps
-    the cap's groups (_load_co2_cap / _load_co2_cap_total): the early return does not drop it."""
+    the cap's groups (_load_co2_cap / _load_co2_cap_cumulative): the early return does not drop it."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-    from flextool.engine.preprocess.flex_data._load_co2 import _load_co2_cap, _load_co2_cap_total
+    from flextool.engine.preprocess.flex_data._load_co2 import _load_co2_cap, _load_co2_cap_cumulative
 
     prov = FlexDataProvider()
-    prov.put("solve_data/group_co2_max_period", pl.DataFrame({"group": ["co2g"]}))
-    prov.put("solve_data/group_co2_max_total", pl.DataFrame({"group": ["co2g"]}))
+    prov.put("solve_data/group_co2_max_annual", pl.DataFrame({"group": ["co2g"]}))
+    prov.put("solve_data/group_co2_max_cumulative", pl.DataFrame({"group": ["co2g"]}))
     prov.put("solve_data/commodity_node_co2", pl.DataFrame({"commodity": ["oil"], "node": ["oil_n"]}))
     prov.put("input/group__node", pl.DataFrame({"group": ["co2g"], "node": ["oil_n"]}))
-    prov.put("solve_data/pdGroup", pl.DataFrame({"group": ["co2g"], "param": ["co2_max_total"], "value": [5.0]}))
+    prov.put("solve_data/pdGroup", pl.DataFrame({"group": ["co2g"], "param": ["co2_max_cumulative"], "value": [5.0]}))
     dt = pl.DataFrame({"d": ["p2020"], "t": ["t0001"]})
     here = Path(".")
     assert _load_co2_cap(here, here, None, dt, provider=prov)[0] is None
     g_max = _load_co2_cap(here, here, None, dt, provider=prov, startup_emitters=True)[0]
     assert g_max is not None and g_max["g"].to_list() == ["co2g"]
-    assert _load_co2_cap_total(here, here, None, provider=prov)[0] is None
-    total = _load_co2_cap_total(here, here, None, provider=prov, startup_emitters=True)
+    assert _load_co2_cap_cumulative(here, here, None, provider=prov)[0] is None
+    total = _load_co2_cap_cumulative(here, here, None, provider=prov, startup_emitters=True)
     assert total[0]["g"].to_list() == ["co2g"] and total[3] is not None

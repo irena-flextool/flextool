@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from polar_high import Param
 
 from flextool.engine.input._limit_coverage import without_no_limit_rows, PeriodNeed
-from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_TOTAL_METHOD
+from flextool.engine.preprocess.emit._leaf_sets import _CO2_MAX_CUMULATIVE_METHOD
 from flextool.engine.preprocess.params._existing import _construction_lag_configured
 from flextool.engine.preprocess.params._projection import p_ramp_cost_arc_from_source
 from flextool.engine.preprocess.params._direct._common import _periods_of, _filter_param_by_periods
@@ -101,7 +101,7 @@ from flextool.engine.preprocess.params._direct._commodity_co2 import (
     p_co2_content_from_source,
     p_commodity_unitsize_from_source,
     p_co2_price_from_source,
-    p_co2_max_period_from_source,
+    p_co2_max_annual_from_source,
     require_co2_cap_values,
     p_commodity_price_from_source,
     _ladder_split,
@@ -435,17 +435,17 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.p_co2_price = v
     v = _filter_param_by_periods(
-        p_co2_max_period_from_source(source, period_filter=dt, need_periods=need_dispatch), dt)
+        p_co2_max_annual_from_source(source, period_filter=dt, need_periods=need_dispatch), dt)
     if v is not None:
-        flex_data.p_co2_max_period = v
-        # A period with co2_max_period = inf has no cap: its (g, d) leaves the cap's row domain, so neither the
+        flex_data.p_co2_max_annual = v
+        # A period with co2_max_annual = inf has no cap: its (g, d) leaves the cap's row domain, so neither the
         # row nor the rolling carry of that period is built.
         capped = getattr(flex_data, "group_d_co2_capped", None)
         if capped is not None:
             flex_data.group_d_co2_capped = without_no_limit_rows(capped, v, "upper")
-    # co2_max_total: _co2_carry.co2_totals_over_run (over the periods of the run, not of the solve); a total method without
+    # co2_max_cumulative: _co2_carry.co2_totals_over_run (over the periods of the run, not of the solve); a cumulative method without
     # a value would leave the group without its cap.
-    require_co2_cap_values(source, "co2_max_total", _CO2_MAX_TOTAL_METHOD)
+    require_co2_cap_values(source, "co2_max_cumulative", _CO2_MAX_CUMULATIVE_METHOD)
 
     # ─── variable cost (Map period→time) ────────────────────────────────
     # The three per-side helpers below route through the resolver

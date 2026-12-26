@@ -489,7 +489,7 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     # inv, con, pre, cap, us, the v_flow_back term and the existing / carried constants as in process_constraint_*
     # (_eq_user_constraints).
     # One row per period over the period's time-integrated, annualised terms (per year: flows in MWh, units online
-    # in unit-hours, the constant in the constraint's unit per year), the weighting of co2_max_period.  H is the
+    # in unit-hours, the constant in the constraint's unit per year), the weighting of co2_max_annual.  H is the
     # number of hours the period's modelled steps stand for in a year (8760 for a full year, also with
     # representative periods, whose weights are normalised); computed, not 8760, so a roll window or a varying step
     # duration gets its own.  Every capacity term, and the existing / carried capacity constants, are multiplied by
@@ -497,9 +497,9 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     # (flow − 0.3·capacity ≤ 0 caps the annual capacity factor at 0.3).  State terms are rejected by the reader
     # (a state summed over steps is not an energy).  A solve that holds a period in part (a roll, its look-ahead part,
     # a solve of a chain that splits the period) writes the row for the part reached by the end of its horizon, less
-    # what earlier rolls and solves realized (the co2_max_period / cumulative-flow carry): the constant pro rata to
+    # what earlier rolls and solves realized (the co2_max_annual / cumulative-flow carry): the constant pro rata to
     # the hours reached (f), the realized terms R a constant, the capacity terms over the hours of its own steps and of
-    # the realized ones; a priced deviation is per year of the part reached (× f, as co2_max_period).  A whole period
+    # the realized ones; a priced deviation is per year of the part reached (× f, as co2_max_annual).  A whole period
     # without history (f = 1, R = Hr = 0) is the plain row; f, R and Hr enter only where they differ from that, so such
     # a row is unchanged.  Stochastic branch periods are their own d (no
     # probability weight: each forecast meets the limit).  Coarse flows and units online enter through their alias
@@ -754,7 +754,7 @@ def _obj_user_constraint_fees(b: _Build) -> "Expr | None":
     #   wf = p_window_fraction[d] on the _period rows (the share of the period the solve covers: a row of capacity
     #     terms only is built in every roll, so the rolls of a period share its year's fee), f[d] on the _period_total
     #     rows (the share of the period reached by the end of the solve's horizon, f_d_k: its deviation is per year of
-    #     that part, as co2_max_period's)
+    #     that part, as co2_max_annual's)
     # The compliance fee [CUR per unit of the constraint] of each tier of the deviation: per hour on a row per
     # time step (weighted like an operating cost), per year on a per-period row (an annualised period_total row,
     # or a row of capacity terms only), discounted like operations; a stochastic branch period pays it with its

@@ -162,7 +162,7 @@ def test_infeasible_run_writes_both_files(infeasible_db, tmp_path):
 
 @pytest.fixture
 def placeholder_db(tmp_path) -> str:
-    """``coal_co2_limit`` with ``co2_max_period`` 1e18 (a "no limit" placeholder): the limits span 18 decades, more
+    """``coal_co2_limit`` with ``co2_max_annual`` 1e18 (a "no limit" placeholder): the limits span 18 decades, more
     than HiGHS fits before FlexTool's scaling; after Layer 2 they span 13.5 decades, so the guard warns (W-0543) and
     the run solves."""
     from tests.engine.autoscale.test_scaling_guard_runs import _co2, _scenario_db
@@ -192,5 +192,5 @@ def test_the_scaling_guard_report_goes_to_the_run_log_not_the_console(placeholde
     log = (tmp_path / "out" / "output_parquet" / "placeholder_1e18" / RUN_LOG_FILE).read_text(encoding="utf-8")
     report = [line for line in log.splitlines() if line.startswith("W-0543 ")]
     assert report and "decades" in report[0], log[-3000:]
-    assert "co2_max_period" in log
+    assert "co2_max_annual" in log
     assert log.index(coded[0].strip()) < log.index(report[0])

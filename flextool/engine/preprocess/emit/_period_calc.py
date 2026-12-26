@@ -362,7 +362,7 @@ def emit_period_calculated_params(
     # are visited in order, never revisited) only happens once it is fully realised — at that point
     # its frozen p_ladder_cum entry already equals its own complete hours, i.e. its true f_d_k is
     # exactly 1.0.  Fold those periods back in instead of letting them drop out of the domain: the
-    # limits over the whole run (`co2_max_total`, the cumulative price ladder) count the share reached
+    # limits over the whole run (`co2_max_cumulative`, the cumulative price ladder) count the share reached
     # of every period the chain has ever touched (`_co2_carry`), while their realized carry holds what
     # those periods used (#143).
     period_in_use_set = set(period_in_use)

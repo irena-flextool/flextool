@@ -142,7 +142,7 @@ def _values_2day(as_map: bool) -> list:
         ["storage", "hydro_reservoir", "storage_state_reference_value", v(0.4)],
         ["unit", "gas_plant", "availability", gas_avail],
         ["group", "add_stochastics", "co2_price", v(50.0)],
-        ["group", "add_stochastics", "co2_max_period", v(1e6)],
+        ["group", "add_stochastics", "co2_max_annual", v(1e6)],
         ["group", "add_stochastics", "capacity_margin_absolute", v(10.0)],
         ["group", "add_stochastics", "inertia_limit", v(11.0)],
         ["group", "add_stochastics", "non_synchronous_limit", v(0.9)],
@@ -206,7 +206,7 @@ def test_group_period_maps_reach_branches(maps_2day) -> None:
     d = _last(maps_2day).flex_data
     g = {"g": "add_stochastics"}
     _assert_dispatch_periods(d.p_co2_price, 50.0, **g)
-    _assert_dispatch_periods(d.p_co2_max_period, 1e6, **g)
+    _assert_dispatch_periods(d.p_co2_max_annual, 1e6, **g)
     _assert_dispatch_periods(d.pdGroup_capacity_margin, 10.0, **g)
     _assert_dispatch_periods(d.pdtGroup_inertia_limit, 11.0, **g)
     _assert_dispatch_periods(d.pdtGroup_non_synchronous_limit, 0.9, **g)

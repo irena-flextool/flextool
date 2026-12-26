@@ -1,11 +1,11 @@
-"""``co2_max_total`` in a chain whose solves each realize part of one period (items 1042, 1071): the period is as
+"""``co2_max_cumulative`` in a chain whose solves each realize part of one period (items 1042, 1071): the period is as
 long as the run realizes of it, so every hour of it has one weight in every solve and the budget is split by hours;
 the chain's realized emissions equal a single solve's limit.
 
 Model: ``test_flowgroup_cumulative_carry._spec`` with ``chain`` and ``split`` 3: solve ``s1`` holds p1 on t01-t03,
 ``s2`` p1 on t04.  The run realizes the 4 h of p1, so both solves have period share 4 / 8760 (objective factor
 2190).  ``coal_u`` draws coal (1 t CO2 per MWh, price 0) from ``coal_n`` in group ``co2g``; demand 1 MW; coal 10
-EUR/MWh.  ``co2_max_total`` 2190 t: a single solve of p1 on t01-t04 caps E·8760 / 4 ≤ 2190, i.e. 1 t over the 4 h.
+EUR/MWh.  ``co2_max_cumulative`` 2190 t: a single solve of p1 on t01-t04 caps E·8760 / 4 ≤ 2190, i.e. 1 t over the 4 h.
 
 s1 reaches 3/4 of p1: E_1·2190 ≤ 2190·3/4, E_1 ≤ 0.75 t.  s2 reaches the whole period and s1's realized tonnes weigh
 as its own: (E_1 + E_2)·2190 ≤ 2190, E_2 ≤ 1 − E_1.  (Before item 1071 each solve weighed its hours by its own part,
@@ -36,8 +36,8 @@ def _co2_chain(gas_s1: float) -> dict:
         if v[:3] == ["unit", "coal_u", "efficiency"]:
             v[3] = b64(1.0, "float")
     spec["parameter_values"] += [["commodity", "coal", "co2_content", b64(1.0, "float"), "init"],
-                                 ["group", "co2g", "co2_method", b64("total", "str"), "init"],
-                                 ["group", "co2g", "co2_max_total", b64(2190.0, "float"), "init"]]
+                                 ["group", "co2g", "co2_method", b64("cumulative", "str"), "init"],
+                                 ["group", "co2g", "co2_max_cumulative", b64(2190.0, "float"), "init"]]
     return spec
 
 
@@ -77,7 +77,7 @@ def _chain12(solves: list, timesets: dict, *, years: "dict | None" = None, gas=4
     | None[, realized periods])``: *periods* a timeset name (p1 on it) or ``{period: timeset}``, every period realized
     unless listed; *timesets* ``{name: (first step, hours)}``; *years* ``{period: years_represented}`` (1 when not
     given); *gas* a constant or ``{step: cost}`` over the 12 steps (the 4-step time map has no t05-t12); *cap* the
-    ``co2_max_total``; *group_node* the node of group ``co2g``."""
+    ``co2_max_cumulative``; *group_node* the node of group ``co2g``."""
     spec = _co2_chain(40.0)
     spec["entities"] = [e for e in spec["entities"] if e[0] not in ("solve", "timeset")
                         and e[:2] != ["group__node", ["co2g", "coal_n"]]]
@@ -90,7 +90,7 @@ def _chain12(solves: list, timesets: dict, *, years: "dict | None" = None, gas=4
     gas_value = b64(gas, "float") if isinstance(gas, float) else b64(
         fc.pmap(list(gas.items()), index_name="time"), "map")
     values = [[*gas_cost, gas_value, "init"] if v[:3] == gas_cost
-              else [*v[:3], b64(cap, "float"), v[4]] if v[:3] == ["group", "co2g", "co2_max_total"] else v
+              else [*v[:3], b64(cap, "float"), v[4]] if v[:3] == ["group", "co2g", "co2_max_cumulative"] else v
               for v in values]
     values += [["timeline", "tl", "timestep_duration",
                 b64(fc.pmap([(t, 1.0) for t in STEPS12], index_name="time"), "map"), "init"],
@@ -118,7 +118,7 @@ def _cap_rhs(step) -> float:
     from tests.engine._lp_rows import row_bounds
     from tests.engine._unit_db import build
 
-    ((_lower, upper),) = row_bounds(build(step.flex_data), "co2_max_total", "co2g").values()
+    ((_lower, upper),) = row_bounds(build(step.flex_data), "co2_max_cumulative", "co2g").values()
     return upper
 
 
@@ -175,7 +175,7 @@ def test_a_period_without_years_counts_nothing(tmp_path):
 
 def test_two_solves_that_see_both_periods_carry_the_realized_one(tmp_path):
     """s1 and s2 both hold p1 (t01-t02) and p2 (t03-t04), share 2/8760 each, years 1; s1 realizes p1, s2 p2.
-    co2_max_total 4380 = 1 t in a single solve (a tonne weighs 4380).  Gas 40 in p1 and 30 in p2, coal 10.
+    co2_max_cumulative 4380 = 1 t in a single solve (a tonne weighs 4380).  Gas 40 in p1 and 30 in p2, coal 10.
     Each period is realized by one solve, so neither is split (item 1071 leaves this chain as it was).
     s1 (both periods reached): (E_p1 + E_p2)·4380 <= 4380; coal saves more in p1: 1 t there.  Objective
     4380 x (1 x 10 + 1 x 40 + 2 x 30) = 481 800.  s2 holds p1 again, which s1 has realized: what it plans there counts

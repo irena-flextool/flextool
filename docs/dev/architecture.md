@@ -420,7 +420,7 @@ right-hand side wrecks the scaling).  Two ways to drop the no-limit rows:
   `invest_min_period`, `retire_min_period`, `cumulative_min_capacity`).
 - Otherwise the Param keeps them and the consumer leaves the row out with `without_no_limit_rows(domain, param,
   side)` and passes `drop_no_limit_rows(param, side)` as the right-hand side — for a family whose row domain does
-  not come from the Param (`co2_max_period` → `group_d_co2_capped`, the investment maxima,
+  not come from the Param (`co2_max_annual` → `group_d_co2_capped`, the investment maxima,
   `non_synchronous_limit` → `non_sync_rows`, `capacity_margin_absolute` / `capacity_margin_relative` →
   `capacity_margin_rows`, the user constraint constant → `cdt_le` / `cdt_ge`).  The variable bounds of an entity
   investment read an unlimited `invest_max_period` / `cumulative_max_capacity` period as the no-limit bound

@@ -117,8 +117,8 @@ SOLVE_DATA_STORAGE_ROLL_END = "solve_data/storage_roll_end"
 SOLVE_DATA_TIMELINE_MATCHING_MAP = "solve_data/timeline_matching_map"
 SOLVE_DATA_CO2_CUM_REALIZED_TONNES = "solve_data/co2_cum_realized_tonnes"
 # (group, period, value, total, realized, above, rounding) the CO2 limit (tonnes) of each roll from the upper solve's plan
-# (co2_max_nested_method cap_from_upper_level; _run_model._nested_co2): a row per capped (group, period) of co2_max_period, and
-# with total true a row per co2_max_total (represented tonnes), period the one at whose end the total stands, realized the
+# (co2_max_nested_method cap_from_upper_level; _run_model._nested_co2): a row per capped (group, period) of co2_max_annual, and
+# with total true a row per co2_max_cumulative (represented tonnes), period the one at whose end the total stands, realized the
 # limit of what the solve realizes itself (at least what is left of the cap); above: the part of the plan above the cap, in
 # the unit of the cap's fee ladder; rounding: what the solver's tolerance leaves open in the plan.  Header-only when none.
 SOLVE_DATA_CO2_PLAN_QUOTA = "solve_data/co2_plan_quota"
@@ -197,7 +197,7 @@ HANDOFF_ROLL_END_FLOW = "handoff/roll_end_flow"
 HANDOFF_ROLL_END_STEP = "handoff/roll_end_step"
 HANDOFF_ONLINE_HISTORY = "handoff/online_history"
 HANDOFF_CUMULATIVE_CO2 = "handoff/cumulative_co2"
-# The part of its represented tonnes that the earlier rolls of the reading solve instance realized (co2_max_total).
+# The part of its represented tonnes that the earlier rolls of the reading solve instance realized (co2_max_cumulative).
 HANDOFF_OWN_CO2 = "handoff/own_co2"
 # What the solvers' tolerance leaves open in the realized tonnes (the rows of the CO2 caps count it as nothing).
 HANDOFF_CO2_ROUNDING = "handoff/co2_rounding"

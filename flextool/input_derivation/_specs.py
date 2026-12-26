@@ -725,7 +725,7 @@ _PARAMETER_SPECS: list[dict] = [
     {
         "cl_pars": [("group", "capacity_margin_absolute"),
                     ("group", "capacity_margin_relative"),
-                    ("group", "co2_max_total"),
+                    ("group", "co2_max_cumulative"),
                     ("group", "co2_price"),
                     ("group", "inertia_limit"),
                     ("group", "invest_max_total"),
@@ -843,8 +843,8 @@ _PARAMETER_SPECS: list[dict] = [
     },
     # --- pdt_group (time maps) ---
     {
-        "cl_pars": [("group", "co2_max_period"),
-                    ("group", "co2_max_total"),
+        "cl_pars": [("group", "co2_max_annual"),
+                    ("group", "co2_max_cumulative"),
                     ("group", "co2_price"),
                     ("group", "inertia_limit"),
                     ("group", "invest_max_period"),

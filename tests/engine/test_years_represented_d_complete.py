@@ -150,15 +150,15 @@ def test_boundary_reads_the_canonical_csv() -> None:
 
 def test_boundary_header_only_csv_gives_one_year_per_period() -> None:
     """A header-only CSV (``years_represented`` not authored) keeps the default of one year per period,
-    so a ``co2_max_total`` model without ``years_represented`` still builds."""
+    so a ``co2_max_cumulative`` model without ``years_represented`` still builds."""
     header_only = pl.DataFrame(schema={"period": pl.Utf8, "years_from_solve": pl.Utf8,
                                        "p_years_represented": pl.Float64})
     assert _boundary(_Provider({YEARS_CSV: header_only})) == {"p2020": 1.0, "p2025": 1.0}
 
 
-def test_rolling_co2_max_total_without_years_represented_builds(tmp_path_factory) -> None:
-    """Rolling 2-day dispatch with a ``co2_max_total`` cap and no ``years_represented``: every roll gets
-    one year for p2020 and builds its ``co2_max_total`` row."""
+def test_rolling_co2_max_cumulative_without_years_represented_builds(tmp_path_factory) -> None:
+    """Rolling 2-day dispatch with a ``co2_max_cumulative`` cap and no ``years_represented``: every roll gets
+    one year for p2020 and builds its ``co2_max_cumulative`` row."""
     from tests.engine._unit_db import build
 
     url, scen = make_db(tmp_path_factory, alt="yrd_roll_co2", base_chain=["init", "west", "coal", "co2_limit"],
@@ -166,17 +166,17 @@ def test_rolling_co2_max_total_without_years_represented_builds(tmp_path_factory
         ["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
         ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
         ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0, "float")],
-        ["group", "co2_limit", "co2_method", b64("total", "str")],
-        ["group", "co2_limit", "co2_max_total", b64(1.0e6, "float")]])
+        ["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+        ["group", "co2_limit", "co2_max_cumulative", b64(1.0e6, "float")]])
     steps = list(run(tmp_path_factory, url, scen).values())
     assert len(steps) > 1
     for step in steps:
         assert _years_by_period(step.flex_data) == {"p2020": 1.0}, step.solve_name
-        assert "co2_max_total" in set(build(step.flex_data).cstr_names()), step.solve_name
+        assert "co2_max_cumulative" in set(build(step.flex_data).cstr_names()), step.solve_name
 
 
-def test_co2_max_total_without_years_represented_d_fails_clearly(tmp_path_factory) -> None:
-    """A ``co2_max_total`` build whose ``p_years_represented_d`` is None raises the feature check that
+def test_co2_max_cumulative_without_years_represented_d_fails_clearly(tmp_path_factory) -> None:
+    """A ``co2_max_cumulative`` build whose ``p_years_represented_d`` is None raises the feature check that
     names both, instead of failing later or dropping the years."""
     import dataclasses
 
@@ -185,11 +185,11 @@ def test_co2_max_total_without_years_represented_d_fails_clearly(tmp_path_factor
     from tests.engine._unit_db import build
 
     url, scen = make_db(tmp_path_factory, alt="yrd_co2_none", base_chain=["init", "west", "coal", "co2_limit"],
-                        values=[["group", "co2_limit", "co2_method", b64("total", "str")],
-                                ["group", "co2_limit", "co2_max_total", b64(1.0e6, "float")]])
+                        values=[["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+                                ["group", "co2_limit", "co2_max_cumulative", b64(1.0e6, "float")]])
     steps = list(run(tmp_path_factory, url, scen).values())
     assert len(steps) == 1
     fd = steps[0].flex_data
-    assert "co2_max_total" in set(build(fd).cstr_names())
-    with pytest.raises(ValueError, match=r"'co2_max_total'.*p_years_represented_d"):
+    assert "co2_max_cumulative" in set(build(fd).cstr_names())
+    with pytest.raises(ValueError, match=r"'co2_max_cumulative'.*p_years_represented_d"):
         build(dataclasses.replace(fd, p_years_represented_d=None))

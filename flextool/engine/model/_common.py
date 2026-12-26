@@ -510,7 +510,7 @@ def branch_periods_inherit(d, frame: pl.DataFrame, group_keys: "tuple[str, ...]"
 def with_share_reached(d, rows: pl.DataFrame) -> pl.DataFrame:
     """``rows`` (with ``d``) plus ``fdk``: f_d_k[α(d)] (``p_co2_f_d_k``, the share of the period's hours reached by the
     end of the solve's horizon; a forecast branch period inheriting its period's), 1.0 where it has no row or is
-    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_period``, the period_total
+    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_annual``, the period_total
     user constraints)."""
     fdk = getattr(d, "p_co2_f_d_k", None)
     if fdk is None:

@@ -104,7 +104,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 - `ramp_speed_up` / `ramp_speed_down` of 0 on a flow whose `ramp_method` limits ramps (also a 0 from the parameter's
   default value), or below 0: leave the speed empty for no limit.
 - `lifetime_technical` or `payback_time` at or below 0 on an entity that can invest or retire (the investment would be charged for no years).
-- A map key of a period parameter (`existing`, `invest_cost`, `startup_cost`, `co2_max_period`, `lifetime_technical`, and
+- A map key of a period parameter (`existing`, `invest_cost`, `startup_cost`, `co2_max_annual`, `lifetime_technical`, and
   every other parameter that takes a period map) that is not a period: the readers would drop the value without a
   word (*y2020* for *p2020* gave no capacity). Periods are the keys of every `period_timeset`, the solve period lists,
   `years_represented`, the first level of `stochastic_branches`, the stochastic branch periods (*p2035_high*: the

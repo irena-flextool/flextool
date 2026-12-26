@@ -1,4 +1,4 @@
-"""``co2_max_total`` in a run of several solves: each may emit what is left after what the solves before it really emitted,
+"""``co2_max_cumulative`` in a run of several solves: each may emit what is left after what the solves before it really emitted,
 and solves that hold only some of the periods share the cap by the years that the periods represent.
 
 Model: that of ``test_ladder_cumulative_total`` with a CO2 cap in place of the ladder.  Node ``elec`` with demand 1 MW, 1 h
@@ -120,7 +120,7 @@ E.  *Fee* above the cap, settled once from what was emitted.
     5. Rolls below an upper solve whose plan they follow (*cap_from_upper_level*), p1 only, demand 2 MW in the first two hours.
        Cap 4 380, a ladder 5 up to 4 380 t that ends there or goes on at 50: the upper solve burns what the cap and the first
        tier allow, 8 760 t → 2.  The first roll (2 h) burns the same: that plan has used the first tier.  (With the roll's half
-       of the ladder on top of the plan: 2.5.)  4 380 t, 21 900 CUR.  The same with ``co2_max_period``, 2 190 t a year (1 t of the
+       of the ladder on top of the plan: 2.5.)  4 380 t, 21 900 CUR.  The same with ``co2_max_annual``, 2 190 t a year (1 t of the
        solved hours) and the first tier as large: 2, not 2.5; 1 t, 5 CUR.  With a first tier at 35, more than a tonne saves,
        the plan stays within the cap and has used no tier: 1, and nothing to settle.
     6. The solves of A5, a ladder 25 up to 13 140 t, demand in p2 in the first hour only, rolls of 1 h there: u2 plans 1/3 in p2
@@ -133,7 +133,7 @@ E.  *Fee* above the cap, settled once from what was emitted.
     8. p1 of 0 years, cap 13 140, fee 17: a tonne in p2 saves 20, so 2 are burned there and 13 140 t pay 17 each.  (4.8.1: the
        objective had 4/3 of the fee, 22.7, as if p1 had a year: 1 in p2.)
     9. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
-F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.  D2: a
+F.  *Price* ``co2_price_cumulative_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.  D2: a
     tonne more for what s1 realizes saves 30 in p1; in p2 20; in p3 it saves a removal, 2.
 G.  *A total per period*, from the start of the model to the end of the period.
     1. p1 8 760, p2 21 900: 2 in p1, (21 900 − 8 760) / 13 140 = 1 in p2; (20 + 80) · 4 380 + (10 + 30) · 13 140 = 963 600 CUR, in one
@@ -183,11 +183,11 @@ ROLL_1_2 = {"solve_mode": b64("rolling_window"), "rolling_solve_jump": b64(1.0),
 
 def _model(cap, *, fee=None, removal: "tuple[float | dict, dict] | None" = None, demand: "dict[int, float] | None" = None,
            sample: "tuple[int, int] | None" = None, steps: int = 10, nested: bool = False, extra=((), ()), size: float = 10.0,
-           per: str = "total", **model) -> dict:
+           per: str = "cumulative", **model) -> dict:
     """The model above.  *cap*: a number, or ``{period: total}``; *removal* ``(net CUR/t, or {step: net CUR/t}, {step: MW})``;
     *demand* ``{step: MW}`` where it is not 1; *sample* ``(first step, hours)`` of one more timeset ``ts_q``; *nested*: the
-    group follows upper plans (*cap_from_upper_level*); *size*: MW of each unit; *per* ``"period"``: the cap (and the fee) is a
-    ``co2_max_period``; the rest as ``test_ladder_cumulative_total._model``."""
+    group follows upper plans (*cap_from_upper_level*); *size*: MW of each unit; *per* ``"annual"``: the cap (and the fee) is a
+    ``co2_max_annual``; the rest as ``test_ladder_cumulative_total._model``."""
     names = [f"t{i:03d}" for i in range(1, steps + 1)]
     entities, values = [["group", "co2g", None], ["group__node", ["co2g", "coal_n"], None], *extra[0]], list(extra[1])
     values += [["commodity", "coal", "price", b64(10.0), "init"], ["commodity", "coal", "co2_content", b64(1.0), "init"],
@@ -238,8 +238,8 @@ def _coal(spec: dict, folder) -> list[dict[str, float]]:
     return [_mwh(step) for step in lad._run(spec, folder).values()]
 
 
-def _settled(folder, per: str = "total") -> dict[tuple[str, str], tuple[float, float]]:
-    """``{(tier, period): (tonnes, CUR)}`` of the settled fee; those of a cap per period are of the solved hours."""
+def _settled(folder, per: str = "cumulative") -> dict[tuple[str, str], tuple[float, float]]:
+    """``{(tier, period): (tonnes, CUR)}`` of the settled fee; those of an annual cap are of the solved hours."""
     rows = _report(folder).filter(pl.col("family") == f"CO2 {per} cap")
     return {(t, p): (x, c) for t, p, x, c in rows.select("tier", "period", "deviation", "cost").iter_rows()}
 
@@ -314,7 +314,7 @@ def test_solves_of_their_own_periods_share_the_cap_by_years(tmp_path, caplog, mo
     totals = record_totals(monkeypatch)
     assert _coal(_model(CAP, solves=solves, clean={"p1": clean_p1, "p2": 30.0}), tmp_path) == [_approx(e) for e in expected]
     (line,) = lad._shared_lines(caplog)
-    assert f"co2_max_total shared by solves, each at most: {shares} ('co2g')" in line
+    assert f"co2_max_cumulative shared by solves, each at most: {shares} ('co2g')" in line
     after_first = totals[solves[0][0]][K.HANDOFF_CUMULATIVE_CO2]
     rows = [] if after_first is None else after_first.select("group", "period", "value", "represented").rows()
     assert rows == [(g, p, pytest.approx(tonnes, abs=1e-9), pytest.approx(real, abs=1e-5)) for g, p, tonnes, real in carried]
@@ -393,7 +393,7 @@ def test_a_solve_whose_share_is_too_small_names_the_cap(tmp_path):
         return _model(CAP, solves=solves, clean={"p1": 40.0, "p2": 9.0}, extra=lad._must_run(dict.fromkeys(range(1, 5), 1.0)))
 
     assert _coal(spec(), tmp_path / "one") == [_approx({"p1": 4.0, "p2": 0.0})]
-    with pytest.raises(ModelStatusError, match="co2_max_total is such a constraint: .* may use only its share"):
+    with pytest.raises(ModelStatusError, match="co2_max_cumulative is such a constraint: .* may use only its share"):
         _coal(spec(lad.CHAIN), tmp_path / "two")
 
 
@@ -577,7 +577,7 @@ def test_solves_share_a_cap_for_net_removal_by_years(tmp_path, caplog):
     assert above() == []
     assert run([lad.BOTH[0]], tmp_path / "one") == [_approx({"p1": 0.8, "p2": 0.4})]
     (line,) = above()
-    assert "emissions above co2_max_total: -3,504 t CO2 by the end of p2, limit -8,760 t ('co2g')" in line
+    assert "emissions above co2_max_cumulative: -3,504 t CO2 by the end of p2, limit -8,760 t ('co2g')" in line
 
 
 def test_a_run_that_ends_a_few_tonnes_above_the_cap_says_so(tmp_path, caplog):
@@ -585,7 +585,7 @@ def test_a_run_that_ends_a_few_tonnes_above_the_cap_says_so(tmp_path, caplog):
                   removal=(5.0, {**dict.fromkeys(range(1, 5), 0.2), 5: 1.0, 6: 1.0}))
     assert [_mwh(step, "dac") for step in lad._run(spec, tmp_path).values()] == [_approx({"p1": 0.8, "p2": 0.4})]
     (line,) = [r.getMessage() for r in caplog.records if "W-0655" in r.getMessage()]
-    assert "emissions above co2_max_total: -3.504 t CO2 by the end of p2, limit -8.76 t ('co2g')" in line
+    assert "emissions above co2_max_cumulative: -3.504 t CO2 by the end of p2, limit -8.76 t ('co2g')" in line
 
 
 def _realized_net(step) -> float:
@@ -612,7 +612,7 @@ def _rolls(jump: float, horizon: float) -> dict:
     return {**lad.ROLLING, "rolling_solve_jump": b64(jump), "rolling_solve_horizon": b64(horizon)}
 
 
-@pytest.mark.parametrize("per", ["total", "period"])
+@pytest.mark.parametrize("per", ["cumulative", "annual"])
 def test_what_the_solver_rounds_is_no_debt_where_emissions_and_removal_cancel(tmp_path, per):
     demand = [313007.2, 159468.8, 350032.4, 162156.3, 273545.4, 138254.6, 293835.5, 152158.3, 281880.5, 286058.8]
     spec = _model(0.0, per=per, size=2336224.003336296, periods={"p1": (1, 6), "p2": (7, 4)}, years={"p1": 10.0, "p2": 10.0},
@@ -646,7 +646,7 @@ def test_a_roll_can_follow_a_plan_that_removes_at_full_power(tmp_path):
 def test_a_roll_can_follow_a_plan_within_a_cap_per_period(tmp_path):
     demand = [892.7, 952.7, 900.9, 1136.2, 1436.5, 1691.2, 1630.4, 1658.8, 1714.5, 946.6, 1618.0, 715.5]
     removal = {1: 1721.1, 2: 1617.0, 3: 2086.3, 7: 1278.9, 8: 1378.9, 9: 1666.5}
-    spec = _model(0.0, per="period", steps=12, size=12260.0, nested=True, periods={"p1": (1, 6), "p2": (7, 6)},
+    spec = _model(0.0, per="annual", steps=12, size=12260.0, nested=True, periods={"p1": (1, 6), "p2": (7, 6)},
                   years={"p1": 10.0, "p2": 10.0}, clean={"p1": 40.0, "p2": 90.0}, solves=_nested_plan(_rolls(1.0, 1.0)),
                   demand=dict(enumerate(demand, 1)), removal=(2.0, removal))
     u, *rolls = lad._run(spec, tmp_path).values()
@@ -662,7 +662,7 @@ def test_a_right_side_that_asks_for_removal_is_looser_by_the_rounding_only(tmp_p
 
     from polar_high import Param
 
-    from flextool.engine.model.core._co2 import _co2_period_cap_with_carry, co2_total_limits
+    from flextool.engine.model.core._co2 import _co2_annual_cap_with_carry, co2_cumulative_limits
 
     def of_p1(value: float) -> Param:
         return Param(("g", "d"), pl.DataFrame({"g": ["co2g"], "d": ["p1"], "value": [value]}))
@@ -673,23 +673,23 @@ def test_a_right_side_that_asks_for_removal_is_looser_by_the_rounding_only(tmp_p
         spec = _model(0.0, per=per, periods={"p1": (1, 4)}, years={"p1": 4.0 / 8760.0}, clean={"p1": 40.0},
                       removal=(5.0, {4: 1.0}) if removal else None)
         (step,) = lad._run(spec, tmp_path / f"{per}{removal}{owed}{planned}").values()
-        fields = (("plan_quota_period", "plan_quota_total", "plan_quota_realized"), ("plan_rounding_period", "plan_rounding_total")) if planned else (
+        fields = (("plan_quota_annual", "plan_quota_cumulative", "plan_quota_realized"), ("plan_rounding_annual", "plan_rounding_cumulative")) if planned else (
             ("cum_realized_tonnes", "cum_realized_represented", "own_realized_represented"), ("cum_rounding_tonnes", "cum_rounding_represented"))
         d = replace(step.flex_data, **{f"p_co2_{name}": of_p1(value) for names, value in zip(fields, (-owed if planned else owed, 1e-7 * gross))
                                        for name in names})
-        if per == "total":
-            (value,) = co2_total_limits(d).right.values()
+        if per == "cumulative":
+            (value,) = co2_cumulative_limits(d).right.values()
             return value
-        return _co2_period_cap_with_carry(d).frame["value"][0] * 4.0 / 8760.0   # tonnes a year
+        return _co2_annual_cap_with_carry(d).frame["value"][0] * 4.0 / 8760.0   # tonnes a year
 
-    for per in ("total", "period"):
+    for per in ("cumulative", "annual"):
         assert [right(per, True, 1000.0, 5e6), right(per, True, 1000.0, 5e6, planned=True)] == pytest.approx([-999.5] * 2, rel=1e-9)
         assert right(per, True, 0.2, 5e6) == 0.0
         assert right(per, True, -3.0, 5e6) == pytest.approx(3.0, rel=1e-9)   # room is not rounded up
-    assert right("total", False, 1000.0, 5e6) == 0.0
+    assert right("cumulative", False, 1000.0, 5e6) == 0.0
 
 
-@pytest.mark.parametrize("per", ["total", "period"])
+@pytest.mark.parametrize("per", ["cumulative", "annual"])
 def test_a_cap_for_net_removal_holds_where_nothing_can_emit(tmp_path, per):
     def run(cap: float, folder, rows: "dict | None" = None) -> dict:
         other = ([["node", "coal_m", None], ["commodity__node", ["coal", "coal_m"], None]],
@@ -736,11 +736,11 @@ def test_the_rolls_below_a_plan_do_not_get_the_tiers_that_it_has_used(tmp_path, 
 @pytest.mark.parametrize("price, beyond, burned", [(5.0, [], 2.0), (5.0, [("t2", 50.0, None)], 2.0), (35.0, [("t2", 50.0, None)], 1.0)])
 def test_the_rolls_below_a_plan_go_on_in_the_ladder_of_a_cap_per_period(tmp_path, price, beyond, burned):
     upper = {"realized_periods": None, "_contains": ["st"], "plans_to_lower_solve_periods": b64(["p1"])}
-    spec = _model(2190.0, per="period", nested=True, fee=[("t1", price, 2190.0), *beyond],
+    spec = _model(2190.0, per="annual", nested=True, fee=[("t1", price, 2190.0), *beyond],
                   demand={1: 2.0, 2: 2.0, 3: 0.0, 4: 0.0}, periods={"p1": (1, 4)}, years={"p1": 2.0}, clean={"p1": 40.0},
                   solves=[("up", ["p1"], upper), ("st", ["p1"], lad.ROLLING)])
     assert _coal(spec, tmp_path) == [_approx({"p1": burned}), _approx({"p1": burned}), _approx({"p1": 0.0})]
-    settled = _settled(tmp_path, "period")
+    settled = _settled(tmp_path, "annual")
     assert [sum(column) for column in zip(*settled.values())] == pytest.approx([burned - 1.0, (burned - 1.0) * 5.0], abs=1e-6)
 
 
@@ -797,7 +797,7 @@ def test_the_price_of_a_period_is_that_of_the_solve_that_realized_it(tmp_path):
     from tests.engine._unit_db import write_run_outputs
 
     steps = lad._run(_model(CAP, solves=lad.CHAIN, clean={"p1": 9.0, "p2": 30.0}), tmp_path)
-    prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_total_d_g.parquet")
+    prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_cumulative_d_g.parquet")
     (column,) = [c for c in prices.columns if "co2g" in c]
     assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 0.0, "p2": 20.0})
 
@@ -806,7 +806,7 @@ def test_the_price_counts_the_limit_of_what_a_solve_realizes_itself(tmp_path):
     from tests.engine._unit_db import write_run_outputs
 
     steps = lad._run(_model(17520.0, solves=AHEAD_THEN_ONE_EACH, demand=TWICE_IN_P1, removal=(2.0, {7: 4.0, 8: 4.0}), **P3), tmp_path)
-    prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_total_d_g.parquet")
+    prices = pl.read_parquet(write_run_outputs(steps, tmp_path / "w", "base", tmp_path) / "co2_price_cumulative_d_g.parquet")
     (column,) = [c for c in prices.columns if "co2g" in c]
     assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 30.0, "p2": 20.0, "p3": 2.0})
 
@@ -834,7 +834,7 @@ def test_a_total_per_period_is_the_same_in_one_solve_and_in_two_and_prices_each_
         steps = lad._run(_model(TOTALS, solves=solves), folder)
         assert {p: v for step in steps.values() for p, v in _mwh(step).items()} == _approx({"p1": 2.0, "p2": 1.0})
         assert [step.solution.obj for step in steps.values()] == pytest.approx(costs, rel=1e-9)
-        prices = pl.read_parquet(write_run_outputs(steps, folder / "w", "base", folder) / "co2_price_total_d_g.parquet")
+        prices = pl.read_parquet(write_run_outputs(steps, folder / "w", "base", folder) / "co2_price_cumulative_d_g.parquet")
         (column,) = [c for c in prices.columns if "co2g" in c]
         assert dict(prices.select("period", column).iter_rows()) == _approx({"p1": 30.0, "p2": 20.0})
     assert lad._shared_lines(caplog) == []
@@ -872,7 +872,7 @@ def test_the_table_of_the_plan_shows_the_smallest_limit(tmp_path):
     assert _coal(_model(TOTALS, nested=True, solves=solves, clean={"p1": 40.0, "p2": 9.0}), tmp_path) == [
         _approx({"p1": 2.0, "p2": 0.0}), _approx({"p1": 2.0}), _approx({"p2": 0.0})]
     parts = [pl.read_parquet(path) for path in sorted((tmp_path / "w" / "output_raw").glob("co2_plan_report__d*.parquet"))]
-    limits = pl.concat(parts).filter(pl.col("parameter") == "limit_total")
+    limits = pl.concat(parts).filter(pl.col("parameter") == "limit_cumulative")
     assert dict(limits.select("period", "value").iter_rows()) == {"p1": pytest.approx(8760.0), "p2": pytest.approx(21900.0)}
 
 
@@ -890,7 +890,7 @@ def test_the_totals_are_in_the_order_of_time(tmp_path, cap):
 
 @pytest.mark.parametrize("cap, message", [
     ({"p1": 21900.0, "p2": 8760.0}, "the total falls from 21900 \\(p1\\) to 8760 \\(p2\\)"),
-    ({"p1": 21900.0}, "'co2_max_total' .*: no total for period 'p2'")])
+    ({"p1": 21900.0}, "'co2_max_cumulative' .*: no total for period 'p2'")])
 def test_a_total_that_falls_or_is_missing_is_an_input_error(tmp_path, cap, message):
     from flextool.engine.input._solve_state import FlexToolConfigError
 

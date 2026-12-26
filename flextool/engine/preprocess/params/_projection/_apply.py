@@ -49,7 +49,7 @@ from flextool.engine.preprocess.params._projection._groups import (
     g_divest_total,
     g_invest_cumulative,
     g_invest_total,
-    group_co2_max_period,
+    group_co2_max_annual,
     group_entity,
     group_follow_node,
     group_node,
@@ -133,7 +133,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "group_follow_node": group_follow_node,
     "group_entity": group_entity,
     "group_process_node": group_process_node,
-    "group_co2_max_period": group_co2_max_period,
+    "group_co2_max_annual": group_co2_max_annual,
     "process_sink_inertia": process_sink_inertia,
     "process_source_inertia": process_source_inertia,
     "process_sink_nonSync": process_sink_nonSync,
@@ -215,9 +215,9 @@ _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # Complete reads of unit__node__profile / connection__profile by profile_method, on the arcs of the collapsed
     # arc table: a seed built from another classification must not leave a profile row on an arc the model lacks.
     "process_profile_upper", "process_profile_lower", "process_profile_fixed",
-    # Method-gated (co2_method / reserve_method), complete reads: with no period cap / only no_reserve
+    # Method-gated (co2_method / reserve_method), complete reads: with no annual cap / only no_reserve
     # groups the seed is empty too, so a stale seed must not come back.
-    "group_co2_max_period", "reserve_upDown_group",
+    "group_co2_max_annual", "reserve_upDown_group",
     # Non-zero inertia_constant arcs: the seed (_group_slack._read_inertia_constants) drops the zero
     # constants too, so an empty projection always meets an empty seed.
     "process_sink_inertia", "process_source_inertia",

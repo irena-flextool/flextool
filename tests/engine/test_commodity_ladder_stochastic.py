@@ -738,7 +738,7 @@ def _weekly_wind() -> list:
 def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     """The market design of a rolling ``separate_dispatch`` solve (data version 88) with stages of one roll (horizon =
     jump = 168 h): its stochastic stage's roll is that of the design with single-solve stages over the same week: the
-    same scenario paths, and the same per-path cumulative tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
+    same scenario paths, and the same per-path cumulative tier cap and CO2 cumulative cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
     forecasts.)  The wind of every branch is given as one series made at t0001 over the whole week (the fixture's
     series, joined), the only analysis time of the fan, which the realization rolls read too."""
     from tests.engine._lp_rows import row_bounds
@@ -747,8 +747,8 @@ def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]]
     values = (_gas_ladder("price_ladder_cumulative", 1.0e6) + [_single_reveal_branches(), _weekly_wind()]
               + [["commodity", "gas", "co2_content", b64(0.2, "float")],
-                 ["group", "co2_limit", "co2_method", b64("total", "str")],
-                 ["group", "co2_limit", "co2_max_total", b64(1.0e7, "float")]])
+                 ["group", "co2_limit", "co2_method", b64("cumulative", "str")],
+                 ["group", "co2_limit", "co2_max_cumulative", b64(1.0e7, "float")]])
     one_roll = [["solve", ROLL_SOLVE, "rolling_solve_horizon", b64(168.0, "float")],
                 ["solve", ROLL_SOLVE, "rolling_solve_jump", b64(168.0, "float")]]
     single = [["solve", ROLL_SOLVE, "solve_mode", b64("single_solve", "str")]]
@@ -768,7 +768,7 @@ def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     assert leaves(fds["fan_one_roll"]) == leaves(fds["fan_single"])
     assert {leaf for _d, leaf in leaves(fds["fan_single"])} == {"lower", "mid", "upper"}
     pbs = {alt: build(fd) for alt, fd in fds.items()}
-    for family in ("ladder_tier_cap_cumulative_roll_path", "co2_max_total_path"):
+    for family in ("ladder_tier_cap_cumulative_roll_path", "co2_max_cumulative_path"):
         rows = {alt: row_bounds(pb, family, "") for alt, pb in pbs.items()}
         assert len(rows["fan_single"]) == 3, family
         assert set(rows["fan_one_roll"]) == set(rows["fan_single"]), family

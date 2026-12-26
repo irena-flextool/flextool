@@ -182,7 +182,7 @@ def test_co2_without_a_group_is_reported(tmp_path_factory, line: str) -> None:
     check_costs(out, line, {"commodity_cost": 150 * 20 * 4380 / 1e6})
 
 
-@pytest.mark.parametrize("cap", ["period", "total"])
+@pytest.mark.parametrize("cap", ["annual", "cumulative"])
 @every_line
 def test_a_cap_binds_when_only_the_line_emits(tmp_path_factory, line: str, cap: str) -> None:
     """The cap holds 100 MWh of the 150 that lw needs in two hours: 100 · 20 + 50 · 1 000 CUR/h."""
@@ -193,7 +193,7 @@ def test_a_cap_binds_when_only_the_line_emits(tmp_path_factory, line: str, cap: 
     assert tonnes(out) == pytest.approx(100 * CO2 * 4380.0)
 
 
-@pytest.mark.parametrize("cap", ["period", "total"])
+@pytest.mark.parametrize("cap", ["annual", "cumulative"])
 @every_line
 def test_a_cap_over_rolls_counts_what_was_bought_less_what_was_sold(tmp_path_factory, line: str, cap: str) -> None:
     """A cap of 200 MWh, by hours reached as in :func:`test_price_ladder_over_rolls`; lw needs 100, has 60, needs 100 and 160; a MWh
@@ -228,25 +228,25 @@ TWO_SOLVES = [["solve", "s1", None], ["solve", "s2", None], ["timeset", "early",
 
 
 @every_line
-def test_a_total_cap_over_two_solves(tmp_path_factory, line: str) -> None:
-    """A total cap of 300 MWh over two periods of a year.  p2020: 60 sold and 150 bought, 90 net, within its half of the cap
+def test_a_cumulative_cap_over_two_solves(tmp_path_factory, line: str) -> None:
+    """A cumulative cap of 300 MWh over two periods of a year.  p2020: 60 sold and 150 bought, 90 net, within its half of the cap
     (150): 1 800 CUR/h.  p2025 needs 250 and has 300 − 90 = 210 left: 210 · 20 + 40 · 1 000 = 44 200 CUR/h.  With the purchase left
     out nothing would be short, with the sale left out 100."""
     steps, out = solved(tmp_path_factory, line, [
         *time_steps(60, -150, -150, -100), *two_solves(["p2020"]), ["commodity", "power", "price", b64(20.0)],
-        *co2_group(co2_method="total", co2_max_total=300 * CO2 * 4380.0)], entities=TWO_SOLVES)
+        *co2_group(co2_method="cumulative", co2_max_cumulative=300 * CO2 * 4380.0)], entities=TWO_SOLVES)
     assert objectives(steps, 4380.0) == pytest.approx([1800.0, 44200.0])
     assert tonnes(out) == pytest.approx(300 * CO2 * 4380.0)
 
 
 @every_line
 def test_a_solve_does_not_count_on_removal_over_the_line_that_another_solve_realizes(tmp_path_factory, line: str) -> None:
-    """A total cap of 100 MWh.  s1 sees that lw gives 200 MWh back in p2025, which s2 realizes: p2020 may still buy only 100 of its
+    """A cumulative cap of 100 MWh.  s1 sees that lw gives 200 MWh back in p2025, which s2 realizes: p2020 may still buy only 100 of its
     150, so s1 costs 100 · 20 + 50 · 1 000 − 200 · 20 = 48 000 CUR/h (without the limit on what it realizes itself −1 000).  s2
     gives the 200 back: −4 000."""
     steps, out = solved(tmp_path_factory, line, [
         *time_steps(-100, -50, 100, 100), *two_solves(["p2020", "p2025"]), ["commodity", "power", "price", b64(20.0)],
-        *co2_group(co2_method="total", co2_max_total=100 * CO2 * 4380.0)], entities=TWO_SOLVES)
+        *co2_group(co2_method="cumulative", co2_max_cumulative=100 * CO2 * 4380.0)], entities=TWO_SOLVES)
     assert objectives(steps, 4380.0) == pytest.approx([48000.0, -4000.0])
     assert tonnes(out) == pytest.approx((100 - 200) * CO2 * 4380.0)
 

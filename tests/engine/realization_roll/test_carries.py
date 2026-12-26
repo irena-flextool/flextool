@@ -61,7 +61,7 @@ def _jump_coal(step) -> float:
 
 
 def test_co2_carry_is_the_jumps_emissions(tmp_path, monkeypatch):
-    """T-c1: ``co2_max_period`` 5840 t/a on group ``co2g`` (coal 1 t/MWh, price 0): the module docstring's budget.
+    """T-c1: ``co2_max_annual`` 5840 t/a on group ``co2g`` (coal 1 t/MWh, price 0): the module docstring's budget.
     The carry read by roll k+1 (``p_co2_cum_realized_tonnes``) = the tonnes of the jumps so far, from v_flow x
     content x step duration over the ``p1`` cells: 1 t after R_0, 2 t after R_1."""
     entities, active, values = _COAL_FUEL
@@ -69,8 +69,8 @@ def test_co2_carry_is_the_jumps_emissions(tmp_path, monkeypatch):
                  active=active,
                  values=[*values, ["commodity", "coal", "co2_content", b64(1.0, "float"), "init"],
                          ["commodity", "coal", "price", b64(0.0, "float"), "init"],
-                         ["group", "co2g", "co2_method", b64("period", "str"), "init"],
-                         ["group", "co2g", "co2_max_period",
+                         ["group", "co2g", "co2_method", b64("annual", "str"), "init"],
+                         ["group", "co2g", "co2_max_annual",
                           b64(pmap([("p1", 5840.0)], index_name="period"), "map"), "init"]])
     built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     assert len(built) == 3

@@ -237,7 +237,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "downtime_carry", "p_section"),
     f"{_OVERLAY} (storage blocks)": ("dtttdt_block_lag", "period_block", "period_block_succ", "period_block_time",
                                      "dtttdt_block_interior"),
-    f"{_OVERLAY} (CO2 period cap, node profiles)": ("p_co2_max_period", "node_profile_upper", "node_profile_lower",
+    f"{_OVERLAY} (CO2 annual cap, node profiles)": ("p_co2_max_annual", "node_profile_upper", "node_profile_lower",
                                                     "node_profile_fixed"),
     f"{_OVERLAY} (capacity margin, inertia, non-synchronous limits)": (
         "pdGroup_capacity_margin", "pdGroup_capacity_margin_relative", "pdGroup_penalty_capacity_margin",

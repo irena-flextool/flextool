@@ -233,11 +233,11 @@ def test_extract_no_period_produces_solve_only_index() -> None:
     """has_period=False collapses row index to ``(solve,)``."""
     h = _fake_highs(
         variable_names=["v_other[a]"], col_values=[7.0],
-        row_names=["co2_max_total[g1]", "co2_max_total[g2]"],
+        row_names=["co2_max_cumulative[g1]", "co2_max_cumulative[g2]"],
         row_duals=[1.5, -2.0],
     )
     df = extract_variable(
-        h, "co2_max_total", ("group",), solve_name="s1",
+        h, "co2_max_cumulative", ("group",), solve_name="s1",
         has_time=False, has_period=False, source="row_dual", value_scale=2.0,
     )
     assert df.index.names == ["solve"]

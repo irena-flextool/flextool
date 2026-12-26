@@ -7,9 +7,9 @@ group, period, time, parameter, value]``:
 
 * ``planned`` — in a solve that hands a CO2 plan: the cumulative tonnes from the start of the period to the end of
   each step (``SolveHandoff.co2_plan``, :func:`~flextool.engine.preprocess.flex_data._handoff_co2.co2_plan`);
-* ``limit`` — in a roll whose ``co2_max_period`` follows a plan: the tonnes the roll may have emitted in the period
-  by its horizon end (Q_per, ``p_co2_plan_quota_period``), at its last step of the period;
-* ``limit_total`` — the same for ``co2_max_total`` (Q_tot, represented tonnes: each period's tonnes ×
+* ``limit`` — in a roll whose ``co2_max_annual`` follows a plan: the tonnes the roll may have emitted in the period
+  by its horizon end (Q_per, ``p_co2_plan_quota_annual``), at its last step of the period;
+* ``limit_cumulative`` — the same for ``co2_max_cumulative`` (Q_tot, represented tonnes: each period's tonnes ×
   years_represented / period_share), at the roll's last step: the smallest one where the cap has a total per period;
 * ``realised`` — in such a roll: the cumulative realised tonnes of the period at the end of each realised step (the
   tonnes earlier solves realised plus this roll's).
@@ -43,8 +43,8 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
     if plan is not None and plan.height > 0:
         parts.append(plan.select("group", "period", time="step", parameter=pl.lit("planned"), value="value"))
 
-    quota_per = getattr(flex_data, "p_co2_plan_quota_period", None)
-    quota_tot = getattr(flex_data, "p_co2_plan_quota_total", None)
+    quota_per = getattr(flex_data, "p_co2_plan_quota_annual", None)
+    quota_tot = getattr(flex_data, "p_co2_plan_quota_cumulative", None)
     if quota_per is not None or quota_tot is not None:
         from flextool.engine.preprocess._step_relations import step_position
 
@@ -66,7 +66,7 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
             q = q.group_by("g", maintain_order=True).agg(pl.col("value").min())
             following |= set(q["g"].to_list())
             parts.append(q.join(end, how="cross").select(
-                group="g", period="d", time="t", parameter=pl.lit("limit_total"), value="value"))
+                group="g", period="d", time="t", parameter=pl.lit("limit_cumulative"), value="value"))
         realized = getattr(flex_data, "realized_dispatch", None)
         if realized is not None and realized.height > 0:
             dt = keys_utf8(realized.select(realized.columns[0], realized.columns[1])).rename(

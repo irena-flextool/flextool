@@ -607,7 +607,7 @@ class TestCoalWindInertiaControl:
         ``coal_wind_inertia``'s alternative chain
         (init < west < coal < wind < inertia) never pulls in the
         ``co2_price`` / ``co2_limit`` alternatives that hold
-        ``group.co2_price`` / ``group.co2_max_period`` — so no group
+        ``group.co2_price`` / ``group.co2_max_annual`` — so no group
         prices or caps CO2 in this scenario.  Physical CO2 is still being
         emitted (``coal_plant`` is dispatched, drawing fuel from
         ``coal_market``), and the ``model`` ``CO2`` total must report it;

@@ -6,7 +6,7 @@ on the realized forecast (``actual``), then ``rolling_dispatch`` rolls over ``pe
 48 h, jump 24 h) with ``within_solve``: each roll ``rolling_dispatch_roll_k`` is a realization roll (it realizes its
 24 h jump on ``actual`` and looks ahead 24 h with the forecasts made at the jump's end).  A flow group ``gas_out``
 holds ``gas_peaker``'s output to ``elec`` with ``max_cumulative_flow`` L = 1e4 MW; a CO2 group ``co2_limit`` holds
-``gas_supply`` (gas co2_content 0.2 t/MWh, co2_max_period 1e9 t).
+``gas_supply`` (gas co2_content 0.2 t/MWh, co2_max_annual 1e9 t).
 
 Before the realized timeline, a realization solve took its running totals from its own previous roll, so the first
 one read none, although ``day0`` had realized ``period1``: its flow-group and CO2 limits did not count ``day0``.  The
@@ -52,8 +52,8 @@ VALUES = [["model", "flextool", "solves", b64(["day0", "rolling_dispatch"])],
           ["solve", "rolling_dispatch", "realized_periods", b64(["period2", "period3"])],
           ["flowGroup", "gas_out", "max_cumulative_flow", b64(LIMIT, "float")],
           ["commodity", "gas", "co2_content", b64(0.2, "float")],
-          ["group", "co2_limit", "co2_method", b64("period", "str")],
-          ["group", "co2_limit", "co2_max_period", b64_map({p: 1.0e9 for p in ("period1", "period2", "period3")})]]
+          ["group", "co2_limit", "co2_method", b64("annual", "str")],
+          ["group", "co2_limit", "co2_max_annual", b64_map({p: 1.0e9 for p in ("period1", "period2", "period3")})]]
 
 
 def _steps(tmp_path_factory) -> dict:

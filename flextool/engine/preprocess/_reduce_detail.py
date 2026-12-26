@@ -136,7 +136,7 @@ MIN_TIME_FIELDS: tuple[str, ...] = (
 #: The start-up input draws (unit__inputNode.startup_input_method / startup_energy): terms on the units started.
 STARTUP_FIELDS: tuple[str, ...] = (
     "process_startup_node", "p_startup_energy", "startup_to_balance", "startup_from_commodity",
-    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_total",
+    "startup_from_co2_priced", "startup_from_co2_capped", "startup_from_co2_capped_cumulative",
 )
 ONLINE_FIELDS: tuple[str, ...] = (
     "process_online", "process_online_linear", "process_online_integer", "p_online_dt",

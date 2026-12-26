@@ -11,6 +11,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration.common import (
     _already_applied,
     _commit_step,
+    _not_renamed_later,
     _pre_v26_template,
     add_new_parameters,
     add_parameters_manual,
@@ -341,7 +342,8 @@ def _apply_step(db, next_version: int) -> None:
     elif next_version == 15:
         _migrate_v15(db)
     elif next_version == 16:
-        add_parameters_manual(db, [["group", "co2_max_period", None, None, "[tCO2] Annualized maximum limit for emitted CO2 in each period."]])
+        add_parameters_manual(db, _not_renamed_later(db, 16, [
+            ["group", "co2_max_period", None, None, "[tCO2] Annualized maximum limit for emitted CO2 in each period."]]))
     elif next_version == 17:
         _migrate_v17(db)
     elif next_version == 18:

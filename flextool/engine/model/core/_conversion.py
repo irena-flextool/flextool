@@ -305,7 +305,7 @@ def _eff_fuel_input(b: _Build, arcs: pl.DataFrame) -> list[tuple[str, Expr]]:
     plus, for min_load_efficiency units, ``("section_lin" | "section_int", v_online·section·unitsize)``, each restricted to
     ``arcs``; MWh/h per (arc, d, t), unweighted.
     Shared by the commodity cost (commodity_cost_eff), the CO2 price (co2_price_eff), both CO2 caps
-    (co2_max_period, co2_max_total), the commodity ladder balance (commodity_ladder_balance,
+    (co2_max_annual, co2_max_cumulative), the commodity ladder balance (commodity_ladder_balance,
     _commodity_ladder.py) and the flow groups (_cumulative_invest), so their fuel measure cannot drift apart.
     """
     d = b.d
@@ -331,8 +331,8 @@ def _startup_draw(b: _Build, pn: "pl.DataFrame | None", *, at_branch: bool = Fal
     start-up measure cannot drift apart.
     """
     # A shared term, not a row: its formula is in the headers of the rows and objective terms that use it
-    # (nodeBalance_eq and its coarse / block / period variants, non_anticipativity_storage_use, co2_max_period,
-    # co2_max_total, commodity_ladder_balance; OBJ. commodity_cost_startup, co2_price_startup):
+    # (nodeBalance_eq and its coarse / block / period variants, non_anticipativity_storage_use, co2_max_annual,
+    # co2_max_cumulative, commodity_ladder_balance; OBJ. commodity_cost_startup, co2_price_startup):
     #   draw[p,n,d,t] = v_startup_{linear,integer}[p,d,t] · startup_energy[p,n,d] · unitsize[p]   [MWh, an event]
     #     ∀ (p,d,t) ∈ online_rows(kind) (a coarse process: the first fine step of each coarse step), (p,n) ∈ pn
     # A start-up takes startup_energy (MWh per MW started) from the start-up input node n (startup_input_method

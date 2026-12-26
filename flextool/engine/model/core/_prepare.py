@@ -24,7 +24,7 @@ from flextool.engine.model.core._context import (
     ALWAYS,
     CAPACITY_MARGIN,
     CO2_CAP,
-    CO2_CAP_TOTAL,
+    CO2_CAP_CUMULATIVE,
     DIVEST,
     DIVEST_BUILT,
     DIVEST_N,
@@ -109,13 +109,13 @@ def _prepare(b: _Build) -> None:
     b.has_co2_cap_noEff = _has_rows(getattr(d, "flow_from_co2_capped_noEff", None))
     b.has_co2_cap = (b.has_co2_cap_eff or b.has_co2_cap_noEff or _has_rows(getattr(d, "flow_to_co2_capped", None))
                      or (b.has_startup_draw and _has_rows(getattr(d, "startup_from_co2_capped", None))))
-    b.has_co2_cap_total_eff = _has_rows(getattr(d, "flow_from_co2_capped_total", None))
-    b.has_co2_cap_total_noEff = _has_rows(
-        getattr(d, "flow_from_co2_capped_total_noEff", None))
-    b.has_co2_cap_total = (b.has_co2_cap_total_eff or b.has_co2_cap_total_noEff
-                           or _has_rows(getattr(d, "flow_to_co2_capped_total", None))
+    b.has_co2_cap_cumulative_eff = _has_rows(getattr(d, "flow_from_co2_capped_cumulative", None))
+    b.has_co2_cap_cumulative_noEff = _has_rows(
+        getattr(d, "flow_from_co2_capped_cumulative_noEff", None))
+    b.has_co2_cap_cumulative = (b.has_co2_cap_cumulative_eff or b.has_co2_cap_cumulative_noEff
+                           or _has_rows(getattr(d, "flow_to_co2_capped_cumulative", None))
                            or (b.has_startup_draw
-                               and _has_rows(getattr(d, "startup_from_co2_capped_total", None))))
+                               and _has_rows(getattr(d, "startup_from_co2_capped_cumulative", None))))
     b.has_user_cstr = any(_has_rows(x) for x in (d.cdt_eq, d.cdt_le, d.cdt_ge))
     b.has_profile = any(_has_rows(x) for x in (d.process_profile_upper,
                                                d.process_profile_lower,
@@ -167,10 +167,10 @@ def _prepare(b: _Build) -> None:
         )
         b.has_co2_price = False
     if b.has_co2_cap:
-        _check(d, CO2_CAP, "co2_max_period")
-    if b.has_co2_cap_total:
-        _check(d, CO2_CAP_TOTAL, "co2_max_total")
-        _check_covers_dt(d, "p_years_represented_d", "co2_max_total")
+        _check(d, CO2_CAP, "co2_max_annual")
+    if b.has_co2_cap_cumulative:
+        _check(d, CO2_CAP_CUMULATIVE, "co2_max_cumulative")
+        _check_covers_dt(d, "p_years_represented_d", "co2_max_cumulative")
     if b.has_user_cstr:
         _check(d, USER_CSTR, "user_constraints")
         _validate_online_constraint_coeff(d)

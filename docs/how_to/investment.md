@@ -144,8 +144,9 @@ Use a total limit for something that is used up, such as the sites for wind powe
 something that a retired plant makes free again, such as a grid connection or a target for the capacity of a year. The
 minimums (`invest_min_total`, `retire_min_total`, `cumulative_min_capacity`) and the limits of a group count in the same way.
 
-For **CO2** there is a limit per year (`co2_max_period`) and one over the whole model (`co2_max_total`, see
-[CO2 costs and limits](../reference/groups.md#co2-costs-and-limits)). Neither has to do with capacity.
+The limits of **CO2** have nothing to do with capacity. `co2_max_annual` limits the emissions of a year in each period, and
+`co2_max_cumulative` the emissions of all periods added up. So there *cumulative* counts what was emitted, not what is in
+service: nothing leaves it when a plant retires (see [CO2 costs and limits](../reference/groups.md#co2-costs-and-limits)).
 
 ## How to decide on an aged plant: retire, extend or keep
 

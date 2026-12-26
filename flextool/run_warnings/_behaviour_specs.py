@@ -482,7 +482,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
         "W-0657", "the quantity of a cumulative price ladder is one total",
         ("A tier's quantity in price_ladder_cumulative is now one total over all the periods that the scenario "
          "solves, and a purchase counts for the time it stands for: scaled up from the solved hours to a full year and "
-         "multiplied by years_represented, as co2_max_total counts emissions. Before, the quantity was multiplied by "
+         "multiplied by years_represented, as co2_max_cumulative counts emissions. Before, the quantity was multiplied by "
          "the modelled years and compared with the purchases of the solved hours, so one period of 5 years could buy "
          "25 times the quantity (results change). A model of one period that represents one year keeps its results."),
         _delete_marker("cumulative_ladder_one_total"),

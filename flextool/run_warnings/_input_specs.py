@@ -55,11 +55,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** set the method or flag, or remove the limit."),
     _w("W-0103", "group has {limit} but its co2_method has no such cap; ignored",
        "CO2 cap without a capping co2_method", _GROUPS,
-       "The group has `co2_max_period` or `co2_max_total` (any value, 0 included), but its `co2_method` "
-       "(explicit, or the default) has no period or total cap, so the limit is ignored. The debug log gives the "
+       "The group has `co2_max_annual` or `co2_max_cumulative` (any value, 0 included), but its `co2_method` "
+       "(explicit, or the default) has no annual or cumulative cap, so the limit is ignored. The debug log gives the "
        "alternative and the method.\n\n"
-       "**How to fix:** use a `co2_method` with `period` (for `co2_max_period`) or `total` (for `co2_max_total`) "
-       "in it, or remove the limit."),
+       "**How to fix:** use a `co2_method` with `annual` (for `co2_max_annual`) or `cumulative` (for "
+       "`co2_max_cumulative`) in it, or remove the limit."),
     _w("W-0104", "one-variable connection crosses a non-synchronous group boundary",
        "One-variable connection at the edge of a non-synchronous group", _GROUPS,
        "The non-synchronous limit counts the flows of a connection with one node in the group both ways: the "
@@ -435,7 +435,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
     _w("W-0408", "limit {what} shared by solves, each at most: {shares}",
        "Total over the whole run divided over several solves", _COMMODITIES,
-       "A `quantity` of a commodity's `price_ladder_cumulative` and a group's `co2_max_total` are totals over all the "
+       "A `quantity` of a commodity's `price_ladder_cumulative` and a group's `co2_max_cumulative` are totals over all the "
        "periods that the scenario solves or, given per period, up to the end of that period. At least one "
        "solve does not reach all the periods "
        "of the total, so FlexTool divides it between them by the years they represent (`years_represented`). The line "
@@ -451,7 +451,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** nothing, if these parts are right. Otherwise give the total per period (the total up to the end of "
        "each period; a ladder: period → tier → `price`, `quantity`), or give the solves all the periods of the "
        "scenario, so that the model chooses when to use it. Give the ladder an expensive last tier with quantity `inf`, "
-       "and the cap a `fee_above_co2_max_total`, so that a solve always has a way out."),
+       "and the cap a `fee_above_co2_max_cumulative`, so that a solve always has a way out."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).
     _w("W-0490", "a spinedb_api bug may have changed the value list on {date}",

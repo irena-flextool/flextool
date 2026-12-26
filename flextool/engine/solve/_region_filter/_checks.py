@@ -183,7 +183,7 @@ def _validate_feature_groups_in_one_region(
       requirement would apply once per region); only the families active in the solve (``_group_slack.has_*``: a
       capacity margin needs investment periods; ``reduce_system_detail_method`` may leave inertia, non-synchronous
       and reserves out).  A storage window / holding time group with storages in two regions.
-    * A CO2 cap (``co2_method`` period / total) whose capped flows and start-up draws are of processes on two
+    * A CO2 cap (``co2_method`` annual / cumulative) whose capped flows and start-up draws are of processes on two
       sides (each region would emit up to the whole cap).
     * A flowGroup flow limit (cumulative, instant, window) whose member flows are on two sides.
     * A commodity with a limited tier in its price ladder that processes on two sides buy, at one node or at several (each
@@ -317,9 +317,9 @@ def _validate_feature_groups_in_one_region(
 #: The CO2-cap frames with a process ``p`` and a CO2 group ``g``: the capped emissions and removal credits of flows,
 #: and the start-up draws (:func:`_validate_feature_groups_in_one_region`).
 _CO2_CAP_TERM_FIELDS: tuple[str, ...] = (
-    "flow_from_co2_capped", "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_total",
-    "flow_from_co2_capped_total_noEff", "flow_to_co2_capped_total", "startup_from_co2_capped",
-    "startup_from_co2_capped_total",
+    "flow_from_co2_capped", "flow_from_co2_capped_noEff", "flow_to_co2_capped", "flow_from_co2_capped_cumulative",
+    "flow_from_co2_capped_cumulative_noEff", "flow_to_co2_capped_cumulative", "startup_from_co2_capped",
+    "startup_from_co2_capped_cumulative",
 )
 
 
@@ -421,11 +421,11 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
 _CO2_ARC_FIELDS: tuple[tuple[str, str, bool], ...] = (
     ("flow_from_co2_priced", "CO2-priced", True), ("flow_from_co2_priced_noEff", "CO2-priced", True),
     ("flow_to_co2_priced", "CO2-priced", False),
-    ("flow_from_co2_capped", "CO2-capped (period)", True), ("flow_from_co2_capped_noEff", "CO2-capped (period)", True),
-    ("flow_to_co2_capped", "CO2-capped (period)", False),
-    ("flow_from_co2_capped_total", "CO2-capped (total)", True),
-    ("flow_from_co2_capped_total_noEff", "CO2-capped (total)", True),
-    ("flow_to_co2_capped_total", "CO2-capped (total)", False),
+    ("flow_from_co2_capped", "CO2-capped (annual)", True), ("flow_from_co2_capped_noEff", "CO2-capped (annual)", True),
+    ("flow_to_co2_capped", "CO2-capped (annual)", False),
+    ("flow_from_co2_capped_cumulative", "CO2-capped (cumulative)", True),
+    ("flow_from_co2_capped_cumulative_noEff", "CO2-capped (cumulative)", True),
+    ("flow_to_co2_capped_cumulative", "CO2-capped (cumulative)", False),
 )
 
 

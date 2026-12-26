@@ -193,7 +193,7 @@ def test_run_window_keeps_the_fan_lineage() -> None:
 
 COST_STEMS = ("cost_unit_discounted__d", "cost_unit_annualized__d", "cost_connection_discounted__d",
               "cost_connection_annualized__d", "cost_node_discounted__d", "cost_node_annualized__d",
-              "annualized_costs__d", "costs_discounted", "group_CO2_price_period__d")
+              "annualized_costs__d", "costs_discounted", "group_CO2_price_annual__d")
 ONLINE = {"p2025": 100.0, "p2030": 50.0}
 MEGA = 1.0e6
 
@@ -319,7 +319,7 @@ def test_chain_reports_the_costs_of_the_single_solve(tmp_path_factory) -> None:
         500.0 * FIXED, rel=1e-7)
     _assert_annualized_investment(chain)
     _assert_annualized_investment(single)
-    price = chain["group_CO2_price_period__d"].set_index("period")["co2_limit"]
+    price = chain["group_CO2_price_annual__d"].set_index("period")["co2_limit"]
     assert (price > 0).any()
 
 

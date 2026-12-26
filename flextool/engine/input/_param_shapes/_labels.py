@@ -95,7 +95,7 @@ def _infer_silent_default_labels(
     depth/position, so the author's intent is recoverable without
     rewriting the DB.
 
-    Example: ``("group", "co2_max_period")`` admits
+    Example: ``("group", "co2_max_annual")`` admits
     ``{SCALAR, MAP_PERIOD}``.  Depth=1 admits only ``MAP_PERIOD`` →
     position-0 label is unambiguously ``"period"``.  Depth=1 for
     ``("commodity", "price")`` admits both ``MAP_PERIOD`` and

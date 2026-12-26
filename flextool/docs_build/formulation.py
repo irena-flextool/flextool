@@ -421,7 +421,7 @@ def render_formulation(markdown_root: Path) -> str:
         "Every constraint, variable and objective term of the FlexTool LP, taken from the `EQ.` / `VAR.` /",
         "`OBJ.` headers in the model code. Each entry names the source file and line it was generated from.",
         "Names in braces expand: `maxOnline_{linear,integer}` is `maxOnline_linear` and `maxOnline_integer`,",
-        "`{sfx}` is `_linear` / `_integer`, and a part in square brackets is optional (`co2_max_total[_path]`).",
+        "`{sfx}` is `_linear` / `_integer`, and a part in square brackets is optional (`co2_max_cumulative[_path]`).",
         "Capacities are in MW (MWh for storage) and costs in CUR, the default units of FlexTool",
         "(see [Model parameters](reference/index.md)).",
         "",

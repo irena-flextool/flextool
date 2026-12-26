@@ -1,6 +1,6 @@
 """How far a run has got in each of its periods, and what the hours that a solve holds of a period count for: the two
 numbers of a limit over several periods that the solves of a run use up one after the other (the cumulative price
-ladder and ``co2_max_total``, ``model._run_totals``).
+ladder and ``co2_max_cumulative``, ``model._run_totals``).
 
 Hours that an earlier solve realized count once, by what was realized in them; that is in the running totals of the run
 (``solve._realized_timeline``), with the weight of the solve that realized it.  A solve that holds such hours again only

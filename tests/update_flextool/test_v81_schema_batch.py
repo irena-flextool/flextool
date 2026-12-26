@@ -57,6 +57,7 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v81, v82
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v86 import V86_RENAMES
+from flextool.update_flextool.db_migration.v90_names import V90_RENAMES
 from tests.db_utils import before_v86_text, before_v87_text, json_to_db, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
@@ -136,8 +137,8 @@ def _shipped(*, as_v81: bool = False) -> tuple[dict, dict[str, list[str]]]:
         lists.setdefault(name, []).append(value)
     before_v85 = names_before_v85()
     # The 4.8.0 text where data version 86 edited it (build_year and age_at_model_start apply to a
-    # constant existing only); a definition v86 renamed is under its name at 85.
-    at_85 = {(cls, new): (cls, old) for cls, old, new in V86_RENAMES}
+    # constant existing only); a definition v86 or v90 renamed is under its name at 85.
+    at_85 = {(cls, new): (cls, old) for cls, old, new in (*V86_RENAMES, *V90_RENAMES)}
     texts = {before_v85.get(at_85.get((r[0], r[1]), (r[0], r[1])), at_85.get((r[0], r[1]), (r[0], r[1]))):
              before_v86_text((r[0], r[1]), before_v87_text((r[0], r[1]), r[4])) for r in schema["parameter_definitions"]}
     if as_v81:

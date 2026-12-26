@@ -150,9 +150,9 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "p_piecewise_intercept": ("solve_data", "p_piecewise_intercept.csv", {"p": "process", "d": "period"}),
     "p_piecewise_points": ("solve_data", "p_piecewise_points.csv", {"p": "process", "d": "period"}),
     # ─── CO2 cap / price ─────────────────────────────────────────────
-    "group_co2_max_period": ("solve_data", "group_co2_max_period.csv",
+    "group_co2_max_annual": ("solve_data", "group_co2_max_annual.csv",
                               {"g": "group"}),
-    "group_co2_max_total":  ("solve_data", "group_co2_max_total.csv",
+    "group_co2_max_cumulative":  ("solve_data", "group_co2_max_cumulative.csv",
                               {"g": "group"}),
     # ─── User-defined flow constraints ───────────────────────────────
     "p_constraint_fee_above": ("solve_data", "p_constraint_fee_above.csv",
@@ -174,9 +174,9 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
        for part in ("", "_quantity")},
     # ─── CO2-cap compliance fees ─────────────────────────────────────
     **{f"p_co2_fee_above_max_{cap}{part}": ("solve_data", f"p_co2_fee_above_max_{cap}{part}.csv",
-                                            {"g": "group", **({"d": "period"} if cap == "period" else {}),
+                                            {"g": "group", **({"d": "period"} if cap == "annual" else {}),
                                              "tier": "tier"})
-       for cap in ("period", "total") for part in ("", "_quantity")},
+       for cap in ("annual", "cumulative") for part in ("", "_quantity")},
     # ─── Profiles ────────────────────────────────────────────────────
     # Compliance fees of the profiles (params/_profile_fees).
     "process_profile_priced": ("solve_data", "process_profile_priced.csv",

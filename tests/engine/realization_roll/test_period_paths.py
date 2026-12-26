@@ -7,7 +7,7 @@ horizon 4: R_0 = ``p1`` t01-t02 (the jump, on the realized branch ``R``) + ``p1_
 at t03, weight 0.5 each); R_1 = ``p1`` t03-t04 (the last roll, deterministic on ``R``).  Node ``elec`` (in the
 stochastic group) has demand 1 MW per step on ``R``, 1 on ``A`` and 0 on ``B``; ``coal_u`` 10 EUR/MWh and ``gas`` 30.
 
-Every period-level row on a path (``co2_max_period``, ``maxCumulative_flow_period``, ``nodeBalancePeriod_eq``,
+Every period-level row on a path (``co2_max_annual``, ``maxCumulative_flow_period``, ``nodeBalancePeriod_eq``,
 ``process_constraint_less_than_period_total``) is on a tail only and sums the jump cells too.  Every expected
 value is derived by hand in the test's docstring.
 """
@@ -45,15 +45,15 @@ def _base(*, entities=(), active=(), values=(), demand_b: float = 0.0, gas_cost=
 
 def _co2() -> dict:
     """``coal_u`` burns commodity ``coal`` (1 t/MWh, price 0) from node ``coal_n`` in group ``co2g``:
-    ``co2_max_period`` 4380 t/a (4380 x 4 / 8760 = 2 t over the period)."""
+    ``co2_max_annual`` 4380 t/a (4380 x 4 / 8760 = 2 t over the period)."""
     entities = [["node", "coal_n", None], ["commodity", "coal", None], ["commodity__node", ["coal", "coal_n"], None],
                 ["unit__inputNode", ["coal_u", "coal_n"], None], ["group", "co2g", None],
                 ["group__node", ["co2g", "coal_n"], None]]
     values = [["node", "coal_n", "node_type", b64("commodity", "str"), "init"],
               ["commodity", "coal", "co2_content", b64(1.0, "float"), "init"],
               ["commodity", "coal", "price", b64(0.0, "float"), "init"],
-              ["group", "co2g", "co2_method", b64("period", "str"), "init"],
-              ["group", "co2g", "co2_max_period", b64(pmap([("p1", 4380.0)], index_name="period"), "map"), "init"]]
+              ["group", "co2g", "co2_method", b64("annual", "str"), "init"],
+              ["group", "co2g", "co2_max_annual", b64(pmap([("p1", 4380.0)], index_name="period"), "map"), "init"]]
     return _base(entities=entities, active=[("node", "coal_n")], values=values)
 
 
@@ -86,9 +86,9 @@ def test_co2_cap_on_the_path(tmp_path, monkeypatch):
     assert len(built) == 2
     first = list(steps.values())[0]
     assert sr.ts._values(datas[0], "p_co2_f_d_k", "d") == {("p1",): 0.5, ("p1_A",): 1.0, ("p1_B",): 1.0}
-    rows = _rows_named(built[0][1], "co2_max_period")
-    assert sorted(rows) == ["co2_max_period[co2g,p1_A]", "co2_max_period[co2g,p1_B]"]
-    for row, f in (("co2_max_period[co2g,p1_A]", "p1_A"), ("co2_max_period[co2g,p1_B]", "p1_B")):
+    rows = _rows_named(built[0][1], "co2_max_annual")
+    assert sorted(rows) == ["co2_max_annual[co2g,p1_A]", "co2_max_annual[co2g,p1_B]"]
+    for row, f in (("co2_max_annual[co2g,p1_A]", "p1_A"), ("co2_max_annual[co2g,p1_B]", "p1_B")):
         assert sorted(c for c in rows[row] if c.startswith("v_flow")) == [
             f"v_flow[coal_u,coal_n,elec,{d},{t}]" for d, t in (("p1", "t01"), ("p1", "t02"), (f, "t03"), (f, "t04"))]
     # v_flow is per unit size (the existing 10 MW): 0.2 x 10 = 2 MWh of coal in the jump.
@@ -98,13 +98,13 @@ def test_co2_cap_on_the_path(tmp_path, monkeypatch):
 
 
 def test_unconverted_co2_rows_are_refused(tmp_path, monkeypatch):
-    """With the path helper bypassed, co2_max_period builds one row per name; G1 refuses the label's row."""
+    """With the path helper bypassed, co2_max_annual builds one row per name; G1 refuses the label's row."""
     from flextool.engine.model import core
 
     # every core module that reads the path helper
     for module in (core._co2, core._node_balance, core._user_constraints):
         monkeypatch.setattr(module, "d_period_path", lambda b, *families: None)
-    with pytest.raises(RuntimeError, match=r"Internal error: co2_max_period on period 'p1' of roll 'st' is not "
+    with pytest.raises(RuntimeError, match=r"Internal error: co2_max_annual on period 'p1' of roll 'st' is not "
                                            r"path-aware"):
         sr._run(_co2(), tmp_path, monkeypatch)
 
