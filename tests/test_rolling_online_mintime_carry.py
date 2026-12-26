@@ -1,7 +1,11 @@
-"""OC1 Carrier 2 — cross-roll-boundary min_uptime / min_downtime continuity.
+"""min_uptime / min_downtime in a rolling solve: inside a roll and across the roll boundary.
 
-MINTIME-1 (the prerequisite slice) restored WITHIN-roll min-up/down
-enforcement on the rolling/synthetic path.  Carrier 2 carries an obligation
+Inside a roll the constraints read the look-backs ``uptime_lookback`` / ``downtime_lookback`` and their sets
+``pdt_uptime_set`` / ``pdt_downtime_set``.  A roll's name is not a solve of the database, so
+``flex_data._db_overrides`` builds them for it apart (``_derived.apply_mintime_lookbacks``); without them the
+constraints are left out and the units go below their own start-ups.
+
+Across the boundary the roll carry (Carrier 2) takes an obligation
 opened in roll N into roll N+1's early steps: the prior roll's realized
 committed ``v_startup`` / ``v_shutdown`` is handed off (``online_history``),
 rebuilt into ``uptime_carry`` / ``downtime_carry`` at the continuation roll
@@ -76,30 +80,26 @@ def _global_realized(workdir: Path):
     return rows
 
 
-def _cross_boundary_violations(rows, win_len, leg):
-    """Count cross-roll-boundary, same-period min-up/down violations.
+def _min_time_violations(rows, win_len, leg):
+    """The min-up/down violations over the same-period window of ``win_len`` steps that ends at each step k, inside
+    a roll or across a roll boundary (the rolls realize 4 steps: a window of 5 reaches into the previous roll except
+    in the first).
 
-    leg='up': v_online[k] < Σ v_startup over the same-period window ending at
-    k (window straddling a roll boundary).
-    leg='dn': v_online[k] + Σ v_shutdown over that window > existing.
+    leg='up': v_online[k] < Σ v_startup over the window.
+    leg='dn': v_online[k] + Σ v_shutdown over the window > existing.
     """
     viol = []
     for k in range(len(rows)):
         _, per_k, tm_k, o_k, _, _ = rows[k]
         lo = max(0, k - win_len + 1)
         win = [j for j in range(lo, k + 1) if rows[j][1] == per_k]
-        if not win:
-            continue
-        straddles = rows[win[0]][0] != rows[k][0]  # different roll source
-        if not straddles:
-            continue
         if leg == "up":
             ssum = sum(rows[j][4] for j in win)
-            if o_k < ssum - 1e-5:
+            if o_k < ssum - 1e-6:
                 viol.append((per_k, tm_k, round(o_k, 3), round(ssum, 3)))
         else:
             dsum = sum(rows[j][5] for j in win)
-            if o_k + dsum > EXISTING_COUNT + 1e-5:
+            if o_k + dsum > EXISTING_COUNT + 1e-6:
                 viol.append((per_k, tm_k, round(o_k, 3), round(dsum, 3)))
     return viol
 
@@ -126,7 +126,7 @@ def _import_periods(dm, periods: list[str]) -> None:
         ("solve", "dispatch_fullYear_roll", "realized_periods", Array(list(periods)), _PERIODS_ALT)])
 
 
-# ───────────────────── min_uptime witness (48 → 0) ──────────────────────
+# ───────────────────── min_uptime witness ──────────────────────
 @pytest.fixture(scope="module")
 def updown_run(tmp_path_factory):
     """``coal_min_updown_roll``: min_uptime = min_downtime = 5, method=both,
@@ -152,20 +152,57 @@ def updown_run(tmp_path_factory):
     return {"steps": steps, "workdir": workdir}
 
 
-def test_min_uptime_cross_boundary_zero(updown_run):
-    """Carrier 2: cross-boundary min_uptime obligations are honoured — 0
-    cross-roll-boundary up-violations (HEAD/MINTIME-1 left 48 over fullYear_roll's four periods)."""
+def test_every_roll_has_its_own_look_backs(updown_run):
+    """Every roll builds the look-backs of both minimum times and the sets of their rows.  p2020 is 72 h, a roll
+    realizes 4 h: 18 rolls."""
+    steps = updown_run["steps"]
+    assert len(steps) == 18
+    for name, step in steps.items():
+        for field in ("uptime_lookback", "pdt_uptime_set", "downtime_lookback", "pdt_downtime_set"):
+            frame = getattr(step.flex_data, field)
+            assert frame is not None and frame.height > 0, f"{name}: {field} not built"
+
+
+def test_min_uptime_holds_inside_a_roll_and_across_rolls(updown_run):
+    """No step's units online are below the start-ups of the 5 h that end with it, whichever roll made them (without
+    the roll carry the windows that reach into the previous roll are violated)."""
     assert all(s.optimal for s in updown_run["steps"].values())
     rows = _global_realized(updown_run["workdir"])
-    viol = _cross_boundary_violations(rows, 5, "up")
-    assert not viol, f"{len(viol)} cross-boundary min_uptime violations: {viol[:5]}"
+    viol = _min_time_violations(rows, 5, "up")
+    assert not viol, f"{len(viol)} min_uptime violations: {viol[:5]}"
+
+
+@pytest.mark.parametrize(("run", "min_uptime", "free_starts"), [("updown_run", 5, 1), ("cross_period_run", 6, 2)])
+def test_units_online_come_down_to_the_min_uptime_obligation(request, run, min_uptime, free_starts):
+    """Along the realized steps the units online stay at or above the start-ups of the last ``min_uptime`` hours,
+    and some step shuts down exactly to that sum: the floor binds.
+
+    The sum restarts at a free start (the first roll of each year: no carry, no start-up there, no history): 1 over
+    p2020, 2 over p2020 + p2025; elsewhere it reaches into the previous roll.  The first roll comes down with no
+    obligation, as nothing was started.  The start-up levels are a tie of the linear units online, so the test
+    asserts the relation, not the levels."""
+    result = request.getfixturevalue(run)
+    steps = {_roll_index(n): s for n, s in result["steps"].items()}
+    rows = _global_realized(result["workdir"])
+    starts = [k for k, row in enumerate(rows) if k == 0 or row[0] != rows[k - 1][0]]
+    free = [k for k in starts if steps[rows[k][0]].flex_data.dt_online_carry is None]
+    assert len(free) == free_starts and free[0] == 0
+    assert [rows[k][4] for k in free] == [0.0] * free_starts, "a start-up at a free start"
+    binding = []
+    for k, (roll, _d, t, online, _su, _sd) in enumerate(rows):
+        since = max(f for f in free if f <= k)
+        obligation = sum(row[4] for row in rows[max(since, k - min_uptime + 1):k + 1])
+        assert online >= obligation - 1e-6, f"roll {roll}, {t}: online {online} below the obligation {obligation}"
+        if k > since and obligation > 1e-3 and online < rows[k - 1][3] - 1e-6 and abs(online - obligation) < 1e-6:
+            binding.append((roll, t))
+    assert binding, "no step shuts down onto its min_uptime obligation: the floor is not exercised"
 
 
 def test_composition_carrier1_and_carrier2_active(updown_run):
     """Composition: on a continuation roll BOTH carriers are live — Carrier 1
     (``p_roll_continue_online``, no startup double-count) and Carrier 2
     (``uptime_carry`` / ``online_startup_history``).  Both obligations are
-    honoured (0 cross-boundary up+down violations) and every roll is
+    honoured (no up or down violation) and every roll is
     optimal."""
     steps = updown_run["steps"]
     assert all(s.optimal for s in steps.values())
@@ -180,8 +217,8 @@ def test_composition_carrier1_and_carrier2_active(updown_run):
     assert c1, "Carrier 1 (p_roll_continue_online) never fired on any roll"
     assert c2, "Carrier 2 (uptime_carry/online_startup_history) never fired"
     rows = _global_realized(updown_run["workdir"])
-    assert not _cross_boundary_violations(rows, 5, "up")
-    assert not _cross_boundary_violations(rows, 5, "dn")
+    assert not _min_time_violations(rows, 5, "up")
+    assert not _min_time_violations(rows, 5, "dn")
 
 
 # ─────── timeline-aware: carries where the timeline continues, not across a new year ───────
