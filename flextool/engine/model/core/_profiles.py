@@ -309,11 +309,14 @@ def _on_arcs(param: Param, arcs: pl.DataFrame) -> Param:
     return Param(("p", "source", "sink", "d", "t"), frame.select("p", "source", "sink", "d", "t", "value"))
 
 
-def _on_every_row(param: Param, rows: pl.DataFrame) -> Param:
-    """*param* with 0 where the *rows* have no value: a right side holds only the rows that all its Params have."""
-    dims = list(param.dims)
-    frame = join_aligned(rows.select(dims).unique(), param.frame, on=dims, how="left")
-    return Param(param.dims, frame.select(*dims, pl.col("value").fill_null(0.0)))
+def _on_every_row(rhs: dict, rows: pl.DataFrame) -> dict:
+    """The Params *rhs* of a right side with 0 where the *rows* have no value: a sum holds only the rows that all have."""
+    out = {}
+    for label, param in rhs.items():
+        dims = list(param.dims)
+        frame = join_aligned(rows.select(dims).unique(), param.frame, on=dims, how="left")
+        out[label] = Param(param.dims, frame.select(*dims, pl.col("value").fill_null(0.0)))
+    return out
 
 
 def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tuple], invested, divested) -> None:
@@ -373,16 +376,16 @@ def _add_profile_reserve_rows(b: _Build, name: str, sense: str, parts: list[tupl
                 most = Param(bound.dims, bound.frame.select("p", "d", "t", "value", source="sink", sink="source")) * factor
                 lhs[f"switch_{forward}_{i}"] = b.v_exact_forward * most * (-1.0 if forward else 1.0)
                 if forward:
-                    rhs[f"other_capacity_{i}"] = _on_every_row(-most, rows)
+                    rhs[f"other_capacity_{i}"] = -most
             continue
         for label, coef in ((f"other_capacity_{i}", -factor),
                             *(((f"shared_{i}", factor * d.p_profile_value),) if opposite == "shared" else ())):
             more_lhs, more_rhs = _capacity_terms(b, label, coef, part, invested, divested)
             lhs.update(more_lhs)
-            rhs.update({key: _on_every_row(term, rows) for key, term in more_rhs.items()})
+            rhs.update(more_rhs)
         if opposite == "shared":
             lhs.update({f"{key}_shared_{i}": term * factor for key, term in plan.relax_terms(name).items()})
-    _coarse_flows.add_cstr(b, name, over=rows, sense=sense, lhs_terms=lhs, rhs_terms=rhs)
+    _coarse_flows.add_cstr(b, name, over=rows, sense=sense, lhs_terms=lhs, rhs_terms=_on_every_row(rhs, rows))
 
 
 def _eq_two_profiles_reserve(b: _Build, storage_conns: list[str], invested, divested, upper, lower) -> None:
@@ -421,8 +424,9 @@ def _eq_two_profiles_reserve(b: _Build, storage_conns: list[str], invested, dive
         for key, term in (("fee_own", plan.relax_term(side)), ("fee_other", plan.relax_term(other_side, opposite=True))):
             if term is not None:
                 lhs[key] = term if key == "fee_own" else -(term * slope)
-        _coarse_flows.add_cstr(b, f"storage_profiles_reserve_{ud}", over=rows.join(d.dt, how="cross"), sense=sense, lhs_terms=lhs,
-                               rhs_terms={**rhs, **more_rhs})
+        rows = rows.join(d.dt, how="cross")
+        _coarse_flows.add_cstr(b, f"storage_profiles_reserve_{ud}", over=rows, sense=sense, lhs_terms=lhs,
+                               rhs_terms=_on_every_row({**rhs, **more_rhs}, rows))
 
 
 def _source_slope(d, rows: pl.DataFrame) -> Param:

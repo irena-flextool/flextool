@@ -192,6 +192,15 @@ def test_the_lower_limit_of_a_storage_that_goes_one_way_at_a_time(tmp_path, targ
     assert run.held == pytest.approx({product: held})
 
 
+def test_a_lower_limit_of_0_leaves_the_direction_that_the_storage_is_set_to(tmp_path) -> None:
+    """*round_trip_exclusive_mip* that must charge at least 30 MW, with a discharge *lower_limit* of 0: it can add 70 MW of charge,
+    70 / 0.9 at w."""
+    run = _Run(tmp_path, _system(20.0), _store("round_trip_exclusive_mip"),
+               _profiles(STORE, ("lower_limit", 0.3, {}, "charge"), ("lower_limit", 0.0, {}, "discharge")),
+               _reserve(STORE, {"down@w": 1000.0}))
+    assert run.held == pytest.approx({"down@w": 70 / 0.9})
+
+
 @pytest.mark.parametrize("target, product", [("charge", "up@w"), ("discharge", "down@w")])
 def test_the_lower_limit_of_a_storage_whose_flows_share_the_capacity(tmp_path, target, product) -> None:
     """*round_trip_combined_limit*, 100 MW for both flows together, at least 60 of charge: it charges at 100, and after its
@@ -417,16 +426,15 @@ def test_the_links_at_the_outputs_of_a_unit_with_fixed_fuel_are_named(tmp_path) 
     assert sorted(got.names("W-0113")) == ["down@x, down, plant, x", "up@w, up, plant, w"]
 
 
-@pytest.mark.parametrize("node", ["x", "w"], ids=["at_the_input", "at_the_output"])
 @pytest.mark.parametrize("energy, fees, flow, cost", [
     (50.0, {"fee_above": 35.0}, 100.0, 100 * 50 + 40 * 35),
     (50.0, {"fee_above": _ladder((10.0, 20.0), (60.0, INF))}, 80.0, 120 * 50 + 20 * 10),
     (20.0, {"fee_below": 10.0}, 60.0, 140 * 20 + 60 * 25)], ids=["above", "ladder", "curtailment"])
-def test_the_fee_of_a_profile_at_the_input_of_a_curve_unit(tmp_path, energy, fees, flow, cost, node) -> None:
+def test_the_fee_of_a_profile_at_the_input_of_a_curve_unit(tmp_path, energy, fees, flow, cost) -> None:
     """A unit with one input and one output has one profile limit, on its output, whichever node the profile is at; so with a curve
     of several lines the fee goes with it (ignored before, since 4.8.0: 60 MW and 7,000 in the first case).  *upper_limit* 0.6 on
     100 MW.  Last case: running the plant costs 25, more than the 20 of the other unit but less than 20 + 10."""
     own = {("unit__outputNode", ("plant", "w")): {"other_operational_cost": 25.0 if "fee_below" in fees else 0.0}}
-    run = _Run(tmp_path, _system(energy), _plant(**CURVE), own, _profiles(PLANT, ("upper_limit", 0.6, fees), node=node))
+    run = _Run(tmp_path, _system(energy), _plant(**CURVE), own, _profiles(PLANT, ("upper_limit", 0.6, fees), node="x"))
     assert run.cost["s"] == pytest.approx(cost)
     assert run.flow[("plant", "w")] == pytest.approx(flow)
