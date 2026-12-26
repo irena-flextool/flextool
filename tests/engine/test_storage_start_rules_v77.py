@@ -191,7 +191,8 @@ def test_new_database_with_default_nodes_prints_no_notice(tmp_path_factory, caps
             pd[2] = b64("fix_nothing", "str")
     scen = _scenario(data, "case", CHAIN)
     url = _db(tmp_path_factory, "fresh", data)
-    assert not _markers(url)
+    # The upgrade marks the fixture's cumulative price ladder, which this scenario does not use; nothing on storage.
+    assert set(_markers(url)) == {PREFIX + "cumulative_ladder_one_total"}
     capsys.readouterr()
     run(tmp_path_factory, url, scen)
     assert not _notice_lines(capsys.readouterr().out)
