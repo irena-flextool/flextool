@@ -105,7 +105,8 @@ D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net
        three hours of p1 and of p2, demand 0.6 to 2.7 GW: u burns in each period what it can remove or what it needs, whichever
        is less, and the rolls follow.
        The slack: tolerance 1e-7 times the tonnes burned and removed.  A roll that owes 1 000 t of 5 Mt has a right side of −999.5; one that
-       owes 0.2 t has 0, and so has a group that cannot remove CO2.
+       owes 0.2 t has 0, and so has a group that cannot remove CO2.  The same for the first roll below a plan that burns and
+       removes 5 Mt and is −1 000 t by the end of the roll: −999.5.
     11. A cap for net removal in a group where nothing can emit: coal comes from another node.  −8 760 t (or −8 760 t a year), p1
        only, 1 year, so 4 of the solved hours' tonnes; removal up to 2 MW at 5 CUR/t: 4 t, (4 · 5 + 4 · 10 of coal) · 2 190 =
        131 400 CUR; rolls of 2 h: 2 and 2.  With a cap of 8 760 nothing is removed: 87 600 CUR.
@@ -666,20 +667,23 @@ def test_a_right_side_that_asks_for_removal_is_looser_by_the_rounding_only(tmp_p
     def of_p1(value: float) -> Param:
         return Param(("g", "d"), pl.DataFrame({"g": ["co2g"], "d": ["p1"], "value": [value]}))
 
-    def right(per: str, removal: bool, owed: float, gross: float) -> float:
+    def right(per: str, removal: bool, owed: float, gross: float, planned: bool = False) -> float:
+        """The right side of a roll before which *owed* tonnes were emitted net and *gross* burned and removed; *planned*: of the
+        first roll below a plan of these *gross* tonnes that is -*owed* by the end of the roll."""
         spec = _model(0.0, per=per, periods={"p1": (1, 4)}, years={"p1": 4.0 / 8760.0}, clean={"p1": 40.0},
                       removal=(5.0, {4: 1.0}) if removal else None)
-        (step,) = lad._run(spec, tmp_path / f"{per}{removal}{owed}").values()
-        realized, rounding = of_p1(owed), of_p1(1e-7 * gross)
-        d = replace(step.flex_data, p_co2_cum_realized_tonnes=realized, p_co2_cum_realized_represented=realized,
-                    p_co2_own_realized_represented=realized, p_co2_cum_rounding_tonnes=rounding, p_co2_cum_rounding_represented=rounding)
+        (step,) = lad._run(spec, tmp_path / f"{per}{removal}{owed}{planned}").values()
+        fields = (("plan_quota_period", "plan_quota_total", "plan_quota_realized"), ("plan_rounding_period", "plan_rounding_total")) if planned else (
+            ("cum_realized_tonnes", "cum_realized_represented", "own_realized_represented"), ("cum_rounding_tonnes", "cum_rounding_represented"))
+        d = replace(step.flex_data, **{f"p_co2_{name}": of_p1(value) for names, value in zip(fields, (-owed if planned else owed, 1e-7 * gross))
+                                       for name in names})
         if per == "total":
             (value,) = co2_total_limits(d).right.values()
             return value
         return _co2_period_cap_with_carry(d).frame["value"][0] * 4.0 / 8760.0   # tonnes a year
 
     for per in ("total", "period"):
-        assert right(per, True, 1000.0, 5e6) == pytest.approx(-999.5, rel=1e-9)
+        assert [right(per, True, 1000.0, 5e6), right(per, True, 1000.0, 5e6, planned=True)] == pytest.approx([-999.5] * 2, rel=1e-9)
         assert right(per, True, 0.2, 5e6) == 0.0
         assert right(per, True, -3.0, 5e6) == pytest.approx(3.0, rel=1e-9)   # room is not rounded up
     assert right("total", False, 1000.0, 5e6) == 0.0
