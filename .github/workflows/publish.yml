@@ -126,7 +126,7 @@ jobs:
             command -v "/tmp/wheeltest/bin/$script" >/dev/null || { echo "::error::console script missing: $script"; exit 1; }
             echo "entry point ok: $script"
           done
-          # The value-list repair tool's console script starts (W-0490 / W-0491 name it).
+          # The value-list repair tool's console script starts (W-0490 names it).
           /tmp/wheeltest/bin/flextool-repair-value-list --help >/dev/null
           # The connection for AI agents starts from the wheel (its entry module is a
           # top-level module) and keeps stdout for protocol messages only.
