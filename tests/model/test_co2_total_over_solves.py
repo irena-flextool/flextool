@@ -106,6 +106,9 @@ D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net
        is less, and the rolls follow.
        The slack: tolerance 1e-7 times the tonnes burned and removed.  A roll that owes 1 000 t of 5 Mt has a right side of −999.5; one that
        owes 0.2 t has 0, and so has a group that cannot remove CO2.
+    11. A cap for net removal in a group where nothing can emit: coal comes from another node.  −8 760 t (or −8 760 t a year), p1
+       only, 1 year, so 4 of the solved hours' tonnes; removal up to 2 MW at 5 CUR/t: 4 t, (4 · 5 + 4 · 10 of coal) · 2 190 =
+       131 400 CUR; rolls of 2 h: 2 and 2.  With a cap of 8 760 nothing is removed: 87 600 CUR.
 E.  *Fee* above the cap, settled once from what was emitted.
     1. A2's solves with s2's own p1, fee 5: coal throughout, 17 520 + 26 280 = 43 800: 21 900 t above the cap, 109 500 CUR, by
        years 8 760 t on p1 and 13 140 t on p2.  (4.8.1: 13 140 t, 65 700 CUR.)
@@ -680,6 +683,27 @@ def test_a_right_side_that_asks_for_removal_is_looser_by_the_rounding_only(tmp_p
         assert right(per, True, 0.2, 5e6) == 0.0
         assert right(per, True, -3.0, 5e6) == pytest.approx(3.0, rel=1e-9)   # room is not rounded up
     assert right("total", False, 1000.0, 5e6) == 0.0
+
+
+@pytest.mark.parametrize("per", ["total", "period"])
+def test_a_cap_for_net_removal_holds_where_nothing_can_emit(tmp_path, per):
+    def run(cap: float, folder, rows: "dict | None" = None) -> dict:
+        other = ([["node", "coal_m", None], ["commodity__node", ["coal", "coal_m"], None]],
+                 [["node", "coal_m", "node_type", b64("commodity"), "init"]])
+        spec = _model(cap, per=per, extra=other, periods={"p1": (1, 4)}, years={"p1": 1.0}, clean={"p1": 40.0},
+                      solves=[("st", ["p1"], rows or {})], removal=(5.0, dict.fromkeys(range(1, 5), 2.0)))
+        spec["entities"] = [["unit__inputNode", ["coal_u", "coal_m"], None] if e[0] == "unit__inputNode" else e for e in spec["entities"]]
+        spec["entity_alternatives"].append(["node", ["coal_m"], "init", True])
+        return lad._run(spec, folder)
+
+    (st,) = run(-8760.0, tmp_path / "one").values()
+    assert (_mwh(st), _mwh(st, "dac")) == (_approx({"p1": 4.0}), _approx({"p1": 4.0}))
+    assert st.solution.obj == pytest.approx(131400.0, rel=1e-9)
+    assert [_mwh(roll, "dac") for roll in run(-8760.0, tmp_path / "rolls", lad.ROLLING).values()] == [
+        {"p1": pytest.approx(2.0, abs=1e-6)}] * 2
+    (st,) = run(8760.0, tmp_path / "room").values()
+    assert _mwh(st, "dac") == _approx({"p1": 0.0})
+    assert st.solution.obj == pytest.approx(87600.0, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------

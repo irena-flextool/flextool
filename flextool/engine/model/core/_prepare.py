@@ -95,8 +95,8 @@ def _prepare(b: _Build) -> None:
     # flow at all) — widen the flag so that case still activates the price
     # term; _obj_co2_price guards each side independently.
     # A start-up draw (process_startup_node) is a fuel draw that is not a flow: a group whose only emitter is a
-    # start-up draw still has its CO2 price term and caps.  So has one whose only emitter is the reverse flow of a
-    # one-variable connection: the loader keeps the removal arcs of a cap without another emitter only then.
+    # start-up draw still has its CO2 price term and caps.  So has one without any emitter whose flows only remove CO2: a
+    # cap below 0 asks for net removal (and the reverse flow of a one-variable connection emits).
     b.has_online_lin = _has_rows(d.process_online_linear)
     b.has_online_int = _has_rows(d.process_online_integer)
     b.has_online = b.has_online_lin or b.has_online_int

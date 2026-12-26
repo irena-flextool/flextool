@@ -165,6 +165,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
 - **Rolls below a plan no longer get the tiers of a CO2 fee ladder that the plan has used** (`fee_above_co2_max_period` as a ladder
   with a limited tier and `co2_max_nested_method` *cap_from_upper_level*; 4.8.0, 4.8.1).  Before, they could emit more than
   the plan at the price of the first tiers, also beyond the end of the ladder.
+- **A negative `co2_max_total` or `co2_max_period` (net removal) also holds when nothing in the group can emit CO2.**  Before, the cap
+  was left out of such a group without a word, so nothing had to be removed.
 - `fee_above_co2_max_total` had too large a weight in the objective of a run with a period of 0 `years_represented` (4.8.0,
   4.8.1): the model could keep to the cap although the fee was cheaper.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a

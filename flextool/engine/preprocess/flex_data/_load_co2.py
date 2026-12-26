@@ -125,18 +125,6 @@ def _startup_co2_sets(inp: Path, sd: Path, startup_pn: "pl.DataFrame | None", *,
 # ---------------------------------------------------------------------------
 # Optional features (CO2 price, CO2 cap, indirect, user-defined, profiles)
 
-def _takes_from_its_sink(arcs: "pl.DataFrame | None") -> bool:
-    """Whether one of the *arcs* (p, source, sink, ...) is that of a one-variable connection: its reverse flow takes from the
-    sink, so an arc into a CO2 node emits there too."""
-    if arcs is None or arcs.height == 0:
-        return False
-    from flextool.engine.preprocess.params._derived._process_method import process_methods
-    from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR
-
-    one_variable = process_methods().filter(pl.col("method").cast(pl.Utf8).is_in(sorted(METHOD_2WAY_1VAR)))
-    return not set(arcs["p"].cast(pl.Utf8)).isdisjoint(one_variable["p"].cast(pl.Utf8))
-
-
 def _load_co2_price(
 inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
                      pss_noEff: pl.DataFrame | None = None,
@@ -262,12 +250,9 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
             .select("p","source","sink","c","g"))
         if noeff.height > 0:
             flow_from_co2_capped_noEff = noeff
-    # Unlike the price term, a cap with no emitting flow at all (pure
-    # removal) never binds — removal only makes the LHS more negative
-    # against a positive cap — so there's no need to keep the constraint
-    # active for a removal-only group.
-    if (flow_from_co2_capped_eff is None and flow_from_co2_capped_noEff is None and not startup_emitters
-            and not _takes_from_its_sink(flow_to_co2_capped)):
+    # A group that can only remove CO2 keeps its cap: below 0 it asks for net removal.
+    if (flow_from_co2_capped_eff is None and flow_from_co2_capped_noEff is None and flow_to_co2_capped is None
+            and not startup_emitters):
         return (None, None, None, None, None)
     # ``p_co2_max_period`` comes from ``params._direct`` (``p_co2_max_period_from_source``).
     # The solve's periods in dt order (a plain unique() returns them in an order that changes from run to run).
@@ -341,17 +326,15 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     if gcn is None:
         return (None, None, None, None, None)
     # (#19) Removal credit — same cap group's node(s), unsplit, no slope
-    # (mirrors flow_to_co2_capped).  A pure-removal group never binds the
-    # cap (removal only loosens it), so it gets no row, unless a
-    # one-variable connection can also take from the node.
+    # (mirrors flow_to_co2_capped).  A group that can only remove CO2 keeps
+    # its cap: below 0 it asks for net removal.
     flow_to_co2_capped_total = None
     if pss is not None and pss.height > 0:
         rem = (join_aligned(pss.select("p", "source", "sink"), gcn, left_on="sink", right_on="n")
             .select("p", "source", "sink", "c", "g"))
         if rem.height > 0:
             flow_to_co2_capped_total = rem
-    if (flow_eff is None and flow_noEff is None and not startup_emitters
-            and not _takes_from_its_sink(flow_to_co2_capped_total)):
+    if flow_eff is None and flow_noEff is None and flow_to_co2_capped_total is None and not startup_emitters:
         return (None, None, None, None, None)
     # Read the cap value from pdGroup.csv (param='co2_max_total').  Legacy
     # preprocessing writes one row per (group, period) by broadcasting the
@@ -395,7 +378,6 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
             cap_groups, on="g", how="inner")
         if flow_to_co2_capped_total.height == 0:
             flow_to_co2_capped_total = None
-    if (flow_eff is None and flow_noEff is None and not startup_emitters
-            and not _takes_from_its_sink(flow_to_co2_capped_total)):
+    if flow_eff is None and flow_noEff is None and flow_to_co2_capped_total is None and not startup_emitters:
         return (None, None, None, None, None)
     return (g_max, flow_eff, flow_noEff, p_cap, flow_to_co2_capped_total)
