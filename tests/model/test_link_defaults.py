@@ -19,12 +19,9 @@ LP of the model without the link.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
-from spinedb_api import to_database
 
-from flextool.update_flextool.db_handle import open_database_mapping
 from tests.db_utils import scenario_chain
 from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import RunCache, b64, make_db, run
@@ -32,7 +29,7 @@ from tests.model.test_round_trip_storage import R1_BASE, R1_SIZES, _base, _round
 from tests.model.test_stochastic_time_params import SINGLE, STOCHASTICS_JSON
 from tests.model.test_storage_flow_links import _profile
 from tests.model.test_storage_reserves import STORAGE, _group, _join, _provider, _reserve, _shortfall
-from tests.update_flextool._rerun import migrate, restamp
+from tests.update_flextool._rerun import upgrade_from_89
 
 pytestmark = pytest.mark.solver
 
@@ -110,14 +107,7 @@ def _upgraded(tmp_path_factory, name: str, former: dict, *parts):
     """The model solved after the upgrade from data version 89, where the definitions *former* had those defaults."""
     entities, values = _join(*parts)
     url, scenario = make_db(tmp_path_factory, alt=name, values=values, base_chain=["init"], entities=entities)
-    with open_database_mapping(url) as db:
-        for (cls, parameter), default in former.items():
-            raw, kind = to_database(default) if default is not None else (None, None)
-            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=parameter)
-            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
-        restamp(db, 89)
-        db.commit_session("a database of FlexTool 4.8.1")
-    migrate(Path(url.removeprefix("sqlite:///")))
+    upgrade_from_89(url, former)
     return list(run(tmp_path_factory, url, scenario).values())[-1]
 
 

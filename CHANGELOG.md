@@ -5,7 +5,7 @@ groups that a new database has: 17 definitions lacked types (e.g. period + time 
 `co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
 `new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
 per period too, and `co2_max_cumulative` (before `co2_max_total`) a period map.  Some parameters and choices have new names.
-No stored value changes; the links that relied on a default that is new here get their old value written.  For what
+No stored value changes; the links and storages that relied on a default that changes here get a value written.  For what
 changes in the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
@@ -17,6 +17,18 @@ changes in the results, see the first section below.
   - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
     empty.
   - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
+
+- **Storages of models copied from the `howto_stochastics` example of FlexTool 3.41.3 to 4.1.1 now follow *fix_usage* in
+  nested solves.**  That file has *fix_usage* as the default of `storage_nested_method`, but every run ignored it.  The
+  upgrade writes *fix_usage* on the storages that have no value of their own, names them, and sets the default back to
+  *fix_nothing*.
+  - Affected: models with nested solves, in which one solve hands its storage plans down to another
+    (`plans_to_lower_solve_periods`).  Their storages get usage limits in the lower solve that they did not have, so the
+    results can change: run such models again.
+  - If the solve that hands its plans down uses representative periods, the run now stops with an input error that names
+    the storages, because *fix_usage* cannot be handed down from there.
+  - To keep the old results, set `storage_nested_method` of these storages to *fix_nothing*.
+  - Models without nested solves keep their results.
 
 - **New names: the CO2 limits are *annual* and *cumulative*, and the shares of a unit's outputs say what they are shares of.**
   *Annual* is per year in each period, *cumulative* is over the periods that the scenario solves.  The upgrade renames them

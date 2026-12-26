@@ -45,6 +45,7 @@ from tests.update_flextool._value_list_cases import add_commit, clear_defaults, 
 
 PROFILE = ("connection__profile", "profile_method")
 SHARE = ("reserve__upDown__unit__node", "max_share")
+NESTED = ("storage", "storage_nested_method")
 FORMER = {PROFILE: "none", ("storage__profile", "profile_method"): "none", SHARE: None,
           ("reserve__upDown__connection__node", "max_share"): None, ("reserve__upDown__storage", "max_share"): None}
 SCENARIOS = {"S1": ["x"], "S2": ["x", "hi"], "S3": ["lo", "x"]}
@@ -308,14 +309,58 @@ def test_the_constraints_that_now_apply_are_named(schema_db_url, tmp_path) -> No
     assert stored_values(url_of(path)) == before and _differences(path) == []
 
 
+def test_a_default_of_fix_usage_is_written_on_the_storages(schema_db_url, tmp_path) -> None:
+    """Scenarios S1 = [x], S2 = [x, hi].  A run ignored this default, so results can change, and the output says so.
+    ``free`` has no value: *fix_usage* in x.  ``own`` has *fix_nothing* in x: stays.  ``partial`` has *fix_quantity* in hi
+    only: S1 reads none, *fix_usage* in x, and S2 still reads *fix_quantity*.  ``nulled`` has a null in x: replaced."""
+    path = tmp_path / "nested.sqlite"
+    with _at_89(schema_db_url, path, {NESTED: "fix_usage"}) as db:
+        _scenarios(db, {"S1": ["x"], "S2": ["x", "hi"]})
+        for storage, held in (("free", {}), ("own", {"x": "fix_nothing"}), ("partial", {"hi": "fix_quantity"}),
+                              ("nulled", {"x": None})):
+            db.add_entity(entity_class_name="storage", name=storage)
+            db.add_entity_alternative(entity_class_name="storage", entity_byname=(storage,), alternative_name="x",
+                                      active=True)
+            for alternative, value in held.items():
+                raw, kind = to_database(value)
+                db.add_parameter_value(entity_class_name="storage", entity_byname=(storage,), type=kind, value=raw,
+                                       parameter_definition_name=NESTED[1], alternative_name=alternative)
+    text = _upgrade(path)
+    with open_database_mapping(url_of(path)) as db:
+        got = {(pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
+               for pv in db.find_parameter_values(entity_class_name="storage", parameter_definition_name=NESTED[1])}
+    assert got == {("free", "x"): "fix_usage", ("own", "x"): "fix_nothing", ("partial", "x"): "fix_usage",
+                   ("partial", "hi"): "fix_quantity", ("nulled", "x"): "fix_usage"}
+    assert _differences(path) == []
+    [at] = [i for i, line in enumerate(text.splitlines()) if "storage_nested_method" in line and line.startswith("v90")]
+    assert text.splitlines()[at:at + 5] == [
+        "v90: the default storage_nested_method of storage was fix_usage and is fix_nothing again.  Until now a run "
+        "ignored that default; fix_usage is now written on the 3 storages that relied on it: free, nulled, partial.",
+        "  Results of nested solves can change: their storages get usage limits that they did not have.",
+        "  A run stops with an input error if a solve on representative periods hands its plans to such a storage in a "
+        "lower solve.",
+        "  To keep the old behaviour, set storage_nested_method of these storages to fix_nothing.",
+        "  Written: 3 in alternative x"]
+    assert "results unchanged" not in "\n".join(text.splitlines()[at:at + 5])
+
+
+def test_a_default_of_fix_usage_without_storages(schema_db_url, tmp_path) -> None:
+    path = tmp_path / "none.sqlite"
+    with _at_89(schema_db_url, path, {NESTED: "fix_usage"}):
+        pass
+    text = _upgrade(path)
+    assert _differences(path) == []
+    assert "no storage relied on it" in text and "Results of nested solves" not in text
+
+
 def test_another_default_the_user_changed_stays(schema_db_url, tmp_path) -> None:
     changed = {("unit", "efficiency"): 0.9, ("unit__node__profile", "profile_method"): "none",
-               ("unit", "startup_method"): "linear"}
+               ("unit", "startup_method"): "linear", NESTED: "fix_quantity"}
     path = tmp_path / "changed.sqlite"
     with _at_89(schema_db_url, path, changed):
         pass
     _upgrade(path)
-    assert _differences(path) == [("unit", "efficiency", 0.9, 1.0), ("unit", "startup_method", "linear", "no_startup"),
+    assert _differences(path) == [(*NESTED, "fix_quantity", "fix_nothing"), ("unit", "efficiency", 0.9, 1.0), ("unit", "startup_method", "linear", "no_startup"),
                                   ("unit__node__profile", "profile_method", "none", "upper_limit")]
 
 

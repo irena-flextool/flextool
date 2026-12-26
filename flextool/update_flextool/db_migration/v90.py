@@ -20,8 +20,9 @@ group limit must be given, ``rolling_duration`` is above 0.
 Defaults, results unchanged: ``profile_method`` of ``connection__profile`` and
 ``storage__profile`` becomes *upper_limit* and ``max_share`` of the reserve links 1 (:data:`V90_CHANGED_DEFAULTS`: each
 link gets what a run read for it until now), and the method defaults that an old Spine library or an example of
-FlexTool 3.23 to 4.1.1 left empty are put back (:data:`V90_METHOD_DEFAULTS`).  Any other default that is not FlexTool's
-stays as it is."""
+FlexTool 3.23 to 4.1.1 left empty are put back (:data:`V90_METHOD_DEFAULTS`).  With other results: a default
+``storage_nested_method`` of *fix_usage*, which a run ignored, is written on the storages (:func:`_v90_nested_usage`).  Any
+other default that is not FlexTool's stays as it is."""
 from __future__ import annotations
 
 import json
@@ -165,6 +166,7 @@ V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
 #: Without this default a constraint without a sense of its own was not enforced, and no member means that: the default
 #: is put back and the constraints that now apply are printed (:func:`_v90_constraints_that_now_apply`).
 _SENSE = ("constraint", "sense")
+_NESTED = ("storage", "storage_nested_method")
 _STORAGE_START = ("storage", "storage_start_end_method")
 #: The FlexTool 3.x step after which list defaults could be stored in a form that a later Spine library lost, its first
 #: date, the start of the version 77 commit, and the default that step wrote on the storages that relied on it.
@@ -374,6 +376,40 @@ def _v90_changed_defaults(db) -> None:
             db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=type_)
 
 
+def _v90_nested_usage(db) -> None:
+    """A default ``storage_nested_method`` of *fix_usage* (the ``howto_stochastics`` example of FlexTool 3.41.3 to 4.1.1
+    had it): written on the storages that relied on it, then *fix_nothing* is the default.  A run ignored that default,
+    so results can change: the storages and the consequences are printed.  Nothing in a database already at 90.
+    Idempotent; no commit."""
+    cls, name = _NESTED
+    pdef = _pdef_or_none(db, cls, name)
+    if pdef is None or _staged_version(db) >= 90 or pdef["parsed_value"] != "fix_usage":
+        return
+
+    def valued() -> set[tuple[str, str]]:
+        return {(pv["entity_byname"][0], pv["alternative_name"])
+                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
+                if pv["parsed_value"] is not None}
+
+    before = valued()
+    where = write_former_default(db, cls, name, "fix_usage", 90)
+    storages = sorted({storage for storage, _alternative in valued() - before})
+    value, type_ = to_database("fix_nothing")
+    db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=type_)
+    head = f"v90: the default {name} of {cls} was fix_usage and is fix_nothing again.  "
+    if not storages:
+        print(head + "No value written: no storage relied on it.")
+        return
+    count = "1 storage" if len(storages) == 1 else f"{len(storages)} storages"
+    print(f"{head}Until now a run ignored that default; fix_usage is now written on the {count} that relied on it: "
+          f"{', '.join(storages)}.\n"
+          "  Results of nested solves can change: their storages get usage limits that they did not have.\n"
+          "  A run stops with an input error if a solve on representative periods hands its plans to such a storage in a "
+          "lower solve.\n"
+          f"  To keep the old behaviour, set {name} of these storages to fix_nothing.\n"
+          f"  Written: {where}")
+
+
 def _v90_method_defaults(db) -> None:
     """The empty method defaults of :data:`V90_METHOD_DEFAULTS` put back; nothing is written on entities, since a run
     used the same member when none was stored.  The exception, ``constraint.sense``, and the storages to check when
@@ -457,7 +493,7 @@ def _migrate_v90_schema_batch(db) -> None:
     (:func:`~.v90_names.rename_v90`, first: the other parts know the new ones), the value types (:func:`_v90_types`) and
     the parameter groups (:func:`_v90_groups`) of the shipped schema, the descriptions of the limits and the cumulative
     price ladder (:data:`V90_TEXTS`), the marker of that ladder (:func:`_v90_ladder_marker`) and the defaults
-    (:func:`_v90_changed_defaults`, :func:`_v90_method_defaults`).  Idempotent.
+    (:func:`_v90_changed_defaults`, :func:`_v90_nested_usage`, :func:`_v90_method_defaults`).  Idempotent.
 
     The types come last: when an earlier step of the same migration created the definition, spinedb_api puts its first
     type list back at the next update of another field (``price_ladder_cumulative``, a database older than 40)."""
@@ -465,6 +501,7 @@ def _migrate_v90_schema_batch(db) -> None:
     _v90_groups(db)
     _replace_text_pairs(db, V90_TEXTS)
     _v90_changed_defaults(db)
+    _v90_nested_usage(db)
     _v90_method_defaults(db)
     _v90_types(db)
     _v90_ladder_marker(db)
