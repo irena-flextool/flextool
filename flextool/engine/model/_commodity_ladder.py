@@ -518,10 +518,10 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     #     over the periods of the run (ladder_run_periods), whether or not this solve holds them
     #   R[c,i,d] = MWh of tier i that earlier solves realized in d, times the w[d] of the solve that realized it
     # Up to the end of period D (the row's index), tier i sells at most its total: a ladder per period gives the total
-    # of each period, one number for the whole run stands at the last period that the run solves.  A purchase counts for the time it stands for, as emissions do in
-    # co2_max_total: the MWh of the solved steps scaled up to the whole year and to the years the period represents
-    # (w).  W only scales the row; with one period the coefficients are the unit sizes.  A period order "≤" is the run
-    # order; a forecast branch period stands where its period does.
+    # of each period, one number for the whole run stands at the last period that the run solves.  A purchase counts for
+    # the time it stands for, as emissions do in co2_max_total: the MWh of the solved steps scaled up to the whole year
+    # and to the years the period represents (w).  W only scales the row; with one period the coefficients are the unit
+    # sizes.  The order "≤" of the periods is that of the run; a forecast branch period stands where its period does.
     # A solve that does not reach every period of the run (a roll, a nested solve, one solve of a sequence) may use the
     # part of the total that belongs to the time reached so far, by the years the periods represent (A), less what
     # earlier solves realized (R), so what they left unused moves on.  A grows with the time reached and earlier
