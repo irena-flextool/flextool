@@ -348,20 +348,20 @@ def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:
 
 
 def test_ladder_row_naming_another_parameter_is_refused(tmp_path) -> None:
-    """A ``ladder`` row is taken at its word: a period + tier ladder can only be price_ladder_annual, so a ladder
-    row naming price_ladder_cumulative is an error, not a silent relabel."""
+    """A ``ladder`` row is taken at its word: a ladder of a commodity can only be price_ladder_annual or
+    price_ladder_cumulative, so a ladder row naming ``price`` is an error, not a silent relabel."""
     from flextool.process_inputs.read_self_describing_excel import EntityClassDef, SheetData, SheetMetadata
 
     db_path = tmp_path / "misnamed.sqlite"
     initialize_database(str(MASTER_TEMPLATE), str(db_path))
-    meta = SheetMetadata(sheet_name="price_ladder_annual", ladder_parameter="price_ladder_cumulative")
+    meta = SheetMetadata(sheet_name="price_ladder_annual", ladder_parameter="price")
     meta.entity_classes = [EntityClassDef("commodity", ["commodity"])]
     sheet = SheetData(sheet_name=meta.sheet_name, metadata=meta)
     for facet, val in (("price", 10.0), ("quantity", 100.0)):
         sheet.records.append({"alternative": "base", "entity_class": "commodity", "entity_byname": ("coal",),
                               "param_name": facet, "value": val, "index_value": "1", "index_name": "tier",
                               "extra_index_values": [("period", "p2030")], "data_type": "float"})
-    with pytest.raises(ValueError, match="names 'price_ladder_cumulative'"):
+    with pytest.raises(ValueError, match="names 'price', .* can only be price_ladder_annual or price_ladder_cumulative"):
         write_sheet_data_to_db([sheet], f"sqlite:///{db_path}", purge_first=False, keep_entities=True)
 
 
