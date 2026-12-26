@@ -240,7 +240,7 @@ def _coal(spec: dict, folder) -> list[dict[str, float]]:
 
 def _settled(folder, per: str = "cumulative") -> dict[tuple[str, str], tuple[float, float]]:
     """``{(tier, period): (tonnes, CUR)}`` of the settled fee; those of an annual cap are of the solved hours."""
-    rows = _report(folder).filter(pl.col("family") == f"CO2 {per} cap")
+    rows = _report(folder).filter(pl.col("family") == f"{per} CO2 cap")
     return {(t, p): (x, c) for t, p, x, c in rows.select("tier", "period", "deviation", "cost").iter_rows()}
 
 
