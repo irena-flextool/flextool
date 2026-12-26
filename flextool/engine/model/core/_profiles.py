@@ -2,7 +2,7 @@
 
 import polars as pl
 from polar_high import Param, Sum, Where
-from flextool.engine.model import _coarse_flows, _exact
+from flextool.engine.model import _coarse_flows, _exact, _reserve
 from flextool.engine.input._axis_enums import join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._common import (
@@ -47,17 +47,68 @@ def _node_reserve(b: _Build, ud: str, side: str, names: list[str], keep: bool):
                over=("r", "ud"))
 
 
-def _row_arcs(b: _Build) -> "tuple[pl.DataFrame | None, pl.DataFrame | None, pl.DataFrame | None]":
+def _far_reserves(b: _Build) -> "pl.DataFrame | None":
+    """``(p, r, ud, n, source, sink, at_input, conv)``: the active reserves of a unit with an arc for each input and output that a
+    profile on the arc (p, source, sink) at its other end holds too, as nothing but the profiled flow can supply or take what
+    they change: with *at_input* the arc of the unit's only energy input and n any output, else the arc of its only output and n
+    its only input.  ``conv`` = conv_out / conv_in of the two.  Not for a delayed unit, whose input is of other steps."""
+    d = b.d
+    active = getattr(d, "process_reserve_upDown_node_active", None)
+    if b.v_reserve is None or not _has_rows(active):
+        return None
+    pairs = _reserve._indirect_pairs(d, None)
+    if pairs is None:
+        return None
+    if _has_rows(getattr(d, "process_delayed", None)):
+        pairs = join_aligned(pairs, d.process_delayed, on="p", how="anti")
+    pairs = pairs.filter(pl.col("source").n_unique().over("p") == 1)
+    p_as = {side: pl.col("p").cast(pairs.schema[side]).alias(side) for side in ("source", "sink")}
+    one_output = pl.col("sink").n_unique().over("p") == 1
+    ends = pl.concat([pairs.select("p", "source", p_as["sink"], n=pl.col("sink"), at_input=True, conv="__conv"),
+                      pairs.filter(one_output).select("p", p_as["source"], "sink", n=pl.col("source"), at_input=False,
+                                                      conv="__conv")])
+    profiled = [idx.select("p", "source", "sink") for idx in (d.process_profile_upper, d.process_profile_lower,
+                                                              d.process_profile_fixed) if _has_rows(idx)]
+    ends = join_aligned(ends, pl.concat(profiled).unique(), on=["p", "source", "sink"], how="semi")
+    far = join_aligned(active.select("p", "r", "ud", "n"), ends, on=["p", "n"], how="inner")
+    return far if far.height > 0 else None
+
+
+def _far_reserve_terms(b: _Build, far: "pl.DataFrame | None", raising: bool) -> dict:
+    """The reserves *far* (:func:`_far_reserves`) that raise (*raising*) or lower the profiled flow, in its units: at an output ×
+    slope·conv, at an input ÷ (slope·conv), with the curve line that changes the flow most."""
+    terms: dict = {}
+    if far is None:
+        return terms
+    for at_input in (True, False):
+        rows = far.filter((pl.col("at_input") == at_input) & (pl.col("ud") == ("up" if raising == at_input else "down")))
+        if rows.height == 0:
+            continue
+        grid = _reserve.with_unit_slope(b.d, rows.drop("r", "ud", "at_input").unique().join(b.d.dt, how="cross"),
+                                        smallest=not at_input)
+        change = pl.col("value") * pl.col("conv")
+        dims = ("p", "n", "source", "sink", "d", "t")
+        factor = Param(dims, grid.with_columns(value=change if at_input else 1.0 / change).select(*dims, "value"))
+        held = Where(b.v_reserve, rows.select("p", "r", "ud", "n").unique())
+        terms[f"reserve_{'output' if at_input else 'input'}_end"] = Sum(held * factor, over=("r", "ud", "n"))
+    return terms
+
+
+def _row_arcs(b: _Build, far: "pl.DataFrame | None"
+              ) -> "tuple[pl.DataFrame | None, pl.DataFrame | None, pl.DataFrame | None]":
     """``(upper, lower, fixed)``: the arcs ``(p, source, sink, f)`` of the rows profile_flow_upper_limit, _lower_limit and
     _fixed.  A fixed profile is both limits at once, for the flow and its reserve: a fixed arc with an active reserve at one of
-    its nodes is in the rows of both limits, any other keeps its one equality."""
+    its nodes, or one of *far* (:func:`_far_reserves`), is in the rows of both limits, any other keeps its one equality."""
     d = b.d
     upper, lower, fixed = d.process_profile_upper, d.process_profile_lower, d.process_profile_fixed
     active = getattr(d, "process_reserve_upDown_node_active", None)
     if b.v_reserve is None or not _has_rows(active) or not _has_rows(fixed):
         return upper, lower, fixed
-    held = pl.concat([join_aligned(fixed, active.pipe(rename_to_axis, {"n": side}).select("p", side).unique(), on=["p", side],
-                                   how="semi") for side in ("source", "sink")]).unique()
+    held = [join_aligned(fixed, active.pipe(rename_to_axis, {"n": side}).select("p", side).unique(), on=["p", side], how="semi")
+            for side in ("source", "sink")]
+    if far is not None:
+        held.append(join_aligned(fixed, far, on=["p", "source", "sink"], how="semi"))
+    held = pl.concat(held).unique()
     if held.height == 0:
         return upper, lower, fixed
     upper, lower = (pl.concat([idx, held.select(idx.columns)]) if _has_rows(idx) else held for idx in (upper, lower))
@@ -121,8 +172,11 @@ def _eq_profiles(b: _Build) -> None:
     #   − profile[f,d,t]·av[p,d,t]·invested[p,d]
     #   + profile[f,d,t]·av[p,d,t]·retired[p,d]
     #   ≤ / ≥ / =  profile[f,d,t] · av[p,d,t] · existing_count[p,d]
-    #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower,fixed}, (d,t) ∈ dt;  an arc of process_profile_fixed with an active reserve
-    #     at s or k: in the ≤ and the ≥ rows instead of the = row
+    #   ± Σ_r Σ_o v_reserve[p,r,o,d,t] · φ_o   on the left where (p,s,k) is an arc of a unit with an arc for each input and output:
+    #     o its outputs, φ_o = slope[p,d,t] · conv_out[p,o] / conv_in[p,s]     (p,s,k) = (p,s,p) its only energy input
+    #     o its input,   φ_o = conv_in[p,o] / (slope[p,d,t] · conv_out[p,k])   (p,s,k) = (p,p,k) its only output, one input
+    #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower,fixed}, (d,t) ∈ dt;  an arc of process_profile_fixed with one of these
+    #     reserves active: in the ≤ and the ≥ rows instead of the = row
     #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # Bounds a flow by a profile times the built capacity, in units of unitsize.  A connection profile is on every arc
     # of the connection (the one arc of a one-variable connection carries both directions: the profile bounds the net
@@ -134,6 +188,9 @@ def _eq_profiles(b: _Build) -> None:
     # where v_flow is the input, 1/slope on a direct unit's input→output arc).  A fixed profile is both limits at once: a
     # fixed flow has no headroom, so without a fee its reserve is 0 in both directions, and with one the reserve beyond the
     # profile pays it.  An equality beside the two rows would charge that reserve a second time on the other side.
+    # The reserve at the other end of a unit counts where nothing but the profiled flow can supply or take what it changes
+    # (_far_reserves; slope: the curve line of a piecewise_linear unit that changes the flow most; not for a delayed unit).  A
+    # second input could replace the profiled one, and other outputs give what a cut of the input takes.
     # The invest/divest terms are restricted to the (p,f) pairs of the method's set.
     # A connection's row has the reserve at the arc's sink; its reserve at the source, and every reserve of a built-in
     # storage's connection, is in profile_flow_*_limit_reserve.  On a two-way connection's arc the row is conservative: it
@@ -145,7 +202,8 @@ def _eq_profiles(b: _Build) -> None:
     # header); without a fee the rows are as above.
     # The cached sums of _capacity, present only where a period is in service (no term over an empty domain).
     invested, divested = flow_in_service(b)
-    upper, lower, fixed = _row_arcs(b)
+    far = _far_reserves(b)
+    upper, lower, fixed = _row_arcs(b, far)
     relax = _profile_fees.flow_plan(b).relax_terms
     storage_conns = _storage_connections(d)
     up_to_sink, down_to_sink = b.reserve_up_to_sink, b.reserve_down_to_sink
@@ -156,8 +214,9 @@ def _eq_profiles(b: _Build) -> None:
         down_to_sink = _node_reserve(b, "down", "sink", storage_conns, False)
     reserve_down = -down_to_sink if down_to_sink is not None else None
     source_terms = {
-        "profile_flow_upper_limit": dict(b.reserve_down_at_source),
-        "profile_flow_lower_limit": {f"{k}_neg": -v for k, v in b.reserve_up_at_source.items()},
+        "profile_flow_upper_limit": {**b.reserve_down_at_source, **_far_reserve_terms(b, far, True)},
+        "profile_flow_lower_limit": {f"{k}_neg": -v for k, v in {**b.reserve_up_at_source,
+                                                                 **_far_reserve_terms(b, far, False)}.items()},
     }
     for idx, name, sense, reserve_label, reserve in (
         (upper, "profile_flow_upper_limit", "<=", "reserve",     up_to_sink),

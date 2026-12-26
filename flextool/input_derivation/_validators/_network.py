@@ -778,9 +778,9 @@ def validate_reserve_links_without_max_share(db) -> None:
 
 def validate_reserve_links_on_fixed_profiles(db) -> None:
     """Warn once per active reserve link with a ``max_share`` above 0 whose flow has a *fixed* profile without a fee: a fixed
-    flow has no headroom, so the link holds no reserve (``model.core._profiles``).  A unit with one input and one output has
-    one flow, whichever node its profile is at (not with a ``delay``); a storage has two, unless it only charges or only
-    discharges.  ``db`` is scenario-filtered; the links that the storage view makes of a storage's are not the user's."""
+    flow has no headroom, so the link holds no reserve (``model.core._profiles``).  A profile on the only energy input of a
+    unit ties its outputs too, and with one output the output ties the input (not with a ``delay``); a storage has two flows,
+    unless it only charges or only discharges.  ``db`` is scenario-filtered; the links that the storage view makes of a storage's are not the user's."""
     def fixed(cls: str) -> "dict[tuple, set[str]]":
         """``{the link without its profile: the profile_targets}`` of the fixed links of *cls* without a fee."""
         fees = {tuple(pv["entity_byname"]) for side in ("fee_above", "fee_below")
@@ -798,6 +798,7 @@ def validate_reserve_links_on_fixed_profiles(db) -> None:
         return
     inputs, outputs = _arcs(db, "unit__inputNode"), _arcs(db, "unit__outputNode")
     delayed = _explicit_values(db, "unit", "delay")
+    no_energy = {arc for arc, values in _arc_values(db, "unit__inputNode", "conversion_flow_coeff").items() if not any(values)}
     one_way = {(s,): {"charge_only": {"charge"}, "discharge_only": {"discharge"}}.get(m, {"charge", "discharge"})
                for s, (m, _default) in _effective_values(db, "storage", "storage_method").items()}
 
@@ -807,8 +808,11 @@ def validate_reserve_links_on_fixed_profiles(db) -> None:
         if cls == "reserve__upDown__storage":
             return one_way.get((link[2],), {"charge", "discharge"}) <= storages.get((link[2],), set())
         unit, node = link[2:]
-        one_flow = len(inputs.get(unit, ())) <= 1 and len(outputs.get(unit, ())) <= 1 and unit not in delayed
-        return any((unit, n) in units for n in ([*inputs.get(unit, ()), *outputs.get(unit, ())] if one_flow else [node]))
+        fuels, products = [n for n in inputs.get(unit, ()) if (unit, n) not in no_energy], outputs.get(unit, [])
+        ties = [node]
+        if len(fuels) == 1 and unit not in delayed:
+            ties += fuels if node in products else products if len(products) == 1 else []
+        return any((unit, n) in units for n in ties)
 
     dead = [link for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node", "reserve__upDown__storage")
             for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="max_share")

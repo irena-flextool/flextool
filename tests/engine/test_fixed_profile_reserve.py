@@ -51,6 +51,17 @@ def _plant(**values) -> dict:
             ("unit__outputNode", ("plant", "w")): {}}
 
 
+def _chp() -> dict:
+    """The plant with a second output, heat, that nothing needs: its fuel, power and heat are flows of their own."""
+    return {**_plant(), ("node", "h"): {"node_type": "balance", "penalty_up": 3000.0, "penalty_down": 3000.0},
+            ("unit__outputNode", ("plant", "h")): {}}
+
+
+#: One input and one output with a curve of three lines, so also two flows: 2 MW of input per MW up to 70 MW, 250 in all at 100.
+CURVE = {"conversion_method": "piecewise_linear",
+         "piecewise_linear_efficiency": Map([0.4, 0.7, 1.0], [0.5, 0.5, 0.4], index_name="load")}
+
+
 def _line(method: str, first: str = "x", second: str = "w", efficiency: float = 1.0) -> dict:
     """A line of 100 MW; node x has 60 MW to give, and more at 40 CUR/MWh."""
     return {LINE: {"existing": 100.0, "efficiency": efficiency, "transfer_method": method},
@@ -177,6 +188,38 @@ def test_the_lower_limit_of_a_storage_that_goes_one_way_at_a_time(tmp_path) -> N
     assert run.held == pytest.approx({"down@w": 70.0})
 
 
+@pytest.mark.parametrize("parts, profile, node, need, held", [
+    (_chp(), ("fixed", 1.2, {}), "x", {"up@w": 1000.0, "down@w": 1000.0}, {"up@w": 0.0, "down@w": 0.0}),
+    (_chp(), ("upper_limit", 1.2, {}), "x", {"up@w": 1000.0}, {"up@w": 60.0}),
+    (_chp(), ("lower_limit", 1.2, {}), "x", {"down@w": 1000.0}, {"down@w": 40.0}),
+    (_chp(), ("fixed", 0.6, {}), "w", {"down@x": 1000.0}, {"down@x": 80.0}),
+    (_plant(**CURVE), ("fixed", 0.6, {}), "w", {"up@x": 1000.0, "down@x": 1000.0}, {"up@x": 0.0, "down@x": 0.0}),
+    (_plant(**CURVE), ("fixed", 0.6, {}), "x", {"up@w": 1000.0, "down@x": 1000.0}, {"up@w": 0.0, "down@x": 0.0}),
+    ({**_plant(), ("node", "y"): _system(0.0)[("node", "x")], ("unit__inputNode", ("plant", "y")): {}},
+     ("fixed", 0.6, {}), "x", {"up@w": 1000.0}, {"up@w": 70.0})],
+    ids=["fuel_fixed", "fuel_at_most", "fuel_at_least", "one_output_fixed", "curve_output", "curve_input", "second_input"])
+def test_the_other_end_of_a_unit(tmp_path, parts, profile, node, need, held) -> None:
+    """The only fuel input ties the reserve at the outputs: with 120 MW of fuel, 60 of output, nothing up or down; at most 120 lets
+    the plant hold all 60 as upward reserve, at least 120 lets it stop 40 of 100.  Before: 40 and 60, 100, 100.  One output fixed
+    leaves the fuel of the other one, 40 / 0.5 = 80.  With one input and one output either end ties the other (before: 250 and
+    130).  A second fuel can take over: 60 MW of the first give 30, the second up to 70 more."""
+    run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, profile, node=node), _reserve(PLANT, need))
+    assert run.held == pytest.approx(held, abs=1e-5)
+
+
+@pytest.mark.parametrize("parts, node, fees, need, cost", [
+    (_chp(), "x", {"fee_above": 35.0}, {"up@w": 10.0}, 2 * 10 * 35),
+    (_plant(**CURVE), "w", {"fee_below": 35.0}, {"up@x": 12.0}, 12 / 2 * 35),
+    (_plant(**CURVE), "w", {"fee_above": 35.0}, {"down@x": 12.0}, 12 / 2 * 35)], ids=["fuel", "curve_less", "curve_more"])
+def test_the_fee_counts_the_reserve_in_the_profiled_flow(tmp_path, parts, node, fees, need, cost) -> None:
+    """10 MW of power need 20 MW of fuel.  12 MW of input are 6 MW of output on the flattest line of the curve, 2 MW per MW: the
+    most that the output can change."""
+    run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, ("fixed", 1.2 if node == "x" else 0.6, fees), node=node),
+               _reserve(PLANT, need))
+    assert run.cost["s"] == pytest.approx(140 * 20 + cost)
+    assert run.held == pytest.approx(need)
+
+
 @pytest.mark.parametrize("energy, fees, need, penalty, flow, held, cost", [
     (20.0, {"fee_above": 35.0}, {"up@w": 10.0}, 100.0, 60.0, 10.0, 140 * 20 + 10 * 35),
     (20.0, {"fee_above": 35.0}, {"up@w": 10.0}, 30.0, 60.0, 0.0, 140 * 20 + 10 * 30),
@@ -298,3 +341,11 @@ def test_a_link_that_can_offer_nothing_is_named(tmp_path, fees, method, named) -
         _Run(tmp_path, _system(20.0), _plant(), _store(method), stored, _profiles(PLANT, ("fixed", 0.6, fees)),
              _reserve(PLANT, {"up@w": 10.0, "down@w": 10.0, "down@x": 10.0}), nothing, _reserve(STORE, {"up@w": 10.0}))
     assert sorted(got.names("W-0113")) == sorted(named)
+
+
+def test_the_links_at_the_outputs_of_a_unit_with_fixed_fuel_are_named(tmp_path) -> None:
+    """Fuel fixed: the link at the power output is dead (W-0113), and the one at the fuel."""
+    with capture_coded() as got:
+        _Run(tmp_path, _system(20.0), _chp(), _profiles(PLANT, ("fixed", 1.2, {}), node="x"),
+             _reserve(PLANT, {"up@w": 10.0, "down@x": 10.0}))
+    assert sorted(got.names("W-0113")) == ["down@x, down, plant, x", "up@w, up, plant, w"]

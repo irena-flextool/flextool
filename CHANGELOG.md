@@ -129,6 +129,9 @@ No value changes; for what changes in the results, see the first section below.
   - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
     with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
   - A storage with a fixed charge or discharge still offers reserve with its other flow.
+  - A profile on the only fuel input of a unit with several outputs now also limits the reserve at its outputs, with every
+    `profile_method`: a CHP plant could hold upward reserve for which it had no fuel.  The same holds between the two ends of
+    a `piecewise_linear` unit with one input and one output.
   - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
 
 ### Fixes

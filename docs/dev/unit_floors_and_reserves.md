@@ -383,8 +383,12 @@ where the connection has one, σ the slope and K·P the limit:
   profile rows carry no reserve.
 * The opposite flow of a *round_trip_exclusive_mip* storage can only rise while the storage is set to that direction:
   its K is `Ū·(1 − v_exact_forward)` (of the forward arc's row), so a storage that must discharge cannot count on charging.
-* A *fixed* profile is both limits at once, for units, connections and storages.  A fixed arc with an active reserve at
-  one of its nodes is in the rows of both (`_profiles._row_arcs`) and in no `profile_flow_fixed` row; without a fee its
+* A unit with an arc for each input and output (`_profiles._far_reserves`): the profile rows of its only energy input also
+  hold the reserve at its outputs, `x + Σ_o slope·conv_o/conv_in·R↑_o ≤ K·P`, those of its only output (with one input)
+  the reserve at the input.  Of a `piecewise_linear` unit the line that changes the profiled flow most counts
+  (`_reserve.with_unit_slope`).  Delayed units are left out.
+* A *fixed* profile is both limits at once, for units, connections and storages.  A fixed arc with a reserve
+  in these rows is in the rows of both (`_profiles._row_arcs`) and in no `profile_flow_fixed` row; without a fee its
   reserve is 0.  A fee relaxes the rows by one excess for the flow and its reserve, so that a ladder counts them
   together; `engine/output/_priced_limits_report._with_reserve_part` tells them apart afterwards.
 
