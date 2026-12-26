@@ -21,7 +21,7 @@ import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import storage_rows
+from tests.db_utils import scenario_chain, storage_rows
 from tests.engine._unit_db import b64, make_db, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -343,7 +343,7 @@ def _run_recourse(tmp_path_factory, name: str, values: list) -> dict:
     if name in _RUNS:
         return _RUNS[name]
     url, scen = make_db(tmp_path_factory, alt=f"cmf_{name}", values=values,
-                        base_chain=cm._chain(cm.RECOURSE_JSON, "recourse"), fixture_json=cm.RECOURSE_JSON,
+                        base_chain=scenario_chain(cm.RECOURSE_JSON, "recourse"), fixture_json=cm.RECOURSE_JSON,
                         entities=cm.CM_G)
     _RUNS[name] = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"cmf_{name}_w"),
                                     keep_solutions=True, warm=False)

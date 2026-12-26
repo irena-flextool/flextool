@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -32,7 +33,7 @@ def _model_a(index: str | None) -> dict:
 def _stochastic(index: str | None):
     """``stoch_two_period_invest.json`` / recourse (forecasts, recourse investment) with years_represented 5 / 3."""
     def patch(data: dict) -> dict:
-        lps = scm.lp_snapshot()
+        lps = lp_snapshot()
         return lps._overlay(data, name="years_ix", base="recourse", values=[
             ["solve", "stoch_2p_inv", "years_represented",
              scm.pmap([("p2035", 5.0), ("p2040", 3.0)], **({} if index is None else {"index_name": index}))]])
@@ -42,7 +43,7 @@ def _stochastic(index: str | None):
 def _rolling(index: str | None):
     """``tests.json`` / fullYear_roll (rolling dispatch over four periods) with years_represented 2 / 3 / 4 / 5 and
     rolls of 48 h every 36 h (two rolls per period)."""
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     years = [("p2020", 2.0), ("p2025", 3.0), ("p2030", 4.0), ("p2035", 5.0)]
     return lps._overlay(json.loads(TESTS_JSON.read_text(encoding="utf-8")), name="years_ix", base="fullYear_roll", values=[
         ["solve", "dispatch_fullYear_roll", "years_represented",

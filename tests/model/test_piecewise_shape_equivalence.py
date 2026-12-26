@@ -12,12 +12,13 @@ Databases are built from JSON fixtures (``tests/fixtures/tests.json``, ``stochas
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import RunCache, b64, build, cstr_over, utf8
 
 pytestmark = pytest.mark.solver
@@ -45,17 +46,6 @@ def _strict_autoscale(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def _curve() -> list:
     return b64({"index_type": "float", "data": [list(p) for p in POINTS]}, "map")
 
@@ -70,18 +60,6 @@ def _values(value: list, startup: str | None) -> list:
            ["unit", "coal_plant", "piecewise_linear_efficiency", value],
            ["unit", "coal_plant", "min_load", b64(0.4, "float")]]
     return out + ([["unit", "coal_plant", "startup_method", b64(startup, "str")]] if startup else [])
-
-
-def _lp(pb) -> dict:
-    m = pb.canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
 
 
 def _lines(fd) -> pl.DataFrame:
@@ -102,7 +80,7 @@ def _same(tmp_path_factory, tmp_path, label: str, chain: list[str], period: str,
         assert _lines(fd).equals(_lines(fd_ref)), name
         pb, pb_ref = build(fd), build(fd_ref)
         assert cstr_over(pb, "conversion_piecewise").height > 0
-        assert _lp(pb) == _lp(pb_ref), f"{label} {name}: the LP differs"
+        assert lp_by_name(pb) == lp_by_name(pb_ref), f"{label} {name}: the LP differs"
         safe = name.replace("/", "_")
         pb.write_mps(tmp_path / f"{safe}_a.mps")
         pb_ref.write_mps(tmp_path / f"{safe}_b.mps")
@@ -122,7 +100,7 @@ def test_multi_line_constant_equals_period_map_rolling(tmp_path_factory, tmp_pat
 
 def test_multi_line_constant_equals_period_map_stochastic(tmp_path_factory, tmp_path) -> None:
     """The map has the anchor period1 only; every branch period of the solve takes its curve (the same lines)."""
-    steps = _same(tmp_path_factory, tmp_path, "t2_stoch", _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
+    steps = _same(tmp_path_factory, tmp_path, "t2_stoch", scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
                   "period1", [], fixture_json=STOCHASTICS_JSON, startup="linear")
     fd = [s for k, s in steps.items() if "__realized_dispatch" not in k][-1].flex_data
     periods = set(utf8(fd.dt)["d"].to_list())

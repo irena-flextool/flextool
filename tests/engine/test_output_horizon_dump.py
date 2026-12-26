@@ -16,7 +16,6 @@ Fixtures are built from JSON (``stoch_two_period``, ``stoch_two_period_invest``,
 """
 from __future__ import annotations
 
-import json
 import logging
 import shutil
 from pathlib import Path
@@ -25,6 +24,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
 
 OUTPUT_CONFIG = FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"
@@ -227,18 +227,6 @@ def test_flag_off_has_no_dump_and_clears_stale(stoch_horizon, stoch_two_period_d
     assert any(pq.glob("*.parquet"))
 
 
-def _lh2_chain() -> list[str]:
-    data = json.loads(LH2_FIXTURE_JSON.read_text())
-    rows = [r for r in data["scenario_alternatives"] if r[0] == "lh2_three_region_invest"]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 @pytest.mark.parametrize("final", ["on", "off"])
 def test_benders_solve_is_dumped_by_its_final_solve(final, tmp_path_factory, caplog, capfd, monkeypatch) -> None:
     """Item 287: a Benders solve's final solve (on by default) is a monolithic solve and is dumped like the
@@ -246,7 +234,8 @@ def test_benders_solve_is_dumped_by_its_final_solve(final, tmp_path_factory, cap
     flag it gives one warning naming the solve (also printed to the console once per run: the runner's logger is
     pinned at ERROR) and writes no parts; the monolithic dispatch solve after it is dumped."""
     monkeypatch.setenv("FLEXTOOL_BENDERS_FINAL_SOLVE", final)
-    url, scen = make_db(tmp_path_factory, alt=f"hz_benders_{final}", values=[FLAG_ON], base_chain=_lh2_chain(),
+    url, scen = make_db(tmp_path_factory, alt=f"hz_benders_{final}", values=[FLAG_ON],
+                        base_chain=scenario_chain(LH2_FIXTURE_JSON, "lh2_three_region_invest"),
                         fixture_json=LH2_FIXTURE_JSON)
     work = tmp_path_factory.mktemp(f"hz_benders_{final}_w") / "work"
     with caplog.at_level(logging.WARNING):

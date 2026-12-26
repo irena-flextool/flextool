@@ -15,7 +15,7 @@ from polar_high.autoscale import ScalingMode
 
 from flextool.engine.solve import _benders
 from tests.db_utils import new_db
-from tests.engine.test_solver_options_wiring import _lp_snapshot
+from tests.engine._lp_rows import lp_snapshot
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 BASE = "lh2_three_region_trade_invest"
@@ -29,7 +29,7 @@ class _Stop(Exception):
 
 def _db(tmp_path: Path, values: list) -> str:
     data = json.loads((FIXTURES / f"{BASE}.json").read_text())
-    data = _lp_snapshot()._overlay(data, name="custom", base=BASE, values=values)
+    data = lp_snapshot()._overlay(data, name="custom", base=BASE, values=values)
     return new_db(tmp_path / "f.sqlite", data)
 
 

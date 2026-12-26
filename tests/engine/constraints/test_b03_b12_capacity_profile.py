@@ -29,23 +29,14 @@ Focused constraint tests on the shared minimal fixtures:
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool
+from polar_high import Param
 from flextool.engine.model._pdt_join import compute_pss_dt, compute_nodeBalance_dt
 
-from .conftest import solver_options
-
-
-def _solve(data) -> tuple[Problem, Any]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve
 
 
 # ---------------------------------------------------------------------------

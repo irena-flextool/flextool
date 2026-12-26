@@ -63,7 +63,7 @@ import pytest
 from polar_high import Param
 
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import new_db
+from tests.db_utils import new_db, scenario_chain
 from tests.engine._unit_db import TIMESTEPS, b64, make_db, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[3]
@@ -488,7 +488,7 @@ def test_t_a1x_indirect_unit_limited_by_its_output_sum(tmp_path_factory, level) 
 @pytest.mark.solver
 def test_t_a1c_coarse_unit_keeps_its_carry(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
-    from tests.engine.test_coarse_flows import LH2, _chain
+    from tests.engine.test_coarse_flows import LH2
 
     u = "liquefier_A"
     vals = [["solve", "lh2_week", "solve_mode", b64("rolling_window", "str")],
@@ -500,7 +500,8 @@ def test_t_a1c_coarse_unit_keeps_its_carry(tmp_path_factory) -> None:
             ["unit", u, "startup_cost", b64(50.0, "float")],
             ["unit", u, "availability", b64({"index_type": "str", "index_name": "time", "data": [
                 [f"t{i:04d}", 0.0 if i == 80 else 1.0] for i in range(1, 169)]}, "map")]]
-    url, scen = make_db(tmp_path_factory, alt="coarse_outage", values=vals, base_chain=_chain(LH2, "lh2_three_region"),
+    url, scen = make_db(tmp_path_factory, alt="coarse_outage", values=vals,
+                        base_chain=scenario_chain(LH2, "lh2_three_region"),
                         fixture_json=LH2)
     with capture_coded() as got:
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("coarse_outage_w"),

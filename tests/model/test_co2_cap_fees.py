@@ -38,6 +38,7 @@ from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
 from tests.db_utils import b64, new_db
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import utf8
 
 pmap = scm.pmap
@@ -312,7 +313,6 @@ def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
 
 @pytest.mark.parametrize("shape", ["period", "one_tier_ladder"])
 def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
-    from tests.model.test_user_constraint_fees import _lp
 
     other = {"period": b64(pmap([("p1", 20.0)], index_name="period"), "map"),
              "one_tier_ladder": ladder([("1", 20.0, None)])}[shape]
@@ -323,9 +323,9 @@ def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
                     tmp_path / f"m{rolling}")
         assert len(ref) == len(twin) == (4 if rolling else 1)
         for a, b in zip(ref, twin):
-            lp = _lp(a.flex_data)
-            assert any(c.startswith("vq_co2_max_period[") for c in lp["cols"])
-            assert lp == _lp(b.flex_data)
+            lp = lp_by_name(a.flex_data)
+            assert any(c.startswith("vq_co2_max_period[") for c in lp[1])
+            assert lp == lp_by_name(b.flex_data)
 
 
 def test_time_series_fee_is_an_error(tmp_path):
@@ -366,7 +366,6 @@ def test_per_period_fee_without_the_solve_period_has_no_fee_there(tmp_path, shap
     """A per-period fee (map or ladder) keyed only by p0 (a period of ``model.periods_available``, not of the solve)
     gives p1 no value: no fee there, the cap stays hard (compliance_fees.md, "Not set ... no fee").  The LP is the
     one without a fee, no ``vq_co2_max_period`` column, and the cost the hard cap's 100 (case 1)."""
-    from tests.model.test_user_constraint_fees import _lp
 
     def spec(caps):
         s = _spec(caps=caps)
@@ -376,9 +375,9 @@ def test_per_period_fee_without_the_solve_period_has_no_fee_there(tmp_path, shap
     hard = _run(spec([PERIOD_CAP]), tmp_path / "hard")
     gap = _run(spec([PERIOD_CAP, ("fee_above_co2_max_period", _per_period(shape, "p0"))]), tmp_path / "gap")
     assert _costs(gap) == pytest.approx([100.0], rel=1e-9)
-    lp = _lp(gap[0].flex_data)
-    assert not any(c.startswith("vq_co2_max_period[") for c in lp["cols"])
-    assert lp == _lp(hard[0].flex_data)
+    lp = lp_by_name(gap[0].flex_data)
+    assert not any(c.startswith("vq_co2_max_period[") for c in lp[1])
+    assert lp == lp_by_name(hard[0].flex_data)
 
 
 @pytest.mark.parametrize("shape", ["period", "ladder"])
@@ -400,7 +399,6 @@ def test_zero_total_cap_is_a_cap(tmp_path, kind):
     runs, clean (40) carries the 1 MW demand, and every solve has its ``co2_max_total`` row at 0 — the single
     solve, each roll of a rolling one (0 · f_d_k − 0 realized), and the upper solve of a nested pair whose rolling
     lower solve takes the plan (``cap_from_upper_level``).  Before, 0 read as "no cap": no row, coal 1 MW."""
-    from tests.model.test_user_constraint_fees import _lp
 
     steps = _run(_spec(caps=[("co2_max_total", b64(0.0))], rolling=kind == "rolling", nested=kind == "nested"),
                  tmp_path)
@@ -409,7 +407,7 @@ def test_zero_total_cap_is_a_cap(tmp_path, kind):
         assert step.solution.optimal
         assert all(v == pytest.approx(0.0, abs=1e-9) for v in _coal(step)), _coal(step)
     for step in steps if kind != "nested" else steps[:1]:
-        rows = {nm: (lo, hi) for nm, (lo, hi, _t) in _lp(step.flex_data)["rows"].items()
+        rows = {nm: (lo, hi) for nm, (lo, hi, _t) in lp_by_name(step.flex_data)[0].items()
                 if nm.startswith("co2_max_total[")}
         assert rows == {"co2_max_total[co2g]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}, rows
     if kind == "single":
@@ -517,16 +515,16 @@ def test_stochastic_total_rows_are_priced_by_path_probability(stoch_runs):
     """The deterministic row's deviation costs fee · Σ_d inflation_op / Σ_d years_represented in the objective (OBJ
     co2_fee, F = 1, the LP built unscaled); each path's (``co2_max_total_path``) the same times its probability,
     0.25 for ``high`` and 0.75 for ``low``.  Identical forecasts: the stochastic objective is the deterministic one."""
-    from tests.model.test_user_constraint_fees import _lp
 
     det = list(stoch_runs["co2_det"].values())[-1]
     stoch = [s for s in stoch_runs["co2_stoch"].values() if "__realized_dispatch" not in s.solve_name][-1]
     assert stoch.solution.obj == pytest.approx(det.solution.obj, rel=1e-7)
     fd = det.flex_data
     per_year = 40.0 * utf8(fd.p_inflation_op.frame)["value"].sum() / utf8(fd.p_years_represented_d.frame)["value"].sum()
-    det_cols = {c: v[0] for c, v in _lp(fd)["cols"].items() if c.startswith("vq_co2_max_total")}
+    det_cols = {c: cost for c, (_lower, _upper, cost) in lp_by_name(fd)[1].items() if c.startswith("vq_co2_max_total")}
     assert det_cols == pytest.approx({"vq_co2_max_total[co2g,1]": per_year}, rel=1e-9)
-    path_cols = {c: v[0] for c, v in _lp(stoch.flex_data)["cols"].items() if c.startswith("vq_co2_max_total")}
+    path_cols = {c: cost for c, (_lower, _upper, cost) in lp_by_name(stoch.flex_data)[1].items()
+                 if c.startswith("vq_co2_max_total")}
     assert path_cols == pytest.approx({"vq_co2_max_total_path[co2g,high,1]": 0.25 * per_year,
                                        "vq_co2_max_total_path[co2g,low,1]": 0.75 * per_year}, rel=1e-9)
 

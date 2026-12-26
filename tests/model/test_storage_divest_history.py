@@ -29,15 +29,14 @@ checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -45,19 +44,8 @@ BASE = "network_coal_wind_battery_invest_cumulative"
 PERIODS = ("p2020", "p2025", "p2030", "p2035")
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _overlay(data: dict, extra: tuple = ()) -> tuple[dict, str]:
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     retire = lps._pmap({"p2020": 40.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
     data = lps._overlay(
         data, name="storage_divest_history", base=BASE,

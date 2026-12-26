@@ -11,12 +11,12 @@ wind provider with reliability 0.6) plus override alternatives, built from JSON.
 """
 from __future__ import annotations
 
-import collections
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import (
     COAL, PLANT, PLANT_CHAIN, b64, build, flow, reserve, run, make_db, solve, utf8,
 )
@@ -25,19 +25,6 @@ pytestmark = pytest.mark.solver
 
 REL = "reserve__upDown__unit__node"
 WIND = "wind_plant"
-
-
-def _row_terms(pb, family: str) -> dict[str, dict[str, float]]:
-    """``{row: {column: coefficient}}`` of the canonical rows of ``family``."""
-    m = pb.canonicalise()
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if nm.startswith(family + "[")}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            ri = m.row_idx[k]
-            if ri in rows:
-                out[rows[ri]][m.col_names[c]] = m.val[k]
-    return out
 
 
 def _prundt_keys(fd, r: str | None = None) -> set[tuple[str, ...]]:
@@ -97,7 +84,7 @@ def test_large_failure_only_without_reservation_is_active(n_1_only) -> None:
     assert _prundt_keys(fd, "n_1") == {(PLANT, "n_1", "up", "west"), (WIND, "n_1", "up", "west")}
     lfr = set(utf8(fd.process_reserve_upDown_node_large_failure_ratio).iter_rows())
     assert (PLANT, "n_1", "up", "west") in lfr
-    rows = _row_terms(build(fd), "reserveBalance_up_n_1_eq")
+    rows = row_terms(build(fd), "reserveBalance_up_n_1_eq")
     assert len(rows) == fd.dt.height
     for row, terms in rows.items():
         assert row.startswith(f"reserveBalance_up_n_1_eq[n_1,up,electricity,{PLANT},"), row
@@ -135,7 +122,7 @@ def test_dynamic_only_without_reservation_is_active(dynamic_only) -> None:
     v_reserve."""
     fd = dynamic_only[0].flex_data
     assert _prundt_keys(fd, "dyn") == {(PLANT, "dyn", "up", "west"), (WIND, "dyn", "up", "west")}
-    rows = _row_terms(build(fd), "reserveBalance_dynamic_eq")
+    rows = row_terms(build(fd), "reserveBalance_dynamic_eq")
     assert len(rows) == fd.dt.height
     for row, terms in rows.items():
         assert [c for c in terms if c.startswith(f"v_flow[{WIND},{WIND},west,")], row
@@ -207,7 +194,7 @@ def test_requirement_without_driver_stays_inactive(tmp_path_factory, case: str) 
     assert not _prundt_keys(fd, "nx")
     pb = build(fd)
     for family in ("reserveBalance_up_n_1_eq", "reserveBalance_dynamic_eq"):
-        for row, terms in _row_terms(pb, family).items():
+        for row, terms in row_terms(pb, family).items():
             assert not [c for c in terms if c.startswith("v_reserve[")], row
 
 

@@ -26,9 +26,9 @@ import polars as pl
 import pytest
 
 from tests.db_utils import b64_map
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build, cstr_over, make_db, run, utf8
 from tests.engine.test_chain_costs import _no_battery_invest, _solve, _solves
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
 
 V = 1.0 / 1.05
@@ -328,7 +328,7 @@ def test_constant_salvage_value_equals_its_period_map_with_built_retirement(tmp_
     mapped = _step(tmp_path_factory, "rb_part_10_map", _values(life=10.0, extra=pinned,
                                                                salvage=b64_map(dict.fromkeys(PERIODS, 200.0))))
     assert constant.flex_data.cd_divest_built_cost is not None
-    _same_lp(constant, mapped)
+    assert_same_lp(constant, mapped)
 
 
 @pytest.mark.solver

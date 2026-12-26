@@ -19,6 +19,7 @@ import polars as pl
 import pytest
 
 from tests.db_utils import storage_rows
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import b64, build, cstr_over, utf8
 from tests.model._piecewise_oracle_db import (
     array, balance_node, commodity_node, curve, curve_per_period, make_oracle_db, merge, str_map, time_settings,
@@ -379,19 +380,6 @@ def _t6(side: str, rolling: bool) -> tuple:
                  cap, g, prof, ([], vals))
 
 
-def _lp(pb) -> dict:
-    """The built LP keyed by names: rows (bounds and coefficients) and columns (objective and bounds)."""
-    m = pb.canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 def _t6_steps(tmp_path_factory, side: str, rolling: bool) -> dict:
     from flextool.engine import run_chain_from_db
 
@@ -418,13 +406,13 @@ def test_T6_input_side_items_act_on_the_output(tmp_path_factory, tmp_path, rolli
         fd, fd_ref = steps[name].flex_data, ref[name].flex_data
         assert utf8(fd.process_piecewise_remap)["p"].to_list() == ["G"]
         pb, pb_ref = build(fd), build(fd_ref)
-        lp, lp_ref = _lp(pb), _lp(pb_ref)
-        assert lp["rows"].keys() == lp_ref["rows"].keys(), \
-            sorted(set(lp["rows"]) ^ set(lp_ref["rows"]))[:10]
-        diff = [k for k in lp_ref["rows"] if lp["rows"][k] != lp_ref["rows"][k]]
-        assert not diff, f"{name}: rows differ, e.g. {diff[:3]}: {[lp['rows'][k] for k in diff[:1]]} vs " \
-                         f"{[lp_ref['rows'][k] for k in diff[:1]]}"
-        assert lp["cols"] == lp_ref["cols"], name
+        (rows, cols), (ref_rows, ref_cols) = lp_by_name(pb), lp_by_name(pb_ref)
+        assert rows.keys() == ref_rows.keys(), \
+            sorted(set(rows) ^ set(ref_rows))[:10]
+        diff = [k for k in ref_rows if rows[k] != ref_rows[k]]
+        assert not diff, f"{name}: rows differ, e.g. {diff[:3]}: {[rows[k] for k in diff[:1]]} vs " \
+                         f"{[ref_rows[k] for k in diff[:1]]}"
+        assert cols == ref_cols, name
         safe = name.replace("/", "_")
         pb.write_mps(tmp_path / f"{safe}_a.mps")
         pb_ref.write_mps(tmp_path / f"{safe}_b.mps")

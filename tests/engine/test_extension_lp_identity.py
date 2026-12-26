@@ -64,6 +64,7 @@ from flextool.update_flextool.extensions import (
     write_installed,
 )
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 UC, RES, TP, CI = "user_constraints", "reserves", "transfer_physics", "complex_investments"
 ST, CS = "stochastics", "complex_solves"
@@ -244,17 +245,17 @@ def test_nested_chain_hands_its_plan_without_complex_solves(full_builds) -> None
     """The rolling dispatch under ``storage_fullYear_6h`` holds the battery at the planned level: the plan is
     handed down although the twins ``(CS,)`` and core-but-user-constraints (byte-identical to this build) lack
     complex solves."""
-    rows = [r for _, mps, _ in full_builds[NESTED] for r in scm.lp_snapshot().parse_mps(mps).rows]
+    rows = [r for _, mps, _ in full_builds[NESTED] for r in lp_snapshot().parse_mps(mps).rows]
     assert any(r.startswith("node_balance_fix_quantity_eq_lower[") for r in rows)
 
 
 def test_user_constraint_runs_on_the_full_database(full_builds) -> None:
-    rows = scm.lp_snapshot().parse_mps(full_builds["coal_chp"][0][1]).rows
+    rows = lp_snapshot().parse_mps(full_builds["coal_chp"][0][1]).rows
     assert any(r.startswith("process_constraint_equal[coal_chp_fix,") for r in rows)
 
 
 def test_reserves_run_on_the_full_database(full_builds) -> None:
-    rows = scm.lp_snapshot().parse_mps(full_builds["network_coal_wind_reserve"][0][1]).rows
+    rows = lp_snapshot().parse_mps(full_builds["network_coal_wind_reserve"][0][1]).rows
     assert any(r.startswith("reserveBalance_timeseries_eq") for r in rows)
 
 
@@ -268,10 +269,10 @@ def original_builds(test_db_url: str, tmp_path_factory: pytest.TempPathFactory) 
 
 
 def test_complex_investments_run_on_the_full_database(original_builds, plain_db: str, tmp_path: Path) -> None:
-    retire = scm.lp_snapshot().parse_mps(original_builds["coal_retire"][0][1])
+    retire = lp_snapshot().parse_mps(original_builds["coal_retire"][0][1])
     assert any(c.startswith("v_divest_p[") for c in retire.cols)
     assert any(r.startswith("maxDivest_entity_total") for r in retire.rows)
-    margin = scm.lp_snapshot().parse_mps(original_builds["capacity_margin"][0][1]).rows
+    margin = lp_snapshot().parse_mps(original_builds["capacity_margin"][0][1]).rows
     assert any(r.startswith("capacityMargin[") for r in margin)
     # reinvest_automatic (the full database) and the default reinvest_choice (plain) build different LPs
     plain, _ = scm.run_capturing(plain_db, "wind_battery_invest_lifetime_renew", tmp_path / "plain")
@@ -308,7 +309,7 @@ def test_age_of_existing_capacity_runs_on_the_full_database(plain_db: str, full_
 def test_stochastics_run_on_the_full_database(stochastic_db_url: str, tmp_path: Path) -> None:
     full = _copy(stochastic_db_url, tmp_path / "stochastics.sqlite")
     built, _ = scm.run_capturing(full, "2_day_stochastic_dispatch", tmp_path / "run")
-    periods = {c.split(",")[-2] for c in scm.lp_snapshot().parse_mps(built[0][1]).cols if c.startswith("v_flow[")}
+    periods = {c.split(",")[-2] for c in lp_snapshot().parse_mps(built[0][1]).cols if c.startswith("v_flow[")}
     assert len(periods) > 1, periods  # the forecast branches
 
 
@@ -323,7 +324,7 @@ def test_benders_runs_on_the_full_database(lh2_db_url: str, tmp_path: Path) -> N
 def test_representative_periods_run_on_the_full_database(lh2_rp_invest_db_url: str, tmp_path: Path) -> None:
     full = _copy(lh2_rp_invest_db_url, tmp_path / "rp.sqlite")
     built, _ = scm.run_capturing(full, "lh2_three_region_rp_invest", tmp_path / "run")
-    assert any(r.startswith("rp_inter_period_") for r in scm.lp_snapshot().parse_mps(built[0][1]).rows)
+    assert any(r.startswith("rp_inter_period_") for r in lp_snapshot().parse_mps(built[0][1]).rows)
 
 
 def test_dc_power_flow_runs_on_the_full_database(case14_db_url: str, tmp_path: Path) -> None:
@@ -331,6 +332,6 @@ def test_dc_power_flow_runs_on_the_full_database(case14_db_url: str, tmp_path: P
     with open_database_mapping(full) as db:
         assert TP in read_installed(db)
     built, _ = scm.run_capturing(full, "dc_opf_test", tmp_path / "run")
-    rows = scm.lp_snapshot().parse_mps(built[0][1]).rows
+    rows = lp_snapshot().parse_mps(built[0][1]).rows
     assert any(r.startswith("dc_flow_eq") for r in rows)
     assert sum(r.startswith("dc_reference_angle_eq") for r in rows) == 1

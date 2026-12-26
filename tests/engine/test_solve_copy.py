@@ -46,6 +46,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 SEPARATE_DISPATCH_JSON = REPO / "tests" / "fixtures" / "separate_dispatch_noinvest.json"
@@ -64,7 +65,7 @@ def _separate_dispatch(mode: str) -> dict:
     as_single_within_solve(data, "stoch_rd")
     if mode == "hand":
         return scm.rename_solve(data, "stoch_rd", "stoch_rd_p2035")
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     data = lps._overlay(data, name="split", base="separate_dispatch_noinvest", values=[
         ["solve", "stoch_rd", "realized_periods", scm.pmap([("p2035", scm.nested([("p2035", "yes")]))])]])
     # The overlay adds the scenario "split"; run both variants under one scenario name.

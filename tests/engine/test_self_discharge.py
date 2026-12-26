@@ -17,10 +17,8 @@ from JSON fixtures plus an override alternative (never a checked-in sqlite).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +27,7 @@ import pytest
 
 from flextool.engine.model import _self_discharge
 from tests.db_utils import new_db
-from tests.engine._lp_rows import row_bounds, row_terms
+from tests.engine._lp_rows import assert_same_lp, lp_snapshot, row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, build, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -285,22 +283,12 @@ def test_roll_carry_weighting(tmp_path_factory):
     assert lo == pytest.approx(-(1 - b) * carry, rel=1e-12)
 
 
-def _lp_snapshot():
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _agg_rp_last_step(tmp_path_factory):
     """The last step of the lp_snapshot ``agg_rp`` model (one run per module, shared by its tests)."""
     if "agg_rp" not in _JSON_RUNS:
         from flextool.engine import run_chain_from_db
 
-        data = _lp_snapshot()._patch_agg_rp(json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text()))
+        data = lp_snapshot()._patch_agg_rp(json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text()))
         work = tmp_path_factory.mktemp("sd_rp")
         url = new_db(work / "f.sqlite", data)
         _JSON_RUNS["agg_rp"] = list(run_chain_from_db(url, "agg_rp", work_folder=work / "w",
@@ -579,21 +567,17 @@ def _map_of(steps: list[str], values: dict, default: float) -> list:
 
 
 def _assert_same_lp(steps_a: list, steps_b: list) -> None:
-    """Every sub-solve's LP is the same: rows, columns, coefficients and bounds (the same floats)."""
+    """Every sub-solve has the same LP (the same floats)."""
     assert len(steps_a) == len(steps_b) > 0
     for a, b in zip(steps_a, steps_b):
-        ma, mb = build(a.flex_data).canonicalise(), build(b.flex_data).canonicalise()
-        assert list(ma.row_names) == list(mb.row_names), a.solve_name
-        assert list(ma.col_names) == list(mb.col_names), a.solve_name
-        assert list(ma.col_ptr) == list(mb.col_ptr) and list(ma.row_idx) == list(mb.row_idx), a.solve_name
-        assert list(ma.val) == list(mb.val), a.solve_name
-        assert list(ma.row_lb) == list(mb.row_lb) and list(ma.row_ub) == list(mb.row_ub), a.solve_name
+        assert_same_lp(a, b)
 
 
 def _run_json(tmp_path_factory, fixture: Path, base: str, values: list, tag: str) -> list:
     from flextool.engine import run_chain_from_db
 
-    data = _lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name="custom", base=base, values=values)
+    data = lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name="custom", base=base,
+                                  values=values)
     work = tmp_path_factory.mktemp(tag)
     url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, "custom", work_folder=work / "w", keep_solutions=True).values())

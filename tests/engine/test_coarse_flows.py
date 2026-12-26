@@ -12,16 +12,14 @@ with override alternatives built from JSON under the pytest tmp dir.
 """
 from __future__ import annotations
 
-import json
 import re
 import logging
-from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params import _coarse
-from tests.db_utils import storage_rows
+from tests.db_utils import scenario_chain, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (
     FLEXTOOL_ROOT, axis_vocabulary, b64, build, last_stochastic, make_db, record_roll_carry, replay_roll_carry, run,
@@ -36,20 +34,9 @@ LH2 = FIX / "lh2_three_region.json"
 LH2_COARSE = {"liquefier_A", "liquefier_B", "liquefier_C", "pipe_AB", "pipe_BC"}
 
 
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
-
-
 def _lh2(tmp_path_factory, alt, values=(), entities=None) -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=list(values), base_chain=_chain(LH2, "lh2_three_region"),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=list(values),
+                        base_chain=scenario_chain(LH2, "lh2_three_region"),
                         entities=entities, fixture_json=LH2)
     return run(tmp_path_factory, url, scen)
 
@@ -305,7 +292,7 @@ _ROLLING = [["solve", "lh2_week", "solve_mode", b64("rolling_window")],
 def _case(tmp_path_factory, case: str, alt: str) -> dict:
     if case == "rp":
         url, scen = make_db(tmp_path_factory, alt=alt, values=[], fixture_json=LH2_RP,
-                            base_chain=_chain(LH2_RP, "lh2_three_region_rp_invest"))
+                            base_chain=scenario_chain(LH2_RP, "lh2_three_region_rp_invest"))
         return run(tmp_path_factory, url, scen)
     return _lh2(tmp_path_factory, alt, _ROLLING if case == "rolling" else [])
 
@@ -725,7 +712,8 @@ def _stoch_values(step: float) -> list:
 
 
 def _stoch(tmp_path_factory, alt: str, scenario: str, step: float) -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=_stoch_values(step), base_chain=_chain(STOCH, scenario),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=_stoch_values(step),
+                        base_chain=scenario_chain(STOCH, scenario),
                         entities=_STOCH_ENTITIES, fixture_json=STOCH)
     return run(tmp_path_factory, url, scen)
 
@@ -806,7 +794,7 @@ def test_benders_regions_keep_cross_region_flows_fine(tmp_path_factory, monkeypa
     from flextool.engine.solve import _region_filter as rf
 
     url, scen = make_db(tmp_path_factory, alt="cf_benders", values=[], fixture_json=LH2,
-                        base_chain=_chain(LH2, "lh2_three_region_invest"))
+                        base_chain=scenario_chain(LH2, "lh2_three_region_invest"))
     steps = run(tmp_path_factory, url, scen)
     invest = next(s for k, s in steps.items() if "lh2_invest" in k)
     assert invest.is_benders
@@ -832,7 +820,7 @@ def test_benders_regions_keep_cross_region_flows_fine(tmp_path_factory, monkeypa
     assert master.processCoarse is None and master.process_coarse_step is None
     _fine_flows(monkeypatch)
     url, scen = make_db(tmp_path_factory, alt="cf_benders_fine", values=[], fixture_json=LH2,
-                        base_chain=_chain(LH2, "lh2_three_region_invest"))
+                        base_chain=scenario_chain(LH2, "lh2_three_region_invest"))
     fine = next(s for k, s in run(tmp_path_factory, url, scen).items() if "lh2_invest" in k)
     assert float(invest.obj) == pytest.approx(float(fine.obj), rel=1e-6)
 
@@ -849,7 +837,7 @@ def test_benders_online_coarse_unit_same_objective_as_fine(tmp_path_factory, mon
             ["unit", "liquefier_B", "min_load", b64(0.3)],
             ["unit", "liquefier_B", "startup_cost", b64(50.0)]]
     url, scen = make_db(tmp_path_factory, alt="cf_benders_on", values=vals, fixture_json=LH2,
-                        base_chain=_chain(LH2, "lh2_three_region_invest"))
+                        base_chain=scenario_chain(LH2, "lh2_three_region_invest"))
     invest = next(s for k, s in run(tmp_path_factory, url, scen).items() if "lh2_invest" in k)
     assert invest.is_benders
     fd = invest.flex_data
@@ -866,6 +854,6 @@ def test_benders_online_coarse_unit_same_objective_as_fine(tmp_path_factory, mon
     assert len(cols) == 7
     _fine_flows(monkeypatch)
     url, scen = make_db(tmp_path_factory, alt="cf_benders_on_fine", values=vals, fixture_json=LH2,
-                        base_chain=_chain(LH2, "lh2_three_region_invest"))
+                        base_chain=scenario_chain(LH2, "lh2_three_region_invest"))
     fine = next(s for k, s in run(tmp_path_factory, url, scen).items() if "lh2_invest" in k)
     assert float(invest.obj) == pytest.approx(float(fine.obj), rel=1e-6)

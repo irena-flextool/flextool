@@ -30,7 +30,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._unit_db import b64, make_db, utf8
 from tests.model._weekly_rolling import (
     NESTED_CHAIN, NESTED_PERIODS, PERIOD, ROLL_CHAIN, SINGLE_SOLVE, STOCHASTICS_JSON, T168, TESTS_JSON,
@@ -382,18 +382,6 @@ def test_rolling_cost_shapes_rebuild_every_roll(tmp_path_factory) -> None:
 # Stochastic and nested sub-solves
 
 
-def _stoch_chain() -> list[str]:
-    rows = [r for r in json.loads(STOCHASTICS_JSON.read_text())["scenario_alternatives"]
-            if r[0] == "2_day_stochastic_dispatch"]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def test_period_time_cost_stochastic_branches(tmp_path_factory) -> None:
     """``2_day_stochastic_dispatch``, unit arcs: ``{period1: {t: v}}`` vs scalar.  The branch periods inherit the
     anchor's cells (index rows on the 4 forecast branch periods; the period label period1 has no dispatch); same
@@ -403,9 +391,11 @@ def test_period_time_cost_stochastic_branches(tmp_path_factory) -> None:
                  _shaped(COSTS["in"], shape, [PERIOD], T48)],
                 ["unit__outputNode", ["gas_plant", "demand_node"], "other_operational_cost",
                  _shaped(COSTS["out"], shape, [PERIOD], T48)]]
-    pt = next(iter(_run(tmp_path_factory, "stoch", fixture_json=STOCHASTICS_JSON, base_chain=_stoch_chain(),
+    pt = next(iter(_run(tmp_path_factory, "stoch", fixture_json=STOCHASTICS_JSON,
+                             base_chain=scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
                         values=values("ptmap")).values()))
-    sc = next(iter(_run(tmp_path_factory, "stoch", fixture_json=STOCHASTICS_JSON, base_chain=_stoch_chain(),
+    sc = next(iter(_run(tmp_path_factory, "stoch", fixture_json=STOCHASTICS_JSON,
+                             base_chain=scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
                         values=values("scalar")).values()))
     _assert_same_cost_sets(pt.flex_data, sc.flex_data, "stoch")
     for field in ("pssdt_varCost_eff_unit_source", "pssdt_varCost_eff_unit_sink"):

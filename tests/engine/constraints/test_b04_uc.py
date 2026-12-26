@@ -27,7 +27,6 @@ Two focused tests on UC behavior in the polars engine:
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 
 import polars as pl
 import pytest
@@ -38,14 +37,7 @@ from flextool.engine.preprocess.flex_data import FlexData
 
 from tests.engine._cohort_frames import cohort_fields
 
-from .conftest import online_link_fields, solver_options
-
-
-def _solve(data: FlexData) -> tuple[Problem, Any]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve, online_link_fields
 
 
 # ---------------------------------------------------------------------------

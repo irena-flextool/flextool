@@ -36,11 +36,11 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._unit_db import TIMESTEPS, RunCache, b64, make_db, utf8
 from tests.model._weekly_rolling import (
     BRANCH_PERIODS, BRANCHES, FIXTURES, NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES, PERIOD as ANCHOR,
-    STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, frame as _frame, ptmap, scenario_chain, stoch_map,
+    STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, frame as _frame, ptmap, stoch_map,
 )
 
 TWO_PERIOD_JSON = FIXTURES / "stoch_two_period.json"

@@ -32,10 +32,10 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _results
-from tests.engine.test_intraperiod_blocks import _chain
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -316,12 +316,11 @@ def test_fixed_cost_of_each_period_in_service(tmp_path_factory) -> None:
 @pytest.mark.solver
 def test_constant_fixed_cost_map_is_the_constant(tmp_path_factory) -> None:
     """A fixed_cost map with 25 in every period builds the lumps and the LP of the constant 25."""
-    from tests.engine.test_construction_lead_time_calendar import _same_lp
     constant = _step(tmp_path_factory, "pb_fixed_const", _with_fixed_cost(25.0))
     mapped = _step(tmp_path_factory, "pb_fixed_const_map", _with_fixed_cost(dict.fromkeys(PERIODS, 25.0)))
     for name in ("ed_entity_annual_discounted", "ed_lifetime_fixed_cost"):
         assert _ed(getattr(mapped.flex_data, name)) == _ed(getattr(constant.flex_data, name)), name
-    _same_lp(constant, mapped)
+    assert_same_lp(constant, mapped)
 
 
 FIXED_NOTICE_ID = "fixed_cost_per_operating_period"
@@ -419,7 +418,7 @@ def test_nested_sub_solve_pays_for_its_investments(tmp_path_factory) -> None:
     sub-solve's ``solve_data`` frames are its coefficients.  Before: the sub-solve had neither lump, so its investments were
     free in the objective."""
     steps, _, _ = _RUNS.get(tmp_path_factory, alt="pb_nested_child", values=_child_invests(),
-                            base_chain=_chain(NESTED))
+                            base_chain=scenario_chain(BASE_FIXTURE_JSON, NESTED))
     nxt = dict(zip(PERIODS, PERIODS[1:]))
     prev = {b: a for a, b in nxt.items()}
     for P in PERIODS:

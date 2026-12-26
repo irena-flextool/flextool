@@ -16,6 +16,7 @@ import pytest
 
 from tests.db_utils import storage_rows
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine._unit_db import b64
 from tests.engine.realization_roll import test_trunk_sites as ts
 
@@ -152,7 +153,7 @@ def test_split_roll_nulls_the_placeholders_and_solves(tmp_path, monkeypatch):
         ("p1_high", "t03", "None", "None", "p1", "t02"), ("p1_high", "t04", "t03", "t03", "p1_high", "t03"),
         ("p1_low", "t03", "None", "None", "p1", "t02"), ("p1_low", "t04", "t03", "t03", "p1_low", "t03")]
     assert ts._rows(d.dt_online_wrap, "d", "t", "d_previous", "t_previous") == [("p1", "t01", "None", "None")]
-    lp = scm.lp_snapshot().parse_mps(built[0][1])
+    lp = lp_snapshot().parse_mps(built[0][1])
     online_rows = sorted(r for r in lp.rows if r.startswith("online_change_linear["))
     assert online_rows == [f"online_change_linear[gen,{d},{t}]" for d, t in (
         ("p1", "t02"), ("p1_high", "t03"), ("p1_high", "t04"), ("p1_low", "t03"), ("p1_low", "t04"))]
@@ -322,7 +323,7 @@ _PATH_END = {"storage_split_path_end[elec,p1_A,t02,p1_B,t02]": {"v_state[elec,p1
 
 
 def _rows_named(path, prefix: str) -> dict:
-    lp = scm.lp_snapshot().parse_mps(path)
+    lp = lp_snapshot().parse_mps(path)
     out: dict = {}
     for (row, col), v in lp.coefs.items():
         if row.startswith(prefix):

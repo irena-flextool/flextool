@@ -30,8 +30,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._run_calendar import RUN_EXISTING_COHORT_KEY
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import RunCache, b64
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 from tests.engine.test_end_of_life_method import (
     CHAIN,
     PERIODS,
@@ -94,7 +94,7 @@ def test_build_year_is_the_age_at_the_model_start(tmp_path_factory) -> None:
     by_age = steps_of(tmp_path_factory, "age3_prev", solve_values() + coal(12.0, "previous_seam") + [age(3.0)])
     by_year = steps_of(tmp_path_factory, "built2017", solve_values() + coal(12.0, "previous_seam")
                        + built(2017.0, 2020.0))
-    _same_lp(only(by_age), only(by_year))
+    assert_same_lp(only(by_age), only(by_year))
     assert capacity(only(by_year)) == dict(zip(PERIODS, [500.0, 0.0, 0.0]))
 
 
@@ -103,7 +103,7 @@ def test_no_age_is_new_at_the_model_start(tmp_path_factory, variant) -> None:
     unset = only(steps_of(tmp_path_factory, "age_unset", solve_values() + coal(12.0, "next_seam")))
     extra = [age(0.0)] if variant == "age0" else built(2020.0, 2020.0)
     aged = only(steps_of(tmp_path_factory, f"age_{variant}", solve_values() + coal(12.0, "next_seam") + extra))
-    _same_lp(unset, aged)
+    assert_same_lp(unset, aged)
     assert capacity(aged) == dict(zip(PERIODS, [500.0, 500.0, 500.0]))
 
 

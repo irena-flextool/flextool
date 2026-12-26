@@ -30,6 +30,7 @@ import polars as pl
 import pytest
 
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 pytestmark = pytest.mark.solver
 
@@ -45,7 +46,7 @@ def _strict(monkeypatch):
 
 
 def _data(free_start: bool) -> dict:
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     data = lps._patch_rsd_storage_reserve(json.loads(FIXTURE.read_text(encoding="utf-8")))
     if free_start:
         free = ("storage_start_end_method", "storage_solve_horizon_method")
@@ -59,7 +60,7 @@ def _run(data: dict, folder: Path):
     path = folder / "rsd.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     built, steps = scm.run_capturing(scm.build_db(path, folder), SCENARIO, folder)
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     uc = [lps.parse_mps(p) for s, p, _ in built if s.startswith("1week_rolling_uc")]
     real = [lps.parse_mps(p) for s, p, _ in built if s.startswith("1week_rolling_dispatch")]
     return uc, real, steps
@@ -68,7 +69,7 @@ def _run(data: dict, folder: Path):
 def _families(lp) -> dict[str, int]:
     out: dict[str, int] = {}
     for row in lp.rows:
-        fam = scm.lp_snapshot().family_of(row)
+        fam = lp_snapshot().family_of(row)
         out[fam] = out.get(fam, 0) + 1
     return out
 

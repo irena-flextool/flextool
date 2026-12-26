@@ -22,7 +22,7 @@ import pytest
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
 from tests.db_utils import new_db, storage_rows
-from tests.engine._lp_rows import row_bounds, row_terms
+from tests.engine._lp_rows import lp_snapshot, row_bounds, row_terms
 from tests.engine._unit_db import (
     FULLYEAR_ROLL_CHAIN, RunCache, b64, build, fullyear_first_periods, make_db, run, time_map, utf8,
 )
@@ -133,10 +133,9 @@ def test_timeblock_fix_start_rolling_pins_the_end_of_the_rolls_timeblock_part(tm
 
 
 def _stochastic_db(tmp_path_factory, alt: str, values: list) -> tuple[str, str]:
-    from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     data = json.loads((REPO / "tests" / "fixtures" / "stochastics.json").read_text())
-    data = _lp_snapshot()._overlay(data, name=alt, base="2_day_stochastic_dispatch", values=values)
+    data = lp_snapshot()._overlay(data, name=alt, base="2_day_stochastic_dispatch", values=values)
     work = tmp_path_factory.mktemp(alt)
     url = new_db(work / "f.sqlite", data)
     return url, alt
@@ -397,7 +396,6 @@ def test_stage_rolls_continue_from_the_previous_realization_roll(tmp_path_factor
     from the state the previous realization roll realised (the stochastic stage realises nothing itself).  A
     realization roll never starts from its own stochastic roll's state."""
     from flextool.engine import run_chain_from_db
-    from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     data = json.loads((REPO / "tests" / "fixtures" / "rolling_separate_dispatch.json").read_text())
     # The storage data hydro_reservoir carried in the fixture's system alternative before data version 85 (an
@@ -406,7 +404,7 @@ def test_stage_rolls_continue_from_the_previous_realization_roll(tmp_path_factor
     s_ents, s_vals = storage_rows("hydro_reservoir", unit_size_energy=5000.0, number_of_existing_storages=1.0,
                                   storage_start_end_method="fix_start", storage_state_start=0.5,
                                   storage_state_reference_value=0.5)
-    data = _lp_snapshot()._overlay(data, name="sse_rsd", base="rolling_separate_dispatch", entities=s_ents, values=[
+    data = lp_snapshot()._overlay(data, name="sse_rsd", base="rolling_separate_dispatch", entities=s_ents, values=[
         ["node", "hydro_reservoir", "node_type", "balance"], *s_vals,
         ["storage", "hydro_reservoir", "storage_binding_method", "bind_forward_only"],
         ["storage", "hydro_reservoir", "storage_solve_horizon_method", "free"]])
@@ -435,9 +433,8 @@ def _rp_sequence(tmp_path_factory, alt: str, second_rp: bool) -> list:
     t0001); y2025 on the same (``second_rp``) or on the chronological 5weeks timeset (the battery is then downgraded
     to bind_forward_only)."""
     from flextool.engine import run_chain_from_db
-    from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
-    snap = _lp_snapshot()
+    snap = lp_snapshot()
     rpw = {"type": "map", "index_type": "str", "index_name": "base_period", "rank": 1,
            "data": [["t0001", {"type": "map", "index_type": "str", "index_name": "representative_period", "rank": 1,
                                "data": [["t0001", 0.5], ["t0009", 0.5]]}]]}
@@ -1347,9 +1344,8 @@ HYDRO_INFLOW = 400.0
 def _overlay_steps(tmp_path_factory, fixture: Path, base: str, alt: str, values: list,
                    entities: list = ()) -> list:
     from flextool.engine import run_chain_from_db
-    from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
-    data = _lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name=alt, base=base, values=values,
+    data = lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name=alt, base=base, values=values,
                                    entities=list(entities))
     work = tmp_path_factory.mktemp(alt)
     url = new_db(work / "f.sqlite", data)

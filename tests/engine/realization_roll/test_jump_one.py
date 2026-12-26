@@ -31,6 +31,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine.realization_roll import test_split_roll_lp as srl
 
 pytestmark = [pytest.mark.platform, pytest.mark.solver]
@@ -100,7 +101,7 @@ def _cells(step, var: str, p: str) -> dict[tuple[str, str], float]:
 def _wind_caps(mps) -> dict[tuple[str, str], float]:
     """``{(d, t): wind's flow ceiling in MW}`` of an LP: the ``profile_flow_upper_limit`` rows' rhs over their wind
     flow coefficient (the flow is per unit size, 10 MW)."""
-    lp = scm.lp_snapshot().parse_mps(mps)
+    lp = lp_snapshot().parse_mps(mps)
     out = {}
     for row in lp.rows:
         if not row.startswith("profile_flow_upper_limit[wind,"):

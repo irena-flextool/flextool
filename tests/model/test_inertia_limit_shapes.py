@@ -31,7 +31,6 @@ Vehicles (databases built from JSON, never a checked-in ``.sqlite``):
 from __future__ import annotations
 
 import csv
-import json
 from pathlib import Path
 
 import polars as pl
@@ -40,7 +39,9 @@ import pytest
 from flextool.engine.input._param_shapes import ResolvedShape, Shape, promote_param_to_dt
 from flextool.engine.input._limit_coverage import require_time_coverage
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import RunCache, b64, build, flow, utf8
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import RunCache, b64, flow, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -101,19 +102,8 @@ def _shapes(value: float, period: str, steps: list[str], *, silent: bool) -> dic
     return out
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 # Single / rolling vehicle: coal_wind_inertia (electricity = west) with a non-synchronous limit on wind_plant.
-DET_CHAIN = _chain(TESTS_JSON, "coal_wind_inertia")
+DET_CHAIN = scenario_chain(TESTS_JSON, "coal_wind_inertia")
 ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
            ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0)],
            ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0)]]
@@ -129,7 +119,7 @@ def _det_values(inertia: list, ns: list) -> list:
 
 
 # Stochastic vehicle: 2_day_stochastic_dispatch with a group sys (demand_node).
-STOCH_CHAIN = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
+STOCH_CHAIN = scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
 STOCH_ENTITIES = [["group", "sys", None], ["group__node", ["sys", "demand_node"], None]]
 
 
@@ -158,22 +148,8 @@ def _run(tmp_path_factory, alt: str, fixture_json: Path, chain: list[str], value
 # LP and parameter views
 
 
-def _lp(fd) -> dict:
-    """The LP built from ``fd`` keyed by names: rows (bounds and coefficients) and columns (objective and
-    bounds)."""
-    m = build(fd).canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
-def _families(lp: dict) -> set[str]:
-    return {nm.split("[", 1)[0] for nm in lp["rows"]}
+def _families(lp: tuple[dict, dict]) -> set[str]:
+    return {nm.split("[", 1)[0] for nm in lp[0]}
 
 
 def _cells(fd, field: str) -> dict[tuple[str, str, str], float]:
@@ -190,7 +166,7 @@ def _assert_same_model(steps: dict, ref: dict, label: str) -> None:
         fd, fd_ref = steps[name].flex_data, ref[name].flex_data
         for field in ("pdtGroup_inertia_limit", "pdtGroup_non_synchronous_limit"):
             assert _cells(fd, field) == _cells(fd_ref, field), f"{label} {name}: {field} cells differ"
-        lp, lp_ref = _lp(fd), _lp(fd_ref)
+        lp, lp_ref = lp_by_name(fd), lp_by_name(fd_ref)
         assert {"inertia_constraint", "non_sync_constraint"} <= _families(lp_ref), f"{name}: rows missing"
         assert lp == lp_ref, f"{label} {name}: the LP differs from the constant's"
         assert float(steps[name].solution.obj) == pytest.approx(float(ref[name].solution.obj), rel=1e-9)
@@ -260,16 +236,16 @@ def test_solve_step_aggregation_takes_the_step_mean(tmp_path_factory) -> None:
     ns_cells = _cells(fd, "pdtGroup_non_synchronous_limit")
     assert all(v == pytest.approx(L_NS, rel=1e-12) for v in ns_cells.values())
     name = list(ref)[-1]
-    lp, lp_ref = _lp(fd), _lp(ref[name].flex_data)
-    assert lp.keys() == lp_ref.keys() and lp["rows"].keys() == lp_ref["rows"].keys()
-    for row, (lo, hi, terms) in lp_ref["rows"].items():
-        got = lp["rows"][row]
+    (rows, cols), (ref_rows, ref_cols) = lp_by_name(fd), lp_by_name(ref[name].flex_data)
+    assert rows.keys() == ref_rows.keys()
+    for row, (lo, hi, terms) in ref_rows.items():
+        got = rows[row]
         assert (got[0], got[1]) == pytest.approx((lo, hi), rel=1e-12), row
         assert got[2].keys() == terms.keys(), row
         for col, v in terms.items():
             assert got[2][col] == pytest.approx(v, rel=1e-12), (row, col)
-    for col, v in lp_ref["cols"].items():
-        assert lp["cols"][col] == pytest.approx(v, rel=1e-12), col
+    for col, v in ref_cols.items():
+        assert cols[col] == pytest.approx(v, rel=1e-12), col
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +279,7 @@ def test_non_synchronous_limit_varies_by_hour(tmp_path_factory, mode) -> None:
                  extra + _det_values(b64(L_INERTIA), _ns_alternating()))
     checked = set()
     for step in steps.values():
-        rows = _lp(step.flex_data)["rows"]
+        rows = lp_by_name(step.flex_data)[0]
         dt = utf8(step.flex_data.dt)
         assert {r for r in rows if r.startswith("non_sync_constraint[")} == {
             f"non_sync_constraint[electricity,{d},{t}]" for d, t in dt.select("d", "t").iter_rows()}
@@ -406,7 +382,7 @@ def test_a_solve_that_leaves_the_limits_out_is_not_checked(tmp_path_factory, mod
                                  tmap({t: 0.5 for t in T48 if t != "t0040"}))
     steps = _run(tmp_path_factory, f"c13_reduced_gap_{mode}", TESTS_JSON, DET_CHAIN, values)
     for name, step in steps.items():
-        fams = _families(_lp(step.flex_data))
+        fams = _families(lp_by_name(step.flex_data))
         assert not {"inertia_constraint", "non_sync_constraint"} & fams, f"{name}: {sorted(fams)}"
 
 
@@ -552,7 +528,7 @@ def test_mixed_shapes_and_an_authored_zero_hour(tmp_path_factory) -> None:
     assert {t: v for (g, _, t), v in cells.items() if g == "g2"} == {t: G2_LIMIT for t in T48}
     assert {t: v for (g, _, t), v in cells.items() if g == "electricity"} == {
         t: (800.0 if t == HOUR else 200.0) for t in T48 if t != NO_LIMIT}
-    rows = _lp(fd)["rows"]
+    rows = lp_by_name(fd)[0]
     lo, hi, terms = rows[f"inertia_constraint[electricity,p2020,{NO_LIMIT}]"]
     assert (lo, hi) == (0.0, float("inf"))
     assert f"vq_inertia[electricity,p2020,{NO_LIMIT}]" not in terms

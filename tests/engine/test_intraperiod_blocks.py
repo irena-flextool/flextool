@@ -20,24 +20,13 @@ import json
 import polars as pl
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
 FIX = FLEXTOOL_ROOT / "tests" / "fixtures"
-
-
-def _chain(scenario: str) -> list[str]:
-    data = json.loads((FIX / "tests.json").read_text())
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -401,7 +390,7 @@ def test_synthetic_subsolve_gets_blocks(tmp_path_factory) -> None:
     fixture = tmp_path_factory.mktemp("ib_fx") / "tests_no_child.json"
     fixture.write_text(json.dumps(data))
     url, scen = make_db(tmp_path_factory, alt="ib_syn", values=[], fixture_json=fixture,
-                        base_chain=_chain("multi_fullYear_battery_nested_multi_invest")
+                        base_chain=scenario_chain(FIX / "tests.json", "multi_fullYear_battery_nested_multi_invest")
                         + ["bind_battery_intraperiod_blocks"])
     steps = run(tmp_path_factory, url, scen)
     assert len(steps) == 8 and all(k.rsplit("_", 1)[-1].startswith("p20") for k in steps), list(steps)

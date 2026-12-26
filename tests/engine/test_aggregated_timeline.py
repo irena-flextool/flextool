@@ -23,7 +23,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._timeline import TimelineConfig, get_active_time, make_step_jump
 from tests.db_utils import b64_map
-from tests.engine._lp_rows import coef, row_terms
+from tests.engine._lp_rows import assert_same_lp, coef, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
@@ -621,17 +621,10 @@ def _timeline(base: float) -> list:
 
 
 def _assert_same_lp(steps_a: list, steps_b: list) -> None:
-    """Every sub-solve's LP is the same: rows, columns, coefficients, bounds and costs (the same floats)."""
+    """Every sub-solve has the same LP (the same floats)."""
     assert len(steps_a) == len(steps_b) > 0
     for a, b in zip(steps_a, steps_b):
-        ma, mb = build(a.flex_data).canonicalise(), build(b.flex_data).canonicalise()
-        assert list(ma.row_names) == list(mb.row_names), a.solve_name
-        assert list(ma.col_names) == list(mb.col_names), a.solve_name
-        assert list(ma.col_ptr) == list(mb.col_ptr) and list(ma.row_idx) == list(mb.row_idx), a.solve_name
-        assert list(ma.val) == list(mb.val), a.solve_name
-        assert list(ma.row_lb) == list(mb.row_lb) and list(ma.row_ub) == list(mb.row_ub), a.solve_name
-        assert list(ma.col_lb) == list(mb.col_lb) and list(ma.col_ub) == list(mb.col_ub), a.solve_name
-        assert list(ma.col_obj) == list(mb.col_obj), a.solve_name
+        assert_same_lp(a, b)
 
 
 def _inflow_dt(step) -> list[tuple[str, float]]:

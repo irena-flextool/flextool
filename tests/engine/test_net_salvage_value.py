@@ -32,9 +32,9 @@ import polars as pl
 import pytest
 
 from tests.db_utils import b64_map
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import PLANT, RunCache, b64, make_db, run, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
 R = 1.05
@@ -180,7 +180,7 @@ def test_constant_salvage_value_equals_its_period_map(tmp_path_factory, chain) -
                                                                         200.0))))[0]
     assert list(constant) == list(mapped)
     for name in constant:
-        _same_lp(constant[name], mapped[name])
+        assert_same_lp(constant[name], mapped[name])
 
 
 @pytest.mark.solver
@@ -204,4 +204,4 @@ def test_constant_salvage_value_equals_its_period_map_in_a_fan(tmp_path_factory)
     assert list(constant) == list(mapped)
     for name in constant:
         assert constant[name].flex_data.ed_divest_salvage is not None, name
-        _same_lp(constant[name], mapped[name])
+        assert_same_lp(constant[name], mapped[name])

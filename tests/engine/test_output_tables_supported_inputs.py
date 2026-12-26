@@ -18,8 +18,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tests.engine._unit_db import b64, make_db
-from tests.engine.test_write_spinedb_from_parquet import _scenario_chain
+from tests.db_utils import scenario_chain
+from tests.engine._unit_db import BASE_FIXTURE_JSON, b64, make_db
 
 pytestmark = pytest.mark.solver
 
@@ -29,7 +29,8 @@ def _write_csv(tmp_path_factory, alt: str, scenario: str, values: list, *, mutat
     from flextool.engine import run_chain_from_db
     from flextool.process_outputs.write_outputs import write_outputs
 
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_scenario_chain(scenario),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values,
+                        base_chain=scenario_chain(BASE_FIXTURE_JSON, scenario),
                         mutate=mutate)
     work = tmp_path_factory.mktemp(f"{alt}_w")
     steps = run_chain_from_db(url, scenario_name=scen, work_folder=work, keep_solutions=True)

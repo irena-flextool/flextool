@@ -14,9 +14,7 @@ from those formulas, never read from the code.  Databases are built from JSON fi
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -30,21 +28,11 @@ from flextool.engine.solve import _benders
 from flextool.engine.solve._orchestration._highs_options import _format_solver_args_line, _highs_echo_translations
 
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 SOLVE = "y2020_2day_dispatch"
-
-
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
 
 
 # ---------------------------------------------------------------------------
@@ -98,7 +86,7 @@ def test_solver_args_line_shows_the_solver_value_and_the_written_value() -> None
 
 def _db(tmp_path_factory, name: str, arguments: list[list]) -> str:
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_arguments", {"index_type": "str", "index_name": "x", "data": arguments}]])
     work = tmp_path_factory.mktemp(name)
@@ -195,7 +183,7 @@ def test_benders_refuses_an_objective_bound_naming_option_and_layer(tmp_path) ->
     from flextool.engine import run_chain_from_db
 
     data = json.loads((FIXTURES / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base="lh2_three_region_trade_invest",
         values=[["solve", "lh2_trade_invest", "solver_arguments",
                  {"index_type": "str", "index_name": "x",

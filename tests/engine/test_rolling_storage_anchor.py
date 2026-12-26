@@ -28,7 +28,7 @@ import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
 from tests.db_utils import new_db, storage_rows
-from tests.engine._lp_rows import row_bounds, row_terms
+from tests.engine._lp_rows import lp_snapshot, row_bounds, row_terms
 from tests.engine._unit_db import build, utf8
 
 pytestmark = pytest.mark.platform
@@ -316,9 +316,9 @@ def _fixture_steps(tmp_path_factory, fixture: str, *, binding: str | None = None
     import json
 
     from flextool.engine import run_chain_from_db
-    from tests.model.test_lp_snapshot_storage_fixtures import REPO, _lp_snapshot
+    from tests.model.test_lp_snapshot_storage_fixtures import REPO
 
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = lps.PATCHES[fixture](json.loads((REPO / lps._T).read_text(encoding="utf-8")))
     if binding is not None:
         pack = sys.modules["lp_snapshot_fixtures._common"]._pack

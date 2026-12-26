@@ -50,6 +50,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 pytestmark = pytest.mark.solver
 
@@ -202,7 +203,7 @@ def _cells(step, var: str, **keys) -> dict[tuple[str, str], float]:
 
 
 def _families(mps: Path) -> dict[str, list[str]]:
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     out: dict[str, list[str]] = {}
     for row in lps.parse_mps(mps).rows:
         out.setdefault(lps.family_of(row), []).append(row)

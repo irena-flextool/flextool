@@ -15,26 +15,12 @@ lh2 nodes: storage_start_end_method fix_nothing everywhere (removes the fix_star
 Every builder returns ``patch(data) -> data`` appending the override alternative and scenario ``custom``.
 """
 import base64
-import importlib.util
 import json
-import sys
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+from tests.engine._lp_rows import lp_snapshot
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
-L = _lp_snapshot()
+L = lp_snapshot()
 
 
 SFX = "__lh2_three_region_rp_invest"

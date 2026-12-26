@@ -22,6 +22,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 STEPS = ("t01", "t02", "t03", "t04", "t05", "t06")
 REAL = dict(zip(STEPS, (0.3, 0.5, 0.2, 0.6, 0.4, 0.1)))
@@ -243,7 +244,7 @@ def test_within_solve_still_solves_the_forecasts(tmp_path_factory) -> None:
     """``within_solve`` keeps the forecasts (the branch periods p1_high / p1_low) and the realization solve."""
     built, steps = scm.run_spec(_spec(stochastic=True, method="within_solve"), tmp_path_factory.mktemp("within"))
     assert [s for s, _, _ in built] == ["st", "st__realized_dispatch"]
-    cols = set(scm.lp_snapshot().parse_mps(built[0][1]).cols)
+    cols = set(lp_snapshot().parse_mps(built[0][1]).cols)
     assert any("p1_high" in c for c in cols) and any("p1_low" in c for c in cols)
 
 
@@ -282,7 +283,7 @@ def test_resolver_and_guard() -> None:
 
 
 def _has_forecast_columns(mps) -> bool:
-    cols = set(scm.lp_snapshot().parse_mps(mps).cols)
+    cols = set(lp_snapshot().parse_mps(mps).cols)
     return any("p1_high" in c for c in cols) and any("p1_low" in c for c in cols)
 
 

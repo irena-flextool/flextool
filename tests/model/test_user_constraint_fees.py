@@ -38,6 +38,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import RunCache, b64, build, flow, utf8
 
 pytestmark = pytest.mark.solver
@@ -174,18 +176,6 @@ def test_period_total_fee_equals_the_per_step_fee(tmp_path_factory, free_and_har
 # Several shapes, one LP
 
 
-def _lp(fd) -> dict:
-    m = build(fd).canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 _ROLLING = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
             ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0)],
             ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(12.0)]]
@@ -208,22 +198,10 @@ def test_map_and_ladder_equal_the_constant(tmp_path_factory, shape, rolling) -> 
     if rolling:
         assert len([k for k in ref if "_roll_" in k]) >= 3
     for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 _STOCH_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "stochastics.json"
-
-
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"]
-            if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
 
 
 def _stoch_values(fee: list) -> list:
@@ -238,7 +216,7 @@ def _stoch_values(fee: list) -> list:
 @pytest.mark.parametrize("shape", ["period", "time", "one_tier_ladder", "period_ladder"])
 def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -> None:
     """The branch periods take the anchor period's fee (a period map, a ladder under a period)."""
-    chain = _chain(_STOCH_JSON, "2_day_stochastic_dispatch")
+    chain = scenario_chain(_STOCH_JSON, "2_day_stochastic_dispatch")
     shapes = {"period": b64({"index_type": "str", "index_name": "period", "data": [["period1", 20.0]]}, "map"),
               "time": _SHAPES["time"], "one_tier_ladder": _SHAPES["one_tier_ladder"],
               "period_ladder": ladder([("1", 20.0, None)], period="period1")}
@@ -252,9 +230,9 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -
     assert utf8(fd.dt)["d"].n_unique() > 1, "expected the branch periods in the stochastic solve"
     fee_periods = utf8(fd.p_constraint_fee_below.frame)["d"].unique().to_list()
     assert sorted(fee_periods) == sorted(utf8(fd.dt)["d"].unique().to_list()), "every branch period has the fee"
-    assert any(c.startswith("vq_constraint_below[") for c in _lp(fd)["cols"]), "the fee's deviation variable"
+    assert any(c.startswith("vq_constraint_below[") for c in lp_by_name(fd)[1]), "the fee's deviation variable"
     for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 # ---------------------------------------------------------------------------

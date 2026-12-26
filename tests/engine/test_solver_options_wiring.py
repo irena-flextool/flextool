@@ -9,7 +9,6 @@ override alternative (never a checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import sys
@@ -25,6 +24,7 @@ from flextool.engine.solve import _benders
 from flextool.engine.solve._solver_dispatch import _resolve_effective_highs_options
 
 from tests.db_utils import new_db
+from tests.engine._lp_rows import lp_snapshot
 
 pytestmark = pytest.mark.platform
 
@@ -43,17 +43,6 @@ EXPECTED = {
     "random_seed": 0,
     "simplex_scale_strategy": 2,
 }
-
-
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
 
 
 def _norm(value):
@@ -114,7 +103,7 @@ def test_build_flextool_does_not_set_solver_options() -> None:
 @pytest.fixture(scope="module")
 def options_db(tmp_path_factory) -> tuple[str, Path]:
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_arguments",
                  {"index_type": "str", "index_name": "x", "data": [["presolve", "off"]]}],
@@ -294,7 +283,7 @@ def test_solver_precommand_is_never_run(tmp_path, monkeypatch) -> None:
 
     marker = tmp_path / "precommand_ran"
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_precommand", f"touch {marker}"]])
     url = new_db(tmp_path / "f.sqlite", data)
@@ -345,7 +334,7 @@ class _Stop(Exception):
 @pytest.fixture(scope="module")
 def benders_db(tmp_path_factory) -> tuple[str, Path]:
     data = json.loads((FIXTURES / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         data, name="custom", base="lh2_three_region_trade_invest",
         values=[["solve", "lh2_trade_invest", "solver_arguments",
                  {"index_type": "str", "index_name": "x",
@@ -566,7 +555,7 @@ def test_scaling_config_comes_from_run_options(monkeypatch) -> None:
 @pytest.fixture(scope="module")
 def gurobi_db(tmp_path_factory) -> str:
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
-    data = _lp_snapshot()._overlay(data, name="custom", base=["init", "west", "coal"],
+    data = lp_snapshot()._overlay(data, name="custom", base=["init", "west", "coal"],
                                    values=[["solve", SOLVE, "solver", "gurobi"]])
     work = tmp_path_factory.mktemp("gurobi_db")
     return new_db(work / "f.sqlite", data)

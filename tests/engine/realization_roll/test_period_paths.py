@@ -19,6 +19,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine.realization_roll import test_split_roll_lp as sr
 
 pmap = scm.pmap
@@ -65,7 +66,7 @@ def _sum(frame, **keys) -> float:
 
 def _rows_named(mps, family: str) -> dict:
     """``{row: {column: coefficient}}`` of the rows of ``family`` in the MPS file ``mps``."""
-    lp = scm.lp_snapshot().parse_mps(mps)
+    lp = lp_snapshot().parse_mps(mps)
     out: dict = {r: {} for r in lp.rows if r.startswith(family + "[")}
     for (row, col), coef in lp.coefs.items():
         if row in out:

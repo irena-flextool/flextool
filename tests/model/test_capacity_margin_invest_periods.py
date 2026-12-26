@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine._unit_db import b64, build, cstr_over, make_db, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -43,17 +44,6 @@ def periods_array(periods: list[str]) -> list:
 def margin(group: str) -> list:
     return [["group", group, "capacity_margin_absolute", b64(BIG)],
             ["group", group, "capacity_margin_method", b64("absolute")]]
-
-
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
 
 
 def _deterministic_rolling_json(tmp_path_factory, storage: bool = True) -> Path:
@@ -92,18 +82,19 @@ def _run(tmp_path_factory, veh: str, values: list, *, warm: bool = True, storage
         entities: list = []
         if veh == "roll":
             fj, chain, entities = _deterministic_rolling_json(tmp_path_factory, storage), \
-                _chain(STOCHASTICS_JSON, "1_week_rolling_wind"), ELEC_G
+                scenario_chain(STOCHASTICS_JSON, "1_week_rolling_wind"), ELEC_G
         elif veh == "stoch":
-            fj, chain, entities = STOCHASTICS_JSON, _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"), ELEC_G
+            fj, entities = STOCHASTICS_JSON, ELEC_G
+            chain = scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
         elif veh == "invdisp":
-            fj, chain = TESTS_JSON, _chain(TESTS_JSON, "5weeks_invest_fullYear_dispatch_coal_wind")
+            fj, chain = TESTS_JSON, scenario_chain(TESTS_JSON, "5weeks_invest_fullYear_dispatch_coal_wind")
         elif veh == "lookahead":
             fj = TESTS_JSON
             chain = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "5weeks"]
         elif veh == "nested":
-            fj, chain = TESTS_JSON, _chain(TESTS_JSON, "multi_fullYear_battery_nested_multi_invest")
+            fj, chain = TESTS_JSON, scenario_chain(TESTS_JSON, "multi_fullYear_battery_nested_multi_invest")
         elif veh == "recourse":
-            fj, chain, entities = RECOURSE_JSON, _chain(RECOURSE_JSON, "recourse"), CM_G
+            fj, chain, entities = RECOURSE_JSON, scenario_chain(RECOURSE_JSON, "recourse"), CM_G
         else:
             raise ValueError(veh)
         alt = f"c11b_{len(_RUNS)}"
@@ -340,7 +331,7 @@ def test_rolling_period_map_margin_need_not_cover_the_rolls(tmp_path_factory) ->
             ["model", "flextool", "periods_available", periods_array(["period2"])]]
     from flextool.engine import run_chain_from_db
 
-    url, scen = make_db(tmp_path_factory, alt="c11b_cover", values=vals, base_chain=_chain(STOCHASTICS_JSON,
+    url, scen = make_db(tmp_path_factory, alt="c11b_cover", values=vals, base_chain=scenario_chain(STOCHASTICS_JSON,
                         "1_week_rolling_wind"), fixture_json=_deterministic_rolling_json(tmp_path_factory),
                         entities=ELEC_G)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("c11b_cover_w"), keep_solutions=True,

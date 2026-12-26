@@ -1,7 +1,12 @@
-"""Row-level views of a built polar_high Problem (coefficients and bounds by row name), for LP-shape tests."""
+"""Views of a built polar_high Problem by name (rows, coefficients, bounds, the whole LP), and two LPs compared."""
 from __future__ import annotations
 
 import collections
+import importlib.util
+import sys
+from pathlib import Path
+
+FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 
 
 def row_terms(pb, family: str, prefix: str = "") -> dict[str, dict[str, float]]:
@@ -25,17 +30,47 @@ def row_bounds(pb, family: str, prefix: str = "") -> dict[str, tuple[float, floa
             if nm.startswith(f"{family}[{prefix}")}
 
 
-def lp_by_name(fd) -> tuple[dict, dict]:
-    """``({row: [lb, ub, {col: coef}]}, {col: (lb, ub, obj)})`` of the LP built from ``fd`` (before scaling)."""
+def _canonical(model):
+    """The canonical LP (before scaling) of a Problem, or of the one built from a FlexData or a step's FlexData."""
     from tests.engine._unit_db import build
 
-    m = build(fd).canonicalise()
+    model = getattr(model, "flex_data", model)
+    return (model if hasattr(model, "canonicalise") else build(model)).canonicalise()
+
+
+def lp_by_name(model) -> tuple[dict, dict]:
+    """``({row: [lb, ub, {col: coef}]}, {col: (lb, ub, obj)})`` of the LP of a Problem or a FlexData."""
+    m = _canonical(model)
     rows = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
     for c in range(m.n_cols):
         for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
             rows[m.row_names[m.row_idx[k]]][2][m.col_names[c]] = float(m.val[k])
     cols = {m.col_names[c]: (float(m.col_lb[c]), float(m.col_ub[c]), float(m.col_obj[c])) for c in range(m.n_cols)}
     return rows, cols
+
+
+#: What two LPs must have in common to be the same, order included.
+_LP_FIELDS = ("row_names", "col_names", "col_ptr", "row_idx", "val", "row_lb", "row_ub", "sense_char", "col_obj",
+              "col_lb", "col_ub", "col_int")
+
+
+def assert_same_lp(a, b) -> None:
+    """The LPs of two steps (or FlexData, or Problems) are the same: names, order, matrix, bounds, costs and integer
+    columns."""
+    a, b = _canonical(a), _canonical(b)
+    for field in _LP_FIELDS:
+        assert list(getattr(a, field)) == list(getattr(b, field)), f"{field} differs"
+
+
+def lp_snapshot():
+    """``tools/lp_snapshot.py`` as a module (the MPS capture, the canonical LP diff and the patches of its fixtures)."""
+    name = "_lp_snapshot_for_tests"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, FLEXTOOL_ROOT / "tools" / "lp_snapshot.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        spec.loader.exec_module(mod)
+    return sys.modules[name]
 
 
 def coef(terms: dict[str, float], prefix: str) -> float:

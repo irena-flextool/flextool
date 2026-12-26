@@ -22,11 +22,11 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8, without_realization
 from tests.engine.test_coarse_flows import (
-    LH2_COARSE, STOCH, _STOCH_ENTITIES, _chain, _coarse_procs, _forecasts, _keys, _lh2, _stoch_values, _tmap_lh2,
+    LH2_COARSE, STOCH, _STOCH_ENTITIES, _coarse_procs, _forecasts, _keys, _lh2, _stoch_values, _tmap_lh2,
     _total_objective,
 )
 from tests.engine.test_coarse_groups import DC
@@ -164,7 +164,8 @@ def _dc_case(tmp_path_factory, alt: str, buses: list[str], load3: "list[float] |
         vals.append(["group", "blk4", "new_stepduration", b64(4.0)])
     if load3 is not None:
         vals.append(["node", "bus_3", "inflow", b64_map({f"t000{i}": v for i, v in enumerate(load3, 1)}, "time")])
-    url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=_chain(DC, "dc_opf_test"), entities=ents,
+    url, scen = make_db(tmp_path_factory, alt=alt, values=vals,
+                        base_chain=scenario_chain(DC, "dc_opf_test"), entities=ents,
                         fixture_json=DC)
     return run(tmp_path_factory, url, scen)
 
@@ -608,7 +609,7 @@ _STOCH_UPPER = _STOCH_ENTITIES + [["group__node", ["add_stochastics", "upper"], 
 
 def _stoch_upper(tmp_path_factory, alt: str) -> dict:
     url, scen = make_db(tmp_path_factory, alt=alt, values=_stoch_values(24.0),
-                        base_chain=_chain(STOCH, "2_day_stochastic_dispatch"), entities=_STOCH_UPPER,
+                        base_chain=scenario_chain(STOCH, "2_day_stochastic_dispatch"), entities=_STOCH_UPPER,
                         fixture_json=STOCH)
     return run(tmp_path_factory, url, scen)
 

@@ -33,7 +33,7 @@ from flextool.engine.preprocess.flex_data import FlexData
 from tests._support.fields import field_diff
 from tests._support.load import load_scenario, run_scenario
 from tests._support.provider import provider_from_csv_dirs
-from tests.engine.test_cyclic_fix_start import _lp_snapshot
+from tests.engine._lp_rows import lp_snapshot
 
 _TESTS_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
 
@@ -149,7 +149,7 @@ def run_of(tmp_path_factory, scenario_run, test_solver_config_dir):
 
             base, values, entities = PATCHED_SCENARIOS[scenario]
             root = tmp_path_factory.mktemp(f"_root_{scenario}")
-            data = _lp_snapshot()._overlay(json.loads(_TESTS_JSON.read_text()), name=scenario, base=base,
+            data = lp_snapshot()._overlay(json.loads(_TESTS_JSON.read_text()), name=scenario, base=base,
                                            values=values, entities=entities)
             (root / "db.json").write_text(json.dumps(data))
             url = json_to_db(root / "db.json", root / "db.sqlite")

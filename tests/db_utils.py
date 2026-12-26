@@ -90,6 +90,16 @@ def b64_map(values: dict, index_name: str | None = "period") -> list:
     return b64({"index_type": "str", **named, "data": [[k, v] for k, v in values.items()]}, "map")
 
 
+def scenario_chain(fixture: Path, scenario: str) -> list[str]:
+    """The alternatives of *scenario* in the fixture JSON, in their order (the lowest rank first)."""
+    after = {alternative: following for name, alternative, following
+             in json.loads(fixture.read_text(encoding="utf-8"))["scenario_alternatives"] if name == scenario}
+    chain = [next(alternative for alternative in after if alternative not in after.values())]
+    while after[chain[-1]] is not None:
+        chain.append(after[chain[-1]])
+    return chain
+
+
 def new_db(path: Path | str, source: Path | dict | None = None, **rows) -> str:
     """A new database *path* at the current version; returns its URL.  It holds the shipped schema or, with *source*, a
     fixture (its JSON file, or its data), and on top the *rows*: the sections of ``spinedb_api.import_data``, their

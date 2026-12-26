@@ -26,7 +26,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
 from tests.db_utils import new_db
-from tests.engine.test_cyclic_fix_start import _lp_snapshot
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
 from tests.engine.test_timeline_default_db import THREE_ROLLS, three_rolls
 from tests.engine.test_years_represented_default import SOLVE, _solve_config
@@ -60,13 +60,13 @@ def _rule1_data(data: dict) -> dict:
     """``base`` with no timeset at all and no ``period_timeset`` for its solve: Rules 1, 2 and 5b."""
     _keep_timesets(data, set())
     _drop_init_period_timeset(data)
-    return _lp_snapshot()._overlay(data, name="rule1", base="base", values=[])
+    return lp_snapshot()._overlay(data, name="rule1", base="base", values=[])
 
 
 def _rule1_twin_data(data: dict) -> dict:
     """The Rule-1 data plus the timeset Rules 1, 2 and 5b must create, authored explicitly: ``full_timeline``
     on timeline ``y2020``, one block of all 72 steps, and ``period_timeset {p2020: full_timeline}``."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = _rule1_data(data)
     return lps._overlay(data, name="rule1_twin", base="rule1", entities=[("timeset", SYNTHETIC_TIMESET)], values=[
         ["timeset", SYNTHETIC_TIMESET, "timeline", "y2020"],
@@ -117,7 +117,7 @@ def test_no_timeset_several_timelines_says_no_timeset() -> None:
 # ---------------------------------------------------------------------------
 
 def _assert_same_lp(case, twin) -> None:
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     (case_lp, case_obj), (twin_lp, twin_obj) = case, twin
     assert [s for s, _, _ in case_lp] == [s for s, _, _ in twin_lp]
     for (solve, pa, off_a), (_, pb, off_b) in zip(case_lp, twin_lp):
@@ -148,26 +148,26 @@ def _rule5b_data(data: dict) -> dict:
     """``base`` with ``2day`` as the only timeset and no ``period_timeset`` for its solve: Rule 5b."""
     _keep_timesets(data, {"2day"})
     _drop_init_period_timeset(data)
-    return _lp_snapshot()._overlay(data, name="rule5b", base="base", values=[])
+    return lp_snapshot()._overlay(data, name="rule5b", base="base", values=[])
 
 
 def _with_twin(case_patch, case: str, twin_values: list, entities: list = ()):
     """*case_patch* plus scenario ``<case>_twin``: the case with *twin_values* authored on top."""
     def patch(data: dict) -> dict:
-        return _lp_snapshot()._overlay(case_patch(data), name=f"{case}_twin", base=case, values=twin_values,
+        return lp_snapshot()._overlay(case_patch(data), name=f"{case}_twin", base=case, values=twin_values,
                                        entities=list(entities))
     return patch
 
 
 def _rule5b_with_twin(data: dict) -> dict:
     return _with_twin(_rule5b_data, "rule5b", [
-        ["solve", ACTIVE_SOLVE, "period_timeset", _lp_snapshot()._pmap({"p2020": "2day"})]])(data)
+        ["solve", ACTIVE_SOLVE, "period_timeset", lp_snapshot()._pmap({"p2020": "2day"})]])(data)
 
 
 def _rule5b_multi_period(data: dict) -> dict:
     """Rule 5b over several periods: invest periods first (``p2030``, ``p2020``), then realized (``p2020``,
     ``p2025``); the mapping keeps that order and drops the repeat."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = _rule5b_data(data)
     return lps._overlay(data, name="rule5b_multi", base="rule5b", values=[
         ["solve", ACTIVE_SOLVE, "invest_periods", {"type": "array", "value_type": "str", "data": ["p2030", "p2020"]}],
@@ -180,7 +180,7 @@ def _rule5a(data: dict) -> dict:
     data = _rule5b_data(data)
     data["parameter_values"] = [v for v in data["parameter_values"]
                                 if not (v[0] == "solve" and v[1] == ACTIVE_SOLVE and v[2] == "realized_periods")]
-    return _lp_snapshot()._overlay(data, name="rule5a", base="rule5b", values=[
+    return lp_snapshot()._overlay(data, name="rule5a", base="rule5b", values=[
         ["model", "flexTool", "periods_available", {"type": "array", "value_type": "str",
                                                     "data": ["p2020", "p2025"]}]])
 
@@ -188,7 +188,7 @@ def _rule5a(data: dict) -> dict:
 def _contained_child(data: dict) -> dict:
     """The Rule-5b solve contains a child solve without ``period_timeset``: Rule 5b covers the model's solves
     only, so the child gets no mapping on either path."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = _rule5b_data(data)
     return lps._overlay(data, name="contained_child", base="rule5b", entities=[("solve", "child_solve")], values=[
         ["solve", ACTIVE_SOLVE, "contains_solves", {"type": "array", "value_type": "str", "data": ["child_solve"]}],
@@ -321,7 +321,7 @@ def _run_ablated(url: str, scenario: str, work_folder):
 def _weighted(data: dict) -> dict:
     """Rule 5b on ``2day`` with its ``timeset_weights`` (alternative ``weighted_2day``), and the twin with
     ``period_timeset {p2020: 2day}`` authored: the sole timeset's weights must apply without the mapping."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = _rule5b_data(data)
     data = lps._overlay(data, name="rule5b_weighted", base=["init", "west", "weighted_2day"], values=[])
     data["parameter_values"] = [v for v in data["parameter_values"]
@@ -359,7 +359,7 @@ def _roll_case(data: dict) -> dict:
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "solve" and v[1] == "dispatch_fullYear_roll" and v[2] == "period_timeset")]
-    return _lp_snapshot()._overlay(data, name="roll_rule5b", base="fullYear_roll", values=[])
+    return lp_snapshot()._overlay(data, name="roll_rule5b", base="fullYear_roll", values=[])
 
 
 def test_rolling_solve_without_period_timeset_builds_the_same_lp_in_three_rolls(tmp_path_factory) -> None:
@@ -404,7 +404,7 @@ STOCH_TWO_PERIOD_JSON = TESTS_JSON.parent / "stoch_two_period.json"
 def _stoch_case(data: dict) -> dict:
     """``stoch`` (``stoch_2p``: periods ``p2035`` / ``p2040``, stochastic branches) with ``ts1`` as the only
     timeset and no ``period_timeset``, plus the twin authoring ``{p2035: ts1, p2040: ts1}``."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     _keep_timesets(data, {"ts1"})
     data["parameter_values"] = [v for v in data["parameter_values"]
                                 if not (v[0] == "solve" and v[2] == "period_timeset")]
@@ -460,7 +460,7 @@ def test_commodity_ladder_periods_without_period_timeset(tmp_path_factory) -> No
 def _ladder_case(data: dict) -> dict:
     """``ladder_ann_depth2`` (coal's ``price_ladder_annual`` as tier -> {price, quantity}, no periods) with
     ``2day`` as the only timeset and no ``period_timeset``, plus the twin authoring ``{p2020: 2day}``."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = lps.PATCHES["ladder_ann_depth2"](data)
     _keep_timesets(data, {"2day"})
     _drop_init_period_timeset(data)

@@ -16,7 +16,6 @@ path where a single parameter varies.  Values worked out by hand in each docstri
 """
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 
@@ -25,7 +24,9 @@ import pytest
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
-from tests.engine._unit_db import RunCache, b64, build, last_stochastic, utf8
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
+from tests.engine._unit_db import RunCache, b64, last_stochastic, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -62,17 +63,6 @@ def ptm(period: str, a: float, b: float) -> list:
         "data": [[t, (a if i % 2 == 0 else b)] for i, t in enumerate(T48)]}]]}, "map")
 
 
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
-
-
 STEP2 = [["solve", SOLVE, "new_stepduration", b64(2.0)]]
 ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
            ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
@@ -83,7 +73,7 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
 # that it carries the compliance fees).  FLAGS_A also gives to_west_node 2-h windows (flow_window: one solve step)
 # for its window flow limits, and adds the window_total constraint coal_window (ENTITIES_A: coal_plant's output over
 # each 2-h window >= its constant).  (class, entity, parameter, map, the equivalent constant)
-CHAIN_A = _chain(TESTS_JSON, "coal_wind_inertia")
+CHAIN_A = scenario_chain(TESTS_JSON, "coal_wind_inertia")
 SERIES_A = [
     ("group", "electricity", "inertia_limit", tm(100.0, 300.0), 200.0),
     ("group", "electricity", "non_synchronous_limit", tm(0.2, 0.6), 0.4),
@@ -359,32 +349,20 @@ def test_energy_margin_adder_time_map_is_refused(tmp_path_factory, index_name) -
 # The LP of the maps equals the LP of the equivalent constants
 
 
-def _lp(fd) -> dict:
-    m = build(fd).canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 def _assert_same_lp(steps: dict, ref: dict) -> None:
     assert list(steps) == list(ref)
     for name in ref:
-        lp, lp_ref = _lp(steps[name].flex_data), _lp(ref[name].flex_data)
-        assert lp["rows"].keys() == lp_ref["rows"].keys(), name
-        assert lp["cols"].keys() == lp_ref["cols"].keys(), name
-        for row, (lo, hi, terms) in lp_ref["rows"].items():
-            got = lp["rows"][row]
+        (rows, cols), (ref_rows, ref_cols) = lp_by_name(steps[name].flex_data), lp_by_name(ref[name].flex_data)
+        assert rows.keys() == ref_rows.keys(), name
+        assert cols.keys() == ref_cols.keys(), name
+        for row, (lo, hi, terms) in ref_rows.items():
+            got = rows[row]
             assert (got[0], got[1]) == pytest.approx((lo, hi), rel=1e-12), (name, row)
             assert got[2].keys() == terms.keys(), (name, row)
             for col, v in terms.items():
                 assert got[2][col] == pytest.approx(v, rel=1e-12), (name, row, col)
-        for col, v in lp_ref["cols"].items():
-            assert lp["cols"][col] == pytest.approx(v, rel=1e-12), (name, col)
+        for col, v in ref_cols.items():
+            assert cols[col] == pytest.approx(v, rel=1e-12), (name, col)
         assert float(steps[name].solution.obj) == pytest.approx(float(ref[name].solution.obj), rel=1e-9)
 
 
@@ -401,7 +379,7 @@ def test_rolling_solve_maps_equal_constants(tmp_path_factory, which) -> None:
     _assert_same_lp(steps, _vehicle(tmp_path_factory, which, constant=True, extra=ROLLING))
 
 
-STOCH_CHAIN = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
+STOCH_CHAIN = scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
 STOCH_ENTITIES = [["group", "sys", None], ["group__node", ["sys", "demand_node"], None]]
 SERIES_S = [
     ("group", "sys", "inertia_limit", ptm("period1", 100.0, 300.0), 200.0),

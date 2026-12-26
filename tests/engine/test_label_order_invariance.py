@@ -63,8 +63,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_utils import b64
+from tests.db_utils import b64, scenario_chain
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 PERIODS = {"p2020": ("p02", "p2"), "p2025": ("p10", "p10"), "p2030": ("p15", "p15"), "p2035": ("p20", "p20"),
@@ -82,16 +83,16 @@ _RP_WEIGHTS = {"type": "map", "index_type": "str", "index_name": "base_period", 
 def _scenario(name: str, base: list[str], values: list, entities: list = ()):
     """``tests.json`` + an override alternative ``name`` on the alternatives ``base`` (scenario ``name``)."""
     def make(data: dict) -> dict:
-        return scm.lp_snapshot()._overlay(data, name=name, base=base, values=values, entities=list(entities))
+        return lp_snapshot()._overlay(data, name=name, base=base, values=values, entities=list(entities))
     return make
 
 
 def _patch(name: str, values: list = ()):
     """The ``lp_snapshot`` fixture patch ``name`` (scenario ``name``), with ``values`` added to its alternative."""
     def make(data: dict) -> dict:
-        data = scm.lp_snapshot().PATCHES[name](data)
+        data = lp_snapshot().PATCHES[name](data)
         for cls, ent, param, val in values:
-            data["parameter_values"].append([cls, ent, param, scm.lp_snapshot()._pack(val), name])
+            data["parameter_values"].append([cls, ent, param, lp_snapshot()._pack(val), name])
         return data
     return make
 
@@ -100,7 +101,7 @@ def _rp_fan(data: dict) -> dict:
     """``lp_snapshot``'s ``rp_stoch_first_period`` with the forecasts named ``upper`` / ``mid`` (relabelled below) and
     ``lh2_B`` (``bind_forward_only_blended_weights``) starting free, so ``rp_inter_period_fan_start`` ties its
     forecasts' chain starts."""
-    scm.lp_snapshot()
+    lp_snapshot()
     from lp_snapshot_fixtures import _coarse_storage as cs
 
     return cs._overlay(data, name="relabel", base="lh2_three_region_rp_invest",
@@ -140,21 +141,8 @@ def _howto_demand_basic(data: dict) -> dict:
     return data
 
 
-def _chain(scenario: str) -> list[str]:
-    """The alternatives of ``scenario`` in ``tests.json``, first first."""
-    rows = [r for r in json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))["scenario_alternatives"]
-            if r[0] == scenario]
-    after = {a: b for _, a, b in rows}
-    alt = next(a for a in after if a not in set(after.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = after.get(alt)
-    return chain
-
-
 def _pmap(values: dict, index_name: str = "period") -> dict:
-    return scm.lp_snapshot()._pmap(values, index_name)
+    return lp_snapshot()._pmap(values, index_name)
 
 
 CASES = {
@@ -175,7 +163,7 @@ CASES = {
          ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 24.0],
          ["storage", "battery", "storage_nested_method", "fix_price"]])),
     "retire": ("tests.json", _scenario(
-        "relabel", _chain("multi_year_one_solve"),
+        "relabel", scenario_chain(FIXTURES / "tests.json", "multi_year_one_solve"),
         [["unit", "coal_plant", "existing", _pmap({"p2020": 500.0, "p2025": 400.0, "p2030": 400.0, "p2035": 400.0})],
          ["unit", "coal_plant", "lifetime_method", "reinvest_choice"],
          ["unit", "wind_plant", "lifetime_method", "reinvest_choice"]])),
@@ -268,7 +256,7 @@ def _back(name: str) -> str:
 
 def _renames(built: list) -> dict[str, str]:
     """Every unpadded label in the captured LPs' row and column names -> its padded label."""
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     names = set()
     for _solve, path, _off in built:
         m = lps.parse_mps(path)
@@ -282,7 +270,7 @@ def _renames(built: list) -> dict[str, str]:
 def test_lp_invariant_under_label_order(tmp_path, case):
     padded = _run(case, False, tmp_path / "padded")
     unpadded = _run(case, True, tmp_path / "unpadded")
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     renames = _renames(unpadded)
     # The unpadded run really carries the unpadded step names (else the comparison is vacuous).
     assert "t9" in renames and "t10" in renames, sorted(renames)[:10]

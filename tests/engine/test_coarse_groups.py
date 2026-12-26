@@ -16,7 +16,6 @@ the pytest tmp dir.
 """
 from __future__ import annotations
 
-import json
 import logging
 import math
 from pathlib import Path
@@ -27,7 +26,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _self_discharge
 from flextool.engine.model._pdt_join import compute_nodeState_dt
-from tests.db_utils import b64_map, storage_rows
+from tests.db_utils import b64_map, scenario_chain, storage_rows
 from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, last_stochastic, make_db, run, utf8
 
@@ -40,18 +39,6 @@ DC = FIX / "case14_dc_power_flow.json"
 STOCH = FIX / "stochastics.json"
 BATTERY = ["init", "west", "wind", "coal", "battery"]
 DAILY = [["group", "daily", None], ["group__node", ["daily", "battery"], None]]
-
-
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 def _run(tmp_path_factory, alt, values, chain, entities=None, fixture_json=None) -> dict:
@@ -76,7 +63,7 @@ def _last(steps: dict):
 
 
 def _lh2(tmp_path_factory, alt, values=(), entities=None) -> dict:
-    return _run(tmp_path_factory, alt, list(values), _chain(LH2, "lh2_three_region"), entities, LH2)
+    return _run(tmp_path_factory, alt, list(values), scenario_chain(LH2, "lh2_three_region"), entities, LH2)
 
 
 def _steps_of(fd, node: str, period: str | None = None) -> dict[str, list[str]]:
@@ -199,7 +186,7 @@ def test_coarse_outputs_expanded(tmp_path_factory) -> None:
     """The written v_flow of liquefier_A and pipe_AB (one flow per day) holds the day's LP value at every hour, so
     the hourly output energy Σ flow·Δt equals the LP's daily energy; the coarse storage state is constant within
     each day.  Before (one flow per hour) the output was the LP's hourly values."""
-    steps, wf = _run_wf(tmp_path_factory, "c_out", [], _chain(LH2, "lh2_three_region"), None, LH2)
+    steps, wf = _run_wf(tmp_path_factory, "c_out", [], scenario_chain(LH2, "lh2_three_region"), None, LH2)
     step = _last(steps)
     out = pl.read_parquet(next((wf / "output_raw").glob("v_flow__*.parquet")))
     flows = utf8(step.solution.value("v_flow"))
@@ -219,7 +206,7 @@ def test_rp_coarse_rows_start_from_rp_state(tmp_path_factory) -> None:
     """lh2 representative periods (bind_within_period_blended_weights, daily lh2 nodes): each representative
     day's first coarse row carries the free start state v_state_rp_start, and the coarse steps restart at each
     representative block."""
-    step = _last(_run(tmp_path_factory, "c_rp", [], _chain(LH2_RP, "lh2_three_region_rp_invest"),
+    step = _last(_run(tmp_path_factory, "c_rp", [], scenario_chain(LH2_RP, "lh2_three_region_rp_invest"),
                       fixture_json=LH2_RP))
     fd = step.flex_data
     assert sorted(_steps_of(fd, "lh2_A", "y2030")) == ["t0001", "t0025"]
@@ -248,7 +235,7 @@ def _dc(tmp_path_factory, alt, storage: bool):
                                       pack=b64, described=True)
         ents += s_ents
         vals += s_vals
-    return _last(_run(tmp_path_factory, alt, vals, _chain(DC, "dc_opf_test"), ents, DC))
+    return _last(_run(tmp_path_factory, alt, vals, scenario_chain(DC, "dc_opf_test"), ents, DC))
 
 
 def test_dc_coarse_bus_back_flow(tmp_path_factory) -> None:
@@ -512,7 +499,7 @@ def test_coarse_stochastic(tmp_path_factory) -> None:
     """stochastics.json 2-day dispatch with hydro_reservoir in a 24-h group: coarse rows in every period of dt
     (realized and forecast branches); each branch's first coarse row starts from the trunk's state; the
     non-anticipativity rows are those of the hourly model."""
-    chain = _chain(STOCH, "2_day_stochastic_dispatch")
+    chain = scenario_chain(STOCH, "2_day_stochastic_dispatch")
     grp = [["group", "daily", None], ["group__node", ["daily", "hydro_reservoir"], None]]
     coarse = _last(_run(tmp_path_factory, "c_sto", [["group", "daily", "new_stepduration", b64(24.0)]], chain, grp,
                         STOCH))
@@ -588,7 +575,7 @@ def test_nested_fix_price_from_coarse_parent(tmp_path_factory) -> None:
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0)],
             ["storage", "battery", "storage_nested_method", b64("fix_price")],
             ["group", "half_day", "new_stepduration", b64(12.0)]]
-    steps = _run(tmp_path_factory, "c_nfp", vals, _chain(FIX / "tests.json",
+    steps = _run(tmp_path_factory, "c_nfp", vals, scenario_chain(FIX / "tests.json",
                                                           "multi_fullYear_battery_nested_24h_invest_one_solve"),
                  [["group", "half_day", None], ["group__node", ["half_day", "battery"], None]])
     assert steps["invest_24h"].flex_data.nodeCoarse is None          # 12 h < 24 h: not coarse
@@ -629,7 +616,7 @@ def test_nested_fix_price_reaches_dispatch_rolls(tmp_path_factory) -> None:
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0)],
             ["storage", "battery", "storage_nested_method", b64("fix_price")]]
-    steps = _run(tmp_path_factory, "c_nfp_roll", vals, _chain(FIX / "tests.json",
+    steps = _run(tmp_path_factory, "c_nfp_roll", vals, scenario_chain(FIX / "tests.json",
                                                                "multi_fullYear_battery_nested_24h_invest_one_solve"))
     price = {(n, d, t): v for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)
              .select("node", "period", "step", "p_fix_storage_price").iter_rows()}
@@ -663,7 +650,7 @@ def test_nested_fix_quantity_fixes_a_period_end_inside_a_roll(tmp_path_factory) 
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0)],
             ["storage", "battery", "storage_nested_method", b64("fix_quantity")]]
-    steps = _run(tmp_path_factory, "c_nfq_mid", vals, _chain(FIX / "tests.json",
+    steps = _run(tmp_path_factory, "c_nfq_mid", vals, scenario_chain(FIX / "tests.json",
                                                               "multi_fullYear_battery_nested_24h_invest_one_solve"))
     handed = {(n, d, t): float(v) for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_quantity)
               .select("node", "period", "step", "p_fix_storage_quantity").iter_rows()}
@@ -688,7 +675,7 @@ def test_nested_fix_price_values_a_roll_end_inside_a_period(tmp_path_factory) ->
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(24.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(12.0)],
             ["storage", "battery", "storage_nested_method", b64("fix_price")]]
-    steps = _run(tmp_path_factory, "c_nfp_mid", vals, _chain(FIX / "tests.json",
+    steps = _run(tmp_path_factory, "c_nfp_mid", vals, scenario_chain(FIX / "tests.json",
                                                               "multi_fullYear_battery_nested_24h_invest_one_solve"))
     price = {(n, d, t): float(v) for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)
              .select("node", "period", "step", "p_fix_storage_price").iter_rows()}

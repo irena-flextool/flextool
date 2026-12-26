@@ -18,13 +18,13 @@ alternatives, all built from JSON under the pytest tmp dir.
 """
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, make_db, utf8
 
 pytestmark = pytest.mark.solver
@@ -39,18 +39,6 @@ NESTED_FP = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36
              ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
              ["storage", "battery", "storage_nested_method", b64("fix_price", "str")]]
 STEP_2H = [["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]]
-
-
-def _chain(fixture: Path, scenario: str) -> list[str]:
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
 
 
 def _run(tmp_path_factory, alt, chain, values=(), fixture_json=None, entities=None):
@@ -255,7 +243,7 @@ def test_slack_step_price_equals_penalty(tmp_path_factory, case) -> None:
     penalty_up so that its slack is in use at many steps.  Before: negated and × share · tw · bw."""
     if case == "rp":
         # A cheap elec_A slack (30 CUR/MWh) is used wherever supplying elec_A would cost more.
-        steps, wf = _run(tmp_path_factory, "pr_sl_rp", _chain(LH2_RP, "lh2_three_region_rp_invest"),
+        steps, wf = _run(tmp_path_factory, "pr_sl_rp", scenario_chain(LH2_RP, "lh2_three_region_rp_invest"),
                          [["node", "elec_A", "penalty_up", b64(30.0, "float")]], fixture_json=LH2_RP)
     elif case == "rolling":
         steps, wf = _shared_run(tmp_path_factory, "pr_sl_roll", ROLL)
@@ -268,7 +256,7 @@ def test_slack_step_price_equals_penalty(tmp_path_factory, case) -> None:
         assert len({round(v, 9) for v in infl.values()}) > 1, "the periods must be discounted differently"
     else:
         # demand_node slack at 10 CUR/MWh: cheaper than coal (17.78), dearer than gas (6.67).
-        steps, wf = _run(tmp_path_factory, "pr_sl_st", _chain(STOCH, "2_day_stochastic_dispatch"),
+        steps, wf = _run(tmp_path_factory, "pr_sl_st", scenario_chain(STOCH, "2_day_stochastic_dispatch"),
                          [["node", "demand_node", "penalty_up", b64(10.0, "float")]], fixture_json=STOCH)
     # The forecasts-only fan realizes no step: its prices are checked over every step of its LP.
     prices = (_node_prices_over_all_lp_steps(steps["2day_dispatch"], wf) if case == "stochastic"
@@ -294,7 +282,7 @@ def test_stochastic_branch_price_not_probability_weighted(tmp_path_factory) -> N
     label ``period1`` has no dispatch: no operational weight and no price rows.  The fan realizes no step, so its
     normal price output has no rows and the price is checked over every step of its LP.  Before: × 0.25 · period
     share."""
-    steps, wf = _run(tmp_path_factory, "pr_stoch", _chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
+    steps, wf = _run(tmp_path_factory, "pr_stoch", scenario_chain(STOCH, "2_day_stochastic_dispatch_no_storage"),
                      fixture_json=STOCH)
     fd = next(iter(steps.values())).flex_data
     bw = utf8(fd.pdt_branch_weight.frame)
@@ -443,7 +431,7 @@ def test_fix_price_handoff_equals_parent_price(tmp_path_factory, monkeypatch, sc
         import flextool.engine.solve._orchestration as orch
         monkeypatch.setattr(orch._cascade, "_resolve_effective_obj_scale", lambda _v: scale)
     alt = "pr_fp_def" if scale is None else "pr_fp_one"
-    steps, wf = _run(tmp_path_factory, alt, _chain(FIX / "tests.json",
+    steps, wf = _run(tmp_path_factory, alt, scenario_chain(FIX / "tests.json",
                                                    "multi_fullYear_battery_nested_24h_invest_one_solve"),
                      NESTED_FP)
     parent = steps["storage_fullYear_6h"]

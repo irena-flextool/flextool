@@ -24,17 +24,16 @@ floor) and *cheap* down-penalty.  With the floor binding and excess dumped,
 """
 from __future__ import annotations
 
-from typing import Any
 
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool, InMemoryReader
+from polar_high import Param
+from flextool.engine import InMemoryReader
 from flextool.engine.preprocess.params import _derived as drv
 from flextool.engine.preprocess.flex_data import FlexData
 
-from .conftest import online_link_fields, solver_options
+from .conftest import _solve, online_link_fields
 
 
 # Two periods, two steps each — enough to show a period Map differ per period.
@@ -143,13 +142,6 @@ def _build_uc_2period(p_min_load_param: Param) -> FlexData:
         dtttdt=dtttdt,
         **online_links,
     )
-
-
-def _solve(data: FlexData) -> tuple[Problem, Any]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
 
 
 def _floor_per_period(sol) -> dict[str, float]:

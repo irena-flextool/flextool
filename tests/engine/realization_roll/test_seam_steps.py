@@ -32,6 +32,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine.realization_roll import test_split_roll_lp as sr
 from tests.engine.realization_roll import test_trunk_sites as ts
 
@@ -86,7 +87,7 @@ def _common(built, steps, datas):
     assert sr._objectives(steps) == pytest.approx(OBJECTIVES, rel=1e-9)
     assert _realized_state(steps, 0, "t02") == pytest.approx(1.0, abs=1e-9)
     assert _realized_state(steps, 1, "t04") == pytest.approx(1.0, abs=1e-9)
-    return [scm.lp_snapshot().parse_mps(b[1]) for b in built]
+    return [lp_snapshot().parse_mps(b[1]) for b in built]
 
 
 def test_bind_within_period_closes_each_path(tmp_path, monkeypatch):
@@ -173,7 +174,7 @@ def test_bind_intraperiod_blocks_loop_per_path(tmp_path, monkeypatch):
         ("p1", "t01", "p1_B", "t04"), ("p1", "t02", "p1", "t01"),
         ("p1_A", "t03", "p1", "t02"), ("p1_A", "t04", "p1_A", "t03"),
         ("p1_B", "t03", "p1", "t02"), ("p1_B", "t04", "p1_B", "t03")]
-    lp = scm.lp_snapshot().parse_mps(built[0][1])
+    lp = lp_snapshot().parse_mps(built[0][1])
     assert set(_rows_of(lp, "storage_state_start_binding_cyclic_period")) == {
         "storage_state_start_binding_cyclic_period[elec,p1_B,t04]"}
     assert _rows_of(lp, "storage_split_path_end") == {

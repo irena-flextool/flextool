@@ -20,8 +20,8 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import RunCache, b64, build, utf8
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
@@ -139,7 +139,7 @@ def test_explicit_closest_seam_is_the_default(tmp_path_factory) -> None:
                         + wind_invest(7.0, "closest_seam"))
     assert list(unset) == list(explicit)
     for name in unset:
-        _same_lp(unset[name], explicit[name])
+        assert_same_lp(unset[name], explicit[name])
 
 
 def _invest_columns(step, entity: str = WIND) -> list[str]:
@@ -273,7 +273,7 @@ def test_tie_and_seam_ends_of_life_are_rounded_alike_by_the_default(tmp_path_fac
     explicit = steps_of(tmp_path_factory, "eol_tie_next", solve_values(invest=["p2025"]) + coal(7.5, "next_seam")
                         + wind_invest(15.0, "next_seam"))
     for name in unset:
-        _same_lp(unset[name], explicit[name])
+        assert_same_lp(unset[name], explicit[name])
     assert capacity(next(iter(unset.values()))) == dict(zip(PERIODS, [500.0, 500.0, 0.0]))
 
 
@@ -445,7 +445,7 @@ def test_payback_time_copy_of_the_lifetime_is_the_empty_payback_time(tmp_path_fa
     copy = _lead_time_annuity_step(tmp_path_factory, "lead_payback_copy",
                                    _map({"p2020": 3.0, "p2025": 20.0, "p2030": 20.0}))
     assert _lead_time_annuity(copy) == pytest.approx(_lead_time_annuity(empty), rel=1e-12)
-    _same_lp(empty, copy)
+    assert_same_lp(empty, copy)
 
 
 def test_lead_time_investment_reads_every_period_map_at_its_online_period(tmp_path_factory) -> None:

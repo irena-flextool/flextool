@@ -21,13 +21,13 @@ mid 0.4.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import scenario_chain
 from tests.engine._unit_db import b64, make_db, utf8
 
 STOCHASTICS_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "stochastics.json"
@@ -45,18 +45,6 @@ def _t(i: int) -> str:
     return f"t{i:04d}"
 
 
-def _chain(scenario: str) -> list[str]:
-    rows = [r for r in json.loads(STOCHASTICS_JSON.read_text(encoding="utf-8"))["scenario_alternatives"]
-            if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def _profile(series: dict[str, dict[str, list[int]]]) -> list:
     """``wind`` as branch -> analysis_time -> time -> the branch's constant (``series[branch][at]`` = step indices)."""
     def level(data: list) -> dict:
@@ -71,7 +59,7 @@ def _run(tmp_path_factory, alt: str, scenario: str, series: dict) -> dict:
     from flextool.engine import run_chain_from_db
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=[["profile", "wind", "profile", _profile(series)]],
-                        base_chain=_chain(scenario), fixture_json=STOCHASTICS_JSON)
+                        base_chain=scenario_chain(STOCHASTICS_JSON, scenario), fixture_json=STOCHASTICS_JSON)
     return run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
 
 

@@ -74,19 +74,6 @@ def stoch_map(branch_values: dict, analysis_times: dict, *, labelled: bool) -> l
 # Databases and runs
 
 
-def scenario_chain(fixture_json: Path, scenario: str) -> list[str]:
-    """The alternatives of *scenario* in their order."""
-    data = json.loads(fixture_json.read_text(encoding="utf-8"))
-    rows = [r for r in data["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def deterministic_rolling_json(tmp_path_factory) -> Path:
     """``stochastics.json`` without its stochastic data, plus the connection ``link`` (gas_market -> coal_market);
     written once per session (one path, so that :class:`RunCache` recognises the model)."""

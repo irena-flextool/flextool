@@ -22,9 +22,9 @@ import pandas as pd
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import b64, make_db, run
 from tests.engine.test_chain_costs import _write_csv
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 
 pytestmark = pytest.mark.solver
 
@@ -224,7 +224,7 @@ def test_constant_equals_period_map(tmp_path_factory, case) -> None:
     if case == "chain":
         assert any(_invested_mw(s) for s in const.values()), "fixture invariant: the chain invests in coal"
     for name in const:
-        _same_lp(const[name], as_map[name])
+        assert_same_lp(const[name], as_map[name])
 
 
 # coal: a 50 MW investment forced in p2025 (invest_min_period = invest_max_period) and 100 MW of the existing

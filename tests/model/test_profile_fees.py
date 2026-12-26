@@ -42,13 +42,14 @@ rolling and a stochastic solve.
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import TIMESTEPS, RunCache, b64, build, flow, reserve, time_map, unitsize, utf8
 
 pytestmark = pytest.mark.solver
@@ -113,18 +114,6 @@ def _fee(cls: str, entity, side: str, value: list) -> list:
     return [cls, entity, f"fee_{side}", value]
 
 
-def _lp(fd) -> dict:
-    m = build(fd).canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 def _families(fd) -> set[str]:
     return {nm.split("[", 1)[0] for nm in build(fd).canonicalise().row_names}
 
@@ -149,10 +138,12 @@ def test_curtailment_fee_is_charged_without_a_variable(tmp_path_factory, weight)
     assert sum(1000.0 * p - 300.0 for p in WIND) == pytest.approx(15430.0)
     assert _obj(steps) - _obj(free) == pytest.approx(5.0 * weight / 48.0 * 15430.0, rel=1e-7)
     # No variable, no row: the LP differs only in the objective coefficients.
-    lp, ref = _lp(step.flex_data), _lp(_last(free).flex_data)
-    assert lp["rows"] == ref["rows"]
-    assert {k: v[1:] for k, v in lp["cols"].items()} == {k: v[1:] for k, v in ref["cols"].items()}
-    assert {k: v[0] for k, v in lp["cols"].items()} != {k: v[0] for k, v in ref["cols"].items()}
+    (rows, cols), (ref_rows, ref_cols) = lp_by_name(step.flex_data), lp_by_name(_last(free).flex_data)
+    assert rows == ref_rows
+    assert {k: (lower, upper) for k, (lower, upper, _cost) in cols.items()} == {
+        k: (lower, upper) for k, (lower, upper, _cost) in ref_cols.items()}
+    assert {k: cost for k, (_lower, _upper, cost) in cols.items()} != {
+        k: cost for k, (_lower, _upper, cost) in ref_cols.items()}
 
 
 def test_curtailment_ladder_with_a_dead_band(tmp_path_factory, weight) -> None:
@@ -375,28 +366,16 @@ def test_map_and_ladder_equal_the_constant(tmp_path_factory, shape, rolling, sid
     if rolling:
         assert len([k for k in ref if "_roll_" in k]) >= 3
     for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 _STOCH_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "stochastics.json"
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"]
-            if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 @pytest.mark.parametrize("shape", ["period", "time", "one_tier_ladder", "period_ladder"])
 def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -> None:
     """The branch periods take the anchor period's fee (a period map, a ladder under a period)."""
-    chain = _chain(_STOCH_JSON, "2_day_stochastic_dispatch")
+    chain = scenario_chain(_STOCH_JSON, "2_day_stochastic_dispatch")
     link = ["wind_plant", "demand_node", "wind"]
     shapes = {"period": b64({"index_type": "str", "index_name": "period", "data": [["period1", 5.0]]}, "map"),
               "time": _SHAPES["time"], "one_tier_ladder": _SHAPES["one_tier_ladder"],
@@ -411,7 +390,7 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -
     fee_periods = utf8(fd.p_process_profile_fee_below.frame)["d"].unique().to_list()
     assert sorted(fee_periods) == sorted(utf8(fd.dt)["d"].unique().to_list()), "every branch period has the fee"
     for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 # ---------------------------------------------------------------------------

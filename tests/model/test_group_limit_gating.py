@@ -32,7 +32,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._unit_db import b64, build, cstr_over, make_db, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -53,17 +53,6 @@ def _strict_autoscale(monkeypatch):
 
 # ---------------------------------------------------------------------------
 # Helpers
-
-
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
 
 
 def _stripped_json(tmp_path_factory, src: Path, *, deterministic: bool, drop_limits: bool) -> Path:
@@ -110,7 +99,7 @@ def _run(tmp_path_factory, veh: str, values: list, *, drop_limits: bool = True, 
     if key not in _RUNS:
         fixture, scenario, det, *_ = VEHICLES[veh]
         fj = _stripped_json(tmp_path_factory, fixture, deterministic=det, drop_limits=drop_limits)
-        chain = SINGLE_CHAIN if veh == "single" else _chain(fixture, scenario)
+        chain = SINGLE_CHAIN if veh == "single" else scenario_chain(fixture, scenario)
         ents = list(entities or []) + (ELEC_G if veh != "single" else [])
         alt = f"c11a_{len(_RUNS)}"
         url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, fixture_json=fj,

@@ -9,15 +9,13 @@ overlays of ``tools/lp_snapshot.py``), never from a checked-in ``.sqlite``.
 from __future__ import annotations
 
 import collections
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 from tests.db_utils import new_db, storage_rows
-from tests.engine._lp_rows import row_terms
+from tests.engine._lp_rows import lp_snapshot, row_terms
 from tests.engine._unit_db import build
 
 REPO = Path(__file__).resolve().parents[2]
@@ -27,17 +25,6 @@ FLOW_PREFIXES = ("v_flow[", "v_flow_back[", "v_online_linear[", "v_online_intege
 BALANCE_FAMILIES = ("nodeBalance_eq", "nodeBalanceCoarse_eq")
 
 
-def _lp_snapshot():
-    """``tools/lp_snapshot.py`` (fixture overlay helpers), loaded by path."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def _backflow_section_overlay(data: dict) -> dict:
     """2-day stochastic dispatch + a lossless two-way connection ``spill`` from the stochastic hydro_reservoir to
     a new storage ``res2`` (reverse flow ``v_flow_back``), and a direct unit ``turb2`` (hydro_reservoir →
@@ -45,7 +32,7 @@ def _backflow_section_overlay(data: dict) -> dict:
     # res2 holds 1000 MWh: one storage of unit size 1000.
     s_ents, s_vals = storage_rows("res2", unit_size_energy=1000.0, number_of_existing_storages=1.0,
                                   storage_state_start=0.5, storage_start_end_method="fix_start")
-    return _lp_snapshot()._overlay(
+    return lp_snapshot()._overlay(
         data, name="custom", base="2_day_stochastic_dispatch",
         entities=[["node", "res2"], *s_ents, ["connection", "spill"],
                   ["connection__node__node", ["spill", "hydro_reservoir", "res2"]],
@@ -150,7 +137,7 @@ def test_tie_equals_balance_flow_terms(backflow_lp):
                                      "coarse_stoch"])
 def test_tie_equals_balance_flow_terms_on_snapshot_fixtures(tmp_path_factory, fixture):
     """The same generic check on the lp_snapshot fixtures that emit the tie (coarse_stoch: coarse node rows)."""
-    lps = _lp_snapshot()
+    lps = lp_snapshot()
     data = json.loads(STOCHASTICS.read_text())
     scenario = "2_day_stochastic_dispatch"
     if fixture != "stochastic_2_day_dispatch":
@@ -171,7 +158,7 @@ def test_backflow_overlay_solves_optimal(backflow_lp):
 def test_tie_only_at_balance_nodes(tmp_path_factory):
     """A commodity node in the stochastic group has no energy balance, so it has no balance flow terms to tie
     (before, its tie held only the flows into it: an asymmetric half of a balance it does not have)."""
-    data = _lp_snapshot()._overlay(
+    data = lp_snapshot()._overlay(
         json.loads(STOCHASTICS.read_text()), name="custom", base="2_day_stochastic_dispatch",
         entities=[["group__node", ["add_stochastics", "coal_market"]]], values=[])
     step = _run(tmp_path_factory, data, "custom")[-1]

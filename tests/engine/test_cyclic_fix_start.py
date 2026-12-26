@@ -11,16 +11,14 @@ Databases: ``tests/fixtures/tests.json`` / ``stochastics.json`` plus an override
 """
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from tests.db_utils import new_db
-from tests.engine._lp_rows import row_bounds, row_terms
+from tests.engine._lp_rows import lp_snapshot, row_bounds, row_terms
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -59,23 +57,13 @@ def test_within_period_pins_the_last_step_of_the_first_period(tmp_path_factory):
     assert set(row_terms(pb, PIN, "battery,")) == {f"{PIN}[battery,p2020,t0040]"}
 
 
-def _lp_snapshot():
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
-
-
 def test_stochastic_within_solve_pins_the_wrap_of_the_first_step(tmp_path_factory):
     """Stochastic 2-day dispatch, hydro_reservoir bind_within_solve + fix_start 0.5: the pin is on the step the solve's
     first step wraps to in the state change's lag (dtttdt), whatever period that is, and the solve is optimal."""
     from flextool.engine import run_chain_from_db
 
     data = json.loads((REPO / "tests" / "fixtures" / "stochastics.json").read_text())
-    data = _lp_snapshot()._overlay(data, name="custom", base="2_day_stochastic_dispatch", values=[
+    data = lp_snapshot()._overlay(data, name="custom", base="2_day_stochastic_dispatch", values=[
         ["storage", "hydro_reservoir", "storage_binding_method", "bind_within_solve"],
         ["storage", "hydro_reservoir", "storage_start_end_method", "fix_start"],
         ["storage", "hydro_reservoir", "storage_state_start", 0.5]])

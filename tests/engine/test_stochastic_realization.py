@@ -27,6 +27,7 @@ import polars as pl
 import pytest
 
 from tests.db_utils import b64, new_db
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine._unit_db import is_realization, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -183,13 +184,12 @@ def test_auto_spawned_realization_solve_equals_the_market_design(designated, sep
     units online of the empty group fix_in_uc), so the linear peaker loses its non_anticipativity_online_linear
     rows, one per tied step: the forecast pair (high, low) x the 3 committed steps = 3 rows.  Every other row,
     column and bound is the same."""
-    from tests.engine import _solve_copy_models as scm
 
     _, mps_auto = designated
     _, mps_sep = separate
     assert set(mps_auto) == {PARENT, SIBLING} and set(mps_sep) == {"stoch_rd_uc", "stoch_rd_dispatch"}
     assert mps_auto[SIBLING] == mps_sep["stoch_rd_dispatch"]
-    lps = scm.lp_snapshot()
+    lps = lp_snapshot()
     parsed = {}
     for name, raw in (("auto", mps_auto[PARENT]), ("sep", mps_sep["stoch_rd_uc"])):
         (tmp_path / f"{name}.mps").write_bytes(raw)

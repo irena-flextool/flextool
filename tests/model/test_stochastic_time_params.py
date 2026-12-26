@@ -30,12 +30,11 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.db_utils import storage_rows
+from tests.db_utils import scenario_chain, storage_rows
 from tests.engine._unit_db import RunCache, b64, is_realization, make_db, utf8
 from tests.model._weekly_rolling import (
     ANALYSIS_TIMES as AT_ROLL, BRANCH_PERIODS, BRANCHES, PERIOD as ANCHOR, ROLL_CHAIN, SINGLE_SOLVE, STOCH_NODE,
-    STOCH_UNIT, STOCHASTICS_JSON, T168, THREE_ROLLS, deterministic_rolling_json, frame as _frame, ptmap,
-    scenario_chain, stoch_map,
+    STOCH_UNIT, STOCHASTICS_JSON, T168, THREE_ROLLS, deterministic_rolling_json, frame as _frame, ptmap, stoch_map,
 )
 
 T48 = T168[:48]

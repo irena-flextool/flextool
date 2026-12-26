@@ -35,10 +35,12 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import scenario_chain
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_by_name, lp_snapshot
 from tests.engine._unit_db import RunCache, b64, build, utf8
 from tests.engine.test_flowgroup_cumulative_carry import _spec
-from tests.model.test_user_constraint_fees import _ROLLING, _STOCH_JSON, _chain, _lp
+from tests.model.test_user_constraint_fees import _ROLLING, _STOCH_JSON
 
 pmap = scm.pmap
 pytestmark = pytest.mark.solver
@@ -248,7 +250,7 @@ def test_priced_side_has_no_solve_row(tmp_path):
     built, _steps = scm.run_spec(single(_spec(gas=10.0, coal=40.0, limits=[
         ("min_cumulative_flow", b64(0.5)), ("max_cumulative_flow", b64(0.9)),
         ("fee_below_min_cumulative_flow", b64(20.0))])), tmp_path)
-    lp = scm.lp_snapshot().parse_mps(built[0][1])
+    lp = lp_snapshot().parse_mps(built[0][1])
     rows = {r.split("[", 1)[0] for r in lp.rows}
     assert "minCumulative_flow_period" in rows and "maxCumulative_flow_solve" in rows
     assert "minCumulative_flow_solve" not in rows
@@ -267,7 +269,7 @@ def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
     steps = list(steps.values())
     assert len(steps) == 4
     for _solve, mps, _offset in built:
-        rows = {r.split("[", 1)[0] for r in scm.lp_snapshot().parse_mps(mps).rows}
+        rows = {r.split("[", 1)[0] for r in lp_snapshot().parse_mps(mps).rows}
         assert "minCumulative_flow_solve" not in rows
     realized = [_coal(s)[0] for s in steps]   # each roll's first step is its realized one
     assert realized[0] + realized[1] == pytest.approx(0.0, abs=1e-9)
@@ -345,9 +347,9 @@ def test_map_and_ladder_equal_the_constant(tmp_path_factory, limit, fee_name, sh
     if rolling:
         assert len([k for k in ref if "_roll_" in k]) >= 3
     kind = "instant" if "instant" in fee_name else "cumulative"
-    assert any(c.startswith(f"vq_{kind}_flow_below[") for c in _lp(list(ref.values())[0].flex_data)["cols"])
+    assert any(c.startswith(f"vq_{kind}_flow_below[") for c in lp_by_name(list(ref.values())[0].flex_data)[1])
     for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 def _stoch_values(limit: str, fee_name: str, fee: list) -> list:
@@ -365,7 +367,7 @@ _STOCH_SHAPES = {"period": b64({"index_type": "str", "index_name": "period", "da
 def _stoch_run(tmp_path_factory, limit: str, fee_name: str, shape: "str | None") -> dict:
     fee = b64(20.0, "float") if shape is None else _STOCH_SHAPES[shape]
     return _RUNS.get(tmp_path_factory, alt=f"fgs_{shape}_{fee_name}", values=_stoch_values(limit, fee_name, fee),
-                     base_chain=_chain(_STOCH_JSON, "2_day_stochastic_dispatch"), entities=_STOCH_GROUP,
+                     base_chain=scenario_chain(_STOCH_JSON, "2_day_stochastic_dispatch"), entities=_STOCH_GROUP,
                      fixture_json=_STOCH_JSON)[0]
 
 
@@ -383,10 +385,10 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, limit, f
     periods = sorted(utf8(fd.dt)["d"].unique().to_list())
     assert len(periods) > 1, "expected the branch periods in the stochastic solve"
     kind = "instant" if "instant" in fee_name else "cumulative"
-    cols = [c for c in _lp(fd)["cols"] if c.startswith(f"vq_{kind}_flow_below[")]
+    cols = [c for c in lp_by_name(fd)[1] if c.startswith(f"vq_{kind}_flow_below[")]
     assert sorted({_period_of(c) for c in cols}) == periods
     for name in ref:
-        assert _lp(steps[name].flex_data) == _lp(ref[name].flex_data), f"{shape} {name}: the LP differs"
+        assert lp_by_name(steps[name].flex_data) == lp_by_name(ref[name].flex_data), f"{shape} {name}: the LP differs"
 
 
 def test_stochastic_branch_rows_are_weighted_by_their_probability(tmp_path_factory) -> None:

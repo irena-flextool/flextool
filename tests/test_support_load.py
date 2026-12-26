@@ -22,7 +22,7 @@ from tests._support.load import (
     read_saved_provider,
     save_provider,
 )
-from tests.engine.test_construction_lead_time_calendar import _same_lp
+from tests.engine._lp_rows import assert_same_lp
 
 pytestmark = pytest.mark.solver
 
@@ -48,7 +48,7 @@ def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(scenario_run, sce
     run = scenario_run(scenario, db_fixture)
     assert run.last_obj is not None
     data = load_scenario(run)
-    _same_lp(SimpleNamespace(flex_data=data), SimpleNamespace(flex_data=run.last_flex_data))
+    assert_same_lp(SimpleNamespace(flex_data=data), SimpleNamespace(flex_data=run.last_flex_data))
     pb = Problem()
     build_flextool(pb, data)
     sol = pb.solve()

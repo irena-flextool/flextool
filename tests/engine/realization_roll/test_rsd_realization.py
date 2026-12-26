@@ -21,6 +21,7 @@ import pytest
 
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 
 pytestmark = pytest.mark.solver
 
@@ -44,7 +45,7 @@ def _run(data: dict, folder: Path):
 def _cf_caps(mps, unit: str = "wind_plant") -> dict[tuple[str, str], float]:
     """``{(d, t): capacity factor ceiling}`` of *unit* in an LP: ``profile_flow_upper_limit`` rhs / its flow coefficient
     (``v_flow`` is per unit size, the existing 4000 MW)."""
-    lp = scm.lp_snapshot().parse_mps(mps)
+    lp = lp_snapshot().parse_mps(mps)
     out = {}
     for row in lp.rows:
         if row.startswith(f"profile_flow_upper_limit[{unit},"):
@@ -89,7 +90,7 @@ def test_last_realization_roll_is_its_jump_only(base):
     (1) over the 24 steps (2 units x 24 = 48 ``online_fix_eq_integer`` rows)."""
     built, _steps = base
     last = [p for s, p, _ in built if s.startswith("1week_rolling_dispatch")][-1]
-    lp = scm.lp_snapshot().parse_mps(last)
+    lp = lp_snapshot().parse_mps(last)
     caps = _cf_caps(last)
     assert sorted(caps) == [("period1", f"t{i:04d}") for i in range(49, 73)]
     assert caps[("period1", "t0049")] == pytest.approx(0.473682299, rel=1e-9)

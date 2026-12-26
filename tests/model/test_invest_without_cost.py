@@ -32,8 +32,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import b64, make_db, run, utf8
-from tests.engine.test_construction_lead_time_calendar import _same_lp
 from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
@@ -128,7 +128,7 @@ def test_b_reinvest_choice_without_lifetime_never_ends(tmp_path_factory) -> None
         ["unit", "g", "lifetime_method", b64("reinvest_choice")],
     ], _unit("g"))
     step_a, step_b = next(iter(a.values())), next(iter(b.values()))
-    _same_lp(step_a, step_b)
+    assert_same_lp(step_a, step_b)
     invest = _var(step_b, "v_invest_p", "g")
     assert invest["value"][0] * _unitsize(step_b, "g") == pytest.approx(100.0, rel=1e-6)
 

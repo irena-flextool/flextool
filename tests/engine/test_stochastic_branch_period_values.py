@@ -27,7 +27,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._unit_db import b64, last_stochastic, make_db, run, utf8
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,20 +60,9 @@ def ptmap(per: dict) -> list:
              "data": [[t, v] for t, v in tv.items()]}] for d, tv in per.items()]}, "map")
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def _steps(tmp_path_factory, alt: str, values: list, *, fixture_json: Path = STOCHASTICS_JSON,
            scenario: str = "2_day_stochastic_dispatch") -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(fixture_json, scenario),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=scenario_chain(fixture_json, scenario),
                         fixture_json=fixture_json)
     return run(tmp_path_factory, url, scen)
 
@@ -656,7 +645,7 @@ def test_no_active_pairs_after_failed_stochastic_load(tmp_path_factory, monkeypa
 
     monkeypatch.setattr(_commodity_ladder, "inherit_branch_periods", boom)
     url, scen = make_db(tmp_path_factory, alt="c6_fail", values=[],
-                        base_chain=_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
+                        base_chain=scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"),
                         fixture_json=STOCHASTICS_JSON)
     with pytest.raises(RuntimeError, match="c6 injected failure"):  # not an earlier, unrelated error
         run(tmp_path_factory, url, scen)

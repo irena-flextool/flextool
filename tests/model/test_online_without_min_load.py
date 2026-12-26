@@ -33,7 +33,7 @@ import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import b64_map
+from tests.db_utils import b64_map, scenario_chain
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -53,24 +53,14 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 def _fixture(tmp_path_factory, veh: str, *, strip_efficiency: str | None) -> tuple[Path, list[str]]:
     """``(fixture json, base chain)``; ``strip_efficiency``: drop that unit's ``efficiency`` values."""
     if veh == "single":
         src, chain = TESTS_JSON, ["init", "west", "coal"]
     else:
         src = STOCHASTICS_JSON
-        chain = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch" if veh == "stoch" else "1_week_rolling_wind")
+        chain = scenario_chain(STOCHASTICS_JSON,
+                               "2_day_stochastic_dispatch" if veh == "stoch" else "1_week_rolling_wind")
     if veh != "roll" and strip_efficiency is None:
         return src, chain
     data = json.loads(src.read_text())

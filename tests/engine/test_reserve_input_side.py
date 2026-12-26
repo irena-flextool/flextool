@@ -16,11 +16,11 @@ node) plus ``e_boiler``: west → heat, efficiency 0.5, 100 MW; heat −300 MW w
 """
 from __future__ import annotations
 
-import collections
 
 import polars as pl
 import pytest
 
+from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import (
     CHP, COAL, PLANT, b64, build, flow, inactive, online, reserve, solve, unitsize, utf8,
 )
@@ -60,26 +60,8 @@ def _rd(share: float) -> tuple[list, list]:
     return _reserve("rd", "down", "electricity", [(EB, "west", share)], 50.0)
 
 
-def _row_terms(pb, family: str, prefix: str = "") -> dict[str, dict[str, float]]:
-    m = pb.canonicalise()
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if nm.startswith(f"{family}[{prefix}")}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            if m.row_idx[k] in rows:
-                out[rows[m.row_idx[k]]][m.col_names[c]] = m.val[k]
-    return out
-
-
 def _row_rhs(pb, family: str, prefix: str = "") -> dict[str, float]:
-    m = pb.canonicalise()
-    return {nm: float(m.row_ub[i]) for i, nm in enumerate(m.row_names) if nm.startswith(f"{family}[{prefix}")}
-
-
-def _coef(terms: dict[str, float], prefix: str) -> float:
-    hit = [v for c, v in terms.items() if c.startswith(prefix)]
-    assert len(hit) == 1, (prefix, terms)
-    return hit[0]
+    return {row: upper for row, (_lower, upper) in row_bounds(pb, family, prefix).items()}
 
 
 def _shortfall(step, r: str, group: str = "electricity") -> pl.Series:
@@ -112,8 +94,8 @@ def test_full_consumer_offers_no_consume_more_reserve(tmp_path_factory) -> None:
     assert res.to_list() == pytest.approx([50.0] * len(res), abs=1e-6)
     assert out.to_list() == pytest.approx([75.0] * len(out), abs=1e-6)
     assert (_shortfall(step, "rd").abs() < 1e-6).all()
-    for row, terms in _row_terms(build(step.flex_data), "maxFlow", f"{EB},west,heat,").items():
-        assert _coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), row
+    for row, terms in row_terms(build(step.flex_data), "maxFlow", f"{EB},west,heat,").items():
+        assert coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), row
 
 
 # ---------------------------------------------------------------------------
@@ -141,10 +123,10 @@ def test_online_consumer_headroom(input_side) -> None:
     capacity: reserve ≤ (online − output) · slope at every step (an offline unit holds none).  Before an
     offline e_boiler held 20 MW."""
     step = input_side
-    rows = _row_terms(build(step.flex_data), "maxFlow_online_linear", f"{EB},west,heat,")
+    rows = row_terms(build(step.flex_data), "maxFlow_online_linear", f"{EB},west,heat,")
     assert rows
     for row, terms in rows.items():
-        assert _coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), row
+        assert coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), row
     res = reserve(step, EB, "rd", "west")
     room = (online(step, EB) - flow(step, EB, "west", "heat")) * 2.0
     assert ((res - room) <= TOL).all()
@@ -179,13 +161,13 @@ def test_indirect_input_arc_headroom(input_side) -> None:
     shortfall: oracle batch D).  Before: no row; an offline-able unit could offer the reserve."""
     step = input_side
     pb = build(step.flex_data)
-    mf = _row_terms(pb, "maxFlow", f"{CHP},{COAL},{CHP},")
-    on = _row_terms(pb, "maxInputFlow_online_linear", f"{CHP},{COAL},{CHP},")
+    mf = row_terms(pb, "maxFlow", f"{CHP},{COAL},{CHP},")
+    on = row_terms(pb, "maxInputFlow_online_linear", f"{CHP},{COAL},{CHP},")
     assert len(mf) == len(on) == step.flex_data.dt.height
     for rows in (mf, on):
         for row, terms in rows.items():
-            assert _coef(terms, f"v_reserve[{CHP},rf,down,{COAL},") == pytest.approx(1.0), row
-            assert _coef(terms, f"v_flow[{CHP},{COAL},{CHP},") == pytest.approx(1.0), row
+            assert coef(terms, f"v_reserve[{CHP},rf,down,{COAL},") == pytest.approx(1.0), row
+            assert coef(terms, f"v_flow[{CHP},{COAL},{CHP},") == pytest.approx(1.0), row
     cap = float(utf8(step.flex_data.p_indirect_input_cap.frame).filter(
         (pl.col("p") == CHP) & (pl.col("source") == COAL))["value"][0])
     fuel = flow(step, CHP, COAL, CHP)
@@ -205,10 +187,10 @@ def test_sink_less_consumer_headroom(tmp_path_factory) -> None:
     ents, vals = _reserve("rd", "down", "electricity", [(DR, "west", 1.0)], 50.0)
     step = solve(tmp_path_factory, alt="in_dr", base_chain=["init", "west", "coal", "dr_increase_demand"],
                  entities=ents, values=vals)
-    rows = _row_terms(build(step.flex_data), "maxFlow", f"{DR},west,{DR},")
+    rows = row_terms(build(step.flex_data), "maxFlow", f"{DR},west,{DR},")
     assert rows
     for row, terms in rows.items():
-        assert _coef(terms, f"v_reserve[{DR},rd,down,west,") == pytest.approx(1.0), row
+        assert coef(terms, f"v_reserve[{DR},rd,down,west,") == pytest.approx(1.0), row
     total = flow(step, DR, "west", DR) + reserve(step, DR, "rd", "west")
     assert (total <= 50.0 + TOL).all()
 
@@ -221,10 +203,10 @@ def test_profile_rows_carry_source_reserve(tmp_path_factory) -> None:
     vals.append(["unit__node__profile", [EB, "heat", "wind_profile"], "profile_method", b64("upper_limit", "str")])
     step = solve(tmp_path_factory, alt="in_prof", base_chain=BASE + ["wind"], entities=EB_ENTS + ents,
                  values=EB_VALS + vals)
-    rows = _row_terms(build(step.flex_data), "profile_flow_upper_limit", f"{EB},west,heat,")
+    rows = row_terms(build(step.flex_data), "profile_flow_upper_limit", f"{EB},west,heat,")
     assert rows
     for row, terms in rows.items():
-        assert _coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), row
+        assert coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), row
 
 
 def test_output_side_max_share_unchanged(tmp_path_factory) -> None:
@@ -238,7 +220,7 @@ def test_output_side_max_share_unchanged(tmp_path_factory) -> None:
     existing = float(utf8(step.flex_data.p_process_existing_count.frame).filter(pl.col("p") == PLANT)["value"][0])
     rhs = _row_rhs(pb, "reserve_process_upward", f"{PLANT},ru,up,west,")
     assert rhs and all(v == pytest.approx(0.2 * existing) for v in rhs.values())
-    for row, terms in _row_terms(pb, "reserve_process_upward", f"{PLANT},ru,up,west,").items():
+    for row, terms in row_terms(pb, "reserve_process_upward", f"{PLANT},ru,up,west,").items():
         assert terms == {next(iter(terms)): 1.0} and next(iter(terms)).startswith(f"v_reserve[{PLANT},"), row
 
 
@@ -250,10 +232,10 @@ def test_profile_lower_limit_subtracts_source_up_reserve(tmp_path_factory) -> No
     vals.append(["unit__node__profile", [EB, "heat", "wind_profile"], "profile_method", b64("lower_limit", "str")])
     step = solve(tmp_path_factory, alt="in_prof_lo", base_chain=BASE + ["wind"], entities=EB_ENTS + ents,
                  values=EB_VALS + vals)
-    rows = _row_terms(build(step.flex_data), "profile_flow_lower_limit", f"{EB},west,heat,")
+    rows = row_terms(build(step.flex_data), "profile_flow_lower_limit", f"{EB},west,heat,")
     assert len(rows) == step.flex_data.dt.height
     for row, terms in rows.items():
-        assert _coef(terms, f"v_reserve[{EB},ru,up,west,") == pytest.approx(-0.5), row
+        assert coef(terms, f"v_reserve[{EB},ru,up,west,") == pytest.approx(-0.5), row
 
 
 def test_indirect_input_arc_headroom_integer(tmp_path_factory) -> None:
@@ -266,14 +248,14 @@ def test_indirect_input_arc_headroom_integer(tmp_path_factory) -> None:
                               ["node", "west", "inflow", b64(-250.0, "float")],
                               ["unit", CHP, "startup_method", b64("integer", "str")],
                               ["unit", CHP, "min_load", b64(0.4, "float")]])
-    rows = _row_terms(build(step.flex_data), "maxInputFlow_online_integer", f"{CHP},{COAL},{CHP},")
+    rows = row_terms(build(step.flex_data), "maxInputFlow_online_integer", f"{CHP},{COAL},{CHP},")
     assert len(rows) == step.flex_data.dt.height
     cap = float(utf8(step.flex_data.p_indirect_input_cap.frame).filter(
         (pl.col("p") == CHP) & (pl.col("source") == COAL))["value"][0])
     for row, terms in rows.items():
-        assert _coef(terms, f"v_reserve[{CHP},rf,down,{COAL},") == pytest.approx(1.0), row
-        assert _coef(terms, f"v_flow[{CHP},{COAL},{CHP},") == pytest.approx(1.0), row
-        assert _coef(terms, f"v_online_integer[{CHP},") == pytest.approx(-cap), row
+        assert coef(terms, f"v_reserve[{CHP},rf,down,{COAL},") == pytest.approx(1.0), row
+        assert coef(terms, f"v_flow[{CHP},{COAL},{CHP},") == pytest.approx(1.0), row
+        assert coef(terms, f"v_online_integer[{CHP},") == pytest.approx(-cap), row
     fuel = flow(step, CHP, COAL, CHP)
     res = reserve(step, CHP, "rf", COAL)
     assert ((fuel + res - cap * online(step, CHP, "integer")) <= 1e-5).all()
@@ -297,10 +279,10 @@ def test_source_side_rows_in_rolls(tmp_path_factory) -> None:
         fd = step.flex_data
         us = unitsize(step, EB)
         pb = build(fd)
-        rows = _row_terms(pb, "maxFlow", f"{EB},west,heat,")
+        rows = row_terms(pb, "maxFlow", f"{EB},west,heat,")
         assert len(rows) == fd.dt.height, name
         for row, terms in rows.items():
-            assert _coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), (name, row)
+            assert coef(terms, f"v_reserve[{EB},rd,down,west,") == pytest.approx(0.5), (name, row)
         rhs = _row_rhs(pb, "reserve_process_downward", f"{EB},rd,down,west,")
         assert len(rhs) == fd.dt.height, name
         assert all(v == pytest.approx(0.2 * (1 / 0.5) * 100.0 / us) for v in rhs.values()), name

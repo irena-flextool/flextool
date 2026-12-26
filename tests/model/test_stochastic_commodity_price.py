@@ -29,6 +29,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
+from tests.engine._lp_rows import lp_snapshot
 from tests.engine._unit_db import utf8
 
 STEPS = ("t01", "t02", "t03", "t04")
@@ -136,7 +137,7 @@ def _prices(steps) -> dict[tuple[str, str], float]:
 
 def _flow_column(mps, period: str, t: str) -> str:
     """The column of gen's flow on *period* / *t* in *mps* (the objective names it once per (d, t))."""
-    cols = [c for c in scm.lp_snapshot().parse_mps(mps).obj
+    cols = [c for c in lp_snapshot().parse_mps(mps).obj
             if c.startswith("v_flow") and "gen" in c and f"{period}," in c and c.rstrip("]").endswith(t)]
     assert len(cols) == 1, (period, t, cols)
     return cols[0]

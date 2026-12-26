@@ -21,7 +21,8 @@ import pytest
 from flextool.engine.input._solve_state import CommissioningLagError
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
 from tests.db_utils import b64_map
-from tests.engine._unit_db import b64, build, make_db, run, utf8
+from tests.engine._lp_rows import assert_same_lp
+from tests.engine._unit_db import b64, make_db, run, utf8
 from tests.engine.test_user_constraint_capacity_terms import (
     CHAIN,
     PLANT,
@@ -222,14 +223,6 @@ def test_solve_counting_from_its_own_start() -> None:
 # A constant lead time and the equivalent period map give the same LP
 
 
-def _same_lp(a, b) -> None:
-    ma, mb = build(a.flex_data).canonicalise(), build(b.flex_data).canonicalise()
-    assert list(ma.row_names) == list(mb.row_names)
-    assert list(ma.col_names) == list(mb.col_names)
-    for attr in ("col_ptr", "row_idx", "val", "row_lb", "row_ub", "col_obj", "col_lb", "col_ub"):
-        assert list(getattr(ma, attr)) == list(getattr(mb, attr)), attr
-
-
 ROLLING = ["init", "west", "coal"]
 # y2020_2day_dispatch as a rolling solve: 24 h windows, 12 h jumps (no investments; the rolls must build alike).
 ROLLING_VALUES = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
@@ -256,7 +249,7 @@ def test_constant_equals_period_map(tmp_path_factory, case) -> None:
                   [_lead(b64_map({d: lead for d in periods}), cls, entity)] + extra, chain, **kw)
     assert list(const) == list(as_map)
     for name in const:
-        _same_lp(const[name], as_map[name])
+        assert_same_lp(const[name], as_map[name])
     if case in ("single", "stochastic"):
         step = list(const.values())[0]
         assert _commission(step, entity), "the lead time must move the start of operation"

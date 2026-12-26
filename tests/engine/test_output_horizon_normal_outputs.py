@@ -23,7 +23,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import new_db, scenario_chain
 from tests.engine.test_output_horizon_dump import _run, _write_outputs
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
 
@@ -189,18 +189,6 @@ def test_normal_outputs_independent_of_flag(runs, off, on) -> None:
         assert _sorted(_normalised(fa[rel], a["scenario"])).equals(_sorted(_normalised(fb[rel], b["scenario"]))), rel
 
 
-def _scenario_chain(fixture: Path, scenario: str) -> list[str]:
-    """The alternatives of ``scenario`` in rank order."""
-    rows = [r for r in json.loads(fixture.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    out = []
-    while alt is not None:
-        out.append(alt)
-        alt = nxt.get(alt)
-    return out
-
-
 # Hand-derived from tests.json: of the nested chain invest_24h ⊃ storage_fullYear_6h ⊃ dispatch_fullYear_roll only
 # dispatch_fullYear_roll has ``realized_periods``; invest_24h has ``realized_invest_periods`` only and
 # storage_fullYear_6h neither, so these two parents realize no dispatch step.
@@ -212,7 +200,7 @@ def nested_run(tmp_path_factory) -> dict:
     values = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
               ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
               ["storage", "battery", "storage_nested_method", b64("fix_quantity", "str")]]
-    chain = _scenario_chain(FIXTURES / "tests.json", "multi_fullYear_battery_nested_24h_invest_one_solve")
+    chain = scenario_chain(FIXTURES / "tests.json", "multi_fullYear_battery_nested_24h_invest_one_solve")
     url, scenario = make_db(tmp_path_factory, alt="hz_nested", values=values, base_chain=chain)
     return _case(url, scenario, tmp_path_factory, "no_nested")
 

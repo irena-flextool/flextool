@@ -16,13 +16,13 @@ Fixtures: ``tests.json`` + override alternatives (built from JSON).  The ``coal_
 """
 from __future__ import annotations
 
-import collections
 import dataclasses
 
 import polars as pl
 import pytest
 from polar_high import Param
 
+from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import COAL, PLANT, b64, build, flow, online, solve, uc, utf8
 
 MINLOAD_CHAIN = ["init", "west", "coal", "co2_limit", "coal_min_load"]
@@ -30,19 +30,6 @@ MINLOAD_CHAIN = ["init", "west", "coal", "co2_limit", "coal_min_load"]
 MULTI_YEAR_CHAIN = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "5weeks",
                     "invest_solveSequence_5weeks", "invest_allYears_5weeks", "co2_limit"]
 GROUP = "co2_limit"
-
-
-def _row_terms(pb, family: str) -> dict[str, dict[str, float]]:
-    """``{row: {column: coefficient}}`` of the canonical rows of ``family``."""
-    m = pb.canonicalise()
-    out: dict[str, dict[str, float]] = collections.defaultdict(dict)
-    rows = {i: nm for i, nm in enumerate(m.row_names) if nm.startswith(family + "[")}
-    for c in range(m.n_cols):
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            ri = m.row_idx[k]
-            if ri in rows:
-                out[rows[ri]][m.col_names[c]] = m.val[k]
-    return out
 
 
 def _frame(param) -> pl.DataFrame:
@@ -113,7 +100,7 @@ def test_co2_max_period_counts_minload_section(tmp_path_factory, method, kind) -
     the cap by the section share."""
     step = _minload_step(tmp_path_factory, f"co2c_period_{kind}", method, [])
     fd = step.flex_data
-    rows = _row_terms(build(fd), "co2_max_period")
+    rows = row_terms(build(fd), "co2_max_period")
     terms = rows[f"co2_max_period[{GROUP},p2020]"]
     _assert_section_coefficients(step, terms, kind, "p2020")
 
@@ -130,7 +117,7 @@ def test_co2_max_total_counts_minload_section(tmp_path_factory) -> None:
         ["group", GROUP, "co2_method", b64("total", "str")],
         ["group", GROUP, "co2_max_total", b64(2.5e6, "float")]])
     fd = step.flex_data
-    rows = _row_terms(build(fd), "co2_max_total")
+    rows = row_terms(build(fd), "co2_max_total")
     terms = rows[f"co2_max_total[{GROUP}]"]
     _assert_section_coefficients(step, terms, "linear", "p2020")
 
@@ -158,8 +145,8 @@ def test_co2_max_total_weights_years_represented(multi_year_period_total) -> Non
     years = dict(_frame(fd.p_years_represented_d).select("d", "value").iter_rows())
     assert set(years.values()) == {5.0}
     pb = build(fd)
-    total = _row_terms(pb, "co2_max_total")[f"co2_max_total[{GROUP}]"]
-    period = _row_terms(pb, "co2_max_period")
+    total = row_terms(pb, "co2_max_total")[f"co2_max_total[{GROUP}]"]
+    period = row_terms(pb, "co2_max_period")
     checked = 0
     for d, y in years.items():
         for col, coef in period[f"co2_max_period[{GROUP},{d}]"].items():

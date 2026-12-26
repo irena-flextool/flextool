@@ -15,30 +15,19 @@ forecasts ``high`` (weight 1) and ``low`` (weight 3), declared at p1/t01 and p2/
 from __future__ import annotations
 
 import base64
-import importlib.util
 import json
-import sys
 import warnings
 from pathlib import Path
 
 from tests.db_utils import b64, new_db
+from tests.engine._lp_rows import lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
+
 STEPS = ("t01", "t02", "t03", "t04")
 PERIODS = {"p1": "ts_a", "p2": "ts_b"}
 #: The 2-D period parameters a split solve of model A / B carries.
 SPLIT_PARAMS = ("invest_periods", "realized_invest_periods", "realized_periods")
-
-
-def lp_snapshot():
-    """``tools/lp_snapshot.py`` as a module (the MPS capture and the canonical LP diff)."""
-    name = "_lp_snapshot_for_tests"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod
-        spec.loader.exec_module(mod)
-    return sys.modules[name]
 
 
 def pmap(pairs, **kw) -> dict:

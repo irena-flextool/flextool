@@ -30,7 +30,6 @@ Databases are built from JSON fixtures (``tests/fixtures/tests.json``, ``stochas
 """
 from __future__ import annotations
 
-import json
 from fractions import Fraction
 from pathlib import Path
 
@@ -38,6 +37,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import scenario_chain
+from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import RunCache, b64, build, make_db, utf8
 
 pytestmark = pytest.mark.solver
@@ -93,17 +94,6 @@ def pw(unit: str, l0: float, e0: float, e1: float, *, startup: str | None = None
     return out + ([["unit", unit, "startup_method", b64(startup)]] if startup else [])
 
 
-def _chain(fixture_json: Path, scenario: str) -> list[str]:
-    rows = [r for r in json.loads(fixture_json.read_text(encoding="utf-8"))["scenario_alternatives"] if r[0] == scenario]
-    nxt = {a: b for _, a, b in rows}
-    alt = next(a for a in nxt if a not in set(nxt.values()))
-    chain = []
-    while alt is not None:
-        chain.append(alt)
-        alt = nxt.get(alt)
-    return chain
-
-
 # Direct: coal_plant (coal_market -> west) with the coal_min_load alternative's linear start-ups and start-up cost.
 PLANT = ["init", "west", "coal", "coal_min_load"]
 PLANT_CURVE = (0.4, 0.30, 0.42)
@@ -116,7 +106,7 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window")],
            ["solve", SOLVE, "rolling_solve_horizon", b64(24.0)],
            ["solve", SOLVE, "rolling_solve_jump", b64(12.0)]]
 # Stochastic: 2_day_stochastic_dispatch; coal_plant direct, gas_plant given a second output (heat_s, weight 2).
-STOCH = _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
+STOCH = scenario_chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch")
 STOCH_CURVE = (0.4, 0.5, 0.9)
 STOCH_ENTITIES = [["node", "heat_s", None], ["unit__outputNode", ["gas_plant", "heat_s"], None]]
 STOCH_HEAT = [["node", "heat_s", "node_type", b64("balance")], ["node", "heat_s", "inflow", b64(-100.0)],
@@ -157,19 +147,6 @@ def _run(tmp_path_factory, alt: str, chain: list[str], values: list, *, fixture_
 # LP and parameter views
 
 
-def _lp(pb) -> dict:
-    """The built LP keyed by names: rows (bounds and coefficients) and columns (objective and bounds)."""
-    m = pb.canonicalise()
-    rows: dict = {nm: [float(m.row_lb[i]), float(m.row_ub[i]), {}] for i, nm in enumerate(m.row_names)}
-    cols: dict = {}
-    for c in range(m.n_cols):
-        name = m.col_names[c]
-        cols[name] = (float(m.col_obj[c]), float(m.col_lb[c]), float(m.col_ub[c]))
-        for k in range(m.col_ptr[c], m.col_ptr[c + 1]):
-            rows[m.row_names[m.row_idx[k]]][2][name] = float(m.val[k])
-    return {"rows": rows, "cols": cols}
-
-
 def _mps(pb, path: Path) -> bytes:
     pb.write_mps(path)
     return path.read_bytes()
@@ -197,7 +174,7 @@ def _assert_same_model(steps: dict, ref: dict, label: str, tmp_path: Path, *, fi
             if got is not None:
                 assert got.equals(want), f"{label} {name}: {field} differs\n{got}\n{want}"
         pb, pb_ref = build(fd), build(fd_ref)
-        assert _lp(pb) == _lp(pb_ref), f"{label} {name}: the LP differs"
+        assert lp_by_name(pb) == lp_by_name(pb_ref), f"{label} {name}: the LP differs"
         safe = name.replace("/", "_")
         assert _mps(pb, tmp_path / f"{safe}_a.mps") == _mps(pb_ref, tmp_path / f"{safe}_b.mps"), \
             f"{label} {name}: the written MPS differs"

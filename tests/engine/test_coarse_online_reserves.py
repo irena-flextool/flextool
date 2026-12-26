@@ -20,19 +20,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 import pytest
 
-from tests.db_utils import storage_rows
-from tests.engine._lp_rows import row_bounds, row_terms
+from tests.db_utils import scenario_chain, storage_rows
+from tests.engine._lp_rows import assert_same_lp, row_bounds, row_terms
 from tests.engine._unit_db import (
     BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, build, is_realization, last_stochastic, make_db,
     record_roll_carry, replay_roll_carry, run, utf8, without_realization,
 )
 from tests.engine.test_coarse_flows import (
-    LH2, LH2_COARSE, LH2_RP, STOCH, _chain, _coarse_procs, _forecasts, _keys, _stoch_values, _STOCH_ENTITIES,
-    _tmap_lh2, _total_objective,
+    LH2, LH2_COARSE, LH2_RP, STOCH, _coarse_procs, _forecasts, _keys, _stoch_values, _STOCH_ENTITIES, _tmap_lh2,
+    _total_objective,
 )
 
 pytestmark = pytest.mark.solver
@@ -86,7 +85,7 @@ def _model(tmp_path_factory, *, alt: str, values: list, base_chain: list[str], e
 
 
 def _lh2(tmp_path_factory, alt, values=(), entities=None) -> dict:
-    return _model(tmp_path_factory, alt=alt, values=list(values), base_chain=_chain(LH2, "lh2_three_region"),
+    return _model(tmp_path_factory, alt=alt, values=list(values), base_chain=scenario_chain(LH2, "lh2_three_region"),
                   entities=entities, fixture_json=LH2)
 
 
@@ -423,7 +422,7 @@ def _top_values(step: float) -> list:
 
 
 def _top(tmp_path_factory, alt: str, scenario: str, step: float) -> dict:
-    url, scen = make_db(tmp_path_factory, alt=alt, values=_top_values(step), base_chain=_chain(STOCH, scenario),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=_top_values(step), base_chain=scenario_chain(STOCH, scenario),
                         entities=_TOP_ENTITIES, fixture_json=STOCH)
     return run(tmp_path_factory, url, scen)
 
@@ -447,7 +446,8 @@ def _uc_tied_rolls(tmp_path_factory, alt: str, values: list) -> list:
     values = [v for v in values if not (v[1] == "top_turbine" and v[2] == "startup_method")] + [
         ["unit", "top_turbine", "startup_method", b64("linear")]]
     values += _three_days("1week_rolling_uc", "1week_rolling_dispatch")
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(STOCH, "1_week_rolling_wind"),
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values,
+                        base_chain=scenario_chain(STOCH, "1_week_rolling_wind"),
                         entities=_TOP_ENTITIES + [["group__unit", ["fix_in_uc", "top_turbine"], None]],
                         fixture_json=STOCH, mutate=lambda d: as_market_design(d, "1week_rolling"))
     rolls = [s.flex_data for name, s in run(tmp_path_factory, url, scen).items()
@@ -555,7 +555,7 @@ def test_realization_solve_pins_coarse_units_online_once_per_day(tmp_path_factor
     values += [["solve", stage, "stochastic_branches", _realized_branches()]
                for stage in ("2day_dispatch_uc", "2day_dispatch_dispatch")]
     url, scen = make_db(tmp_path_factory, alt="co_pin", values=values,
-                        base_chain=_chain(STOCH, "2_day_stochastic_dispatch"),
+                        base_chain=scenario_chain(STOCH, "2_day_stochastic_dispatch"),
                         entities=_TOP_ENTITIES + [["group__unit", ["fix_in_uc", "top_turbine"], None]],
                         fixture_json=STOCH, mutate=lambda d: as_market_design(d, "2day_dispatch"))
     steps = run(tmp_path_factory, url, scen)
@@ -829,7 +829,7 @@ def _lh2_res_case(tmp_path_factory, alt: str, case: str) -> dict:
     if case == "rp":
         return _model(tmp_path_factory, alt=alt, values=_uc_full(_LH2_RP_HOURS) + vals, fixture_json=LH2_RP,
                       entities=ents,
-                      base_chain=_chain(LH2_RP, "lh2_three_region_rp_invest"))
+                      base_chain=scenario_chain(LH2_RP, "lh2_three_region_rp_invest"))
     return _lh2(tmp_path_factory, alt, _UC_FULL + vals + (_ROLLING if case == "rolling" else []), entities=ents)
 
 
@@ -1024,7 +1024,7 @@ def test_no_rolling_solve_ties_reserve_so_a_provider_stays_coarse(tmp_path_facto
     solve's step there)."""
     ents, vals = _top_reserve()
     url, scen = make_db(tmp_path_factory, alt="co_sto_res", values=_top_values(48.0) + vals + _three_days("1week_rolling"),
-                        base_chain=_chain(STOCH, "1_week_rolling_wind"), entities=_TOP_ENTITIES + ents,
+                        base_chain=scenario_chain(STOCH, "1_week_rolling_wind"), entities=_TOP_ENTITIES + ents,
                         fixture_json=STOCH)
     steps = without_realization(run(tmp_path_factory, url, scen))
     rolls = [s.flex_data for s in steps.values() if _forecasts(s.flex_data)]
@@ -1093,16 +1093,6 @@ def _tmap_const(value: float, hours: int) -> list:
                 "data": [[f"t{h + 1:04d}", value] for h in range(hours)]}, "map")
 
 
-def _same_lp(a, b) -> None:
-    """The canonical LPs of FlexData ``a`` and ``b`` are identical: names, matrix, bounds, costs, integrality."""
-    ma, mb = build(a).canonicalise(), build(b).canonicalise()
-    assert list(ma.row_names) == list(mb.row_names)
-    assert list(ma.col_names) == list(mb.col_names)
-    for field in ("col_ptr", "row_idx", "val", "row_lb", "row_ub", "sense_char", "col_obj", "col_lb", "col_ub",
-                  "col_int"):
-        assert np.array_equal(getattr(ma, field), getattr(mb, field)), field
-
-
 def _shaped_case(tmp_path_factory, case: str, shape: str) -> tuple[dict, str]:
     """``case`` rolling (lh2: liquefier_A with linear units online, a 30-h minimum up / down time and
     reserves r_up / r_dn) or stochastic (stochastics.json rolling stochastic dispatch, three days, 24-h coarse steps:
@@ -1115,13 +1105,13 @@ def _shaped_case(tmp_path_factory, case: str, shape: str) -> tuple[dict, str]:
         ents, vals = _top_reserve()
         base = [v for v in _top_values(24.0) + vals if not (v[1] == unit and v[2] == "min_load")]
         base += _three_days("1week_rolling")
-        chain, fixture, entities = _chain(STOCH, "1_week_rolling_wind"), STOCH, _TOP_ENTITIES + ents
+        chain, fixture, entities = scenario_chain(STOCH, "1_week_rolling_wind"), STOCH, _TOP_ENTITIES + ents
     else:
         unit, hours, min_load, avail = "liquefier_A", 168, 0.3, 0.9
         ents, vals = _lh2_reserves()
         base = [v for v in _UC_FULL + vals if not (v[1] == unit and v[2] == "min_load")]
         base += _ROLLING
-        chain, fixture, entities = _chain(LH2, "lh2_three_region"), LH2, ents
+        chain, fixture, entities = scenario_chain(LH2, "lh2_three_region"), LH2, ents
     shaped = [["unit", unit, "min_load", b64(min_load) if shape == "constant" else _tmap_const(min_load, hours)],
               ["unit", unit, "availability", b64(avail) if shape == "constant" else _tmap_const(avail, hours)]]
     url, scen = make_db(tmp_path_factory, alt=alt, values=base + shaped, base_chain=chain, entities=entities,
@@ -1143,4 +1133,4 @@ def test_constant_and_equivalent_map_give_the_same_coarse_lp(tmp_path_factory, c
         a, b = const[name].flex_data, mapped[name].flex_data
         if not is_realization(name):
             assert unit in _coarse_procs(a) and unit in _coarse_procs(b), name
-        _same_lp(a, b)
+        assert_same_lp(a, b)

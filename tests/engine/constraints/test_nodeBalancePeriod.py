@@ -41,7 +41,7 @@ from polar_high import Param, Problem
 from flextool.engine import build_flextool
 from flextool.engine.preprocess.flex_data import FlexData
 
-from .conftest import solver_options
+from .conftest import _solve, solver_options
 
 
 # Per-step inflow on the period node (negative = demand draw).  The two
@@ -50,13 +50,6 @@ from .conftest import solver_options
 _DEMAND_T01 = -3.0
 _DEMAND_T02 = -10.0
 _PERIOD_DRAW = -(_DEMAND_T01 + _DEMAND_T02)  # 13.0
-
-
-def _solve(data: FlexData) -> tuple[Problem, "Any"]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
 
 
 def _period_node_data(flow_cap: float, penalty: float = 1e6) -> FlexData:

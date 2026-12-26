@@ -28,26 +28,17 @@ process):
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 
 import polars as pl
 import pytest
 
-from polar_high import Param, Problem
-from flextool.engine import build_flextool
+from polar_high import Param
 from flextool.engine.model._pdt_join import compute_nodeBalance_dt
 
 from tests.engine._cohort_frames import cohort_fields
 from tests.engine._lp_rows import row_bounds
 
-from .conftest import solver_options
-
-
-def _solve(data) -> tuple[Problem, Any]:
-    pb = Problem()
-    build_flextool(pb, data)
-    sol = pb.solve(options=solver_options())
-    return pb, sol
+from .conftest import _solve
 
 
 # ---------------------------------------------------------------------------
