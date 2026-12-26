@@ -414,15 +414,30 @@ def test_period_hours_find_by_time_what_an_earlier_solve_realized():
     realizes = {"s1": {"p"}, "s2_0": set(), "s2_1": set(), "s3": {"p"}}
     hours = period_hours(list(windows), complete, windows, {"s1": windows["s1"], "s2": windows["s2_0"],
                                                             "s3": windows["s3"]}.__getitem__,
-                         windows, realizes, _hourly_span, {}, complete)
+                         windows, realizes, _hourly_span, {}, {})
     assert {s: rows["p"] for s, rows in hours.items()} == {
         "s1": PeriodHours(run=4.0, before=0.0, window=1.0, length=1.0, left=1.0, planned=0.0, realizes=True,
-                          again=False, passed=False, receded=False),
+                          again=False, passed=False, receded=False, final=False),
         "s2_0": PeriodHours(run=4.0, before=1.0, window=4.0, length=4.0, left=2.0, planned=0.0, realizes=False,
-                            again=True, passed=False, receded=False),
+                            again=True, passed=False, receded=False, final=False),
         "s2_1": PeriodHours(run=4.0, before=1.0, window=2.0, length=4.0, left=2.0, planned=0.0, realizes=False,
-                            again=False, passed=False, receded=False),
+                            again=False, passed=False, receded=False, final=False),
         "s3": PeriodHours(run=4.0, before=1.0, window=3.0, length=3.0, left=3.0, planned=0.0, realizes=True,
-                          again=False, passed=False, receded=False)}
+                          again=False, passed=False, receded=False, final=True)}
     assert {s: share_reached(rows["p"]) for s, rows in hours.items()} == {
         "s1": (0.25, 1.0), "s2_0": (0.25, 0.0), "s2_1": (1.0, 1.5), "s3": (1.0, 1.0)}
+
+
+def test_period_hours_know_who_realizes_last_and_which_roll_looks_less_far_ahead():
+    """p of 4 h: ``up`` contains the rolls d_0 (t1, t2) and d_1 (t3, t4), which realize it.  ``up`` is the last one too, as
+    they carry out its plan; d_0 is not.  Before them the rolls a_0 (t1..t4) and a_1 (t3, t4) only look at p: a_1 reaches half
+    of it, less than a_0; d_0 reaches half of it too, less than a_0 and ``up``, but no roll of its own solve reached more."""
+    windows = {"a_0": {"p": _window(1, 4)}, "a_1": {"p": _window(3, 4)}, "up": {"p": _window(1, 4)},
+               "d_0": {"p": _window(1, 2)}, "d_1": {"p": _window(3, 4)}}
+    complete = {"a_0": "a", "a_1": "a", "up": "up", "d_0": "d", "d_1": "d"}
+    realizes = {"a_0": set(), "a_1": set(), "up": set(), "d_0": {"p"}, "d_1": {"p"}}
+    hours = period_hours(list(windows), complete, windows, lambda _solve: {"p": _window(1, 4)}, windows, realizes, _hourly_span,
+                         {}, {"d_0": "up", "d_1": "up"})
+    assert {s: (share_reached(rows["p"])[0], rows["p"].passed, rows["p"].receded, rows["p"].final) for s, rows in hours.items()} == {
+        "a_0": (1.0, False, False, False), "a_1": (0.5, True, True, False), "up": (1.0, False, False, True),
+        "d_0": (0.5, True, False, False), "d_1": (1.0, False, False, True)}

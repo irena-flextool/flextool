@@ -60,8 +60,13 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   an earlier solve has realized no longer counts its own plan there.  Before, in releases 4.7.1 to 4.8.1, such a run could
   emit more than the cap or had to stay well below it, and `fee_above_co2_max_total` was settled on too few tonnes.  With
   `co2_max_nested_method` *cap_from_upper_level* (4.8.0, 4.8.1) a finished period could be emitted twice.
-  - Affected: runs with this cap in which two or more solves follow each other.  One solve, single or rolling, alone or
-    under one upper solve, keeps its results.
+  - Affected: runs with this cap in which two or more solves follow each other, and two kinds of runs of one solve:
+    - a market design: its real-time stage may now emit what the day-ahead stage planned.  Before, it could get less and
+      leave demand unserved;
+    - a stochastic solve that realizes only some of its periods, with a fee: the fee is settled against the part of the cap
+      that belongs to the realized time.  Before, it was settled against the whole cap, so often nothing was paid.
+
+    Any other single or rolling solve, alone or under one upper solve, keeps its results.
   - Solves that hold only some of the scenario's periods no longer stop the run.  They share the cap by
     `years_represented`, what one solve leaves unused moves on to the next, and the run log says which part each solve may
     use at most (W-0408).  A solve that must emit more than its part has no solution: give the cap per period, a new form,
@@ -116,6 +121,9 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
   message says what to do: buy the commodity in one region, or solve without Benders decomposition.  A ladder whose tiers
   are all unlimited no longer stops the run.
+- **`co2_max_total` no longer stops a roll when the rolls before it have used up the cap** (releases 4.2.0 to 4.8.1: "infeasible").
+  It happened in large systems, where the rounding of the solver left a limit just below 0 tonnes, and in a rolling solve that
+  goes on over a period which it does not realize: its last rolls look less far ahead and got a limit below 0.
 - **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
   documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
   was not affected.

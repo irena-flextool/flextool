@@ -408,13 +408,12 @@ def native_run_model(state, solver) -> int:
     # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
     # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
     _run_solve_periods = run_solve_periods(all_solves, _sub_solve_periods, complete_solve)
-    _instance_of = {s: (complete_solve.get(s, s), parent_roll.get(s)) for s in all_solves}
     _period_hours = period_hours(
         all_solves, complete_solve, _sub_solve_windows,
         lambda cs: get_active_time(cs, state.solve.timesets_used_by_solves, state.timeline.timeset_durations,
                                    state.timeline.timelines, state.timeline.timesets__timeline),
         realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
-        _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls), _instance_of,
+        _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls), parent_roll,
     ) if has_total_over_the_run(getattr(state, "cascade_input_provider", None)) else {}
 
     # Investment-period overlap: a period's investments should be
@@ -642,6 +641,7 @@ def native_run_model(state, solver) -> int:
     # and where the model starts (the first step of the run: an explicit fix_start applies there).
     storage_solve_at_solve_end = _carry_routing.reaches_solve_end(
         all_solves, active_time_lists, period__branch_lists, parent_roll=parent_roll, **_time_args)
+    _instance_of = {s: (complete_solve.get(s, s), parent_roll.get(s)) for s in all_solves}
     _instance_at_model_end: dict = {}
     for _s, _at_end in zip(all_solves, storage_solve_at_model_end):
         _instance_at_model_end[_instance_of[_s]] = _instance_at_model_end.get(_instance_of[_s], False) or _at_end

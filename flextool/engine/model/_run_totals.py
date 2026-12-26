@@ -57,6 +57,7 @@ class RunTotal(NamedTuple):
     key: tuple[str, ...]
     last: str                   # it is the total up to the end of this period
     leaf: str                   # the scenario path; "" without recourse
+    total: float                # what may be used from the start of the run
     allowed: float              # the part of it that belongs to the time reached so far
     periods: tuple[str, ...]    # the periods of the run up to *last*, in the order of time
     counted: bool               # a period of this solve whose amounts count lies in them
@@ -104,7 +105,7 @@ def run_totals(d, totals: Mapping[tuple[str, ...], Mapping[str, float]], order: 
             allowed, before, start, used = 0.0, 0.0, 0, realized.get(key, {})
             for (k, total), share in zip(limits, stretch_shares([k for k, _q in limits], names, years, reached)):
                 allowed += (total - before) * share
-                out.append(RunTotal(key, names[k], leaf, allowed, tuple(names[:k + 1]), any(j <= k for j in held),
+                out.append(RunTotal(key, names[k], leaf, total, allowed, tuple(names[:k + 1]), any(j <= k for j in held),
                                     any(j in held or names[j] in used for j in range(start, k + 1))))
                 before, start = total, k + 1
     return out

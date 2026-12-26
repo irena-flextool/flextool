@@ -42,6 +42,10 @@ B.  *Shares by years.*
        17 520.  The roll of all p2 has 4 380 left, 1/3.  The last one holds half of p2: 3.5 of 5 years, 15 330 − 17 520 < 0:
        nothing, not "no solution" (as 4.8.1).  ``s2`` realizes p2, 1/3.  The same with a removal that costs 35 a tonne, more than
        the 30 that a tonne of the cap saves, and only in the first hour of p2.
+    10. 50 GW in every hour, 5 years each, so a tonne of p1 stands for 10 950: a cap of 1.1 Gt is 100 456.6 MWh, which ``s1``
+       {p1, p2, p3} burns in p1, where a tonne saves most.  Nothing is left for s2 {p2, p3} and s3 {p3}.  The solver keeps the
+       row of s1 to its tolerance: a few kilograms of the 1.1 Gt more are no debt.  The same with a
+       removal (35 CUR/t, in p1 only) and 1 Gt, where it is half a tonne.
 C.  *Solves that realize the plan of another one* reach as far as that plan.  A stochastic solve of p1 and p2 with forecasts
     from its first step (realized wind 0): the realization of p1 has all, 4; ``s2`` {p2} then 1/3.  A realization solve that rolls (2 h) with its
     stochastic solve (2 h / 6 h, realized wind 0): 2, 2, then 4 380 → 1/3.  The same for the real-time stage of a market design.
@@ -59,6 +63,10 @@ D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net
        first hour of p3.  Then +1 and −1: in all 17 520.
     4. Cap 0, p1 only: rolls 1 h / 2 h under an upper solve, which looks further ahead than all of them; demand in the first
        hour, removal in the second only.  +1, −1, 0, 0.  (If a roll's own debt were forgiven, the last roll had no solution.)
+    5. D2's cap and demand, removal in p2 and p3.  s1 {p1, p2, p3} emits 8 (35 040) and plans the removal; ``s2`` {p2} is the last
+       solve, p3 is never solved.  It does not reach as far as s1, but nobody can pay after it: 17 520 are due.  Coal 2, removal
+       2 + 17 520 / 13 140 = 10/3.  Without s2 the run ends with 35 040 t, and the log says so.
+    6. A cap for net removal, −8 760, p1 only, no demand, rolls of 1 h under an upper solve: a quarter in each, 0.5 t.
 E.  *Fee* above the cap, settled once from what was emitted.
     1. A2's solves with s2's own p1, fee 5: coal throughout, 17 520 + 26 280 = 43 800: 21 900 t above the cap, 109 500 CUR, by
        years 8 760 t on p1 and 13 140 t on p2.  (4.8.1: 13 140 t, 65 700 CUR.)
@@ -72,7 +80,11 @@ E.  *Fee* above the cap, settled once from what was emitted.
        of the ladder on top of the plan: 2.5.)  4 380 t, 21 900 CUR.
     6. The solves of A5, a ladder 25 up to 13 140 t, demand in p2 in the first hour only, rolls of 1 h there: u2 plans 1/3 in p2
        and nothing above the cap.  The first roll burns 1/3 and pays nothing: it goes on in the ladder where the plan ended, at its start.
-    7. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
+    7. B2's solves, ``clean`` 60 / 30 / 25, totals 8 760 / 21 900 / 43 800, a ladder 5 up to 4 380 t that ends.  s1 has the whole
+       ladder: 13 140 t, 3 in p1.  At s2 the ladder of the time reached is 5/8 · 4 380 = 2 737.5 t, less than what s1 used of it
+       above the total of p1; that total is over and stops nobody.  s2: 21 900 + 2 737.5 − 13 140 → 0.875; s3: 43 800 + 4 380 −
+       24 637.5 = 23 542.5 → 1.791667.  4 380 t, 21 900 CUR.
+    8. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
 F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.
 G.  *A total per period*, from the start of the model to the end of the period.
     1. p1 8 760, p2 21 900: 2 in p1, (21 900 − 8 760) / 13 140 = 1 in p2; (20 + 80) · 4 380 + (10 + 30) · 13 140 = 963 600 CUR, in one
@@ -322,6 +334,18 @@ def test_a_solve_whose_share_is_too_small_names_the_cap(tmp_path):
         _coal(spec(lad.CHAIN), tmp_path / "two")
 
 
+@pytest.mark.parametrize("cap, removal", [(1.1e9, None), (1e9, (35.0, {1: 1.0}))])
+def test_what_the_solver_rounds_is_no_debt_in_a_large_system(tmp_path, cap, removal):
+    solves = [AHEAD_THEN_ONE_EACH[0], ("s2", ["p2", "p3"], {"realized_periods": b64(["p2"])}), ("s3", ["p3"], {})]
+    spec = _model(cap, removal=removal, solves=solves, demand=dict.fromkeys(range(1, 9), 50000.0),
+                  **{**P3, "years": dict.fromkeys(P3["years"], 5.0)})
+    spec["parameter_values"] = [[*v[:3], b64(1e6), v[4]] if v[0] == "unit" and v[2] == "existing" else v
+                                for v in spec["parameter_values"]]
+    s1, s2, s3 = ({p: mwh * 1e6 / 10.0 for p, mwh in coal.items()} for coal in _coal(spec, tmp_path))   # units of 1e6 MW, not 10
+    assert s1 == {"p1": pytest.approx(cap / 10950.0, rel=1e-8), "p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}
+    assert (s2, s3) == ({"p2": pytest.approx(0.0, abs=1e-3), "p3": pytest.approx(0.0, abs=1e-3)}, {"p3": pytest.approx(0.0, abs=1e-3)})
+
+
 # ---------------------------------------------------------------------------
 # C. Solves that realize the plan of another one
 
@@ -393,6 +417,33 @@ def test_the_rolls_of_a_solve_keep_their_own_debt(tmp_path):
         pytest.approx(x, abs=1e-7) for x in ((1.0, 1.0), (0.0, 1.0), (0.0, 0.0), (0.0, 0.0))]
 
 
+def test_the_last_solve_owes_what_is_above_the_cap_though_it_does_not_reach_as_far_as_the_first(tmp_path, caplog):
+    def run(solves: list, folder) -> list:
+        return list(lad._run(_model(17520.0, solves=solves, demand=dict.fromkeys(range(1, 5), 2.0),
+                                    removal=(2.0, dict.fromkeys(range(5, 9), 4.0)), **P3), folder).values())
+
+    def above() -> list[str]:
+        return [r.getMessage() for r in caplog.records if "W-0655" in r.getMessage()]
+
+    _s1, s2 = run(AHEAD_THEN_ONE_EACH[:2], tmp_path / "two")
+    assert (_mwh(s2), _mwh(s2, "dac")) == (_approx({"p2": 2.0}), _approx({"p2": 10.0 / 3.0}))
+    assert above() == []
+    (s1,) = run(AHEAD_THEN_ONE_EACH[:1], tmp_path / "one")
+    assert _mwh(s1)["p1"] == pytest.approx(8.0, abs=1e-7)
+    (line,) = above()
+    assert "emissions above co2_max_total: 35,040 t CO2 by the end of p3, limit 17,520 t ('co2g')" in line
+
+
+def test_a_cap_for_net_removal_is_shared_over_time(tmp_path):
+    each_hour = {**lad.ROLLING, "rolling_solve_jump": b64(1.0), "rolling_solve_horizon": b64(1.0)}
+    solves = [("up", ["p1"], {"realized_periods": None, "_contains": ["st"]}), ("st", ["p1"], each_hour)]
+    spec = _model(-8760.0, periods={"p1": (1, 4)}, years={"p1": 2.0}, clean={"p1": 40.0}, solves=solves,
+                  demand=dict.fromkeys(range(1, 5), 0.0), removal=(5.0, dict.fromkeys(range(1, 5), 1.0)))
+    up, *rolls = lad._run(spec, tmp_path).values()
+    assert _mwh(up, "dac") == _approx({"p1": 2.0})
+    assert [_mwh(roll, "dac") for roll in rolls] == [_approx({"p1": 0.5})] * 4
+
+
 # ---------------------------------------------------------------------------
 # E. The fee, F. the price
 
@@ -425,6 +476,15 @@ def test_the_rolls_below_a_plan_within_the_cap_burn_what_it_planned(tmp_path):
     *_, first, second = _coal(_model(CAP, nested=True, fee=[("t1", 25.0, 13140.0)], demand={6: 0.0}, solves=solves), tmp_path)
     assert (first, second) == (_approx({"p2": THIRD}), _approx({"p2": 0.0}))
     assert sum(tonnes for tonnes, _cost in _settled(tmp_path).values()) == pytest.approx(0.0, abs=1e-3)
+
+
+def test_a_fee_ladder_that_a_look_ahead_has_used_does_not_stop_a_later_solve(tmp_path):
+    spec = _model({"p1": 8760.0, "p2": 21900.0, "p3": 43800.0}, fee=[("t1", 5.0, 4380.0)], solves=AHEAD_THEN_ONE_EACH,
+                  **{**P3, "clean": {"p1": 60.0, "p2": 30.0, "p3": 25.0}})
+    s1, s2, s3 = _coal(spec, tmp_path)
+    assert (s1["p1"], s2, s3) == (pytest.approx(3.0, abs=1e-7), _approx({"p2": 0.875}), _approx({"p3": 23542.5 / 13140.0}))
+    settled = _settled(tmp_path)
+    assert [sum(column) for column in zip(*settled.values())] == pytest.approx([4380.0, 21900.0])
 
 
 def test_a_run_that_ends_early_is_settled_against_the_years_it_realized(tmp_path):

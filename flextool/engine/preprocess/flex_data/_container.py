@@ -852,9 +852,9 @@ class FlexData:
     # ─── The periods of the run (limits that are a total over them: model/_run_totals) ─────
     # Every period, whether or not this solve holds it: the years it represents, the share of its hours reached by this
     # solve and the earlier ones, what this solve's own amounts there count for (1; 0 where it holds realized hours again;
-    # less in a period that others have begun), and whether an earlier solve, or an earlier roll of this one, looked further
-    # ahead in it (_period_reach.run_periods_reached).  None in a run without such a limit.
-    run_periods: pl.DataFrame | None = None                      # (d, years, reached, weight, passed, receded)
+    # less in a period that others have begun), whether an earlier solve, or an earlier roll of this one, looked further
+    # ahead in it, and whether nobody after this solve realizes hours of it (_period_reach.run_periods_reached).  None in a run without such a limit.
+    run_periods: pl.DataFrame | None = None                      # (d, years, reached, weight, passed, receded, final)
 
     # ─── Stochastic / multi-branch operational data ──────────────────────
     # All fields populated only when the active solve actually runs a

@@ -362,6 +362,42 @@ def run_solve_periods(all_solves: Sequence[str], sub_solve_periods: Mapping[str,
     return {cs: list(periods) for cs, periods in held.items()}
 
 
+def _last_realized(all_solves: Sequence[str], realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+                   realized_periods_by_solve: Mapping[str, Collection[str]], plans: Mapping[str, Sequence[str]],
+                   parent: Mapping[str, "str | None"]) -> Callable[[str, str], bool]:
+    """``(sub-solve, period) → bool``: no later sub-solve realizes an hour of the period, but for those that carry out the plan
+    of this one: the sub-solves that it contains and those that realize its plan (*plans*, *parent*: :func:`period_hours`)."""
+    position = {solve: k for k, solve in enumerate(all_solves)}
+    realizers: dict[str, list[str]] = {}
+    for solve in all_solves:
+        for p, steps in realized_time_lists.get(solve, {}).items():
+            if steps and p in realized_periods_by_solve.get(solve, ()):
+                realizers.setdefault(p, []).append(solve)
+    planned_by: dict[str, set[str]] = {}
+
+    def planners(solve: str) -> set[str]:
+        if solve not in planned_by:
+            found, open_ = set(), [solve]
+            while open_:
+                one = open_.pop()
+                for upper in (*plans.get(one, ()), parent.get(one)):
+                    if upper is not None and upper not in found:
+                        found.add(upper)
+                        open_.append(upper)
+            planned_by[solve] = found
+        return planned_by[solve]
+
+    def last(solve: str, period: str) -> bool:
+        for later in reversed(realizers.get(period, ())):
+            if position[later] <= position[solve]:
+                return True
+            if solve not in planners(later):
+                return False
+        return True
+
+    return last
+
+
 def period_hours(
     all_solves: Sequence[str],
     complete_solve: Mapping[str, str],
@@ -371,7 +407,7 @@ def period_hours(
     realized_periods_by_solve: Mapping[str, Collection[str]],
     span: Span,
     plans: Mapping[str, Sequence[str]],
-    instance: Mapping[str, object],
+    parent: Mapping[str, "str | None"],
 ) -> dict[str, dict[str, PeriodHours]]:
     """``{sub-solve: {period: PeriodHours}}`` for every period that a solve of the run holds, sub-solves in run order.
 
@@ -379,8 +415,8 @@ def period_hours(
     forecast; *complete_time_list*: those of a complete solve.  Call it on the resolved *realized_time_lists*
     (:func:`resolve_realized_dispatch_overlap`): each hour is then realized once.  Steps compare by time (*span*), so a
     solve with aggregated steps holds again what an hourly solve realized; a step *span* cannot place, by its name.
-    *plans* ``{sub-solve: the earlier sub-solves whose plan it realizes}`` (``_realization.plans_realized``); *instance*
-    ``{sub-solve: its solve instance}``, the same for the rolls of one solve."""
+    *plans* ``{sub-solve: the earlier sub-solves whose plan it realizes}`` (``_realization.plans_realized``); *parent*
+    ``{sub-solve: the sub-solve that contains it}``."""
     placed: dict[tuple, frozenset] = {}
 
     def cells(period: str, step: Any) -> frozenset:
@@ -406,7 +442,8 @@ def period_hours(
     before = dict.fromkeys(periods, 0.0)
     # The largest part of the period that a sub-solve has reached so far, and that one of each solve instance has.
     farthest = dict.fromkeys(periods, 0.0)
-    farthest_own: dict[tuple[object, str], float] = {}
+    farthest_own: dict[tuple[str, "str | None", str], float] = {}
+    final = _last_realized(all_solves, realized_time_lists, realized_periods_by_solve, plans, parent)
     # The steps of each complete solve that no sub-solve has realized yet, and the hours of all of them.
     unrealized: dict[str, dict[str, list[Any]]] = {}
     complete: dict[str, dict[str, float]] = {}
@@ -429,12 +466,13 @@ def period_hours(
                 run=run[p], before=before[p], window=hours(held), length=length, left=left,
                 planned=max((share_reached(out[plan][p])[0] for plan in plans.get(solve, ())), default=0.0),
                 realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held), passed=False,
-                receded=False)
+                receded=False, final=final(solve, p))
             reached = share_reached(rows[p])[0]
-            by_own = farthest_own.get((instance[solve], p), 0.0)
+            instance = (cs, parent.get(solve), p)
+            by_own = farthest_own.get(instance, 0.0)
             rows[p] = rows[p]._replace(passed=reached < farthest[p] - _REACH_TOL, receded=reached < by_own - _REACH_TOL)
             farthest[p] = max(farthest[p], reached)
-            farthest_own[instance[solve], p] = max(by_own, reached)
+            farthest_own[instance] = max(by_own, reached)
         for p, steps in realized_time_lists.get(solve, {}).items():
             if p in realized_periods_by_solve.get(solve, ()):
                 done[p].update(*(cells(p, step) for step in steps))

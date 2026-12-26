@@ -1,6 +1,7 @@
 """The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22): what a solve reads of the CO2 its chain
 already realized (``load_co2_rolling_carry``; the consumers are ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` and
-``co2_total_rows``) and the totals of ``co2_max_total`` on the periods of the run (``co2_totals_over_run``).
+``co2_total_limits``), the totals of ``co2_max_total`` on the periods of the run (``co2_totals_over_run``) and the warning when
+the run ends above one (``warn_total_exceeded``).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
 hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  How far
@@ -8,6 +9,9 @@ the run has got in each period, and what a period that earlier solves have reali
 ``run_periods`` (``_period_reach``), the same for the cumulative price ladder.
 """
 from __future__ import annotations
+
+import math
+from collections.abc import Collection
 
 import polars as pl
 from polar_high import Param
@@ -96,6 +100,38 @@ def co2_totals_over_run(flex_data, provider) -> None:
     flex_data.co2_period_order = pl.DataFrame(order, schema={"g": pl.Utf8, "d": pl.Utf8}, orient="row")
     flex_data.p_co2_max_total = Param(("g", "d"), pl.DataFrame(
         totals, schema={"g": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}, orient="row"))
+
+
+def warn_total_exceeded(flex_data, emitted: "pl.DataFrame | None", realizes: Collection[str]) -> None:
+    """The warning W-0655 for a group that is above its ``co2_max_total``, and above what a fee ladder that ends covers, when
+    nobody can change it any more: after the last sub-solve that realizes something up to the end of the total.  *emitted*: the
+    running total ``co2`` after this sub-solve (``solve._realized_timeline.TOTALS``); *realizes*: the periods of which this
+    sub-solve realizes hours."""
+    cap, order, run = flex_data.p_co2_max_total, flex_data.co2_period_order, flex_data.run_periods
+    if cap is None or order is None or run is None or emitted is None:
+        return
+    final = set(run.filter(pl.col("final"))["d"].cast(pl.Utf8))
+    fee = flex_data.p_co2_fee_above_max_total_quantity
+    ladder = {} if fee is None else dict(fee.frame.group_by(pl.col("g").cast(pl.Utf8)).agg(pl.col("value").sum()).iter_rows())
+    tonnes = {(g, d): value for g, d, value in emitted.select(pl.col("group", "period").cast(pl.Utf8), "represented").iter_rows()}
+    names: dict[str, list[str]] = {}
+    for g, d in order.select(pl.col("g", "d").cast(pl.Utf8)).iter_rows():
+        names.setdefault(g, []).append(d)
+    for g, last, total in cap.frame.select(pl.col("g", "d").cast(pl.Utf8), "value").sort("g", "d").iter_rows():
+        limit = total + ladder.get(g, 0.0)
+        periods = names[g][:names[g].index(last) + 1] if last in names.get(g, ()) else []
+        if math.isinf(limit) or not final.issuperset(periods) or not set(periods) & set(realizes):
+            continue
+        used = [tonnes.get((g, d)) or 0.0 for d in periods]
+        # Ten times the rounding of the solver that the rows of the cap leave out of account.
+        if sum(used) - limit > 1e-6 * max(abs(limit), sum(map(abs, used))):
+            from flextool import run_warnings
+
+            run_warnings.warn_grouped("W-0655", [g], tonnes=_tonnes(sum(used)), period=last, limit=_tonnes(limit))
+
+
+def _tonnes(value: float) -> str:
+    return f"{value:,.0f}" if abs(value) >= 1000.0 else f"{value:.4g}"
 
 
 def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None, Param | None]":
