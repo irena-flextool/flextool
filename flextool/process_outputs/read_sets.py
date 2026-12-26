@@ -255,6 +255,26 @@ def _startup_co2_emission_pieces(flex_data: "FlexData") -> list[pl.DataFrame]:
                        pl.col("n").cast(pl.Utf8).alias("node"))]
 
 
+def _reverse_flow_pieces(flex_data: "FlexData", attrs: Sequence[tuple[str, str]],
+                         commodities: "list[str] | None" = None) -> list[pl.DataFrame]:
+    """``(process, commodity, node)`` rows of the one-variable connections in the flow frames *attrs* (of *commodities*
+    only, when given): their one arc carries both directions, so a connection that gives to a CO2 node also takes
+    from it, and the other way round."""
+    one_variable = getattr(flex_data, "process_source_sink_2way_1var", None)
+    if one_variable is None or one_variable.height == 0:
+        return []
+    connections = one_variable["p"].cast(pl.Utf8).unique()
+    out = []
+    for field_name, node_col in attrs:
+        fr = getattr(flex_data, field_name, None)
+        if fr is None or fr.height == 0:
+            continue
+        rows = fr.select(process=pl.col("p").cast(pl.Utf8), commodity=pl.col("c").cast(pl.Utf8),
+                         node=pl.col(node_col).cast(pl.Utf8)).filter(pl.col("process").is_in(connections.implode()))
+        out.append(rows if commodities is None else rows.filter(pl.col("commodity").is_in(commodities)))
+    return out
+
+
 def _process_commodity_node_from_flex(
     flex_data: "FlexData",
     *,
@@ -1133,14 +1153,15 @@ def read_sets(
     # rows for every co2_content commodity consumed, even when no group
     # prices or caps it — ``_CO2_EMISSION_FLOW_ATTRS`` alone is empty in
     # that case and under-reports emissions as 0 (#see read_sets diagnosis).
-    _co2_phys_pc_n = _physical_co2_emission_pieces(flex_data) + _startup_co2_emission_pieces(flex_data)
+    _co2_phys_pc_n = (_physical_co2_emission_pieces(flex_data) + _startup_co2_emission_pieces(flex_data)
+                      + _reverse_flow_pieces(flex_data, (("flow_to_commodity", "sink"),), _co2_content_commodities(flex_data)))
     s.process__commodity__node_co2 = _process_commodity_node_from_flex(
         flex_data, attrs=_CO2_EMISSION_FLOW_ATTRS, extra_pieces=_co2_phys_pc_n,
     )
     # (#19, Q14; c18a) Removal-credit set, sibling of the emission-side set
     # above but keyed by the crediting process and its SINK node.
     s.process__commodity__node_co2_removal = _process_commodity_node_from_flex(
-        flex_data, attrs=_CO2_REMOVAL_FLOW_ATTRS,
+        flex_data, attrs=_CO2_REMOVAL_FLOW_ATTRS, extra_pieces=_reverse_flow_pieces(flex_data, _CO2_EMISSION_FLOW_ATTRS),
     )
     s.group_co2_price = pd.Index([], name="group", dtype="object")
     s.group_co2_limit = pd.Index([], name="group", dtype="object")

@@ -95,7 +95,8 @@ def _prepare(b: _Build) -> None:
     # flow at all) — widen the flag so that case still activates the price
     # term; _obj_co2_price guards each side independently.
     # A start-up draw (process_startup_node) is a fuel draw that is not a flow: a group whose only emitter is a
-    # start-up draw still has its CO2 price term and caps.
+    # start-up draw still has its CO2 price term and caps.  So has one whose only emitter is the reverse flow of a
+    # one-variable connection: the loader keeps the removal arcs of a cap without another emitter only then.
     b.has_online_lin = _has_rows(d.process_online_linear)
     b.has_online_int = _has_rows(d.process_online_integer)
     b.has_online = b.has_online_lin or b.has_online_int
@@ -106,12 +107,13 @@ def _prepare(b: _Build) -> None:
                         or (b.has_startup_draw and _has_rows(getattr(d, "startup_from_co2_priced", None))))
     b.has_co2_cap_eff = _has_rows(d.flow_from_co2_capped)
     b.has_co2_cap_noEff = _has_rows(getattr(d, "flow_from_co2_capped_noEff", None))
-    b.has_co2_cap = (b.has_co2_cap_eff or b.has_co2_cap_noEff
+    b.has_co2_cap = (b.has_co2_cap_eff or b.has_co2_cap_noEff or _has_rows(getattr(d, "flow_to_co2_capped", None))
                      or (b.has_startup_draw and _has_rows(getattr(d, "startup_from_co2_capped", None))))
     b.has_co2_cap_total_eff = _has_rows(getattr(d, "flow_from_co2_capped_total", None))
     b.has_co2_cap_total_noEff = _has_rows(
         getattr(d, "flow_from_co2_capped_total_noEff", None))
     b.has_co2_cap_total = (b.has_co2_cap_total_eff or b.has_co2_cap_total_noEff
+                           or _has_rows(getattr(d, "flow_to_co2_capped_total", None))
                            or (b.has_startup_draw
                                and _has_rows(getattr(d, "startup_from_co2_capped_total", None))))
     b.has_user_cstr = any(_has_rows(x) for x in (d.cdt_eq, d.cdt_le, d.cdt_ge))

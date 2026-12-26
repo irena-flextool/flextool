@@ -2,7 +2,7 @@ import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
 from flextool.process_outputs._solver_noise import snap_within
-from flextool.process_outputs.calc_capacity_flows import flows_with_startup
+from flextool.process_outputs.calc_capacity_flows import flows_by_direction, flows_with_startup
 
 
 def _agg_period_or_empty(df: pd.DataFrame, realized_periods, period_level: str = 'period') -> pd.DataFrame:
@@ -279,9 +279,10 @@ def compute_costs(par, s, v, r) -> None:
     ]
     # The energy taken from a commodity node: the flows and the start-up input draws (startup_input_method), as
     # the LP's commodity_cost_* terms; a draw is MWh per start-up, its MW-average × step_duration (as a flow).
-    taken = flows_with_startup(r)
+    flows = flows_by_direction(r, s)
+    taken = flows_with_startup(r, flows)
     flow_from_commodity_node = taken[taken.columns[taken.columns.get_level_values(level=1).isin(commodity_node.get_level_values(level=1))]]
-    flow_to_commodity_node = r.flow_dt[r.flow_dt.columns[r.flow_dt.columns.get_level_values(level=2).isin(commodity_node.get_level_values(level=1))]]
+    flow_to_commodity_node = flows[flows.columns[flows.columns.get_level_values(level=2).isin(commodity_node.get_level_values(level=1))]]
 
     # Per-step scaling factor: step_duration × timestep_weight.  Used by all
     # per-(d, t) cost terms below to match the objective in flextool.mod.
@@ -335,7 +336,7 @@ def compute_costs(par, s, v, r) -> None:
         ladder_cost_dt.index = share.index
         ladder_cost_dt = ladder_cost_dt.mul(share, axis=0)
         r.cost_commodity_dt = r.cost_commodity_dt.add(ladder_cost_dt, fill_value=0.0)
-        ladder_process_dt = _ladder_cost_by_process(ladder_cost_node_d, taken, r.flow_dt, step_x_rp, share)
+        ladder_process_dt = _ladder_cost_by_process(ladder_cost_node_d, taken, flows, step_x_rp, share)
 
 
     # --- Per-process commodity (fuel) buy & sales (additive output layer) ---
@@ -383,7 +384,7 @@ def compute_costs(par, s, v, r) -> None:
     # emitting process's column -- correct, since results.md's per-process
     # CO2 cost attributes a removal flow's credit to the process that
     # delivers it, not to whichever process happens to emit at that node.
-    flow_into_cols = r.flow_dt.columns.copy()
+    flow_into_cols = flows.columns.copy()
     flow_into_cols.names = ['process', 'source', 'node']
     flow_into_cols = s.process__commodity__node_co2_removal.join(flow_into_cols)
     flow_into_cols = flow_into_cols[~flow_into_cols.get_level_values('source').isna()]
@@ -393,7 +394,7 @@ def compute_costs(par, s, v, r) -> None:
     flow_outof_node.columns.names = ['process', 'node', 'sink']
     flow_outof_node.columns = flow_outof_node.columns.join(flow_outof_cols)
 
-    flow_into_node = r.flow_dt[flow_into_cols.droplevel('commodity')]
+    flow_into_node = flows[flow_into_cols.droplevel('commodity')]
     flow_into_node.columns.names = ['process', 'source', 'node']
     flow_into_node.columns = flow_into_node.columns.join(flow_into_cols)
 
@@ -401,10 +402,11 @@ def compute_costs(par, s, v, r) -> None:
     flow_outof_node_grouped = flow_outof_node.T.groupby(level=[0, 1, 3]).sum().T
 
     # Within the floors of its flows the net flow is 0 (_solver_noise).
-    taken_floor = flows_with_startup(r, floor=True)
+    floors = flows_by_direction(r, s, floor=True)
+    taken_floor = flows_with_startup(r, floors, floor=True)
     floor_outof = taken_floor[flow_outof_cols.droplevel('commodity')]
     floor_outof.columns = flow_outof_node.columns
-    floor_into = r.flow_floor_dt[flow_into_cols.droplevel('commodity')]
+    floor_into = floors[flow_into_cols.droplevel('commodity')]
     floor_into.columns = flow_into_node.columns
     net_floor = (floor_outof.T.groupby(level=[0, 1, 3]).sum().T
                  .add(floor_into.T.groupby(level=[0, 2, 3]).sum().T, fill_value=0))

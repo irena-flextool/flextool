@@ -55,11 +55,28 @@ def startup_draw_by_node(r) -> pd.DataFrame:
     return draw.T.groupby(level='node').sum().T
 
 
-def flows_with_startup(r, *, floor: bool = False) -> pd.DataFrame:
-    """``r.flow_dt`` with the start-up draws as extra (process, node, ``STARTUP_SINK``) columns: everything a
-    process takes from a node (the commodity cost and the CO2 of the inputs).  ``r.flow_dt`` itself without
-    start-up draws.  With *floor*: their floors (``r.flow_floor_dt``, ``r.startup_draw_floor_dt``)."""
-    flows = r.flow_floor_dt if floor else r.flow_dt
+def flows_by_direction(r, s, *, floor: bool = False) -> pd.DataFrame:
+    """``r.flow_dt`` with the signed flow of each one-variable connection as the two flows that a connection with a variable
+    per direction has: what runs from a to b under (process, a, b), what runs back, as a positive value, under (process, b, a).
+    So a column with a node as its source is what the process takes there, one with it as its sink what it gives.
+    ``r.flow_dt`` itself without such a connection.  With *floor*: the floors (``r.flow_floor_dt``)."""
+    values = r.flow_floor_dt if floor else r.flow_dt
+    one_variable = {p for p, method in getattr(s, 'process_method', ()) if method == 'method_2way_1var_off'}
+    cols = r.flow_dt.columns[r.flow_dt.columns.get_level_values('process').isin(one_variable)]
+    if not len(cols):
+        return values
+    runs_back = r.flow_dt[cols] < 0.0
+    out = values.copy()
+    out[cols] = values[cols].mask(runs_back, 0.0)
+    back = values[cols].abs().where(runs_back, 0.0)
+    back.columns = pd.MultiIndex.from_tuples([(p, b, a) for p, a, b in cols], names=values.columns.names)
+    return pd.concat([out, back], axis=1)
+
+
+def flows_with_startup(r, flows: pd.DataFrame, *, floor: bool = False) -> pd.DataFrame:
+    """*flows* (:func:`flows_by_direction`) with the start-up draws as extra (process, node, ``STARTUP_SINK``) columns:
+    everything a process takes from a node (the commodity cost and the CO2 of the inputs).  *flows* itself without
+    start-up draws.  With *floor*: the floors of the draws (``r.startup_draw_floor_dt``)."""
     draw = getattr(r, 'startup_draw_floor_dt' if floor else 'startup_draw_dt', None)
     if draw is None or draw.empty or len(draw.columns) == 0:
         return flows

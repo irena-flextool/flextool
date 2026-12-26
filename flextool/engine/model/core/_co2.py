@@ -14,6 +14,7 @@ from flextool.engine.model._common import (
     _period_branch_pairs,
     branch_periods_inherit,
     d_period_path,
+    net_flow,
     on_paths,
     path_rows,
     with_share_reached,
@@ -94,10 +95,10 @@ def _eq_co2_max_period(b: _Build) -> None:
     # ─── EQ. ─── co2_max_period ──────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped, t}
-    #     (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
+    #     (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
     #     · co2_content[c]·w[d,t]
     #   + Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_noEff, t} v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w[d,t]
-    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped, t} v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w[d,t]
+    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped, t} net[p,s,k,d,t]·unitsize[p]·co2_content[c]·w[d,t]
     #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped, t} v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]
     #       · co2_content[c]·w[d,t]/step_duration[d,t]   (start-up energy: an event, no step_duration)
     #   ≤ co2_max_period[g,d] · f_d_k[d]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d]
@@ -105,6 +106,7 @@ def _eq_co2_max_period(b: _Build) -> None:
     #      −  co2_cum_realized_tonnes[g,α(d)] / period_share[d])
     #   − f_d_k[d] · Σ_tier vq_co2_max_period[g,tier,d]   on the left, on the (g,d) with fee_above_co2_max_period in d
     #   ∀ (g,d) ∈ group_d_co2_capped;   w = step_duration · timestep_weight / period_share
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #   Q_per[g,d] = P_U[g,d](h) + M_per[g,d]·f_U[d](h): the containing solve U's cumulative planned tonnes of d at
     #     this roll's horizon end h (linear by hours inside a U step), plus U's unused allowance
     #     M_per = max(0, RHS_U[g,d]·period_share_U[d] − P_U[g,d](end of d)) times the share of U's hours of d reached
@@ -130,7 +132,8 @@ def _eq_co2_max_period(b: _Build) -> None:
     # for min_load_efficiency units (linear and integer v_online), the section fuel of the units online.
     # noEff processes take neither slope nor section (applying them would over-count).  The removal term
     # (#19, Q14) subtracts flows into the same group's node(s) — e.g. DAC/BECCS — unsplit, no slope, same
-    # measure as flow_to_co2_priced; it only loosens the cap, never tightens it.
+    # measure as flow_to_co2_priced; it only loosens the cap, but for a one-variable connection: the flow that
+    # it takes from the node (net < 0) emits, and that alone keeps the row.
     # Path rows (split realization roll, d_period_path): the row of a branch period p_f sums the cells of its base
     # period p (the jump) and of p_f (the tail), each at its own w; p has no row.  f_d_k[p_f] counts the jump
     # hours, so the RHS is the path's budget.
@@ -155,7 +158,7 @@ def _eq_co2_max_period(b: _Build) -> None:
         )
     if _has_rows(getattr(d, "flow_to_co2_capped", None)):
         lhs["removal"] = -Sum(
-            Where(v_flow * d.p_unitsize, d.flow_to_co2_capped)
+            Where(net_flow(b, d.flow_to_co2_capped) * d.p_unitsize, d.flow_to_co2_capped)
             * d.p_co2_content
             * d.p_step_duration * d.p_timestep_weight / d.p_period_share,
             over=("p", "source", "sink", "c", "t"),
@@ -221,9 +224,14 @@ def co2_totals(d) -> tuple[dict[tuple[str, ...], dict[str, float]], dict[str, li
 
 
 def _groups_with_removal(d) -> set[str]:
-    """The groups of ``co2_max_total`` whose emissions can be negative: a flow into their commodity nodes, or a commodity with a
-    negative ``co2_content``."""
+    """The groups of ``co2_max_total`` whose emissions can be negative: a flow into their commodity nodes (also the reverse
+    flow of a one-variable connection), or a commodity with a negative ``co2_content``."""
+    from flextool.engine.model.core._prepare import _two_way_one_var_arcs
+
     out = set() if d.flow_to_co2_capped_total is None else set(d.flow_to_co2_capped_total["g"].cast(pl.Utf8))
+    two_way = _two_way_one_var_arcs(d)
+    if two_way is not None and d.flow_from_co2_capped_total is not None:
+        out |= set(join_aligned(d.flow_from_co2_capped_total, two_way, on=["p", "source", "sink"], how="semi")["g"].cast(pl.Utf8))
     negative = d.p_co2_content.frame.filter(pl.col("value") < 0.0) if d.p_co2_content is not None else None
     if negative is not None and negative.height:
         for flows in (d.flow_from_co2_capped_total, d.flow_from_co2_capped_total_noEff):
@@ -335,17 +343,18 @@ def _eq_co2_max_total(b: _Build) -> None:
     # ─── EQ. ─── co2_max_total[_path] ────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_total, d ≤ D (, d ∈ leaf), t}
-    #     (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
+    #     (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])
     #     · co2_content[c]·w_y[d,t]
     #   + Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_total_noEff, d ≤ D (, d ∈ leaf), t}
     #     v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w_y[d,t]
-    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped_total, d ≤ D (, d ∈ leaf), t} v_flow[p,s,k,d,t]·unitsize[p]·co2_content[c]·w_y[d,t]
+    #   − Σ_{(p,s,k,c,g) ∈ flow_to_co2_capped_total, d ≤ D (, d ∈ leaf), t} net[p,s,k,d,t]·unitsize[p]·co2_content[c]·w_y[d,t]
     #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped_total, d ≤ D (, d ∈ leaf), t}
     #     v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]·co2_content[c]·w_y[d,t]/step_duration[d,t]
     #   − F[g] · Σ_tier vq_co2_max_total[_path][g,(leaf),tier]   with fee_above_co2_max_total
     #   ≤ left[g,D] − Σ_{d ≤ D} R_own[g,d]
     #   ∀ (g,D) with a finite total Q[g,D] (co2_max_total; one number stands at the last period of the run) after a period of
     #     this solve that counts (, leaf ∈ d_leaf when v_flow spans >1 leaf)
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     #   w_y[d,t] = step_duration · timestep_weight / period_share[d] · years_represented[d] · weight[d]
     #   weight[d], reached[d], furthest[d] (run_periods; _period_reach.share_reached): weight 0, so no term, in a period that is
     #     finished or of which this solve holds realized hours again; reached the part of its hours that this solve and the
@@ -379,7 +388,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     # removal in a later roll of the same solve; the later rolls stay bound to that (R_own).  With a compliance fee the priced
     # deviation covers what is realized above the cap; it stays in the row, so the next tonne falls on the right tier.
     # The removal term (#19, Q14) mirrors co2_max_period's: flows into the same group's node(s), unsplit, no slope;
-    # it only loosens the cap.
+    # it only loosens the cap, but for what a one-variable connection takes from the node there.
     # A compliance fee makes the above side priced: one deviation per group (and path), in tonnes over the horizon (the
     # cap's unit), scaled by F like the cap.  It stands in the row of every total: the excess is the largest one, and a tonne
     # that was paid at one total is not paid again at the next.
@@ -411,7 +420,7 @@ def _eq_co2_max_total(b: _Build) -> None:
                 * d.p_co2_content * d.p_step_duration * step_weight / share * d.p_years_represented_d, over=over)
         if _has_rows(getattr(d, "flow_to_co2_capped_total", None)):
             lhs["removal"] = -Sum(
-                Where(v_flow * d.p_unitsize, counted(d.flow_to_co2_capped_total))
+                Where(net_flow(b, d.flow_to_co2_capped_total) * d.p_unitsize, counted(d.flow_to_co2_capped_total))
                 * d.p_co2_content * d.p_step_duration * step_weight / share * d.p_years_represented_d, over=over)
         if b.has_startup_draw:
             for key, term in _startup_draw(b, counted(getattr(d, "startup_from_co2_capped_total", None))):

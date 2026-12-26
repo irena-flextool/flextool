@@ -79,6 +79,20 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   - `co2_price_total_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
     every period showed the price of the last roll or solve.
 
+- **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
+  connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
+  commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its
+  second.
+  - With the commodity node second, energy bought cost nothing, and buying and selling at once earned money.  With the
+    commodity node first, energy sold earned nothing.
+  - Price ladders, `co2_price`, `co2_max_period` and `co2_max_total` missed the same flows, so a run could emit more than its
+    cap.
+  - Costs, investments and emissions of such models change: run them again.  They now get the results of a *regular*
+    connection with `efficiency` 1.
+  - The results show energy bought in `commodity_cost` and energy sold in `commodity_sales`, and the cost tables add up to the
+    objective.  Before, a purchase could stand as a negative sale, and its CO2 was missing where no group had a CO2 price or
+    cap.
+
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a

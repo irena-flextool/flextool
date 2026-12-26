@@ -22,6 +22,10 @@ Hand oracle (independent of the code; the helper's docstring has the efficiency-
   signed flow -50 / +50 t.
 * region<->master (rB hosted in the master, a third region region_C {rC} with genC serving rC's 10 MW at no cost):
   the same C = 100 and objective; the coupling is single-sided (only region_A has half-flows).
+* buys / buys_from_market: eq, and a lossless line of 50 MW between rB and a commodity node with power at 0.5 CUR/MWh,
+  written either way.  genB is needed at full capacity in every hour of eq, so each MW bought replaces a MW of it: 4 380
+  a year instead of 7 642.  So 50 MW are bought in every hour (219 000) and C = 50 (382 107.558): 601 107.558.  From the
+  line's second node the power was free, to its first node nothing was paid.
 
 Second oracle: the monolith (``decomposition`` none) of the same model.
 """
@@ -46,11 +50,26 @@ CASES = {
     "conv": dict(capacity=50.0, objective=382_107.558, gen_b=50.0, signed=50.0),
     "mh": dict(capacity=100.0, objective=764_215.116, gen_b=100.0, signed=100.0),
 }
+
+
+def _market(lines: dict[str, tuple[str, str]], price: list) -> dict:
+    """The two-region extras of a commodity node ``mkt`` with the lossless 50 MW *lines* ``{name: (first, second node)}``."""
+    ents = [["node", "mkt", None], ["commodity", "power", None], ["commodity__node", ["power", "mkt"], None]]
+    vals = [["node", "mkt", "node_type", b64("commodity")], *price]
+    for line, nodes in lines.items():
+        ents += [["connection", line, None], ["connection__node__node", [line, *nodes], None]]
+        vals += [["connection", line, "transfer_method", b64(ONE_VAR)], ["connection", line, "existing", b64(50.0)]]
+    return dict(extra_entities=ents, extra_values=vals)
+
+
+CHEAP = [["commodity", "power", "price", b64(0.5)]]
 BUILD = {
     "eq": dict(transfer_method=ONE_VAR),
     "conv": dict(transfer_method=ONE_VAR, efficiency=0.5, uom=True),
     "mh": dict(transfer_method=ONE_VAR, master_hosted_rB=True),
     "mh_regular": dict(transfer_method="regular", master_hosted_rB=True),
+    "buys": dict(transfer_method=ONE_VAR, **_market({"trade": ("rB", "mkt")}, CHEAP)),
+    "buys_from_market": dict(transfer_method=ONE_VAR, **_market({"trade": ("mkt", "rB")}, CHEAP)),
 }
 
 
@@ -161,6 +180,14 @@ def test_region_master_regular_link_control(runs):
     assert float(step.solution.obj) == pytest.approx(764_215.116, rel=1e-6)
 
 
+@pytest.mark.parametrize("case", ["buys", "buys_from_market"])
+def test_a_region_pays_for_what_it_buys_over_a_lossless_line(tmp_path_factory, case):
+    step, _ = _run(tmp_path_factory, case)
+    assert step.is_benders and step.optimal
+    assert float(step.solution.obj) == pytest.approx(601_107.558, rel=1e-6)
+    assert _gen_b_mw(step) == pytest.approx(50.0, abs=1e-6)
+
+
 # ---------------------------------------------------------------------------
 # The split (no solve): the data handed to solve_benders, captured before it runs.
 
@@ -249,4 +276,17 @@ def test_dc_line_between_regions_is_refused(tmp_path_factory):
     with pytest.raises(FlexToolConfigError, match=r"DC power-flow line\(s\) between regions.*: link\..*"
                                                   r"Put both nodes of the line in one region, or take the "
                                                   r"nodes out of the dc_power_flow_with_angles group"):
+        _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)
+
+
+def test_a_price_ladder_that_two_regions_reach_over_lossless_lines_is_refused(tmp_path_factory):
+    """region_A buys over its line's reverse flow (mkt is the second node), region_B over the forward flow of its own."""
+    tier = {"type": "map", "index_type": "str", "rank": 1, "index_name": "field", "data": [["price", 1.0], ["quantity", 1000.0]]}
+    ladder = [["commodity", "power", "price_method", b64("price_ladder_annual")],
+              ["commodity", "power", "price_ladder_annual",
+               b64({"index_type": "str", "rank": 2, "index_name": "tier", "data": [["1", tier]]}, "map")]]
+    market = _market({"line_a": ("rA", "mkt"), "line_b": ("mkt", "rB")}, ladder)
+    data, regions = _benders_input(tmp_path_factory, "one_var_ladder", market["extra_entities"], market["extra_values"])
+    with pytest.raises(FlexToolConfigError, match=r"commodity 'power', which has a limited tier in its price ladder \(node 'mkt'\), "
+                                                  r"is bought by .*region_A: line_a; region_B: line_b"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)

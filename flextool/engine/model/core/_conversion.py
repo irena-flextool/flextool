@@ -6,7 +6,7 @@ from polar_high import Sum, Where, Param
 from polar_high.engine import Expr
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _delay
-from flextool.engine.model._common import _coef_factor, _has_rows, _utf8_keys, _var_view
+from flextool.engine.model._common import _coef_factor, _has_rows, _utf8_keys, _var_view, net_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
 
@@ -301,14 +301,15 @@ def _validate_min_input_shares(rows: pl.DataFrame) -> None:
 def _eff_fuel_input(b: _Build, arcs: pl.DataFrame) -> list[tuple[str, Expr]]:
     """Fuel input of processes with an efficiency on the arcs ``arcs`` (p, source, sink, ...).
 
-    ``[("eff", v_flow·unitsize·slope)]`` plus, for min_load_efficiency units, ``("section_lin" |
-    "section_int", v_online·section·unitsize)``, each restricted to ``arcs``; MWh/h per (arc, d, t), unweighted.
+    ``[("eff", net·unitsize·slope)]`` (:func:`net_flow`: below 0 where a one-variable connection delivers to the source)
+    plus, for min_load_efficiency units, ``("section_lin" | "section_int", v_online·section·unitsize)``, each restricted to
+    ``arcs``; MWh/h per (arc, d, t), unweighted.
     Shared by the commodity cost (commodity_cost_eff), the CO2 price (co2_price_eff), both CO2 caps
-    (co2_max_period, co2_max_total) and the commodity ladder balance (commodity_ladder_balance,
-    _commodity_ladder.py), so their fuel measure cannot drift apart.
+    (co2_max_period, co2_max_total), the commodity ladder balance (commodity_ladder_balance,
+    _commodity_ladder.py) and the flow groups (_cumulative_invest), so their fuel measure cannot drift apart.
     """
     d = b.d
-    terms: list[tuple[str, Expr]] = [("eff", Where(b.v_flow * d.p_unitsize * d.p_slope, arcs))]
+    terms: list[tuple[str, Expr]] = [("eff", Where(net_flow(b, arcs) * d.p_unitsize * d.p_slope, arcs))]
     if b.has_minload_eff:
         if b.has_online_lin:
             terms.append(("section_lin", Where(Where(b.v_online_linear, d.process_min_load_eff)

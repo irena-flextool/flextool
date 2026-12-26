@@ -7,9 +7,9 @@ coefficient factors.  Nothing here emits rows or columns.
 
 import polars as pl
 from polar_high import Param, Sum, Where
-from polar_high.engine import Var
+from polar_high.engine import Expr, Var
 
-from flextool.engine.input._axis_enums import filter_isin, rename_to_axis
+from flextool.engine.input._axis_enums import filter_isin, join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._branch import inherit_anchor_period
 
@@ -57,6 +57,18 @@ def _flow_node_view(v_flow: Var, side: str, extra: "dict[str, str] | None" = Non
     return Var(name=v_flow.name,
                dims=tuple(mapping.get(c, c) for c in v_flow.dims),
                frame=v_flow.frame.pipe(rename_to_axis, mapping))
+
+
+def net_flow(b, arcs: pl.DataFrame) -> "Var | Expr":
+    """The flow of the ``arcs`` (p, source, sink, ...) from source to sink, in units of unitsize: ``v_flow``, less
+    ``v_flow_back`` where they hold the arc of a one-variable connection (``no_losses_no_variable_cost``, a DC power-flow
+    line), whose reverse flow has no arc of its own.  For every term that asks what a process takes from or gives to a node;
+    a term that counts each direction (a user constraint, a reserve, the non-synchronous share) reads the two variables."""
+    if b.v_flow_back is None:
+        return b.v_flow
+    keys = ["p", "source", "sink"]
+    back = join_aligned(b.twoway1var_arcs.select(keys), arcs.select(keys), on=keys, how="semi")
+    return b.v_flow - Where(b.v_flow_back, back) if back.height > 0 else b.v_flow
 
 
 def _entity_rows(frame: pl.DataFrame, ent_col: str, members: pl.DataFrame,

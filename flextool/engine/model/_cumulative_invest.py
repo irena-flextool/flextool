@@ -22,7 +22,6 @@ from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no
 from flextool.engine.model import (
     _capacity,
     _coarse_flows,
-    _dc_power_flow,
     _extend,
     _lead_time,
     _priced_limits,
@@ -43,6 +42,7 @@ from flextool.engine.model._common import (
     group_scaled,
     leaf_rows,
     minus_prior,
+    net_flow,
     on_paths,
     path_rows,
     path_values,
@@ -136,25 +136,19 @@ def _group_member_cells(group_entity: pl.DataFrame, groups: pl.DataFrame, axis: 
 def _group_flow(b: _Build) -> Expr | None:
     """Net flow into each flow group, MW, indexed (g, d, t); None when no group sees a flow.
 
-    F[g,d,t] = Σ_{(p,s,k,n) ∈ flow_to_n, (g,p,n) ∈ gpn} v_flow[p,s,k,d,t] · unitsize[p]
+    F[g,d,t] = Σ_{(p,s,k,n) ∈ flow_to_n, (g,p,n) ∈ gpn} net[p,s,k,d,t] · unitsize[p]
              − Σ_{(p,s,k,n) ∈ flow_from_n ∩ pss_eff, (g,p,n) ∈ gpn}
-                 (v_flow[p,s,k,d,t]·unitsize[p]·slope[p,d,t]
+                 (net[p,s,k,d,t]·unitsize[p]·slope[p,d,t]
                   + v_online[p,d,t]·section[p,d,t]·unitsize[p])   [min_load_efficiency units only]
              − Σ_{(p,s,k,n) ∈ flow_from_n ∩ pss_noEff, (g,p,n) ∈ gpn} v_flow[p,s,k,d,t] · unitsize[p]
-             − Σ_{(p,s,n) ∈ twoway1var_arcs, (g,p,n) ∈ gpn} v_flow_back[p,s,n,d,t] · unitsize[p]   [back at sink]
-             + Σ_{(p,n,k) ∈ twoway1var_arcs, (g,p,n) ∈ gpn} v_flow_back[p,n,k,d,t] · unitsize[p] · σ[p,d,t]
-                                                                                                  [back at source]
-      σ = slope[p,d,t] on an arc of pss_eff, else 1
+      net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
       gpn = group_process_node;  flow_to_n / flow_from_n carry the sink / source node as n
     The eff-source term is the same fuel measure as ``nodeBalance_eq`` and the CO2/commodity cost
     terms (``_eff_fuel_input``): eff sources carry no ``conversion_flow_coeff``, and a
     min_load_efficiency unit's section fuel (the units online, linear or integer) is drawn too.
-    The v_flow_back terms are the reverse flow of a one-variable two-way arc (``no_losses_no_variable_cost``
-    and DC power flow, twoway1var_arcs; signed flow = v_flow − v_flow_back) with the nodeBalance signs
-    (``_dc_power_flow.nodeBalance_back_flow_terms``), so such a connection counts by its net flow at the
-    member node, as a two-variable connection does through its reverse arc.  The forward flow's source side
-    goes through ``_eff_fuel_input`` (× slope), and so does the back flow's: one signed flow f, f at the sink and
-    f · slope at the source in both directions, as in nodeBalance_eq.  A one-variable connection cannot model
+    A one-variable connection (``no_losses_no_variable_cost`` and DC power flow) counts by its net flow at the
+    member node, as a two-variable connection does through its reverse arc: f at the sink and
+    f · slope at the source in both directions, as in nodeBalance_eq.  It cannot model
     losses: its ``efficiency`` ≠ 1 is a unit conversion between nodes in different units, else not used, and its
     ``other_operational_cost`` is not used.  With both ends of the arc in g and slope 1
     the terms cancel.
@@ -167,7 +161,7 @@ def _group_flow(b: _Build) -> Expr | None:
     if d.process_source_sink is not None and _has_rows(d.flow_to_n):
         arcs = d.flow_to_n.join(gpn, on=["p", "n"], how="inner")
         if arcs.height > 0:
-            parts.append(Sum(Where(v_flow * d.p_unitsize, arcs), over=("p", "source", "sink", "n")))
+            parts.append(Sum(Where(net_flow(b, arcs) * d.p_unitsize, arcs), over=("p", "source", "sink", "n")))
     if d.process_source_sink_eff is not None and _has_rows(d.flow_from_n):
         arcs = (d.flow_from_n.join(d.process_source_sink_eff, on=["p", "source", "sink"], how="inner")
                 .join(gpn, on=["p", "n"], how="inner"))
@@ -181,13 +175,6 @@ def _group_flow(b: _Build) -> Expr | None:
                 .join(gpn, on=["p", "n"], how="inner"))
         if arcs.height > 0:
             parts.append(-Sum(Where(v_flow * d.p_unitsize, arcs), over=("p", "source", "sink", "n")))
-    if b.v_flow_back is not None and _has_rows(b.twoway1var_arcs):
-        back = _dc_power_flow.nodeBalance_back_flow_terms(b.twoway1var_arcs, b.v_flow_back, d.p_unitsize, None,
-                                                          group_nodes=gpn, group_nodes_on=("p", "n"),
-                                                          p_slope=d.p_slope, slope_arcs=d.process_source_sink_eff)
-        for key in ("back_at_sink", "back_at_source"):
-            if key in back:
-                parts.append(Sum(back[key], over=("n",)))
     if not parts:
         return None
     total = parts[0]

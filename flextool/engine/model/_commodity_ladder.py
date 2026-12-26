@@ -19,7 +19,7 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Expr
 
 from flextool.engine.model._common import (
-    _has_rows, branch_periods_inherit, d_period_path, on_paths, path_rows,
+    _has_rows, branch_periods_inherit, d_period_path, net_flow, on_paths, path_rows,
 )
 from flextool.engine.model._run_totals import represented_weights, run_totals, total_rows
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
@@ -327,12 +327,13 @@ def _eq_ladder_balance(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_i v_trade[c,n,d,i] · commodity_unitsize[c]
     #   = Σ_{(p,n,k,c) ∈ flow_from_commodity_eff, t}
-    #       (v_flow[p,n,k,d,t] · unitsize[p] · slope[p,d,t] + v_online[p,d,t] · section[p,d,t] · unitsize[p]) · w[d,t]
+    #       (net[p,n,k,d,t] · unitsize[p] · slope[p,d,t] + v_online[p,d,t] · section[p,d,t] · unitsize[p]) · w[d,t]
     #   + Σ_{(p,n,k,c) ∈ flow_from_commodity_noEff, t} v_flow[p,n,k,d,t] · unitsize[p] · w[d,t]
-    #   − Σ_{(p,s,n,c) ∈ flow_to_commodity, t}         v_flow[p,s,n,d,t] · unitsize[p] · w[d,t]
+    #   − Σ_{(p,s,n,c) ∈ flow_to_commodity, t}         net[p,s,n,d,t] · unitsize[p] · w[d,t]
     #   + Σ_{(p,n,c) ∈ startup_from_commodity, t} v_startup[p,d,t] · startup_energy[p,n,d] · unitsize[p]
     #       · timestep_weight[d,t]   (start-up energy, MWh per event: no step_duration; core._conversion._startup_draw)
     #   ∀ (c,n,d) ∈ cnd_ladder;   w = step_duration · timestep_weight
+    #   net = v_flow − v_flow_back on the arc of a one-variable connection, v_flow on any other arc (_common.net_flow)
     # The period's net purchase of commodity c at node n (buy − sell, MWh) is split into price tiers.
     # The efficiency-arc term uses the shared fuel measure _eff_fuel_input (core/_conversion.py), so min_load_efficiency
     # units' part-load section fuel counts toward the tiers too, same as commodity_cost_eff / co2_price_eff
@@ -353,7 +354,7 @@ def _eq_ladder_balance(b: _Build) -> None:
         rhs["buy_noEff"] = Sum(Where(v_flow * d.p_unitsize, idx) * weight, over=("p", "source", "sink", "t"))
     if v_flow is not None and _has_rows(d.flow_to_commodity):
         idx = d.flow_to_commodity.with_columns(n=pl.col("sink")).select("p", "source", "sink", "c", "n")
-        rhs["sell"] = -Sum(Where(v_flow * d.p_unitsize, idx) * weight, over=("p", "source", "sink", "t"))
+        rhs["sell"] = -Sum(Where(net_flow(b, idx) * d.p_unitsize, idx) * weight, over=("p", "source", "sink", "t"))
     if b.has_startup_draw and _has_rows(getattr(d, "startup_from_commodity", None)):
         ladder_su = d.startup_from_commodity.filter(pl.col("c").is_in(d.commodity_with_ladder["c"].implode()))
         for key, term in _startup_draw(b, ladder_su):
