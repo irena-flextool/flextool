@@ -113,7 +113,7 @@ def apply_storage_view(reader) -> None:
         given = {} if profile_id is None else explicit(profile_id, name)
         return {eid: str(given.get(eid, own_default) or fallback) for eid in profile_rows}
 
-    targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "none")
+    targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "upper_limit")
     gid = reader._class_name_to_id.get("group")
     holding_groups = set() if gid is None else {
         reader._entity_by_id[eid][1] for name in HOLDING_PARAMETERS for eid, v in explicit(gid, name).items()

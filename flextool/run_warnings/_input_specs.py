@@ -98,14 +98,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is ignored.\n\n"
        "**How to fix:** use a dynamic `reserve_method` (`dynamic_only`, `timeseries_and_dynamic`, "
        "`dynamic_and_large_failure` or `all`), or remove the ratio."),
-    _w("W-0110", "reserve link has no max_share; it provides no reserve",
-       "Reserve link without max_share", _GROUPS,
-       "A `reserve__upDown__unit__node`, `reserve__upDown__connection__node` or `reserve__upDown__storage` "
-       "link has no `max_share`, the largest share of the capacity that may be held as that reserve. Without it the "
-       "unit, connection or storage holds none of that reserve. Before FlexTool 4.8 such a link held reserve up to "
-       "its whole capacity when no link of the model had a `max_share`.\n\n"
-       "**How to fix:** give the link a `max_share` (1 for its whole capacity), or remove the link (or make it "
-       "inactive in the alternative) if it should not provide the reserve."),
     _w("W-0112", "group's {limit} is 0 although its method or flag is on",
        "Switched-on group limit of 0", _GROUPS,
        "The group switches on a capacity margin, inertia or non-synchronous limit (see W-0101 for the pairs), and the "
@@ -315,11 +307,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`unit_of_measure` is the amount unit (m3, MWh), not the rate (m3/h, MW); with a rate the flows would be "
        "labelled wrong. The debug log suggests the amount unit.\n\n"
        "**How to fix:** set the amount unit (e.g. `m3` for `m3/h`)."),
-    _w("W-0306", "profile link ({cls}) has no profile_method; the profile is not applied",
-       "Profile link without profile_method", _PROFILES,
-       "A `storage__profile` / `connection__profile` link without an authored `profile_method` gets the default "
-       "`none`, so the profile is not applied. An explicit `none` is not reported.\n\n"
-       "**How to fix:** set `profile_method` `upper_limit`, `lower_limit` or `fixed`, or remove the link."),
     _w("W-0307", "profile above 1.5 limits a unit flow; it looks like a percentage",
        "Profile that looks like a percentage", _PROFILES,
        "The profile limits a unit flow (`upper_limit` or `fixed`) and has values above 1.5. A profile is a share "

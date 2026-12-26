@@ -104,17 +104,15 @@ _PROFILE_LINKS = (
 def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None = None) -> None:
     """Check the links that apply a profile to a flow or a storage state (#104).
 
-    * Error: a ``unit__node__profile`` / ``connection__profile`` / ``node__profile`` link whose ``profile_method``
-      (authored, or the default: ``upper_limit`` for ``unit__node__profile``) is ``upper_limit`` or ``fixed`` and
-      whose profile has no ``profile`` value in the scenario.  A profile without a value is 0, so the link holds
-      the flow (the storage state) at 0.  ``lower_limit`` without a value is a floor of 0 and is allowed (a
-      documented way to switch a link off in a scenario); so is ``none``.
-    * Warning: a ``node__profile`` / ``connection__profile`` link with no authored ``profile_method`` (the
-      default is ``none``): the profile is not applied.  An explicit ``none`` is silent.
+    An error: a ``unit__node__profile`` / ``connection__profile`` / ``node__profile`` link whose ``profile_method``
+    (its own, or the default ``upper_limit``) is ``upper_limit`` or ``fixed`` and whose profile has no ``profile``
+    value in the scenario.  A profile without a value is 0, so the link holds the flow (the storage state) at 0.
+    ``lower_limit`` without a value is a floor of 0 and is allowed (a documented way to switch a link off in a
+    scenario); so is ``none``.
 
     A link that the storage view projects from ``storage__profile(S, p)`` (on the storage's node, its internal state
     node, unit or connection) is named and judged as the user entered it: ``storage__profile (S, p)`` with that
-    link's own ``profile_method`` (no authored method: W-0306 for every ``profile_target``).
+    link's own ``profile_method``.
 
     ``profile_alternatives`` (:func:`value_alternatives` of ``profile.profile`` over the whole database) lets the
     error name the alternatives that hold the profile's value; without it the message says to check the
@@ -131,7 +129,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                if view is not None else {})
     entered_method = _str_values(db, "storage__profile", "profile_method")
     entered_default = parameter_definition_default(db, "storage__profile", "profile_method")
-    entered_default = str(entered_default) if entered_default is not None else "none"
+    entered_default = str(entered_default or "upper_limit")
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
         links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=link_class)]
@@ -139,7 +137,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
             continue
         authored = _str_values(db, link_class, "profile_method")
         default = parameter_definition_default(db, link_class, "profile_method")
-        default = str(default) if default is not None else "none"
+        default = str(default or "upper_limit")
         owner = link_class.split("__")[0]
         for link in sorted(links):
             if link[0] not in present[owner] or link[-1] not in present["profile"]:
@@ -169,8 +167,6 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 how = "profile_method is " + (method if explicit else f"{method} (the default)")
                 errors.append(f"{name}: {where}, so it holds {held} at 0 ({how}). {fix}, set profile_method "
                               "lower_limit or none, or remove the link.")
-            elif not explicit and method == "none" and (key is not None or link_class != "unit__node__profile"):
-                run_warnings.warn("W-0306", shown, cls=shown_class)
     if errors:
         raise FlexToolConfigError("Profile links without profile data:\n  " + "\n  ".join(errors))
 

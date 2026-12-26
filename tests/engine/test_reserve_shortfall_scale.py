@@ -113,7 +113,7 @@ def test_n_1_shortfall_covers_requirement_and_is_penalised(
 def test_dynamic_shortfall_covers_requirement(tmp_path_factory) -> None:
     """Dynamic group (``increase_reserve_ratio`` 0.5 on wind): scale =
     wind's structural capacity · 0.5, and the shortfall covers the part of
-    0.5 · wind output the coal plant cannot."""
+    0.5 · wind output the coal plant cannot (wind itself provides none: ``max_share`` 0)."""
     grp = ["dyn", "up", "electricity"]
     ents = [["reserve", "dyn", None],
             ["reserve__upDown__group", grp, None],
@@ -129,6 +129,8 @@ def test_dynamic_shortfall_covers_requirement(tmp_path_factory) -> None:
          b64(1.0, "float")],
         ["reserve__upDown__unit__node", ["dyn", "up", "wind_plant", "west"],
          "increase_reserve_ratio", b64(0.5, "float")],
+        ["reserve__upDown__unit__node", ["dyn", "up", "wind_plant", "west"],
+         "max_share", b64(0.0, "float")],
         ["reserve__upDown__unit__node", ["dyn", "up", PLANT, "west"],
          "max_share", b64(0.01, "float")],
         ["reserve__upDown__unit__node", ["dyn", "up", PLANT, "west"],

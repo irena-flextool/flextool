@@ -283,18 +283,21 @@ def _commits(con: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     return {i: (str(d or "")[:10], c or "") for i, d, c in con.execute('SELECT id, date, comment FROM "commit"')}
 
 
-def moved_value_origins(con: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+def value_origins(record: str | None) -> dict[tuple[str, str, str], tuple[int, int | None]]:
     """``{(storage, parameter, alternative): (node row id, node row commit)}`` of the values data version 85 copied
-    from a node to its storage (:data:`V85_ORIGINS_KEY`); empty for a database without the record."""
-    row = con.execute("SELECT value FROM metadata WHERE name = ?", (V85_ORIGINS_KEY,)).fetchone()
-    if row is None:
-        return {}
+    from a node to its storage, from the text of its metadata *record* (:data:`V85_ORIGINS_KEY`); empty without one."""
     try:
-        rows = json.loads(row[0])
+        rows = json.loads(record)
     except (TypeError, ValueError):
         return {}
     return {(entity, parameter, alternative): (old_id, commit) for entity, parameter, alternative, old_id, commit
             in rows}
+
+
+def moved_value_origins(con: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """:func:`value_origins` of the database open on *con*."""
+    row = con.execute("SELECT value FROM metadata WHERE name = ?", (V85_ORIGINS_KEY,)).fetchone()
+    return value_origins(row[0] if row is not None else None)
 
 
 def has_fingerprint(commits: dict[int, tuple[str, str]]) -> bool:

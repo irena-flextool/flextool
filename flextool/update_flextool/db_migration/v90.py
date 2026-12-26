@@ -13,19 +13,40 @@ over the periods that a scenario solves: results change, marker ``cumulative_lad
 takes a period map too, the total up to the end of each period.
 
 The descriptions (:data:`V90_TEXTS`) follow the input checks: a 0 is a value, a cumulative maximum and a switched-on
-group limit must be given, ``rolling_duration`` is above 0."""
+group limit must be given, ``rolling_duration`` is above 0.
+
+Defaults, results unchanged: ``profile_method`` of ``connection__profile`` and
+``storage__profile`` becomes *upper_limit* and ``max_share`` of the reserve links 1 (:data:`V90_CHANGED_DEFAULTS`: each
+link gets what a run read for it until now), and the method defaults that an old Spine library or an example of
+FlexTool 3.23 to 4.1.1 left empty are put back (:data:`V90_METHOD_DEFAULTS`).  Any other default that is not FlexTool's
+stays as it is."""
 from __future__ import annotations
 
 import json
+from typing import NamedTuple
+
+from spinedb_api import to_database
 
 from flextool.update_flextool.db_migration.common import (
+    NO_SCENARIO,
     _commit_step,
     _ensure_parameter_group,
     _pdef_or_none,
     _replace_text_pairs,
+    _staged_version,
+    add_floor_alternative,
     numeric_leaves,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
 )
-from flextool.update_flextool.db_migration.v77 import _v77_set_marker, _v77_union_types
+from flextool.update_flextool.db_migration.v77 import (
+    _v77_set_marker,
+    _v77_storage_inputs,
+    _v77_union_types,
+    classify_storage_default,
+)
+from flextool.update_flextool.list_default_restore import V85_ORIGINS_KEY, value_origins
 
 _PRE_BUILT = "constraint_cumulative_pre_built_capacity_coeff"
 _TO_PERIOD_TIME = ("float", "1d_map", "2d_map")
@@ -68,6 +89,84 @@ V90_GROUPS: dict[tuple[str, str], str] = {
 _GROUP_LOOKS: dict[str, tuple[str, int]] = {"model": ("a3a3a3", 80), "timeline": ("c2b870", 90)}
 
 
+class ChangedDefault(NamedTuple):
+    """A default that version 90 sets to *new*, and what a run read until now for a link without a value: *unset* when
+    the database has no default, or always when a run never read it (*applied* false); else the database's default.
+    *only_empty*: only an empty default is changed (one that the user chose stays)."""
+
+    new: str | float
+    unset: str | float
+    applied: bool = True
+    only_empty: bool = False
+
+
+#: ``{(class, name): change}``.  ``unit__node__profile`` ships its default since version 56; it is here because a run took an
+#: empty one as *none* (no limit), where the other method defaults (:data:`V90_METHOD_DEFAULTS`) are used when empty.
+V90_CHANGED_DEFAULTS: dict[tuple[str, str], ChangedDefault] = {
+    ("connection__profile", "profile_method"): ChangedDefault("upper_limit", unset="none"),
+    ("storage__profile", "profile_method"): ChangedDefault("upper_limit", unset="none"),
+    ("unit__node__profile", "profile_method"): ChangedDefault("upper_limit", unset="none", only_empty=True),
+    ("reserve__upDown__unit__node", "max_share"): ChangedDefault(1.0, unset=0.0, applied=False),
+    ("reserve__upDown__connection__node", "max_share"): ChangedDefault(1.0, unset=0.0, applied=False),
+    ("reserve__upDown__storage", "max_share"): ChangedDefault(1.0, unset=0.0, applied=False),
+}
+#: Made only where no alternative of the database can hold a link's old default (:func:`default_home`).
+V90_FLOOR = "former_defaults_from_v90_migration"
+
+#: ``{class: {name: FlexTool's member}}``: the method defaults that are put back where they are empty.  A run already used
+#: these members when none was stored.
+V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
+    "commodity": {
+        "price_method": "price"},
+    "connection": {
+        "end_of_life_method": "closest_seam", "invest_method": "not_allowed", "is_DC": "no",
+        "lifetime_method": "reinvest_choice", "startup_method": "no_startup", "transfer_method": "regular"},
+    "constraint": {
+        "constraint_period_method": "per_timestep", "sense": "equal"},
+    "flowGroup": {
+        "flow_aggregator": "none"},
+    "group": {
+        "capacity_margin_method": "none", "co2_max_nested_method": "evenly_over_time", "co2_method": "none",
+        "decomposition_method": "none", "has_inertia": "no", "has_non_synchronous": "no", "include_stochastics": "no",
+        "invest_method": "not_active", "transfer_method": "use_connection_transfer_methods",
+        "use_for_representative_periods": "no"},
+    "model": {
+        "output_horizon": "no"},
+    "node": {
+        "energy_margin_method": "none", "inflow_method": "use_original", "node_type": "balance",
+        "penalty_method": "regular"},
+    "reserve": {
+        "realization_release_method": "keep"},
+    "reserve__upDown__group": {
+        "reserve_method": "no_reserve"},
+    "solve": {
+        "decomposition": "none", "dispatch_realization_method": "deterministic",
+        "invest_solve_branching_method": "operations_only", "reduce_system_detail_method": "none",
+        "reduce_unit_detail_method": "none", "scaling": "full", "solve_mode": "single_solve", "solver": "highs"},
+    "storage": {
+        "end_of_life_method": "closest_seam", "invest_method": "not_allowed", "is_non_synchronous": "no",
+        "lifetime_method": "reinvest_choice", "other_operational_cost_method": "discharge_only",
+        "storage_binding_method": "bind_forward_only", "storage_method": "round_trip_combined_limit",
+        "storage_nested_method": "fix_nothing", "storage_solve_horizon_method": "free",
+        "storage_start_end_method": "fix_nothing"},
+    "storage__profile": {
+        "profile_target": "state"},
+    "unit": {
+        "conversion_method": "constant_efficiency", "end_of_life_method": "closest_seam",
+        "invest_method": "not_allowed", "lifetime_method": "reinvest_choice", "startup_method": "no_startup"},
+    "unit__inputNode": {
+        "ramp_method": "none", "startup_input_method": "just_input"},
+    "unit__outputNode": {
+        "is_non_synchronous": "no", "ramp_method": "none"},
+}
+_STORAGE_START = ("storage", "storage_start_end_method")
+#: The FlexTool 3.x step after which list defaults could be stored in a form that a later Spine library lost, its first
+#: date, the start of the version 77 commit, and the default that step wrote on the storages that relied on it.
+_LOST_DEFAULTS_COMMIT = ("Added cumulative investments and parameter value types", "2024-08-28")
+_V77_COMMIT = "v77:"
+_OLD_STORAGE_START = "fix_start"
+
+
 def _bullet(head: str, old: str, new: str, tail: str) -> tuple[str, str]:
     """``(old text, new text)`` of a description whose bullets *old* become *new*."""
     return head + old + tail, head + new + tail
@@ -77,6 +176,7 @@ _AVERAGE = ("- A **constant** limits each period and the whole model, a **period
             "- The energy limit is the average flow times the **weighted hours**.\n")
 _WINDOW = "- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n"
 _ALL_SHAPES = "- Constant, period, time or period+time."
+_SHARE_DEFAULT = "- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n"
 _ZERO_LIMIT = "- **0** is a limit of 0 MW.\n"
 
 
@@ -87,6 +187,14 @@ def _cumulative_maximum(head: str) -> tuple[str, str]:
                    "- **Needed** with `invest_method` `cumulative_limits`, and used only with it.\n"
                    "- 0 allows **no capacity**, and `inf` means **no limit** in that period.\n",
                    "- Constant or period.")
+
+
+def _upper_limit_is_default(head: str) -> tuple[str, str]:
+    tail = "- The profile values may be **negative**."
+    middle = "- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n"
+    end = "the profile sets **no limit**, and only its fees apply.\n"
+    return (f"{head}\n- `upper_limit`: it is **at most** the profile.\n{middle}- `none` (default): {end}{tail}",
+            f"{head}\n- `upper_limit` (default): it is **at most** the profile.\n{middle}- `none`: {end}{tail}")
 
 
 #: ``{(class, name): (old shipped text, new text)}`` (a description the user edited is kept).
@@ -191,6 +299,19 @@ V90_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
         "- Solves **share** the limit by years, and what is unused moves on.\n"
         "- Per period, it is the total **up to its end**, and `inf` means no limit there.\n"
         "- Constant or period."),
+    ("connection__profile", "profile_method"): _upper_limit_is_default(
+        "[choice] How the profile limits the flow of the connection."),
+    ("storage__profile", "profile_method"): _upper_limit_is_default("[choice] How the profile limits the storage."),
+    ("reserve__upDown__unit__node", "max_share"): _bullet(
+        "[-] Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.\n"
+        "- At an input node, the capacity is the unit's **full-load input** there.\n",
+        "- **No value** means the unit offers no reserve.\n", _SHARE_DEFAULT, "- Constant."),
+    ("reserve__upDown__connection__node", "max_share"): _bullet(
+        "[-] Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.\n",
+        "", _SHARE_DEFAULT, "- Constant."),
+    ("reserve__upDown__storage", "max_share"): _bullet(
+        "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n",
+        "- **No value** means the storage offers no reserve.\n", _SHARE_DEFAULT, "- Constant."),
     ("solve", "rolling_duration"): _bullet(
         "[hours] Length of the rolling solve.\n- **No value** means the whole timeline of the solve.\n",
         "", "- A value must be **above 0**.\n", "- Constant."),
@@ -236,16 +357,144 @@ def _v90_ladder_marker(db) -> None:
         _v77_set_marker(db, V90_LADDER_MARKER, json.dumps({"since": 90, "commodities": commodities}))
 
 
+def default_home(held, scenarios: dict[str, list[str]]) -> str | None:
+    """The alternative that gets the old default of a link whose values stand in the alternatives *held*, so that every
+    scenario reads what it read.  Pure; *scenarios* ``{scenario: [alternative, ...]}``, lowest rank first.
+
+    ``None``: every scenario reads a value of the link.  Else the first alternative (in rank order) that all the
+    scenarios without a value share, and that in no other scenario ranks above the value read there; :data:`V90_FLOOR`
+    when there is none."""
+    without = [alts for alts in scenarios.values() if winning_alternative(alts, held) is None]
+    if not without:
+        return None
+    others = [(alts, alts.index(winning_alternative(alts, held))) for alts in scenarios.values() if alts not in without]
+    for home in without[0]:
+        if all(home in alts for alts in without) and all(
+                home not in alts or alts.index(home) < read for alts, read in others):
+            return home
+    return V90_FLOOR
+
+
+def _v90_write_old_default(db, cls: str, name: str, old, scenarios) -> dict[str, int]:
+    """Write *old* for the links of *cls* that a scenario reads without a value of *name*: ``{alternative: links}``.  A
+    null row reads as no value, so it gets *old* where it stands; the other links get it in :func:`default_home`."""
+    value, type_ = to_database(old)
+    held: dict[tuple, set[str]] = {}
+    written: dict[str, int] = {}
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        held.setdefault(tuple(pv["entity_byname"]), set()).add(pv["alternative_name"])
+        if pv["parsed_value"] is None:
+            db.update_parameter_value(id=pv["id"], value=value, type=type_)
+            written[pv["alternative_name"]] = written.get(pv["alternative_name"], 0) + 1
+    homes: dict[frozenset, str | None] = {}
+    # A set: a file from before the SpineDB entity schema can hold two links of the same members, one key for a value.
+    for link in sorted({tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)}):
+        at = frozenset(held.get(link, ()))
+        if at not in homes:
+            homes[at] = default_home(at, scenarios)
+        home = homes[at]
+        if home is None:
+            continue
+        if home == V90_FLOOR:
+            add_floor_alternative(db, V90_FLOOR, "Made by the upgrade to data version 90: the former defaults of the "
+                                  "links that a scenario read without a value (profile_method none, max_share 0).  "
+                                  "At the lowest rank of every scenario, so a value in any other alternative wins.")
+        db.add_parameter_value(entity_class_name=cls, entity_byname=link, parameter_definition_name=name,
+                               alternative_name=home, value=value, type=type_)
+        written[home] = written.get(home, 0) + 1
+    return written
+
+
+def _v90_changed_defaults(db) -> None:
+    """The defaults of :data:`V90_CHANGED_DEFAULTS`: each link that a run read without a value gets what it read
+    (:func:`_v90_write_old_default`), then the definition gets the new default, so no result changes.  Nothing is
+    written in a database already at 90 (the template sync runs the step again).  Idempotent; no commit."""
+    scenarios = {s: alts for s, alts in scenario_alternatives(db).items() if alts}
+    if not scenarios:  # no scenario, or only empty ones: every alternative as one
+        scenarios = {NO_SCENARIO: [a["name"] for a in db.get_items("alternative")]}
+    before = _staged_version(db) < 90
+    for (cls, name), change in V90_CHANGED_DEFAULTS.items():
+        pdef = _pdef_or_none(db, cls, name)
+        if pdef is None:
+            continue
+        default = pdef["parsed_value"] if pdef["default_value"] is not None else None
+        if change.only_empty and default is not None:
+            continue
+        old = default if change.applied and default is not None else change.unset
+        if before and old != change.new:
+            written = _v90_write_old_default(db, cls, name, old, scenarios)
+            if written:
+                where = ", ".join(f"{n} in alternative {a}" for a, n in sorted(written.items()))
+                print(f"v90: the default {name} of {cls} is now {change.new}; {old} written where a scenario relied on "
+                      f"the old one (results unchanged): {where}")
+        if default != change.new:
+            value, type_ = to_database(change.new)
+            db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=type_)
+
+
+def _v90_method_defaults(db) -> None:
+    """The empty method defaults of :data:`V90_METHOD_DEFAULTS` put back; nothing is written on entities, since a run
+    used the same member when none was stored.  A default that is not empty stays.  Before ``storage_start_end_method``
+    is put back, the storages to check are printed (:func:`_v90_free_starts`).  Idempotent; no commit."""
+    definitions = {(d["entity_class_name"], d["name"]): d for d in db.find_parameter_definitions()}
+    restored = []
+    for cls, methods in V90_METHOD_DEFAULTS.items():
+        for name, member in methods.items():
+            pdef = definitions.get((cls, name))
+            if pdef is None or (pdef["default_value"] is not None and pdef["parsed_value"] is not None):
+                continue
+            if (cls, name) == _STORAGE_START:
+                _v90_free_starts(db)
+            value, type_ = to_database(member)
+            db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=type_)
+            restored.append(f"{cls}.{name}")
+    if restored:
+        print(f"v90: {len(restored)} empty method default(s) put back to FlexTool's (results unchanged): "
+              f"{', '.join(restored)}")
+
+
+def _v90_free_starts(db) -> None:
+    """Print the storages whose start the version 77 upgrade would have kept fixed, had an old Spine library not lost
+    the default ``storage_start_end_method``: they have a start value from before that upgrade and no method, so their
+    start is free.  Nothing is written: many models bind their storages in another way."""
+    commits = {getattr(c["id"], "db_id", c["id"]): (str(c["date"] or "")[:10], c["comment"] or "")
+               for c in db.get_items("commit")}
+    name, since = _LOST_DEFAULTS_COMMIT
+    v77 = [i for i, (_date, comment) in commits.items() if comment.startswith(_V77_COMMIT) and i is not None]
+    if not v77 or not any(comment == name and date >= since for date, comment in commits.values()):
+        return
+    methods, starts, ends, scenarios, inactive = _v77_storage_inputs(db, _STORAGE_START[0])
+    origins = value_origins(next((md["value"] for md in db.get_items("metadata") if md["name"] == V85_ORIGINS_KEY), None))
+    set_in = {(pv["entity_byname"][0], pv["alternative_name"]): getattr(pv["commit_id"], "db_id", pv["commit_id"])
+              for pv in db.find_parameter_values(entity_class_name=_STORAGE_START[0],
+                                                 parameter_definition_name="storage_state_start")}
+    lines = []
+    for key in classify_storage_default(methods, starts, ends, scenarios, _OLD_STORAGE_START, inactive):
+        storage, alternative = key
+        commit = origins.get((storage, "storage_state_start", alternative), (None, set_in.get(key)))[1]
+        if commit is None or commit < min(v77):
+            using = [s for s, alts in scenarios.items() if alternative in alts]
+            lines.append(f"  storage {storage} [{alternative}] ({scenarios_text(using) if using else 'in no scenario'})")
+    if lines:
+        print("v90: an old Spine library had lost the default storage_start_end_method (fix_start) of this database, "
+              "so these storages start free although they have a start value.  Give them storage_start_end_method "
+              "fix_start if the start should be fixed (results then change):")
+        print("\n".join(lines))
+
+
 def _migrate_v90_schema_batch(db) -> None:
     """All schema changes of database version 89 -> 90, committed at the end: the value types (:func:`_v90_types`) and
     the parameter groups (:func:`_v90_groups`) of the shipped schema, the descriptions of the limits and the cumulative
-    price ladder (:data:`V90_TEXTS`) and the marker of that ladder (:func:`_v90_ladder_marker`).  Idempotent.
+    price ladder (:data:`V90_TEXTS`), the marker of that ladder (:func:`_v90_ladder_marker`) and the defaults
+    (:func:`_v90_changed_defaults`, :func:`_v90_method_defaults`).  Idempotent.
 
     The types come last: when an earlier step of the same migration created the definition, spinedb_api puts its first
     type list back at the next update of another field (``price_ladder_cumulative``, a database older than 40)."""
     _v90_groups(db)
     _replace_text_pairs(db, V90_TEXTS)
+    _v90_changed_defaults(db)
+    _v90_method_defaults(db)
     _v90_types(db)
     _v90_ladder_marker(db)
     _commit_step(db, "v90: value types and parameter groups of an upgraded database as in the shipped schema; "
-                     "descriptions of the limits and the cumulative price ladder")
+                     "descriptions of the limits and the cumulative price ladder; the shipped defaults")

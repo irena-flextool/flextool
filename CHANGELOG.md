@@ -4,7 +4,9 @@ Data version 90.  The upgrade gives the parameter definitions of an older databa
 groups that a new database has: 17 definitions lacked types (e.g. period + time for `penalty_up`, `penalty_down`,
 `co2_price` and `availability`), so Spine Toolbox took legal values for a wrong type, and `include_stochastics`,
 `new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
-per period too, and `co2_max_total` a period map.  No value changes; for what changes in the results, see the first section below.
+per period too, and `co2_max_total` a period map.  No stored
+value changes; the links that relied on a default that is new here get their old value written.  For what changes in
+the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
 - **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
@@ -209,7 +211,7 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   - Orange in Executed scenarios: a start-up input without `startup_energy` (W-0206), a part-load curve without an
     input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
     (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
-    only (W-0306, W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
+    only (W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
   - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".  Its text and the
     reference say what `capacity_min_coeff` is for: it restricts how a unit splits its output between two or more
     outputs, and has no effect on a unit with one output.
@@ -432,6 +434,21 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
 
 ### Improvements
+- **New links work without a method or a share.**  `profile_method` of a `storage__profile` and a `connection__profile` link
+  now defaults to *upper_limit*, as that of a `unit__node__profile` link, and `max_share` of a reserve link (unit,
+  connection or storage) to 1, the whole capacity.  Before, a link without them did nothing.
+  - An upgraded database keeps its results: the upgrade writes the old value (*none*, or a `max_share` of 0) for each link
+    that a scenario read without one, and prints how many.  It goes into an alternative of yours that all those scenarios
+    have; where there is none, into a new one, `former_defaults_from_v90_migration`, at the bottom of every scenario.
+  - A link added after the upgrade to a profile without a value in the scenario stops the run with a message, as a
+    `unit__node__profile` link does.
+  - A new link that should only raise the reserve requirement (`increase_reserve_ratio`) and hold no reserve needs
+    `max_share` 0.
+  - The warnings about such links (W-0110 and W-0306) are gone.
+- **The upgrade puts empty method defaults back.**  Databases that began as an example of FlexTool 3.23 to 4.1.1, or that an
+  old Spine library damaged, have method parameters without a default where FlexTool ships one.  Results do not change:
+  a run used FlexTool's default there.  Where the lost default had kept the start of storages fixed
+  (`storage_start_end_method`), the upgrade names the storages to check.
 - `price_ladder_cumulative` takes a ladder per period too (period → tier → `price`, `quantity`), also in Excel.  The
   quantity is then the total from the start of the model to the end of that period, so more of a resource can be
   revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and

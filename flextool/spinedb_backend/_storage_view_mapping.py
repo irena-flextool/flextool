@@ -112,7 +112,7 @@ class StorageViewMapping:
             given = {tuple(pv["entity_byname"]): pv["parsed_value"] for pv in values(PROFILE_CLASS[0], name)}
             return {link: str(given.get(link, default(PROFILE_CLASS[0], name)) or fallback) for link in profiles}
 
-        targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "none")
+        targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "upper_limit")
         view = build_storage_view(
             storages=storages,
             links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="storage__node")],

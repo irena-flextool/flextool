@@ -160,7 +160,6 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0101": "the group limit is ignored",
     "W-0103": "the CO2 cap is ignored",
     "W-0109": "increase_reserve_ratio is ignored",
-    "W-0110": "the reserve link provides no reserve",
     "W-0206": "the start-ups draw nothing from the node",
     "W-0210": "the part-load curve has no input to draw from",
     "W-0213": "input_share_min is ignored",
@@ -222,6 +221,8 @@ RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-
                                   "W-0406", "W-0201",
                                   # values of a method the entity does not use, and data of another timeline
                                   "W-0200", "W-0202", "W-0207", "W-0308", "W-0589", "W-0590", "W-0591",
+                                  # links on a default that now applies (max_share 1, profile_method upper_limit)
+                                  "W-0110", "W-0306",
                                   # input that cannot be read as written, or is missing: the run stops with an error
                                   "W-0309", "W-0400", "W-0402", "W-0102"})
 

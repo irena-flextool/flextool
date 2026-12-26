@@ -132,7 +132,7 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
 @pytest.mark.parametrize("default", ["null", "binary"])
 def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path, default: str) -> None:
     """A ``NULL`` and a ``binary`` ``unit.startup_method`` default both end with the new description (by text alone,
-    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc`` (v83), then ``integer`` (v88)."""
+    CR-1 B2); version 90 puts FlexTool's default in place of ``NULL``, ``binary`` becomes ``integer_fix_in_uc`` (v83), then ``integer`` (v88)."""
     url = _copy(v82_schema_db_url, tmp_path)
     if default == "null":
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
@@ -149,7 +149,7 @@ def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path
     with open_database_mapping(url) as db:
         pdef = _definition(db, "unit", "startup_method")
         assert pdef["description"] == as_written_now(("unit", "startup_method"), NEW[("unit", "startup_method")])
-        assert pdef["parsed_value"] == (None if default == "null" else "integer")
+        assert pdef["parsed_value"] == ("no_startup" if default == "null" else "integer")
 
 
 def test_v75_seed_to_83_writes_within_solve(tmp_path: Path, tmp_path_factory) -> None:

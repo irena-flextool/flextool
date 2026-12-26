@@ -70,7 +70,7 @@ def test_keys_of_another_alternatives_timeline_pass(tmp_path_factory) -> None:
     with capture_coded() as got:
         steps = run(tmp_path_factory, *_db(tmp_path_factory, alt, TIMELINE_3H + [["node", "west", "inflow",
                                                                                _map(HOURLY)]]))
-    assert set(got.codes()) <= {"W-0110"}, got.codes()   # W-0110: the chain's reserve link, unrelated
+    assert got.codes() == []
     assert list(steps.values())[-1].solution.obj == pytest.approx(92_235_500.0, rel=1e-9)
 
 

@@ -903,13 +903,13 @@ def add_constraints(b: "_Build") -> None:
     # A process holds at most max_share of the built capacity of its flow at
     # that node as reserve (units of unitsize; built = existing + invested −
     # retired, also for units with online variables).  At an input node the
-    # capacity is the input's (_input_capacity_factor).  max_share not
-    # authored → no reserve (RHS 0).
+    # capacity is the input's (_input_capacity_factor).  A link whose
+    # max_share is 0 holds no reserve (RHS 0).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     max_share = getattr(d, "p_process_reserve_upDown_node_max_share", None)
     if max_share is None and d.prundt.height > 0:
-        # No reserve link of the model has a max_share: none may hold reserve (all rows at 0).
+        # Data without any max_share (a link of a database has at least the default): no reserve, all rows at 0.
         max_share = Param(("p", "r", "ud", "n"),
                           d.prundt.select("p", "r", "ud", "n").unique().with_columns(pl.lit(0.0).alias("value")))
     existing = b.cap.existing_count_p

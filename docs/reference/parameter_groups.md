@@ -127,8 +127,6 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Warnings**
 
-- A `storage__profile` or `connection__profile` link without a `profile_method` (the default *none* does not apply the
-  profile).
 - `availability` above 1.5, and a profile above 1.5 on an *upper_limit* / *fixed* unit link: values above 1.5 look
   like percentages (95 for 0.95). A capacity factor slightly above 1 (rounding, measured data) is not reported. The
   profile check runs right after the data is read.

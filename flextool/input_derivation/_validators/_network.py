@@ -758,19 +758,3 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         if key in methods:
             continue    # an explicit reserve_method: a choice
         run_warnings.warn("W-0109", key, details={key: "reserve_method is not set"})
-
-
-def validate_reserve_links_without_max_share(db) -> None:
-    """Warn once per active reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
-    (``model._reserve``: the ``reserve_process_*`` rows cap it at 0).  ``db`` is scenario-filtered; an explicit 0 is
-    a deliberate input and is not reported."""
-    missing: list[tuple] = []
-    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
-                "reserve__upDown__storage"):
-        given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
-            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
-        for ent in db.find_entities(entity_class_name=cls):
-            key = tuple(ent["entity_byname"])
-            if key not in given:
-                missing.append(key)
-    run_warnings.warn_grouped("W-0110", sorted(missing))
