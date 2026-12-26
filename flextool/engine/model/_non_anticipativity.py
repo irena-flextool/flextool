@@ -451,6 +451,27 @@ def _add_market_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame) -> N
         _add_flow_ties(b, star, tie_dt, only, fixed("p_fix_flow"))
 
 
+def _arcs_with_a_floor(b: "_Build") -> pl.DataFrame:
+    """``(p, source, sink)`` (Utf8) of the arcs whose profile asks for flow: a fixed or lower-limit profile, and on the arc
+    of a one-variable connection, whose flow has a sign, a lower limit above 0 or an upper limit below 0 at some step."""
+    d, keys = b.d, ["p", "source", "sink"]
+
+    def arcs(kind: str) -> pl.DataFrame:
+        frame = getattr(d, f"process_profile_{kind}", None)
+        if not _has_rows(frame):
+            return pl.DataFrame(schema=dict.fromkeys([*keys, "f"], pl.Utf8))
+        return frame.select(pl.col(c).cast(pl.Utf8) for c in (*keys, "f"))
+
+    lower, upper = arcs("lower"), arcs("upper")
+    if lower.height + upper.height > 0 and b.v_flow_back is not None and _has_rows(b.twoway1var_arcs):
+        signed = b.twoway1var_arcs.select(pl.col(c).cast(pl.Utf8) for c in keys)
+        value = d.p_profile_value.frame.select(pl.col("f").cast(pl.Utf8), "value")
+        lower = pl.concat([lower.join(signed, on=keys, how="anti"),
+                           lower.join(signed, on=keys, how="semi").join(value.filter(pl.col("value") > 0.0), on="f", how="semi"),
+                           upper.join(signed, on=keys, how="semi").join(value.filter(pl.col("value") < 0.0), on="f", how="semi")])
+    return pl.concat([arcs("fixed"), lower]).select(keys).unique()
+
+
 def _add_flow_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
                    only: "pl.DataFrame | None", fixed: "pl.DataFrame | None") -> None:
     """The flow ties non_anticipativity_flow of the ``market`` role."""
@@ -466,23 +487,23 @@ def _add_flow_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
     #   ∀ (p,s,k) fixed arcs (the arcs into a node; a unit with no output: its arcs from a node) of the processes the
     #     stage fixes the flows of, (d,b) ∈ forecast star, (d,t) ∈ tied steps, (p,s,k,d,t) and (p,s,k,b,t) declared
     #     v_flow cells (a coarse process: the first fine step of each coarse step), (p,s,k,d,t) and (p,s,k,b,t) ∉
-    #     p_fix_flow, (p,s,k) ∉ process_profile_lower ∪ process_profile_fixed; v_flow_back only on the 2-way
-    #     1-variable arcs (twoway1var_arcs)
+    #     p_fix_flow, (p,s,k) ∉ process_profile_fixed ∪ process_profile_lower; v_flow_back only on the 2-way
+    #     1-variable arcs (twoway1var_arcs), and of these arcs only the ones whose limit asks for flow are left out:
+    #     (p,s,k,f) ∈ process_profile_lower with profile[f,d,t] > 0, or ∈ process_profile_upper with profile[f,d,t] < 0, at
+    #     some (d,t) ∈ dt
     #   role market only (na_role: a roll of a stochastic planning stage of a market design)
     # The flows a stage fixes for the later stages are the same in every forecast over its jump or its fixing
     # window, whichever ends later (solve_data/market_tie_cells): the signed flow, as flow_fix_eq holds it.  A cell
     # an earlier stage's fix holds already is held in every forecast by that fix (flow_fix_eq).  An arc with a
     # lower-limit or fixed profile is not tied: its forecasts' floors differ (a tie could be infeasible), and a later
-    # stage releases a fix below its own floor anyway (flex_data._fix_caps).
+    # stage releases a fix below its own floor anyway (flex_data._fix_caps).  The flow of a one-variable connection has a
+    # sign, so its floor is a lower limit above 0 or, for the reverse flow, an upper limit below 0; its other limits only
+    # cap a direction, as the upper limit of any other arc does.
     keys = ["p", "source", "sink", "d", "t"]
     arcs = fixed_arcs(d.process_source_sink)
     if only is not None:
         arcs = arcs.filter(pl.col("p").is_in(only["p"].to_list()))
-    for kind in ("lower", "fixed"):
-        floor = getattr(d, f"process_profile_{kind}", None)
-        if _has_rows(floor):
-            arcs = arcs.join(floor.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))).unique(),
-                             on=["p", "source", "sink"], how="anti")
+    arcs = arcs.join(_arcs_with_a_floor(b), on=["p", "source", "sink"], how="anti")
     if arcs.height == 0:
         return
     cells = (_utf8_keys(_coarse_flows.domain(b, b.pss_dt.select(keys)).lazy(), ("p", "source", "sink"))
