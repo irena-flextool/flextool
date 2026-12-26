@@ -1,7 +1,6 @@
 """The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22, item 1042): what a solve reads of
 the CO2 its chain already realized, and how much of the horizon it reaches (``load_co2_rolling_carry``, the
-consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).  The cumulative
-price ladder starts from the same share reached (``_ladder_periods.run_periods_reached``).
+consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
 hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  A

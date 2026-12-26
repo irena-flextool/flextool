@@ -189,7 +189,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     )
 
 
-def over_run_periods(flex_data, sd: Path, provider) -> None:
+def over_run_periods(flex_data, provider) -> None:
     """The cumulative ladders over the periods of the run: ladder_run_periods and ladder_period_order, and p_ladder_cum_price
     / p_ladder_cum_quantity ``(c, i, d)`` of the commodities whose price_method selects them.
 
@@ -197,19 +197,18 @@ def over_run_periods(flex_data, sd: Path, provider) -> None:
     run does not solve stay and have no effect).  A ladder without a period has one price, for every period of the run,
     and one quantity for all of them: a total at the last one.  The order of the periods is that of time
     (``_ladder_periods.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
-    from flextool.engine.preprocess._ladder_periods import (
-        listed_periods, period_order, run_periods_reached, solve_periods,
-    )
+    from flextool.engine.preprocess._ladder_periods import listed_periods, period_order, solve_periods
+    from flextool.engine.preprocess._period_reach import run_periods_reached
 
     selected = getattr(flex_data, "commodity_with_ladder_cumulative", None)
     price, quantity = flex_data.p_ladder_cum_price, flex_data.p_ladder_cum_quantity
     flex_data.p_ladder_cum_price = flex_data.p_ladder_cum_quantity = None
     if not _has_rows(selected) or price is None:
         return
-    flex_data.ladder_run_periods = run = run_periods_reached(sd, provider=provider)
+    flex_data.ladder_run_periods = run = run_periods_reached(provider)
     if run is None or run.height == 0:
         raise ValueError("_commodity_ladder: a cumulative price ladder needs the periods of the run "
-                         "(_ladder_periods.run_periods_reached).")
+                         "(_period_reach.run_periods_reached).")
     commodities = selected["c"].cast(pl.Utf8).to_list()
     price = price.frame.filter(pl.col("c").is_in(commodities))
     solves = solve_periods(provider)
@@ -320,7 +319,6 @@ def add_constraints(b: _Build) -> None:
     _eq_ladder_balance(b)
     _eq_tier_cap_annual(b)
     _eq_tier_cap_cumulative(b)
-    _eq_tier_cap_finished_period(b)
 
 
 def _eq_ladder_balance(b: _Build) -> None:
@@ -494,14 +492,13 @@ def _remaining_totals(limits: "list[tuple[int, float]]", periods: "list[str]", y
     solve (the EQ. header of :func:`_eq_tier_cap_cumulative`).  *periods*: those of the run in the order of the
     ladder; *limits* ``(k, Q_k)`` in that order; *bought* ``{period: R}``; *held*: the positions of the periods in which
     this solve's purchases count."""
+    from flextool.engine.preprocess._ladder_periods import stretch_shares
+
     out: dict[int, float] = {}
     allowed, previous, start = 0.0, 0.0, 0
-    for k, total in limits:
-        stretch = range(start, k + 1)
-        length = sum(years[periods[j]] for j in stretch)
-        share = sum(years[periods[j]] * reached[periods[j]] for j in stretch) / length if length > 0.0 else 1.0
+    for (k, total), share in zip(limits, stretch_shares([k for k, _total in limits], periods, years, reached)):
         allowed += (total - previous) * share
-        if min(held) <= k and any(j in held or periods[j] in bought for j in stretch):
+        if min(held) <= k and any(j in held or periods[j] in bought for j in range(start, k + 1)):
             out[k] = max(0.0, allowed - sum(bought.get(periods[j], 0.0) for j in range(k + 1)))
         previous, start = total, k + 1
     return out
@@ -536,9 +533,14 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     #   ∀ (c,i,D) with a finite total Q[c,i,D] (quantity_cum) whose stretch holds a period of this solve with w > 0, or
     #     a later one in which an earlier solve bought (, leaf ∈ d_leaf when v_trade spans >1 leaf)
     #   w[d] = years_represented[d] / period_share[d] · weight[d];  W = max w[d] over the solve's periods (no rows when
-    #     it is 0);  weight[d] = 1, but for a period that this solve does not realize and that earlier solves realized
-    #     hours of: the hours still to be realized over the solve's own hours of it, as shares of the period; 0 when
-    #     none are left (ladder_run_periods)
+    #     it is 0)
+    #   weight[d], reached[d] (ladder_run_periods; _period_reach.share_reached), of the hours of period d: H those that
+    #   the run realizes, B those realized before this solve, h those that this solve holds, L those of its complete
+    #   solve (H when several solves split d), O the part of L that no earlier solve realized
+    #     d not held, held again (h has hours of B) or finished by other solves:  weight 0,  reached B / H
+    #     d realized in part by this solve, or B = 0:                             weight 1,  reached (B + h) / L
+    #     d begun by other solves, only other hours held:                         weight (H − B) / H · L / O,
+    #                                                                             reached (B + (H − B) · h / O) / H
     #   A[c,i,D_k] = Σ_{j ≤ k} (Q[c,i,D_j] − Q[c,i,D_{j−1}]) · F_j;  the stretch j: the periods after D_{j−1} up to D_j
     #   F_j = Σ_{d ∈ stretch j} years[d] · reached[d] / Σ_{d ∈ stretch j} years[d]     (1 when the years add up to 0)
     #     over the periods of the run (ladder_run_periods), whether or not this solve holds them
@@ -551,8 +553,9 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     # solves, then that of the ladder's own periods, then that of the run; a forecast branch period stands where its
     # period does.
     # What earlier solves realized counts in full, with the weight it was bought at (R).  Hours of it that this solve
-    # holds again are only planned: their purchase is not realized a second time, so it uses nothing (weight; its own
-    # limit is ladder_tier_cap_finished_period).
+    # holds again are only planned: nothing of that purchase is realized, so it counts nothing and no row limits it (a
+    # limit could stop the solve or take quota from what it does realize).  Energy bought so in the plan can reach the
+    # hours that the solve realizes through a storage, as with any other price (docs/how_to/solve_sequences.md).
     # A solve that does not reach every period of the run (a roll, a nested solve, one solve of a sequence) may use the
     # part of the total that belongs to the time reached so far, by the years the periods represent (A), less what
     # earlier solves realized (R), so what they left unused moves on.  A grows with the time reached and earlier
@@ -627,44 +630,6 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
         lhs_terms = {"trade": Sum(b.v_trade * _commodity_unitsize_param(d) * Param((*dims, "d"), cells),
                                   over=("n", "d"))},
         rhs_terms = {"cap": Param(tuple(dims), cap.select(*dims, "value"))},
-    )
-
-
-def _eq_tier_cap_finished_period(b: _Build) -> None:
-    """ladder_tier_cap_finished_period: what a solve plans again in a period that earlier solves have finished, up to what
-    they bought there."""
-    d = b.d
-    if not (totals := _finite_totals(d)):
-        return
-    finished = set(d.ladder_run_periods.filter(pl.col("weight") == 0.0)["d"].cast(pl.Utf8).to_list())
-    anchor = _branch_anchors(d)
-    cells = [(c, i, p) for c, i, p in d.cndi_ladder_cum.select(pl.col("c", "i", "d").cast(pl.Utf8)).unique().iter_rows()
-             if (c, i) in totals and anchor.get(p, p) in finished]
-    weight = _represented_weights(d, sorted({p for _c, _i, p in cells}))
-    bought = _represented_purchases(d)
-
-    # ─── EQ. ─── ladder_tier_cap_finished_period ─────────────────────────────
-    # ─────────────────────────────────────────────────────────────────────────
-    # Σ_n v_trade[c,n,d,i] · commodity_unitsize[c]  ≤  R[c,i,α(d)] / w[d]
-    #   ∀ (c,i,d) of a tier with a finite total, d a period of this solve whose hours earlier solves have all realized
-    #     (weight 0 in ladder_run_periods) and w[d] > 0
-    #   R, w as in ladder_tier_cap_cumulative_roll, w without weight[d];  α(d) = the period of a forecast branch period
-    # A solve that holds a finished period again plans it anew, and nothing of that plan is realized.  Its purchases use
-    # no quota there (ladder_tier_cap_cumulative_roll), so this row keeps them to what was bought: more would reach the
-    # periods that the solve does realize through a storage, and the total would be exceeded in effect.  What earlier
-    # solves realized in the period stays feasible.
-    rows = [(c, i, p, bought.get((c, i), {}).get(anchor.get(p, p), 0.0) / weight[p]) for c, i, p in cells if weight[p] > 0.0]
-    if not rows:
-        return
-    schema = b.v_trade.frame.schema
-    cap = pl.DataFrame(rows, schema=["c", "i", "d", "value"], orient="row").with_columns(
-        pl.col(k).cast(schema[k]) for k in ("c", "i", "d")).sort("c", "i", "d")
-    b.m.add_cstr(
-        "ladder_tier_cap_finished_period",
-        over      = cap.select("c", "i", "d"),
-        sense     = "<=",
-        lhs_terms = {"trade": Sum(Where(b.v_trade * _commodity_unitsize_param(d), cap.select("c", "i", "d")), over=("n",))},
-        rhs_terms = {"cap": Param(("c", "i", "d"), cap)},
     )
 
 

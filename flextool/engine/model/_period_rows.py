@@ -72,7 +72,6 @@ PERIOD_ROW_KINDS: dict[str, str] = {
     "process_constraint_greater_than_period_total_with_fee_above": PATH,
     "node_storage_usage_fix_le": PATH_AT_STEP,   # a period sum anchored at a step (over has t)
     "commodity_ladder_balance": FRAGMENT,        # v_trade[d] buys d's own cells: right per name
-    "ladder_tier_cap_finished_period": FRAGMENT,  # a finished period; a realization roll holds none
     **dict.fromkeys(_INVEST_NAMES, INVEST),
 }
 

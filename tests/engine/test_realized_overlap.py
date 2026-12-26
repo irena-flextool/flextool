@@ -12,11 +12,13 @@ import logging
 
 import pytest
 
+from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
 from flextool.engine.solve._realized_overlap import (
     DispatchOverlap,
     InvestOverlap,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
+    period_hours,
     resolve_realized_dispatch_overlap,
     split_period_hours,
     warn_realized_dispatch_overlaps,
@@ -395,3 +397,28 @@ def test_split_period_hours_ignores_a_period_a_solve_does_not_realize():
     """s2 lists p1's steps but does not realize p1: only s1 realizes it, so nothing is split."""
     lists = {"s1": {"p1": _window(1, 2)}, "s2": {"p1": _window(3, 4)}}
     assert split_period_hours(lists, {"s1": "s1", "s2": "s2"}, {"s1": {"p1"}, "s2": set()}) == {}
+
+
+# ---------------------------------------------------------------------------
+# What a solve holds of a period that earlier solves have begun
+
+
+def test_period_hours_find_by_time_what_an_earlier_solve_realized():
+    """p of 4 h: s1 realizes t2 and s3 the other hours, both hourly; s2 only sees p, in steps of 2 h (t1, t3), first
+    whole and then, a second roll, its last step.  s2's t1 holds the hour t2 again (no name tells it): the period counts
+    for the first roll as if it were not held, 1/4 reached.  The second roll holds only open hours; they stand for the
+    3 h that are left, over the 2 h of s2's steps that nobody realized: 3/4 · 4/2 = 1.5, and all of p is reached."""
+    windows = {"s1": {"p": _window(2, 2)}, "s2_0": {"p": _coarse(1, 4, 2)}, "s2_1": {"p": _coarse(3, 4, 2)},
+               "s3": {"p": [*_window(1, 1), *_window(3, 4)]}}
+    complete = {"s1": "s1", "s2_0": "s2", "s2_1": "s2", "s3": "s3"}
+    realizes = {"s1": {"p"}, "s2_0": set(), "s2_1": set(), "s3": {"p"}}
+    hours = period_hours(list(windows), complete, windows, {"s1": windows["s1"], "s2": windows["s2_0"],
+                                                            "s3": windows["s3"]}.__getitem__,
+                         windows, realizes, _hourly_span)
+    assert {s: rows["p"] for s, rows in hours.items()} == {
+        "s1": PeriodHours(run=4.0, before=0.0, window=1.0, length=4.0, left=1.0, realizes=True, again=False),
+        "s2_0": PeriodHours(run=4.0, before=1.0, window=4.0, length=4.0, left=2.0, realizes=False, again=True),
+        "s2_1": PeriodHours(run=4.0, before=1.0, window=2.0, length=4.0, left=2.0, realizes=False, again=False),
+        "s3": PeriodHours(run=4.0, before=1.0, window=3.0, length=4.0, left=3.0, realizes=True, again=False)}
+    assert {s: share_reached(rows["p"]) for s, rows in hours.items()} == {
+        "s1": (0.25, 1.0), "s2_0": (0.25, 0.0), "s2_1": (1.0, 1.5), "s3": (1.0, 1.0)}

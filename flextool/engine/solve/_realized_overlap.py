@@ -46,6 +46,8 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from flextool.engine.preprocess._period_reach import PeriodHours
+
 _MODULE_LOGGER = logging.getLogger(__name__)
 
 
@@ -347,22 +349,75 @@ def realized_period_hours(
     return out
 
 
-def run_period_hours(
-    all_solves: Sequence[str],
-    sub_solve_periods: Mapping[str, Iterable[str]],
-    realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
-    complete_solve: Mapping[str, str],
-    realized_periods_by_solve: Mapping[str, Collection[str]],
-) -> list[tuple[str, str, float]]:
-    """``(complete solve, period, hours)`` for every period that a complete solve holds, look-ahead included, in the
-    order of the solve; *hours*: what it realizes of the period (:func:`realized_period_hours`), 0 when it only sees
-    it.  *sub_solve_periods*: the periods of each sub-solve before the stochastic pass names them by forecast."""
-    hours = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve)
+def run_solve_periods(all_solves: Sequence[str], sub_solve_periods: Mapping[str, Iterable[str]],
+                      complete_solve: Mapping[str, str]) -> dict[str, list[str]]:
+    """``{complete solve: its periods}``, look-ahead included, in the order of the solve.  *sub_solve_periods*: the
+    periods of each sub-solve before the stochastic pass names them by forecast."""
     held: dict[str, dict[str, None]] = {}
     for solve in all_solves:
         held.setdefault(complete_solve.get(solve, solve), {}).update(
             dict.fromkeys(str(p) for p in sub_solve_periods.get(solve, ())))
-    return [(cs, period, hours.get(cs, {}).get(period, 0.0)) for cs, periods in held.items() for period in periods]
+    return {cs: list(periods) for cs, periods in held.items()}
+
+
+def period_hours(
+    all_solves: Sequence[str],
+    complete_solve: Mapping[str, str],
+    windows: Mapping[str, Mapping[str, Sequence[Any]]],
+    complete_time_list: Callable[[str], Mapping[str, Sequence[Any]]],
+    realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+    realized_periods_by_solve: Mapping[str, Collection[str]],
+    span: Span,
+) -> dict[str, dict[str, PeriodHours]]:
+    """``{sub-solve: {period: PeriodHours}}`` for every period that a solve of the run holds, sub-solves in run order.
+
+    *windows*: the steps that each sub-solve holds, look-ahead included, before the stochastic pass names the periods by
+    forecast; *complete_time_list*: those of a complete solve.  Call it on the resolved *realized_time_lists*
+    (:func:`resolve_realized_dispatch_overlap`): each hour is then realized once.  Steps compare by time (*span*), so a
+    solve with aggregated steps holds again what an hourly solve realized; a step *span* cannot place, by its name."""
+    placed: dict[tuple, frozenset] = {}
+
+    def cells(period: str, step: Any) -> frozenset:
+        key = (period, step.timestep, str(step.duration))
+        if key not in placed:
+            at = span(*key)
+            placed[key] = frozenset([step.timestep] if at is None else [(at[0], k) for k in range(at[1], at[2])])
+        return placed[key]
+
+    def hours(steps: Iterable[Any]) -> float:
+        return float(sum(float(step.duration) for step in steps))
+
+    by_solve = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve)
+    periods = list(dict.fromkeys(p for solve in all_solves for p in windows.get(solve, ())))
+    realizers = {p: [cs for cs, of_solve in by_solve.items() if p in of_solve] for p in periods}
+    run = {p: float(sum(by_solve[cs][p] for cs in realizers[p])) for p in periods}
+    done: dict[str, set] = {p: set() for p in periods}
+    before = dict.fromkeys(periods, 0.0)
+    # The steps of each complete solve that no sub-solve has realized yet, and the hours of all of them.
+    unrealized: dict[str, dict[str, list[Any]]] = {}
+    complete: dict[str, dict[str, float]] = {}
+    out: dict[str, dict[str, PeriodHours]] = {}
+    for solve in all_solves:
+        cs = complete_solve.get(solve, solve)
+        if cs not in unrealized:
+            unrealized[cs] = {str(p): list(steps) for p, steps in complete_time_list(cs).items()}
+            complete[cs] = {p: hours(steps) for p, steps in unrealized[cs].items()}
+        rows = out[solve] = {}
+        for p in periods:
+            held = windows.get(solve, {}).get(p, ())
+            own, length = cs in realizers[p], complete[cs].get(p, 0.0)
+            left = length
+            if held and done[p] and not own:
+                unrealized[cs][p] = [step for step in unrealized[cs][p] if done[p].isdisjoint(cells(p, step))]
+                left = hours(unrealized[cs][p])
+            rows[p] = PeriodHours(
+                run=run[p], before=before[p], window=hours(held), length=run[p] if own and len(realizers[p]) > 1 else length,
+                left=left, realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held))
+        for p, steps in realized_time_lists.get(solve, {}).items():
+            if p in realized_periods_by_solve.get(solve, ()):
+                done[p].update(*(cells(p, step) for step in steps))
+                before[p] += hours(steps)
+    return out
 
 
 # ---------------------------------------------------------------------------

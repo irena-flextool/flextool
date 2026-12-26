@@ -5,68 +5,51 @@ A quantity of ``price_ladder_cumulative`` is a total over periods: one number ov
 a number per period over the period and those before it that have no total of their own.  A solve that does not reach
 all of these periods may use the part of the ones reached so far, by the years they represent, less what earlier solves
 bought (``model._commodity_ladder._eq_tier_cap_cumulative``).  That is a choice FlexTool makes for the user, so the run
-log says once, before the first solve, how much each solve may use at most.  A rolling or nested solve whose rolls and
-instances together reach every period only paces the total over time, as ``co2_max_total`` does: no warning.
+log says once, before the first solve, how much each solve may use at most: the largest part that one of its rolls and
+instances gets, by the numbers the rows themselves take (``_period_reach.share_reached``,
+``_ladder_periods.stretch_shares``).  A rolling or nested solve that reaches every period in its last roll only paces the
+total over time, as ``co2_max_total`` does: no warning.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 
 import polars as pl
+
+from flextool.engine.preprocess._ladder_periods import listed_periods, period_order, stretch_shares
+from flextool.engine.preprocess._period_reach import PeriodHours, share_reached
+
+_ON_LADDER = "solve_data/commodity_with_ladder_cumulative"
 
 #: How many solves the console line names per total (the debug log names them all).
 _SHARES_SHOWN = 4
 
 
+def buys_on_cumulative_ladder(provider) -> bool:
+    """Whether a commodity has ``price_method`` *price_ladder_cumulative* (also when there is no *provider* to tell)."""
+    return provider is None or (provider.has(_ON_LADDER) and provider.get(_ON_LADDER).height > 0)
+
+
 @dataclass(frozen=True)
-class SolveReach:
-    """A complete solve, all its rolls and instances together: the periods it holds, in order; those in which its
-    purchases count; and per period of the run the part of its hours that this solve and the ones before it reach."""
+class SubSolveReach:
+    """A sub-solve, by the name of its complete solve: per period of the run the part reached, and the periods in which
+    its purchases count (``_period_reach.share_reached``)."""
 
     solve: str
-    holds: tuple[str, ...]
-    buys_in: frozenset[str]
+    counts: frozenset[str]
     reached: dict[str, float]
 
 
-def solve_reaches(all_solves: Sequence[str], complete_solve: Mapping[str, str],
-                  windows: Mapping[str, Mapping[str, Sequence[Any]]],
-                  realized: Mapping[str, Mapping[str, float]]) -> list[SolveReach]:
-    """One :class:`SolveReach` per complete solve, in run order.  *windows* ``{sub-solve: {period: steps}}``, look-ahead
-    included, before the stochastic pass names the periods by forecast; *realized* ``{sub-solve: {period: hours}}``
-    (``_realized_overlap.realized_period_hours`` per sub-solve)."""
-    total: dict[str, float] = {}
-    before: dict[str, dict[str, float]] = {}
-    after: dict[str, dict[str, float]] = {}
-    own: dict[str, dict[str, float]] = {}
-    held: dict[str, dict[str, dict[str, float]]] = {}
-    for solve in all_solves:
-        cs = complete_solve.get(solve, solve)
-        before.setdefault(cs, dict(total))
-        for period, steps in windows.get(solve, {}).items():
-            held.setdefault(cs, {}).setdefault(str(period), {}).update((s.timestep, float(s.duration)) for s in steps)
-        for period, hours in realized.get(solve, {}).items():
-            total[period] = total.get(period, 0.0) + hours
-            of_solve = own.setdefault(cs, {})
-            of_solve[period] = of_solve.get(period, 0.0) + hours
-        after[cs] = dict(total)
+def _sub_solve_reaches(period_hours: Mapping[str, Mapping[str, PeriodHours]],
+                       complete_solve: Mapping[str, str]) -> list[SubSolveReach]:
+    """One :class:`SubSolveReach` per sub-solve, in run order (*period_hours*: ``_realized_overlap.period_hours``)."""
     out = []
-    for cs, done in after.items():
-        reached = {period: done.get(period, 0.0) / hours for period, hours in total.items() if hours > 0.0}
-        buys_in = set()
-        for period, steps in held.get(cs, {}).items():
-            hours, mine = total.get(period, 0.0), own.get(cs, {}).get(period, 0.0)
-            if hours > 0.0 and mine > 0.0:
-                # The hours of a period that several solves realize are shared by hours, look-ahead included.
-                reached[period] = min((before[cs].get(period, 0.0) + sum(steps.values())) / hours, 1.0)
-                buys_in.add(period)
-            else:
-                if hours <= 0.0 or before[cs].get(period, 0.0) < hours:
-                    buys_in.add(period)
-                reached[period] = 1.0
-        out.append(SolveReach(cs, tuple(held.get(cs, ())), frozenset(buys_in), reached))
+    for solve, rows in period_hours.items():
+        shares = {period: share_reached(hours) for period, hours in rows.items()}
+        out.append(SubSolveReach(complete_solve.get(solve, solve),
+                                 frozenset(p for p, (_reached, weight) in shares.items() if weight > 0.0),
+                                 {p: reached for p, (reached, _weight) in shares.items()}))
     return out
 
 
@@ -75,7 +58,7 @@ def _limited_tiers(provider) -> pl.DataFrame | None:
     bought on a cumulative ladder (``price_method`` *price_ladder_cumulative*, a node); None without one."""
     from flextool.engine.model._commodity_ladder import _INF_SENTINEL
 
-    keys = ("solve_data/commodity_with_ladder_cumulative", "input/commodity_ladder_cumulative", "input/commodity__node")
+    keys = (_ON_LADDER, "input/commodity_ladder_cumulative", "input/commodity__node")
     if provider is None or not all(provider.has(key) for key in keys):
         return None
     on_ladder, ladder, nodes = (provider.get(key) for key in keys)
@@ -89,36 +72,39 @@ def _percent(share: float) -> str:
     return f"{100.0 * share:.1f}".removesuffix(".0") + " %"
 
 
-def _divided_totals(tiers: pl.DataFrame, listed: "list[str]", years: "dict[str, float]",
-                    reaches: "list[SolveReach]") -> "list[tuple[str, list[tuple[str, float]]]]":
+def _divided_totals(tiers: pl.DataFrame, order: "list[str]", years: "dict[str, float]",
+                    reaches: "list[SubSolveReach]") -> "list[tuple[str, list[tuple[str, float]]]]":
     """``[(total, [(solve, share)])]`` of one commodity: per total that at least one solve cannot use in full, the part
-    that each solve buying under it may use at most.  *tiers* ``[period, tier]`` of the finite quantities; *listed*: the
-    periods of the ladder's own map."""
-    from flextool.engine.preprocess._ladder_periods import period_order
-
-    order = period_order(list(years), [r.holds for r in reaches], listed)
+    that each solve buying under it may use at most, the largest of its rolls.  A total that follows another one gets the
+    part of what it adds: that is what the row allows, whatever the two quantities are.  *tiers* ``[period, tier]`` of
+    the finite quantities; *order*: the periods of the run in the order of the ladder."""
     out: list[tuple[str, list[tuple[str, float]]]] = []
     for (_tier,), rows in tiers.group_by("tier", maintain_order=True):
-        ends = {order[-1] if p is None else p for p in rows["period"].to_list()} & set(order)
-        start = 0
-        for k in sorted(order.index(p) for p in ends):
-            stretch, start = [p for p in order[start:k + 1] if years[p] > 0.0], k + 1
-            length = sum(years[p] for p in stretch)
-            shares = [(r.solve, sum(years[p] * r.reached.get(p, 0.0) for p in stretch) / length)
-                      for r in reaches if r.buys_in.intersection(stretch)]
-            total = ("" if rows["period"][0] is None else f"of the total of {order[k]}: ", shares)
-            if total not in out and any(share < 1.0 - 1e-9 for _solve, share in shares):
+        one_number = rows["period"][0] is None
+        ends = [len(order) - 1] if one_number else sorted(order.index(p) for p in set(rows["period"]) & set(order))
+        parts = [(r, stretch_shares(ends, order, years, r.reached)) for r in reaches]
+        for j, k in enumerate(ends):
+            stretch = {p for p in order[(ends[j - 1] + 1 if j else 0):k + 1] if years[p] > 0.0}
+            shares: dict[str, float] = {}
+            for r, part in parts:
+                if r.counts & stretch:
+                    shares[r.solve] = max(part[j], shares.get(r.solve, 0.0))
+            name = ("" if one_number else f"of the total of {order[k]}: " if j == 0
+                    else f"of what the total of {order[k]} adds to that of {order[ends[j - 1]]}: ")
+            total = (name, list(shares.items()))
+            if total not in out and any(share < 1.0 - 1e-9 for share in shares.values()):
                 out.append(total)
     return out
 
 
-def report_divided_quantities(reaches: "list[SolveReach]", run_calendar: pl.DataFrame,
+def report_divided_quantities(period_hours: Mapping[str, Mapping[str, PeriodHours]], complete_solve: Mapping[str, str],
+                              solves: Sequence[Sequence[str]], run_calendar: pl.DataFrame,
                               years_represented: Mapping[str, Iterable[tuple[str, float]]], provider) -> None:
     """For the commodities on a cumulative ladder: the notice of the changed meaning (one quantity for the whole run),
-    and the warning W-0408 (log only) when a quantity is divided over the solves.  *reaches*: :func:`solve_reaches`;
-    *run_calendar*: ``_run_calendar.build_run_calendar``; *years_represented* ``{solve: [(period, years)]}`` names a
-    period that two solves give different years (the shares use the run calendar's, the first solve's)."""
-    from flextool.engine.preprocess._ladder_periods import listed_periods
+    and the warning W-0408 (log only) when a quantity is divided over the solves.  *period_hours*:
+    ``_realized_overlap.period_hours``; *solves*: the periods of each complete solve, in its order; *run_calendar*:
+    ``_run_calendar.build_run_calendar``; *years_represented* ``{solve: [(period, years)]}`` names a period that two
+    solves give different years (the shares use the run calendar's, the first solve's)."""
     from flextool.engine.preprocess.params._run_calendar import run_calendar_from_frame
 
     calendar = run_calendar_from_frame(run_calendar)
@@ -133,8 +119,10 @@ def report_divided_quantities(reaches: "list[SolveReach]", run_calendar: pl.Data
         _behaviour_changes.notice("cumulative_ladder_one_total", "commodities", one_quantity)
     # {the console text: {commodity: the debug text}}
     lines: dict[str, dict[str, str]] = {}
+    reaches = _sub_solve_reaches(period_hours, complete_solve)
     for (commodity,), tiers in limited.group_by("commodity", maintain_order=True):
-        divided = _divided_totals(tiers, listed_periods(provider, commodity), years, reaches)
+        order = period_order(list(years), solves, listed_periods(provider, commodity))
+        divided = _divided_totals(tiers, order, years, reaches)
         if divided:
             shown, every = (
                 "; ".join(total + ", ".join(f"{solve} {_percent(share)}" for solve, share in shares[:limit])

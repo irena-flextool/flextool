@@ -25,6 +25,7 @@ from flextool.engine.preprocess import _provider_keys
 from flextool.engine.preprocess import _provider_translators
 
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.engine.preprocess._period_reach import PERIOD_HOURS_SCHEMA
 from flextool.engine.preprocess.params._run_calendar import (
     RUN_CALENDAR_KEY,
     RUN_EXISTING_COHORT_KEY,
@@ -36,15 +37,15 @@ from flextool.engine.solve._co2_total_scope import (
     solve_period_views,
     weightless_periods,
 )
-from flextool.engine.solve._ladder_scope import report_divided_quantities, solve_reaches
+from flextool.engine.solve._ladder_scope import buys_on_cumulative_ladder, report_divided_quantities
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
+    period_hours,
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
-    realized_period_hours,
-    run_period_hours,
+    run_solve_periods,
     split_period_hours,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
@@ -411,10 +412,15 @@ def native_run_model(state, solver) -> int:
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)
-    # What each complete solve holds and realizes of the periods (``solve_data/run_period_hours``): the cumulative
-    # price ladders count a period that a solve only sees again, and the order of the periods, by it.
-    _run_period_hours = run_period_hours(
-        all_solves, _sub_solve_periods, realized_time_lists, complete_solve, _realized_period_names)
+    # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what the
+    # cumulative price ladders count of a period, and how far the run has got in it), where a commodity needs them.
+    _run_solve_periods = run_solve_periods(all_solves, _sub_solve_periods, complete_solve)
+    _period_hours = period_hours(
+        all_solves, complete_solve, _sub_solve_windows,
+        lambda cs: get_active_time(cs, state.solve.timesets_used_by_solves, state.timeline.timeset_durations,
+                                   state.timeline.timelines, state.timeline.timesets__timeline),
+        realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
+    ) if buys_on_cumulative_ladder(getattr(state, "cascade_input_provider", None)) else {}
 
     # Investment-period overlap: a period's investments should be
     # realized by one solve only.  Warning only (the maintainer decides
@@ -453,9 +459,8 @@ def native_run_model(state, solver) -> int:
                                          getattr(state, "cascade_input_provider", None)))
     # A cumulative price ladder needs no such solve: its quantity is divided by years, and the log says how.
     report_divided_quantities(
-        solve_reaches(all_solves, complete_solve, _sub_solve_windows,
-                      realized_period_hours(realized_time_lists, {}, _realized_period_names)),
-        run_calendar, state.solve.solve_period_years_represented, getattr(state, "cascade_input_provider", None))
+        _period_hours, complete_solve, list(_run_solve_periods.values()), run_calendar,
+        state.solve.solve_period_years_represented, getattr(state, "cascade_input_provider", None))
 
     # ------------------------------------------------------------------
     # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so
@@ -939,9 +944,13 @@ def native_run_model(state, solver) -> int:
                                             schema={"period": pl.Utf8, "value": pl.Float64}))
         # Written for every sub-solve, as the level Provider is shared by the iters of a level.
         sub_solve_provider.put(
-            _provider_keys.SOLVE_DATA_RUN_PERIOD_HOURS,
-            pl.DataFrame([(*row, row[0] == cs) for row in _run_period_hours], orient="row",
-                         schema={"solve": pl.Utf8, "period": pl.Utf8, "hours": pl.Float64, "own": pl.Boolean}))
+            _provider_keys.SOLVE_DATA_RUN_SOLVE_PERIODS,
+            pl.DataFrame([(_s, _p) for _s, _periods in _run_solve_periods.items() for _p in _periods], orient="row",
+                         schema={"solve": pl.Utf8, "period": pl.Utf8}))
+        sub_solve_provider.put(
+            _provider_keys.SOLVE_DATA_PERIOD_HOURS,
+            pl.DataFrame([(_p, *_h) for _p, _h in _period_hours.get(solve, {}).items()], orient="row",
+                         schema=PERIOD_HOURS_SCHEMA))
         sub_solve_provider.put(RUN_CALENDAR_KEY, run_calendar)
         sub_solve_provider.put(RUN_EXISTING_COHORT_KEY, run_existing_cohort)
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END,
