@@ -97,13 +97,17 @@ VALUES_AT_HEAD = {
                 ("unit", "discount_rate", "u_rate"): {LO: 0.08, HI: 0.06}},
     # The coefficient of an output now multiplies the flow instead of dividing it: 1 / 2 and 1 / 1; an input keeps 0.5
     # and 1.  v70: v36's maxima of the input (1 / 0.5, 1 / 1) are its input_share_max, the old minima are deleted; the
-    # output keeps its maxima (2, 1) and loses the minimum outside [0, 1] (2).
+    # output keeps its maxima (2, 1) and loses the minimum outside [0, 1] (2).  u_half: the output coefficient 0.5 is
+    # 1 / 0.5 = 2, its maximum 0.5; the minimum 0.5, which v36 copied from the maximum, is deleted.
     "v37_v70": {("unit__outputNode", "conversion_flow_coeff", "u_cap/n_cap_out"): {LO: 0.5, HI: 1.0},
                 ("unit__inputNode", "conversion_flow_coeff", "u_cap/n_cap_in"): {LO: 0.5, HI: 1.0},
                 ("unit__inputNode", "input_share_max", "u_cap/n_cap_in"): {LO: 2.0, HI: 1.0},
                 ("unit__inputNode", "input_share_min", "u_cap/n_cap_in"): {},
                 ("unit__outputNode", "capacity_max_coeff", "u_cap/n_cap_out"): {LO: 2.0, HI: 1.0},
-                ("unit__outputNode", "capacity_min_coeff", "u_cap/n_cap_out"): {HI: 1.0}},
+                ("unit__outputNode", "capacity_min_coeff", "u_cap/n_cap_out"): {HI: 1.0},
+                ("unit__outputNode", "conversion_flow_coeff", "u_half/n_cap_out"): {LO: 2.0},
+                ("unit__outputNode", "capacity_max_coeff", "u_half/n_cap_out"): {LO: 0.5},
+                ("unit__outputNode", "capacity_min_coeff", "u_half/n_cap_out"): {}},
     # The misspelt name's value moves where the right name has none (lo); the right name's 0.9 stays (hi).  v85: the
     # storage node is a storage.
     "v41": {("storage", "storage_state_end", "n_end"): {LO: 0.4, HI: 0.9}},
@@ -123,6 +127,7 @@ VALUES_AT_HEAD = {
     "v75": {("solve", "shared_operation_periods", "s_shared"): {LO: Array(["p1"])},
             ("solve", "shared_invest_periods", "s_shared"): {HI: Array(["p1", "p2"])}},
     "v77": {("group", "invest_method", "g_invest"): {LO: "invest_total", HI: "not_active"}},
+    "v80": {("group", "capacity_margin_absolute", "g_margin"): {LO: 50.0}},
     "v81": {("unit", "lifetime_technical", "u_life"): {LO: _periods(p1=20.0, p2=25.0), HI: 30.0},
             ("unit", "net_salvage_value", "u_life"): {LO: 50.0, HI: _periods(p1=40.0, p2=45.0)},
             ("unit", "lifetime_method", "u_life"): {LO: "no_reinvestment"}},
@@ -130,6 +135,9 @@ VALUES_AT_HEAD = {
     # times: the method is written beside the startup_method that each scenario reads.
     "v83": {("unit", "startup_method", "u_start"): {LO: "integer", HI: "linear"},
             ("unit", "minimum_time_method", "u_start"): {LO: "both", HI: "both"}},
+    # A solve with branches and no method ran within_solve; the default becomes deterministic, so the old one is written
+    # beside the branches.
+    "v83_solve": {("solve", "dispatch_realization_method", "s_recourse"): {LO: "within_solve"}},
     # On an investment solve with branches: recourse is after the reveal period, any other member operations only.
     "v84": {("solve", "invest_solve_branching_method", "s_recourse"): {
                 LO: "investments_after_reveal_period", HI: "operations_only"}},
@@ -175,6 +183,7 @@ def _content(path: Path) -> dict:
         for ea in db.get_items("entity_alternative"):
             out["active"].setdefault((ea["entity_class_name"], tuple(ea["entity_byname"])), {})[
                 ea["alternative_name"]] = ea["active"]
+        out["entities"] = {(e["entity_class_name"], tuple(e["entity_byname"])) for e in db.get_items("entity")}
         for sa in sorted(db.get_items("scenario_alternative"), key=lambda sa: sa["rank"]):
             out["ranking"].setdefault(sa["scenario_name"], []).append(sa["alternative_name"])
         out["defaults"] = {(d["entity_class_name"], d["name"]): d["parsed_value"]
@@ -331,6 +340,9 @@ def test_v58_flow_aggregator_follows_the_ranking(chain) -> None:
         ("g_flow_no", "S_over"): "none", ("g_flow_no", "S_lo"): "dispatch_plots_only",
         ("g_flow_pair", "S_over"): "both", ("g_flow_pair", "S_lo"): "dispatch_plots_only"}
     assert "v58: flow_aggregator and output_flowGroup_indicators" not in chain["printed"]
+    # The flows of the groups move with them (g_out_flows: the seed of v42).
+    assert {name for cls, name in _content(head)["entities"] if cls == "flowGroup__unit__node"} == {
+        ("g_flow_no", "u_flow", "n_flow"), ("g_flow_pair", "u_flow", "n_flow"), ("g_out_flows", "u_flag", "n_flag")}
 
 
 def test_v65_an_explicit_no_keeps_the_margin_off(chain) -> None:

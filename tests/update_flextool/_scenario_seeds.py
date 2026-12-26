@@ -64,7 +64,7 @@ def seed_v28(db) -> None:
 
 def seed_v36(db) -> None:
     """Unit flows (version 25-35; ``coefficient`` before 35): ``u_cap`` → ``n_cap_out`` 2.0 [lo], 1.0 [hi];
-    ``n_cap_in`` → ``u_cap`` 0.5 [lo], 1.0 [hi]."""
+    ``n_cap_in`` → ``u_cap`` 0.5 [lo], 1.0 [hi]; ``u_half`` → ``n_cap_out`` 0.5 [lo]."""
     name = "coefficient" if _version(db) < 35 else "flow_coefficient"
     _entity(db, "unit", "u_cap")
     for node in ("n_cap_in", "n_cap_out"):
@@ -75,6 +75,9 @@ def seed_v36(db) -> None:
                                ("unit__inputNode", ("u_cap", "n_cap_in"), 0.5)):
         _value(db, cls, byname, name, LO, lower)
         _value(db, cls, byname, name, HI, 1.0)
+    _entity(db, "unit", "u_half")
+    _entity(db, "unit__outputNode", "u_half", "n_cap_out")
+    _value(db, "unit__outputNode", ("u_half", "n_cap_out"), name, LO, 0.5)
 
 
 def seed_v38(db) -> None:
@@ -211,8 +214,10 @@ def seed_v62(db) -> None:
 
 
 def seed_v65(db) -> None:
-    """A group (version 56-64, where ``no`` is a member): ``g_margin`` ``has_capacity_margin`` yes [lo], no [hi]."""
+    """A group (version 56-64, where ``no`` is a member): ``g_margin`` ``has_capacity_margin`` yes [lo], no [hi],
+    ``capacity_margin`` 50 [lo]."""
     _entity(db, "group", "g_margin")
+    _value(db, "group", ("g_margin",), "capacity_margin", LO, 50.0)
     _value(db, "group", ("g_margin",), "has_capacity_margin", LO, "yes")
     _value(db, "group", ("g_margin",), "has_capacity_margin", HI, "no")
 
