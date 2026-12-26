@@ -2530,11 +2530,11 @@
       "connection__profile",
       "profile_method",
       [
-        "Im5vbmUi",
+        "InVwcGVyX2xpbWl0Ig==",
         "str"
       ],
       "profile_methods",
-      "[choice] How the profile limits the flow of the connection.\n- `upper_limit`: it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none` (default): the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
+      "[choice] How the profile limits the flow of the connection.\n- `upper_limit` (default): it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none`: the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [
@@ -3476,11 +3476,11 @@
       "reserve__upDown__connection__node",
       "max_share",
       [
-        null,
-        null
+        "MS4w",
+        "float"
       ],
       null,
-      "[-] Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.\n- Constant.",
+      "[-] Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.\n- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n- Constant.",
       "reserve"
     ],
     [
@@ -3575,11 +3575,11 @@
       "reserve__upDown__storage",
       "max_share",
       [
-        null,
-        null
+        "MS4w",
+        "float"
       ],
       null,
-      "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n- **No value** means the storage offers no reserve.\n- Constant.",
+      "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n- Constant.",
       "reserve"
     ],
     [
@@ -3619,11 +3619,11 @@
       "reserve__upDown__unit__node",
       "max_share",
       [
-        null,
-        null
+        "MS4w",
+        "float"
       ],
       null,
-      "[-] Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.\n- At an input node, the capacity is the unit's **full-load input** there.\n- **No value** means the unit offers no reserve.\n- Constant.",
+      "[-] Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.\n- At an input node, the capacity is the unit's **full-load input** there.\n- 1 (default) is the **whole capacity**, and 0 means **no reserve**.\n- Constant.",
       "reserve"
     ],
     [
@@ -4741,11 +4741,11 @@
       "storage__profile",
       "profile_method",
       [
-        "Im5vbmUi",
+        "InVwcGVyX2xpbWl0Ig==",
         "str"
       ],
       "profile_methods",
-      "[choice] How the profile limits the storage.\n- `upper_limit`: it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none` (default): the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
+      "[choice] How the profile limits the storage.\n- `upper_limit` (default): it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none`: the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [
