@@ -12,8 +12,13 @@ Before, the lower solve was fixed or capped only at the end of its last period (
 """
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
+import pytest
+from spinedb_api import to_database
+
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.reset_defaults import reset_database
 from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import b64, build, inactive, make_db, run, utf8
@@ -85,6 +90,22 @@ def test_an_upgraded_default_of_fix_usage_caps_the_storage(tmp_path_factory) -> 
     values = [v for v in _values("fix_usage") if v[2] != "storage_nested_method"]
     url, scen = make_db(tmp_path_factory, alt="nse_old", values=values, base_chain=_CHAIN, entities=_ENTITIES)
     upgrade_from_89(url, {("storage", "storage_nested_method"): "fix_usage"})
+    caps = {k: hi for k, (_lo, hi) in _rows(run(tmp_path_factory, url, scen)["dp"], "node_storage_usage_fix_le").items()}
+    assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
+                    "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}
+
+
+def test_the_command_writes_a_default_of_fix_usage_on_the_storage(tmp_path_factory) -> None:
+    """As the upgrade does, for a database of this version whose default was set to *fix_usage*."""
+    values = [v for v in _values("fix_usage") if v[2] != "storage_nested_method"]
+    url, scen = make_db(tmp_path_factory, alt="nse_reset", values=values, base_chain=_CHAIN, entities=_ENTITIES)
+    with open_database_mapping(url) as db:
+        raw, kind = to_database("fix_usage")
+        pdef = db.get_item("parameter_definition", entity_class_name="storage", name="storage_nested_method")
+        db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        db.commit_session("changed")
+    outcome = reset_database(Path(url.removeprefix("sqlite:///")))
+    assert outcome.staged.can_change
     caps = {k: hi for k, (_lo, hi) in _rows(run(tmp_path_factory, url, scen)["dp"], "node_storage_usage_fix_le").items()}
     assert caps == {"node_storage_usage_fix_le[battery,p2020,t0002]": pytest.approx(10.0),
                     "node_storage_usage_fix_le[battery,p2025,t0004]": pytest.approx(0.0, abs=1e-9)}

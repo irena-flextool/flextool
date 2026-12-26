@@ -119,7 +119,7 @@ V90_CHANGED_DEFAULTS: dict[tuple[str, str], ChangedDefault] = {
 }
 
 #: ``{class: {name: FlexTool's member}}``: the method defaults that are put back where they are empty.  A run already
-#: used these members when none was stored (up to FlexTool 4.8.1), but for :data:`_SENSE`.
+#: used these members when none was stored (up to FlexTool 4.8.1), but for :data:`SENSE`.
 V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
     "commodity": {
         "price_method": "price"},
@@ -165,7 +165,7 @@ V90_METHOD_DEFAULTS: dict[str, dict[str, str]] = {
 }
 #: Without this default a constraint without a sense of its own was not enforced, and no member means that: the default
 #: is put back and the constraints that now apply are printed (:func:`_v90_constraints_that_now_apply`).
-_SENSE = ("constraint", "sense")
+SENSE = ("constraint", "sense")
 _NESTED = ("storage", "storage_nested_method")
 _STORAGE_START = ("storage", "storage_start_end_method")
 #: The FlexTool 3.x step after which list defaults could be stored in a form that a later Spine library lost, its first
@@ -424,37 +424,44 @@ def _v90_method_defaults(db) -> None:
                 continue
             if (cls, name) == _STORAGE_START:
                 _v90_free_starts(db)
-            if (cls, name) == _SENSE:
+            if (cls, name) == SENSE:
                 _v90_constraints_that_now_apply(db, member)
             value, type_ = to_database(member)
             db.update_parameter_definition(id=pdef["id"], default_value=value, default_type=type_)
-            if (cls, name) != _SENSE:
+            if (cls, name) != SENSE:
                 restored.append(f"{cls}.{name}")
     if restored:
         print(f"v90: {len(restored)} empty method default(s) put back to FlexTool's (results unchanged): "
               f"{', '.join(restored)}")
 
 
-def _v90_constraints_that_now_apply(db, member: str) -> None:
-    """Print the constraints that an active scenario reads without a ``sense``: until now they were not enforced, and
-    the default *member* that is put back enforces them."""
+def constraints_without_sense(db) -> list[str]:
+    """``constraint <name> (<scenarios>)`` for each constraint that an active scenario reads without a ``sense``: with an
+    empty default they are not enforced, and with FlexTool's they are."""
     scenarios = scenarios_or_all(db)
     senses: dict[str, dict[str, object]] = {}
-    for pv in db.find_parameter_values(entity_class_name=_SENSE[0], parameter_definition_name=_SENSE[1]):
+    for pv in db.find_parameter_values(entity_class_name=SENSE[0], parameter_definition_name=SENSE[1]):
         senses.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = pv["parsed_value"]
-    names = sorted(e["entity_byname"][0] for e in db.find_entities(entity_class_name=_SENSE[0]))
-    off = inactive_in_scenarios(db, _SENSE[0], names, scenarios)
+    names = sorted(e["entity_byname"][0] for e in db.find_entities(entity_class_name=SENSE[0]))
+    off = inactive_in_scenarios(db, SENSE[0], names, scenarios)
     lines = []
     for name in names:
         using = [s for s, alts in scenarios.items()
                  if (s, name) not in off and winning_value(alts, senses.get(name, {})) is None]
         if using:
-            lines.append(f"  constraint {name} ({scenarios_text(using)})")
+            lines.append(f"constraint {name} ({scenarios_text(using)})")
+    return lines
+
+
+def _v90_constraints_that_now_apply(db, member: str) -> None:
+    """Print :func:`constraints_without_sense`: until now they were not enforced, and the default *member* that is put
+    back enforces them."""
+    lines = constraints_without_sense(db)
     print(f"v90: the default sense of constraint was empty and is {member} again.")
     if lines:
         print("v90: these constraints have no sense of their own.  Until now they were not enforced; now they apply as "
               f"{member} (results can change).  Give them the sense you mean, or remove them:")
-        print("\n".join(lines))
+        print("\n".join(f"  {line}" for line in lines))
 
 
 def _v90_free_starts(db) -> None:

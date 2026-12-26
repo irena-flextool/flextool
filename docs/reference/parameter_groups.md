@@ -80,7 +80,8 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 - A parameter default that differs from FlexTool's, or an entity class whose `active_by_default` does. This is checked
   first, for the whole database, and the message names at most ten of them. FlexTool reads some defaults from the
   database and some from its own code, so a changed one would count for some entities and not for others. Give the value
-  to the entities that should have it, and set the default back.
+  to the entities that should have it, and set the default back. The command `flextool-reset-defaults` does both
+  ([Resetting changed defaults](../terminal_workflow.md#resetting-changed-defaults)).
 - An *upper_limit* or *fixed* `unit__node__profile`, `storage__profile` or `connection__profile` link whose `profile`
   has no value in the scenario (it would hold the flow or the storage state at 0). The message names the link and
   the profile, and the alternatives that hold the profile's value when the scenario does not include them.

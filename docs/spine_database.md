@@ -21,7 +21,7 @@ and then all data from the 'coal' `alternative`. If there would be same paramete
 defined for both `scenarios`, then the latter `alternative` would overwrite 
 the first `alternative`.
 
-Change only entities, alternatives, scenarios and parameter values. The *Parameter definition* table and the entity classes belong to FlexTool. In particular, do not change a parameter's default value or a class's *active by default* setting: a run stops if one differs from FlexTool's. To use another value for many entities, give it to each of them (paste a column into the *Parameter value* table).
+Change only entities, alternatives, scenarios and parameter values. The *Parameter definition* table and the entity classes belong to FlexTool. In particular, do not change a parameter's default value or a class's *active by default* setting: a run stops if one differs from FlexTool's ([`flextool-reset-defaults`](terminal_workflow.md#resetting-changed-defaults) puts it right). To use another value for many entities, give it to each of them (paste a column into the *Parameter value* table).
 
 Whenever data is modified, the data is staged in separate database tables (although not directly visible to user). The changes will be applied only once the user `commits` the changes and leaves a commit message to indicate what has been done. The `commit` can be done with ctrl-enter or from the database editor menu (triple bar at top-right).
 

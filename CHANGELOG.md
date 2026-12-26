@@ -14,6 +14,9 @@ changes in the results, see the first section below.
   - Before, a changed parameter default counted for some entities and not for others, without a message.  For example, a
     default `inertia_limit` was dropped for every group as soon as one group had a value of its own.
   - Give the value to the entities that should have it, and set the default back to FlexTool's.
+  - The command `flextool-reset-defaults model.sqlite` does both.  It gives the old default to each entity without a value,
+    sets FlexTool's default back, keeps a backup and writes a report.  Results can change where earlier versions did not
+    use the changed default.
   - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
     empty.
   - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.

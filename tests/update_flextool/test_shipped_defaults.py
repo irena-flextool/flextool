@@ -8,11 +8,13 @@ are written by hand.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -31,6 +33,7 @@ from flextool.update_flextool import value_list_suspects as vs
 from flextool.update_flextool import value_list_write as vw
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.shipped_defaults import DefaultDifference, differences_message
 from tests.db_utils import FIXTURES, new_db
 from tests.update_flextool._rerun import restamp
 from tests.update_flextool._value_list_cases import make_hit
@@ -39,6 +42,9 @@ REPO = Path(__file__).resolve().parents[2]
 WHY = "FlexTool does not run such a database: a changed default would count for some entities and not for others.\n"
 REMEDY = "To put it right, give the value to the entities that should have it and set the default back to FlexTool's."
 ONLY_EMPTY = "FlexTool does not run such a database. To put it right, set the defaults to FlexTool's."
+#: The last line; :func:`_message` writes DB for the path of the database.
+BOTH = "\nThis command does both:  flextool-reset-defaults DB"
+IT = "\nThis command does it:  flextool-reset-defaults DB"
 CLASSES = "For an entity class, set active_by_default back and give the entities their own entity alternatives."
 
 
@@ -73,7 +79,7 @@ def _check(url: str) -> None:
 def _message(url: str) -> str:
     with pytest.raises(FlexToolConfigError) as err:
         _check(url)
-    return str(err.value)
+    return str(err.value).replace(url.removeprefix("sqlite:///"), "DB")
 
 
 # ── the message ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -82,7 +88,7 @@ def _message(url: str) -> str:
 def test_one_changed_default(schema_db_url, tmp_path) -> None:
     assert _message(_changed(schema_db_url, tmp_path, {("unit", "efficiency"): 0.9})) == (
         "The input database has 1 default that differs from FlexTool's:\n"
-        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY)
+        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY + BOTH)
 
 
 def test_several_kinds_in_one_message(schema_db_url, tmp_path) -> None:
@@ -95,7 +101,7 @@ def test_several_kinds_in_one_message(schema_db_url, tmp_path) -> None:
         "  group.inertia_limit: 200 (FlexTool: empty)\n"
         "  node.node_type: empty (FlexTool: balance)\n"
         "  unit (entity class): active_by_default yes (FlexTool: no)\n"
-        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY + "\n" + CLASSES)
+        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY + "\n" + CLASSES + BOTH)
 
 
 def test_a_class_flag_alone(schema_db_url, tmp_path) -> None:
@@ -103,7 +109,7 @@ def test_a_class_flag_alone(schema_db_url, tmp_path) -> None:
     assert _message(_changed(schema_db_url, tmp_path, {("group", None): False})) == (
         "The input database has 1 default that differs from FlexTool's:\n"
         "  group (entity class): active_by_default no (FlexTool: yes)\n"
-        "FlexTool does not run such a database.\n" + CLASSES)
+        "FlexTool does not run such a database.\n" + CLASSES + IT)
 
 
 def test_empty_defaults_alone_are_not_called_changed(schema_db_url, tmp_path) -> None:
@@ -111,7 +117,7 @@ def test_empty_defaults_alone_are_not_called_changed(schema_db_url, tmp_path) ->
         ("node", "node_type"): None, ("unit", "startup_method"): None})) == (
         "The input database has 2 defaults that differ from FlexTool's:\n"
         "  node.node_type: empty (FlexTool: balance)\n"
-        "  unit.startup_method: empty (FlexTool: no_startup)\n" + ONLY_EMPTY)
+        "  unit.startup_method: empty (FlexTool: no_startup)\n" + ONLY_EMPTY + IT)
 
 
 #: Eleven parameters without a shipped default, in the order of the message.
@@ -124,7 +130,7 @@ _ELEVEN = [("connection", "existing"), ("connection", "fixed_cost"), ("connectio
 def test_at_most_ten_are_named(schema_db_url, tmp_path, count, more) -> None:
     lines = "".join(f"  {cls}.{name}: 5 (FlexTool: empty)\n" for cls, name in _ELEVEN[:10])
     assert _message(_changed(schema_db_url, tmp_path, dict.fromkeys(_ELEVEN[:count], 5.0))) == (
-        f"The input database has {count} defaults that differ from FlexTool's:\n{lines}{more}{WHY}{REMEDY}")
+        f"The input database has {count} defaults that differ from FlexTool's:\n{lines}{more}{WHY}{REMEDY}{BOTH}")
 
 
 @pytest.mark.parametrize(("key", "value", "line"), [
@@ -158,7 +164,7 @@ def test_at_most_ten_are_named(schema_db_url, tmp_path, count, more) -> None:
     (("unit", "payback_time"), 5.0, "unit.payback_time: 5 (FlexTool: empty)"),
 ], ids=lambda v: ".".join(v) if isinstance(v, tuple) else None)
 def test_the_line_of_a_default(schema_db_url, tmp_path, key, value, line) -> None:
-    assert _message(_changed(schema_db_url, tmp_path, {key: value})).splitlines()[1:-2 if value is not None else -1] == [
+    assert _message(_changed(schema_db_url, tmp_path, {key: value})).splitlines()[1:-3 if value is not None else -2] == [
         "  " + line]
 
 
@@ -184,7 +190,7 @@ def test_a_default_that_cannot_be_read_is_named(schema_db_url, tmp_path, value, 
     url = _changed(schema_db_url, tmp_path, {("unit", "efficiency"): 0.9})
     _store(url, value, kind)
     assert _message(url) == ("The input database has 1 default that differs from FlexTool's:\n"
-                             f"  unit.efficiency: {shown} (FlexTool: 1)\n" + WHY + REMEDY)
+                             f"  unit.efficiency: {shown} (FlexTool: 1)\n" + WHY + REMEDY + BOTH)
 
 
 # ── a default that an old Spine library changed (W-0490) ────────────────────────────────────────────────────────
@@ -235,7 +241,16 @@ def test_other_differences_beside_the_old_fault(schema_db_url, tmp_path, key, va
 
 def test_the_same_default_without_the_history_is_the_users(schema_db_url, tmp_path) -> None:
     text = _message(_changed(schema_db_url, tmp_path, {("unit", "invest_method"): "cumulative_limits"}))
-    assert text.endswith(REMEDY) and "W-0490" not in text
+    assert text.endswith(REMEDY + BOTH) and "W-0490" not in text
+
+
+def test_every_command_that_the_message_names_exists() -> None:
+    changed = DefaultDifference("unit", "efficiency", 0.9, 1.0)
+    texts = [differences_message(found, overwritten, "model.sqlite") for overwritten in ((), ("unit.efficiency",))
+             for found in ([changed], [changed._replace(value=None)], [DefaultDifference("unit", None, True, False), changed])]
+    named = set(re.findall(r"flextool-[a-z-]+", " ".join(texts)))
+    assert named == {"flextool-reset-defaults", "flextool-repair-value-list"}
+    assert named <= set(tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"])
 
 
 # ── no stop ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -303,7 +318,7 @@ def test_the_run_stops_with_the_message_only(tests_db, tmp_path) -> None:
     result = _run_cli(tests_db, tmp_path)
     assert result.returncode == 1, result.stdout[-2000:] + result.stderr[-2000:]
     expected = ("The input database has 1 default that differs from FlexTool's:\n  unit.efficiency: 0.9 (FlexTool: 1)\n"
-                + WHY + REMEDY)
+                + WHY + REMEDY + BOTH.replace("DB", tests_db.removeprefix("sqlite:///")))
     status = read_status_file(tmp_path / "out" / "output_parquet" / "coal")
     assert status["state"] == "failed" and status["exit_code"] == 1
     assert status["error"] == {"type": "FlexToolConfigError", "message": expected}
@@ -330,7 +345,8 @@ def test_a_calibration_stops_with_the_message(tests_db, tmp_path, capsys) -> Non
                       "--output-location", str(tmp_path / "out")]) == 1
     err = capsys.readouterr().err
     assert err.endswith("calibration failed: The input database has 1 default that differs from FlexTool's:\n"
-                        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY + "\n")
+                        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY
+                        + BOTH.replace("DB", tests_db.removeprefix("sqlite:///")) + "\n")
 
 
 def test_the_database_reader_refuses(tests_db) -> None:

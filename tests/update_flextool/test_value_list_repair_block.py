@@ -97,7 +97,7 @@ def test_a_default_changed_by_hand_is_left_alone(tmp_path, schema_db_url) -> Non
         ("value", "unit", "U2"): (vs.AFTER, None)}
     assert vs.hand_changed_defaults(a) == (
         "unit.invest_method: its default reads cumulative_limits and was changed by hand on 2026-12-01; this tool "
-        "leaves it as it is",)
+        "leaves it as it is (flextool-reset-defaults sets it back)",)
 
     add_commit(case.path, VERSION_PREFIX + "83", "2026-12-05")
     a, found = _analyse(case.path, tmp_path, "s2")

@@ -148,12 +148,14 @@ def difference_line(difference: DefaultDifference) -> str:
     return f"{cls}.{parameter}: {_shown(value, shipped)} (FlexTool: {_shown(shipped)})"
 
 
-def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = ()) -> str:
+def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = (),
+                        location: str | None = None) -> str:
     """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do.
 
     *overwritten*: the parameters (``class.parameter``) among them that an old Spine library probably changed
     (``value_list_history.overwritten_defaults``).  Their values must not go to the entities: the repair tool puts them
-    right, and the general advice is for the other differences only."""
+    right, and the general advice is for the other differences only.  *location*: the database file as a command line takes
+    it; with it, and nothing *overwritten*, the message ends with the command that resets the defaults."""
     lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
     if len(found) > MESSAGE_LINES:
         lines.append(f"  and {len(found) - MESSAGE_LINES} more")
@@ -180,6 +182,9 @@ def differences_message(found: list[DefaultDifference], overwritten: Collection[
     if any(d.parameter is None for d in found):
         what.append("For an entity class, set active_by_default back and give the entities their own entity "
                     "alternatives.")
+    if location is not None and not overwritten:
+        # "Both": the values and the defaults.
+        what.append(f"This command does {'both' if changed else 'it'}:  flextool-reset-defaults {location}")
     count = "1 default that differs" if len(found) == 1 else f"{len(found)} defaults that differ"
     return "\n".join([f"The input database has {count} from FlexTool's:", *lines, *what])
 

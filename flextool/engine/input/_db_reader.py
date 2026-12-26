@@ -59,7 +59,7 @@ def check_defaults(db: api.DatabaseMapping) -> None:
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.data_version import DataVersionError, db_data_version
     from flextool.update_flextool.shipped_defaults import default_differences, differences_message
-    from flextool.update_flextool.frozen import sqlite_path_from
+    from flextool.update_flextool.frozen import _quoted, sqlite_path_from
     from flextool.update_flextool.value_list_history import overwritten_defaults
 
     try:
@@ -70,7 +70,8 @@ def check_defaults(db: api.DatabaseMapping) -> None:
     found = default_differences(db)
     if found:
         path = sqlite_path_from(str(getattr(db, "sa_url", "")))
-        raise FlexToolConfigError(differences_message(found, overwritten_defaults(path, found)))
+        raise FlexToolConfigError(differences_message(
+            found, overwritten_defaults(path, found), _quoted(path) if path is not None and path.is_file() else None))
 
 
 def schema_version_message(db_url: str, exc: Exception) -> str:
