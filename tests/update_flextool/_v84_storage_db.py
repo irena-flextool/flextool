@@ -9,25 +9,15 @@ than one connection.
 """
 from __future__ import annotations
 
-import contextlib
-import io
 import shutil
 from pathlib import Path
 
 from spinedb_api import to_database
 
+from tests.update_flextool._rerun import at_version, copy_db
+
 #: The reason the flatten report gives for ``res``.
 RES_REASON = "node res has more than one connection (connection r1, connection r2)"
-
-
-def _empty_v84(path: Path) -> None:
-    from flextool._resources import package_data_path
-    from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    with contextlib.redirect_stdout(io.StringIO()):
-        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
-        migrate_database(f"sqlite:///{path}", up_to=84)
 
 
 def _pv(db, cls: str, byname: tuple, name: str, alt: str, value) -> None:
@@ -36,13 +26,11 @@ def _pv(db, cls: str, byname: tuple, name: str, alt: str, value) -> None:
                 alternative_name=alt, value=raw, type=typ)
 
 
-def build(folder: Path) -> Path:
-    """Write the database to ``folder/v84_storages.sqlite`` (about 15 s: the template is migrated to 84)."""
+def build(tmp_path_factory) -> Path:
+    """The database, in a folder of its own (:func:`~tests.update_flextool._rerun.at_version`: about 15 s)."""
     from flextool.update_flextool.db_handle import open_database_mapping
 
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "v84_storages.sqlite"
-    _empty_v84(path)
+    path = copy_db(at_version(tmp_path_factory, 84), tmp_path_factory.mktemp("v84_storages") / "v84_storages.sqlite")
     with open_database_mapping(f"sqlite:///{path}") as db:
         db.add_item("alternative", name="A")
         for node in ("elec", "bat", "res"):

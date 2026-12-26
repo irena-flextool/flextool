@@ -31,7 +31,7 @@ from tests.update_flextool import _v84_storage_db as v84
 
 @pytest.fixture(scope="module")
 def v84_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return v84.build(tmp_path_factory.mktemp("v84_storages"))
+    return v84.build(tmp_path_factory)
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +182,6 @@ def test_a_frozen_upgrade_is_never_converted(tmp_path, v84_template, normal_buil
 
 
 # --- normal build: the question ------------------------------------------------------------------------------------
-
 
 
 @pytest.fixture()
