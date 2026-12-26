@@ -302,6 +302,8 @@ def _complete(solve: str) -> str:
     return complete_solve(solve) or ""
 
 
+#: Shares of a period that differ by less are equal (rounding of the sums).
+_REACH_TOL = 1e-9
 #: Hours below which a solve's own complete hours of a split period count as the whole period.
 _SPLIT_HOURS_TOL = 1e-6
 
@@ -400,6 +402,7 @@ def period_hours(
             held_by_any[p].update(*(cells(p, step) for step in steps))
     done: dict[str, set] = {p: set() for p in periods}
     before = dict.fromkeys(periods, 0.0)
+    farthest = dict.fromkeys(periods, 0.0)   # the largest part of the period that a sub-solve has reached so far
     # The steps of each complete solve that no sub-solve has realized yet, and the hours of all of them.
     unrealized: dict[str, dict[str, list[Any]]] = {}
     complete: dict[str, dict[str, float]] = {}
@@ -421,7 +424,10 @@ def period_hours(
             rows[p] = PeriodHours(
                 run=run[p], before=before[p], window=hours(held), length=length, left=left,
                 planned=max((share_reached(out[plan][p])[0] for plan in plans.get(solve, ())), default=0.0),
-                realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held))
+                realizes=own, again=any(not done[p].isdisjoint(cells(p, step)) for step in held), passed=False)
+            reached = share_reached(rows[p])[0]
+            rows[p] = rows[p]._replace(passed=reached < farthest[p] - _REACH_TOL)
+            farthest[p] = max(farthest[p], reached)
         for p, steps in realized_time_lists.get(solve, {}).items():
             if p in realized_periods_by_solve.get(solve, ()):
                 done[p].update(*(cells(p, step) for step in steps))

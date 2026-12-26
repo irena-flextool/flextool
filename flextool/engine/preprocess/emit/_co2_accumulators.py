@@ -39,7 +39,7 @@ def _read_co2_capped_groups(
     """Active CO2-*capped* groups (``co2_max_period`` or ``co2_max_total``, #38, Q22) from
     ``input/group__co2_method.csv``.
 
-    Both caps' carried-budget RHS (``_co2_period_cap_with_carry``, ``_co2_total_cap_with_carry`` in
+    Both caps' carried-budget RHS (``_co2_period_cap_with_carry``, ``co2_total_limits`` in
     ``model/core/``) need this roll's realized tonnes, so the gate is the union of
     ``_leaf_sets._CO2_MAX_PERIOD_METHOD`` and ``_leaf_sets._CO2_MAX_TOTAL_METHOD`` — every method that
     carries an actual cap (plain ``price``/``price_period``/``price_total`` excluded: pricing alone has
@@ -105,7 +105,7 @@ def co2_realized_increment(flex_data, sol, *, work_folder: Path,
     period_share[d]`` of THIS (realizing) solve, the weight co2_max_total's LHS gives the step's emissions.  It is
     computed here because a period finished by an earlier solve of a chain need not be in a later solve's
     ``p_period_share``, and a chained solve can dispatch a period at a different share.  A realized period that THIS
-    solve has no ``p_period_share`` row for gets a null, which co2_max_total refuses (``_co2_total_cap_with_carry``).
+    solve has no ``p_period_share`` row for gets a null, which co2_max_total refuses (``co2_total_limits``).
     ``p_years_represented_d`` absent means 1 year per period (its loader's default).
 
     ``realized_dispatch`` (below) holds no cell of a stochastic fan: the period label (the original period name) has
@@ -186,22 +186,6 @@ def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
     ).select("g", "period", "t", "contribution")
 
 
-def reweigh_split_periods(carrier: pl.DataFrame, flex_data) -> pl.DataFrame:
-    """*carrier* (``[group, period, value, represented]``) with the represented tonnes of each period that earlier
-    solves realized and this solve only sees (item 1042) set to the period's realized tonnes × years_represented /
-    share* of this solve (``core._co2._co2_total_share``): one weight for every hour of the period, the earlier
-    solves' part included, as this solve's co2_max_total weighs them."""
-    from flextool.engine.model.core._co2 import _co2_split_represented, _co2_total_share
-
-    split = _co2_total_share(flex_data)
-    if split is None or carrier.height == 0:
-        return carrier
-    frame = carrier.select(alias_to_axis("group", "g"), alias_to_axis("period", "d"), "value", "represented")
-    redone = _co2_split_represented(frame.select("g", "d", value="represented"),
-                                    frame.select("g", "d", "value"), split, flex_data)
-    return carrier.with_columns(represented=redone["value"])
-
-
 def with_represented(realized: pl.DataFrame, flex_data, value: str = "value") -> pl.DataFrame:
     """``realized`` ``[…, period, <value>]`` plus ``represented`` = value · years_represented[d] / period_share[d] of
     the extracting solve (null where the solve has no period_share row for d): the amount in the units of the limits
@@ -225,6 +209,5 @@ def with_represented(realized: pl.DataFrame, flex_data, value: str = "value") ->
 __all__ = [
     "co2_contributions",
     "co2_realized_increment",
-    "reweigh_split_periods",
     "with_represented",
 ]

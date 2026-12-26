@@ -254,7 +254,6 @@
  "tests/engine/test_co2_max_period_rolling.py": 261.1,
  "tests/engine/test_co2_price_missing_data_warning.py": 3.8,
  "tests/engine/test_co2_reporting_no_double_count.py": 0.0,
- "tests/engine/test_co2_total_scope.py": 0.0,
  "tests/engine/test_co2_total_split_period.py": 90.5,
  "tests/engine/test_coarse_flows.py": 233.3,
  "tests/engine/test_coarse_groups.py": 320.1,

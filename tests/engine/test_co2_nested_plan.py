@@ -257,15 +257,9 @@ def test_total_cap_evenly_over_time(tmp_path_factory):
 
 
 def test_total_cap_of_a_lower_solve_without_every_period(tmp_path_factory):
-    """A3 with ``disp`` over p1 only: its co2_max_total follows ``up``'s plan, so it need not see p2 (``up`` does):
-    240 t.  With evenly_over_time it cannot tell its share of the limit: configuration error."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
+    """A3 with ``disp`` over p1 only: its co2_max_total follows ``up``'s plan: 240 t."""
     assert _gas(_run(tmp_path_factory, cap_total=21900.0, second_period=True,
                      lower_periods=["p1"])) == pytest.approx(240.0, abs=TOL)
-    with pytest.raises(FlexToolConfigError, match="co2_max_total"):
-        _run(tmp_path_factory, cap_total=21900.0, second_period=True, lower_periods=["p1"],
-             method="evenly_over_time")
 
 
 def test_three_levels_the_containing_solve_plans(tmp_path_factory):

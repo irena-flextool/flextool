@@ -1,6 +1,6 @@
 """How far a run has got in each of its periods, and what the hours that a solve holds of a period count for: the two
 numbers of a limit over several periods that the solves of a run use up one after the other (the cumulative price
-ladder, ``model._commodity_ladder``).
+ladder and ``co2_max_total``, ``model._run_totals``).
 
 Hours that an earlier solve realized count once, by what was realized in them; that is in the running totals of the run
 (``solve._realized_timeline``), with the weight of the solve that realized it.  A solve that holds such hours again only
@@ -10,6 +10,7 @@ A solve that realizes what another one planned over more time (the realization o
 a market design) has got as far as that plan: with less it could not follow it."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import polars as pl
@@ -29,7 +30,8 @@ class PeriodHours(NamedTuple):
     ``length`` that no earlier sub-solve realized (nothing reads it in a period that the solve realizes); ``planned``: the
     part of the period that the sub-solves have reached whose plan this one realizes, 0 without such a plan;
     ``realizes``: whether the complete solve realizes a part of the period; ``again``: whether this sub-solve holds an
-    hour that an earlier one realized."""
+    hour that an earlier one realized; ``passed``: whether an earlier sub-solve has reached more of the period than this
+    one (it looked further ahead)."""
 
     run: float
     before: float
@@ -39,11 +41,12 @@ class PeriodHours(NamedTuple):
     planned: float
     realizes: bool
     again: bool
+    passed: bool
 
 
 #: ``solve_data/period_hours``: one row per period of the run.
 PERIOD_HOURS_SCHEMA = {"period": pl.Utf8, **dict.fromkeys(("run", "before", "window", "length", "left", "planned"), pl.Float64),
-                       "realizes": pl.Boolean, "again": pl.Boolean}
+                       **dict.fromkeys(("realizes", "again", "passed"), pl.Boolean)}
 
 
 def share_reached(hours: PeriodHours) -> tuple[float, float]:
@@ -90,12 +93,14 @@ def _realized_hours(provider) -> dict[str, float]:
     return {str(p): float(h) for p, h in frame.select("period", "p_ladder_cum_sim_hours").iter_rows()}
 
 
-def run_periods_reached(provider) -> "pl.DataFrame | None":
-    """``[d, years, reached, weight]``: every period that the sub-solves of the run hold, in run order, whether or not
+def run_periods_reached(provider, held: "Mapping[str, float] | None" = None) -> "pl.DataFrame | None":
+    """``[d, years, reached, weight, passed]``: every period that the sub-solves of the run hold, in run order, whether or not
     this one holds it (a period that ``rolling_duration`` cuts off is in the run calendar only, and nobody solves it):
-    the years it represents (of the first solve that holds it, ``_run_calendar``) and its :func:`share_reached`, with
-    the realized hours that the run carries (an ``override_provider`` may replace them).  A stochastic period counts
-    once.  None without the frames (a load outside a run)."""
+    the years it represents (of the first solve that holds it, ``_run_calendar``), its :func:`share_reached`, with
+    the realized hours that the run carries (an ``override_provider`` may replace them), and ``passed``
+    (:class:`PeriodHours`).  A stochastic period counts once.  *held* ``{period: hours}``: how far the sub-solve has got up
+    to a step, in place of all that it holds and of the plan that it realizes.  None without the frames (a load outside a
+    run, or a run without a limit that needs them)."""
     from flextool.engine.preprocess.params._run_calendar import read_run_calendar
 
     calendar = read_run_calendar(provider)
@@ -106,8 +111,10 @@ def run_periods_reached(provider) -> "pl.DataFrame | None":
         return None
     hours = {row[0]: PeriodHours(*row[1:]) for row in frame.select(*PERIOD_HOURS_SCHEMA).iter_rows()}
     before = _realized_hours(provider)
-    rows = [(period, calendar.years_represented[period],
-             *share_reached(hours[period]._replace(before=before.get(period, 0.0))))
+    hours = {period: of._replace(before=before.get(period, 0.0)) for period, of in hours.items()}
+    if held is not None:
+        hours = {period: of._replace(window=held.get(period, 0.0), planned=0.0) for period, of in hours.items()}
+    rows = [(period, calendar.years_represented[period], *share_reached(hours[period]), hours[period].passed)
             for period in calendar.years if period in hours]
-    return pl.DataFrame(rows, schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64, "weight": pl.Float64},
-                        orient="row")
+    return pl.DataFrame(rows, schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64, "weight": pl.Float64,
+                                      "passed": pl.Boolean}, orient="row")

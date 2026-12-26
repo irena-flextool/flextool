@@ -38,7 +38,8 @@ from flextool.engine.preprocess.params._branch import (
     deactivate_branch_anchor_pairs,
     solve_branch_anchor_pairs,
 )
-from flextool.engine.preprocess._co2_carry import load_co2_plan_quota, load_co2_rolling_carry
+from flextool.engine.preprocess._co2_carry import co2_totals_over_run, load_co2_plan_quota, load_co2_rolling_carry
+from flextool.engine.preprocess._period_reach import run_periods_reached
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.emit._base_steps import NEW_STEP_BASE_STEPS
 from flextool.engine.preprocess.emit import _flowgroup_accumulators as _fg
@@ -429,8 +430,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             kept = (None if g_co2_max_total is None else startup["startup_from_co2_capped_total"].join(
                 g_co2_max_total.select(pl.col("g").cast(pl.Utf8)).unique(), on="g", how="semi"))
             startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
-        (co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_horizon_fraction,
-         co2_hours_before_solve) = load_co2_rolling_carry(sd, provider=provider)
+        co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_own_realized_rep = load_co2_rolling_carry(provider)
         co2_plan_quota_period, co2_plan_quota_total = load_co2_plan_quota(provider)
 
         (indir_set, indir_in, indir_out, indir_dt,
@@ -610,8 +610,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_co2_f_d_k = co2_f_d_k,
             p_co2_cum_realized_tonnes = co2_cum_realized,
             p_co2_cum_realized_represented = co2_cum_realized_rep,
-            co2_horizon_fraction_reached = co2_horizon_fraction,
-            p_co2_hours_before_solve = co2_hours_before_solve,
+            p_co2_own_realized_represented = co2_own_realized_rep,
             p_co2_plan_quota_period = co2_plan_quota_period,
             p_co2_plan_quota_total = co2_plan_quota_total,
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
@@ -848,6 +847,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # solve, roll, nested and stochastic sub-solve).
         _apply_coarse_frames(flex_data, sd, provider=provider)
 
+        # Limits that are a total over the periods of the run (the cumulative price ladder, co2_max_total).
+        flex_data.run_periods = run_periods_reached(provider) if provider is not None else None
+        co2_totals_over_run(flex_data, provider)
         # Commodity ladders: a cumulative ladder without a period covers the periods of the run, and the forecast
         # branch periods of a stochastic solve get their anchor period's tier curve.  Runs after every producer of
         # the ladder Params (load_data and the direct-parameter pass).

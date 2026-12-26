@@ -264,12 +264,11 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
             g_max.join(period, how="cross"), flow_to_co2_capped)
 
 
-def co2_capped_emitter_arcs(groups: pl.DataFrame, inp: Path, sd: Path, pss_eff: "pl.DataFrame | None",
+def _co2_capped_emitter_arcs(groups: pl.DataFrame, inp: Path, sd: Path, pss_eff: "pl.DataFrame | None",
                             pss_noEff: "pl.DataFrame | None", *, provider: "object | None" = None):
     """``(gcn, flow_eff, flow_noEff)`` of the capped *groups* (column ``g``): gcn (g, c, n) the group's nodes that
     carry a CO2-bearing commodity c, and the eff / noEff arcs (p, source, sink, c, g) drawing from them (the
-    emitters of the cap row; None where there are none).  gcn is None when no group has such a node.  Shared by
-    :func:`_load_co2_cap_total` and the run's check that a total cap is seen whole (``solve._co2_total_scope``)."""
+    emitters of the cap row; None where there are none).  gcn is None when no group has such a node."""
     cn_co2 = _provider_read(provider, "solve_data/commodity_node_co2",
                               sd / "commodity_node_co2.csv").pipe(
         rename_to_axis, {"commodity": "c", "node": "n"})
@@ -326,7 +325,7 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     g_max = _provider_read(provider, "solve_data/group_co2_max_total", p).pipe(rename_to_axis, {"group": "g"})
     if g_max.height == 0:
         return (None, None, None, None, None)
-    gcn, flow_eff, flow_noEff = co2_capped_emitter_arcs(g_max, inp, sd, pss_eff, pss_noEff, provider=provider)
+    gcn, flow_eff, flow_noEff = _co2_capped_emitter_arcs(g_max, inp, sd, pss_eff, pss_noEff, provider=provider)
     if gcn is None:
         return (None, None, None, None, None)
     # (#19) Removal credit — same cap group's node(s), unsplit, no slope

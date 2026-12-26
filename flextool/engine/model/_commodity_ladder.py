@@ -21,7 +21,7 @@ from polar_high.engine import Expr
 from flextool.engine.model._common import (
     _has_rows, branch_periods_inherit, d_period_path, on_paths, path_rows,
 )
-from flextool.engine.model._run_totals import open_totals, represented_weights, total_rows
+from flextool.engine.model._run_totals import represented_weights, run_totals, total_rows
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
 from flextool.engine.preprocess._provider_io import _provider_column, _provider_get
 from flextool.engine.preprocess.params._branch import branch_anchor_pairs, inherit_anchor_period
@@ -190,7 +190,7 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
 
 
 def over_run_periods(flex_data, provider) -> None:
-    """The cumulative ladders over the periods of the run: run_periods and ladder_period_order, and p_ladder_cum_price
+    """The cumulative ladders over the periods of the run (``run_periods``): ladder_period_order, and p_ladder_cum_price
     / p_ladder_cum_quantity ``(c, i, d)`` of the commodities whose price_method selects them.
 
     A ladder per period gives tier i's price in period d and its total up to the end of d (rows of a period that the
@@ -198,15 +198,13 @@ def over_run_periods(flex_data, provider) -> None:
     and one quantity for all of them: a total at the last one.  The order of the periods is that of time
     (``_total_periods.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
     from flextool.engine.preprocess._total_periods import listed_periods, period_order, solve_periods
-    from flextool.engine.preprocess._period_reach import run_periods_reached
 
     selected = getattr(flex_data, "commodity_with_ladder_cumulative", None)
     price, quantity = flex_data.p_ladder_cum_price, flex_data.p_ladder_cum_quantity
     flex_data.p_ladder_cum_price = flex_data.p_ladder_cum_quantity = None
     if not _has_rows(selected) or price is None:
         return
-    flex_data.run_periods = run = run_periods_reached(provider)
-    if run is None or run.height == 0:
+    if (run := flex_data.run_periods) is None:
         raise ValueError("_commodity_ladder: a cumulative price ladder needs the periods of the run "
                          "(_period_reach.run_periods_reached).")
     commodities = selected["c"].cast(pl.Utf8).to_list()
@@ -539,15 +537,15 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
                 "period_share weighted value ('represented' of the carrier cumulative_commodity); the remaining total "
                 "cannot be computed.")
     limits = {total: max(0.0, total.allowed - sum(bought.get(total.key, {}).get(p, 0.0) for p in total.periods)) / largest
-              for total in open_totals(d, totals, order, weight, bought, _falling_quantity)}
+              for total in run_totals(d, totals, order, weight, bought, _falling_quantity) if total.counted and total.adds}
     sold_in: dict[tuple[str, ...], list[str]] = {}
     for c, i, p in sold.iter_rows():
         if p in weight:
             sold_in.setdefault((c, i), []).append(p)
     dtypes = {k: b.v_trade.frame.schema[k] for k in ("c", "i")}
-    if (rows := total_rows(d, b.v_trade, dtypes, order, sold_in, limits)) is None:
+    is_path, dims, cells, cap = total_rows(d, b.v_trade, dtypes, order, sold_in, limits)
+    if cap.height == 0:
         return
-    is_path, dims, cells, cap = rows
     factor = {p: w / largest for p, w in weight.items()}
     cells = cells.with_columns(value=pl.col("d").cast(pl.Utf8).replace_strict(factor, return_dtype=pl.Float64))
     b.m.add_cstr(

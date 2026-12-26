@@ -47,8 +47,10 @@ def realized_increments(flex_data, sol, *, provider, work_folder: Path) -> dict[
     from flextool.engine.preprocess.flex_data._handoff_storage import storage_usage_realized_increment
 
     sd = work_folder / "solve_data"
+    co2 = co2_realized_increment(flex_data, sol, work_folder=work_folder, provider=provider)
     return {
-        "co2": co2_realized_increment(flex_data, sol, work_folder=work_folder, provider=provider),
+        "co2": co2,
+        "own_co2": co2.drop("value") if co2 is not None else None,
         "commodity": commodity_realized_increment(sol, sd, flex_data=flex_data, provider=provider),
         "sim_hours": sim_hours_realized_increment(sd, flex_data=flex_data, provider=provider),
         "flowgroup": flowgroup_realized_increment(flex_data, sol),

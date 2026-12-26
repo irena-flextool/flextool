@@ -118,7 +118,8 @@ def _cap_rhs(step) -> float:
     from tests.engine._lp_rows import row_bounds
     from tests.engine._unit_db import build
 
-    return row_bounds(build(step.flex_data), "co2_max_total", "co2g")["co2_max_total[co2g]"][1]
+    ((_lower, upper),) = row_bounds(build(step.flex_data), "co2_max_total", "co2g").values()
+    return upper
 
 
 def test_split_period_then_rolling_shares_the_budget_by_hour_weight(tmp_path):
@@ -159,30 +160,9 @@ def _coal_in(step, period: str) -> float:
     return float(rows["value"].sum()) * 10.0
 
 
-OWN_PERIODS = ([("s1", {"p1": "a"}, None), ("s2", {"p2": "b"}, None)], {"a": ("t01", 4.0), "b": ("t05", 4.0)})
-
-
-def test_solves_with_their_own_periods_refuse_a_total_cap(tmp_path):
-    """s1 holds p1, s2 holds p2, and co2g (on coal_n, which carries coal) has a co2_max_total: neither solve
-    sees the other's period, so the run stops before anything solves, naming both (one more solve)."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    with pytest.raises(FlexToolConfigError) as err:
-        fc._run(_chain12(*OWN_PERIODS), tmp_path)
-    assert str(err.value).startswith("co2_max_total of group(s) 'co2g' limits the emissions over all the periods of "
-                                     "the model, but solve 's1' (and 1 more solve) does not have period(s) 'p2': ")
-
-
-def test_a_total_cap_without_an_emitter_has_no_row_and_no_check(tmp_path):
-    """The same solves with co2g on elec, a node without a CO2-bearing commodity: no process emits in co2g, so the
-    loader builds no co2_max_total row and the run is not stopped; coal is not limited (4 MWh in each solve)."""
-    steps = fc._run(_chain12(*OWN_PERIODS, group_node="elec"), tmp_path)
-    assert [_coal(s) for s in steps] == pytest.approx([4.0, 4.0], abs=1e-9)
-
-
-def test_a_period_without_years_is_not_a_model_period(tmp_path):
-    """s1 holds p0 (t01, years_represented 0) and p1 (t02-t04), s2 p1 on t05-t12.  p0 represents no years, so s2
-    sees every period that counts (p1) and the run goes on.  p0 carries no weight in the row: its 1 MWh of coal is
+def test_a_period_without_years_counts_nothing(tmp_path):
+    """s1 holds p0 (t01, years_represented 0) and p1 (t02-t04), s2 p1 on t05-t12.  p0 represents no years, so it has no
+    part of the cap and carries no weight in the row: its 1 MWh of coal is
     free.  The run realizes 11 h of p1: share 11/8760 in both solves, 796.36 per t.  s1 reaches 3/11 of p1:
     E·796.36 <= 2190·3/11, 0.75 t.  s2: 2190 - 0.75·796.36 = 1592.7, so 2 t over its 8 h; p1 in all 2.75 t =
     11 h x 0.25."""
@@ -198,16 +178,15 @@ def test_two_solves_that_see_both_periods_carry_the_realized_one(tmp_path):
     co2_max_total 4380 = 1 t in a single solve (a tonne weighs 4380).  Gas 40 in p1 and 30 in p2, coal 10.
     Each period is realized by one solve, so neither is split (item 1071 leaves this chain as it was).
     s1 (both periods reached): (E_p1 + E_p2)·4380 <= 4380; coal saves more in p1: 1 t there.  Objective
-    4380 x (1 x 10 + 1 x 40 + 2 x 30) = 481 800.  s2 sees p1 without realizing it, and p1 has 2 h realized by s1,
-    so its share* is (2 + 2)/8760
-    (2190 per t) and s1's 1 t counts 2190: E_p1·2190 + E_p2·4380 <= 4380 - 2190 = 2190.  A tonne of budget
-    saves 30/2190 in p1 against 20/4380 in p2, so s2 burns its 1 t in p1 again and none in its realized p2:
-    481 800.  Realized in all: 1 t, the limit."""
+    4380 x (1 x 10 + 1 x 40 + 2 x 30) = 481 800.  s2 holds p1 again, which s1 has realized: what it plans there counts
+    nothing (coal in both hours, 2 t), and s1's 1 t counts 4380 in full: E_p2·4380 <= 4380 - 4380 = 0.  Objective
+    4380 x (2 x 10 + 2 x 30) = 350 400.  Realized in all: 1 t, the limit.  (Before, s2 weighed p1 anew over the hours of
+    both solves and burnt 1 t in p1 again.)"""
     gas = {t: 40.0 if t in ("t01", "t02") else 30.0 for t in STEPS12}
     both = {"p1": "a", "p2": "b"}
     steps = fc._run(_chain12([("s1", both, None, ["p1"]), ("s2", both, None, ["p2"])],
                              {"a": ("t01", 2.0), "b": ("t03", 2.0)}, gas=gas, cap=4380.0), tmp_path)
     assert [(_coal_in(s, "p1"), _coal_in(s, "p2")) for s in steps] == [
-        (pytest.approx(1.0, abs=1e-9), pytest.approx(0.0, abs=1e-9))] * 2
-    assert _cap_rhs(steps[1]) == pytest.approx(2190.0, rel=1e-9)
-    assert [s.solution.obj for s in steps] == pytest.approx([481_800.0] * 2, rel=1e-9)
+        pytest.approx((1.0, 0.0), abs=1e-9), pytest.approx((2.0, 0.0), abs=1e-9)]
+    assert _cap_rhs(steps[1]) == pytest.approx(0.0, abs=1e-9)
+    assert [s.solution.obj for s in steps] == pytest.approx([481_800.0, 350_400.0], rel=1e-9)

@@ -387,11 +387,10 @@ def co2_duals(par, s, v, r, debug):
     The cumulative (total) cap has no single period to un-discount against
     (it spans all periods in the sum, each weighted by the years it
     represents), so it is reported in NPV currency per horizon tonne (same
-    convention as investment duals).  Its scalar per group is broadcast
-    across periods for uniform (period × group) shape.  For a stochastic
-    solve ``v.dual_co2_max_total`` already holds the sum of its per-path
-    ``co2_max_total_path`` duals (read_variables._fold_co2_total_path,
-    item 183): the value of one more tonne of the budget in every path.
+    convention as investment duals).  ``v.dual_co2_max_total`` gives per period
+    what one more tonne of the budget for that period is worth, in every path of a
+    stochastic solve (``write_v_dual_co2_max_total``, item 183), in the solves that
+    realized the period.
     """
     import pandas as pd
 
@@ -410,15 +409,9 @@ def co2_duals(par, s, v, r, debug):
         co2_period_price.index.name = 'period'
         results.append((co2_period_price, 'co2_price_period_d_g'))
 
-    # Cumulative limit shadow price: scalar per group, broadcast across periods.
-    # Kept in NPV currency (no single period to un-discount against).
+    # Cumulative limit shadow price: (period × group), kept in NPV currency (no single period to un-discount against).
     if not v.dual_co2_max_total.empty:
-        total_row = v.dual_co2_max_total.iloc[0]  # Series indexed by group
-        total_price = (-total_row).astype(float)
-        co2_total_price = pd.DataFrame(
-            {g: [total_price[g]] * len(periods) for g in total_price.index},
-            index=pd.Index(periods, name='period'),
-        )
+        co2_total_price = (-v.dual_co2_max_total).astype(float).reindex(pd.Index(periods, name='period'))
         co2_total_price.columns.name = 'group'
         results.append((co2_total_price, 'co2_price_total_d_g'))
 

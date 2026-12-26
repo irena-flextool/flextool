@@ -413,13 +413,13 @@ def test_zero_total_cap_is_a_cap(tmp_path, kind):
     for step in steps if kind != "nested" else steps[:1]:
         rows = {nm: (lo, hi) for nm, (lo, hi, _t) in lp_by_name(step.flex_data)[0].items()
                 if nm.startswith("co2_max_total[")}
-        assert rows == {"co2_max_total[co2g]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}, rows
+        assert rows == {"co2_max_total[co2g,p1]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}, rows
     if kind == "single":
         assert _costs(steps) == pytest.approx([160.0], rel=1e-9)
 
 def _chain_two_periods(spec: dict) -> dict:
-    """*spec* as a chain: periods p1 (t01-t02) and p2 (t03-t04), 1 year each; ``s1`` and ``s2`` both hold p1 and p2
-    (a co2_max_total solve sees every period), ``s1`` realizes p1, ``s2`` p2 (whole periods per solve)."""
+    """*spec* as a chain: periods p1 (t01-t02) and p2 (t03-t04), 1 year each; ``s1`` and ``s2`` both hold p1 and p2,
+    ``s1`` realizes p1, ``s2`` p2 (whole periods per solve)."""
     spec["entities"] = [e for e in spec["entities"] if e[0] != "solve"] + [
         ["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_a", None], ["timeset", "ts_b", None]]
     values = [v for v in spec["parameter_values"] if v[0] != "solve" and not (v[0] == "model" and v[2] == "solves")]
@@ -450,7 +450,7 @@ def test_total_cap_chain_is_settled_against_the_reached_horizon(tmp_path):
                                     coal_price=[10.0, 10.0, 100.0, 100.0]))
     steps = scm.run_spec(spec, tmp_path)[1]
     assert list(steps) == ["s1", "s2"]
-    assert steps["s2"].flex_data.co2_horizon_fraction_reached == pytest.approx(1.0)
+    assert steps["s2"].flex_data.run_periods["reached"].to_list() == pytest.approx([1.0, 1.0])
     settled = _report(tmp_path).filter(pl.col("family") == "CO2 total cap").sort("period")
     assert settled["solve"].to_list() == ["s2", "s2"]
     assert dict(zip(settled["period"], settled["deviation"])) == pytest.approx({"p1": 3285.0, "p2": 3285.0})
@@ -473,7 +473,7 @@ def test_total_weight_counts_a_split_period_once():
 
     from polar_high import Param
 
-    from flextool.engine.model.core._co2 import _co2_total_fee_weight
+    from flextool.engine.model.core._co2 import TotalLimits, _co2_total_fee_weight
 
     def per_d(values: dict) -> Param:
         return Param(("d",), pl.DataFrame({"d": list(values), "value": list(values.values())}))
@@ -485,10 +485,10 @@ def test_total_weight_counts_a_split_period_once():
         p_inflation_op=per_d({"p1": 4.5, "p1_f": 4.5, "p2_f": 3.0}),
         pd_branch_weight=per_d({"p1": 1.0, "p1_f": 0.5, "p2_f": 0.5}),
         p_years_represented_d=per_d({"p1": 5.0, "p1_f": 5.0, "p2_f": 5.0}),
+        d_leaf=pl.DataFrame({"d": periods, "leaf": ["L"] * 3}),
         period_branch_full=pl.DataFrame({"d": ["p1", "p1", "p2", "p2"], "b": ["p1", "p1_f", "p2", "p2_f"]}))
-    rows = pl.DataFrame({"g": ["co2g"], "leaf": ["L"]})
-    mask = pl.DataFrame({"g": ["co2g"] * 3, "d": periods, "leaf": ["L"] * 3})
-    weight = _co2_total_fee_weight(SimpleNamespace(d=d), rows, mask, 1.0)
+    whole = TotalLimits(right={}, spans={"co2g": ("p1", "p2")}, reached={"co2g": 1.0}, counted={}, order={"co2g": ["p1", "p2"]})
+    weight = _co2_total_fee_weight(SimpleNamespace(d=d), pl.DataFrame({"g": ["co2g"], "leaf": ["L"], "value": [1.0]}), whole)
     assert weight.frame["value"].to_list() == pytest.approx([0.375], rel=1e-12)
 
 

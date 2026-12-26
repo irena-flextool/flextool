@@ -63,7 +63,8 @@ See [Slack and penalty values](../results.md#slack-and-penalty-values).
 
 A solve of a sequence can hold time that an earlier solve has realized, for example when every solve holds all the
 periods and each realizes one of them. It plans that time again, but this plan is not realized: the results, their
-costs and the quantities bought on a cumulative price ladder come from the solve that realized the time.
+costs, the quantities bought on a cumulative price ladder and the emissions under `co2_max_total` come from the solve that
+realized the time.
 
 **A storage can bring energy out of such a plan that nobody bought.** The later solve can buy fuel in the time it only
 plans, fill a storage with it and use the storage in the time that it does realize. Example: solve 1 holds and
@@ -75,8 +76,7 @@ cumulative price ladder it can happen at equal prices too, because the repeated 
 limit.
 
 **The way out: let each solve start at the first hour that it realizes.** A storage that is bound over the periods then
-starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm. With
-`co2_max_total` this is not possible, as every solve must then hold all the periods: compare the storage levels there.
+starts from the level that the earlier solve realized. Time after the realized part (look-ahead) does no harm.
 
 ## How to make an LP investment and a detailed dispatch check
 

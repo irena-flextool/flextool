@@ -445,15 +445,14 @@ def stochastic_total_rolls(tmp_path_factory) -> dict:
 
 
 def test_stochastic_total_cap_reached_share_counts_each_hour_once(stochastic_total_rolls) -> None:
-    """``co2_max_total``'s reached share counts the period once, through the f_d_k of a forecast, which holds the
-    realized hours and the jump: roll k reaches min(24k + 96, 168) / 168 of the week (years_represented 1, one
+    """``co2_max_total``'s reached share counts the period once, whatever the forecasts of it: roll k reaches min(24k + 96, 168) / 168 of the week (years_represented 1, one
     period; the last roll, its jump only, 168 / 168); adding the period's own (24k + 24) / 168 on top of a
     forecast's f_d_k would count the realized hours twice."""
     steps = stochastic_total_rolls
     assert list(steps) == [f"{STOCH_SOLVE}_roll_{k}" for k in range(7)]
     for k in range(7):
         fd = steps[f"{STOCH_SOLVE}_roll_{k}"].flex_data
-        assert fd.co2_horizon_fraction_reached == pytest.approx(min(24 * k + 96, 168) / 168, rel=1e-12), k
+        assert fd.run_periods["reached"].to_list() == [pytest.approx(min(24 * k + 96, 168) / 168, rel=1e-12)], k
 
 
 def _gas_tonnes(step) -> float:
@@ -525,7 +524,7 @@ def test_stochastic_rolls_total_cap_per_forecast_path(stochastic_total_rolls) ->
         pb = build(fd)
         assert row_bounds(pb, "co2_max_total", "") == {}, k
         rows = row_bounds(pb, "co2_max_total_path", "co2_limit,")
-        assert set(rows) == {f"co2_max_total_path[co2_limit,{f.removeprefix('period1_')}]" for f in FORECASTS}, k
+        assert set(rows) == {f"co2_max_total_path[co2_limit,period1,{f.removeprefix('period1_')}]" for f in FORECASTS}, k
         want = STOCH_TOTAL_CAP * min(24 * k + 96, 168) / 168 - realized * 8760 / 168
         if k == 1:
             assert realized == pytest.approx(23_545.152764 / 0.9 * 0.2, rel=1e-6)
@@ -540,8 +539,8 @@ def test_stochastic_rolls_total_cap_per_forecast_path(stochastic_total_rolls) ->
     pb = build(stochastic_total_rolls[f"{STOCH_SOLVE}_roll_6"].flex_data)
     assert row_bounds(pb, "co2_max_total_path", "") == {}
     rows = row_bounds(pb, "co2_max_total", "")
-    assert set(rows) == {"co2_max_total[co2_limit]"}
-    assert rows["co2_max_total[co2_limit]"][1] == pytest.approx(STOCH_TOTAL_CAP - realized * 8760 / 168, rel=1e-9)
+    assert set(rows) == {"co2_max_total[co2_limit,period1]"}
+    assert rows["co2_max_total[co2_limit,period1]"][1] == pytest.approx(STOCH_TOTAL_CAP - realized * 8760 / 168, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------
@@ -625,32 +624,3 @@ def test_stochastic_rolling_week_total_cap_binds_at_the_budget(tmp_path_factory)
     (dual,) = rolls[-1].solution.constraint_dual("co2_max_total")["dual"].to_list()
     assert dual != 0.0
     assert weighted == pytest.approx(cap, rel=1e-6)
-
-
-def test_chained_solves_with_their_own_periods_refuse_a_total_cap(tmp_path_factory) -> None:
-    """Two chained solves (``y2020_2day_dispatch`` holds p2020, a second single solve p2025), each with only its
-    own period, and a ``co2_max_total``: neither solve sees the model's other period, so neither can tell its share of
-    the limit (the first could take the whole budget and leave the second a negative remainder).  The run stops
-    before anything solves, naming the group, the first solve and the period it lacks."""
-    from flextool.engine import run_chain_from_db
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    second = "y2025_2day_dispatch"
-    values = _total_cap(BINDING_TOTAL_CAP) + [
-        ["model", "flexTool", "solves", b64({"value_type": "str", "data": [SOLVE, second]}, "array")],
-        ["solve", SOLVE, "years_represented", b64_map({"p2020": 5.0})],
-        ["solve", second, "solve_mode", b64("single_solve", "str")],
-        ["solve", second, "solver", b64("highs", "str")],
-        ["solve", second, "period_timeset", b64_map({"p2025": "2day"})],
-        ["solve", second, "realized_periods",
-         b64({"value_type": "str", "index_name": "period", "data": ["p2025"]}, "array")],
-        ["solve", second, "years_represented", b64_map({"p2025": 5.0})],
-    ]
-    url, scen = make_db(tmp_path_factory, alt="co2tot_chain", values=values, base_chain=CHAIN,
-                        entities=[["solve", second, None]])
-    with pytest.raises(FlexToolConfigError) as err:
-        run_chain_from_db(url, scen, keep_solutions=True, work_folder=tmp_path_factory.mktemp("co2tot_chain_w"))
-    message = str(err.value)
-    assert message.startswith(f"co2_max_total of group(s) 'co2_limit' limits the emissions over all the periods of "
-                              f"the model, but solve '{SOLVE}' (and 1 more solve) does not have period(s) 'p2025'")
-    assert "Use co2_max_period" in message

@@ -17,7 +17,7 @@ CAP_FROM_UPPER_LEVEL = "cap_from_upper_level"
 NESTED_METHOD_KEY = "input/group__co2_max_nested_method"
 
 _ALLOWANCE_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "unused": pl.Float64, "carried": pl.Float64,
-                     "weight": pl.Float64, "years": pl.Float64}
+                     "weight": pl.Float64, "years": pl.Float64, "total": pl.Boolean, "position": pl.Int64}
 
 
 def plan_groups(provider) -> set[str]:
@@ -64,12 +64,14 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     step τ (:func:`~flextool.engine.preprocess.emit._co2_accumulators.co2_contributions`, every step, 0 where
     nothing is emitted), in step order.
 
-    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years]``: per (g, d) of a ``co2_max_period``
-    row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own right-hand
-    side, ``core._co2._co2_period_cap_with_carry``); per (g, d) of a plan period ``weight`` = years_represented[d] /
-    period_share[d] and ``years`` = years_represented[d]; per group with a ``co2_max_total`` row one row with a null
-    period, ``unused`` = M_tot = max(0, RHS_tot[g] − Σ_d weight[d]·E[g,d]) (E: the solve's tonnes of each period it
-    holds; a forecast branch period left out) and ``carried`` = the represented realised CO2 that row subtracted.
+    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years, total, position]``: per (g, d) of a
+    ``co2_max_period`` row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own
+    right-hand side, ``core._co2._co2_period_cap_with_carry``); per (g, d) of a plan period ``weight`` = what a tonne of it
+    counts in the ``co2_max_total`` rows (years_represented[d] / period_share[d], null in a period that counts nothing: an
+    earlier solve realized hours that this one holds again) and ``years`` = years_represented[d]; with ``total`` true per
+    (g, D) of a ``co2_max_total`` row, ``unused`` = M_tot = max(0, RHS_tot[g,D] − Σ_{d ≤ D} weight[d]·E[g,d]) (E: the solve's
+    tonnes of each period it holds; a forecast branch period left out) and ``carried`` = the represented realised CO2 up to
+    the end of D.  ``position``: of the period in the order of time (null without a total cap).
     Both empty (not None) when there are such groups but no step of a handed period (a stochastic solve without a
     realised branch of it)."""
     if flex_data is None or sol is None or plan_steps is None or plan_steps.height == 0:
@@ -88,6 +90,8 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     if not planned_groups:
         return None, None
 
+    from flextool.engine.model._run_totals import forecast_paths
+    from flextool.engine.model.core._co2 import co2_total_limits
     from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions
 
     contrib = keys_utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
@@ -121,30 +125,26 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
         for g, d, value in rhs.select("g", "d", "value").iter_rows():
             if g in groups and (g, d) in end and value is not None and d in share:
                 unused[(g, d)] = max(0.0, float(value) * share[d] - end[(g, d)])
+    limits = co2_total_limits(flex_data) if total_capped else None
     for g, d in sorted(end):
-        w = years.get(d, 1.0) / share[d] if share.get(d) else None
-        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0)))
-    if total_capped:
-        from flextool.engine.model.core._co2 import _co2_total_cap_with_carry
-
-        rhs_total = {g: float(v) for g, v in keys_utf8(_co2_total_cap_with_carry(flex_data).frame)
-                     .select("g", "value").iter_rows() if v is not None}
+        w = limits.counted.get(d) if limits is not None else None
+        position = limits.order[g].index(d) if g in total_capped else None
+        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0), False, position))
+    if limits is not None:
         branch = getattr(flex_data, "period_branch", None)
         branches = (set(keys_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())
                     if branch is not None and branch.height > 0 else set())
-        emitted = (per_step.filter(~pl.col("d").is_in(sorted(branches)))
-                   .group_by("group", "d").agg(pl.col("contribution").sum()))
-        represented = {g: 0.0 for g in total_capped}
-        for g, d, tonnes in emitted.iter_rows():
-            if g in represented and share.get(d):
-                represented[g] += years.get(d, 1.0) / share[d] * float(tonnes)
+        emitted = {(g, d): float(v) for g, d, v in per_step.group_by("group", "d").agg(pl.col("contribution").sum()).iter_rows()
+                   if d not in branches}
         realized = getattr(flex_data, "p_co2_cum_realized_represented", None)
-        carried = {g: 0.0 for g in total_capped}
-        if realized is not None:
-            for g, value in keys_utf8(realized.frame).select("g", "value").iter_rows():
-                if g in carried and value is not None:
-                    carried[g] += float(value)
-        for g in total_capped:
-            if g in rhs_total:
-                rows.append((g, None, max(0.0, rhs_total[g] - represented[g]), carried[g], None, None))
+        carried = {(g, d): float(v) for g, d, v in keys_utf8(realized.frame).select("g", "d", "value").iter_rows()
+                   } if realized is not None else {}
+        # The realised branch is planned: where the paths differ, its own path comes last and stays.
+        forecasts = forecast_paths(flex_data)
+        by_path = sorted(limits.right.items(), key=lambda row: row[0].leaf not in forecasts)
+        for (g, last), (t, right) in {(t.key[0], t.last): (t, right) for t, right in by_path}.items():
+            if g in total_capped:
+                planned = sum(limits.counted.get(d, 0.0) * emitted.get((g, d), 0.0) for d in t.periods)
+                rows.append((g, last, max(0.0, right - planned), sum(carried.get((g, d), 0.0) for d in t.periods), None, None,
+                             True, len(t.periods) - 1))
     return plan, pl.DataFrame(rows, schema=_ALLOWANCE_SCHEMA, orient="row")

@@ -309,10 +309,12 @@ def _toy_2node_chp_with_co2_total(d: FlexData, *,
         "p": ["chp"], "source": ["fuel"], "sink": ["chp"],
         "c": ["FUEL"], "g": ["g1"]})
     g_set = pl.DataFrame({"g": ["g1"]})
-    p_cap = Param(("g",),
-        pl.DataFrame({"g": ["g1"], "value": [cap]}))
-    # One year per period, so the cap reads as in the hand calculation below.
+    # One year per period, so the cap reads as in the hand calculation below; it stands at the last period.
     periods = sorted(set(d.dt["d"].to_list())) + list(extra_periods)
+    p_cap = Param(("g", "d"),
+        pl.DataFrame({"g": ["g1"], "d": [periods[-1]], "value": [cap]}))
+    run = pl.DataFrame({"d": periods}).with_columns(
+        years=pl.lit(1.0), reached=pl.lit(1.0), weight=pl.lit(1.0), passed=pl.lit(False))
     p_years = Param(("d",),
         pl.DataFrame({"d": periods, "value": [1.0] * len(periods)}))
     new = dataclasses.replace(d,
@@ -320,6 +322,8 @@ def _toy_2node_chp_with_co2_total(d: FlexData, *,
         flow_from_co2_capped_total=flow_from_co2_capped_total,
         group_co2_max_total=g_set,
         p_co2_max_total=p_cap,
+        co2_period_order=run.select(g=pl.lit("g1"), d="d"),
+        run_periods=run,
         p_years_represented_d=p_years,
     )
     if not extra_periods:

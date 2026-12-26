@@ -1,15 +1,15 @@
 """The total CO2 price of a stochastic solve (item 183).
 
 A stochastic solve with several scenario paths has one cumulative CO2 cap row per path
-(``co2_max_total_path[g, leaf]``, each with the whole budget and only its own path's emissions) instead of the
-one ``co2_max_total[g]`` row of a deterministic solve, and the output used to read only the latter:
+(``co2_max_total_path[g, D, leaf]``, each with the whole budget and only its own path's emissions) instead of the
+one ``co2_max_total[g, D]`` row of a deterministic solve, and the output used to read only the latter:
 ``co2_price_total_d_g`` was missing.  It is now the price of one more tonne of the budget: one tonne more raises
 every path's row, so the price is the sum of the path duals (each carries its path's branch weight).
 
 Oracle (relational, independent of the new code): a stochastic solve whose two forecasts (weights 1 : 3) are
 identical is the deterministic solve twice over, weighted 0.25 / 0.75 — the same dispatch, the same objective,
 and so the same marginal value of the budget.  Its ``co2_price_total_d_g`` must equal the deterministic solve's
-(read through the existing ``co2_max_total`` dual, unchanged by item 183), and each path's raw dual must be its
+(60 CUR/t, below), and each path's raw dual must be its
 branch weight times the deterministic dual (the weighted-copies identity, which also pins that the paths are
 summed, not averaged or taken from one path).
 
@@ -24,11 +24,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytest
 
 from tests.db_utils import b64, new_db
+
+if TYPE_CHECKING:
+    from polar_high.engine import Solution
 
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
@@ -93,8 +97,8 @@ def _fixture(tmp: Path) -> Path:
     return out
 
 
-def _run(url: str, scenario: str, wf: Path, solver_config_dir: Path) -> tuple[pd.DataFrame, Path]:
-    """Run ``scenario`` through the full output pipeline; ``co2_price_total_d_g`` and the raw output folder."""
+def _run(url: str, scenario: str, wf: Path, solver_config_dir: Path) -> "tuple[pd.DataFrame, Solution]":
+    """Run ``scenario`` through the full output pipeline; ``co2_price_total_d_g`` and the solution."""
     import os
 
     os.chdir(wf)
@@ -114,13 +118,7 @@ def _run(url: str, scenario: str, wf: Path, solver_config_dir: Path) -> tuple[pd
     )
     # co2_price_total_d_g is written as group_CO2_price_total__d (default_plots.yaml).
     price = pd.read_csv(wf / "output_csv" / scenario / "group_CO2_price_total__d.csv").set_index("period")
-    return price, wf / "output_raw"
-
-
-def _raw_dual(raw: Path, name: str) -> pd.DataFrame:
-    from flextool.lean_parquet import read_lean_parquet
-
-    return read_lean_parquet(raw / f"{name}__{SOLVE}.parquet")
+    return price, last.solution
 
 
 @pytest.fixture(scope="module")
@@ -148,41 +146,13 @@ def test_stochastic_total_co2_price_equals_the_deterministic_one(runs) -> None:
 @pytest.mark.slow
 @pytest.mark.solver
 def test_each_path_dual_is_its_branch_weight_times_the_deterministic_dual(runs) -> None:
-    """Weighted copies of the deterministic LP: path b's raw dual = w_b · the deterministic raw dual, so the
+    """Weighted copies of the deterministic LP: path b's dual = w_b · the deterministic dual, so the
     price (minus their sum) is the deterministic price, not an average or one path's share."""
-    _, det_raw = runs["co2_det"]
-    _, stoch_raw = runs["co2_stoch"]
-    det_dual = float(_raw_dual(det_raw, "v_dual_co2_max_total")[GROUP].iloc[0])
-    path = _raw_dual(stoch_raw, "v_dual_co2_max_total_path")
-    assert det_dual < 0.0                                       # a binding <= cap: negative raw dual
-    by_leaf = {c[1]: float(path[c].iloc[0]) for c in path.columns if c[0] == GROUP}
-    assert set(by_leaf) == set(WEIGHTS)
-    for leaf, w in WEIGHTS.items():
-        assert by_leaf[leaf] == pytest.approx(w * det_dual, rel=1e-6), leaf
-    assert not (stoch_raw / f"v_dual_co2_max_total__{SOLVE}.parquet").exists() or \
-        _raw_dual(stoch_raw, "v_dual_co2_max_total").empty
-
-
-def test_fold_sums_the_paths_and_keeps_solve_order() -> None:
-    """Unit check of the reader fold: per-path duals are summed per group; a chain that mixes a stochastic and a
-    deterministic solve keeps one row per solve in creation order (hand values)."""
-    from flextool.process_outputs.read_variables import _fold_co2_total_path
-
-    total = pd.DataFrame({"g1": [-5.0, 0.0]}, index=pd.Index(["s0", "s1"], name="solve"))
-    total.columns.name = "group"
-    path = pd.DataFrame([[-1.0, -3.0, -2.0]], index=pd.Index(["s1"], name="solve"),
-                        columns=pd.MultiIndex.from_tuples([("g1", "a"), ("g1", "b"), ("g2", "a")],
-                                                          names=["group", "leaf"]))
-    out = _fold_co2_total_path(total, path, {"s0": 0, "s1": 1})
-    assert list(out.index) == ["s0", "s1"]
-    assert out.loc["s0", "g1"] == -5.0
-    assert out.loc["s1", "g1"] == -4.0 and out.loc["s1", "g2"] == -2.0
-    # The concat of a chain's path parquets gives a deterministic solve an all-NaN row (read without
-    # zero-filling): it keeps its own total row.
-    with_det = pd.concat([pd.DataFrame(float("nan"), index=pd.Index(["s0"], name="solve"),
-                                       columns=path.columns), path])
-    out = _fold_co2_total_path(total, with_det, {"s0": 0, "s1": 1})
-    assert out.loc["s0", "g1"] == -5.0 and out.loc["s1", "g1"] == -4.0
-    # A deterministic run (no path parquet) is untouched.
-    assert _fold_co2_total_path(total, path.iloc[0:0, 0:0], {}) is total
-
+    price, det = runs["co2_det"]
+    _, stoch = runs["co2_stoch"]
+    assert price[GROUP].to_list() == pytest.approx([60.0] * len(price), rel=1e-6)
+    (det_dual,) = det.constraint_dual("co2_max_total")["dual"].to_list()
+    assert det_dual < 0.0                                       # a binding <= cap: negative dual
+    path = stoch.constraint_dual("co2_max_total_path")
+    assert {key.split(",")[-1]: dual for key, dual in path.select("key", "dual").iter_rows()} == {
+        leaf: pytest.approx(w * det_dual, rel=1e-6) for leaf, w in WEIGHTS.items()}

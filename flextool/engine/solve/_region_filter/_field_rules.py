@@ -54,15 +54,14 @@ _WHOLE: tuple[str, ...] = (
     "realized_dispatch", "plan_timesteps", "realized_invest_periods",
     # the decision types a market stage ties, p null for every process (a process filter would drop those rows)
     "na_market_ties",
-    # CO2 carry shares of the solve's periods
-    "p_co2_f_d_k", "co2_horizon_fraction_reached", "p_co2_hours_before_solve",
+    # the periods of the run, and the CO2 carry share of the solve's periods
+    "run_periods", "p_co2_f_d_k",
     # lookup tables: commodity, profile, storage, reserve
     "p_commodity_price", "p_co2_content", "p_profile_value", "storage_unit_conversion", "reserve_released_dt",
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",
     "ci_ladder_cumulative", "commodity__tier_ann", "commodity__tier_cum", "p_ladder_ann_price",
     "p_ladder_ann_quantity", "p_ladder_cum_price", "p_ladder_cum_quantity", "p_commodity_unitsize", "p_f_d_k",
-    "p_ladder_cum_realized_mwh", "p_ladder_cum_realized_represented", "run_periods",
-    "ladder_period_order",
+    "p_ladder_cum_realized_mwh", "p_ladder_cum_realized_represented", "ladder_period_order",
 )
 
 _BY_NODE: tuple[str, ...] = (
@@ -145,7 +144,8 @@ _BY_ENTITY: tuple[str, ...] = (
 _BY_GROUP: tuple[str, ...] = (
     # CO2 price / cap groups (their capped and priced flows are arc rows below)
     "p_co2_price", "group_co2_max_period", "p_co2_max_period", "group_d_co2_capped", "group_co2_max_total",
-    "p_co2_max_total", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented", "p_co2_plan_quota_period",
+    "p_co2_max_total", "co2_period_order", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented",
+    "p_co2_own_realized_represented", "p_co2_plan_quota_period",
     "p_co2_plan_quota_total", "p_co2_fee_above_max_period", "p_co2_fee_above_max_period_quantity",
     "p_co2_fee_above_max_total", "p_co2_fee_above_max_total_quantity",
     # group investment / retirement / cumulative-capacity limits

@@ -15,7 +15,7 @@ solve caps by fix_usage, the terms of a period_total user constraint).  A sub-so
 over its realized cells in that period (summing per cell would re-associate the float sums).  :meth:`total` folds
 the increments written before the reader started (a realization sibling: before its parent started), in write order.
 Run order, not the reader's first step, bounds what a running total holds: a solve may hold periods that earlier
-solves realized (a co2_max_total solve sees every period), and the realized cells the solves of a run write are
+solves realized, and the realized cells the solves of a run write are
 disjoint (``_realized_overlap``: the last solve that realizes a period wins).
 
 **Series** (``write_series`` / :meth:`history`): values per cell (a power, an energy, an event count, a level) read
@@ -102,6 +102,8 @@ class TotalSpec:
 TOTALS: dict[str, TotalSpec] = {
     # tonnes net of removal, and the same tonnes × years_represented / period_share of the realizing solve
     "co2": TotalSpec(keys=("group",), sums=("value", "represented")),
+    # the represented tonnes again, per solve instance: what its own earlier rolls emitted
+    "own_co2": TotalSpec(keys=("group",), sums=("represented",), scoped=True),
     # MWh bought per finite ladder tier, and the same MWh × years_represented / period_share of the realizing solve
     "commodity": TotalSpec(keys=("commodity", "tier"), sums=("p_ladder_cum_realized_mwh", "represented")),
     # simulated hours

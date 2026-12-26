@@ -118,7 +118,7 @@ def test_co2_max_total_counts_minload_section(tmp_path_factory) -> None:
         ["group", GROUP, "co2_max_total", b64(2.5e6, "float")]])
     fd = step.flex_data
     rows = row_terms(build(fd), "co2_max_total")
-    terms = rows[f"co2_max_total[{GROUP}]"]
+    terms = rows[f"co2_max_total[{GROUP},p2020]"]
     _assert_section_coefficients(step, terms, "linear", "p2020")
 
     emitted = _annual_emissions(step, "linear", "p2020")
@@ -145,7 +145,7 @@ def test_co2_max_total_weights_years_represented(multi_year_period_total) -> Non
     years = dict(_frame(fd.p_years_represented_d).select("d", "value").iter_rows())
     assert set(years.values()) == {5.0}
     pb = build(fd)
-    total = row_terms(pb, "co2_max_total")[f"co2_max_total[{GROUP}]"]
+    total = row_terms(pb, "co2_max_total")[f"co2_max_total[{GROUP},p2035]"]
     period = row_terms(pb, "co2_max_period")
     checked = 0
     for d, y in years.items():

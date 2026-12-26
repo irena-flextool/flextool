@@ -148,13 +148,16 @@ class FlexData:
     # (set materialised in ``solve_data/group_co2_max_total.csv``).  LHS sums
     # across (d, t); RHS is the per-group ``p_group[g, 'co2_max_total']``
     # scalar (in tonnes).  See .mod:4019-4055 for the legacy formulation.
+    # p_co2_max_total stands at the last period of the run (a total up to the end of that period), co2_period_order gives
+    # the periods of the run in the order of time (_co2_carry.co2_totals_over_run).
     group_co2_max_total: pl.DataFrame | None = None              # (g,)
     flow_from_co2_capped_total: pl.DataFrame | None = None       # eff partition
     flow_from_co2_capped_total_noEff: pl.DataFrame | None = None # noEff partition
     # (#19) Removal credit for the total cap, sibling of flow_to_co2_capped
     # (GMPL .mod:4047-4052).
     flow_to_co2_capped_total: pl.DataFrame | None = None
-    p_co2_max_total: Param | None = None         # (g,)
+    p_co2_max_total: Param | None = None         # (g, d)
+    co2_period_order: pl.DataFrame | None = None  # (g, d)
 
     # ─── CO2 cap rolling / chained carry (#38, Q22) ────────────────────────
     # co2_max_period and co2_max_total each got the full cap again on every roll / chained solve (no
@@ -165,22 +168,21 @@ class FlexData:
     # same per-period "share of d's hours reached by the end of this roll's horizon" the ladder's
     # annual tier cap uses, read independently of the ladder gate (f_d_k.csv is always emitted).
     # p_co2_cum_realized_tonnes (g, d) is the realized CO2 total (handoff/cumulative_co2), net of removal credits
-    # (#19). co2_horizon_fraction_reached is the whole-chain fraction (years_represented-weighted) that
-    # p_co2_max_total scales by. See _co2_carry.load_co2_rolling_carry and model/core/'s co2_max_period /
-    # co2_max_total EQ headers.
+    # (#19).  The part of p_co2_max_total that belongs to the time reached comes from run_periods.  See
+    # _co2_carry.load_co2_rolling_carry and model/core/'s co2_max_period / co2_max_total EQ headers.
     p_co2_f_d_k: Param | None = None             # (d,)
     p_co2_cum_realized_tonnes: Param | None = None  # (g, d)
     # The same realized tonnes in co2_max_total's units: × years_represented[d] / period_share[d] of the
     # solve that realized them (the weight co2_max_total's LHS gives them); value null where unknown.
     p_co2_cum_realized_represented: Param | None = None  # (g, d)
-    co2_horizon_fraction_reached: float = 1.0
-    # (d,) hours of the solve's periods that earlier solves of the chain realized (item 1042; _co2_carry).
-    p_co2_hours_before_solve: Param | None = None
+    # The part of them that the earlier rolls of this solve instance realized: co2_max_total keeps a solve to its own debt.
+    p_co2_own_realized_represented: Param | None = None  # (g, d)
     # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method
     # cap_from_upper_level; _co2_carry.load_co2_plan_quota): tonnes per (g, d) replacing co2_max_period·f_d_k·share,
-    # represented tonnes per g replacing co2_max_total·horizon_fraction_reached.  None: the hours share applies.
+    # represented tonnes per (g, d), the total up to the end of d, replacing the part of co2_max_total that belongs to the
+    # time reached.  None: the hours share applies.
     p_co2_plan_quota_period: Param | None = None  # (g, d)
-    p_co2_plan_quota_total: Param | None = None   # (g,)
+    p_co2_plan_quota_total: Param | None = None   # (g, d)
     flowgroup_realized: pl.DataFrame | None = None  # (g, d) realized flow-group history, _flowgroup_accumulators
 
     # ─── Indirect-conversion (CHP) ────────────────────────────────────────
@@ -841,12 +843,16 @@ class FlexData:
     p_ladder_cum_realized_mwh: Param | None = None               # (c, i, d)
     # The same purchases × years_represented / period_share of the solve that realized them.
     p_ladder_cum_realized_represented: Param | None = None       # (c, i, d)
-    # The periods of the run, whether or not this solve holds them: the years each represents, the share of its hours
-    # reached by this solve and the earlier ones, and what this solve's own purchase there counts for (1; 0 where it holds
-    # realized hours again; less in a period that others have begun) (_period_reach.run_periods_reached).
-    run_periods: pl.DataFrame | None = None               # (d, years, reached, weight)
-    # The same periods per commodity in the order of time, the order of its totals (_total_periods.period_order).
+    # The periods of the run (run_periods, below) per commodity in the order of time, the order of its totals
+    # (_total_periods.period_order).
     ladder_period_order: pl.DataFrame | None = None              # (c, d)
+
+    # ─── The periods of the run (limits that are a total over them: model/_run_totals) ─────
+    # Every period, whether or not this solve holds it: the years it represents, the share of its hours reached by this
+    # solve and the earlier ones, what this solve's own amounts there count for (1; 0 where it holds realized hours again;
+    # less in a period that others have begun), and whether an earlier solve looked further ahead in it
+    # (_period_reach.run_periods_reached).  None in a run without such a limit.
+    run_periods: pl.DataFrame | None = None                      # (d, years, reached, weight, passed)
 
     # ─── Stochastic / multi-branch operational data ──────────────────────
     # All fields populated only when the active solve actually runs a

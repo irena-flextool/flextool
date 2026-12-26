@@ -27,6 +27,7 @@ from flextool.process_outputs.read_highs_solution._writers import (
     write_v_dual_node_balance,
     write_v_dual_reserve_balance,
     write_v_extend,
+    write_v_dual_co2_max_total,
     write_v_invest_fan,
     write_v_obj,
     write_v_self_discharge,
@@ -118,6 +119,13 @@ def write_all_variables(
             realized_periods_csv=realized_periods_csv,
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
+        )),
+        ("v_dual_co2_max_total", lambda: write_v_dual_co2_max_total(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
+            scale_the_objective=scale_the_objective,
+            row_names_cache=row_names_cache,
+            row_dual=row_dual,
         )),
         ("v_dual_node_balance", lambda: write_v_dual_node_balance(
             h, solve_name=solve_name, output_dir=output_dir,

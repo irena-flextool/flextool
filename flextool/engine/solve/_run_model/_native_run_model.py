@@ -31,13 +31,6 @@ from flextool.engine.preprocess.params._run_calendar import (
     RUN_EXISTING_COHORT_KEY,
     build_run_calendar,
 )
-from flextool.engine.solve._co2_total_scope import (
-    check_co2_total_sees_all_periods,
-    co2_total_groups,
-    solve_period_views,
-    weightless_periods,
-)
-from flextool.engine.solve._ladder_scope import buys_on_cumulative_ladder, report_divided_quantities
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
@@ -66,6 +59,7 @@ from flextool.engine.solve import _carry_routing
 from flextool.engine.solve import _realization
 from flextool.engine.solve import _realization_tail
 from flextool.engine.solve._realized_timeline import RealizedTimeline, clock_from_time_index
+from flextool.engine.solve._total_shares import has_total_over_the_run, report_divided_totals
 from flextool.engine.input._timeline import (
     get_active_time,
     make_step_jump,
@@ -77,7 +71,6 @@ from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _f
 from flextool.engine.solve._run_model._step_clock import StepClock
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
-    co2_plan_exempt_instances,
     co2_plan_quota,
 )
 from flextool.engine.solve._run_model._rp_methods import (
@@ -412,8 +405,8 @@ def native_run_model(state, solver) -> int:
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)
-    # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what the
-    # cumulative price ladders count of a period, and how far the run has got in it), where a commodity needs them.
+    # The periods of each solve of the run in its order, and the hours of every period in each sub-solve (what a limit over
+    # the periods of the run counts of a period, and how far the run has got in it), where there is such a limit.
     _run_solve_periods = run_solve_periods(all_solves, _sub_solve_periods, complete_solve)
     _period_hours = period_hours(
         all_solves, complete_solve, _sub_solve_windows,
@@ -421,7 +414,7 @@ def native_run_model(state, solver) -> int:
                                    state.timeline.timelines, state.timeline.timesets__timeline),
         realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
         _realization.plans_realized(all_solves, realization_parent, state.solve.market_rolls),
-    ) if buys_on_cumulative_ladder(getattr(state, "cascade_input_provider", None)) else {}
+    ) if has_total_over_the_run(getattr(state, "cascade_input_provider", None)) else {}
 
     # Investment-period overlap: a period's investments should be
     # realized by one solve only.  Warning only (the maintainer decides
@@ -446,22 +439,16 @@ def native_run_model(state, solver) -> int:
     # period has that period), each under its complete solve: an error before anything solves.
     check_dispatch_after_investments(state.solve, [
         (complete_solve[_s], _sub_solve_periods.get(_s, [])) for _s in all_solves])
-    # A total CO2 limit needs every solve that has it to see all the model's periods: an error before anything solves.
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
-    # A solve instance whose total-capped groups all follow the plan of the solve that contains it, and which gets
-    # that plan for every period it sees, is exempt: that solve still sees every period.
-    _period_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, realization_parent)
-    _co2_total = co2_total_groups(getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
-    check_co2_total_sees_all_periods(
-        _period_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
-        exempt=co2_plan_exempt_instances(_period_views, _co2_total, state.solve, complete_solve,
-                                         getattr(state, "cascade_input_provider", None)))
-    # A cumulative price ladder needs no such solve: its quantity is divided by years, and the log says how.
-    report_divided_quantities(
+    # A limit over the periods of the run (a cumulative price ladder, co2_max_total) is divided by years over the solves
+    # that hold some of them, and the log says how.
+    report_divided_totals(
         _period_hours, complete_solve, list(_run_solve_periods.values()), run_calendar,
-        state.solve.solve_period_years_represented, getattr(state, "cascade_input_provider", None))
+        state.solve.solve_period_years_represented, getattr(state, "cascade_input_provider", None),
+        follows_plan={_s for _s in all_solves if (_upper := parent_roll.get(_s)) is not None and set(
+            _sub_solve_periods.get(_s, ())) <= state.solve.plan_periods_handed(complete_solve[_upper], complete_solve[_s])})
 
     # ------------------------------------------------------------------
     # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so

@@ -6,12 +6,14 @@ U is the solve that directly contains the sub-solve S; it hands its plan for the
 period d (the end of the roll's last step of d on the base timeline):
 
     Q_per[g,d] = Pl[g,d](h) + M_per[g,d]·f[d](h)                                           (tonnes)
-    Q_tot[g]   = R_rep,U[g] + Σ_{d∈U} y_d/s_d·Pl[g,d](h_d) + M_tot[g]·G(h)                    (represented)
-    G(h)       = Σ_{d∈U} y_d·f[d](h_d) / Σ_{d∈U} y_d
+    Q_tot[g,D] = R_rep,U[g,D] + Σ_{d∈U, d≤D} w[d]·Pl[g,d](h_d) + M_tot[g,D]·G(h)      (represented; D: the end of a total)
+    G(h)       = Σ_{d∈U, d≤D} y_d·f[d](h_d) / Σ_{d∈U, d≤D} y_d
 
 Pl: U's cumulative planned tonnes (``SolveHandoff.co2_plan``), linear by hours inside a U step, 0 at the start of the
 period; f: the share of U's hours of d reached by h; a period of U before the roll's periods counts whole (its plan
-end, f = 1), a later one 0.  M, R_rep,U, y/s: ``SolveHandoff.co2_plan_allowance``.  The rows written here
+end, f = 1), a later one 0.  M, R_rep,U, w (y_d/s_d, what a tonne of the plan counts in U's row): ``SolveHandoff.
+co2_plan_allowance``.  A period that counts nothing in U's row (an earlier solve realized it) is in neither sum: what was
+emitted there is in R_rep,U.  The rows written here
 (``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_period`` / ``co2_max_total``
 (``model.core._co2``).  A group without a plan for a period of S keeps the hours share (warning W-0650)."""
 from __future__ import annotations
@@ -21,7 +23,7 @@ import polars as pl
 from flextool.engine.preprocess.flex_data._handoff_co2 import capped_plan_groups
 from flextool.engine.solve._run_model._nested_storage import _plan_level, _upper_steps
 
-_QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64}
+_QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64, "total": pl.Boolean}
 
 
 def _put(provider, rows: list) -> None:
@@ -69,9 +71,9 @@ def _hours_points(upper: list, period: str, time_index) -> "tuple[dict, float]":
 def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str | None",
                    parent_complete: "str | None", parent_handoff, active_time_lists: dict,
                    complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set) -> None:
-    """Put ``solve_data/co2_plan_quota`` (``[group, period, value]``, module docstring) for the sub-solve ``solve``:
-    a period row per (group, period of the roll) with a plan, one row with a null period per group of a total cap
-    with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
+    """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total]``, module docstring) for the sub-solve ``solve``:
+    a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
+    group of a total cap with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
     for the periods without a plan; raises when U's plan cannot serve the solve (:func:`_check_span`, a stochastic U without
     a realised branch)."""
     period_groups, total_groups = capped_plan_groups(provider)
@@ -135,17 +137,17 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                           f"of solve '{parent_complete}'.")
 
     unused_per: dict[tuple[str, str], float] = {}
-    weight: dict[tuple[str, str], tuple[float, float]] = {}
-    unused_tot: dict[str, tuple[float, float]] = {}
+    counted: dict[str, list[tuple[int, str, float, float]]] = {}   # per group (position, period, weight, years)
+    totals: dict[str, list[tuple[int, str, float, float]]] = {}     # per group (position, period, unused, carried)
     if allowance is not None and allowance.height > 0:
-        for g, d, unused, carried, w, y in allowance.iter_rows():
-            if d is None:
-                unused_tot[str(g)] = (float(unused or 0.0), float(carried or 0.0))
+        for g, d, unused, carried, w, y, total, position in allowance.iter_rows():
+            if total:
+                totals.setdefault(g, []).append((position, d, unused, carried))
                 continue
             if unused is not None:
-                unused_per[(str(g), str(d))] = float(unused)
-            if w is not None:
-                weight[(str(g), str(d))] = (float(w), float(y if y is not None else 1.0))
+                unused_per[(g, d)] = unused
+            if w is not None and position is not None:
+                counted.setdefault(g, []).append((position, d, w, y))
 
     # The horizon end of the roll in each of its periods, a forecast branch period too (its own last step: the
     # forecast's horizon end), and the latest of them per real period (α(d)).
@@ -187,21 +189,17 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             a = anchor.get(d, d)
             if has_plan(g, a):
                 level, share = reached(g, a, at)
-                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share))
+                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False))
     for g in sorted(total_groups):
-        if g in missing or g not in unused_tot:
-            continue
-        unused, carried = unused_tot[g]
-        total, years_reached, years_all = carried, 0.0, 0.0
-        for d in planned[g]:
-            if (g, d) not in weight:
-                continue
-            w, y = weight[(g, d)]
-            level, share = reached(g, d, latest.get(d))
-            total += w * level
-            years_reached += y * share
-            years_all += y
-        rows.append((g, None, total + unused * (years_reached / years_all if years_all > 0 else 1.0)))
+        for end, last, unused, carried in totals.get(g, ()) if g not in missing else ():
+            limit, years_reached, years_all = carried, 0.0, 0.0
+            for position, d, w, y in counted.get(g, ()):
+                if position <= end:
+                    level, share = reached(g, d, latest.get(d))
+                    limit += w * level
+                    years_reached += y * share
+                    years_all += y
+            rows.append((g, last, limit + unused * (years_reached / years_all if years_all > 0 else 1.0), True))
     _put(provider, rows)
 
 
@@ -282,23 +280,3 @@ def check_co2_plan_sources(solve_cfg, provider, rp_weights, source=None) -> None
             f"{why} of the period, so it cannot hand a CO2 plan to the solves it contains. Hand the plan from a "
             "solve without representative periods that is not rolling (one that this solve contains), or set "
             "co2_max_nested_method to evenly_over_time.")
-
-
-def co2_plan_exempt_instances(views: dict, groups: list, solve_cfg, complete_solve: dict, provider) -> set:
-    """The solve instances of ``views`` (``_co2_total_scope.solve_period_views``) exempt from the check that a
-    solve with ``co2_max_total`` sees every period: every group of ``groups`` (those with a total limit row) has
-    ``co2_max_nested_method`` *cap_from_upper_level*, and the solve that contains the instance hands its plans for
-    every period the instance sees (``SolveConfig.plan_periods_handed``)."""
-    if not groups:
-        return set()
-    _period_groups, total_groups = capped_plan_groups(provider)
-    if not set(groups) <= total_groups:
-        return set()
-    out = set()
-    for (solve, parent), seen in views.items():
-        if parent is None:
-            continue
-        upper = complete_solve.get(parent, parent)
-        if seen and set(seen) <= solve_cfg.plan_periods_handed(upper, solve):
-            out.add((solve, parent))
-    return out

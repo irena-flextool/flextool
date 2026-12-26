@@ -417,12 +417,12 @@ def test_period_hours_find_by_time_what_an_earlier_solve_realized():
                          windows, realizes, _hourly_span, {})
     assert {s: rows["p"] for s, rows in hours.items()} == {
         "s1": PeriodHours(run=4.0, before=0.0, window=1.0, length=1.0, left=1.0, planned=0.0, realizes=True,
-                          again=False),
+                          again=False, passed=False),
         "s2_0": PeriodHours(run=4.0, before=1.0, window=4.0, length=4.0, left=2.0, planned=0.0, realizes=False,
-                            again=True),
+                            again=True, passed=False),
         "s2_1": PeriodHours(run=4.0, before=1.0, window=2.0, length=4.0, left=2.0, planned=0.0, realizes=False,
-                            again=False),
+                            again=False, passed=False),
         "s3": PeriodHours(run=4.0, before=1.0, window=3.0, length=3.0, left=3.0, planned=0.0, realizes=True,
-                          again=False)}
+                          again=False, passed=False)}
     assert {s: share_reached(rows["p"]) for s, rows in hours.items()} == {
         "s1": (0.25, 1.0), "s2_0": (0.25, 0.0), "s2_1": (1.0, 1.5), "s3": (1.0, 1.0)}

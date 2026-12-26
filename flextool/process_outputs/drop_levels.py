@@ -34,14 +34,13 @@ _V_DROP = [
     # the max-side totals, not per (entity/group, period).
     'dual_minInvest_period', 'dual_minCumulative',
     'dual_minInvestGroup_period', 'dual_minInvestGroup_cumulative',
-    # dual_co2_max_period moved to its own hour-weighted reduction below
-    # (Q22) -- a period that straddles several rolling windows needs an
+    # dual_co2_max_period and dual_co2_max_total have their own hour-weighted
+    # reduction below (Q22) -- a period that straddles several rolling windows needs an
     # average over the rolls that realize it, not "last roll wins".
 ]
 
 # Variables with a solve-only row index — must collapse to a single
-# row (last solve wins) instead of droplevel.  Same pattern as
-# ``dual_co2_max_total`` below.
+# row (last solve wins) instead of droplevel.
 _V_SOLVE_ONLY = [
     'dual_maxInvest_total',
     # min{,InvestGroup_}entity_total_path_{p,n} are now one row per
@@ -281,10 +280,10 @@ def _drop_unrealized_forecast_periods(par: SimpleNamespace, s: SimpleNamespace, 
                 setattr(ns, attr, obj[~mask])
 
 
-def _co2_period_price_weighted(
+def _co2_price_weighted(
     v_dual: pd.DataFrame, step_duration: pd.Series, dt_realize_dispatch: pd.MultiIndex,
 ) -> pd.DataFrame:
-    """Hour-weighted average of ``dual_co2_max_period`` across rolls (Q22).
+    """Hour-weighted average of ``dual_co2_max_period`` or ``dual_co2_max_total`` across rolls (Q22).
 
     A period that straddles several rolling windows (the roll boundary
     falls inside the period, not at its edge) gets one dual per roll that
@@ -354,19 +353,17 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     # trade: each roll's realized part of the period's purchase, added up (_trade_realized).
     v.trade = _trade_realized(v.trade)
 
-    # dual_co2_max_period (Q22): hour-weighted average across rolls instead
-    # of the plain keep='last' dedup above -- see _co2_period_price_weighted.
+    # dual_co2_max_period, dual_co2_max_total (Q22): hour-weighted average across rolls instead
+    # of the plain keep='last' dedup above -- see _co2_price_weighted.
     # par.step_duration / s.dt_realize_dispatch are still solve-indexed here
     # (their own drops happen further down).
-    v.dual_co2_max_period = _co2_period_price_weighted(
-        v.dual_co2_max_period, par.step_duration, s.dt_realize_dispatch,
-    )
+    for attr in ('dual_co2_max_period', 'dual_co2_max_total'):
+        setattr(v, attr, _co2_price_weighted(getattr(v, attr), par.step_duration, s.dt_realize_dispatch))
 
-    # Solve-only indexes (``dual_co2_max_total`` historically, plus
-    # ``dual_maxInvest_total`` which became solve-only when its reader
-    # arity was fixed, and ``dual_minInvest_total`` since they became one row per entity): collapse
+    # Solve-only indexes (``dual_maxInvest_total`` became solve-only when its reader
+    # arity was fixed, ``dual_minInvest_total`` since they became one row per entity): collapse
     # to a single row (last solve wins).
-    for attr in [*_V_SOLVE_ONLY, 'dual_co2_max_total']:
+    for attr in _V_SOLVE_ONLY:
         obj = getattr(v, attr)
         if not obj.empty:
             last = obj.iloc[[-1]].copy()

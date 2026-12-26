@@ -433,22 +433,25 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(results written by an earlier FlexTool are not plotted at all: re-run the scenario). The plot settings "
        "file is not changed.\n\n"
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
-    _w("W-0408", "price_ladder_cumulative quantity shared by solves, each at most: {shares}",
-       "Cumulative ladder quantity divided over several solves", _COMMODITIES,
-       "A `quantity` of the commodity's `price_ladder_cumulative` is a total over all the periods that the scenario "
-       "solves or, given per period, up to the end of that period. At least one solve does not reach all the periods "
+    _w("W-0408", "{what} shared by solves, each at most: {shares}",
+       "Total over the whole run divided over several solves", _COMMODITIES,
+       "A `quantity` of a commodity's `price_ladder_cumulative` and a group's `co2_max_total` are totals over all the "
+       "periods that the scenario solves; a quantity given per period, up to the end of that period. At least one "
+       "solve does not reach all the periods "
        "of the total, so FlexTool divides it between them by the years they represent (`years_represented`). The line "
        "says which part of the total each solve may use at most: the periods that it and the solves before it reach, in "
        "the roll that reaches the most. Of a total that follows another one it says the part of what is added (\"of what "
        "the total of p3 adds to that of p1\"). "
-       "What the solves before it bought is taken off, so a part that one solve leaves unused moves on to the next. "
+       "What the solves before it bought or emitted is taken off, so a part that one solve leaves unused moves on to the "
+       "next. "
        "The debug log names every solve, and a period that two solves give different years.\n\n"
-       "A solve whose need is larger than its part buys the dearer tiers. **Without an unlimited tier it has no "
-       "solution**, although the quantity may be enough for the whole scenario.\n\n"
-       "**How to fix:** nothing, if these parts are right. Otherwise give the quantity per period (period → tier → "
+       "A solve whose need is larger than its part buys the dearer tiers, or emits less at a higher cost. **Without an "
+       "unlimited tier, or where it must emit more, it has no "
+       "solution**, although the total may be enough for the whole scenario.\n\n"
+       "**How to fix:** nothing, if these parts are right. Otherwise give the ladder's quantity per period (period → tier → "
        "`price`, `quantity`: the total up to the end of each period), or give the solves all the periods of the "
-       "scenario, so that the model chooses when to buy. Give the ladder an expensive last tier with quantity `inf`, "
-       "so that a solve always has a way out."),
+       "scenario, so that the model chooses when to use it. Give the ladder an expensive last tier with quantity `inf`, "
+       "and the cap a `fee_above_co2_max_total`, so that a solve always has a way out."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).
     _w("W-0490", "a spinedb_api bug may have changed the value list on {date}",

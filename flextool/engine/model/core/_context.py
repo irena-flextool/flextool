@@ -52,7 +52,7 @@ CO2_CAP:   tuple[str, ...]   = ("p_co2_content", "p_co2_max_period", "group_d_co
 
 
 CO2_CAP_TOTAL: tuple[str, ...] = ("p_co2_content", "p_co2_max_total",
-                                   "group_co2_max_total", "p_years_represented_d")
+                                   "group_co2_max_total", "co2_period_order", "p_years_represented_d")
 
 
 USER_CSTR: tuple[str, ...]   = ("p_constraint_constant",)

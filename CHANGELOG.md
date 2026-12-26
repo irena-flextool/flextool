@@ -56,6 +56,19 @@ per period too.  No value changes; for what changes in the results, see the firs
     `inf`, or give the quantity per period, a new form, to choose the parts.
   - A scenario that solves only some periods may use the whole quantity in them: give it one that fits.
 
+- **`co2_max_total` counts what was really emitted when several solves share it.**  A solve that holds a period again which
+  an earlier solve has realized no longer counts its own plan there.  Before, in releases 4.7.1 to 4.8.1, such a run could
+  emit more than the cap or had to stay well below it, and `fee_above_co2_max_total` was settled on too few tonnes.  With
+  `co2_max_nested_method` *cap_from_upper_level* (4.8.0, 4.8.1) a finished period could be emitted twice.
+  - Affected: runs with this cap in which two or more solves follow each other.  One solve, single or rolling, alone or
+    under one upper solve, keeps its results.
+  - Solves that hold only some of the scenario's periods no longer stop the run.  They share the cap by
+    `years_represented`, what one solve leaves unused moves on to the next, and the run log says which part each solve may
+    use at most (W-0408).  A solve that must emit more than its part has no solution; the message says what to do.
+  - Time that `rolling_duration` cuts off keeps no part of the cap, so such a run may emit more than before.
+  - `co2_price_total_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
+    every period showed the price of the last roll or solve.
+
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a

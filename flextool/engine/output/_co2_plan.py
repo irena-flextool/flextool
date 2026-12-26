@@ -56,7 +56,8 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
             parts.append(q.join(last, on="d", how="inner").select(
                 group="g", period="d", time="t", parameter=pl.lit("limit"), value="value"))
         if quota_tot is not None:
-            q = keys_utf8(quota_tot.frame).select("g", "value")
+            # The total that the roll follows furthest ahead.
+            q = keys_utf8(quota_tot.frame).group_by("g", maintain_order=True).agg(pl.col("value").last())
             following |= set(q["g"].to_list())
             end = last.sort("_i").tail(1)
             parts.append(q.join(end, how="cross").select(

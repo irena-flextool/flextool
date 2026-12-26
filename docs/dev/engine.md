@@ -1138,9 +1138,8 @@ the hours the run realizes of it (`_realized_overlap.split_period_hours`, after 
 own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
 outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
-scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
-`co2_max_total` solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
-plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  The cumulative price ladder counts what was
+scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees is not split.  A limit
+that is a total over the run (the cumulative price ladder, `co2_max_total`: `model/_run_totals`) counts what was
 realized in full and the later solve's plan in hours that are realized not at all: `_period_reach.share_reached` gives
 per period of the run the part reached and the weight of the solve's own hours, from `_realized_overlap.period_hours`
 (`solve_data/period_hours`, the schedule of the run) and the realized hours carried.  A solve that realizes
@@ -1172,6 +1171,7 @@ The running totals are held there (`TOTALS`):
 | Total | Columns | Read as | Meaning |
 |---|---|---|---|
 | `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
+| `own_co2` | `[group, period, represented]` | `handoff/own_co2` | The represented tonnes of `co2` again, per solve instance: what the earlier rolls of the reading solve emitted.  `co2_max_total` keeps a solve to the CO2 debt of its own rolls (removal planned for later), not to that of other solves. |
 | `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh, represented]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`), in MWh of the solved hours (annual ladder) and × `years_represented` / `period_share` of the realizing solve (cumulative ladder). |
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
@@ -1186,7 +1186,7 @@ sub-solve `native_run_model` puts the totals into the `handoff/*` keys (`transla
 increments written by the sub-solves that started before it, folded in write order (sums add, a null stays null,
 `weight` takes the latest write).  A realization sibling reads what its parent could: every realization roll,
 also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
-solve may hold periods that earlier solves realized (a `co2_max_total` solve sees every period), and the realized
+solve may hold periods that earlier solves realized, and the realized
 cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
 settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
 

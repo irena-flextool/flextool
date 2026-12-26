@@ -249,11 +249,20 @@ _LADDER_HINT = (
 )
 
 
+#: Added to the hint when the model has a cap on the total CO2 emissions (a row of ``co2_max_total``).
+_CO2_TOTAL_HINT = (
+    "The CO2 cap co2_max_total is such a constraint: a roll, or one of several solves, may use only its share of the cap. "
+    "Give one solve all the periods, or give the cap a fee_above_co2_max_total."
+)
+
+
 def _failure_message(solve_name: str, status: str, sol: "Solution") -> str:
     """The acceptance message of the failure status *status* (a key of :data:`_FAILURE_MESSAGES`), with its hint."""
     hint = _FAILURE_HINTS.get(status)
     if hint and "v_trade" in getattr(sol, "_vars", {}):
         hint = f"{hint} {_LADDER_HINT}"
+    if hint and any(row.startswith("co2_max_total") for row in getattr(sol, "row_names", None) or ()):
+        hint = f"{hint} {_CO2_TOTAL_HINT}"
     return f"solve for {solve_name} {_FAILURE_MESSAGES[status]}" + (f". {hint}" if hint else "")
 
 
