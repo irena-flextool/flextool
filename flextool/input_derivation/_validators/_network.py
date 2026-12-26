@@ -774,3 +774,44 @@ def validate_reserve_links_without_max_share(db) -> None:
             if key not in given:
                 missing.append(key)
     run_warnings.warn_grouped("W-0110", sorted(missing))
+
+
+def validate_reserve_links_on_fixed_profiles(db) -> None:
+    """Warn once per active reserve link with a ``max_share`` above 0 whose flow has a *fixed* profile without a fee: a fixed
+    flow has no headroom, so the link holds no reserve (``model.core._profiles``).  A unit with one input and one output has
+    one flow, whichever node its profile is at (not with a ``delay``); a storage has two, unless it only charges or only
+    discharges.  ``db`` is scenario-filtered; the links that the storage view makes of a storage's are not the user's."""
+    def fixed(cls: str) -> "dict[tuple, set[str]]":
+        """``{the link without its profile: the profile_targets}`` of the fixed links of *cls* without a fee."""
+        fees = {tuple(pv["entity_byname"]) for side in ("fee_above", "fee_below")
+                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=side)
+                if pv["type"] is not None and pv["parsed_value"] != float("inf")}
+        targets = _str_values(db, cls, "profile_target") if cls == "storage__profile" else {}
+        out: dict[tuple, set[str]] = {}
+        for link, method in _str_values(db, cls, "profile_method").items():
+            if method == "fixed" and link not in fees:
+                out.setdefault(link[:-1], set()).add(targets.get(link, "state"))
+        return out
+
+    units, connections, storages = (fixed(c) for c in ("unit__node__profile", "connection__profile", "storage__profile"))
+    if not (units or connections or storages):
+        return
+    inputs, outputs = _arcs(db, "unit__inputNode"), _arcs(db, "unit__outputNode")
+    delayed = _explicit_values(db, "unit", "delay")
+    one_way = {(s,): {"charge_only": {"charge"}, "discharge_only": {"discharge"}}.get(m, {"charge", "discharge"})
+               for s, (m, _default) in _effective_values(db, "storage", "storage_method").items()}
+
+    def held(cls: str, link: tuple) -> bool:
+        if cls == "reserve__upDown__connection__node":
+            return (link[2],) in connections
+        if cls == "reserve__upDown__storage":
+            return one_way.get((link[2],), {"charge", "discharge"}) <= storages.get((link[2],), set())
+        unit, node = link[2:]
+        one_flow = len(inputs.get(unit, ())) <= 1 and len(outputs.get(unit, ())) <= 1 and unit not in delayed
+        return any((unit, n) in units for n in ([*inputs.get(unit, ()), *outputs.get(unit, ())] if one_flow else [node]))
+
+    dead = [link for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node", "reserve__upDown__storage")
+            for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="max_share")
+            if pv["type"] is not None and pv["parsed_value"] and not is_projected(pv)
+            and held(cls, link := tuple(pv["entity_byname"]))]
+    run_warnings.warn_grouped("W-0113", sorted(dead))

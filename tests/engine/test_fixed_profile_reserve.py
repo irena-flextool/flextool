@@ -17,6 +17,7 @@ from spinedb_api import Array, Map
 
 from flextool.engine import run_chain_from_db
 from flextool.lean_parquet import read_lean_parquet
+from tests._support.coded_warnings import capture_coded
 from tests.db_utils import new_db
 from tests.engine._unit_db import utf8, write_run_outputs
 
@@ -282,3 +283,18 @@ def test_a_coarse_flow_beyond_the_mean_of_its_profile(tmp_path) -> None:
     table = _fees(run.table("profile_fee_dt_eefstp"))
     assert table["1 deviation"] == pytest.approx([10.0, 10.0])
     assert table["1 reserve_deviation"] == pytest.approx([10.0, 10.0])
+
+
+@pytest.mark.parametrize("fees, method, named", [
+    ({}, "round_trip_simultaneous_allowed", ["up@w, up, plant, w", "down@x, down, plant, x"]),
+    ({"fee_below": 35.0}, "discharge_only", ["up@w, up, store"])], ids=["plant", "one_way_storage"])
+def test_a_link_that_can_offer_nothing_is_named(tmp_path, fees, method, named) -> None:
+    """W-0113 names the links of the fixed plant at both of its nodes, and that of a storage that only discharges, at a fixed
+    rate.  A fee, or a flow of the storage that is free to change, leaves something to offer.  A ``max_share`` of 0 is meant."""
+    nothing = {("reserve__upDown__unit__node", ("down@w", "down", "plant", "w")): {"max_share": 0.0}}
+    stored = {("profile", "ps"): {"profile": 0.3},
+              ("storage__profile", ("store", "ps")): {"profile_method": "fixed", "profile_target": "discharge"}}
+    with capture_coded() as got:
+        _Run(tmp_path, _system(20.0), _plant(), _store(method), stored, _profiles(PLANT, ("fixed", 0.6, fees)),
+             _reserve(PLANT, {"up@w": 10.0, "down@w": 10.0, "down@x": 10.0}), nothing, _reserve(STORE, {"up@w": 10.0}))
+    assert sorted(got.names("W-0113")) == sorted(named)

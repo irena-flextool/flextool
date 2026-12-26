@@ -161,6 +161,7 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0103": "the CO2 cap is ignored",
     "W-0109": "increase_reserve_ratio is ignored",
     "W-0110": "the reserve link provides no reserve",
+    "W-0113": "the reserve link provides no reserve",
     "W-0206": "the start-ups draw nothing from the node",
     "W-0210": "the part-load curve has no input to draw from",
     "W-0213": "input_share_min is ignored",

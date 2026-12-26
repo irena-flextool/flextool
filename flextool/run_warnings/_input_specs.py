@@ -114,6 +114,16 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "allows no non-synchronous supply without the penalty. The debug log says which.\n\n"
        "**How to fix:** nothing, if the 0 is meant. For no limit, switch the method or flag off, or give `inf` "
        "(`non_synchronous_limit`) or `-inf` (a capacity margin)."),
+    _w("W-0113", "reserve link of a flow with a fixed profile; it provides no reserve",
+       "Reserve link of a flow with a fixed profile", _GROUPS,
+       "The link has a `max_share`, but the flow that would provide the reserve has a profile with `profile_method` "
+       "*fixed* and no compliance fee. Such a flow has no headroom, so the link provides no reserve, upward or "
+       "downward: other providers hold it, or it is left short at `penalty_reserve`. A storage is named only when none "
+       "of its flows is free. The requirement of the reserve still counts the flow (`increase_reserve_ratio`, "
+       "`large_failure_ratio`).\n\n"
+       "**How to fix:** make the link inactive in the alternative (or remove its `max_share`). If the flow should "
+       "provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
+       "`fee_below`: the reserve then pays the fee."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
     _w("W-0203", "min_load is below the first point of the piecewise_linear curve",
