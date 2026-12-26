@@ -30,6 +30,10 @@ An import writes data version 56 and migrates it to the current one, which takes
 three workbooks are imported once for many tests (``imported``, ``storage_imported``, ``sensitivity_imported``), and a
 test with a workbook of its own that reads only the report and what the importer itself writes leaves the migration
 out (``migrate=False``: the names are those of version 56).
+
+One import is solved on a pull request (``test_imported_model_solves_with_must_run``).  The other solves, each of a
+workbook of its own, are ``nightly_heavy``: they show that a mapping gives what FlexTool 2 gives; the mapping itself is
+checked in a test that stays on the pull request.
 """
 from __future__ import annotations
 
@@ -377,7 +381,11 @@ def storage_imported(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Imp
       (``bat_mw`` max invest 20 MW) and BigMWh (``bat_mwh`` 80 MWh);
     * ``bat_group``: 10 MW, invested storage 20 MWh, no max invest of its own, in unitGroup BatGroup (max invest MW 10,
       MWh 30).  Scenarios NoGroupMax (the group's max invest MW 0) and OwnMax (its own max invest (MW) 5);
-    * ``hydro``: 50 MW, storage 10 MWh and an inflow, max invest (MW) 20, a kW/kWh ratio of 0.5."""
+    * ``hydro``: 50 MW, storage 10 MWh and an inflow, max invest (MW) 20, a kW/kWh ratio of 0.5, in unitGroup
+      HydroGroup (max invest MWh 30).
+
+    ``eff charge`` is 0.9, of ``bat_free`` 3.  ``peaker`` is no storage: 10 MW, no max invest of its own, in unitGroup
+    PeakGroup (max invest MW 25)."""
     sheets = ft2_sheets()
 
     def storage(name: str, unit_type: dict, **unit) -> None:
@@ -392,15 +400,20 @@ def storage_imported(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, Imp
     storage("bat4h", tied, **{"max invest (MW)": 10, "max invest (MWh)": 40})
     storage("bat_mw", tied, **{"max invest (MW)": 10})
     storage("bat_mwh", tied, **{"max invest (MWh)": 40})
-    storage("bat_free", {"inv.cost/kW": 300}, **{"max invest (MW)": 10, "max invest (MWh)": 40})
+    storage("bat_free", {"inv.cost/kW": 300, "eff charge": 3}, **{"max invest (MW)": 10, "max invest (MWh)": 40})
     storage("bat_group", {"inv.cost/kW": 300, "inv.cost/kWh": 100},
             **{"unitGroup": "BatGroup", "capacity (MW)": 10, "invested storage (MWh)": 20})
     sheets["unitGroup"].append(["BatGroup", 10, None, 30, None, None])
     sheets["unit_type"].append(_unit_type("hydro", **{"efficiency": 1, "availability": 1, "inv.cost/kWh": 1,
                                                       "fixed kW/kWh ratio": 0.5}))
-    sheets["units"].append(_unit(**{"unit type": "hydro", "inflow": "river", "output grid": "elec",
-                                    "output node": "nodeA", "capacity (MW)": 50, "storage (MWh)": 10,
-                                    "max invest (MW)": 20}))
+    sheets["units"].append(_unit(**{"unitGroup": "HydroGroup", "unit type": "hydro", "inflow": "river",
+                                    "output grid": "elec", "output node": "nodeA", "capacity (MW)": 50,
+                                    "storage (MWh)": 10, "max invest (MW)": 20}))
+    sheets["unitGroup"].append(["HydroGroup", None, None, 30, None, None])
+    sheets["unit_type"].append(_unit_type("peaker", **{"efficiency": 1, "availability": 1, "inv.cost/kW": 1}))
+    sheets["units"].append(_unit(**{"unitGroup": "PeakGroup", "unit type": "peaker", "fuel": "gas",
+                                    "output grid": "elec", "output node": "nodeA", "capacity (MW)": 10}))
+    sheets["unitGroup"].append(["PeakGroup", 25, None, None, None, None])
     sheets["ts_inflow"] = [[None, "inflow", "river"], ["time"]] + [[t, None, 5] for t in STEPS]
     folder = tmp_path_factory.mktemp("ft2_storage")
     xlsm = write_workbook(folder / "model.xlsx", sheets)
@@ -444,6 +457,42 @@ def test_storage_kw_per_kwh_link_follows_ft2(storage_imported: tuple[str, Import
     assert dict(zip(discharger.indexes, discharger.values))[link] == 1.0
     storage = _values(url, "storage", "constraint_energy_invested_capacity_coeff")[(("bat4h_nodeA_storage",), "base")]
     assert dict(zip(storage.indexes, storage.values)) == {link: -0.25}
+
+
+def test_charging_is_limited_by_its_efficiency_on_the_storage_side(
+    storage_imported: tuple[str, ImportReport],
+) -> None:
+    """FT2 limits the grid side of the charging to the capacity (flexModel.mod 639-645, v_charge <= capacity); the
+    storage gets eff charge times that.  A unit's capacity here is on its output, the storage side, so the limit there
+    is 0.9 of the capacity, and 3 of it with ``eff charge`` 3."""
+    url, _ = storage_imported
+    limit = _values(url, "unit__outputNode", "capacity_max_coeff")
+    assert {name: limit[((f"{name}_nodeA_charger", f"{name}_nodeA_storage"), "base")]
+            for name in ("st_start", "bat4h", "bat_free")} == {"st_start": 0.9, "bat4h": 0.9, "bat_free": 3.0}
+
+
+def test_a_unit_group_counts_a_storage_unit_once_and_its_storage_apart(
+    storage_imported: tuple[str, ImportReport],
+) -> None:
+    """FT2 maximum_MW_unitGroup sums v_invest of the group's units, a storage unit once: of the charger and the
+    discharger only one is a member.  maximum_MWh_unitGroup sums v_investStorage, also of an inflow unit with a storage
+    (257-266, 316): a group of the storage nodes, with the MWh maximum.  A unit without a max invest of its own whose
+    group has one may invest without a limit of its own (247-255)."""
+    url, report = storage_imported
+    with open_database_mapping(url) as db:
+        units = {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name="group__unit")}
+        nodes = {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name="group__node")}
+    assert units == {("BatGroup", "bat_group_nodeA_discharger"), ("HydroGroup", "hydro_nodeA"),
+                     ("PeakGroup", "peaker_nodeA")}
+    assert {n for n in nodes if n[0].endswith("_storage")} == {
+        ("BatGroup_storage", "bat_group_nodeA_storage"), ("HydroGroup_storage", "hydro_nodeA_storage")}
+    maximum = {name[0]: v for (name, alt), v in _values(url, "group", "invest_max_total").items() if alt == "base"}
+    assert (maximum["BatGroup"], maximum["BatGroup_storage"], maximum["HydroGroup_storage"], maximum["PeakGroup"]) == (
+        10.0, 30.0, 30.0, 25.0)
+    assert _values(url, "unit", "invest_method")[(("peaker_nodeA",), "base")] == "invest_total"
+    assert _values(url, "unit", "invest_max_total")[(("peaker_nodeA",), "base")] == float("inf")
+    assert _values(url, "storage", "invest_cost_energy")[(("hydro_nodeA_storage",), "base")] == 1.0
+    assert not any(u.sheet == "unitGroup" for u in report.unmapped)
 
 
 def test_must_run_and_generation_limits_become_profiles(imported: str) -> None:
@@ -691,7 +740,14 @@ def test_output2_report_lines(tmp_path: Path) -> None:
         "output node": "nodeA", "capacity (MW)": 10,
         "output2 grid": "heat", "output2 node": "nodeH"}) + [None])
     xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
-    report = import_old_flextool_xlsm(str(xlsm), f"sqlite:///{tmp_path / 'm.sqlite'}", migrate=False)
+    url = f"sqlite:///{tmp_path / 'm.sqlite'}"
+    report = import_old_flextool_xlsm(str(xlsm), url, migrate=False)
+    # heat >= 1.4 elec - 100 MW and heat <= 2.0 elec + 0.1 MW: the constants as they are, no term of the capacity.
+    constant = _values(url, "constraint", "constant")
+    assert (constant[(("chp_nodeA_gt",), "base")], constant[(("chp_nodeA_lt",), "base")]) == (-100.0, 0.1)
+    for param in ("constraint_cumulative_pre_built_capacity_coeff", "constraint_invested_capacity_coeff"):
+        rows = _values(url, "unit", param).get((("chp_nodeA",), "base"))
+        assert rows is None or not {"chp_nodeA_gt", "chp_nodeA_lt"} & set(rows.indexes)
     found = {(u.sheet, u.column): u for u in report.unmapped}
     assert ("units", "output2 eq / gt / lt constant") not in found
     mw = [a for a in report.assumptions if "output2 eq / gt / lt constant" in a]
@@ -708,6 +764,7 @@ OLD_UNITS_HEADER = [
     for h in UNITS_HEADER] + ["output2 eq coeff", "output2 eq constant"]
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_old_header_output2_constants_are_mw(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -807,6 +864,7 @@ def _solve(url: str, solver_dir: Path, work: Path, monkeypatch: pytest.MonkeyPat
     return work / "output_raw"
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_invested_chp_keeps_its_heat_in_the_dispatch_solve(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -851,6 +909,7 @@ def test_invested_chp_keeps_its_heat_in_the_dispatch_solve(
     assert slack["nodeH"].abs().max() == pytest.approx(0.0, abs=1e-9)
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_dispatch_only_workbook_keeps_invested_capacity(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1131,6 +1190,7 @@ def _min_time_sheets() -> dict[str, list[list]]:
     return sheets
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_min_time_unit_gets_its_method_and_use_online_off_switches_it_off(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1182,6 +1242,7 @@ def test_min_time_unit_gets_its_method_and_use_online_off_switches_it_off(
             assert [round(x, 9) + 0.0 for x in rows["value"]] == online
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_use_online_off_in_the_base_writes_an_explicit_none(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1256,6 +1317,7 @@ _PV_UNIT = _unit(**{"unit type": "pv", "cf profile": "pv", "output grid": "elec"
                     "capacity (MW)": 100})
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_min_load_without_its_own_efficiency_is_kept(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1293,8 +1355,11 @@ def test_min_load_without_its_own_efficiency_is_kept(
 def test_use_online_off_gives_no_min_load_or_min_load_efficiency(tmp_path: Path) -> None:
     """FT2 has no online variables with ``use online`` 0 (flexModel.mod 187-189) and then ignores ``eff at min
     load`` too (103): the coal with min load 0.3 and eff at min load 0.35 gets ``constant_efficiency``, no
-    ``min_load``, no ``efficiency_at_min_load`` and no ``startup_method``."""
+    ``min_load``, no ``efficiency_at_min_load`` and no ``startup_method``.  Its min uptime of 2 h is written, with
+    ``minimum_time_method`` none beside it: it has no effect in FT2 either."""
     sheets = ft2_sheets()
+    coal = next(row for row in sheets["unit_type"] if row[0] == "coal")
+    coal[UNIT_TYPE_HEADER.index("min uptime (h)")] = 2
     for row in sheets["master"]:
         if row[0] == "use_online":
             row[1] = 0
@@ -1304,8 +1369,11 @@ def test_use_online_off_gives_no_min_load_or_min_load_efficiency(tmp_path: Path)
     assert _values(url, "unit", "conversion_method")[(("coal_nodeA",), "base")] == "constant_efficiency"
     for param in ("min_load", "efficiency_at_min_load", "startup_method", "startup_cost"):
         assert (("coal_nodeA",), "base") not in _values(url, "unit", param), param
+    assert _values(url, "unit", "min_uptime")[(("coal_nodeA",), "base")] == 2
+    assert _values(url, "unit", "minimum_time_method") == {(("coal_nodeA",), "base"): "none"}
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_storage_without_inflow_cannot_dump_energy(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1357,6 +1425,7 @@ def test_storage_with_inflow_keeps_its_free_spill(tmp_path: Path) -> None:
     assert penalty[(("battery_nodeA_storage",), "base")] == 10000
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_charging_is_limited_on_the_grid_side(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1432,9 +1501,18 @@ def test_node_level_capacity_margin_and_non_synchronous_share(
 def test_min_load_sensitivity_gives_the_unit_its_online_parameters(tmp_path: Path) -> None:
     """FT2 (flexModel.mod 187-189) gives a unit_type with a ``min load`` online variables under ``use online`` 1,
     so a sensitivity min load 0.5 on ``engine`` (no min load in the base) gives it, in that alternative, min_load
-    0.5, linear start-ups and constant_efficiency (no eff at min load).  A sensitivity ``use online`` 0 takes them
-    from the coal (min load 0.3, eff at min load 0.35): no_startup and constant_efficiency."""
+    0.5, linear start-ups and constant_efficiency (no eff at min load); so does the min load 0.6 of ``peaker`` in the
+    base.  ``steam`` has a min downtime alone: linear start-ups and ``minimum_time_method`` min_downtime.  A sensitivity
+    ``use online`` 0 takes them from the coal (min load 0.3, eff at min load 0.35), the steam unit and the discharger of
+    the battery with its start-up cost: no_startup, constant_efficiency, and none for the minimum time, which would
+    give the steam unit online variables again."""
     sheets = ft2_sheets()
+    battery = next(row for row in sheets["unit_type"] if row[0] == "battery")
+    battery[UNIT_TYPE_HEADER.index("startup cost")] = 5
+    for name, params in (("peaker", {"min load": 0.6}), ("steam", {"min downtime (h)": 2})):
+        sheets["unit_type"].append(_unit_type(name, **{"efficiency": 0.5, "availability": 1, **params}))
+        sheets["units"].append(_unit(**{"unit type": name, "fuel": "gas", "output grid": "elec",
+                                        "output node": "nodeA", "capacity (MW)": 100}))
     xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
     master = write_workbook(tmp_path / "flexTool.xlsx", {"Sensitivity definitions": [
         ["Scenario definitions unit_type:", "Sheet", "unit type", "min load"],
@@ -1447,9 +1525,15 @@ def test_min_load_sensitivity_gives_the_unit_its_online_parameters(tmp_path: Pat
     assert _values(url, "unit", "min_load")[key] == 0.5
     assert _values(url, "unit", "startup_method")[key] == "linear"
     assert _values(url, "unit", "conversion_method")[key] == "constant_efficiency"
-    coal = (("coal_nodeA",), "NoOnline")
-    assert _values(url, "unit", "startup_method")[coal] == "no_startup"
-    assert _values(url, "unit", "conversion_method")[coal] == "constant_efficiency"
+    startup, conversion = _values(url, "unit", "startup_method"), _values(url, "unit", "conversion_method")
+    peaker, steam = (("peaker_nodeA",), "base"), (("steam_nodeA",), "base")
+    assert (_values(url, "unit", "min_load")[peaker], startup[peaker], conversion[peaker]) == (
+        0.6, "linear", "constant_efficiency")
+    assert startup[steam] == "linear"
+    assert _values(url, "unit", "minimum_time_method") == {steam: "min_downtime", (steam[0], "NoOnline"): "none"}
+    for unit in ("coal_nodeA", "steam_nodeA", "battery_nodeA_discharger"):
+        assert startup[((unit,), "NoOnline")] == "no_startup", unit
+    assert conversion[(("coal_nodeA",), "NoOnline")] == "constant_efficiency"
 
 
 #: FT2's template formula of the annuity (row 2: lifetime in U, interest in V).
@@ -1489,6 +1573,7 @@ def test_report_says_online_stays_in_the_investment_solve(tmp_path: Path) -> Non
     assert any("investment solve" in note and "coal_nodeA" in note for note in report.assumptions)
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_charging_with_eff_charge_above_one(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1574,6 +1659,7 @@ def _battery_in_unit_group(sheets: dict[str, list[list]], **limits: float) -> No
     sheets["unitGroup"].append(row)
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_unit_group_counts_a_storage_unit_once(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1689,6 +1775,7 @@ def test_refused_alternative_is_in_the_report(tmp_path: Path, monkeypatch: pytes
     assert "alternative Margin: refused for the test" in report.failed
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_unit_group_limit_lets_a_unit_without_its_own_max_invest_invest(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -1806,6 +1893,7 @@ def _reservoir_sheets(**unit_cols: float) -> dict[str, list[list]]:
     return sheets
 
 
+@pytest.mark.nightly_heavy
 @pytest.mark.solver
 def test_reservoir_storage_investment_is_in_its_unit_group(
     test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
