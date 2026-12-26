@@ -430,6 +430,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
 - The result viewer no longer reads the plots that FlexTool 4.8.1 and older saved in a result folder (`plot_plans/`).  It
   makes the plots of 4.8.0 and 4.8.1 results from the result tables when you open them, without a message.  Results of
   older versions still need a new run.
+- `docs/how_to/investment.md` explains in one place what the *total* and the *cumulative* limits of investments count
+  (retirements, existing capacity, the end of life), with an example.
 - `docs/results.md` describes the order of the labels in plots, and what "0" and a blank place mean.
 - Python library: `flextool.plot_outputs.plot_dict_of_dataframes` is replaced by `compute_all_plot_plans`, which computes
   the plots, and `write_plot_files`, which draws the image files.

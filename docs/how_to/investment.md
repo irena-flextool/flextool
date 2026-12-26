@@ -118,6 +118,35 @@ A built-in storage has further coefficients for its charge and discharge and for
 
 ![Add battery investments](../img/concept/battery_invest.png)
 
+## Total and cumulative limits: what counts
+
+*total* and *cumulative* sound alike but limit different things. A **total** limit counts decisions, over all periods and all
+solves. A **cumulative** limit looks at the capacity that is in service in each period.
+
+| | `invest_max_total` | `retire_max_total` | `cumulative_max_capacity` |
+|---|---|---|---|
+| Limits | the capacity ever invested in | the capacity ever retired | the capacity in service, in each period |
+| Existing capacity | does not count | counts only when the model retires it | counts |
+| Investments | every decision, also one to build again and one whose life has ended | do not count | count while in service |
+| Retirements | do not give anything back | every one | lower it |
+| End of life | does not give anything back | is no retirement | lowers it |
+| Life extension | is no investment | does not count | counts as capacity |
+| Value | one number | one number | a number for every period, or one per period |
+| Read with `invest_method` | a *…_total* or *…_period_total* option | the same, with *retire* in it | *cumulative_limits* |
+
+**Example.** 500 MW exist. The model invests 300 MW in p1 and 100 MW in p2, and retires 200 MW in p2.
+
+- `invest_max_total` must be at least 300 + 100 = **400**: the retirement gives nothing back, and the 500 do not count.
+- `retire_max_total` must be at least **200**.
+- `cumulative_max_capacity` must be at least 500 + 300 = **800** in p1 and 800 + 100 − 200 = **700** in p2.
+
+Use a total limit for something that is used up, such as the sites for wind power that are left. Use a cumulative limit for
+something that a retired plant makes free again, such as a grid connection or a target for the capacity of a year. The
+minimums (`invest_min_total`, `retire_min_total`, `cumulative_min_capacity`) and the limits of a group count in the same way.
+
+For **CO2** there is a limit per year (`co2_max_period`) and one over the whole model (`co2_max_total`, see
+[CO2 costs and limits](../reference/groups.md#co2-costs-and-limits)). Neither has to do with capacity.
+
 ## How to decide on an aged plant: retire, extend or keep
 
 Retirements, life extension and `net_salvage_value` need the database extension *complex investments and retirements* (`complex_investments`) (see [Database extensions](../terminal_workflow.md#database-extensions)).
