@@ -151,6 +151,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
   could deliver 50, and a negative *upper_limit*, which asks for flow from the second node to the first, had no solution.  A
   profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways at once could avoid it.
+  In a market design, a flow that an earlier stage fixed beyond the limit is lowered to it, and a stochastic stage plans one flow
+  for all its forecasts unless the profile asks for flow: a *fixed* one, a *lower_limit* above 0 or an *upper_limit* below 0.
 - **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
   break the limit before.  Models with a profile and a reserve on the same connection are affected; units are not.
   - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
