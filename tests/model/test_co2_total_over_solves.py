@@ -85,7 +85,9 @@ E.  *Fee* above the cap, settled once from what was emitted.
        ladder: 13 140 t, 3 in p1.  At s2 the ladder of the time reached is 5/8 · 4 380 = 2 737.5 t, less than what s1 used of it
        above the total of p1; that total is over and stops nobody.  s2: 21 900 + 2 737.5 − 13 140 → 0.875; s3: 43 800 + 4 380 −
        24 637.5 = 23 542.5 → 1.791667.  4 380 t, 21 900 CUR.
-    8. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
+    8. p1 of 0 years, cap 13 140, fee 17: a tonne in p2 saves 20, so 2 are burned there and 13 140 t pay 17 each.  (4.8.1: the
+       objective had 4/3 of the fee, 22.7, as if p1 had a year: 1 in p2.)
+    9. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
 F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.
 G.  *A total per period*, from the start of the model to the end of the period.
     1. p1 8 760, p2 21 900: 2 in p1, (21 900 − 8 760) / 13 140 = 1 in p2; (20 + 80) · 4 380 + (10 + 30) · 13 140 = 963 600 CUR, in one
@@ -494,6 +496,11 @@ def test_a_fee_ladder_that_a_look_ahead_has_used_does_not_stop_a_later_solve(tmp
     assert (s1["p1"], s2, s3) == (pytest.approx(3.0, abs=1e-7), _approx({"p2": 0.875}), _approx({"p3": 23542.5 / 13140.0}))
     settled = _settled(tmp_path)
     assert [sum(column) for column in zip(*settled.values())] == pytest.approx([4380.0, 21900.0])
+
+
+def test_a_period_without_years_does_not_change_the_fee(tmp_path):
+    assert _coal(_model(13140.0, fee=17.0, years={"p1": 0.0, "p2": 3.0}), tmp_path) == [_approx({"p1": 4.0, "p2": 2.0})]
+    assert _settled(tmp_path) == {("1", "p2"): pytest.approx((13140.0, 223380.0))}
 
 
 def test_a_run_that_ends_early_is_settled_against_the_years_it_realized(tmp_path):

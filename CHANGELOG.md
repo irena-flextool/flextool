@@ -127,6 +127,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
 - **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
   documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
   was not affected.
+- `fee_above_co2_max_total` had too large a weight in the objective of a run with a period of 0 `years_represented` (4.8.0,
+  4.8.1): the model could keep to the cap although the fee was cheaper.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
 - **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does

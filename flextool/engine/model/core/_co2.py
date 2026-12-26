@@ -479,7 +479,7 @@ def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
 def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, limits: TotalLimits) -> Param:
     """``(g[, leaf])`` weight of a total's fee on *rows* ``(g[, leaf], value)``, value = F[g]: F · P_row · Σ_{d∈D'}
     inflation_op[d] / Σ_{d∈D'} years_represented[d] (D = the periods with time steps up to the group's last total: the
-    leaf's under recourse, else the solve's; D' = D with one period per period label; P_row = the smallest
+    leaf's under recourse, else the solve's; D' = those of D with years, one period per period label; P_row = the smallest
     branch weight of D, the leaf's probability, 1 without recourse).  The excess over the horizon is spread over these periods
     by their represented years, each part discounted like an operating cost of its period."""
     d = b.d
@@ -522,7 +522,8 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, limits: TotalLimits) ->
         label = label.replace_strict(dict(zip(pairs["br"].to_list(), pairs["anchor"].to_list())), default=label)
     frame = frame.with_columns(label.alias("__label"))
     prob = frame.group_by(*lead).agg(pl.col("bw").min().alias("p"))
-    per_row = (in_solve_order(frame, d.dt, by=(*lead, "__label"))
+    # A period of 0 years has inflation_op 1 (its costs count once) but no part of the excess.
+    per_row = (in_solve_order(frame.filter(pl.col("y") > 0.0), d.dt, by=(*lead, "__label"))
                .unique(subset=[*lead, "__label"], keep="first", maintain_order=True)
                .group_by(*lead, maintain_order=True).agg(pl.col("infl").sum(), pl.col("y").sum()))
     per_row = join_aligned(per_row, prob, on=lead, how="left")
@@ -543,8 +544,8 @@ def objective_terms(b: _Build):
     # + Σ_{(g,(leaf),tier)} vq_co2_max_total[_path][g,(leaf),tier] · fee_above_co2_max_total[g,tier]
     #       · F · P_row · Σ_{d∈D'} inflation_op[d] / Σ_{d∈D'} years_represented[d]
     #   F = F[g], the part of the years up to the group's last total that is reached;  D = the periods up to it with time
-    #   steps (the leaf's under recourse, else the solve's); D' = D with one period per period label (a split realization
-    #   roll's jump p and tail p_f are one);
+    #   steps (the leaf's under recourse, else the solve's); D' = those of D with years_represented > 0, one per period label
+    #   (a split realization roll's jump p and tail p_f are one);
     #   P_row = min_{d∈D} bw[d] (the leaf's probability);  bw = pd_branch_weight[d], 1 where it has no row
     # The compliance fee [CUR/tCO2] of each tier of the excess.  A period row's excess [tCO2/a of the part reached]
     # times f_d_k is the annual excess so far, priced as a year's cost of the period discounted like operations (a
