@@ -1139,9 +1139,11 @@ own part of them, so the objective, the carries above (`f_d_k`, the `represented
 outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
-`co2_max_total` solve sees every period) is not split: that solve's co2_max_total and cumulative price ladder rows know
-it as the realized hours plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  A solve that holds only a part of a
-split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
+`co2_max_total` solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
+plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  The cumulative price ladder counts what was
+realized in full and the later solve's plan there only for the hours still to be realized
+(`_ladder_periods.run_periods_reached`; `solve_data/run_period_hours` holds what each solve of the run holds and
+realizes).  A solve that holds only a part of a split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
 `user_constraint` total below), as a roll does.
 
 The other attributes are not carriers: `cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade
