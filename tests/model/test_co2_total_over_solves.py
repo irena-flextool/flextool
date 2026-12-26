@@ -37,7 +37,9 @@ B.  *Shares by years.*
     6. p1 of 0 years: its 4 t count nothing; ``s2`` {p2} has all, 5/3.
     7. Coal must run 1 MW in p1 (17 520 < 21 900): one solve can, ``s1`` {p1} may emit 8 760: no solution, and the message
        names the cap.
-C.  *Solves that realize the plan of another one* reach as far as that plan.  A realization solve that rolls (2 h) with its
+    8. One solve of p1 and p2 that rolls 2 h, alone or below an upper solve: 1/5, 2/5, all → 1, 1, 1, as before.
+C.  *Solves that realize the plan of another one* reach as far as that plan.  A stochastic solve of p1 and p2 with forecasts
+    from its first step (realized wind 0): the realization of p1 has all, 4; ``s2`` {p2} then 1/3.  A realization solve that rolls (2 h) with its
     stochastic solve (2 h / 6 h, realized wind 0): 2, 2, then 4 380 → 1/3.  The same for the real-time stage of a market design.
     ``s0`` {p2}, then ``st`` {p1, p2 with two forecasts that leave 1 and 1.6 MWh}: s0 3/5, 1; st 8 760 → 2, the forecasts of the
     finished p2 what they need.
@@ -275,6 +277,15 @@ def test_the_rolls_below_an_upper_solve_share_the_cap_over_time(tmp_path, caplog
     assert "each at most: up 100 %, d1 40 %, d2 100 % ('co2g')" in line
 
 
+@pytest.mark.parametrize("nest", [False, True])
+def test_the_rolls_of_one_solve_share_the_cap_over_time(tmp_path, caplog, nest):
+    upper = [("up", ["p1", "p2"], {"realized_periods": None, "_contains": ["st"]})] if nest else []
+    *above, first, second, third = _coal(_model(CAP, solves=[*upper, ("st", ["p1", "p2"], lad.ROLLING)]), tmp_path)
+    assert (first, second, third) == (_approx({"p1": 1.0}), _approx({"p1": 1.0}), _approx({"p2": 1.0}))
+    assert above == ([_approx({"p1": 4.0, "p2": THIRD})] if nest else [])
+    assert lad._shared_lines(caplog) == []
+
+
 @pytest.mark.parametrize("cap, duration, expected", [
     (CAP, 5.0, [{"p1": 1.0}, {"p1": 1.0}, {"p2": 1.0}]), (8760.0, 4.0, [{"p1": 1.0}, {"p1": 1.0}])])
 def test_hours_that_the_rolls_do_not_reach_get_no_part(tmp_path, cap, duration, expected):
@@ -301,6 +312,14 @@ def test_a_solve_whose_share_is_too_small_names_the_cap(tmp_path):
 
 # ---------------------------------------------------------------------------
 # C. Solves that realize the plan of another one
+
+
+def test_the_realization_gets_the_part_that_its_stochastic_solve_had(tmp_path):
+    entities, values, _rows = lad._forecasts(("t001", "t005"))
+    rows = lad._forecasts(("t001",))[2]
+    spec = _model(CAP, steps=6, extra=(entities, values), solves=[("st", ["p1", "p2"], rows), ("s2", ["p2"], lad.KNOWN_P2)])
+    _plan, realization, later = _coal(lad._with_wind(spec), tmp_path)
+    assert (realization, later) == (_approx({"p1": 4.0}), _approx({"p2": THIRD}))
 
 
 def test_the_rolls_of_a_realization_solve_get_the_part_of_the_rolls_they_follow(tmp_path):
