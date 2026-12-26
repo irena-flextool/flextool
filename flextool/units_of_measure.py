@@ -201,7 +201,7 @@ def capacity_units(template: str, nodes: Iterable[str], node_units: Mapping[str,
     * *shared* (:func:`shares_capacity`: the outputs share the capacity, ``maxOutputSum``; when per-arc caps apply
       as well, the sum is the tighter description): the rates joined with ``" + "``, in parentheses when the
       template has more text (``MW + MW_th``, ``CUR/(MW + MW_th)``);
-    * only per-arc caps (capacity x ``capacity_max_coeff``): each arc in its own unit, the filled templates joined
+    * only per-arc caps (capacity x ``max_share_of_capacity``): each arc in its own unit, the filled templates joined
       with ``"; "`` (``MW; MW_th``)."""
     units = distinct_units(nodes, node_units) or [DEFAULT_A]
     if len(units) == 1 or not has_tokens(template):

@@ -389,7 +389,7 @@ def test_integer_fake_starts_buy_no_ramp_room(tmp_path_factory) -> None:
 def test_room_on_online_capacity(tmp_path_factory) -> None:
     """C2: coal_plant split into 2 units of 250 MW (``virtual_unitsize`` 250, existing 2 -> existing_count
     2, 500 MW), binary online, ramp 0.005/min on its output (rho-bar = 0.3 at an interior hourly step, c = 1 -- no
-    capacity_max_coeff authored); coal_chp left WITHOUT a startup_method (built, non-online) but given its
+    max_share_of_capacity authored); coal_chp left WITHOUT a startup_method (built, non-online) but given its
     own output ramp, 0.01/min (rho-bar_chp = 0.6), existing_count_chp = 1 (virtual_unitsize unauthored falls
     back to existing itself).  Demand 200 MW at west (needs at most one of coal_plant's 2 units).
 
@@ -511,7 +511,7 @@ def test_floor_by_arc_type(tmp_path_factory) -> None:
     """C5: coefficients of v_shutdown in the UP row (= F, the arc's own per-unit-online floor) by
     arc type, in one fixture -- coal_plant (direct unit, min_load 0.25): F = min_load = 0.25
     (its single output arc IS the unit's whole output measure).  coal_chp (indirect, min_load 0.4,
-    ``capacity_min_coeff`` 0.5 on its west output): F = min_load*capacity_min_coeff = 0.4*0.5 = 0.2 (its own
+    ``min_share_of_min_load`` 0.5 on its west output): F = min_load*min_share_of_min_load = 0.4*0.5 = 0.2 (its own
     ``minFlow_output_floor`` row).  coal_chp's fuel input arc (coal_market, also ramp-limited): F = 0 -- no
     v_shutdown term in that row at all (input arcs are never the unit's output measure)."""
     values = no_ratio_constraint() + [
@@ -520,7 +520,7 @@ def test_floor_by_arc_type(tmp_path_factory) -> None:
         ["unit__outputNode", [PLANT, "west"], "ramp_speed_down", b64(0.005, "float")],
         ["unit", PLANT, "startup_method", b64("linear", "str")],
         ["unit", PLANT, "min_load", b64(0.25, "float")],
-        ["unit__outputNode", ["coal_chp", "west"], "capacity_min_coeff", b64(0.5, "float")],
+        ["unit__outputNode", ["coal_chp", "west"], "min_share_of_min_load", b64(0.5, "float")],
         ["unit", "coal_chp", "startup_method", b64("linear", "str")],
         ["unit", "coal_chp", "min_load", b64(0.4, "float")],
         ["unit__outputNode", ["coal_chp", "west"], "ramp_method", b64("ramp_limit", "str")],
@@ -555,7 +555,7 @@ def test_reserve_only_row_on_online_capacity(tmp_path_factory) -> None:
     the ``prundt`` row).  min_load 0.2.
 
     Hand derivation: at a step with no predecessor, the row is a pure reserve bound: R^up <= rho*c*cap, cap =
-    v_online for an online process (c = 1, no capacity_max_coeff authored).  So the t0001 up row is exactly
+    v_online for an online process (c = 1, no max_share_of_capacity authored).  So the t0001 up row is exactly
     ``v_reserve - 0.3*v_online_linear <= 0`` -- no v_flow term at all (it is not a flow_rows / continuing row)."""
     grp = ["ru", "up", "electricity"]
     values = [

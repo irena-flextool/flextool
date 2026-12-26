@@ -70,9 +70,9 @@ def test_capacity_coeff_on_a_zero_output_warns(tmp_path_factory) -> None:
     with capture_coded() as got:
         _validate(*make_db(tmp_path_factory, alt="b213_w3", base_chain=CHP_CHAIN, values=[
             ["unit__outputNode", ["coal_chp", "heat"], "conversion_flow_coeff", ZERO],
-            ["unit__outputNode", ["coal_chp", "heat"], "capacity_max_coeff", b64(0.5, "float")]]))
+            ["unit__outputNode", ["coal_chp", "heat"], "max_share_of_capacity", b64(0.5, "float")]]))
     assert got.names("W-0218") == ["coal_chp, heat"]
-    assert got.detail("W-0218", "coal_chp, heat") == "capacity_max_coeff"
+    assert got.detail("W-0218", "coal_chp, heat") == "max_share_of_capacity"
     assert "W-0217" not in got.codes()
 
 

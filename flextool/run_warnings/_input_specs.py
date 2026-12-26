@@ -173,20 +173,20 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`input_share_min` has no effect on an input with `conversion_flow_coeff` 0, nor on a unit with a single "
        "input (with a non-zero coefficient). The debug log says which. The case is named as (unit, input node).\n\n"
        "**How to fix:** remove the value, or give the unit the inputs the share is meant for."),
-    _w("W-0214", "output coefficients below 1 do not lower the minimum load",
-       "capacity_min_coeff below 1 on an online unit", _UNITS,
-       "The minimum load is once per unit on the sum of its outputs (min_load × online capacity) and carries no "
-       "coefficient. `capacity_min_coeff` restricts how a unit splits its output between two or more outputs: it is "
-       "an extra floor on one of them, and has no effect on a unit with one output. All of the unit's output "
-       "coefficients are below 1 (0 included), which does not lower or switch off the minimum load.\n\n"
+    _w("W-0214", "min_share_of_min_load below 1 does not lower the minimum load",
+       "min_share_of_min_load below 1 on an online unit", _UNITS,
+       "The minimum load is once per unit on the sum of its outputs: `min_load` × online capacity. "
+       "`min_share_of_min_load` restricts how a unit splits its output between two or more outputs: it is "
+       "an extra floor on one of them, and has no effect on a unit with one output. All the values that the unit has "
+       "are below 1 (0 included), which does not lower or switch off the minimum load.\n\n"
        "**How to fix:** to lower the minimum load, set `min_load` lower (`min_load: 0` switches it off). Remove the "
-       "coefficient from a unit with one output; keep it on a unit with several if the extra floor is meant."),
+       "share from a unit with one output; keep it on a unit with several if the extra floor is meant."),
     _w("W-0215", "per-output floors may stop the online unit from running",
        "Per-output floors above the capacity", _UNITS,
-       "The per-output floors of the multi-output unit (`capacity_min_coeff` × `min_load`) sum above 1, or exceed "
-       "an output's `capacity_max_coeff`, so the unit may be unable to run while online. Only static values are "
+       "The per-output floors of the multi-output unit (`min_share_of_min_load` × `min_load`) sum above 1, or exceed "
+       "an output's `max_share_of_capacity`, so the unit may be unable to run while online. Only static values are "
        "checked. The debug log gives the details.\n\n"
-       "**How to fix:** lower the `capacity_min_coeff` values or `min_load`."),
+       "**How to fix:** lower the `min_share_of_min_load` values or `min_load`."),
     _w("W-0216", "unit uses no input: all its outputs have conversion_flow_coeff 0",
        "Unit whose outputs all have conversion_flow_coeff 0", _UNITS,
        "Every output of the unit has `conversion_flow_coeff` 0, so the unit uses no input and the untied outputs "
@@ -201,11 +201,11 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`min_instant_flow` / `min_cumulative_flow` bounds it only from below. The case is named as (unit, "
        "node).\n\n"
        "**How to fix:** tie the flow with a user constraint, or give it a non-zero `conversion_flow_coeff`."),
-    _w("W-0218", "capacity coefficient has no effect on a zero-coefficient output",
-       "Capacity coefficient on an output with conversion_flow_coeff 0", _UNITS,
-       "`capacity_max_coeff` / `capacity_min_coeff` on an output with `conversion_flow_coeff` 0 have no effect: "
+    _w("W-0218", "capacity share has no effect on a zero-coefficient output",
+       "Capacity share on an output with conversion_flow_coeff 0", _UNITS,
+       "`max_share_of_capacity` / `min_share_of_min_load` on an output with `conversion_flow_coeff` 0 have no effect: "
        "the flow is outside the capacity limits. The debug log names the parameter.\n\n"
-       "**How to fix:** remove the coefficient, or give the output a non-zero `conversion_flow_coeff`."),
+       "**How to fix:** remove the share, or give the output a non-zero `conversion_flow_coeff`."),
     _w("W-0219", "connection has no connection__node__node in the scenario; left out",
        "Connection without its nodes", _UNITS,
        "The connection has no `connection__node__node` in this scenario: it was never linked to its nodes, or "

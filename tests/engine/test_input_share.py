@@ -13,9 +13,9 @@ Each input arc ``s`` carries the limit::
     a    = x(availability) = (slope · W(availability) + section) / (slope · W(1) + section)
 
 ``W(y)`` is the most output-side fuel energy per unit of capacity the outputs
-can demand under ``Σ out ≤ y · capacity`` and ``out_k ≤ capacity_max_coeff_k ·
+can demand under ``Σ out ≤ y · capacity`` and ``out_k ≤ max_share_of_capacity_k ·
 capacity`` (greedy: outputs by descending ``conv_k``, each filled up to
-``min(capacity_max_coeff_k, remaining)``).  ``input_share_max`` (default 1)
+``min(max_share_of_capacity_k, remaining)``).  ``input_share_max`` (default 1)
 is the largest share of the full-load fuel the input may supply: with 1 the
 input alone runs the unit at full output (no effective limit).  ``a``
 replaces plain availability on the input arc (#102): the min-load section is
@@ -127,7 +127,7 @@ class _StubSource:
             ("unit__outputNode", "conversion_flow_coeff"): pl.DataFrame(
                 {"unit": ["chp"] * len(conv), "node": list(conv),
                  "value": list(conv.values())}),
-            ("unit__outputNode", "capacity_max_coeff"): pl.DataFrame(
+            ("unit__outputNode", "max_share_of_capacity"): pl.DataFrame(
                 {"unit": ["chp"] * len(capcoef), "node": list(capcoef),
                  "value": list(capcoef.values())}),
         }
@@ -294,9 +294,9 @@ def test_unequal_output_coefficients_use_fuel_share_without_online_var(
             _demand("west", CAPACITY), _demand("heat", 0.0),
             ["unit", UNIT, "availability", b64(0.8, "float")],
             ["unit__outputNode", [UNIT, "west"], "conversion_flow_coeff", b64(2.0, "float")],
-            ["unit__outputNode", [UNIT, "west"], "capacity_max_coeff", b64(0.5, "float")],
+            ["unit__outputNode", [UNIT, "west"], "max_share_of_capacity", b64(0.5, "float")],
             ["unit__outputNode", [UNIT, "heat"], "conversion_flow_coeff", b64(0.2, "float")],
-            ["unit__outputNode", [UNIT, "heat"], "capacity_max_coeff", b64(0.5, "float")],
+            ["unit__outputNode", [UNIT, "heat"], "max_share_of_capacity", b64(0.5, "float")],
         ])
     step = _solve(tmp_path_factory, url, scen)
     fd = step.flex_data
@@ -454,7 +454,7 @@ def test_rolling_sub_solves_apply_input_share_and_output_coeffs(
         tmp_path_factory) -> None:
     """Roll sub-solves (``<solve>_roll_<n>``) take the synthetic-solve
     loader path.  It must carry ``p_indirect_input_cap`` (extraction CHP:
-    W = 2·0.8 + 0.2·0.2 = 1.64) and the output ``capacity_max_coeff``:
+    W = 2·0.8 + 0.2·0.2 = 1.64) and the output ``max_share_of_capacity``:
     with ``input_share_max = 0.5`` the coal flow is bounded by
     0.5 · 1.64 / 0.9 · 1000 MW in every roll and binds."""
     url, scen = make_db(

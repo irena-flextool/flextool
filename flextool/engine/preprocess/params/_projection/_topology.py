@@ -431,7 +431,7 @@ def single_input_curve_arc_remap(source: "InputSource") -> pl.DataFrame:
     direct unit keep acting on the output flow, as if authored on ``unit__outputNode (p, sink)``: the input's
     ramp limit, ramp cost, profile and ``constraint_flow_coeff`` (moved to the output arc at the load boundary,
     ``params/_piecewise.remap_input_items``) and its ``input_share_max`` (an output cap
-    ``min(capacity_max_coeff, input_share_max)``; the input's own share is 1 —
+    ``min(max_share_of_capacity, input_share_max)``; the input's own share is 1 —
     ``_derived._arc_capacity._arc_max_capacity_coef_lf`` and ``_direct._process._p_side_scalar`` read it so).  The rule for the arc
     counts is the input derivation's (``input_derivation._process_method.derive_process_method``, ``fork``)."""
     from flextool.engine.input._param_shapes import _run_memo
@@ -470,10 +470,10 @@ def _single_input_curve_arcs(source: "InputSource") -> pl.DataFrame:
 def remap_capacity_coef(source: "InputSource", frame: "pl.DataFrame | pl.LazyFrame", side: str,
                         node_col: str, value_col: str) -> "pl.DataFrame | pl.LazyFrame":
     """*frame* ``(p, <node_col>, <value_col>)`` — the per-arc ``unit__inputNode.input_share_max`` (*side*
-    ``source``) or ``unit__outputNode.capacity_max_coeff`` (*side* ``sink``) of the units — as the units of
+    ``source``) or ``unit__outputNode.max_share_of_capacity`` (*side* ``sink``) of the units — as the units of
     :func:`single_input_curve_arc_remap` see it: their authored ``input_share_max`` becomes an output cap,
 
-        capacity_max_coeff'[p, o] = min(capacity_max_coeff[p, o], input_share_max[p, s])   (1 where not authored)
+        max_share_of_capacity'[p, o] = min(max_share_of_capacity[p, o], input_share_max[p, s])   (1 where not authored)
         input_share_max'[p, s]    = absent (1)
 
     and the other rows are unchanged.  The same type (lazy or not) and dtypes as *frame*."""

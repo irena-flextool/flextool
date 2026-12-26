@@ -103,11 +103,11 @@ VALUES_AT_HEAD = {
                 ("unit__inputNode", "conversion_flow_coeff", "u_cap/n_cap_in"): {LO: 0.5, HI: 1.0},
                 ("unit__inputNode", "input_share_max", "u_cap/n_cap_in"): {LO: 2.0, HI: 1.0},
                 ("unit__inputNode", "input_share_min", "u_cap/n_cap_in"): {},
-                ("unit__outputNode", "capacity_max_coeff", "u_cap/n_cap_out"): {LO: 2.0, HI: 1.0},
-                ("unit__outputNode", "capacity_min_coeff", "u_cap/n_cap_out"): {HI: 1.0},
+                ("unit__outputNode", "max_share_of_capacity", "u_cap/n_cap_out"): {LO: 2.0, HI: 1.0},
+                ("unit__outputNode", "min_share_of_min_load", "u_cap/n_cap_out"): {HI: 1.0},
                 ("unit__outputNode", "conversion_flow_coeff", "u_half/n_cap_out"): {LO: 2.0},
-                ("unit__outputNode", "capacity_max_coeff", "u_half/n_cap_out"): {LO: 0.5},
-                ("unit__outputNode", "capacity_min_coeff", "u_half/n_cap_out"): {}},
+                ("unit__outputNode", "max_share_of_capacity", "u_half/n_cap_out"): {LO: 0.5},
+                ("unit__outputNode", "min_share_of_min_load", "u_half/n_cap_out"): {}},
     # The misspelt name's value moves where the right name has none (lo); the right name's 0.9 stays (hi).  v85: the
     # storage node is a storage.
     "v41": {("storage", "storage_state_end", "n_end"): {LO: 0.4, HI: 0.9}},

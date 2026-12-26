@@ -8,8 +8,9 @@ per period too, and `co2_max_cumulative` (before `co2_max_total`) a period map. 
 No value changes; for what changes in the results, see the first section below.
 
 ### Behaviour changes — read before upgrading
-- **The CO2 limits are now called *annual* and *cumulative*.**  *Annual* is per year in each period, *cumulative* is over the
-  periods that the scenario solves.  The upgrade renames them in your database, and no result changes.
+- **New names: the CO2 limits are *annual* and *cumulative*, and the shares of a unit's outputs say what they are shares of.**
+  *Annual* is per year in each period, *cumulative* is over the periods that the scenario solves.  The upgrade renames them
+  in your database, and no result changes.
 
   | Before | Now |
   |---|---|
@@ -19,6 +20,8 @@ No value changes; for what changes in the results, see the first section below.
   | `co2_method` *period*, *total* | *annual*, *cumulative* |
   | `co2_method` *price_period*, *price_total* | *price_annual*, *price_cumulative* |
   | `co2_method` *period_total*, *price_period_total* | *annual_cumulative*, *price_annual_cumulative* |
+  | `unit__outputNode` `capacity_max_coeff` | `max_share_of_capacity` |
+  | `unit__outputNode` `capacity_min_coeff` | `min_share_of_min_load` |
   | results `group_CO2_price_period__d`, `group_CO2_price_total__d` | `group_CO2_price_annual__d`, `group_CO2_price_cumulative__d` |
 
   - Change these yourself where they use an old name: your own scripts and queries, your own plot settings (the tables
@@ -129,7 +132,7 @@ No value changes; for what changes in the results, see the first section below.
     - a *piecewise_linear* unit with online variables (a `startup_method`, or a curve that rises from its first point)
       and a curve of three or more points, or of two points with a falling efficiency, whose full output weighted by
       `conversion_flow_coeff` is not equal to its capacity: for example an output with a `conversion_flow_coeff` of 2,
-      or a single output with a `capacity_max_coeff` below 1.
+      or a single output with a `max_share_of_capacity` below 1.
 
     Any two units of the solve count; they need not be connected.  Other solves are unchanged.
   - A unit less efficient at min load (the usual case) used too little fuel: with `efficiency` 0.5,
@@ -270,8 +273,8 @@ No value changes; for what changes in the results, see the first section below.
     input (W-0210), a process left out of the model (W-0228) and a retirement option with nothing to retire
     (W-0584) now make a run orange.  Warnings that follow from the time structure or the horizon stay in the run log
     only (W-0306, W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
-  - W-0214 says what the run does: "output coefficients below 1 do not lower the minimum load".  Its text and the
-    reference say what `capacity_min_coeff` is for: it restricts how a unit splits its output between two or more
+  - W-0214 says what the run does: "min_share_of_min_load below 1 does not lower the minimum load".  Its text and the
+    reference say what `min_share_of_min_load` is for: it restricts how a unit splits its output between two or more
     outputs, and has no effect on a unit with one output.
 - The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
   follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the

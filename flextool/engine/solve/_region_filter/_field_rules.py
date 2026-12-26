@@ -87,7 +87,7 @@ _BY_NODE: tuple[str, ...] = (
 
 _BY_PROCESS: tuple[str, ...] = (
     "p_unitsize", "pd_neg_cap", "process_source_canonical", "process_sink_canonical",
-    "p_process_sink_max_capacity_coef", "p_process_source_input_share_max", "p_process_source_input_share_min",
+    "p_process_sink_max_share_of_capacity", "p_process_source_input_share_max", "p_process_source_input_share_min",
     "p_slope", "process_indirect", "process_indirect_dt", "p_process_source_conversion_flow_coeff",
     "p_process_sink_conversion_flow_coeff", "p_process_existing_count", "p_process_availability", "pd_invest_set",
     "pd_divest_set", "p_ramp_speed_up_sink", "p_ramp_speed_down_sink", "p_ramp_speed_up_source",
@@ -95,7 +95,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "process_exact", "process_minload", "process_min_load_eff", "process_piecewise",
     "process_piecewise_needs_online", "process_piecewise_remap", "p_piecewise_slope", "p_piecewise_intercept",
     "p_piecewise_points", "p_online_dt", "pdt_online_linear", "pdt_online_integer", "p_min_load",
-    "p_process_sink_min_capacity_coef", "p_startup_cost", "p_section", "pdt_uptime_set", "pdt_downtime_set",
+    "p_process_sink_min_share_of_min_load", "p_startup_cost", "p_section", "pdt_uptime_set", "pdt_downtime_set",
     "uptime_lookback", "downtime_lookback", "p_roll_continue_online", "p_fix_online", "online_startup_history",
     "online_min_time", "uptime_carry", "downtime_carry", "process_unit", "process_sink_inertia",
     "process_source_inertia", "process_sink_nonSync", "p_process_sink_inertia_constant",

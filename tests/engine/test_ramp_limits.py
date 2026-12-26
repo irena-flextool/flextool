@@ -202,7 +202,7 @@ def test_online_unit_at_cross_period_link(tmp_path_factory) -> None:
 
     ml = min_load 0.2, ramp 0.002/min, 1-h steps: rho-bar = 0.002*60*1 = 0.12, SU = min(1, 0.2 + 0.5*0.12) =
     0.26.  canonical coefficient = -(RHS-formula value): v_online_linear[p2025,t0025] carries -(c*rho-bar) =
-    -0.12 (c = 1, no capacity_max_coeff authored); v_startup_linear[p2025,t0025] carries -(c*(SU - rho-bar)) =
+    -0.12 (c = 1, no max_share_of_capacity authored); v_startup_linear[p2025,t0025] carries -(c*(SU - rho-bar)) =
     -(0.26 - 0.12) = -0.14.  Before this commit every ramp row had a flat +1 RHS v_startup term regardless of
     SU/rho-bar, canonical -1."""
     vals = _ramp(0.002) + TWO_PERIODS + [["unit", PLANT, "startup_method", b64("linear", "str")],
@@ -314,7 +314,7 @@ def test_shutdown_reduction_across_continuing_periods(tmp_path_factory) -> None:
     SD < 1 (speed 0.002/min, 1-h steps: rho = 0.12, SD = min(1, 0.2 + 0.5*0.12) = 0.26), demand forcing a
     shutdown at p2025 t0025 (step high then dropped to 0): maxFlow_online_shutdown_linear[ARC,p2020,t0024]
     exists with v_shutdown_linear[coal_plant,p2025,t0025] coefficient kappa*(1 - SD) = 0.74 (kappa = 1,
-    capacity_max_coeff unauthored).  Before: #98's ``d_previous == d`` filter in _successor_steps kept this a
+    max_share_of_capacity unauthored).  Before: #98's ``d_previous == d`` filter in _successor_steps kept this a
     same-period-only row, so no row existed across the period boundary.  This row is ``_online.py``'s
     cross-period pre-shutdown REDUCTION of ``maxFlow_online`` -- unrelated to the split of online ramp rows by
     state, so its coefficient is unaffected by that split.

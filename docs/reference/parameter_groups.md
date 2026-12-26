@@ -83,7 +83,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
   A *lower_limit* link without a value is allowed (a floor of 0).
 - `efficiency` of a unit or a connection at or below 0.
 - Unit `min_load` outside [0, 1]; `availability` below 0 (unit, connection, node).
-- `capacity_max_coeff` below 0.
+- `max_share_of_capacity` below 0.
 - A minimum above its maximum, when the `invest_method` uses that pair: `invest_min_period` / `invest_max_period`,
   `retire_min_period` / `retire_max_period`, `cumulative_min_capacity` / `cumulative_max_capacity` (compared per
   period; a constant applies to every period), `invest_min_total` / `invest_max_total`, `retire_min_total` /
@@ -146,7 +146,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
   profile ties: only `max_flow_for_unconstrained_variables` bounds it. Such an input is a free dump load on its node,
   such an output a free source. Tie it with a user constraint (`constraint_flow_coeff`), or give it a non-zero
   `conversion_flow_coeff`. A unit with an input whose outputs all have
-  coefficient 0 gets one warning (it uses no input). `capacity_max_coeff` / `capacity_min_coeff` on such an output
+  coefficient 0 gets one warning (it uses no input). `max_share_of_capacity` / `min_share_of_min_load` on such an output
   has no effect.
 - A node (not *commodity*) without any unit (`unit__inputNode`, `unit__outputNode`) or connection
   (`connection__node__node`) in the scenario: with an `inflow` only the penalty slack (`penalty_up` /

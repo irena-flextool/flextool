@@ -2,7 +2,7 @@
 
 Engine notes for `_unit_floors.py`, `model/core/_conversion.py::_eq_min_input_share` and
 `_reserve.reserve_shortfall_scale`. User-facing semantics are in
-`docs/reference/units.md` and `docs/reference/reserves.md` (`min_load`, `capacity_min_coeff`, `input_share_min`,
+`docs/reference/units.md` and `docs/reference/reserves.md` (`min_load`, `min_share_of_min_load`, `input_share_min`,
 Reserves).
 
 ## Output measure
@@ -18,7 +18,7 @@ indirect units are never in it.
 | name | over | row |
 |---|---|---|
 | `minFlow_minload_<kind>` | `(p,d,t) ∈ p_idx`, online ∩ min_load units | `Σ_A v_flow ≥ v_online·min_load + Rdn_p` |
-| `minFlow_output_floor_<kind>` | `(p,p,k,d,t)`, units with ≥ 2 measured outputs, `capacity_min_coeff_k > 0` | `v_flow ≥ v_online·min_load·cmin_k + Rdn_k` |
+| `minFlow_output_floor_<kind>` | `(p,p,k,d,t)`, units with ≥ 2 measured outputs, `min_share_of_min_load_k > 0` | `v_flow ≥ v_online·min_load·cmin_k + Rdn_k` |
 | `minFlow_reserve` | `(p,d,t)`, units with a reducing reserve on A, not covered above | `Σ_A v_flow ≥ Rdn_p` |
 | `minFlow_reserve_arc` | `(p,s,k,d,t)`, reducing reserve on an arc of a multi-output unit or outside A | `v_flow ≥ Rdn_a` |
 | `minInputShare` | `(p,s,p,d,t)`, indirect units with ≥ 2 conv≠0 inputs, `share_s > 0` | `conv_s·in_s ≥ share_s·Σ conv·in` |
@@ -143,7 +143,7 @@ sets `minFlow_minload` / `minFlow_output_floor` use):
 | arc | F |
 |---|---|
 | the only arc of the unit's output measure `A_p` (a direct unit's single arc, or a single-output indirect unit's output) | `min_load` |
-| an output of a multi-output unit with `capacity_min_coeff > 0` | `min_load · capacity_min_coeff` |
+| an output of a multi-output unit with `min_share_of_min_load > 0` | `min_load · min_share_of_min_load` |
 | any other (other outputs, input arcs, units without `min_load`) | 0 |
 
 A single-input indirect unit's own fuel (input) arc also gets `F = 0` here, by design, not oversight:
@@ -223,7 +223,7 @@ its startup term there (a valid, looser bound) and `…_shutdown_branch_<kind>`
 gives the tight bound per branch instead — summing the branches' `v_shutdown`
 into one row would let several mutually-exclusive branches each buy back a
 whole unit of ramp room from the shared trunk step.  κ =
-`capacity_max_coeff` on capped arcs, `p_indirect_input_cap` on input arcs.  `ml`:
+`max_share_of_capacity` on capped arcs, `p_indirect_input_cap` on input arcs.  `ml`:
 `min_load` on output-measured arcs (direct arcs: also for an input-side ramp,
 v_flow is the output); on an indirect unit's input arc the input drawn at min
 load per unit of input limit, `x / input_share_max` with

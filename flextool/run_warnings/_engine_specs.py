@@ -1187,7 +1187,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "capacity times availability or to the profile limit, the units online to the units available, and "
             "where a unit's fixed flow is below the `min_load` of its fixed units online, the units online to those "
             "the flow can keep running (and the flow to what they can produce; also where a fixed output is below "
-            "its `capacity_min_coeff` share of that `min_load`). A flow fix below a `lower_limit` or `fixed` "
+            "its `min_share_of_min_load` share of that `min_load`). A flow fix below a `lower_limit` or `fixed` "
             "profile is released: the stage decides it. The stage starts from the realized storage levels, so a "
             "fixed discharge (charge) that would take a storage below its minimum (above its maximum) is lowered "
             "until the level stays within them; where the storage also has flows the stage decides freely, or "

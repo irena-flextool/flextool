@@ -122,8 +122,8 @@ def test_block_row_own_arcs(tmp_path_factory) -> None:
     """liquefier_A with a second output lh2_B (#8): lh2_A's daily row holds only arcs into or out of lh2_A, lh2_B's
     only those of lh2_B.  Before: each row held the output arcs of both nodes."""
     pb = build(_last(_lh2(tmp_path_factory, "c_twosink", [
-        ["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", b64(0.5)],
-        ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", b64(0.5)]],
+        ["unit__outputNode", ["liquefier_A", "lh2_B"], "max_share_of_capacity", b64(0.5)],
+        ["unit__outputNode", ["liquefier_A", "lh2_A"], "max_share_of_capacity", b64(0.5)]],
         [["unit__outputNode", ["liquefier_A", "lh2_B"], None]])).flex_data)
     for node, other in (("lh2_A", "lh2_B"), ("lh2_B", "lh2_A")):
         row = row_terms(pb, "nodeBalanceCoarse_eq", f"{node},y2030,t0001")[f"nodeBalanceCoarse_eq[{node},y2030,t0001]"]

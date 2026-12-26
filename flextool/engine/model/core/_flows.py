@@ -70,7 +70,7 @@ def _eq_max_flow(b: _Build) -> None:
     #   + M·retired[p,d]
     #   ≤ M · existing_count[p,d]
     #   ∀ (p,s,k,d,t) ∈ pss_dt, (p,s,k) ∉ flow_bound_arcs or (p,s,k) ∈ reserve_down_input_arcs
-    #   M = capacity_max_coeff[p,s,k] · availability[p,d,t] on capped / uncapped arcs
+    #   M = max_share_of_capacity[p,s,k] · availability[p,d,t] on capped / uncapped arcs
     #   φ = 1 where v_flow is the input (k = p), 1/slope[p,d,t] on a direct unit's input→output arc
     #       (s ≠ p ≠ k); both reserve terms only for units (connections: connection_reserve_*, _reserve)
     # Caps every flow by the built capacity of its process (units of unitsize).
@@ -201,7 +201,7 @@ def _eq_max_output_sum(b: _Build) -> None:
     #   ≤ av · existing_count[p,d]
     #   ∀ p ∈ process_indirect with an output arc k, (d,t);   av = availability[p,d,t]
     # The capacity of an indirect (multi-flow) unit is the maximum sum of its
-    # outputs; maxFlow caps each output arc alone.  capacity_max_coeff is not
+    # outputs; maxFlow caps each output arc alone.  max_share_of_capacity is not
     # applied.  Negative-capacity (p,d) rows get only the ≥ twin
     # maxOutputSum_negCap: with both, a k-output unit would need Σ out = c
     # while maxFlow pins every arc to c.

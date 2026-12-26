@@ -57,8 +57,8 @@ def add_constraints(b: "_Build") -> None:
     minload_rows: list = []
     floor_rows: list = []
     if minload is not None and minload.height > 0 and getattr(d, "p_min_load", None) is not None:
-        # capacity_min_coeff of the outputs of multi-output units, keeping the > 0 ones.
-        cmin = getattr(d, "p_process_sink_min_capacity_coef", None)
+        # min_share_of_min_load of the outputs of multi-output units, keeping the > 0 ones.
+        cmin = getattr(d, "p_process_sink_min_share_of_min_load", None)
         cmin_arcs = None
         if cmin is not None and multi_arcs.height > 0:
             cmin_lf = (cmin.frame.lazy()
@@ -71,7 +71,7 @@ def add_constraints(b: "_Build") -> None:
             bad = cmin_arcs.filter((pl.col("value") < 0.0) | (pl.col("value") > 1.0))
             if bad.height > 0:
                 raise FlexToolConfigError(
-                    "capacity_min_coeff must lie in [0, 1]; found "
+                    "min_share_of_min_load must lie in [0, 1]; found "
                     + ", ".join(f"{r['p']}->{r['sink']}: {r['value']}"
                                 for r in bad.iter_rows(named=True)))
             cmin_arcs = cmin_arcs.filter(pl.col("value") > 0.0)
@@ -113,9 +113,9 @@ def add_constraints(b: "_Build") -> None:
 
             # ─── EQ. ─── minFlow_output_floor_{linear,integer} ───────────────
             # ─────────────────────────────────────────────────────────────────
-            # v_flow[p,p,k,d,t]  ≥  v_online[p,d,t] · min_load[p] · capacity_min_coeff[p,k] + Rdn_k[p,k,d,t]
-            #   ∀ (p,p,k) ∈ A_p of a multi-output unit with capacity_min_coeff[p,k] > 0, (p,d,t) ∈ p_idx
-            # Per-output floor of a running unit; capacity_min_coeff must lie in [0, 1].
+            # v_flow[p,p,k,d,t]  ≥  v_online[p,d,t] · min_load[p] · min_share_of_min_load[p,k] + Rdn_k[p,k,d,t]
+            #   ∀ (p,p,k) ∈ A_p of a multi-output unit with min_share_of_min_load[p,k] > 0, (p,d,t) ∈ p_idx
+            # Per-output floor of a running unit; min_share_of_min_load must lie in [0, 1].
             if cmin_arcs is None:
                 continue
             f_arcs = (_utf8_keys(cmin_arcs.lazy(), ["p"])
@@ -195,9 +195,9 @@ def arc_floor_share(d, arcs: "pl.DataFrame") -> "pl.DataFrame | None":
     > 0: the per-unit-online floor of a unit's own arc — the coefficient of ``v_online`` in that arc's OWN
     floor row.  ``min_load`` on the only arc of the unit's output measure
     ``A_p`` (:func:`unit_measured_arcs`: a direct unit's single arc, or a single-output indirect unit's
-    output); ``min_load · capacity_min_coeff`` on an output of a multi-output unit with
-    ``capacity_min_coeff[p, sink] > 0`` (its own ``minFlow_output_floor`` row); absent (no row) on every other
-    arc of ``arcs`` — other outputs of a multi-output unit without ``capacity_min_coeff``, input arcs, units
+    output); ``min_load · min_share_of_min_load`` on an output of a multi-output unit with
+    ``min_share_of_min_load[p, sink] > 0`` (its own ``minFlow_output_floor`` row); absent (no row) on every other
+    arc of ``arcs`` — other outputs of a multi-output unit without ``min_share_of_min_load``, input arcs, units
     without ``min_load``.  Exactly the sets ``add_constraints`` above uses for ``minFlow_minload`` /
     ``minFlow_output_floor``, so the ramp rows' floor cannot diverge from them.  ``None`` when every arc's
     floor is 0 or ``arcs`` is empty.
@@ -235,7 +235,7 @@ def arc_floor_share(d, arcs: "pl.DataFrame") -> "pl.DataFrame | None":
                                 ["d", "t"])
                      .join(ml_dt, on=["_p", "_d", "_t"], how="inner")
                      .select(*keys, "d", "t", value=pl.col("__ml")))
-    cmin = getattr(d, "p_process_sink_min_capacity_coef", None)
+    cmin = getattr(d, "p_process_sink_min_share_of_min_load", None)
     if cmin is not None:
         multi_p = a_count.filter(pl.col("__n") >= 2).select("p")
         multi = (_utf8_keys(on_ml.lazy(), ["p"])

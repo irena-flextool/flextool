@@ -465,7 +465,7 @@ def test_charging_is_limited_by_its_efficiency_on_the_storage_side(
     storage gets eff charge times that.  A unit's capacity here is on its output, the storage side, so the limit there
     is 0.9 of the capacity, and 3 of it with ``eff charge`` 3."""
     url, _ = storage_imported
-    limit = _values(url, "unit__outputNode", "capacity_max_coeff")
+    limit = _values(url, "unit__outputNode", "max_share_of_capacity")
     assert {name: limit[((f"{name}_nodeA_charger", f"{name}_nodeA_storage"), "base")]
             for name in ("st_start", "bat4h", "bat_free")} == {"st_start": 0.9, "bat4h": 0.9, "bat_free": 3.0}
 

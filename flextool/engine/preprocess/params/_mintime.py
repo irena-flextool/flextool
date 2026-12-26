@@ -275,11 +275,11 @@ def online_limit_cells(d: object) -> "pl.DataFrame | None":
         cap[p,d,t] = 0                                                      κ[p] < min_load[p,d,t]
                    = κ[p] · availability[p,d,t] · existing_count[p,d] / min_load[p,d,t]   otherwise
 
-    over B = {min_load[p,d,t] > 0 and availability[p,d,t] · κ[p] < min_load[p,d,t]}.  κ[p] = Σ capacity_max_coeff over
+    over B = {min_load[p,d,t] > 0 and availability[p,d,t] · κ[p] < min_load[p,d,t]}.  κ[p] = Σ max_share_of_capacity over
     the unit's output measure A_p (``model._unit_floors.unit_measured_arcs``; 1 by default), for an indirect unit
     min(Σ, 1).  ``minFlow_minload`` (Σ_{A_p} flow ≥ min_load · v_online) against ``maxFlow_online`` (≤
-    capacity_max_coeff · v_online on each arc of A_p) leaves only v_online = 0 where κ < min_load; against the built
-    capacity derated by availability (``maxFlow``: ≤ capacity_max_coeff · availability · existing_count on each arc,
+    max_share_of_capacity · v_online on each arc of A_p) leaves only v_online = 0 where κ < min_load; against the built
+    capacity derated by availability (``maxFlow``: ≤ max_share_of_capacity · availability · existing_count on each arc,
     ``maxOutputSum`` for an indirect unit) it allows v_online ≤ κ · availability · existing_count / min_load.
     existing_count is the solve's existing units (the investments of earlier solves included); a unit this solve
     invests in or retires is judged on them as well (an investment can only raise the ceiling, so the obligation

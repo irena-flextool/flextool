@@ -80,9 +80,9 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [MW] Capacity the group needs above its demand at every time step of an investment period (capacity_margin_method absolute).
     ('capacity_margin_relative', 'group'): QuantityType.FRACTION,
     # [-] Capacity margin as a share of the group's peak demand (capacity_margin_method relative_of_peak_demand).
-    ('capacity_max_coeff', 'unit__outputNode'): QuantityType.FRACTION,
+    ('max_share_of_capacity', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity (existing + invested - retired) available to this edge's upper cap (maxToSink / maxFro...
-    ('capacity_min_coeff', 'unit__outputNode'): QuantityType.FRACTION,
+    ('min_share_of_min_load', 'unit__outputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Fraction of the unit's capacity imposed as a lower cap on this edge when online (combined multiplicatively with the un...
     ('constraint_capacity_coeff', 'connection'): QuantityType.DIMENSIONLESS,
     # Puts the connection's capacity in service in each period on the left side of the user constraint (existing plus investments still in service...
@@ -266,7 +266,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('input_share_max', 'unit__inputNode'): QuantityType.FRACTION,
     # [factor, default 1.0] Largest share of the unit's full-load input energy (flow x conversion_flow_coeff) that this input may supply, relativ...
     ('input_share_min', 'unit__inputNode'): QuantityType.FRACTION,
-    # [factor, default 1.0] Lower-limit counterpart of input_share_max (renamed from capacity_min_coeff in schema v70). Currently not applied by ...
+    # [factor, default 1.0] Lower-limit counterpart of input_share_max. Currently not applied by ...
     ('invest_cost', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Investment cost for new 'virtual' capacity. Constant or period.
     ('invest_cost', 'node'): QuantityType.PRICE_PER_STORAGE,

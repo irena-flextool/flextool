@@ -54,7 +54,7 @@ in brackets; keep the item if the training needs another choice.
 - `unit`: `conversion_method` [constant_efficiency], `min_load`, `efficiency_at_min_load`,
   `piecewise_linear_efficiency`; list `conversion_methods`
 - `unit__inputNode`: `input_share_max` [1], `input_share_min` [0], `conversion_flow_coeff` [1]
-- `unit__outputNode`: `capacity_max_coeff` [1], `capacity_min_coeff` [0], `conversion_flow_coeff` [1]
+- `unit__outputNode`: `max_share_of_capacity` [1], `min_share_of_min_load` [0], `conversion_flow_coeff` [1]
 
 **Storage detail**
 - `storage` and `group`: `storage_max_advance_time`, `storage_max_delay_time`, `storage_balance_window`

@@ -146,16 +146,16 @@ def _add_connection_reserve_constraints(b: "_Build") -> None:
     #   s_out = slope[p,d,t] when x_out is v_flow on an arc of process_source_sink_eff, else 1 (power drawn at n per
     #           unit of x_out)
     #   C, M  = the channel arc's maxFlow (maxFlow_back) RHS and invest multiplier (b.flow_upper_rhs,
-    #           b.flow_cap_mult: capacity_max_coeff · availability · existing_count and coef · availability)
+    #           b.flow_cap_mult: max_share_of_capacity · availability · existing_count and coef · availability)
     #   a channel p does not have contributes nothing (x = 0, C = 0, M = 0, s_out = 1)
     # ─── EQ. ─── connection_reserve_{up,down}_online_{linear,integer} ────────
-    #   same LHS without invest terms  ≤  κ · v_online[p,d,t]   (κ = capacity_max_coeff of the up row's
+    #   same LHS without invest terms  ≤  κ · v_online[p,d,t]   (κ = max_share_of_capacity of the up row's
     #   in-channel arc / the down row's out-channel arc; availability derates the built capacity, the row above)
     #   ∀ rows above with p online and that channel present
     # ─── EQ. ─── connection_reserve_{up,down}_exact ──────────────────────────
     #   same LHS − Ū · v_exact_forward[p,d,t]  ≤  0     when that channel is the exact connection's forward arc
     #   same LHS + Ū · v_exact_forward[p,d,t]  ≤  Ū     when it is the reverse arc
-    #   ∀ rows above with p ∈ process_exact;  Ū = p_flow_upper · capacity_max_coeff · availability of the arc
+    #   ∀ rows above with p ∈ process_exact;  Ū = p_flow_upper · max_share_of_capacity · availability of the arc
     # A coarse connection: each family as <family>_coarse, the row's mean over each coarse step
     #   (_coarse_flows.add_cstr): one reserve and one flow per step under the step-mean capacity and availability.
     # A connection's reserve at a node is limited by its net position there: upward reserve by the free capacity

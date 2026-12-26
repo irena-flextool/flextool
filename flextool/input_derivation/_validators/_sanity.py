@@ -382,7 +382,7 @@ def validate_basic_sanity(src) -> None:
     * ``ramp_speed_up`` / ``ramp_speed_down`` (unit__inputNode, unit__outputNode) below 0, or 0 on an arc whose
       ``ramp_method`` (explicit or the default) is ``ramp_limit`` or ``both`` (no change of the flow at all; empty is
       no limit in that direction); on such an arc also a speed that comes from the parameter's default value;
-    * unit__outputNode ``capacity_max_coeff`` < 0;
+    * unit__outputNode ``max_share_of_capacity`` < 0;
     * a minimum above its maximum, both explicit, when the entity's ``invest_method`` uses the pair:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
       applies to every period, a period that only one of the two names is not compared), ``invest_min/max_total``,
@@ -453,8 +453,8 @@ def validate_basic_sanity(src) -> None:
         scan(cls, "availability", [
             (lambda v: v < 0.0, "availability must be 0 or above.", errors),
             (lambda v: v > _PERCENT_SUSPECT, "", "W-0226")])
-    scan("unit__outputNode", "capacity_max_coeff", [(lambda v: v < 0.0,
-         "capacity_max_coeff must be 0 or above (it is the share of the capacity this output may use).", errors)])
+    scan("unit__outputNode", "max_share_of_capacity", [(lambda v: v < 0.0,
+         "max_share_of_capacity must be 0 or above (it is the share of the capacity this output may use).", errors)])
     for cls in _CAPACITY_CLASSES:
         scan(cls, "virtual_unitsize", [(lambda v: v <= 0.0, "", "W-0224")])
     for name in _STORAGE_SHARES:

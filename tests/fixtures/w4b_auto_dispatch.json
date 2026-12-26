@@ -5371,28 +5371,6 @@
     ],
     [
       "unit__outputNode",
-      "capacity_max_coeff",
-      [
-        "MS4w",
-        "float"
-      ],
-      null,
-      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
-      "basics"
-    ],
-    [
-      "unit__outputNode",
-      "capacity_min_coeff",
-      [
-        "MC4w",
-        "float"
-      ],
-      null,
-      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
-      "basics"
-    ],
-    [
-      "unit__outputNode",
       "constraint_flow_coeff",
       [
         null,
@@ -5434,6 +5412,28 @@
       "yes_no",
       "[yes/no] Whether the unit's flow at this node counts as non-synchronous generation.\n- It counts in the **non-synchronous limit** of the node's groups.",
       "network"
+    ],
+    [
+      "unit__outputNode",
+      "max_share_of_capacity",
+      [
+        "MS4w",
+        "float"
+      ],
+      null,
+      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
+      "basics"
+    ],
+    [
+      "unit__outputNode",
+      "min_share_of_min_load",
+      [
+        "MC4w",
+        "float"
+      ],
+      null,
+      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
+      "basics"
     ],
     [
       "unit__outputNode",
@@ -8626,18 +8626,6 @@
     ],
     [
       "unit__outputNode",
-      "capacity_max_coeff",
-      "float",
-      0
-    ],
-    [
-      "unit__outputNode",
-      "capacity_min_coeff",
-      "float",
-      0
-    ],
-    [
-      "unit__outputNode",
       "constraint_flow_coeff",
       "map",
       1
@@ -8658,6 +8646,18 @@
       "unit__outputNode",
       "is_non_synchronous",
       "str",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "max_share_of_capacity",
+      "float",
+      0
+    ],
+    [
+      "unit__outputNode",
+      "min_share_of_min_load",
+      "float",
       0
     ],
     [

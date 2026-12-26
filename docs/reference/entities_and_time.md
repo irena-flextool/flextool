@@ -187,7 +187,7 @@ What each value removes:
 - `none` removes nothing.
 - `integers` removes: whole units online (they become continuous) and the `exclusive_mip` connection method (those connections become *regular*).
 - `integers_ramps` removes: what `integers` removes, and the ramp limits and ramp costs.
-- `integers_min_limits` removes: what `integers` removes, and min load, the `capacity_min_coeff` floors and the minimum up and down times. A `min_load_efficiency` unit more efficient at min load than at full load runs at its full-load efficiency.
+- `integers_min_limits` removes: what `integers` removes, and min load, the `min_share_of_min_load` floors and the minimum up and down times. A `min_load_efficiency` unit more efficient at min load than at full load runs at its full-load efficiency.
 - `integers_ramps_min_limits` removes: what `integers` removes, the ramp limits and ramp costs, and the min limits.
 - `online` removes: what `integers_min_limits` removes, and the online variables: units online, start-ups, shut-downs, start-up costs, the user constraints with a `constraint_online_coeff` term and the part-load curve of `min_load_efficiency` and `piecewise_linear` units (they run at their full-load efficiency). Ramp limits stay and apply to the capacity.
 - `online_ramps` removes: what `online` removes, and the ramp limits and ramp costs.
@@ -209,7 +209,7 @@ The parts in detail:
     The start-up and shut-down allowance of the ramp limits goes with them. The *ramps* cost category is 0 for the
     solve.
 
-- **Min limits.** `min_load`, the `capacity_min_coeff` floors and the minimum up and down times (`min_uptime`, `min_downtime`).
+- **Min limits.** `min_load`, the `min_share_of_min_load` floors and the minimum up and down times (`min_uptime`, `min_downtime`).
 
     A unit with `min_load_efficiency` keeps its part-load curve. Without the min load floor its units online can
     follow its output (units online ≈ output / capacity), so its fuel becomes close to linear in output. A
@@ -225,7 +225,7 @@ The parts in detail:
     for *piecewise_linear*. Its fuel is its output divided by that efficiency at every output, the same fuel as with
     the online variables at full load. "Full load" is the most output, weighted by `conversion_flow_coeff`, that one
     unit online can give (its outputs filled in descending `conversion_flow_coeff` order up to their
-    `capacity_max_coeff` and the capacity): for a unit whose weighted outputs add up to more or less than its
+    `max_share_of_capacity` and the capacity): for a unit whose weighted outputs add up to more or less than its
     capacity (for example one output with `conversion_flow_coeff` 2), the full-load fuel is spread over that
     output, so the fuel at full output is still the same as with the online variables and the unit keeps its input
     limits. Why full load: without online variables (typically in an investment solve) the investment cost stops
@@ -241,7 +241,7 @@ The parts in detail:
   the online variables of each unit or connection that nothing in the solve still uses, as if its `startup_method`
   were *no_startup*.
 
-    The online variables are used by: a start-up cost (`startup_cost`), `min_load` and the `capacity_min_coeff`
+    The online variables are used by: a start-up cost (`startup_cost`), `min_load` and the `min_share_of_min_load`
     floors, the minimum up and down times, the part-load curve of a *min_load_efficiency* unit or of a
     *piecewise_linear* unit whose efficiency rises from the first point of its curve to the second, a
     `constraint_online_coeff` term in a user constraint of the solve, a reserve that the unit or connection holds,

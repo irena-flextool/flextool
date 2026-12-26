@@ -13,10 +13,10 @@ offline when an input could not supply, kept a heat-pump-like unit
 (efficiency > 1) from ever running and forced unwanted electricity out of
 an extraction CHP in pure-heat mode.
 
-``unit__outputNode.capacity_min_coeff`` is an optional extra per-output
+``unit__outputNode.min_share_of_min_load`` is an optional extra per-output
 floor of multi-output units (``minFlow_output_floor_<kind>``)::
 
-    v_flow[p, p, k]  ≥  v_online · min_load · capacity_min_coeff_k
+    v_flow[p, p, k]  ≥  v_online · min_load · min_share_of_min_load_k
 
 It no longer scales (or switches off) the unit floor.
 
@@ -125,7 +125,7 @@ def test_one_minload_row_per_unit_and_timestep(tmp_path_factory, method,
     assert set(over.columns) == {"p", "d", "t"}
     assert over.filter(pl.col("p") == CHP).height == step.flex_data.dt.height
     assert over.select("p", "d", "t").is_unique().all()
-    # no per-output row without an authored capacity_min_coeff
+    # no per-output row without an authored min_share_of_min_load
     assert cstr_over(pb, f"minFlow_output_floor_{kind}") is None
 
 
@@ -167,7 +167,7 @@ def test_sinkless_indirect_unit_without_output_is_internal_error() -> None:
     _assert_minload_units_have_outputs(d, on_ml, empty)
 
 
-# ── capacity_min_coeff: opt-in per-output floor ─────────────────────────
+# ── min_share_of_min_load: opt-in per-output floor ─────────────────────────
 _EXTRACTION = [
     ["unit__outputNode", [CHP, "west"], "conversion_flow_coeff",
      b64(2.0, "float")],
@@ -177,7 +177,7 @@ _EXTRACTION = [
 
 
 def test_per_output_floor_binds(tmp_path_factory) -> None:
-    """``capacity_min_coeff = 1`` on west, west demand 0 / heat 500 (west
+    """``min_share_of_min_load = 1`` on west, west demand 0 / heat 500 (west
     may dump its excess cheaply): while online, west = 0.4 · online (the
     documented per-output floor binds), and the only per-output row is on
     (coal_chp, west)."""
@@ -185,7 +185,7 @@ def test_per_output_floor_binds(tmp_path_factory) -> None:
                 [demand("west", 0.0), demand("heat", 500.0),
                  ["node", "west", "penalty_down", b64(1.0, "float")]]
                 + _EXTRACTION
-                + [["unit__outputNode", [CHP, "west"], "capacity_min_coeff",
+                + [["unit__outputNode", [CHP, "west"], "min_share_of_min_load",
                     b64(1.0, "float")]] + uc(CHP, 0.4))
     west, on = cflow(step, CHP, "west"), online(step, CHP)
     assert (on > 1.0).all()
@@ -198,11 +198,11 @@ def test_per_output_floor_binds(tmp_path_factory) -> None:
 
 
 def test_zero_coefficient_adds_no_per_output_row(tmp_path_factory) -> None:
-    """Heat ``capacity_min_coeff = 0`` authored, west unauthored: no
+    """Heat ``min_share_of_min_load = 0`` authored, west unauthored: no
     per-output row; the unit floor still applies to west + heat."""
     step = _chp(tmp_path_factory, "ml_floor_zero",
                 [demand("west", 0.0), demand("heat", 500.0)] + _EXTRACTION
-                + [["unit__outputNode", [CHP, "heat"], "capacity_min_coeff",
+                + [["unit__outputNode", [CHP, "heat"], "min_share_of_min_load",
                     b64(0.0, "float")]] + uc(CHP, 0.4))
     assert cstr_over(build(step.flex_data),
                      "minFlow_output_floor_linear") is None
@@ -211,12 +211,12 @@ def test_zero_coefficient_adds_no_per_output_row(tmp_path_factory) -> None:
 
 def test_all_zero_coefficients_keep_full_floor_and_warn(
         tmp_path_factory) -> None:
-    """Every output ``capacity_min_coeff = 0`` used to switch the minimum
+    """Every output ``min_share_of_min_load = 0`` used to switch the minimum
     load off; now the full unit floor applies and a warning tells the user
     to lower min_load instead."""
     with capture_coded() as got:
         step = _chp(tmp_path_factory, "ml_allzero",
-                    [["unit__outputNode", [CHP, k], "capacity_min_coeff",
+                    [["unit__outputNode", [CHP, k], "min_share_of_min_load",
                       b64(0.0, "float")] for k in ("west", "heat")]
                     + uc(CHP, 0.4))
     over = cstr_over(build(step.flex_data), "minFlow_minload_linear")
@@ -228,7 +228,7 @@ def test_all_zero_coefficients_keep_full_floor_and_warn(
 
 def test_direct_unit_coefficient_no_longer_softens(tmp_path_factory) -> None:
     """Direct ``coal_plant`` (500 MW, linear UC, min_load 0.5, prohibitive
-    startup cost keeps it online) with ``capacity_min_coeff = 0.5``: in a
+    startup cost keeps it online) with ``min_share_of_min_load = 0.5``: in a
     100 MW demand dip it still runs at the full floor 0.5 · 500 = 250 MW
     (the coefficient used to halve it to 125 MW), plus a warning."""
     dip = "t0010"
@@ -240,7 +240,7 @@ def test_direct_unit_coefficient_no_longer_softens(tmp_path_factory) -> None:
                                                              -500.0)],
                          ["unit", PLANT, "startup_cost", b64(1.0e6, "float")],
                          ["unit__outputNode", [PLANT, "west"],
-                          "capacity_min_coeff", b64(0.5, "float")]])
+                          "min_share_of_min_load", b64(0.5, "float")]])
     out = flow(step, PLANT, COAL, "west")
     assert out[9] == pytest.approx(250.0, rel=1e-6)   # t0010
     assert online(step, PLANT)[9] == pytest.approx(500.0, rel=1e-6)
@@ -254,8 +254,8 @@ def test_out_of_range_output_coefficient_is_an_error(tmp_path_factory) -> None:
                         base_chain=CHP_CHAIN,
                         values=no_ratio_constraint() + uc(CHP, 0.4) + [
                             ["unit__outputNode", [CHP, "west"],
-                             "capacity_min_coeff", b64(2.0, "float")]])
-    with pytest.raises(FlexToolConfigError, match="capacity_min_coeff"):
+                             "min_share_of_min_load", b64(2.0, "float")]])
+    with pytest.raises(FlexToolConfigError, match="min_share_of_min_load"):
         run(tmp_path_factory, url, scen)
 
 

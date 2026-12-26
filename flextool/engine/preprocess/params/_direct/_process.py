@@ -36,7 +36,7 @@ def _p_side_scalar(source: "InputSource", entity_class: str,
     ``entity_col`` is the Spine column name for the unit ('unit' or
     'connection'); ``side_dim`` is 'source' or 'sink'.
     """
-    remapped = (entity_class, parameter_name) in (("unit__outputNode", "capacity_max_coeff"),
+    remapped = (entity_class, parameter_name) in (("unit__outputNode", "max_share_of_capacity"),
                                                   ("unit__inputNode", "input_share_max"))
     empty = pl.DataFrame(schema={"p": pl.Utf8, side_dim: pl.Utf8, "value": pl.Float64})
     try:
@@ -82,38 +82,36 @@ def p_ramp_speed_down_source_from_source(source: "InputSource") -> Param | None:
     return _p_side_scalar(source, "unit__inputNode", "ramp_speed_down", "source")
 
 
-def p_process_sink_min_capacity_coef_from_source(source: "InputSource") -> Param | None:
-    """``unit__outputNode.capacity_min_coeff`` → ``Param(("p", "sink"))``.
+def p_process_sink_min_share_of_min_load_from_source(source: "InputSource") -> Param | None:
+    """``unit__outputNode.min_share_of_min_load`` → ``Param(("p", "sink"))``.
 
     Default 0 (schema).  Optional per-output floor of a multi-output unit:
-    ``v_flow[p, p, k] ≥ v_online · min_load · capacity_min_coeff_k``
+    ``v_flow[p, p, k] ≥ v_online · min_load · min_share_of_min_load_k``
     (``minFlow_output_floor``), on top of the unit floor ``Σ outputs ≥
     v_online · min_load`` which carries no coefficient.  Explicit rows
     only (``filter_zero=False`` keeps an authored ``0.0``); absent arcs
     mean no per-output floor.
     """
-    return _p_side_scalar(source, "unit__outputNode", "capacity_min_coeff",
+    return _p_side_scalar(source, "unit__outputNode", "min_share_of_min_load",
                           "sink", filter_zero=False)
 
 
-def p_process_sink_max_capacity_coef_from_source(source: "InputSource") -> Param | None:
-    """``unit__outputNode.capacity_max_coeff`` → ``Param(("p", "sink"))``.
+def p_process_sink_max_share_of_capacity_from_source(source: "InputSource") -> Param | None:
+    """``unit__outputNode.max_share_of_capacity`` → ``Param(("p", "sink"))``.
 
     Fraction of the unit's capacity available to this output edge
     (default 1.0; 0 = zero cap).  Explicit rows only, INCLUDING an
     authored ``0.0``; consumers densify absent arcs to the 1.0 default.
     """
-    return _p_side_scalar(source, "unit__outputNode", "capacity_max_coeff",
+    return _p_side_scalar(source, "unit__outputNode", "max_share_of_capacity",
                           "sink", filter_zero=False)
 
 
 def p_process_source_input_share_max_from_source(source: "InputSource") -> Param | None:
     """``unit__inputNode.input_share_max`` → ``Param(("p", "source"))``.
 
-    Input-side counterpart of :func:`p_process_sink_max_capacity_coef_from_source`
-    (schema v70 renamed it from ``capacity_max_coeff``).  Explicit rows
-    only, including an authored ``0.0``; consumers densify the 1.0
-    default.
+    Input-side counterpart of :func:`p_process_sink_max_share_of_capacity_from_source`.  Explicit rows
+    only, including an authored ``0.0``; consumers densify the 1.0 default.
     """
     return _p_side_scalar(source, "unit__inputNode", "input_share_max",
                           "source", filter_zero=False)

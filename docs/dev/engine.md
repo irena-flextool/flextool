@@ -83,7 +83,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
 - **Only clears, prunes, relaxes or folds to full load.** Each part sets its fields to `None` (the field lists `RAMP_FIELDS`, `ONLINE_FIELDS`, `RESERVE_FIELDS`, ... in `_reduce_detail.py`), except `relax_integrality` (integer online columns continuous), the full-load efficiency of `min_load_efficiency` and multi-line `piecewise_linear` units under `online*` (a constant_efficiency unit: `p_slope + p_section / W`, `p_section = 0`, `W` the weighted output one unit online gives at full output, `_unit_widths`; a multi-line unit leaves `process_piecewise` and its lines with `p_slope = 1/η(1)` (`W = 1`) or `max_g(α_g·W + β_g) / W`, `_full_load_piecewise`; the full model's fuel at full output and its input limits; module docstring "Full-load efficiency"; under `*_min_limits` the same fold for the `min_load_efficiency` units with a negative `p_section`, `_falling_min_load_eff`, which also leave `process_min_load_eff`) and the pruning of online variables without a use.
 
     Under the `integers*` levels, `online_uses` lists, on the data after the level's removals, the uses of each
-    process's online variables (`ONLINE_USES`: start-up cost, min load / capacity_min_coeff floors, min up / down
+    process's online variables (`ONLINE_USES`: start-up cost, min load / min_share_of_min_load floors, min up / down
     times, the min_load_efficiency section, a written user constraint with `constraint_online_coeff`, a reserve,
     inertia, ramp limits, the parent's commitment pin; non-anticipativity ties are no use). The processes
     without a use lose their online variables: `_prune_online` filters the rows of `PRUNE_FIELDS` (the online sets
@@ -1803,7 +1803,7 @@ market fix is capped already); then
 fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
 steps.  After the roll solves `close_market_roll` calls `RealizedTimeline.lower` (each cell inside a lowered step ×
 after / before), so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
-multi-output unit (`capacity_min_coeff`).
+multi-output unit (`min_share_of_min_load`).
 
 **Storages and the last resort** (design §4 rules 3–4).  After the min-load coupling
 `flex_data._fix_storage.storage_forward_check` follows each forward-chained storage state node from its carried

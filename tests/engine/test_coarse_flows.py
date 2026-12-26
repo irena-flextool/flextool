@@ -360,8 +360,8 @@ def _tmap_lh2(fn, hours: int = 168) -> list:
 # maxOutputSum) and an hourly availability, efficiency and output profile; liquefier_B with a second input and
 # an input_share_min (minInputShare); pipe_BC without losses (one variable: v_flow_back, maxFlow_back).
 _FEATURES_VALUES = [
-    ["unit__outputNode", ["liquefier_A", "lh2_B"], "capacity_max_coeff", b64(0.5)],
-    ["unit__outputNode", ["liquefier_A", "lh2_A"], "capacity_max_coeff", b64(0.5)],
+    ["unit__outputNode", ["liquefier_A", "lh2_B"], "max_share_of_capacity", b64(0.5)],
+    ["unit__outputNode", ["liquefier_A", "lh2_A"], "max_share_of_capacity", b64(0.5)],
     ["unit", "liquefier_A", "availability", _tmap_lh2(lambda h: 0.5 + 0.5 * ((h // 3) % 2))],
     ["unit", "liquefier_A", "efficiency", _tmap_lh2(lambda h: 0.8 + 0.1 * ((h // 6) % 2))],
     ["profile", "liq_prof", "profile", _tmap_lh2(lambda h: 0.2 + 0.05 * (h % 4))],

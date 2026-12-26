@@ -42,7 +42,7 @@ from flextool.input_derivation._method_constants import METHOD_INDIRECT
 #     p_flow_upper[p, source, sink, d, t] :=
 #       p_unconstrained_flow_cap                                  if conversion_flow_coeff = 0 on the arc
 #       cpu[p,d] · (in_cap[p,source,sink,d,t] on an indirect input arc | 1)
-#                · (capacity_max_coeff[p, sink] if (p, sink) ∈ process_sink | 1)          otherwise
+#                · (max_share_of_capacity[p, sink] if (p, sink) ∈ process_sink | 1)          otherwise
 #     cpu[p,d] = existing[p,d] / unitsize[p] + Σ_{investment decisions (p, d_i) in service in d} inc[p,d_i]
 #     (the capacity in service plus the investment limits of the solve's own decisions; _capacity_count_lf)
 #
@@ -58,10 +58,9 @@ def _arc_max_capacity_coef_lf(source: "InputSource",
                                   ) -> pl.LazyFrame:
     """Per-(p, node) capacity coefficient of a unit edge.
 
-    ``side='sink'`` → ``unit__outputNode.capacity_max_coeff`` as
-    ``[p, sink, coef]``; ``side='source'`` → ``unit__inputNode.
-    input_share_max`` (schema v70; was ``capacity_max_coeff``) as
-    ``[p, source, coef]``.  ``explicit=True`` returns only authored rows
+    ``side='sink'`` → ``unit__outputNode.max_share_of_capacity`` as
+    ``[p, sink, coef]``; ``side='source'`` → ``unit__inputNode.input_share_max``
+    as ``[p, source, coef]``.  ``explicit=True`` returns only authored rows
     (no schema-default broadcast).
 
     Connections don't carry these parameters (the per-arc coefficient is
@@ -81,7 +80,7 @@ def _read_arc_max_capacity_coef_lf(source: "InputSource", side: str, explicit: b
         node_alias = "source"
     else:
         ec = "unit__outputNode"
-        pname = "capacity_max_coeff"
+        pname = "max_share_of_capacity"
         node_alias = "sink"
     df = (_try_param_explicit(source, ec, pname) if explicit
           else _try_param(source, ec, pname))
@@ -216,11 +215,8 @@ def _process_source_sink_coeff_zero_lf(source: "InputSource",
     A zero conversion coefficient takes the edge out of the conversion
     equation and out of every per-edge capacity / ramp / min-load
     constraint (the hydro-pass-through pattern); the edge's flow is
-    bounded only by ``max_flow_for_unconstrained_variables``.  The set
-    used to be keyed on ``capacity_max_coeff == 0`` — an artefact of the
-    v35 rename of the old ``coefficient`` (which was the flow
-    coefficient).  ``capacity_max_coeff = 0`` now means what its name
-    says: a zero cap on the edge.
+    bounded only by ``max_flow_for_unconstrained_variables``.  A
+    ``max_share_of_capacity`` of 0 is no such edge: it is a zero cap.
     """
     if pss is None or pss.height == 0:
         return pl.LazyFrame(schema={
@@ -269,7 +265,7 @@ def p_arc_max_cap_coef_from_source(source: "InputSource",
                                       pss: pl.DataFrame,
                                       classified: pl.DataFrame | None = None,
                                       ) -> "Param | None":
-    """Per-(p, source, sink) ``capacity_max_coeff`` factor for **direct**
+    """Per-(p, source, sink) ``max_share_of_capacity`` factor for **direct**
     arcs and indirect **output** arcs — the multiplier the ``maxFlow`` RHS drops when it uses
     ``p_flow_upper_existing`` (which is ``existing_count`` = capacity / unitsize only).
 
@@ -277,30 +273,29 @@ def p_arc_max_cap_coef_from_source(source: "InputSource",
 
     * ``maxToSink`` (``process__source__sinkIsNode``, the normal output
       arc) multiplies the existing-capacity RHS by
-      ``p_process_sink_max_capacity_coefficient[p, sink]`` whenever
+      ``p_process_sink_max_share_of_capacity[p, sink]`` whenever
       ``(p, sink) ∈ process_sink``.  We carry that as ``sink_coef`` =
-      ``unit__outputNode.capacity_max_coeff``.
+      ``unit__outputNode.max_share_of_capacity``.
     * ``maxFromSource`` (``process__sourceIsNode__sink_1way_noSink…``, a
       1-way unit whose node is the *source* and that has no output node)
       multiplies by ``p_process_source_max_capacity_coefficient[p,
       source]``.  The engine emits such an arc as a synthetic
       ``(p, source, p)`` row whose ``sink`` is the process itself, so
       ``(p, sink) ∉ process_sink``; we carry that as ``src_coef`` =
-      ``unit__inputNode.input_share_max`` (schema v70; was
-      ``capacity_max_coeff`` — same numbers).
+      ``unit__inputNode.input_share_max``.
     * A direct unit with an input AND an output node has a single flow
       variable (output units; its input is ``slope × v_flow``).  An
       AUTHORED ``input_share_max`` on its input caps that input at
       ``share × full-load input``, i.e. ``v_flow ≤ share × capacity``;
-      combined with the output's ``capacity_max_coeff`` the arc factor is
-      ``min(capacity_max_coeff_out, input_share_max_in)``.  The schema
+      combined with the output's ``max_share_of_capacity`` the arc factor is
+      ``min(max_share_of_capacity_out, input_share_max_in)``.  The schema
       default (1, "no effective limit") is not applied, so an output
       coefficient above 1 is left untouched when the share is unset.
 
     Indirect (CHP / multi-flow) processes contribute only their OUTPUT
     arcs (``process_output_flows``): ``model/core/`` binds those with the
     existing-only ``maxToSink`` RHS (``p_flow_upper_existing``), so their
-    ``capacity_max_coeff`` must be folded here or it is silently lost.
+    ``max_share_of_capacity`` must be folded here or it is silently lost.
     Indirect input arcs stay excluded — their limit is
     :func:`p_indirect_input_cap_from_source` (``input_share_max`` × the
     full-load fuel per unit of capacity).  ``conversion_flow_coeff = 0`` arcs (direct or
@@ -359,7 +354,7 @@ def p_arc_max_cap_coef_from_source(source: "InputSource",
         # Authored input_share_max only (direct units with an output).
         .join(src_share_explicit_lf.rename({"coef": "src_share"}),
               on=["p", "source"], how="left")
-        # Sink-side capacity_max_coeff (default 1.0).
+        # Sink-side max_share_of_capacity (default 1.0).
         .join(sink_coef_lf.rename({"coef": "sink_coef"}),
               on=["p", "sink"], how="left")
         .with_columns(sink_coef=pl.col("sink_coef").fill_null(1.0))
@@ -395,7 +390,7 @@ def wire_arc_capacity_params(flex_data, source: "InputSource") -> None:
     the process topology, ``dt``, the CSV-seeded ``p_slope`` /
     ``p_section`` and the sub-solve's capacity frames), so the result equals
     the full-cascade path.  Without this the roll sub-solves dropped the
-    output ``capacity_max_coeff``, treated ``conversion_flow_coeff = 0``
+    output ``max_share_of_capacity``, treated ``conversion_flow_coeff = 0``
     edges as capped, and left the indirect input arcs without their limit.
     ``p_flow_upper``: :func:`p_flow_upper_of`, the producer database solves use.
     """
@@ -619,7 +614,7 @@ def p_flow_upper_from_source(source: "InputSource",
         # Indirect input arcs: fuel limit per unit of capacity.
         .join(in_cap_lf.rename({"value": "_in_cap"}),
               on=["p", "source", "sink", "d", "t"], how="left")
-        # Sink-side capacity_max_coeff (default 1.0); also tag
+        # Sink-side max_share_of_capacity (default 1.0); also tag
         # (p, sink) ∈ process_sink (the .mod multiplies by sink_coef
         # only when (p, sink) ∈ process_sink, defaulting to 1 outside).
         .join(process_sink_lf.with_columns(_has_sink=pl.lit(True)),
@@ -672,11 +667,11 @@ def _indirect_fuel_width_lf(source: "InputSource") -> pl.LazyFrame:
     ``conversion_indirect`` reads ``Σ_s src_conv_s·in_s = slope ·
     Σ_k conv_k·out_k (+ section · online)``.  Capacity caps the SUM of
     the outputs (``Σ_k out_k ≤ cap``, ``maxOutputSum``) and each output
-    individually (``out_k ≤ capacity_max_coeff_k · cap``), so per unit of
+    individually (``out_k ≤ max_share_of_capacity_k · cap``), so per unit of
     capacity ``W = max Σ_k conv_k·x_k`` s.t. ``Σ_k x_k ≤ 1``,
-    ``0 ≤ x_k ≤ capacity_max_coeff_k`` — solved greedily: fill the
+    ``0 ≤ x_k ≤ max_share_of_capacity_k`` — solved greedily: fill the
     outputs in descending ``conv_k`` order, each up to
-    ``min(capacity_max_coeff_k, remaining)``.
+    ``min(max_share_of_capacity_k, remaining)``.
 
     Outputs with ``conversion_flow_coeff ≤ 0`` draw no fuel (the
     ``= 0`` ones are the uncapped pass-through edges, outside the

@@ -342,13 +342,16 @@ def test_flextool_version_is_read_only_through_the_helper():
 #: choice *period_total* is not among them: the user constraints have one of that name.
 _NAMES_BEFORE_V90 = re.compile(
     r"co2_max_(?:period|total)|co2_fee_above_max_(?:period|total)|\bprice_(?:period_)?total\b|co2_capped_total"
-    r"|(?:co2|CO2)_price_(?:period|total)_d_g|group_CO2_price_(?:period|total)|\blimit_total\b")
+    r"|(?:co2|CO2)_price_(?:period|total)_d_g|group_CO2_price_(?:period|total)|\blimit_total\b"
+    r"|capacity_(?:max|min)_coeff")
 #: Where they may stand: the migration and its tests, the release history, inputs of an older data version (upgraded
 #: after they are read) with their importers, and this guard.
 _MAY_NAME_THEM = (
-    "flextool/update_flextool/db_migration/", "tests/update_flextool/", "tests/expected/REGEN_LOG.md", "CHANGELOG.md",
+    "flextool/update_flextool/db_migration/", "tests/update_flextool/", "tests/test_v70_migration.py",
+    "tests/expected/REGEN_LOG.md", "CHANGELOG.md",
     "flextool/schemas/pre_v26/", "flextool/schemas/old_flextool_import_template.json",
-    "flextool/process_inputs/import_old_excel_input.json", "tests/test_invariant_guards.py")
+    "flextool/process_inputs/import_old_excel_input.json", "flextool/process_inputs/write_old_flextool_to_db/",
+    "tests/test_invariant_guards.py")
 
 
 def _tracked_text_files() -> dict[str, str]:

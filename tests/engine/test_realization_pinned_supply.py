@@ -31,7 +31,7 @@ def _data(need: float) -> SimpleNamespace:
         p_unitsize=Param(("p",), pl.DataFrame({"p": ["u"], "value": [125.0]})),
         p_process_availability=Param(("p",), pl.DataFrame({"p": ["u"], "value": [0.75]})),
         p_step_duration=Param(("d", "t"), pl.DataFrame({**one, "value": [1.0]})),
-        p_process_sink_max_capacity_coef=None,
+        p_process_sink_max_share_of_capacity=None,
         p_arc_max_cap_coef=None,
         p_flow_upper_existing=Param(("p", "source", "sink", "d"), pl.DataFrame(
             {"p": ["u"], "source": ["fuel"], "sink": ["elec"], "d": ["p"], "value": [4.0]})),

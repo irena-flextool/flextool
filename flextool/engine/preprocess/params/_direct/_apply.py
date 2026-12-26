@@ -74,8 +74,8 @@ from flextool.engine.preprocess.params._direct._process import (
     p_ramp_speed_down_sink_from_source,
     p_ramp_speed_up_source_from_source,
     p_ramp_speed_down_source_from_source,
-    p_process_sink_min_capacity_coef_from_source,
-    p_process_sink_max_capacity_coef_from_source,
+    p_process_sink_min_share_of_min_load_from_source,
+    p_process_sink_max_share_of_capacity_from_source,
     p_process_source_input_share_max_from_source,
     p_process_source_input_share_min_from_source,
     p_process_sink_inertia_constant_from_source,
@@ -202,17 +202,17 @@ def apply_direct_params_a(source: "InputSource",
     # per-unit floor — the ``minFlow_minload`` constraint (``model/core/``) sums
     # flow over all of a unit's outputs — and the (p, d, t) shape lets that
     # per-unit floor vary over time; the two compose.
-    # Per-output ``capacity_min_coeff`` — the optional per-output floor of
+    # Per-output ``min_share_of_min_load`` — the optional per-output floor of
     # multi-output units (minFlow_output_floor).  Assigned in pass 1a so it is
     # present on the synthetic / rolling
     # sub-solve path too (passes 3-10 are skipped there).
-    flex_data.p_process_sink_min_capacity_coef = (
-        p_process_sink_min_capacity_coef_from_source(source))
-    # Per-edge capacity factors (output capacity_max_coeff, input
+    flex_data.p_process_sink_min_share_of_min_load = (
+        p_process_sink_min_share_of_min_load_from_source(source))
+    # Per-edge capacity factors (output max_share_of_capacity, input
     # input_share_max) — scale the ramp limits.  Pass 1a for the same
     # reason as the min coefficient.
-    flex_data.p_process_sink_max_capacity_coef = (
-        p_process_sink_max_capacity_coef_from_source(source))
+    flex_data.p_process_sink_max_share_of_capacity = (
+        p_process_sink_max_share_of_capacity_from_source(source))
     flex_data.p_process_source_input_share_max = (
         p_process_source_input_share_max_from_source(source))
     # input_share_min — the minInputShare mixing minimum.  Pass 1a so the

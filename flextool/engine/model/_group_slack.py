@@ -655,7 +655,7 @@ def _eq_capacity_margin(b: _Build) -> None:
     #   a unit with an input from N(g), not conversion_flow_coeff 0; V(g) those with an upper_limit or fixed profile
     #   K(g) = F(g) ∪ V(g), except that a unit of maxOutputSum (process_indirect) keeps only its first arc into N(g)
     #   κ = c · av (firm arc);  min(c, profile) · av (VRE arc);  min(av, Σ_{its arcs into N(g)} κ[arc]) (a unit of
-    #   maxOutputSum: its outputs share one capacity);  c = capacity_max_coeff (p_arc_max_cap_coef, default 1),
+    #   maxOutputSum: its outputs share one capacity);  c = max_share_of_capacity (p_arc_max_cap_coef, default 1),
     #   av = availability (default 1), profile = the smallest value of the arc's upper_limit and fixed profiles
     #   B¬FV[g,n,d,t] = the flow terms of nodeBalance_eq at n (balance_flow_terms, power: no Δt) without the arcs
     #   of F(g) ∪ V(g) and without the arcs left out (capacity_margin_left_out_arcs: the connections with both ends

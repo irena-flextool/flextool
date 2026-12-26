@@ -388,7 +388,7 @@ def _patch_negcap_indirect(data: dict) -> dict:
         # maxFlow_negCap); the coefficients must sum to 1 for the
         # conversion (efficiency 0.5, input pinned to 2 units) to hold
         values=[["unit__outputNode", ["anti_energy_plant", node],
-                 "capacity_max_coeff", 0.5]
+                 "max_share_of_capacity", 0.5]
                 for node in ("anti_energy_market", "heat")])
 
 

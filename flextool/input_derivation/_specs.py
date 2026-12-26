@@ -372,9 +372,9 @@ _PARAMETER_SPECS: list[dict] = [
         "filter_in_type": ["float", "str", "bool"],
     },
     {
-        "cl_pars": [("unit__outputNode", "capacity_max_coeff")],
-        "header": "process,sink,p_process_sink_capacity_max_coeff",
-        "filename": "input/p_process_sink_capacity_max_coeff.csv",
+        "cl_pars": [("unit__outputNode", "max_share_of_capacity")],
+        "header": "process,sink,p_process_sink_max_share_of_capacity",
+        "filename": "input/p_process_sink_max_share_of_capacity.csv",
         "filter_in_type": ["float", "str", "bool"],
     },
     {

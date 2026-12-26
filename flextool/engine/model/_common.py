@@ -407,7 +407,7 @@ def _coef_factor(pairs: "pl.DataFrame", coef: "Param", keys: list,
     inner join) would DROP any tuple missing from ``coef`` — collapsing the
     term to 0 instead of multiplying by the schema default.  This is the same
     hazard as :func:`_availability_factor`; here it covers static per-arc
-    coefficients (e.g. ``capacity_min_coeff`` keyed ``(p, sink)``).  The join
+    coefficients (e.g. ``min_share_of_min_load`` keyed ``(p, sink)``).  The join
     keys are compared as ``Utf8`` to bridge Enum-vocabulary edges between the
     consumer set and the coefficient Param.
     """

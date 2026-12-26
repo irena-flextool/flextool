@@ -4,6 +4,9 @@ A CO2 limit is *annual* (per year in each period) or *cumulative* (over the peri
 cumulative limits of investments and price ladders: ``group.co2_max_period`` is ``co2_max_annual`` and ``co2_max_total``
 ``co2_max_cumulative``, their fees and the choices of ``group.co2_method`` with them (:data:`V90_CO2_CHOICES`).
 
+The two shares of a unit's output say what they are shares of: ``unit__outputNode.capacity_max_coeff`` is
+``max_share_of_capacity`` and ``capacity_min_coeff`` ``min_share_of_min_load``.
+
 :func:`rename_v90` is called by ``v90._migrate_v90_schema_batch``, before the parts that look a definition up by its new
 name."""
 from __future__ import annotations

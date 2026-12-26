@@ -228,7 +228,7 @@ def test_field_lists_cover_the_unit_fields(tmp_path_factory) -> None:
         "p_slope", "p_section",  # folded, not cleared (min_load_efficiency)
         "process_min_load_eff", "process_exact", "p_process_constraint_online_coeff",  # cleared by name below
         "relax_integrality",
-        "p_process_sink_max_capacity_coef",  # a capacity cap, not a min limit
+        "p_process_sink_max_share_of_capacity",  # a capacity cap, not a min limit
         "ed_cumulative_min_capacity", "pd_group_cumulative_min_capacity",  # investment limits
         "process_piecewise_needs_online",  # a property of the curve (the efficiency rises from its first point)
     }

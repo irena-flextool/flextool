@@ -6,7 +6,7 @@ t0013-t0016, t0025-t0028, t0037-t0040) and then ``y2020_fullYear_dispatch`` (no 
 margin).  Override: ``coal_plant`` existing 1000 MW (the only unit into west; no investment options), group ``cm`` =
 {west} with ``capacity_margin`` 243 MW and penalty 1000 CUR/kW/a.
 
-Hand derivation.  The only counted capacity is coal_plant's 1000 MW (firm, availability and capacity_max_coeff 1);
+Hand derivation.  The only counted capacity is coal_plant's 1000 MW (firm, availability and max_share_of_capacity 1);
 west has no connection or consumption, and with 1000 MW of coal no step dumps energy.  West's demand over the five
 weeks peaks at t0037: 807 MW (the ``west`` inflow of the fixture, read from the JSON below).  So at t0037
 

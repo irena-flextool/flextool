@@ -5,6 +5,7 @@ from flextool.update_flextool.db_migration.common import (
     _commit_step,
     _describe_pv,
     _ensure_parameter_group,
+    _not_renamed_later,
     _pdef_or_none,
     _remove_items_bounded,
     _rename_or_drop_parameter_definition,
@@ -613,12 +614,9 @@ def _migrate_v70_capacity_coefficient_descriptions(db) -> None:
         name="max_flow_for_unconstrained_variables",
         description=_V70_MAX_FLOW_UNCONSTRAINED_DESCRIPTION,
     )
-    db.add_update_item(
-        "parameter_definition",
-        entity_class_name="unit__outputNode",
-        name="capacity_max_coeff",
-        description=_V70_CAPACITY_MAX_COEFF_DESCRIPTION,
-    )
+    for cls, name in _not_renamed_later(db, 70, [("unit__outputNode", "capacity_max_coeff")]):
+        db.add_update_item("parameter_definition", entity_class_name=cls, name=name,
+                           description=_V70_CAPACITY_MAX_COEFF_DESCRIPTION)
     zero_val, zero_type = to_database(0.0)
     pre_step = (_pdef_or_none(db, "unit__inputNode", "capacity_min_coeff")
                 is not None

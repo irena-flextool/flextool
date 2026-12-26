@@ -39,8 +39,8 @@ After the min load coupling :func:`flex_data._fix_storage.storage_forward_check`
 forward from the realized start (design §4 rule 3): a discharge (charge) that would take it below its minimum (above
 its maximum) is lowered, or, where flows at the storage are free or several fixed arcs could be lowered, the fixes of
 the storage's processes are released for the rest of their window; the min load coupling then runs again on the
-lowered flows.  The per-output floor of a multi-output unit (``capacity_min_coeff``) is part of the min load
-coupling: n′ ≤ F_k / (min_load · capacity_min_coeff_k · unitsize) on each fixed output k.
+lowered flows.  The per-output floor of a multi-output unit (``min_share_of_min_load``) is part of the min load
+coupling: n′ ≤ F_k / (min_load · min_share_of_min_load_k · unitsize) on each fixed output k.
 """
 from __future__ import annotations
 
@@ -375,9 +375,9 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
 def _output_floor_units(fd: "FlexData", flows: pl.DataFrame, arcs: pl.DataFrame, n_arcs: pl.DataFrame,
                         us: pl.DataFrame, ml: pl.DataFrame) -> "pl.DataFrame | None":
     """``(p, d, t, __floor)``: the units online the fixed outputs of a multi-output unit keep above their per-output
-    floor (``minFlow_output_floor``: F_k ≥ n · min_load · capacity_min_coeff_k · unitsize), n ≤ min_k F_k /
-    (min_load · capacity_min_coeff_k · unitsize) over its fixed outputs k; ``None`` without any."""
-    cmin = getattr(fd, "p_process_sink_min_capacity_coef", None)
+    floor (``minFlow_output_floor``: F_k ≥ n · min_load · min_share_of_min_load_k · unitsize), n ≤ min_k F_k /
+    (min_load · min_share_of_min_load_k · unitsize) over its fixed outputs k; ``None`` without any."""
+    cmin = getattr(fd, "p_process_sink_min_share_of_min_load", None)
     if cmin is None or cmin.frame.height == 0 or ml.height == 0:
         return None
     multi = arcs.join(n_arcs.filter(pl.col("__n") >= 2).select("p"), on="p", how="semi")

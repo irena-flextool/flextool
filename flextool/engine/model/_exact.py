@@ -60,8 +60,8 @@ def exact_arcs(d) -> "pl.DataFrame | None":
 
 
 def exact_bound(d, arcs: "pl.DataFrame") -> Param:
-    """Ū[p,source,sink,d,t] = p_flow_upper · capacity_max_coeff · availability over ``arcs`` × dt (unitsize units;
-    capacity_max_coeff and availability default to 1).  p_flow_upper is the structural upper bound of the arc's
+    """Ū[p,source,sink,d,t] = p_flow_upper · max_share_of_capacity · availability over ``arcs`` × dt (unitsize units;
+    max_share_of_capacity and availability default to 1).  p_flow_upper is the structural upper bound of the arc's
     flow (existing + the most the connection can invest by d, max_flow_for_unconstrained_variables for unlimited
     investment), so Ū is a valid big-M for the direction rows; without investment it is the existing capacity."""
     keys = ["p", "source", "sink"]
@@ -141,7 +141,7 @@ def add_constraints(b: "_Build") -> None:
     # v_flow[p,a,b,d,t] − Ū[p,a,b,d,t] · v_exact_forward[p,d,t]  ≤  0                         (forward)
     # v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t]              (reverse)
     #   ∀ p ∈ process_exact, (a,b) = (node_1, node_2), (d,t) ∈ dt
-    #   Ū = p_flow_upper · capacity_max_coeff · availability (structural upper bound, units of unitsize)
+    #   Ū = p_flow_upper · max_share_of_capacity · availability (structural upper bound, units of unitsize)
     # An exact connection does not flow both ways at once (docs: the exact method needs a binary variable): in
     # each step it carries flow in one direction only.  maxFlow and maxFlow_online still bound each direction by
     # the built and the online capacity; with investment Ū is a valid big-M (GMPL used v_online_integer and the

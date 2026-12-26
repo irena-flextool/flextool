@@ -404,7 +404,7 @@ def _patch_piecewise_multi_line(data: dict) -> dict:
 
 def _reduce_online(data: dict, name: str, heat_coeff: float) -> dict:
     """``reduce_unit_detail_method`` *online* on the 2-day dispatch: the direct min_load_efficiency coal_plant
-    (coal_min_load; capacity_max_coeff 1, so M = 1) and the two-output coal_chp made a min_load_efficiency unit
+    (coal_min_load; max_share_of_capacity 1, so M = 1) and the two-output coal_chp made a min_load_efficiency unit
     (efficiency 0.9, efficiency_at_min_load 0.6, min_load 0.3, linear start-ups) whose heat output has
     conversion_flow_coeff ``heat_coeff``: the weighted output per unit online W = max(1, heat_coeff) (the outputs
     filled in descending coefficient order up to the sum cap 1).  The fold (``_reduce_detail``) adds

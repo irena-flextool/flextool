@@ -24,6 +24,7 @@ from flextool.update_flextool.db_migration import v78 as m
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.runner import VERSION_TEXT
 
+from tests.db_utils import name_now
 from tests.update_flextool._rerun import v75b_url
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import resolve_description
@@ -120,7 +121,7 @@ def test_older_template_brackets_are_rewritten(migrated) -> None:
     """A v70-v75 template's capacity_min_coeff kept its pre-v70 bracket and old default (C2-5)."""
     before = migrated["before"][OLDER_TEMPLATE_BRACKET[:2]]
     assert before == OLDER_TEMPLATE_BRACKET[2]
-    assert migrated["after"][OLDER_TEMPLATE_BRACKET[:2]] == "[-] default 0. " + before[len("[factor, default 1.0] "):]
+    assert migrated["after"][name_now(OLDER_TEMPLATE_BRACKET[:2])] == "[-] default 0. " + before[len("[factor, default 1.0] "):]
 
 
 def test_the_reserve_penalty_says_per_hour_once(migrated) -> None:

@@ -177,7 +177,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
     "capacity_margin_counts_by_flow": (
         "W-0616", "capacity margin counts derated capacity and flows",
         ("The capacity margin now counts firm and VRE units at their capacity derated by availability "
-         "(and capacity_max_coeff), units fed from a storage node, connections and the units consuming "
+         "(and max_share_of_capacity), units fed from a storage node, connections and the units consuming "
          "from the group by their actual flow; energy dumped through the downward balance slack does not "
          "count. Before, availability was ignored, storage-backed units counted at full capacity and "
          "connections not at all. Exports now add to the requirement; connections and lossy units inside "

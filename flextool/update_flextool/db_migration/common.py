@@ -539,11 +539,13 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     # v86: the storage plan renames (v86.V86_RENAMES).
     (86, "storage", "storage_nested_fix_method", "storage", "storage_nested_method"),
     (86, "solve", "fix_storage_periods", "solve", "plans_to_lower_solve_periods"),
-    # v90: the names of the CO2 limits.
+    # v90: the names of the CO2 limits and of the shares of a unit's outputs.
     (90, "group", "co2_max_period", "group", "co2_max_annual"),
     (90, "group", "co2_max_total", "group", "co2_max_cumulative"),
     (90, "group", "fee_above_co2_max_period", "group", "fee_above_co2_max_annual"),
     (90, "group", "fee_above_co2_max_total", "group", "fee_above_co2_max_cumulative"),
+    (90, "unit__outputNode", "capacity_max_coeff", "unit__outputNode", "max_share_of_capacity"),
+    (90, "unit__outputNode", "capacity_min_coeff", "unit__outputNode", "min_share_of_min_load"),
 )
 
 #: The definition names a later step brings back after an earlier step removed or renamed them: (class, name) ->
