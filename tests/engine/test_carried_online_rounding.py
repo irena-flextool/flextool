@@ -176,7 +176,7 @@ def _frame(step, field: str) -> "pl.DataFrame | None":
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("startup", ["integer", "linear"])
+@pytest.mark.parametrize("startup", ["integer", pytest.param("linear", marks=pytest.mark.nightly_heavy)])
 def test_carried_units_online_are_the_same_with_solver_noise(runs, startup) -> None:
     """Every roll's fixed units online, carried units online, carried minimum up / down time and carried ramp flow
     are the same with and without the noise, exactly.  The fixes: both units (the group ``fix_in_uc``) at the 24

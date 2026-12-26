@@ -31,6 +31,8 @@ from tests.engine.online.test_online_free_first_step import ROLLS, _reporter, _r
 pytestmark = pytest.mark.solver
 
 UNITS = ("coal_plant", "gas_plant")
+#: Whole units run at night: on a pull request test_realization_startup_methods holds them, by hand.
+STARTUPS = ["linear", pytest.param("integer", marks=pytest.mark.nightly_heavy)]
 NOINVEST = Path(__file__).resolve().parents[1] / "fixtures" / "separate_dispatch_noinvest.json"
 
 
@@ -71,7 +73,7 @@ def _jump(step) -> set[tuple[str, str]]:
     return set(zip(rd["period"], rd["step"]))
 
 
-@pytest.mark.parametrize("startup", ["linear", "integer"])
+@pytest.mark.parametrize("startup", STARTUPS)
 def test_units_outside_the_group_are_decided_again_in_the_realization(runs, startup) -> None:
     """Out of fix_in_uc: every realization roll has no units-online fix (no p_fix_online, no online_fix_eq row) but
     its own minimum up time rows (2 units × its 48 steps: the 24 of the jump and the 24 of the forecast ``mid`` after
@@ -86,7 +88,7 @@ def test_units_outside_the_group_are_decided_again_in_the_realization(runs, star
         assert len(row_terms(pb, f"minimum_uptime_{startup}")) == (48 if k == len(pairs) - 1 else 96), k
 
 
-@pytest.mark.parametrize("startup", ["linear", "integer"])
+@pytest.mark.parametrize("startup", STARTUPS)
 def test_units_of_the_group_are_held_over_the_jump(runs, startup) -> None:
     """In fix_in_uc: each realization roll holds both units at exactly the 24 steps of its jump (one online_fix_eq
     row per unit and step, none of the other class), each fix equals the stochastic roll's units online of the
@@ -116,7 +118,7 @@ def test_units_of_the_group_are_held_over_the_jump(runs, startup) -> None:
     assert "W-0588" not in got.codes()
 
 
-@pytest.mark.parametrize("startup", ["linear", "integer"])
+@pytest.mark.parametrize("startup", STARTUPS)
 def test_first_rolls_untied_are_not_dearer_than_held(runs, startup) -> None:
     """The first rolls (a free start in both runs, the same data): without the group the stochastic roll ties no
     units online and the realization holds none, so both objectives are at most the tied / held ones (module

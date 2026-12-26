@@ -420,7 +420,8 @@ def _case10_stochastic() -> tuple[list, list]:
     return ents, vals
 
 
-@pytest.mark.parametrize("solve", ["single", "rolling", "stochastic"])
+@pytest.mark.parametrize("solve", [
+    "single", *(pytest.param(s, marks=pytest.mark.nightly_heavy) for s in ("rolling", "stochastic"))])
 def test_constant_and_equivalent_map_efficiency_give_the_same_envelope(tmp_path_factory, solve: str) -> None:
     """Case 10 with HP's efficiency 2 given as a constant and as a time map of 2s: the same LP, so the same
     envelope tables (both nodes, every band and row), in a single solve, a rolling solve (3-step horizon, 2-step
@@ -635,7 +636,13 @@ def test_line_within_envelope_engine_cases(tmp_path_factory, alt: str) -> None:
     assert not bad, bad
 
 
-@pytest.mark.parametrize("scenario", sorted(_SWEEP_SCENARIOS))
+#: At night only.  The engine cases above and the other scenarios run on a pull request; ``wind_battery`` is the only
+#: test with a storage that limits its ramp.
+_NIGHTLY_SWEEP = {"coal_chp", "coal_min_load_wind"}
+
+
+@pytest.mark.parametrize("scenario", [
+    pytest.param(s, marks=pytest.mark.nightly_heavy) if s in _NIGHTLY_SWEEP else s for s in sorted(_SWEEP_SCENARIOS)])
 def test_line_within_envelope_existing_fixtures(tmp_path_factory, scenario: str) -> None:
     """Spec §2.10 on existing ``tests.json`` scenarios (ramp limits, online units with min load and wind, a network
     with reserves, a battery, a CHP), the 48-hour dispatch of each; the network's group is left out where its

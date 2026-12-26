@@ -145,14 +145,20 @@ def _check_written(out: Path, name: str, expected: dict) -> None:
         assert got == (pytest.approx(want, rel=1e-15) if isinstance(want, float) else want), param
 
 
-def _twin_case(tmp_path_factory, case: str, name: str, expected: dict, names: dict):
+def _converted_twin(tmp_path_factory, case: str, name: str):
+    """``(old database, scenario, converted database, result)`` of the twin *case* of ``test_round_trip_storage``."""
     base, _built_in, twin = rt.TWINS[case]
     path, (scenario,) = _make(tmp_path_factory, name, base, rt._twin_parts(twin))
     out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
-    _check_written(out, name, expected)
     assert ("bat",) not in _entities(out, "node")
     assert ("bat", "elec") in _entities(out, "storage__node")
+    return path, scenario, out, result
+
+
+def _twin_case(tmp_path_factory, case: str, name: str, expected: dict, names: dict):
+    path, scenario, out, result = _converted_twin(tmp_path_factory, case, name)
+    _check_written(out, name, expected)
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
     _assert_same_model(old, new, names)
     return result, old, new
@@ -172,6 +178,22 @@ def _rt_expected(case: str) -> dict:
             **built_in}
 
 
+@pytest.mark.parametrize("case", list(rt.TWINS))
+def test_round_trip_twins_become_the_built_in_storage(tmp_path_factory, case) -> None:
+    """The converted storage has every parameter of the built-in storage of the case and no other.  That the two give
+    the model of the old pattern is ``test_round_trip_storage``'s test on the same cases; the conversion is solved in
+    the other tests here, and for these cases at night."""
+    _path, _scenario, out, _result = _converted_twin(tmp_path_factory, case, f"f_{case}")
+    built_in = {"storage_state_start": 0.0, **rt.TWINS[case][1]}
+    expected = {name: _unpack(value) for cls, _storage, name, value in rt._round_trip(**built_in)[1]
+                if cls == "storage"}
+    if case == "r3_separate":   # the old pattern says that there is none, the built-in case leaves it out: the default
+        expected["number_of_existing_storages"] = 0.0
+    written = {name: value for (name, alternative), value in _written(out).items() if alternative == f"f_{case}"}
+    assert written == {name: pytest.approx(v, rel=1e-15) if isinstance(v, float) else v for name, v in expected.items()}
+
+
+@pytest.mark.nightly_heavy
 @pytest.mark.parametrize("case", list(rt.TWINS))
 def test_round_trip_twins_convert_to_the_same_model(tmp_path_factory, case) -> None:
     _twin_case(tmp_path_factory, case, f"f_{case}", _rt_expected(case), RT_NAMES)

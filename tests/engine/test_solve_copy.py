@@ -111,13 +111,16 @@ def _scenario(data: dict) -> str:
 
 CASES = [
     pytest.param(_nsd, {"inv_p1": 43_838_210.76, "inv_p2": 43_800_000.0}, id="new_stepduration"),
-    pytest.param(_lead_time, {"inv_p1": 43_843_838_210.76, "inv_p2": 43_800_000.0}, id="construction_lead_time"),
-    pytest.param(lambda mode: scm.model_a_ladder(mode, ONE_ROW), {"inv_p1": 87_676_421.51}, id="one-row"),
+    pytest.param(_lead_time, {"inv_p1": 43_843_838_210.76, "inv_p2": 43_800_000.0}, id="construction_lead_time",
+                 marks=pytest.mark.nightly_heavy),
+    pytest.param(lambda mode: scm.model_a_ladder(mode, ONE_ROW), {"inv_p1": 87_676_421.51}, id="one-row",
+                 marks=pytest.mark.nightly_heavy),
     pytest.param(lambda mode: scm.model_b(mode), {"st_p1": 6_570_000.0, "st_p2": 7_227_000.0},
-                 id="stochastic_branches"),
+                 id="stochastic_branches", marks=pytest.mark.nightly_heavy),
     pytest.param(lambda mode: scm.model_a_ladder(mode, {par: {"first": ["p1"], "second": ["p2"]}
                                                         for par in scm.SPLIT_PARAMS}),
-                 {"inv_first": 43_838_210.76, "inv_second": 43_800_000.0}, id="row-names"),
+                 {"inv_first": 43_838_210.76, "inv_second": 43_800_000.0}, id="row-names",
+                 marks=pytest.mark.nightly_heavy),
     # The single within_solve solve ties the peaker's units online over the committed window: low (no wind) needs
     # its 2 units, so high (wind 80 MW) also has 2 at their min load 0.5 x 2 x 50 = 50 MW: 0.5 x 10 EUR/MWh x 2920 h
     # x (50 + 100) x 3 = 6 570 000.  The realization (keeps only the investments: none): 50 MW of peaker x 10 x

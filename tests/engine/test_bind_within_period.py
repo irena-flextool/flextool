@@ -158,7 +158,7 @@ def test_output_state_change_uses_the_within_period_lag(two_period):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("exp", ["e1", "e2"])
+@pytest.mark.parametrize("exp", ["e1", pytest.param("e2", marks=pytest.mark.nightly_heavy)])
 def test_hourly_matches_one_block_per_period_timeblock(tmp_path_factory, exp):
     """Plain bind_within_period on the hourly twins of the rp experiments (lh2 nodes in the fixture's 24 h
     group, several blocks per period) equals one 168 h bind_within_timeblock block per period."""

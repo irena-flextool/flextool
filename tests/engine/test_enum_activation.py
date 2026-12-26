@@ -1,8 +1,8 @@
 """Axis-Enum activation: a load with a vocabulary types every FlexData dim column as ``pl.Enum``.
 
 Axis-Enum mode is experimental and off in production (every axis column ``pl.Utf8``).  It is switched on for a
-whole run by ``FLEXTOOL_AXIS_ENUMS=1`` (``run_chain_from_db``; tested in ``test_axis_enums_env_switch.py``) and, in
-tests, per load by ``load_scenario(axis_enums=True)``, which sets the scenario's vocabulary
+whole run by ``FLEXTOOL_AXIS_ENUMS=1`` (``run_chain_from_db``; tested in ``axis_enums/test_axis_enums_env_switch.py``)
+and, in tests, per load by ``load_scenario(axis_enums=True)``, which sets the scenario's vocabulary
 (``build_scenario_axis_enums``) on a provider clone and on the reader; ``load_flextool`` then sets it as the
 global axis vocabulary for the load (``set_global_axis_enums``).  The loader never builds a vocabulary itself:
 a DB file in the work folder does not switch a run to Enum dtypes.

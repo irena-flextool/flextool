@@ -265,8 +265,10 @@ def test_rolling_solve_on_representative_periods_is_an_error(tmp_path_factory):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("exp", ["e1", "e2"])
-@pytest.mark.parametrize("variant", ["ws", "fo", "wp"])
+@pytest.mark.parametrize(("variant", "exp"), [
+    ("ws", "e2"), ("fo", "e1"),
+    *(pytest.param(*case, marks=pytest.mark.nightly_heavy)
+      for case in (("ws", "e1"), ("fo", "e2"), ("wp", "e1"), ("wp", "e2")))])
 def test_rp_matches_hourly_reference(tmp_path_factory, exp, variant):
     """Within 1 % of the hourly model of the same days (before: 3–100 % off in ws / fo).  within_period's
     hourly twin cycles each period with one 168 h bind_within_timeblock block.
