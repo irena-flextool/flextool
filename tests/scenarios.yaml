@@ -6,6 +6,10 @@
 # from Barebone to Special), multi_period (Multi-year / multi-period) or
 # combined (Comprehensive and the sections after it).
 #
+# tier: nightly runs a scenario at night only, tier: release_only by hand before
+# a minor release (docs/dev/testing.md "What CI runs, and when"); without the
+# key it runs on every pull request.
+#
 # CSV filenames come from the filenames: section of flextool/schemas/default_plots.yaml.
 #
 # To add a new scenario:
@@ -94,8 +98,11 @@
   expected_objective_tolerance: 1.0e-5
   time_budget_seconds: 10.0
 
+# 72 rolls.  On a pull request engine/test_multi_roll_golden_parity.py runs the same scenario and pins the objective of
+# each roll.
 - scenario: fullYear_roll
   group: basic
+  tier: nightly
   csvs:
     - summary_solve.csv
 
@@ -518,8 +525,12 @@
     - cost_storage_discounted__d.csv
   time_budget_seconds: 10.0
 
+# The three nested full years below take an investment solve, storage solves and 72 rolls each.  On a pull request the
+# carry between rolls is in engine/test_rolling_storage_anchor.py, the end levels from the storage solves in
+# engine/test_rolling_storage_scopes.py, and the output tables of a nested run in engine/test_chain_costs.py.
 - scenario: multi_fullYear_battery_nested_24h_invest_one_solve
   group: multi_period
+  tier: nightly
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -537,6 +548,7 @@
 
 - scenario: multi_fullYear_battery_nested_multi_invest
   group: multi_period
+  tier: nightly
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -554,6 +566,7 @@
 
 - scenario: multi_fullYear_battery_nested_sample_invest_one_solve
   group: multi_period
+  tier: release_only
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv

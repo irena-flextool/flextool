@@ -49,9 +49,12 @@ from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  
 #: The scenario groups of tests/scenarios.yaml, one test module each (``tests/test_scenarios_<group>.py``).
 GROUPS = ("basic", "multi_period", "combined")
 
+#: ``tier`` of a scenario entry -> its marker.  Without the key a scenario runs on every pull request.
+TIERS = {"nightly": pytest.mark.nightly_heavy, "release_only": pytest.mark.release_only}
+
 
 def _load_scenarios(group: str) -> list:
-    """Load the scenarios of *group* from YAML, applying ``smoke`` marker where requested.
+    """Load the scenarios of *group* from YAML, applying the ``smoke`` marker and that of the ``tier`` where requested.
 
     Every entry names its ``group`` (one of :data:`GROUPS`); a missing or unknown group fails the collection, so
     no scenario drops out of every module.
@@ -59,6 +62,9 @@ def _load_scenarios(group: str) -> list:
     Each entry may set ``smoke: true`` to be included in the per-commit
     smoke gate (``pytest -m smoke``). Returns a list of ``pytest.param``
     objects so markers can be attached per-parametrize-case.
+
+    ``tier: nightly`` or ``tier: release_only`` takes the scenario off the pull request (:data:`TIERS`); a smaller
+    test of the same behaviour must stay there.  An unknown tier, or one beside ``smoke``, fails the collection.
 
     Optional ``expected_objective`` and ``expected_objective_tolerance``
     fields enable hand-derived objective-value assertions: a regression
@@ -81,6 +87,9 @@ def _load_scenarios(group: str) -> list:
     unknown = [e["scenario"] for e in entries if e.get("group") not in GROUPS]
     if unknown:
         raise ValueError(f"tests/scenarios.yaml: give these scenarios a group of {GROUPS}: {unknown}")
+    wrong = [e["scenario"] for e in entries if "tier" in e and (e["tier"] not in TIERS or e.get("smoke"))]
+    if wrong:
+        raise ValueError(f"tests/scenarios.yaml: a tier is one of {tuple(TIERS)}, and not beside smoke: {wrong}")
     params = []
     for e in entries:
         if e["group"] != group:
@@ -88,6 +97,8 @@ def _load_scenarios(group: str) -> list:
         marks = []
         if e.get("smoke"):
             marks.append(pytest.mark.smoke)
+        if "tier" in e:
+            marks.append(TIERS[e["tier"]])
         if e.get("skip_reason"):
             # Scenario deliberately excluded from the golden comparison (e.g. a
             # non-unique LP optimum that isn't bit-portable across platforms).
