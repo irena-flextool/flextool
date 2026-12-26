@@ -498,8 +498,8 @@ def scenario_tests(group: str) -> tuple:
             assert math.isclose(counted, objectives[0], rel_tol=1e-6, abs_tol=1e-6), (
                 f"{scenario}: total counted in the objective {counted!r} != solver objective {objectives[0]!r}")
         if expected_last_objective is not None:
-            assert objectives[-1] == pytest.approx(expected_last_objective, rel=1e-6), (
-                f"{scenario}: objective of the last solve")
+            assert math.isclose(objectives[-1], expected_last_objective, rel_tol=1e-6), (
+                f"{scenario}: objective of the last solve {objectives[-1]!r}, by hand {expected_last_objective!r}")
 
         assert math.isclose(
             decomposition_total, obj_total, rel_tol=1e-6, abs_tol=1e-9
