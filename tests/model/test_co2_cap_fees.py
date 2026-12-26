@@ -153,7 +153,7 @@ def test_ets_toy(tmp_path, fee, coal, cost):
         assert _coal(steps[0]) == pytest.approx(coal, abs=1e-9)
     else:
         assert sum(_coal(steps[0])) == pytest.approx(2.0, abs=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 annual cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
     assert settled.select("entity", "side", "tier", "level", "period").rows() == [
         ("co2g", "above", "1", "settled", "p1")]
     excess = 2.0 if fee == 20.0 else 0.0
@@ -228,7 +228,7 @@ def test_rolling_overshoot_is_settled_once(tmp_path):
                        coal_price=[10.0, 10.0, 100.0, 100.0], rolling=True), tmp_path)
     assert len(steps) == 4
     assert _costs(steps) == pytest.approx([50.0, 75.0, 100.0, 60.0], rel=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 annual cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
     assert settled["deviation"].to_list() == pytest.approx([1.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([20.0], abs=1e-7)
 
@@ -242,7 +242,7 @@ def test_cumulative_cap_with_a_fee(tmp_path, fee, cost):
     steps = _run(_spec(caps=[("co2_max_cumulative", b64(4380.0)), ("fee_above_co2_max_cumulative", b64(fee))]),
                  tmp_path)
     assert _costs(steps) == pytest.approx([cost], rel=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 cumulative cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "cumulative CO2 cap")
     excess = 4380.0 if fee == 20.0 else 0.0
     assert settled.select("entity", "tier", "level", "period").rows() == [("co2g", "1", "settled", "p1")]
     assert settled["deviation"].to_list() == pytest.approx([excess], abs=1e-6)
@@ -253,7 +253,7 @@ def test_cumulative_cap_with_a_fee_ladder(tmp_path):
     steps = _run(_spec(caps=[("co2_max_cumulative", b64(4380.0)),
                              ("fee_above_co2_max_cumulative", ladder([("tier1", 5.0, 2190.0), ("tier2", 50.0, None)]))]), tmp_path)
     assert _costs(steps) == pytest.approx([75.0], rel=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 cumulative cap").sort("tier")
+    settled = _report(tmp_path).filter(pl.col("family") == "cumulative CO2 cap").sort("tier")
     assert settled["deviation"].to_list() == pytest.approx([2190.0, 0.0], abs=1e-6)
     assert settled["cost"].to_list() == pytest.approx([10950.0, 0.0], abs=1e-5)
 
@@ -285,7 +285,7 @@ def test_period_ladder(tmp_path, tiers):
     steps = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_annual", ladder(tiers))]), tmp_path)
     assert _costs(steps) == pytest.approx([70.0], rel=1e-9)
     assert sum(_coal(steps[0])) == pytest.approx(3.0, abs=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 annual cap").sort("tier")
+    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap").sort("tier")
     assert dict(zip(settled["tier"], settled["deviation"])) == pytest.approx(
         {"tier1": 1.0, **({"tier2": 0.0} if len(tiers) == 2 else {})}, abs=1e-9)
 
@@ -307,7 +307,7 @@ def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
     for step in lower:
         assert step.solution.optimal
     assert [s.solution.obj / FACTOR for s in lower] == pytest.approx([20.0, 20.0, 20.0, 10.0], rel=1e-9)
-    settled = read_priced_limits_parts(tmp_path / "w" / "output_raw").filter(pl.col("family") == "CO2 annual cap")
+    settled = read_priced_limits_parts(tmp_path / "w" / "output_raw").filter(pl.col("family") == "annual CO2 cap")
     assert settled["deviation"].to_list() == pytest.approx([2.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([40.0], abs=1e-7)
 
@@ -451,7 +451,7 @@ def test_cumulative_cap_chain_is_settled_against_the_reached_horizon(tmp_path):
     steps = scm.run_spec(spec, tmp_path)[1]
     assert list(steps) == ["s1", "s2"]
     assert steps["s2"].flex_data.run_periods["reached"].to_list() == pytest.approx([1.0, 1.0])
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 cumulative cap").sort("period")
+    settled = _report(tmp_path).filter(pl.col("family") == "cumulative CO2 cap").sort("period")
     assert settled["solve"].to_list() == ["s2", "s2"]
     assert dict(zip(settled["period"], settled["deviation"])) == pytest.approx({"p1": 3285.0, "p2": 3285.0})
     assert dict(zip(settled["period"], settled["cost"])) == pytest.approx({"p1": 65700.0, "p2": 65700.0})
@@ -580,7 +580,7 @@ def test_split_period_chain_period_cap(tmp_path):
     assert list(steps) == ["s1", "s2"]
     assert _costs(steps.values()) == pytest.approx([50.0, 100.0], rel=1e-9)
     assert [c for s in steps.values() for c in _coal(s)] == pytest.approx([1.0, 1.0, 0.0, 0.0], abs=1e-9)
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 annual cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
     assert settled["solve"].to_list() == ["s2"]
     assert settled["deviation"].to_list() == pytest.approx([1.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([20.0], abs=1e-7)
@@ -612,7 +612,7 @@ def test_split_period_chain_cumulative_cap(tmp_path, monkeypatch):
     assert _costs(steps.values()) == pytest.approx([50.0, 100.0], rel=1e-9)
     carried = totals["s1"][K.HANDOFF_CUMULATIVE_CO2].select("period", "value", "represented").rows()
     assert carried == [("p1", pytest.approx(2.0, abs=1e-9), pytest.approx(4380.0, rel=1e-9))]
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 cumulative cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "cumulative CO2 cap")
     assert settled.select("solve", "period").rows() == [("s2", "p1")]
     assert settled["deviation"].to_list() == pytest.approx([2190.0], rel=1e-9)
     assert settled["cost"].to_list() == pytest.approx([43800.0], rel=1e-9)

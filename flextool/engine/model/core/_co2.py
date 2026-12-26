@@ -584,12 +584,12 @@ def _co2_cumulative_fee_weight(b: _Build, rows: pl.DataFrame, limits: TotalLimit
     if "leaf" in lead:
         periods = join_aligned(periods, d.d_leaf.select("d", "leaf").unique(), on=["d", "leaf"], how="semi")
     if d.p_inflation_op is None:
-        raise ValueError("priced limits: a CO2 cumulative cap fee needs p_inflation_op")
+        raise ValueError("priced limits: a cumulative CO2 cap fee needs p_inflation_op")
     frame = join_aligned(periods, d.p_inflation_op.frame.select("d", infl="value"), on="d", how="left")
     missing = frame.filter(pl.col("infl").is_null())
     if missing.height > 0:
         raise ValueError("priced limits: no inflation_op for period(s) "
-                         f"{sorted(missing.get_column('d').cast(pl.Utf8).unique().to_list())} of a CO2 cumulative cap fee")
+                         f"{sorted(missing.get_column('d').cast(pl.Utf8).unique().to_list())} of a cumulative CO2 cap fee")
     bw = getattr(d, "pd_branch_weight", None)
     if bw is not None:
         frame = join_aligned(frame, bw.frame.select("d", bw="value"), on="d", how="left")

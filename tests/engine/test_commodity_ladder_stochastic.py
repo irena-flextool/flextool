@@ -738,7 +738,7 @@ def _weekly_wind() -> list:
 def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     """The market design of a rolling ``separate_dispatch`` solve (data version 88) with stages of one roll (horizon =
     jump = 168 h): its stochastic stage's roll is that of the design with single-solve stages over the same week: the
-    same scenario paths, and the same per-path cumulative tier cap and CO2 cumulative cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
+    same scenario paths, and the same per-path cumulative tier cap and cumulative CO2 cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
     forecasts.)  The wind of every branch is given as one series made at t0001 over the whole week (the fixture's
     series, joined), the only analysis time of the fan, which the realization rolls read too."""
     from tests.engine._lp_rows import row_bounds

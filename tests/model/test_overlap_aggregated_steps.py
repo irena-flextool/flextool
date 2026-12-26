@@ -85,7 +85,7 @@ def test_later_coarse_step_takes_the_hours_it_covers(tmp_path, monkeypatch):
     assert _coal(s2) == pytest.approx([1.0], abs=1e-9)   # one 2 h step at 1 MW
     carried = totals["s1"][K.HANDOFF_CUMULATIVE_CO2].select("period", "value", "represented").rows()
     assert carried == [("p1", pytest.approx(2.0, abs=1e-9), pytest.approx(2.0 * FACTOR, rel=1e-9))]
-    settled = _report(tmp_path).filter(pl.col("family") == "CO2 annual cap")
+    settled = _report(tmp_path).filter(pl.col("family") == "annual CO2 cap")
     assert settled["deviation"].to_list() == pytest.approx([3.0], abs=1e-9)
     assert settled["cost"].to_list() == pytest.approx([60.0], abs=1e-7)
     out = tmp_path / "out"

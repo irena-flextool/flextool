@@ -846,7 +846,7 @@ def _forecasts_only_without_storage(extra: tuple):
 
 def _period_carry_flex_data(cap_period: str) -> SimpleNamespace:
     """A FlexData stand-in with one fan (label ``p1``, forecasts ``p1_a`` / ``p1_b``), a finite annual ladder
-    tier and a CO2 annual cap, both on *cap_period*; every other family absent."""
+    tier and an annual CO2 cap, both on *cap_period*; every other family absent."""
     from polar_high import Param
 
     return SimpleNamespace(
@@ -860,12 +860,12 @@ def _period_carry_flex_data(cap_period: str) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(("cap_period", "families"), [
-    ("p1", ["annual commodity ladder", "CO2 annual cap"]),
-    ("p1_a", ["annual commodity ladder", "CO2 annual cap"]),
+    ("p1", ["annual commodity ladder", "annual CO2 cap"]),
+    ("p1_a", ["annual commodity ladder", "annual CO2 cap"]),
     ("p2", []),
 ])
 def test_committed_window_period_carries_only_on_the_fan_period(cap_period: str, families: list) -> None:
-    """An annual ladder tier or a CO2 annual cap continues from its own period's realized carry, so a committed
+    """An annual ladder tier or an annual CO2 cap continues from its own period's realized carry, so a committed
     window inside the fan of p1 leaves it undecided only when the cap is on p1 (its label or a forecast of it); a
     cap on another period p2 of the chain continues from a carry the window does not touch."""
     from flextool.engine.solve._realization import _untied_families
@@ -969,7 +969,7 @@ def test_rolling_forecasts_only_within_solve_stops(tmp_path_factory, fixture, na
     jump on its ``realized: yes`` branch, so a forecasts-only fan stops the run before any roll, whether the fan is
     only in a roll's look-ahead (``hedge_storage`` rolling, fan at t0004) or each roll commits its jump inside it
     (``1_week_rolling_wind`` with every branch a forecast; ``stoch_t0_commit`` rolling, horizon 2 / jump 1) and
-    whatever the committed families (storage, CO2 annual cap, annual ladder, units online).  Before,
+    whatever the committed families (storage, annual CO2 cap, annual ladder, units online).  Before,
     these ran a roll-start fan (and the committed-window checks stopped the ones that left a carry undecided)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
     tmp = tmp_path_factory.mktemp(f"w3_{name}")

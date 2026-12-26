@@ -45,8 +45,8 @@ PROFILE_LINE = "profile fee"
 #: The cost line of the settled fees of the CO2 caps (both families) and their report families
 #: (``engine.output._co2_fee_settlement``; this module does not import the engine).
 CO2_LINE = "CO2 fee"
-CO2_ANNUAL_CAP = "CO2 annual cap"
-CO2_CUMULATIVE_CAP = "CO2 cumulative cap"
+CO2_ANNUAL_CAP = "annual CO2 cap"
+CO2_CUMULATIVE_CAP = "cumulative CO2 cap"
 #: ``line -> (family, level)`` of the per-step cost lines and ``line -> ((family, level), ...)`` of the per-period
 #: ones (report rows ``family`` / ``level``).
 STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step"),
@@ -166,7 +166,7 @@ def flowgroup_fees(par, s, v, r, debug):
 
 
 def _annual_settled(frame: pd.DataFrame, family: str, par) -> pd.DataFrame:
-    """A settled table (index period) per year: a CO2 cumulative cap's rows (represented tonnes over the period's
+    """A settled table (index period) per year: a cumulative CO2 cap's rows (represented tonnes over the period's
     years) over years_represented, the other families' (the amount over the realized part of the period) over the
     period share."""
     if family == CO2_CUMULATIVE_CAP:

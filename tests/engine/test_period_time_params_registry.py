@@ -95,7 +95,7 @@ def test_count_is_135_split_44_dual_1_time_only_86_period_only_3_period_ladder_1
                 (cls, "life_extension_cost"), (cls, "life_extension_years")} <= period_only
     assert ("group", "capacity_margin_relative") in period_only
     assert ("unit__inputNode", "startup_energy") in period_only
-    # 3 period-only that also take a fee ladder: the flow-group cumulative-flow fees and the CO2 annual cap's fee
+    # 3 period-only that also take a fee ladder: the flow-group cumulative-flow fees and the annual CO2 cap's fee
     # (no time shape).
     period_ladder = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                      if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET}}
@@ -121,7 +121,7 @@ def test_facet_and_scalar_str_shapes_excluded():
         ("unit", "invest_method"),
         ("connection", "invest_method"),
         ("unit", "piecewise_linear_efficiency"),
-        # A constant or a tier ladder, no period or time map: the CO2 cumulative cap's fee (one row over all periods).
+        # A constant or a tier ladder, no period or time map: the cumulative CO2 cap's fee (one row over all periods).
         ("group", "fee_above_co2_max_cumulative"),
         # Constants (SCALAR only) and a scalar string: the age of existing capacity, its build year, the model's
         # start year and the rounding of an end of life.

@@ -4,14 +4,14 @@ A CO2 cap is carried over the rolls and solves of a run (``model/core/_co2``, th
 ``emit/_co2_accumulators``); each roll's objective prices the excess projected so far, the reported fee is settled
 from the realized tonnes after each solve that realizes steps:
 
-*co2_max_annual* (family ``CO2 annual cap``, per group and period): R the realized tonnes of the period so far (the
+*co2_max_annual* (family ``annual CO2 cap``, per group and period): R the realized tonnes of the period so far (the
 carrier the next solve gets), f = H / (complete period share · 8760) the share of its hours realized so far (H: the
 realized hours of earlier solves, ``cum_sim_hours``, plus this solve's realized steps; as the row's f_d_k with the
 horizon cut at the realized end).  The excess over the pro-rata cap, e = max(0, R / (share · f) − cap) in tCO2/a
 (the ladder's unit), is priced through the fee ladder and reported in tonnes over the realized part (scale share·f).
 The last solve that realizes steps of a period wins its rows.
 
-*co2_max_cumulative* (family ``CO2 cumulative cap``, per group): the realized represented tonnes of the run up to the end of each
+*co2_max_cumulative* (family ``cumulative CO2 cap``, per group): the realized represented tonnes of the run up to the end of each
 total's period (each weighted by the solve that realized it), against the part A* of that total that belongs to the time
 realized: A of the row (``core._co2``) with the reach of each period, f*_d, cut at the end of the solve's last realized
 step (``_period_reach.run_periods_reached``, *held*; a plan reaches nothing).  The excess is the largest one,
@@ -35,8 +35,8 @@ from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._axis_enums import keys_utf8
 
 #: The families of the CO2 caps' fees in the priced-limits report.
-CO2_ANNUAL_CAP = "CO2 annual cap"
-CO2_CUMULATIVE_CAP = "CO2 cumulative cap"
+CO2_ANNUAL_CAP = "annual CO2 cap"
+CO2_CUMULATIVE_CAP = "cumulative CO2 cap"
 
 
 def _param(param) -> "pl.DataFrame | None":

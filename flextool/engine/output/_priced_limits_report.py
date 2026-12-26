@@ -4,8 +4,8 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
 ``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
 
-    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "CO2 annual cap",
-               "CO2 cumulative cap")
+    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "annual CO2 cap",
+               "cumulative CO2 cap")
     entity     the limit's entity (the constraint, the flow group, the CO2 group; a profile row's entity, node and
                profile joined by ENTITY_SEPARATOR)
     side       above / below
@@ -443,7 +443,7 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
             # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
             # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
-            # A limit over the whole run (the CO2 cumulative cap): every realized period's rows, from a solve that
+            # A limit over the whole run (the cumulative CO2 cap): every realized period's rows, from a solve that
             # realizes steps (the last one wins them all).
             report.filter(kind == SETTLED_RUN) if dispatch.height > 0 else report.clear(),
         ], how="vertical_relaxed")
