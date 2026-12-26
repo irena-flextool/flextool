@@ -51,7 +51,6 @@ _INVEST_NAMES = (
     "non_anticipativity_divest_n", "non_anticipativity_divest_p",
     "non_anticipativity_invest_n", "non_anticipativity_invest_p",
     # the energy / flow ties of built-in storages (model/_storage_ties.py)
-    *(f"storage_profiles_reserve_{ud}{coarse}" for ud in ("up", "down") for coarse in ("", "_coarse")),
     "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",
     # rows of invest and capacity terms only (core._user_constraints._eq_user_constraints)
     "process_constraint_equal_period", "process_constraint_less_than_period",
@@ -151,6 +150,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "reserve_storage_down_headroom_coarse", "reserve_storage_up_floor", "reserve_storage_up_floor_coarse",
     "reserve_total_upper", "rp_block_max_state", "rp_block_state_max", "rp_block_state_min",
     "stateConstantCoarse_eq", "stateConstantWithinBlock_eq", "storage_split_path_end", "storage_follow_quantity_floor",
+    *(f"storage_profiles_reserve_{ud}{coarse}" for ud in ("up", "down") for coarse in ("", "_coarse")),
     "storage_balance_window", "storage_balance_window_group",
     "maxWindow_flow", "minWindow_flow", "process_constraint_equal_window_total",
     "process_constraint_less_than_window_total", "process_constraint_greater_than_window_total",

@@ -323,6 +323,7 @@
  "tests/engine/test_existing_whole_units_warning.py": 15.1,
  "tests/engine/test_extension_lp_identity.py": 46.9,
  "tests/engine/test_failures_stop_the_run.py": 60.0,
+ "tests/engine/test_fixed_profile_reserve.py": 130.0,
  "tests/engine/test_flex_2day_stochastic_dispatch_full_storage.py": 1.1,
  "tests/engine/test_flex_2day_stochastic_dispatch_no_storage.py": 4.5,
  "tests/engine/test_flex_base.py": 0.8,
