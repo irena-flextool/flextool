@@ -97,6 +97,9 @@ per period too.  No value changes; for what changes in the results, see the firs
   the entity was in the model of FlexTool 4.7 and went out of it.  It now gets an active entity alternative there, unless
   its own entity alternatives kept it out.  In a database that is already upgraded, set the entity active in that
   alternative yourself.
+- **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the
+  documentation offers, stopped every run with "shapes … are not all in its PARAM_ALLOWED_SHAPES entry".  A constant fee
+  was not affected.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
 - **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does

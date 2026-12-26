@@ -20,7 +20,8 @@ hand:
    20 CUR (the roll deviations sum to 4.75 t).
 3. ``co2_max_total`` 4380 t (represented: the period's annual tonnes times its 1 year): the same as case 1 (the
    total's excess spread over its one period, inflation_op / years_represented = 1): fee 20 → 80, settled 4380
-   represented tonnes / 87 600 CUR; fee 50 → 100.
+   represented tonnes / 87 600 CUR; fee 50 → 100.  Ladder 5 up to 2190 t (1 t), then 50: a third tonne
+   pays 5 < 30, a fourth would pay 50: coal 3 MWh, clean 1: 30 + 40 + 5 = 75; settled 2190 t / 10 950 CUR, tier2 0.
 4. Ladder on case 1: tier1 (0, 2190 t/a) + tier2 (50, inf).  The dead band allows 2190 t/a more (1 t): coal 3 MWh,
    clean 1 MWh: 30 + 40 = 70; settled tier1 1 t / 0, tier2 0 t.  Only tier1 (beyond it hard): 70.
 5. Nested ``cap_from_upper_level``: ``up`` (single solve over the period, the fee 20, cap 4380 t/a) plans coal
@@ -246,6 +247,15 @@ def test_total_cap_with_a_fee(tmp_path, fee, cost):
     assert settled.select("entity", "tier", "level", "period").rows() == [("co2g", "1", "settled", "p1")]
     assert settled["deviation"].to_list() == pytest.approx([excess], abs=1e-6)
     assert settled["cost"].to_list() == pytest.approx([excess * fee], abs=1e-5)
+
+
+def test_total_cap_with_a_fee_ladder(tmp_path):
+    steps = _run(_spec(caps=[("co2_max_total", b64(4380.0)),
+                             ("fee_above_co2_max_total", ladder([("tier1", 5.0, 2190.0), ("tier2", 50.0, None)]))]), tmp_path)
+    assert _costs(steps) == pytest.approx([75.0], rel=1e-9)
+    settled = _report(tmp_path).filter(pl.col("family") == "CO2 total cap").sort("tier")
+    assert settled["deviation"].to_list() == pytest.approx([2190.0, 0.0], abs=1e-6)
+    assert settled["cost"].to_list() == pytest.approx([10950.0, 0.0], abs=1e-5)
 
 
 def test_total_cap_results(tmp_path):

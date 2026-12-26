@@ -197,7 +197,9 @@ def resolve_ladder_param(
         view = _view_without(source, entity_class, parameter_name, ladders, "ladder_numbers")
         numbers = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter)
     view = _view_without(source, entity_class, parameter_name, others, "ladder_tiers") if others else source
-    return numbers, resolve_facet_groups(view, entity_class, parameter_name, shapes=_FACET_SHAPES)
+    # A parameter without a period level (fee_above_co2_max_total) takes the ladder without periods only.
+    return numbers, resolve_facet_groups(view, entity_class, parameter_name,
+                                         shapes=_FACET_SHAPES & PARAM_ALLOWED_SHAPES[key])
 
 
 # ---------------------------------------------------------------------------
