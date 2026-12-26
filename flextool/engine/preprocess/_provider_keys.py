@@ -77,6 +77,10 @@ SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
 # length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Header-only for a
 # sub-solve without such a period (written for every sub-solve, the level Provider is shared).
 SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
+# (solve, period, hours, own) each complete solve of the run and the periods it holds, in the order of the solve, with
+# the hours it realizes of each (0 when it only sees the period); own: the sub-solve's complete solve
+# (_realized_overlap.run_period_hours; read by _ladder_periods).  Written for every sub-solve.
+SOLVE_DATA_RUN_PERIOD_HOURS = "solve_data/run_period_hours"
 # (period, step, hour, duration, calendar, piece_start, piece_end) where each step of the sub-solve lies in time, the
 # base of the time windows (solve._run_model._step_clock; read by model/_windows.py).  Written for every sub-solve.
 SOLVE_DATA_STEP_CLOCK = "solve_data/step_clock"

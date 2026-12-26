@@ -20,7 +20,6 @@ from polar_high.engine import Expr
 
 from flextool.engine.model._common import (
     _has_rows, _period_branch_pairs, branch_periods_inherit, d_period_path, leaf_rows, on_paths, path_rows,
-    split_period_share, split_represented,
 )
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -65,9 +64,10 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
 
     Every value is None when no commodity has a ladder.  Frames are read through ``provider``; ``inp_dir``
     / ``sd_dir`` are accepted for the loaders' uniform call.  Tier labels ``i`` are Utf8 everywhere.
-    The forecast branch periods of a stochastic solve get their ladder later, in inherit_branch_periods, and the
-    tiers that a period does not list leave the sets in drop_unlisted_tiers (both called by load_flextool once every
-    producer of the ladder Params has run).
+    Three steps follow in load_flextool, once every producer of the ladder Params has run: over_run_periods spreads a
+    cumulative ladder without a period (null d here) over the periods of the run, inherit_branch_periods gives the
+    forecast branch periods of a stochastic solve their ladder, and drop_unlisted_tiers takes the tiers that a period
+    does not list from the sets.
     p_commodity_unitsize holds the authored values (direct-parameter pass); _commodity_unitsize_param fills 1.0
     for each ladder commodity without one.
     """
@@ -90,7 +90,6 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
         p_f_d_k=None,
         p_ladder_cum_realized_mwh=None,
         p_ladder_cum_realized_represented=None,
-        ladder_run_periods=None,
     )
 
     cwl = _provider_column(provider, "solve_data/commodity_with_ladder", "commodity", "c")
@@ -143,18 +142,16 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
         p_ann_quantity = Param(("c", "i", "d"),
                                ann.select("c", "i", "d", value=pl.col("quantity").cast(pl.Float64)))
 
-    # ── Cumulative price / quantity (c, i, d), over the periods of the run ──
-    from flextool.engine.preprocess._co2_carry import run_periods_reached
-    run_periods = run_periods_reached(Path(sd_dir), provider=provider)
+    # ── Cumulative price / quantity (c, i, d); d is null for a ladder without periods until over_run_periods ──
     p_cum_price = None
     p_cum_quantity = None
     cum = _provider_get(provider, "input/commodity_ladder_cumulative", nonempty=True)
     if cum is not None:
         cum = (cum.rename({"commodity": "c", "tier": "i", "period": "d"})
-               .with_columns(pl.col("i").cast(pl.Utf8), pl.col("price").cast(pl.Float64, strict=False),
-                             pl.col("quantity").cast(pl.Float64)))
-        p_cum_price, p_cum_quantity = cumulative_ladder_params(
-            cum.select("c", "i", "d", value="price"), cum.select("c", "i", "d", value="quantity"), run_periods)
+               .with_columns(pl.col("i").cast(pl.Utf8)))
+        p_cum_price, p_cum_quantity = (
+            Param(("c", "i", "d"), cum.select("c", "i", "d", value=pl.col(facet).cast(pl.Float64, strict=False)))
+            for facet in ("price", "quantity"))
 
     # f_d_k[d]: share of period d simulated by the end of this solve (1 for a single solve).  The derived
     # pass also produces it; fixtures that skip that pass rely on this read.  The value column is Utf8.
@@ -189,29 +186,49 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
         p_f_d_k=p_f_d_k,
         p_ladder_cum_realized_mwh=p_realized,
         p_ladder_cum_realized_represented=p_realized_represented,
-        ladder_run_periods=run_periods,
     )
 
 
-def cumulative_ladder_params(price: pl.DataFrame, quantity: "pl.DataFrame | None",
-                             run_periods: "pl.DataFrame | None") -> "tuple[Param, Param | None]":
-    """``(p_ladder_cum_price, p_ladder_cum_quantity)``, both ``(c, i, d)``, of the cumulative ladder rows *price* and
-    *quantity* ``[c, i, d, value]``.
+def over_run_periods(flex_data, sd: Path, provider) -> None:
+    """The cumulative ladders over the periods of the run: ladder_run_periods and ladder_period_order, and p_ladder_cum_price
+    / p_ladder_cum_quantity ``(c, i, d)`` of the commodities whose price_method selects them.
 
     A ladder per period gives tier i's price in period d and its total up to the end of d (rows of a period that the
-    run does not solve stay and have no effect).  A ladder without a period (null d) has one price, for every period of
-    the run (*run_periods*, ``ladder_run_periods``), and one quantity for all of them: a total at the last one."""
-    if run_periods is None or run_periods.height == 0:
+    run does not solve stay and have no effect).  A ladder without a period has one price, for every period of the run,
+    and one quantity for all of them: a total at the last one.  The order of the periods is that of time
+    (``_ladder_periods.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
+    from flextool.engine.preprocess._ladder_periods import period_order, run_periods_reached, solve_periods
+
+    selected = getattr(flex_data, "commodity_with_ladder_cumulative", None)
+    price, quantity = flex_data.p_ladder_cum_price, flex_data.p_ladder_cum_quantity
+    flex_data.p_ladder_cum_price = flex_data.p_ladder_cum_quantity = None
+    if not _has_rows(selected) or price is None:
+        return
+    flex_data.ladder_run_periods = run = run_periods_reached(sd, provider=provider)
+    if run is None or run.height == 0:
         raise ValueError("_commodity_ladder: a cumulative price ladder needs the periods of the run "
-                         "(_co2_carry.run_periods_reached).")
+                         "(_ladder_periods.run_periods_reached).")
+    commodities = selected["c"].cast(pl.Utf8).to_list()
+    price = price.frame.filter(pl.col("c").is_in(commodities))
+    solves, order = solve_periods(provider), {}
+    for c in commodities:
+        listed = price.filter((pl.col("c") == c) & pl.col("d").is_not_null())["d"].cast(pl.Utf8)
+        order[c] = period_order(run["d"].to_list(), solves, listed.unique(maintain_order=True).to_list())
     keys = ("c", "i", "d")
-    every = run_periods.select(pl.col("d").cast(pl.Utf8))
-    p_price = Param(keys, pl.concat([
-        price.filter(pl.col("d").is_not_null()).select(*keys, "value"),
-        price.filter(pl.col("d").is_null()).drop("d").join(every, how="cross").select(*keys, "value")]))
-    if quantity is None or quantity.height == 0:
-        return p_price, None
-    return p_price, Param(keys, quantity.select("c", "i", pl.col("d").fill_null(every["d"][-1]), "value"))
+    periods = pl.DataFrame([(c, d) for c in commodities for d in order[c]], schema={"c": pl.Utf8, "d": pl.Utf8}, orient="row")
+    flex_data.ladder_period_order = periods
+
+    def over(rows: pl.DataFrame, of_all: pl.DataFrame) -> Param:
+        """*rows* with each one without a period repeated for the periods *of_all* ``[c, d]`` of its commodity."""
+        own = rows.filter(pl.col("d").is_not_null()).select(*keys, "value")
+        left, right = align_join_dtypes(rows.filter(pl.col("d").is_null()).drop("d"), of_all, ["c"])
+        spread = left.join(right, on="c", how="inner", maintain_order="left_right").select(*keys, "value")
+        return Param(keys, pl.concat([own, spread.cast({k: own.schema[k] for k in keys})]))
+
+    flex_data.p_ladder_cum_price = over(price, periods)
+    if quantity is not None:
+        flex_data.p_ladder_cum_quantity = over(quantity.frame.filter(pl.col("c").is_in(commodities)),
+                                               periods.group_by("c", maintain_order=True).last())
 
 
 def inherit_branch_periods(flex_data, provider) -> None:
@@ -303,6 +320,7 @@ def add_constraints(b: _Build) -> None:
     _eq_ladder_balance(b)
     _eq_tier_cap_annual(b)
     _eq_tier_cap_cumulative(b)
+    _eq_tier_cap_finished_period(b)
 
 
 def _eq_ladder_balance(b: _Build) -> None:
@@ -426,49 +444,62 @@ def _eq_tier_cap_annual(b: _Build) -> None:
     )
 
 
-def _represented_weights(d, periods: "list[str]") -> dict[str, float]:
-    """``{d: w[d]}``, w[d] = years_represented[d] / period_share[d]: the MWh of real years that one MWh of the period's
-    solved steps stands for, as ``co2_max_total`` weighs emissions (a period that earlier solves realized and this
-    solve only sees: over all its hours known so far, ``split_period_share``).  A forecast branch period has its
-    period's share and years unless it has its own."""
-    def values(frame: pl.DataFrame, value: str) -> dict[str, float]:
-        rows = branch_periods_inherit(d, frame, ()).select(pl.col("d").cast(pl.Utf8), pl.col(value).cast(pl.Float64))
-        return dict(rows.iter_rows())
+def _branch_anchors(d) -> dict[str, str]:
+    """``{forecast branch period: its period}``."""
+    pairs = _period_branch_pairs(d)
+    return dict(pairs.select(pl.col("br", "anchor").cast(pl.Utf8)).iter_rows()) if pairs is not None else {}
 
-    share = values(d.p_period_share.frame.select("d", "value"), "value")
-    if (split := split_period_share(d)) is not None:
-        share.update(values(split, "share"))
+
+def _represented_weights(d, periods: "list[str]") -> dict[str, float]:
+    """``{d: years_represented[d] / period_share[d]}``: the MWh of real years that one MWh of the period's solved steps
+    stands for, as ``co2_max_total`` weighs emissions.  A forecast branch period has its period's share and years unless
+    it has its own."""
+    def values(param) -> dict[str, float]:
+        rows = branch_periods_inherit(d, param.frame.select("d", "value"), ())
+        return dict(rows.select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows())
+
+    share = values(d.p_period_share)
     years = getattr(d, "p_years_represented_d", None)
-    years = values(years.frame.select("d", "value"), "value") if years is not None else {}
+    years = values(years) if years is not None else {}
     return {p: years.get(p, 1.0) / share[p] for p in periods}
+
+
+def _finite_totals(d) -> dict[tuple[str, str], dict[str, float]]:
+    """``{(c, i): {period: Q[c, i, d]}}``: the finite totals of the tiers bought in this solve."""
+    out: dict[tuple[str, str], dict[str, float]] = {}
+    if not (_has_rows(d.ci_ladder_cumulative) and _has_rows(d.cndi_ladder_cum)) or d.p_ladder_cum_quantity is None:
+        return out
+    rows = d.p_ladder_cum_quantity.frame.select(pl.col("c", "i", "d").cast(pl.Utf8), "value").sort("c", "i", "d")
+    tiers = set(d.ci_ladder_cumulative.select(pl.col("c", "i").cast(pl.Utf8)).iter_rows())
+    for c, i, period, total in rows.iter_rows():
+        if total < _INF_SENTINEL and (c, i) in tiers:
+            out.setdefault((c, i), {})[period] = total
+    return out
 
 
 def _represented_purchases(d) -> dict[tuple[str, str], dict[str, float]]:
     """``{(c, i): {period: R[c, i, d]}}``: what the earlier solves of the run bought, in the MWh it stands for (the
-    weight of the solve that realized it, or this solve's for a period it sees again)."""
-    if d.p_ladder_cum_realized_represented is None:
-        return {}
-    rows = d.p_ladder_cum_realized_represented.frame
-    if (split := split_period_share(d)) is not None:
-        rows = split_represented(rows, d.p_ladder_cum_realized_mwh.frame, split, d, keys=("c", "i"))
+    weight of the solve that realized it)."""
     out: dict[tuple[str, str], dict[str, float]] = {}
-    for c, i, period, value in rows.select(pl.col("c", "i", "d").cast(pl.Utf8), "value").iter_rows():
-        out.setdefault((c, i), {})[period] = value
+    if d.p_ladder_cum_realized_represented is not None:
+        rows = d.p_ladder_cum_realized_represented.frame.select(pl.col("c", "i", "d").cast(pl.Utf8), "value")
+        for c, i, period, value in rows.iter_rows():
+            out.setdefault((c, i), {})[period] = value
     return out
 
 
-def _remaining_totals(limits: "list[tuple[int, float]]", run: pl.DataFrame, bought: "dict[str, float]",
-                      held: "set[int]") -> dict[int, float]:
+def _remaining_totals(limits: "list[tuple[int, float]]", periods: "list[str]", years: "dict[str, float]",
+                      reached: "dict[str, float]", bought: "dict[str, float]", held: "set[int]") -> dict[int, float]:
     """``{k: max(0, A_k − Σ_{d ≤ k} R[d])}`` of one tier, for the positions k of its totals that get a row in this
-    solve (the EQ. header of :func:`_eq_tier_cap_cumulative`).  *limits* ``(k, Q_k)`` in run order; *run*
-    ``ladder_run_periods``; *bought* ``{period: R}``; *held*: the positions of the periods this solve holds."""
-    periods, years, reached = (run[col].to_list() for col in ("d", "years", "reached"))
+    solve (the EQ. header of :func:`_eq_tier_cap_cumulative`).  *periods*: those of the run in the order of the
+    ladder; *limits* ``(k, Q_k)`` in that order; *bought* ``{period: R}``; *held*: the positions of the periods in which
+    this solve's purchases count."""
     out: dict[int, float] = {}
     allowed, previous, start = 0.0, 0.0, 0
     for k, total in limits:
         stretch = range(start, k + 1)
-        length = sum(years[j] for j in stretch)
-        share = sum(years[j] * reached[j] for j in stretch) / length if length > 0.0 else 1.0
+        length = sum(years[periods[j]] for j in stretch)
+        share = sum(years[periods[j]] * reached[periods[j]] for j in stretch) / length if length > 0.0 else 1.0
         allowed += (total - previous) * share
         if min(held) <= k and any(j in held or periods[j] in bought for j in stretch):
             out[k] = max(0.0, allowed - sum(bought.get(periods[j], 0.0) for j in range(k + 1)))
@@ -480,39 +511,34 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     """ladder_tier_cap_cumulative_roll[_path]: purchase per tier from the start of the run up to the end of a period,
     in the MWh it stands for, up to the tier's total; one row per scenario path under recourse."""
     d = b.d
-    if (not _has_rows(d.ci_ladder_cumulative) or d.p_ladder_cum_quantity is None
-            or not _has_rows(d.cndi_ladder_cum)):
+    if not (totals := _finite_totals(d)):
         return
-
-    def utf8(frame: pl.DataFrame, *cols: str) -> pl.DataFrame:
-        return frame.select(pl.col(*cols).cast(pl.Utf8), *(c for c in frame.columns if c == "value"))
-
-    totals: dict[tuple[str, str], dict[str, float]] = {}
-    for c, i, period, total in (utf8(d.p_ladder_cum_quantity.frame, "c", "i", "d")
-                                .filter(pl.col("value") < _INF_SENTINEL)
-                                .join(utf8(d.ci_ladder_cumulative, "c", "i"), on=["c", "i"], how="semi")
-                                .sort("c", "i", "d").iter_rows()):
-        totals.setdefault((c, i), {})[period] = total
-    if not totals:
+    order: dict[str, list[str]] = {}
+    for c, period in d.ladder_period_order.select(pl.col("c", "d").cast(pl.Utf8)).iter_rows():
+        order.setdefault(c, []).append(period)
+    position = {c: {p: k for k, p in enumerate(periods)} for c, periods in order.items()}
+    years, reached = (dict(d.ladder_run_periods.select(pl.col("d").cast(pl.Utf8), col).iter_rows())
+                      for col in ("years", "reached"))
+    anchor = _branch_anchors(d)
+    sold = d.cndi_ladder_cum.select(pl.col("c", "i", "d").cast(pl.Utf8)).unique().sort("c", "i", "d")
+    left = dict(d.ladder_run_periods.select(pl.col("d").cast(pl.Utf8), "weight").iter_rows())
+    weight = {p: w * left[anchor.get(p, p)] for p, w in _represented_weights(d, sorted(set(sold["d"]))).items()}
+    # A purchase in a period of weight 0 counts nothing: no term.
+    weight = {p: w for p, w in weight.items() if w > 0.0}
+    if not weight:
         return
-    run = d.ladder_run_periods
-    position = {p: k for k, p in enumerate(run["d"].cast(pl.Utf8).to_list())}
-    pairs = _period_branch_pairs(d)
-    anchor = dict(pairs.select(pl.col("br", "anchor").cast(pl.Utf8)).iter_rows()) if pairs is not None else {}
-    sold = utf8(d.cndi_ladder_cum, "c", "i", "d").unique().sort("c", "i", "d")
-    periods = sorted(set(sold["d"].to_list()))
-    weight = _represented_weights(d, periods)
     largest = max(weight.values())
-    if largest <= 0.0:
-        return
 
     # ─── EQ. ─── ladder_tier_cap_cumulative_roll[_path] ──────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{n, d ≤ D (, d ∈ leaf)} (w[d] / W) · v_trade[c,n,d,i] · commodity_unitsize[c]
     #   ≤ max(0, A[c,i,D] − Σ_{d ≤ D} R[c,i,d]) / W
-    #   ∀ (c,i,D) with a finite total Q[c,i,D] (quantity_cum) whose stretch holds a period of this solve, or a later
-    #     one in which an earlier solve bought (, leaf ∈ d_leaf when v_trade spans >1 leaf)
-    #   w[d] = years_represented[d] / period_share[d];  W = max w[d] over the solve's periods (no rows when it is 0)
+    #   ∀ (c,i,D) with a finite total Q[c,i,D] (quantity_cum) whose stretch holds a period of this solve with w > 0, or
+    #     a later one in which an earlier solve bought (, leaf ∈ d_leaf when v_trade spans >1 leaf)
+    #   w[d] = years_represented[d] / period_share[d] · weight[d];  W = max w[d] over the solve's periods (no rows when
+    #     it is 0);  weight[d] = 1, but for a period that this solve does not realize and that earlier solves realized
+    #     hours of: the hours still to be realized over the solve's own hours of it, as shares of the period; 0 when
+    #     none are left (ladder_run_periods)
     #   A[c,i,D_k] = Σ_{j ≤ k} (Q[c,i,D_j] − Q[c,i,D_{j−1}]) · F_j;  the stretch j: the periods after D_{j−1} up to D_j
     #   F_j = Σ_{d ∈ stretch j} years[d] · reached[d] / Σ_{d ∈ stretch j} years[d]     (1 when the years add up to 0)
     #     over the periods of the run (ladder_run_periods), whether or not this solve holds them
@@ -521,7 +547,12 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     # of each period, one number for the whole run stands at the last period that the run solves.  A purchase counts for
     # the time it stands for, as emissions do in co2_max_total: the MWh of the solved steps scaled up to the whole year
     # and to the years the period represents (w).  W only scales the row; with one period the coefficients are the unit
-    # sizes.  The order "≤" of the periods is that of the run; a forecast branch period stands where its period does.
+    # sizes.  The order "≤" of the periods is that of time, per commodity (ladder_period_order): the order inside the
+    # solves, then that of the ladder's own periods, then that of the run; a forecast branch period stands where its
+    # period does.
+    # What earlier solves realized counts in full, with the weight it was bought at (R).  Hours of it that this solve
+    # holds again are only planned: their purchase is not realized a second time, so it uses nothing (weight; its own
+    # limit is ladder_tier_cap_finished_period).
     # A solve that does not reach every period of the run (a roll, a nested solve, one solve of a sequence) may use the
     # part of the total that belongs to the time reached so far, by the years the periods represent (A), less what
     # earlier solves realized (R), so what they left unused moves on.  A grows with the time reached and earlier
@@ -539,8 +570,6 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
                 f"_commodity_ladder: the realized purchases of commodity {c!r}, tier {i!r} have no years_represented / "
                 "period_share weighted value ('represented' of the carrier cumulative_commodity); the remaining total "
                 "cannot be computed.")
-    names = list(position)
-    held = {position[anchor.get(p, p)] for p in periods}
     d_leaf = getattr(d, "d_leaf", None)
     paths: dict[str, set[str]] = {}
     if _has_rows(d_leaf):
@@ -549,9 +578,11 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
                 paths.setdefault(leaf, set()).add(p)
     # {(c, i, D, leaf): right-hand side}, by the totals of the path's own branch periods.
     remaining: dict[tuple[str, str, str, str], float] = {}
-    for leaf, on_path in sorted(paths.items() or {"": set(periods)}.items()):
-        label = {position[anchor[p]]: p for p in on_path if p in anchor}
+    for leaf, on_path in sorted(paths.items() or {"": set(weight)}.items()):
         for (c, i), tier in totals.items():
+            names = order[c]
+            held = {position[c][anchor.get(p, p)] for p in weight}
+            label = {position[c][anchor[p]]: p for p in on_path if p in anchor}
             limits = [(k, tier[key]) for k, p in enumerate(names) if (key := label.get(k, p)) in tier]
             for (k0, q0), (k1, q1) in zip(limits, limits[1:]):
                 if q1 < q0:
@@ -560,13 +591,14 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
                         f"{q0:g} ({label.get(k0, names[k0])}) to {q1:g} ({label.get(k1, names[k1])}). A quantity per "
                         "period is the total from the start of the model to the end of that period, so it cannot fall. "
                         "For a quantity per year use price_ladder_annual.")
-            for k, left in _remaining_totals(limits, run, bought.get((c, i), {}), held).items():
+            for k, left in _remaining_totals(limits, names, years, reached, bought.get((c, i), {}), held).items():
                 remaining[c, i, names[k], leaf] = left / largest
     sold_in: dict[tuple[str, str], list[str]] = {}
     for c, i, p in sold.iter_rows():
-        sold_in.setdefault((c, i), []).append(p)
+        if p in weight:
+            sold_in.setdefault((c, i), []).append(p)
     terms = [(c, i, last, p) for c, i, last in dict.fromkeys(key[:3] for key in remaining)
-             for p in sold_in.get((c, i), ()) if position[anchor.get(p, p)] <= position[last]]
+             for p in sold_in.get((c, i), ()) if position[c][anchor.get(p, p)] <= position[c][last]]
     if not terms:
         return
     schema = b.v_trade.frame.schema
@@ -574,7 +606,7 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
     cast = [pl.col("c").cast(schema["c"]), pl.col("i").cast(schema["i"]), pl.col("d_last").cast(schema["d"])]
     cells = pl.DataFrame(terms, schema=[*dims, "d"], orient="row").with_columns(*cast, pl.col("d").cast(schema["d"]))
     is_path, over, mask = leaf_rows(cells, tuple(dims), b.v_trade, d_leaf)
-    if is_path and (lost := set(periods) - set().union(*paths.values())):
+    if is_path and (lost := set(weight) - set().union(*paths.values())):
         raise ValueError(f"_commodity_ladder: period(s) {sorted(lost)} of the solve lie on no scenario path (d_leaf); "
                          "the lineage frames are incomplete.")
     cap = pl.DataFrame([(*key, left) for key, left in remaining.items()], schema=[*dims, "leaf", "value"],
@@ -595,6 +627,44 @@ def _eq_tier_cap_cumulative(b: _Build) -> None:
         lhs_terms = {"trade": Sum(b.v_trade * _commodity_unitsize_param(d) * Param((*dims, "d"), cells),
                                   over=("n", "d"))},
         rhs_terms = {"cap": Param(tuple(dims), cap.select(*dims, "value"))},
+    )
+
+
+def _eq_tier_cap_finished_period(b: _Build) -> None:
+    """ladder_tier_cap_finished_period: what a solve plans again in a period that earlier solves have finished, up to what
+    they bought there."""
+    d = b.d
+    if not (totals := _finite_totals(d)):
+        return
+    finished = set(d.ladder_run_periods.filter(pl.col("weight") == 0.0)["d"].cast(pl.Utf8).to_list())
+    anchor = _branch_anchors(d)
+    cells = [(c, i, p) for c, i, p in d.cndi_ladder_cum.select(pl.col("c", "i", "d").cast(pl.Utf8)).unique().iter_rows()
+             if (c, i) in totals and anchor.get(p, p) in finished]
+    weight = _represented_weights(d, sorted({p for _c, _i, p in cells}))
+    bought = _represented_purchases(d)
+
+    # ─── EQ. ─── ladder_tier_cap_finished_period ─────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # Σ_n v_trade[c,n,d,i] · commodity_unitsize[c]  ≤  R[c,i,α(d)] / w[d]
+    #   ∀ (c,i,d) of a tier with a finite total, d a period of this solve whose hours earlier solves have all realized
+    #     (weight 0 in ladder_run_periods) and w[d] > 0
+    #   R, w as in ladder_tier_cap_cumulative_roll, w without weight[d];  α(d) = the period of a forecast branch period
+    # A solve that holds a finished period again plans it anew, and nothing of that plan is realized.  Its purchases use
+    # no quota there (ladder_tier_cap_cumulative_roll), so this row keeps them to what was bought: more would reach the
+    # periods that the solve does realize through a storage, and the total would be exceeded in effect.  What earlier
+    # solves realized in the period stays feasible.
+    rows = [(c, i, p, bought.get((c, i), {}).get(anchor.get(p, p), 0.0) / weight[p]) for c, i, p in cells if weight[p] > 0.0]
+    if not rows:
+        return
+    schema = b.v_trade.frame.schema
+    cap = pl.DataFrame(rows, schema=["c", "i", "d", "value"], orient="row").with_columns(
+        pl.col(k).cast(schema[k]) for k in ("c", "i", "d")).sort("c", "i", "d")
+    b.m.add_cstr(
+        "ladder_tier_cap_finished_period",
+        over      = cap.select("c", "i", "d"),
+        sense     = "<=",
+        lhs_terms = {"trade": Sum(Where(b.v_trade * _commodity_unitsize_param(d), cap.select("c", "i", "d")), over=("n",))},
+        rhs_terms = {"cap": Param(("c", "i", "d"), cap)},
     )
 
 

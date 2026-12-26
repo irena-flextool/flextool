@@ -321,22 +321,48 @@ def split_period_hours(
     sibling that took its parent's steps) is not split; nor is a period in a solve that sees it but realizes none of
     it (an investment sample before the dispatch solve): its own hours stand for the period.
     """
-    hours: dict[str, float] = {}
-    solves_of: dict[str, set[str]] = {}
+    by_solve = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve)
+    out: dict[str, dict[str, float]] = {}
+    for period in dict.fromkeys(p for periods in by_solve.values() for p in periods):
+        solves = [cs for cs, periods in by_solve.items() if period in periods]
+        for cs in solves if len(solves) > 1 else ():
+            out.setdefault(cs, {})[period] = sum(by_solve[other][period] for other in solves)
+    return out
+
+
+def realized_period_hours(
+    realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+    complete_solve: Mapping[str, str],
+    realized_periods_by_solve: Mapping[str, Collection[str]],
+) -> dict[str, dict[str, float]]:
+    """``{complete solve: {period: hours}}``: the hours (``entry.duration``) that each complete solve realizes of each
+    period, of the resolved lists (:func:`resolve_realized_dispatch_overlap`)."""
+    out: dict[str, dict[str, float]] = {}
     for solve, time_list in realized_time_lists.items():
         realized = realized_periods_by_solve.get(solve, ())
         for period, entries in time_list.items():
-            if period not in realized or not entries:
-                continue
-            hours[period] = hours.get(period, 0.0) + sum(float(entry.duration) for entry in entries)
-            solves_of.setdefault(period, set()).add(complete_solve.get(solve, solve))
-    out: dict[str, dict[str, float]] = {}
-    for period, solves in solves_of.items():
-        if len(solves) < 2:
-            continue
-        for cs in solves:
-            out.setdefault(cs, {})[period] = hours[period]
+            if period in realized and entries:
+                of_solve = out.setdefault(complete_solve.get(solve, solve), {})
+                of_solve[period] = of_solve.get(period, 0.0) + sum(float(entry.duration) for entry in entries)
     return out
+
+
+def run_period_hours(
+    all_solves: Sequence[str],
+    sub_solve_periods: Mapping[str, Iterable[str]],
+    realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+    complete_solve: Mapping[str, str],
+    realized_periods_by_solve: Mapping[str, Collection[str]],
+) -> list[tuple[str, str, float]]:
+    """``(complete solve, period, hours)`` for every period that a complete solve holds, look-ahead included, in the
+    order of the solve; *hours*: what it realizes of the period (:func:`realized_period_hours`), 0 when it only sees
+    it.  *sub_solve_periods*: the periods of each sub-solve before the stochastic pass names them by forecast."""
+    hours = realized_period_hours(realized_time_lists, complete_solve, realized_periods_by_solve)
+    held: dict[str, dict[str, None]] = {}
+    for solve in all_solves:
+        held.setdefault(complete_solve.get(solve, solve), {}).update(
+            dict.fromkeys(str(p) for p in sub_solve_periods.get(solve, ())))
+    return [(cs, period, hours.get(cs, {}).get(period, 0.0)) for cs, periods in held.items() for period in periods]
 
 
 # ---------------------------------------------------------------------------

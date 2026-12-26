@@ -741,6 +741,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # (legacy vs "_path"), so the literal-grep test cannot see it.  Registered EXACTLY, same reason
     # as the entity/group total-cap _path families.
     "ladder_tier_cap_cumulative_roll_path": CstrFamily(QuantityType.ENERGY),
+    # flextool/engine/model/_commodity_ladder.py _eq_tier_cap_finished_period
+    "ladder_tier_cap_finished_period": CstrFamily(QuantityType.ENERGY),
 
     # ── Non-anticipativity (cross-branch equality).  RHS = 0; skip.
     # flextool/engine/model/_non_anticipativity.py:add_dispatch_constraints

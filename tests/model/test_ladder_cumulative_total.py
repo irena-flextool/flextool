@@ -28,10 +28,20 @@ The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade``
   lists p1.
 * ``s1`` {p1, p2, p3} that realizes p1, then ``s2`` {p2} and ``s3`` {p3}; p3 is 2 h, 3 years, ``clean`` 25.  s1 reaches
   everything: p1 4 MWh (17 520), p2 1/3.  s2: 5 of 8 years, 13 687.5 − 17 520 < 0: nothing.  s3: 21 900 − 17 520 → 1/3.
-* ``s1`` and ``s2`` both hold p1 and p2; s1 realizes p1, s2 p2.  s1: 4 and 1/3 as in one solve, 17 520 used.  s2 sees
-  p1 again: its 4 h and the 4 h that s1 realized, so a MWh there stands for 2 · 8760/8 = 2 190 and s1's 4 MWh for
-  8 760.  21 900 − 8 760 = 13 140 is left: p1 4 MWh again (8 760; it saves more per MWh of the quantity) and p2
-  4 380 / 13 140 = 1/3.  The run realizes 17 520 + 4 380, the quantity.
+* ``s1`` and ``s2`` both hold p1 and p2; s1 realizes p1, s2 p2.  s1: 4 and 1/3 as in one solve, 17 520 used.  p1 is then
+  finished: what s2 plans there again (4 MWh) is never realized and uses nothing of the quantity.  s2 has 21 900 −
+  17 520 = 4 380 → 1/3 in p2, and the run realizes 17 520 + 4 380, the quantity.
+  - ``clean`` at 60 in p2 (a MWh saves 50 there, 30 in p1): both solves give p2 all of it, 21 900 / 13 140 = 5/3, and s1
+    buys nothing in p1.  (With p1 weighed again in s2, s2 would keep 8 760 for p1 and buy 1 MWh in p2.)
+  - s2's p1 is another sample, 2 h without demand: 1/3 MWh in p2 again.  (With s1's 4 MWh weighed again over the hours
+    of both samples, 11 680 instead of 17 520, s2 would buy 0.778 MWh: 27 740 of 21 900 in all.)
+  - p2 of 1 year, so that a MWh stands for 4 380 in both periods, a quantity of 17 520, which s1 uses up in p1 (30 saved
+    there, 20 in p2), and a storage of 2 MWh.  s2 may plan 4 MWh of ``a`` in p1 again, what s1 bought, not 6: the
+    other 2 would reach p2 through the storage without anybody buying them.  p2 runs on ``clean``, 2 MWh.
+* p1 split over two solves with p2 between them: ``s1`` realizes its first 2 h, ``s2`` holds the other 2 h and p2 and
+  realizes p2, ``s3`` realizes the other 2 h.  s1: 1 of 5 years, 4 380 → 1 MWh.  s2 reaches everything, 17 520 left, and
+  its p1 stands for the 2 h still to come (4 380 per MWh): 2 MWh there (8 760), p2 8 760 / 13 140 = 2/3.  s3: 21 900 −
+  4 380 − 8 760 = 8 760 → 2 MWh.
 * p2 with two forecasts (``wind`` 1 MW at 0.5 / 0.2, so 1 / 1.6 MWh of demand are left): each path has the whole
   quantity: p1 4 MWh and 1/3 in each forecast.
 
@@ -44,6 +54,11 @@ A ladder per period: the quantity is the total from the start of the run to the 
 * Rolling, p1 4 380, p2 17 520: half of p1 reached, 2 190 / 4 380 = 0.5 MWh, then 0.5, then 13 140 / 13 140 = 1.
 * Only p2 solved: the entry of p1 has no effect, 5/3.  p1 and p3 (the data of p2) solved, p2 not, totals 8 760, 17 520,
   30 660: p1 2 MWh, p3 (30 660 − 8 760) / 13 140 = 5/3, in one solve and in two.
+* ``s1`` {p1, p3}, ``s2`` {p2, p3}, ``s3`` {p3}, each realizing its first period; p3 as p2, ``clean`` 25.  The totals 10 000,
+  20 000, 30 000 of p1, p2, p3 rise in the order of the solves' own periods (p1 before p3, p2 before p3) and of the
+  ladder (p1 before p2), though the run meets p3 before p2.  s1: p1 10 000 / 4 380; p2 is not reached, so p3 what p3
+  adds, 10 000 / 13 140.  s2: p2 (20 000 − 10 000) / 13 140, p3 the same again.  s3: 30 000 − 20 000: the same.
+* p2 solved before p1, totals 8 760 and 21 900: s1 {p2} what p2 adds, 13 140 → 1 MWh; s2 {p1} 8 760 → 2 MWh.
 * Tier ``a`` listed in p2 only: p1 buys none of it (and ``b`` is dearer than ``clean``), p2 5/3.
 * The forecast ``high`` of p2 has a ladder of its own, total 13 140; p1 has no total and p2 (so ``low``) 21 900.  p1
   comes first on both paths but the path through ``high`` holds only 13 140: p1 3 MWh (13 140), ``high`` 0, ``low``
@@ -226,10 +241,69 @@ def test_nothing_is_left_after_a_solve_that_looked_further_ahead(tmp_path):
         _approx({"p1": 4.0, "p2": THIRD, "p3": 0.0}), _approx({"p2": 0.0}), _approx({"p3": THIRD})]
 
 
-def test_a_period_that_is_seen_again_counts_its_hours_once(tmp_path):
-    solves = [(s, ["p1", "p2"], {"realized_periods": array([p])}) for s, p in (("s1", "p1"), ("s2", "p2"))]
-    steps = _run(_model(tier_a(QUANTITY), solves=solves), tmp_path)
-    assert [bought(s) for s in steps.values()] == [_approx({"p1": 4.0, "p2": THIRD})] * 2
+def _period_timesets(**of: str) -> dict:
+    return pack(pmap(list(of.items()), index_name="period"), "map")
+
+
+def _other_sample(spec: dict, name: str, first: int, hours: int, *, demand: "float | None" = None) -> dict:
+    """*spec* with the timeset *name*, *hours* of the 8 steps from t<first> on; *demand* (MW) in those, if given."""
+    steps = [f"t{i:03d}" for i in range(1, 9)]
+    inflow = [(t, -demand if demand is not None and first <= k < first + hours else -1.0)
+              for k, t in enumerate(steps, start=1)]
+    keep = [v for v in spec["parameter_values"] if v[0] != "timeline" and (demand is None or v[2] != "inflow")]
+    spec["entities"].append(["timeset", name, None])
+    spec["parameter_values"] = keep + [
+        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map"), "init"],
+        ["timeset", name, "timeline", pack("tl", "str"), "init"],
+        ["timeset", name, "timeset_duration", pack(pmap([(steps[first - 1], float(hours))], index_name="time"), "map"),
+         "init"]]
+    if demand is not None:
+        spec["parameter_values"].append(["node", "elec", "inflow", pack(pmap(inflow, index_name="time"), "map"), "init"])
+    return spec
+
+
+BOTH = [(s, ["p1", "p2"], {"realized_periods": array([p])}) for s, p in (("s1", "p1"), ("s2", "p2"))]
+
+
+@pytest.mark.parametrize("clean_p2, first, second", [(30.0, {"p1": 4.0, "p2": THIRD}, THIRD),
+                                                     (60.0, {"p1": 0.0, "p2": 5.0 / 3.0}, 5.0 / 3.0)])
+def test_what_is_planned_again_in_a_finished_period_uses_no_quota(tmp_path, clean_p2, first, second):
+    steps = list(_run(_model(tier_a(QUANTITY), solves=BOTH, clean={"p1": 40.0, "p2": clean_p2}), tmp_path).values())
+    assert bought(steps[0]) == _approx(first)
+    assert bought(steps[1])["p2"] == pytest.approx(second, abs=1e-7)
+
+
+def test_what_a_solve_realized_counts_in_full_whatever_a_later_solve_holds(tmp_path):
+    s2 = ("s2", ["p1", "p2"], {**BOTH[1][2], "period_timeset": _period_timesets(p1="ts_q", p2="ts_p2")})
+    spec = _other_sample(_model(tier_a(QUANTITY), solves=[BOTH[0], s2]), "ts_q", 7, 2, demand=0.0)
+    steps = list(_run(spec, tmp_path).values())
+    assert bought(steps[0]) == _approx({"p1": 4.0, "p2": THIRD})
+    assert bought(steps[1]) == _approx({"p1": 0.0, "p2": THIRD})
+
+
+def test_a_storage_brings_no_more_from_a_finished_period_than_was_bought(tmp_path):
+    storage = {"number_of_existing_storages": 1.0, "unit_size_energy": 2.0, "unit_size_flow": 2.0, "efficiency": 1.0,
+               "storage_state_start": 0.0}
+    values = [["storage", "battery", name, pack(value, "float"), "init"] for name, value in storage.items()]
+    values += [["storage", "battery", name, pack(value, "str"), "init"] for name, value in (
+        ("storage_binding_method", "bind_forward_only"), ("storage_start_end_method", "fix_start"))]
+    spec = _model(tier_a(17520.0), solves=BOTH, years={"p1": 2.0, "p2": 1.0},
+                  extra=([["storage", "battery", None], ["storage__node", ["battery", "elec"], None]], values))
+    spec["entity_alternatives"].append(["storage", ["battery"], "init", True])
+    steps = list(_run(spec, tmp_path).values())
+    assert [bought(s) for s in steps] == [_approx({"p1": 4.0, "p2": 0.0})] * 2
+    flow = steps[1].solution.value("v_flow").with_columns(pl.col("p", "d").cast(pl.Utf8))
+    assert flow.filter((pl.col("p") == "clean") & (pl.col("d") == "p2"))["value"].sum() * 10.0 == pytest.approx(2.0)
+
+
+def test_a_solve_between_the_parts_of_a_split_period(tmp_path):
+    rest = {"period_timeset": _period_timesets(p1="ts_q", p2="ts_p2")}
+    solves = [("s1", ["p1"], {}), ("s2", ["p1", "p2"], {"realized_periods": array(["p2"]), **rest}),
+              ("s3", ["p1"], {"period_timeset": _period_timesets(p1="ts_q")})]
+    spec = _other_sample(_model(tier_a(QUANTITY), periods={"p1": (1, 2), "p2": (5, 2)}, solves=solves), "ts_q", 3, 2)
+    steps = _run(spec, tmp_path)
+    assert [bought(s) for s in steps.values()] == [
+        _approx({"p1": 1.0}), _approx({"p1": 2.0, "p2": 2.0 * THIRD}), _approx({"p1": 2.0})]
 
 
 def _forecasts() -> "tuple[list, list, dict]":
@@ -313,6 +387,20 @@ def test_entries_of_periods_that_are_not_solved_have_no_effect(tmp_path):
     assert bought(step) == _approx({"p1": 2.0, "p3": 5.0 / 3.0})
     steps = _run(_model(ladder, solves=[("s1", ["p1"], {}), ("s3", ["p3"], {})], **middle), tmp_path / "chain")
     assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p3": 5.0 / 3.0})]
+
+
+def test_the_order_of_the_totals_is_that_of_time(tmp_path):
+    """Not that in which the run meets the periods."""
+    periods = {**PERIODS, "p3": (7, 2)}
+    solves = [("s1", ["p1", "p3"], {"realized_periods": array(["p1"])}),
+              ("s2", ["p2", "p3"], {"realized_periods": array(["p2"])}), ("s3", ["p3"], {})]
+    steps = _run(_model(totals_of({"p1": 10000.0, "p2": 20000.0, "p3": 30000.0}), periods=periods, solves=solves,
+                        years={**YEARS, "p3": 3.0}, clean={**CLEAN, "p3": 25.0}), tmp_path / "ahead")
+    part = 10000.0 / 13140.0
+    assert [bought(s) for s in steps.values()] == [
+        _approx({"p1": 10000.0 / 4380.0, "p3": part}), _approx({"p2": part, "p3": part}), _approx({"p3": part})]
+    steps = _run(_model(totals_of(TOTALS), solves=[("s1", ["p2"], {}), ("s2", ["p1"], {})]), tmp_path / "back")
+    assert [bought(s) for s in steps.values()] == [_approx({"p2": 1.0}), _approx({"p1": 2.0})]
 
 
 @pytest.mark.parametrize("method, quantity", [("price_ladder_cumulative", QUANTITY), ("price_ladder_annual", 7300.0)])

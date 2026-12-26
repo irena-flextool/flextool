@@ -848,8 +848,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # solve, roll, nested and stochastic sub-solve).
         _apply_coarse_frames(flex_data, sd, provider=provider)
 
-        # Commodity ladders: the forecast branch periods of a stochastic solve get their anchor period's
-        # tier curve.  Runs after every producer of the ladder Params (load_data and the direct-parameter pass).
+        # Commodity ladders: a cumulative ladder without a period covers the periods of the run, and the forecast
+        # branch periods of a stochastic solve get their anchor period's tier curve.  Runs after every producer of
+        # the ladder Params (load_data and the direct-parameter pass).
+        _commodity_ladder.over_run_periods(flex_data, sd, provider)
         _commodity_ladder.inherit_branch_periods(flex_data, provider)
 
         # Reserves of groups without nodes in the solve are left out (with a warning).  After every producer

@@ -82,8 +82,8 @@ def _unreadable_ladder(commodity: str, what: str) -> FlexToolConfigError:
 
 
 def _ladder_tiers(api, pv, parameter: str) -> "dict[tuple[str | None, str], dict[str, str]]":
-    """``{(period, tier): {"price" | "quantity": value}}`` of the ladder value *pv*, sorted by period and tier; the
-    period is None for a ladder without a period level.  An empty map, the whole ladder's or one inside it, holds no
+    """``{(period, tier): {"price" | "quantity": value}}`` of the ladder value *pv*, the periods in the order of the
+    map and the tiers of each sorted; the period is None for a ladder without a period level.  An empty map, the whole ladder's or one inside it, holds no
     tier.  A value that is no ladder map stops the run."""
     commodity = pv["entity_byname"][0]
     if pv["type"] != "map":
@@ -104,7 +104,8 @@ def _ladder_tiers(api, pv, parameter: str) -> "dict[tuple[str | None, str], dict
             period, tier, facet = (None, *row[:2]) if length == 3 else row[:3]
             tiers.setdefault((None if period is None else str(period), str(tier)), {})[str(facet)] = str(row[-1])
     _notice_relabelled_tiers(commodity, {tier for _period, tier in tiers})
-    return dict(sorted(tiers.items(), key=lambda kv: (kv[0][0] or "", _tier_sort_key(kv[0][1]))))
+    rank = {period: k for k, period in enumerate(dict.fromkeys(period for period, _tier in tiers))}
+    return dict(sorted(tiers.items(), key=lambda kv: (rank[kv[0][0]], _tier_sort_key(kv[0][1]))))
 
 
 def _put_ladder(provider, key: str, rows: "list[tuple[str, str | None, str, dict[str, str]]]") -> None:

@@ -43,6 +43,7 @@ from flextool.engine.solve._realized_overlap import (
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
     spans_of_time_index,
+    run_period_hours,
     split_period_hours,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
@@ -408,6 +409,10 @@ def native_run_model(state, solver) -> int:
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)
+    # What each complete solve holds and realizes of the periods (``solve_data/run_period_hours``): the cumulative
+    # price ladders count a period that a solve only sees again, and the order of the periods, by it.
+    _run_period_hours = run_period_hours(
+        all_solves, _sub_solve_periods, realized_time_lists, complete_solve, _realized_period_names)
 
     # Investment-period overlap: a period's investments should be
     # realized by one solve only.  Warning only (the maintainer decides
@@ -930,6 +935,10 @@ def native_run_model(state, solver) -> int:
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},
                                             schema={"period": pl.Utf8, "value": pl.Float64}))
         # Written for every sub-solve, as the level Provider is shared by the iters of a level.
+        sub_solve_provider.put(
+            _provider_keys.SOLVE_DATA_RUN_PERIOD_HOURS,
+            pl.DataFrame([(*row, row[0] == cs) for row in _run_period_hours], orient="row",
+                         schema={"solve": pl.Utf8, "period": pl.Utf8, "hours": pl.Float64, "own": pl.Boolean}))
         sub_solve_provider.put(RUN_CALENDAR_KEY, run_calendar)
         sub_solve_provider.put(RUN_EXISTING_COHORT_KEY, run_existing_cohort)
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END,

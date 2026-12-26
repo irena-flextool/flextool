@@ -519,8 +519,8 @@ def apply_direct_params_b(source: "InputSource",
         flex_data.p_ladder_ann_price = _filter_param_by_periods(Param(("c", "i", "d"), ann_price), dt_invest)
     if ann_qty is not None:
         flex_data.p_ladder_ann_quantity = _filter_param_by_periods(Param(("c", "i", "d"), ann_qty), dt_invest)
+    # A cumulative ladder without a period keeps a null d until _commodity_ladder.over_run_periods.
     cum_price, cum_qty = _ladder_split(source, "price_ladder_cumulative", period_filter=None)
     if cum_price is not None:
-        from flextool.engine.model._commodity_ladder import cumulative_ladder_params
-        flex_data.p_ladder_cum_price, flex_data.p_ladder_cum_quantity = cumulative_ladder_params(
-            cum_price, cum_qty, flex_data.ladder_run_periods)
+        flex_data.p_ladder_cum_price = Param(("c", "i", "d"), cum_price)
+        flex_data.p_ladder_cum_quantity = Param(("c", "i", "d"), cum_qty) if cum_qty is not None else None

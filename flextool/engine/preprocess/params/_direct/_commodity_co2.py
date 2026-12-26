@@ -158,7 +158,7 @@ def p_commodity_price_from_source(source: "InputSource",
 # ``(tier → {"price","quantity"} → f64)`` OR a depth-3 Map
 # ``(period → tier → {"price","quantity"} → f64)``.  Depth 2 is the same annual
 # ladder in every model period; the quantity of a cumulative one is one total
-# over the run (``model._commodity_ladder.cumulative_ladder_params``).
+# over the run (``model._commodity_ladder.over_run_periods``).
 # Column-name detection would misread a depth-2 ladder (no
 # ``period`` column at all) and any ``x``-labelled ladder (no ``tier`` column
 # either -- the reader names the tier level ``x``/``x_2`` too when its own

@@ -9,7 +9,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 from polar_high.engine import Var
 
-from flextool.engine.input._axis_enums import filter_isin, join_aligned, rename_to_axis
+from flextool.engine.input._axis_enums import filter_isin, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._branch import inherit_anchor_period
 
@@ -213,42 +213,6 @@ def leaf_rows(terms: pl.DataFrame, key: "str | tuple[str, ...]", var: "Var | pl.
         return False, terms.select(keys).unique(), terms
     rows = mask.select(*keys, "leaf").unique()
     return True, rows, mask
-
-
-def split_period_share(d) -> "pl.DataFrame | None":
-    """``[d, share]`` for the periods with hours that earlier solves of the chain realized and that this solve sees
-    without realizing a part of them (item 1042), None when there is none.  Read by the limits over the whole run
-    (``co2_max_total``, the cumulative price ladder).
-
-    A period that this solve realizes a part of while other solves realize the rest is split (item 1071): its
-    ``period_share`` is already the run's hours of it in every solve that splits it, and it has no such hours.  A
-    period that earlier solves realized and this solve only sees is known to the solve as those hours plus its own:
-    the row uses share* = period_share + those hours / 8760 (``p_co2_hours_before_solve``).  Every hour of the period
-    has one weight in the row, the realized amounts included (:func:`split_represented`), and its share reached is
-    counted against share* (``_co2_carry.split_f_d_k``).  A single solve, and a rolling solve that holds its periods
-    alone, have no such period: nothing changes there."""
-    from flextool.engine.preprocess._co2_carry import split_share
-
-    before = getattr(d, "p_co2_hours_before_solve", None)
-    if before is None or before.frame.height == 0 or d.p_period_share is None:
-        return None
-    return split_share(d.p_period_share.frame, before.frame).rename({"value": "share"})
-
-
-def split_represented(rows: pl.DataFrame, realized: pl.DataFrame, split: pl.DataFrame, d,
-                      *, keys: "tuple[str, ...]") -> pl.DataFrame:
-    """``rows`` ``[*keys, d, value]`` (a realized carry in represented amounts) with each split period's value the
-    period's *realized* amount ``[*keys, d, value]`` (tonnes, MWh) × years_represented / share*
-    (:func:`split_period_share`): one weight for every hour of the period.  Shared by the rows (this solve's carry)
-    and the extraction (the carrier it hands on)."""
-    years = getattr(d, "p_years_represented_d", None)
-    factor = split.with_columns(years=pl.lit(1.0)) if years is None else join_aligned(
-        split, years.frame.select("d", years="value"), on="d", how="left").with_columns(pl.col("years").fill_null(1.0))
-    redone = join_aligned(realized.select(*keys, "d", amount="value"), factor, on="d", how="inner").select(
-        *keys, "d", rep=pl.col("amount") * pl.col("years") / pl.col("share"))
-    return (join_aligned(rows, redone, on=[*keys, "d"], how="left")
-            .with_columns(value=pl.when(pl.col("rep").is_null()).then(pl.col("value")).otherwise(pl.col("rep")))
-            .drop("rep"))
 
 
 PATH_D = "__path_d"   # the row period of a cell period in d_period_path

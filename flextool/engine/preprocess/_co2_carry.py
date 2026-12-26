@@ -1,7 +1,7 @@
 """The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22, item 1042): what a solve reads of
 the CO2 its chain already realized, and how much of the horizon it reaches (``load_co2_rolling_carry``, the
 consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).  The cumulative
-price ladder counts the same share reached, over the periods of the whole run (:func:`run_periods_reached`).
+price ladder starts from the same share reached (``_ladder_periods.run_periods_reached``).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
 hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  A
@@ -104,28 +104,6 @@ def _share_reached(fdk: pl.DataFrame, before: "Param | None", first_member: "dic
             {a: of.get(b, 0.0) for a, b in first_member.items()}, default=pl.col("reached"),
             return_dtype=pl.Float64).alias("reached"))
     return out
-
-
-def run_periods_reached(sd: Path, *, provider: "object | None") -> "pl.DataFrame | None":
-    """``[d, years, reached]``: every period that the solves of the run hold (the run calendar), in run order, with the
-    years it represents and the share of its hours that this solve and the earlier ones have reached: 1 for a finished
-    period, 0 for one that no solve has reached yet, whether or not this solve holds it.  A stochastic period counts
-    once (:func:`_share_reached`).  A period that two solves give different years has those of the first
-    (``_run_calendar``).  None without a run calendar (a load outside a run)."""
-    from flextool.engine.preprocess.params._run_calendar import read_run_calendar
-
-    calendar = read_run_calendar(provider)
-    if calendar is None:
-        return None
-    fdk = _hours_share_reached(provider)
-    reached: dict[str, float] = {}
-    if fdk is not None:
-        _members, first_member = _fan_members(sd.parent, provider)
-        reached = dict(_share_reached(fdk, _hours_before_solve(provider), first_member, provider).iter_rows())
-    periods = list(calendar.years)
-    return pl.DataFrame({"d": periods, "years": [calendar.years_represented[p] for p in periods],
-                         "reached": [min(reached.get(p) or 0.0, 1.0) for p in periods]},
-                        schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64})
 
 
 def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
