@@ -165,7 +165,7 @@ def _eq_profiles(b: _Build) -> None:
 
 def _eq_connection_profile_reserve(b: _Build, storage_conns: list[str], invested, divested) -> None:
     """profile_flow_{upper,lower}_limit_reserve: the net reserve of a connection within its profile, at the arc's source and
-    for a built-in storage (*storage_conns*) at its node (see the EQ. header)."""
+    for a built-in storage (*storage_conns*) at its node (EQ. header in :func:`_add_profile_reserve_rows`)."""
     d = b.d
     conns = _connection_procs(d)
     if conns is None:
@@ -173,26 +173,6 @@ def _eq_connection_profile_reserve(b: _Build, storage_conns: list[str], invested
     names = conns["p"].to_list()
     reverse = d.process_source_sink.select("p", pl.col("sink").alias("source"), pl.col("source").alias("sink"))
 
-    # ─── EQ. ─── profile_flow_{upper,lower}_limit_reserve ────────────────────
-    # ─────────────────────────────────────────────────────────────────────────
-    # A connection p with a profile f on its arc (p,s,k) and a reserve at the node n of one side of the arc:  x = net[p,s,k]
-    # (as in profile_flow_*), y = v_flow[p,k,s] the flow of the opposite arc where p has one, slope = slope[p,d,t] on an
-    # efficiency arc, else 1 (an arc draws slope · flow at its source).
-    # K·P = profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) as in profile_flow_*.
-    #   n = s:  x − y/slope + Σ_r v_reserve[p,r,down,s]/slope  ≤ K·P              (upper)
-    #           x − y/slope − Σ_r v_reserve[p,r,up,s]/slope    ≥ K·P − K/slope    (lower)
-    #   n = k:  x − slope·y + Σ_r v_reserve[p,r,up,k]          ≤ K·P              (upper)
-    #           x − slope·y − Σ_r v_reserve[p,r,down,k]        ≥ K·P − slope·K    (lower)
-    #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower} with p a connection that holds that reserve at n, (d,t) ∈ dt;  n = k only
-    #   for a built-in storage's connection (its reserve is at its node X, never at S|state);  K = av·(existing_count +
-    #   invested − retired);  without an opposite arc (one-way, one-variable) no y and no K term on the right
-    #   a compliance fee on the hard side adds − Σ_tier vq_profile_flow_above (upper) / + Σ_tier vq_profile_flow_below
-    #   (lower) to the row, as to the profile row itself (_profile_fees)
-    # After the reserve is used the profiled flow stays within its profile.  Drawing more at s (downward reserve) stops the
-    # opposite flow and then raises x up to its limit; drawing less there (upward) lowers x to its limit and then raises the
-    # opposite flow up to the capacity K.  At k the same with upward and downward exchanged.  One change of the flow serves
-    # the upward reserve at one end and the downward one at the other, so each has a row of its own.  The profile rows
-    # themselves (profile_flow_*) hold the other connections' reserve at k.
     for idx, name, sense in ((d.process_profile_upper, "profile_flow_upper_limit_reserve", "<="),
                              (d.process_profile_lower, "profile_flow_lower_limit_reserve", ">=")):
         if not _has_rows(idx):
@@ -216,6 +196,28 @@ def _add_profile_reserve_rows(b: _Build, name: str, sense: str, part: pl.DataFra
                               invested, divested) -> None:
     """The rows *name* of the arcs *part* with the *reserve* at their *side*; *two_way*: each has an opposite arc."""
     d = b.d
+
+    # ─── EQ. ─── profile_flow_{upper,lower}_limit_reserve ────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # A connection p with a profile f on its arc (p,s,k) and a reserve at the node n of one side of the arc:  x = net[p,s,k]
+    # (as in profile_flow_*), y = v_flow[p,k,s] the flow of the opposite arc where p has one, slope = slope[p,d,t] on an
+    # efficiency arc, else 1 (an arc draws slope · flow at its source).
+    # K·P = profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) as in profile_flow_*.
+    #   n = s:  x − y/slope + Σ_r v_reserve[p,r,down,s]/slope  ≤ K·P              (upper)
+    #           x − y/slope − Σ_r v_reserve[p,r,up,s]/slope    ≥ K·P − K/slope    (lower)
+    #   n = k:  x − slope·y + Σ_r v_reserve[p,r,up,k]          ≤ K·P              (upper)
+    #           x − slope·y − Σ_r v_reserve[p,r,down,k]        ≥ K·P − slope·K    (lower)
+    #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower} with p a connection that holds that reserve at n, (d,t) ∈ dt;  n = k only
+    #   for a built-in storage's connection (its reserve is at its node X, never at S|state);  K = av·(existing_count +
+    #   invested − retired);  without an opposite arc (one-way, one-variable) no y and no K term on the right
+    #   a compliance fee on the hard side adds − Σ_tier vq_profile_flow_above (upper) / + Σ_tier vq_profile_flow_below
+    #   (lower) to the row, as to the profile row itself (_profile_fees)
+    # After the reserve is used the profiled flow stays within its profile.  Drawing more at s (downward reserve) stops the
+    # opposite flow and then raises x up to its limit; drawing less there (upward) lowers x to its limit and then raises the
+    # opposite flow up to the capacity K.  At k the same with upward and downward exchanged.  One change of the flow serves
+    # the upward reserve at one end and the downward one at the other, so each has a row of its own.  The profile rows
+    # themselves (profile_flow_*) hold the other connections' reserve at k.
+
     # The reserve, the opposite arc's flow and its capacity, in units of this arc's flow.
     slope = _source_slope(d, part)
     factor = slope if side == "sink" else Param(slope.dims, slope.frame.with_columns(value=1.0 / pl.col("value")))
