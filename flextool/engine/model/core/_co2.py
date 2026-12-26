@@ -295,8 +295,9 @@ def co2_total_limits(d) -> TotalLimits:
         before, ladder = sum(used.get(p, 0.0) for p in t.periods), covers.get(g, 0.0)
         by_rolls = sum(own.get(t.key, {}).get(p, 0.0) for p in t.periods)
         # The solver keeps a row to its feasibility tolerance (HiGHS: 1e-7 of the scaled row), so a solve that uses all that is
-        # left can end that much above it.  That is no debt; a solve without removal could not pay it.
-        rounding = 1e-7 * max(abs(t.allowed), abs(planned or 0.0), sum(abs(used.get(p, 0.0)) for p in t.periods))
+        # left can end that much above it.  That is no debt; a roll without removal could not pay it.  At least one of the
+        # represented tonnes: where emissions and removal cancel out, the net tonnes do not show how large they are.
+        rounding = max(1.0, 1e-7 * max(abs(t.allowed), abs(planned or 0.0), sum(abs(used.get(p, 0.0)) for p in t.periods)))
 
         def at_least(limit: float, nothing: float) -> float:
             return limit if g in removes and limit < nothing - rounding else max(limit, nothing)
@@ -363,8 +364,9 @@ def _eq_co2_max_total(b: _Build) -> None:
     #   Q_plan[g,D] = R_U + Σ_{d ∈ U, d ≤ D} w_U[d]·P_U[g,d](h_d) + M[g,D]·G(h);  G(h) = Σ_d y_d·f_U[d](h_d) / Σ_d y_d
     #     over the planned periods of the containing solve U that count in its row (a period before the roll's periods: its plan
     #     end and f = 1; a later one: 0);  w_U = years_represented / period_share · weight of U;  M = max(0, U's right side −
-    #     U's emissions up to D);  R_U the represented carry U's own row subtracted;  Q_plan at most E = R_U + max(U's right side,
-    #     U's emissions up to D), or R_U + G(h)·(E − R_U) for net removal (E < R_U): what U plans to remove later gives no room
+    #     U's emissions up to D);  R_U the represented carry U's own row subtracted;  above E = R_U + max(U's right side,
+    #     U's emissions up to D) (for net removal, E < R_U: R_U + G(h)·(E − R_U)) only as far as this solve itself removes that
+    #     again by the end of its last hour (solve._run_model._nested_co2)
     # Caps the CO2 emissions of a group from the start of the model to the end of period D (tonnes): each period's
     # annualised emissions (as in co2_max_period, section fuel included) times the years the period
     # represents, summed over the periods — the measure of the model CO2 output.  years_represented is not
@@ -438,7 +440,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     #   ≤ its right side, with the largest of the three shares A[g,D] in place of the first two
     #   ∀ (g,D) (, leaf) with a row of co2_max_total[_path] where flows of g can remove CO2 and the periods up to D that count hold
     #     steps that this solve realizes itself (in this roll or in another one, or its realization solve does) and others
-    #   co2_max_nested_method cap_from_upper_level with a plan:  what Q_plan[g,D] is at most, in place of Q_plan[g,D]
+    #   co2_max_nested_method cap_from_upper_level with a plan:  the larger of Q_plan[g,D] and E, in place of Q_plan[g,D]
     # What a solve realizes stays within the cap that is left when it starts, net of the removal that it realizes itself.  A
     # removal that it only plans, in hours that another solve realizes, gives no room for emissions that are final: nobody
     # could make sure that it comes.  The planned hours may still use it for their own emissions.  So no solve leaves a debt

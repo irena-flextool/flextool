@@ -69,7 +69,10 @@ D.  *Removal* (``dac``, a unit that delivers into the coal node; its cost is net
        removal 2; s3 nothing left, 0.  Nobody owes anything.
     6. *cap_from_upper_level*: cap 0, demand 1 MW, p1 to p3 of 2 h and 1 year each, removal 1.5 MW in p2 and p3.  ``u`` plans 2 t in p1
        and removes them in p2 and p3.  ``d1`` {p1} does not hold the removal: 0, though the plan has 2.  When coal must run in p1,
-       d1 has no solution, and the message says that removal of another solve gives no room.
+       d1 has no solution, and the message says that removal of another solve gives no room.  One solve ``d`` over all three
+       periods removes itself what it emits: it follows the plan, 2 in each period, 3 removed in p2 and in p3.  ``d`` {p1, p2} and
+       ``e`` {p3}: at the end of p2 the plan is still 2 − 1 = 1 t above the cap, so d gets 1 less: 1 in p1; 2 and 3 removed in p2; e
+       has nothing left, 2 and 2 removed.
     7. s1 realizes the first 2 of the 4 h of p1 and p2, but holds p1 whole; ``sz`` realizes the rest of p1.  Cap 8 760, demand 1 MW,
        removal 4 MW at 2 CUR/t in the third and fourth hour of p1.  p1 is one period of 4 h.  s1: its two hours of p1 and p2 may
        emit 8 760 net, not more: a tonne saves 30 in p1, so 2 there, and 0 in p2.  sz: nothing left: coal 2, removal 2.
@@ -448,16 +451,22 @@ def test_a_solve_does_not_count_on_removal_that_another_one_would_realize(tmp_pa
 def test_a_plan_that_removes_later_is_no_licence_for_the_solve_below_it(tmp_path):
     from flextool.engine.input._solve_state import ModelStatusError
 
-    def spec(**more) -> dict:
-        upper = {"realized_periods": None, "_contains": ["d1"], "plans_to_lower_solve_periods": b64(["p1"])}
+    def spec(lower: dict, **more) -> dict:
+        upper = {"realized_periods": None, "_contains": list(lower), "plans_to_lower_solve_periods": b64(sorted(sum(lower.values(), [])))}
         three = {p: (1 + 2 * k, 2) for k, p in enumerate(("p1", "p2", "p3"))}
         return _model(0.0, nested=True, periods=three, years=dict.fromkeys(three, 1.0), clean=dict.fromkeys(three, 40.0),
-                      removal=(5.0, dict.fromkeys(range(3, 7), 1.5)), solves=[("u", list(three), upper), ("d1", ["p1"], {})], **more)
+                      removal=(5.0, dict.fromkeys(range(3, 7), 1.5)),
+                      solves=[("u", list(three), upper), *((name, periods, lad.ROLLING) for name, periods in lower.items())], **more)
 
-    u, d1 = _coal(spec(), tmp_path / "free")
-    assert (u, d1) == (_approx({"p1": 2.0, "p2": 2.0, "p3": 2.0}), _approx({"p1": 0.0}))
+    for case, (lower, burned, removed) in enumerate([
+            ({"d1": ["p1"]}, [0.0], [0.0]), ({"d": ["p1", "p2", "p3"]}, [2.0, 2.0, 2.0], [0.0, 3.0, 3.0]),
+            ({"d": ["p1", "p2"], "e": ["p3"]}, [1.0, 2.0, 2.0], [0.0, 3.0, 2.0])]):
+        u, *rolls = lad._run(spec(lower), tmp_path / str(case)).values()
+        assert _mwh(u) == _approx({"p1": 2.0, "p2": 2.0, "p3": 2.0})
+        assert [sum(_mwh(roll).values()) for roll in rolls] == pytest.approx(burned, abs=1e-7)
+        assert [sum(_mwh(roll, "dac").values()) for roll in rolls] == pytest.approx(removed, abs=1e-7)
     with pytest.raises(ModelStatusError, match="CO2 removal that another solve would realize gives it no more room"):
-        _coal(spec(extra=lad._must_run({1: 1.0, 2: 1.0})), tmp_path / "must_run")
+        _coal(spec({"d1": ["p1"]}, extra=lad._must_run({1: 1.0, 2: 1.0})), tmp_path / "must_run")
 
 
 @pytest.mark.parametrize("planned", [False, True])

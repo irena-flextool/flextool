@@ -687,6 +687,11 @@ def native_run_model(state, solver) -> int:
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
     _co2_plan_warned: set = set()
+    _own_steps: dict = {}   # {solve instance: {period: the steps that its rolls realize}}
+    for _s in all_solves:
+        for _p, _steps in realized_time_lists.get(_s, {}).items():
+            if _p in _realized_period_names.get(_s, ()):
+                _own_steps.setdefault(_instance_of[_s], {}).setdefault(_p, []).extend(_steps)
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
     # rolling continuations of one base solve; a key change marks a
@@ -1405,7 +1410,7 @@ def native_run_model(state, solver) -> int:
             parent_complete=complete_solve.get(parent_roll.get(solve)), parent_handoff=parent_handoff,
             active_time_lists=active_time_lists, complete_active_time_list=complete_active_time_lists,
             period_branch=period__branch_lists[solve], time_index=_time_index, provider=sub_solve_provider,
-            warned=_co2_plan_warned)
+            warned=_co2_plan_warned, own_steps=_own_steps.get(_instance_of[solve], {}))
         # A later solve of a sequence that reaches the end of the model returns the free start the model began
         # forward chains at (the rolls of a rolling solve do so in _anchor_cyclic_in_rolling).
         if state.solve.solve_modes.get(complete_solve[solve]) != "rolling_window":

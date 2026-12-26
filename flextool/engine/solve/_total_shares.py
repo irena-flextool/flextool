@@ -232,8 +232,8 @@ def report_exceeded_totals(emitted: "pl.DataFrame | None", solves: Sequence[Sequ
             if group in priced or last not in order:
                 continue
             used = [tonnes.get((group, p)) or 0.0 for p in order[:order.index(last) + 1]]
-            # Ten times the rounding of the solver that the rows of the cap leave out of account.
-            if sum(used) - limit > 1e-6 * max(abs(limit), sum(map(abs, used))):
+            # Ten times the rounding of the solver that the rows of the cap leave out of account (core._co2.co2_total_limits).
+            if sum(used) - limit > 10.0 * max(1.0, 1e-7 * max(abs(limit), sum(map(abs, used)))):
                 run_warnings.warn_grouped("W-0655", [group], tonnes=_tonnes(sum(used)), period=last, limit=_tonnes(limit))
 
 

@@ -7,20 +7,28 @@ period d (the end of the roll's last step of d on the base timeline):
 
     Q_per[g,d] = Pl[g,d](h) + M_per[g,d]·f[d](h)                                           (tonnes)
     Pl_tot[g,D](h) = R_rep,U[g,D] + Σ_{d∈U, d≤D} w[d]·Pl[g,d](h_d) + M_tot[g,D]·G(h)   (represented; D: the end of a total)
-    Q_tot[g,D] = min(Pl_tot(h), max(E, R_rep,U + G(h)·(E − R_rep,U)));  E = R_rep,U + max(U's right side, U's emissions up to D)
+    Q_tot[g,D] = max(Pl_tot(h) − X, min(Pl_tot(h), E(h)));  X = max(0, Pl_tot(z) − E(z));  E(h) = max(E, R_rep,U + G(h)·(E − R_rep,U))
+    E          = R_rep,U + max(U's right side, U's emissions up to D)
     G(h)       = Σ_{d∈U, d≤D} y_d·f[d](h_d) / Σ_{d∈U, d≤D} y_d
 
 Pl: U's cumulative planned tonnes (``SolveHandoff.co2_plan``), linear by hours inside a U step, 0 at the start of the
 period; f: the share of U's hours of d reached by h; a period of U before the roll's periods counts whole (its plan
 end, f = 1), a later one 0.  M, R_rep,U, w (y_d/s_d, what a tonne of the plan counts in U's row): ``SolveHandoff.
 co2_plan_allowance``.  A period that counts nothing in U's row (an earlier solve realized it) is in neither sum: what was
-emitted there is in R_rep,U.  E is what may be emitted up to the end of D: a plan that emits more before, because it removes
-CO2 later, is no licence for a solve that does not hold the removal (below a cap for net removal: the share of the time
-reached).  With each total go ``realized``, that second limit alone (the row over the hours that S realizes itself), and
-``above``, the tonnes of U's plan above the cap.  The rows written here
+emitted there is in R_rep,U.
+
+E is what may be emitted up to the end of D (below a cap for net removal E(h) is the share of the time reached).  U can plan to
+emit more before, because it removes CO2 later.  S may do that as far as it realizes the removal itself: z is the end of its
+last hour, and a removal that U plans before z for a period that another solve realizes is left out of Pl_tot(z).  With
+each total go ``realized`` = max(Q_tot, E(h)), for the row over the hours that S realizes itself, and ``above``, the tonnes of
+U's plan above the cap.
+
+The rows written here
 (``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_period`` / ``co2_max_total``
 (``model.core._co2``).  A group without a plan for a period of S keeps the hours share (warning W-0650)."""
 from __future__ import annotations
+
+import math
 
 import polars as pl
 
@@ -75,9 +83,9 @@ def _hours_points(upper: list, period: str, time_index) -> "tuple[dict, float]":
 
 def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str | None",
                    parent_complete: "str | None", parent_handoff, active_time_lists: dict,
-                   complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set) -> None:
+                   complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set, own_steps: dict) -> None:
     """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total, realized, above]``, module docstring) for the sub-solve ``solve``:
-    a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
+    (*own_steps* ``{period: [steps]}``: what all its rolls realize): a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
     group of a total cap with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
     for the periods without a plan; raises when U's plan cannot serve the solve (:func:`_check_span`, a stochastic U without
     a realised branch)."""
@@ -170,11 +178,17 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
         latest[a] = max(latest.get(a, at), at)
     first_rank = min((at[0] for at in ends.values()), default=None)
     rank_of = {u[4]: u[0] for u in upper}
+    # The end of the last hour that the solve realizes, in each period of which it realizes some.
+    own_ends: dict[str, tuple] = {}
+    for d, steps in own_steps.items():
+        spans = [span for step in steps if (span := time_index.span(d, str(step.timestep), step.duration)) is not None]
+        if spans:
+            own_ends[d] = max((span[0], span[3]) for span in spans)
     hours_cache: dict[str, tuple] = {}
 
-    def reached(g: str, d: str, at: "tuple | None") -> tuple[float, float]:
+    def reached(g: str, d: str, at: "tuple | None", first_rank: "int | None" = first_rank) -> tuple[float, float]:
         """``(Pl[g,d](h), f[d](h))`` for a period d of U and the horizon end ``at`` of the roll in it (None: the roll
-        has no step of d; module docstring)."""
+        has no step of d; whole before the period of rank *first_rank*, the roll's first one; module docstring)."""
         values = planned[g][d]
         if at is not None:
             if d not in hours_cache:
@@ -197,19 +211,28 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                 rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, None))
     for g in sorted(total_groups):
         for end, last, unused, carried, at_end, above in totals.get(g, ()) if g not in missing else ():
-            limit, years_reached, years_all = carried, 0.0, 0.0
-            for position, d, w, y in counted.get(g, ()):
-                if position <= end:
-                    level, share = reached(g, d, latest.get(d))
-                    limit += w * level
-                    years_reached += y * share
-                    years_all += y
-            share = years_reached / years_all if years_all > 0 else 1.0
-            limit += unused * share
-            most = max(at_end, carried + share * (at_end - carried))
+            def planned_up_to(level_of) -> tuple[float, float]:
+                """``(Pl_tot, E)`` where the plan has reached ``level_of(period) = (Pl, f)``."""
+                total, years_reached, years_all = carried, 0.0, 0.0
+                for position, d, w, y in counted.get(g, ()):
+                    if position <= end:
+                        level, share = level_of(d)
+                        total += w * level
+                        years_reached += y * share
+                        years_all += y
+                share = years_reached / years_all if years_all > 0 else 1.0
+                return total + unused * share, max(at_end, carried + share * (at_end - carried))
+
+            def when_done(d: str) -> tuple[float, float]:
+                level, share = reached(g, d, own_ends.get(d), max(at[0] for at in own_ends.values()))
+                others = d not in own_ends and rank_of[d] > min(at[0] for at in own_ends.values())
+                return (max(level, 0.0) if others else level), share
+
+            limit, most = planned_up_to(lambda d: reached(g, d, latest.get(d)))
             if limit > most + 1e-9 * max(abs(most), abs(carried)):   # not for a rounding
-                limit = most
-            rows.append((g, last, limit, True, most, above))
+                planned_end, most_end = planned_up_to(when_done) if own_ends else (math.inf, most)
+                limit = max(limit - max(0.0, planned_end - most_end), most)
+            rows.append((g, last, limit, True, max(limit, most), above))
     _put(provider, rows)
 
 
