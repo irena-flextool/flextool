@@ -40,11 +40,6 @@ UNTIED = ("non_anticipativity_online_linear", "non_anticipativity_reserve", "non
           "non_anticipativity_storage_state_first", "non_anticipativity_rp_block_start")
 
 
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _data(free_start: bool) -> dict:
     lps = lp_snapshot()
     data = lps._patch_rsd_storage_reserve(json.loads(FIXTURE.read_text(encoding="utf-8")))

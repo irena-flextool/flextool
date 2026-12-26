@@ -23,12 +23,6 @@ from tests.engine._unit_db import PLANT, b64, fullyear_roll_first_hours, make_db
 pytestmark = pytest.mark.solver
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 ROLL = "dispatch_fullYear_roll"
 ROLL_LINE = (f"Solve {ROLL}: reduce_unit_detail_method = online: online variables and start-up costs left out for "
              f"1 unit ({PLANT}). reduce_system_detail_method = reserves: reserves left out for 2 reserve groups "

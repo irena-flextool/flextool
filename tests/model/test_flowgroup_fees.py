@@ -48,11 +48,6 @@ STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 2190.0
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     data = []
     for name, price, qty in tiers:
@@ -306,12 +301,6 @@ T48 = [f"t{i:04d}" for i in range(1, 49)]
 #: output, with a floor that coal_plant (not running) misses, so the fee'd rows have a deviation.
 BASE = ["init", "west", "coal", "wind", "must_run_system"]
 _GROUP = [["flowGroup", "fg_coal", None], ["flowGroup__unit__node", ["fg_coal", "coal_plant", "west"], None]]
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
 
 
 def _shape_values(limit: str, fee_name: str, fee: list) -> list:

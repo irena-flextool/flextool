@@ -95,7 +95,6 @@ def _run(spec: dict, folder, monkeypatch):
     """Run *spec* with the live plan: ``(builds, steps, flex data of each build)``."""
     from flextool.engine.model import core
 
-    ts._live_plan(monkeypatch)
     datas = []
     build = core.build_flextool
 

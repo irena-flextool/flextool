@@ -323,7 +323,6 @@ def test_import_reaches_current_version_without_markers(
     assert report.markers_removed == EXPECTED_MARKERS
 
 
-
 def test_lifetime_lands_under_the_current_name(imported: str) -> None:
     """The importer writes its frozen v56 name ``lifetime``; the migration carries it to ``lifetime_technical``
     (v81) with the workbook's values (unit types coal 40, wind 25; the battery's 15 on its storage, moved there at
@@ -660,7 +659,6 @@ def test_imported_model_solves_with_must_run(
 
     from flextool.engine import run_chain_from_db
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     steps = run_chain_from_db(imported, "base", work_folder=tmp_path,
                               solver_config_dir=test_solver_config_dir)
@@ -814,7 +812,6 @@ def test_old_header_output2_constants_are_mw(
 
     work = tmp_path / "run"
     work.mkdir()
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(work)
     steps = run_chain_from_db(url, "base", work_folder=work,
                               solver_config_dir=test_solver_config_dir,
@@ -857,7 +854,6 @@ def test_old_header_output2_constants_are_mw(
 def _solve(url: str, solver_dir: Path, work: Path, monkeypatch: pytest.MonkeyPatch):
     from flextool.engine import run_chain_from_db
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(work)
     steps = run_chain_from_db(url, "base", work_folder=work, solver_config_dir=solver_dir)
     assert steps and all(step.optimal for step in steps.values())
@@ -1224,7 +1220,6 @@ def test_min_time_unit_gets_its_method_and_use_online_off_switches_it_off(
     assert startup[(("coal_nodeA",), "NoOnline")] == "no_startup"
     assert _values(url, "unit", "conversion_method")[(("coal_nodeA",), "NoOnline")] == "constant_efficiency"
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     for scenario, online in (("base", [1.0] * 24), ("NoOnline", None)):
         work = tmp_path / scenario
@@ -1277,7 +1272,6 @@ def test_use_online_off_in_the_base_writes_an_explicit_none(
     assert (("coal_nodeA",), "base") not in _values(url, "unit", "min_load")
     assert _values(url, "unit", "conversion_method")[(("coal_nodeA",), "base")] == "constant_efficiency"
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     work = tmp_path / "base"
     work.mkdir()

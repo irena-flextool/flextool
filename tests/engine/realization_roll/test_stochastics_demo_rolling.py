@@ -165,7 +165,6 @@ def runs(tmp_path_factory):
     url = scm.build_db(_first_days_only(folder), folder)
     out = {}
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
         for scenario in SCENARIOS:
             work = folder / scenario
             work.mkdir()

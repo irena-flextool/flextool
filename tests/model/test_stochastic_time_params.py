@@ -99,12 +99,6 @@ def _reserve_values(r1, r2, *, grouped: bool = True) -> list:
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _run(tmp_path_factory, scenario: str, values: list, entities: list, *, daily_rolls: bool = False) -> dict:
     """The steps of *scenario* with *values*, solved once.  The rolling one has three rolls, or with *daily_rolls* the
     seven of the fixture."""

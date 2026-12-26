@@ -42,11 +42,6 @@ pytestmark = pytest.mark.solver
 CAPS = [("co2_max_period", b64(2190.0)), ("fee_above_co2_max_period", b64(20.0))]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _chain(spec: dict, *, s1_rolling: bool = False, s2_start: str = "t03", s2_hours: float = 2.0,
            s1_step: "float | None" = None) -> dict:
     """*spec* as the chain ``s1`` (all of p1, hourly; *s1_rolling*: jump 1, horizon 2) then ``s2`` (p1 from

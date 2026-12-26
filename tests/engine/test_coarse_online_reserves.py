@@ -63,12 +63,6 @@ _RUNS = RunCache()
 _STATE = {"tied": False}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _model(tmp_path_factory, *, alt: str, values: list, base_chain: list[str], entities: list | None = None,
            fixture_json: Path = BASE_FIXTURE_JSON) -> dict:
     """``run`` of the model: shared within the module unless the tied hourly model is being built (read only)."""

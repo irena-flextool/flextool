@@ -52,17 +52,6 @@ W = 8760.0 / 4.0
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _entities(*, csp: bool = True) -> list:
     out = [["node", "elec", None], ["node", "gas_n", None], ["node", "oil_n", None],
            ["commodity", "gasc", None], ["commodity", "oilc", None],

@@ -23,11 +23,6 @@ from tests.engine._unit_db import PLANT_CHAIN, b64, make_db
 BUILT_IN_CHAIN = ["init", "west", "wind", "battery_round_trip"]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _error(tmp_path_factory, alt: str, values: list, chain: list[str], entities: list | None = None) -> str:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.input_derivation import run as input_derivation_run

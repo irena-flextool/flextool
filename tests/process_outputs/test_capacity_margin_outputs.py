@@ -44,11 +44,6 @@ def _west_demand() -> dict[str, float]:
     raise KeyError("west inflow")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 @pytest.fixture(scope="module")
 def chain_run(tmp_path_factory):
     """``(work folder, csv folder, captured stdout and coded warnings, the debug lines included)`` of the invest →

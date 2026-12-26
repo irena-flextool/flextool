@@ -37,11 +37,6 @@ PRICE = {"high": 40.0, "low": 20.0, "real": 30.0}
 WEIGHT = {"high": 0.25, "low": 0.75}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _branch_map(prices: dict[str, float]) -> list:
     """The stochastic-time value ``branch → analysis_time t01 → time`` (labelled)."""
     return b64(scm.pmap([(b, scm.nested([("t01", scm.nested([(t, v) for t in STEPS], index_name="time"))],

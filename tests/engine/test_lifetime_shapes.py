@@ -37,12 +37,6 @@ PEAKER = "peaker"
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 # The constant of each parameter.  The payback time is not the technical lifetime (20 against 10 years on 5-year periods,
 # 0.5 against 1 on the one-year periods of the fan), so the price of an investment depends on both.
 SINGLE_BASE = {"lifetime_technical": 10.0, "payback_time": 20.0, "discount_rate": 0.05, "invest_cost": 400.0,

@@ -42,11 +42,6 @@ CHAIN = ["init", "west"]
 SOLVE = "y2020_2day_dispatch"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 BASE = [
     ["node", "west", "inflow", b64(-100.0)],
     ["solve", SOLVE, "invest_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],

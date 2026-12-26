@@ -317,7 +317,6 @@ def test_region_layer2_fires_and_matches_unscaled(
     from flextool.engine.solve import _benders as _b
 
     M = monolith.obj
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
     # --- Scaled run (default ScalingMode.FULL).  Spy on the region Layer-2
     # apply so we can assert it ACTUALLY fired (non-None plan) on >= 1 region —

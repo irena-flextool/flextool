@@ -42,17 +42,6 @@ CHAIN = ["init", "west", "coal"]
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 ENTITIES = [
     ["timeset", "one_hour", None],
     ["commodity", "gas", None],

@@ -30,12 +30,6 @@ _RUNS = RunCache()
 ETA = 0.9
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 # ── model builders ───────────────────────────────────────────────────────────────────────────────────────────────
 
 

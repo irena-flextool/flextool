@@ -25,7 +25,6 @@ trunk p2035/p2040 invest 0; objective 187 500.
 """
 from __future__ import annotations
 
-import os
 
 import polars as pl
 import pytest
@@ -67,16 +66,8 @@ EXPECTED_INVEST = {
 def recourse_run(scenario_run):
     """Cascade run of the recourse fixture under STRICT autoscale (a
     missing registry row would be loud — CLAUDE.md invariant 1)."""
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_run("recourse",
-                            db_fixture="stoch_two_period_invest")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_run("recourse",
+                        db_fixture="stoch_two_period_invest")
 
 
 @pytest.fixture(scope="module")

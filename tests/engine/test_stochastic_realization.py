@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,18 +101,12 @@ def _run(fixture_json: Path, tmp: Path, *, scenario: str = "stoch_t0_commit", ca
         mps[name] = path.read_bytes()
         return result
 
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
     if capture_mps:
         model_core.build_flextool = capturing
     try:
         steps = run_chain_from_db(url, scenario, work_folder=work, warm=False, keep_solutions=True)
     finally:
         model_core.build_flextool = original
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
     return steps, mps
 
 

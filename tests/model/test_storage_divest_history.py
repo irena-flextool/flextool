@@ -60,11 +60,10 @@ def _overlay(data: dict, extra: tuple = ()) -> tuple[dict, str]:
     return data, "storage_divest_history"
 
 
-def _solve(tmp_path_factory, monkeypatch, extra: tuple = ()):
+def _solve(tmp_path_factory, extra: tuple = ()):
     """Build the DB from the overlay (plus ``extra`` values) and run it, under autoscale-strict."""
     from flextool.engine import run_chain_from_db
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     data, scenario = _overlay(json.loads((FIXTURES / "tests.json").read_text()), extra)
     work = tmp_path_factory.mktemp("storage_divest_history")
     url = new_db(work / "fixture.sqlite", data)
@@ -76,8 +75,8 @@ def _solve(tmp_path_factory, monkeypatch, extra: tuple = ()):
     return step
 
 
-def test_divested_storage_capacity_stays_retired_in_later_periods(tmp_path_factory, monkeypatch):
-    step = _solve(tmp_path_factory, monkeypatch)
+def test_divested_storage_capacity_stays_retired_in_later_periods(tmp_path_factory):
+    step = _solve(tmp_path_factory)
 
     divest = step.solution.value("v_divest_n").filter(pl.col("n") == "battery")
     p2020_divest = divest.filter(pl.col("d") == "p2020")["value"][0]
@@ -90,7 +89,7 @@ def test_divested_storage_capacity_stays_retired_in_later_periods(tmp_path_facto
 
 
 @pytest.mark.parametrize("field", ["dd_forward", "cohort_alive"])
-def test_node_divest_without_its_retirement_map_is_refused(tmp_path_factory, monkeypatch, field):
+def test_node_divest_without_its_retirement_map_is_refused(tmp_path_factory, field):
     """A node-divest-only model whose retirement map is missing stops the build, and so
     does an investing model without its in-service investment map.
 
@@ -106,7 +105,7 @@ def test_node_divest_without_its_retirement_map_is_refused(tmp_path_factory, mon
 
     # The inverter and coal_plant invest but never retire (invest_total / invest_no_limit; coal_plant's
     # cumulative_limits would retire its existing capacity, #218), so only the battery node divests.
-    step = _solve(tmp_path_factory, monkeypatch,
+    step = _solve(tmp_path_factory,
                   extra=(["connection", "battery_inverter", "invest_method", "invest_total"],
                          ["unit", "coal_plant", "invest_method", "invest_no_limit"]))
     fd = step.flex_data

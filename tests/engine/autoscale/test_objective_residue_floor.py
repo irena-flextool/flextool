@@ -42,11 +42,6 @@ def _old_section(eta: float, min_load: float) -> float:
 RESIDUE = _old_section(ETA, MIN_LOAD)
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _wrap_build(monkeypatch, built: list, *, inject: bool) -> None:
     """Wrap ``build_flextool``: record each built Problem; ``inject``: the unit's exact-0 sections become the
     old residue first."""

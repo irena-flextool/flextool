@@ -39,17 +39,6 @@ SOLVE = "y2020_2day_dispatch"
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def tm(a: float, b: float, steps: list[str] = T48) -> list:
     """Time map: a in the odd hours (t0001, t0003, ...), b in the even hours."""
     return b64({"index_type": "str", "index_name": "time",

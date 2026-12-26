@@ -32,11 +32,6 @@ SOLVE = "stoch_2p_inv"
 EXPECTED = {"operations_only": 200_000.0, "after_reveal": 192_500.0, "recourse": 187_500.0}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _objective(run) -> float:
     return float(pl.read_parquet(run.work_folder / "output_raw" / f"v_obj__{SOLVE}.parquet")["objective"][0])
 

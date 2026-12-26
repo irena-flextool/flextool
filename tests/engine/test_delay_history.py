@@ -27,12 +27,6 @@ WEST = {f"t{i:04d}": 300.0 + 10.0 * (i % 7) for i in range(1, 49)}
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _rolls(tmp_path_factory, alt: str, delay: float, step_hours: float | None = None, horizon: float = 24.0,
            jump: float = 12.0) -> list:
     values = no_ratio_constraint() + [

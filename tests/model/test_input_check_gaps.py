@@ -39,11 +39,6 @@ RANGE = "Input values out of range:\n  "
 TIMESTEPS = [f"t{i:04d}" for i in range(1, 73)]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _map(data: list, index_name: str | None = None) -> list:
     value: dict = {"index_type": "str", "data": data}
     if index_name is not None:

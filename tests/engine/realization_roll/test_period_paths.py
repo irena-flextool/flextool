@@ -264,7 +264,6 @@ def test_nested_fix_usage_gets_no_plan(tmp_path, monkeypatch, designated):
     from flextool.engine.input._solve_state import FlexToolConfigError
     from flextool.engine.solve._run_model import _native_run_model
 
-    sr.ts._live_plan(monkeypatch)
     live = _native_run_model._roll_tail_plans
     plans: list = []
 

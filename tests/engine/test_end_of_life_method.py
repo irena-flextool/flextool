@@ -36,12 +36,6 @@ SOLVE = "life_L"
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _map(values: dict, kind: str = "map") -> list:
     return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, kind)
 

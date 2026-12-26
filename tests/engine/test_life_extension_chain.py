@@ -30,12 +30,6 @@ _RUNS = RunCache()
 X = "extend:p2030:existing:p2020"
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _steps(tmp_path_factory, alt: str, chain: list[str]) -> dict:
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=_values(cost=200.0, method="invest_total"),
                             base_chain=_no_battery_invest(chain))

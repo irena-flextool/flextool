@@ -33,11 +33,6 @@ PERIOD_OF = {t: p for p, steps in PERIOD_STEPS.items() for t in steps}
 WEIGHT = {"high": 1.0, "low": 3.0}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _spec(*, reveal: str, method: str | None, realized: list[str], realized_invest: list[str],
           invest: list[str] = ("p1", "p2"), storage: bool = False, two_d: "dict[str, list[str]] | None" = None,
           two_d_invest: "dict[str, list[str]] | None" = None) -> dict:

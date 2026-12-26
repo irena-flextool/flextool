@@ -72,11 +72,6 @@ ROLL = "dispatch_fullYear_roll"
 PLANT = "coal_plant"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ─── T-a1u: the carry cut on a hand-built chain ─────────────────────────────
 
 

@@ -21,12 +21,6 @@ from tests.model.test_round_trip_storage import ETA, R1_SIZES, _base, _flows, _o
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _run(tmp_path_factory, base, part, name: str, extra: tuple[list, list] = ([], [])):
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1] + extra[1],
                                   base_chain=["init"], entities=base[0] + part[0] + extra[0])

@@ -52,11 +52,6 @@ pytestmark = pytest.mark.solver
 EXPECTED = 70.0 * 2190.0 / 1e6
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _tier(price: float, quantity: float) -> dict:
     return {"type": "map", "index_type": "str", "data": [["price", price], ["quantity", quantity]]}
 

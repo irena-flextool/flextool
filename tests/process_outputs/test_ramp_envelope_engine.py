@@ -26,11 +26,6 @@ UP = ("units_up", "storage_up", "vre_up", "connections_up")
 DOWN = ("units_down", "storage_down", "vre_down", "connections_down")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _steps(n: int) -> list[str]:
     return [f"t{i:04d}" for i in range(1, n + 1)]
 

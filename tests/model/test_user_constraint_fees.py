@@ -50,17 +50,6 @@ BASE = ["init", "west", "coal", "wind", "must_run_system"]
 FLOOR = BASE + ["must_run_constraint_one"]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def ladder(tiers: list[tuple[str, float, float | None]], period: str | None = None) -> list:
     """A fee ladder ``tier -> {price, quantity}`` (quantity None: left out, unlimited), optionally under a period."""
     data = []

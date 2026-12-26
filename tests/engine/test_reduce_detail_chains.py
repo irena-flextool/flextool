@@ -28,12 +28,6 @@ pytestmark = pytest.mark.solver
 OUTPUT_CONFIG = str(Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "default_plots.yaml")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _ts(start: str) -> list:
     return b64({"index_type": "str", "data": [[start, 2.0]]}, "map")
 

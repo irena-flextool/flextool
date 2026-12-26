@@ -55,12 +55,6 @@ def test_annuity_factor_is_worth_the_investment_cost(off) -> None:
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _values(off: float, off_operations: float | None = None) -> list:
     return [["model", "flexTool", "social_discount_rate", b64(R, "float")],
             ["model", "flexTool", "discount_offset_investment", b64(off, "float")],

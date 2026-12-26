@@ -121,8 +121,7 @@ def _outputs(run, scenario: str):
 
 
 @pytest.fixture(scope="module", params=["midhorizon", "midhorizon_realized"])
-def midhorizon_run(request, scenario_run, monkeypatch_module):
-    monkeypatch_module.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+def midhorizon_run(request, scenario_run):
     return request.param, scenario_run(request.param, db_fixture=DB_FIXTURE)
 
 
@@ -163,7 +162,6 @@ def test_realized_branch_reports_the_pre_reveal_investment(
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"
     steps = run_chain_from_db(stoch_two_period_midhorizon_nreal0_db_url, "midhorizon_realized",
@@ -201,13 +199,12 @@ def test_realized_branch_owns_the_pre_reveal_period(midhorizon_run):
 
 
 def test_forecasts_only_fan_with_stochastic_data_before_it_is_an_error(
-        stoch_two_period_midhorizon_nreal0_db_url, tmp_path, monkeypatch):
+        stoch_two_period_midhorizon_nreal0_db_url, tmp_path):
     """A stochastic wind profile and no realized branch: p2035 has no series to read before the reveal (before:
     the forecast 'high', the first in sorted order), a configuration error naming the profile, the solve, the
     period, its steps and the fix."""
     from flextool.engine import run_chain_from_db
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     with pytest.raises(FlexToolConfigError) as err:
         run_chain_from_db(stoch_two_period_midhorizon_nreal0_db_url, "midhorizon_stoch_profile",
                           work_folder=tmp_path / "w")

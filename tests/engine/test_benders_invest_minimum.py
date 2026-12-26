@@ -26,12 +26,6 @@ MONOLITH = [["solve", "lh2_invest", "decomposition", b64("none", "str")]]
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _invest_step(tmp_path_factory, alt: str, values: list):
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=BASE_CHAIN, fixture_json=LH2_JSON)
     return next(s for name, s in steps.items() if "lh2_invest" in name)

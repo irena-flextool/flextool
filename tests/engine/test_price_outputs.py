@@ -58,12 +58,6 @@ def _run(tmp_path_factory, alt, chain, values=(), fixture_json=None, entities=No
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _shared_run(tmp_path_factory, alt, chain):
     """``_run`` of an unpatched model with no overrides, shared within the module (read only)."""
     steps, wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=[], base_chain=list(chain))

@@ -43,18 +43,6 @@ UD_UNIT = "reserve__upDown__unit__node"
 UD_GROUP = "reserve__upDown__group"
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _timeset() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 2.0]]}, "map")]]
 

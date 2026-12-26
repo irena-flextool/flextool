@@ -22,11 +22,6 @@ from flextool.update_flextool.db_handle import open_database_mapping
 COAL_OBJECTIVE = 1_144_037_750.0
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _db(tmp_path_factory, alt: str, values: list, entities: list) -> tuple[str, str]:
     return make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN, entities=entities)
 

@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 from pathlib import Path
 
 import polars as pl
@@ -139,15 +138,7 @@ def _run(tmp_path: Path, patch) -> tuple[dict, Path]:
     url = new_db(tmp_path / "db.sqlite", data)
     work = tmp_path / "work"
     work.mkdir()
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        steps = run_chain_from_db(url, SCENARIO, work_folder=work, warm=False, keep_solutions=True)
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    steps = run_chain_from_db(url, SCENARIO, work_folder=work, warm=False, keep_solutions=True)
     return steps, work
 
 

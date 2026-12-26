@@ -46,11 +46,6 @@ FLAGS = (("capacity_margin_method", "absolute"), ("has_inertia", "yes"), ("has_n
 LIMITS = ("capacity_margin_absolute", "inertia_limit", "non_synchronous_limit")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 

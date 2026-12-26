@@ -21,12 +21,6 @@ C = 1.0 / 30.0
 KG = dict(unit_of_measure="kg", unit_conversion=C)
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _storage(method: str, **parameters):
     entities = [["storage", "S", None], ["storage__node", ["S", "elec"], None]]
     raw = {"storage_method": method, "storage_start_end_method": "fix_start", "storage_state_start": 0.0, **parameters}

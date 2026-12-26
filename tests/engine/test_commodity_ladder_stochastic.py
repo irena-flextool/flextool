@@ -50,11 +50,6 @@ SKEWED_BW = {"period1_realized": 0.1, "period1_upper": 0.2, "period1_lower": 0.3
 WEIGHTS = {"uniform": None, "skewed": SKEWED}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ---------------------------------------------------------------------------
 # Database helpers
 

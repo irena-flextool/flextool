@@ -46,11 +46,6 @@ T0_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
 UNSET = None
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _steps_of(hours: int) -> list:
     return [["timeset", "2day", "timeset_duration",
              b64({"index_type": "str", "index_name": "time", "data": [["t0001", float(hours)]]}, "map")]]

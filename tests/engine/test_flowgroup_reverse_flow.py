@@ -92,9 +92,7 @@ def _run(tpf, alt: str, values: list, entities: list | None = None, *, inactive:
     work = tpf.mktemp(f"{alt}_db")
     url = new_db(work / f"{alt}.sqlite", data)
     wf = tpf.mktemp(f"{alt}_w")
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-        steps = run_chain_from_db(url, scenario, work_folder=wf, keep_solutions=True)
+    steps = run_chain_from_db(url, scenario, work_folder=wf, keep_solutions=True)
     assert len(steps) == 1, list(steps)
     step = next(iter(steps.values()))
     assert step.solution is not None and step.solution.optimal

@@ -29,12 +29,6 @@ NEW_TO_OLD = {"lifetime_technical": "lifetime", "net_salvage_value": "salvage_va
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _as_version_80(data: dict) -> dict:
     """``data`` (a fixture JSON at version 81) written with the version-80 names: ``lifetime_technical`` is
     ``lifetime`` and ``net_salvage_value`` is ``salvage_value`` (definitions, types and values), ``payback_time`` is

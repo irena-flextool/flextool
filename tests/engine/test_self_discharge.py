@@ -60,7 +60,6 @@ _RUNS = RunCache()
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _JSON_RUNS.clear()
 
 

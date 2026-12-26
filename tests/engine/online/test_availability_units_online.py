@@ -41,17 +41,6 @@ OUTAGE = {t: (0.75 if t <= "t0024" else 1.0) for t in STEPS}
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _model(startup: str, availability, min_load: float | None = 0.9, units: float | None = 4.0) -> list:
     vals = [["unit", PLANT, "startup_method", b64(startup, "str")],
             ["unit", PLANT, "startup_cost", b64(100.0, "float")],

@@ -31,12 +31,6 @@ SIZES = dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_sto
 NAMES = {"S|flow": "bat_link", "S|state": "bat"}
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _storage(node: str, **params):
     """``(entities, values)`` of the built-in storage S on *node*."""
     ents, vals = _round_trip(**{**SIZES, **params})

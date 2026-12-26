@@ -12,15 +12,9 @@ alternative ``coal_chp``).
 """
 from __future__ import annotations
 
-import pytest
 
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import CHP_CHAIN, PLANT_CHAIN, b64, make_db, run
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
 ZERO = b64(0.0, "float")

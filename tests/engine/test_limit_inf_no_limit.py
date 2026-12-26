@@ -62,17 +62,6 @@ ROLLING = TWO_PERIODS + [["solve", SOLVE, "solve_mode", b64("rolling_window")],
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _steps(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities=None, fixture_json=None):
     kwargs = {} if fixture_json is None else {"fixture_json": fixture_json}
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities,

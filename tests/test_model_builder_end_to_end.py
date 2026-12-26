@@ -40,11 +40,6 @@ _SPEC = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _params(spec: dict) -> dict[tuple[str, str, str], object]:
     result = ModelBuilder(spec, seed=1).build()
     return {(pv[0], pv[1] if isinstance(pv[1], str) else "__".join(pv[1]), pv[2]): pv[3]

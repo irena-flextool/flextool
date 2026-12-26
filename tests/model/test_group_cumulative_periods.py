@@ -37,17 +37,6 @@ CUMULATIVE = ONE_INVEST_PERIOD + [["group", GROUP, "invest_method", b64("cumulat
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def pmap(values: dict) -> list:
     return b64({"type": "map", "index_type": "str", "index_name": "period",
                 "data": [[k, float(v)] for k, v in values.items()]}, "map")

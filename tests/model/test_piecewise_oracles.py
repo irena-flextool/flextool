@@ -39,12 +39,6 @@ def _free_runs():
     _RUNS.clear()
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _solve(tmp_path_factory, name: str, parts: tuple):
     """The one step of the case's single solve (cached per module)."""
     if name not in _RUNS:

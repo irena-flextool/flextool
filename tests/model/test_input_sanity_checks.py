@@ -25,11 +25,6 @@ NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 PREFIX = "Input values out of range:\n  "
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _map(data: list, index_type: str = "str") -> list:
     return b64({"index_type": index_type, "data": data}, "map")
 

@@ -34,12 +34,6 @@ SIZES = dict(unit_size_energy=100.0, unit_size_flow=100.0, lifetime_technical=20
              lifetime_method="reinvest_automatic")
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _storage(kind: str, **params):
     if kind == "round_trip":
         return _round_trip(invest_method="invest_period", **SIZES, **params)

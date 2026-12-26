@@ -52,18 +52,6 @@ STOCH_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json"
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _entities(extra=()) -> list:
     return [["node", "elec", None], ["node", "coal_n", None], ["node", "oil_n", None],
             ["commodity", "coal", None], ["commodity", "oil", None],

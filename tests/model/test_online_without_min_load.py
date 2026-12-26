@@ -48,11 +48,6 @@ OTHER = "coal_plant"          # second unit of the stochastics vehicles
 VEHICLES = ("single", "roll", "stoch")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _fixture(tmp_path_factory, veh: str, *, strip_efficiency: str | None) -> tuple[Path, list[str]]:
     """``(fixture json, base chain)``; ``strip_efficiency``: drop that unit's ``efficiency`` values."""
     if veh == "single":

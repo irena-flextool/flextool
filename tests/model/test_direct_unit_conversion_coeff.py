@@ -39,12 +39,6 @@ from tests.model._weekly_rolling import canon, run_deterministic, value_set
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 COAL = "coal_plant"
 COAL_IN = "coal_market"
 COAL_OUT = "demand_node"

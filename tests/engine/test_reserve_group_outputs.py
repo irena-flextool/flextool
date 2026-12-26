@@ -42,11 +42,6 @@ U2 = "u2"
 SOLVE = "y2020_2day_dispatch"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _map(rows: list) -> list:
     return b64({"index_type": "str", "data": rows}, "map")
 

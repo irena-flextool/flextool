@@ -34,12 +34,6 @@ class _Stop(BaseException):
     """Ends the run at the first build (not an Exception, so no handler of the run takes it)."""
 
 
-def _live_plan(monkeypatch) -> None:
-    """The realization roll is wired (``_run_model._native_run_model._roll_tail_plans``): only the strict autoscale
-    check is set."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _spec(*, real_at: dict, forecast_at: dict, rolling=(2.0, 4.0), start: str = "t01") -> dict:
     """The model with ``dispatch_realization_method`` ``within_solve``: ``real`` made at the analysis times of
     *real_at* and the forecasts at those of *forecast_at* (``{analysis time: steps it covers}``)."""
@@ -66,7 +60,6 @@ def _first_build(spec: dict, folder: Path, monkeypatch):
     from flextool.engine.model import core
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
-    _live_plan(monkeypatch)
     puts: dict[int, dict[str, pl.DataFrame]] = {}
     put = FlexDataProvider.put
 
@@ -185,12 +178,11 @@ def test_split_roll_gap_in_the_realized_series(tmp_path, monkeypatch):
 # Rolls without a tail (horizon = jump): every roll is a deterministic plan; the LP builds and passes G1-G4.
 # ---------------------------------------------------------------------------
 
-def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory, monkeypatch):
+def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory):
     """W4 through the plan: jump 2 / horizon 2, the realized series and forecasts made at t01, t03, t05 (each to the
     end).  Roll k reads the series made at its own start (nearest): t01 for t01-t02, t03 for t03-t04, t05 for
     t05-t06, so roll k builds the LP of the model written without stochastic_branches with that series as a plain
     profile (the oracle: one plain run per series, roll k compared byte for byte)."""
-    _live_plan(monkeypatch)
     case, _ = scm.run_spec(_spec(real_at=OVERLAP, forecast_at=OVERLAP, rolling=(2.0, 2.0)),
                            tmp_path_factory.mktemp("case"))
     assert [s for s, _, _ in case] == ["st", "st", "st"]
@@ -233,7 +225,6 @@ def test_two_stage_realization_roll_reads_its_plan(tmp_path_factory, monkeypatch
         return emit(rows, **kw)
 
     path = _rsd_horizon_is_jump(tmp_path_factory.mktemp("rsd"))
-    _live_plan(monkeypatch)
     monkeypatch.setattr(_native_run_model.solve_writers, "emit_branch_time_start", recording)
     planned, _ = scm.run_capturing(scm.build_db(path, tmp_path_factory.mktemp("planned")),
                                    "rolling_separate_dispatch", tmp_path_factory.mktemp("planned_run"))

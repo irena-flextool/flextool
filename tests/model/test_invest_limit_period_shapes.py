@@ -45,11 +45,6 @@ REC_PERIODS = DET_PERIODS + REC_INVEST_PERIODS
 GROUP_ENTS = [["group", "ginv", None], ["group__unit", ["ginv", "peaker"], None]]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def M(v: float, periods=DET_PERIODS, index_name: str | None = "period") -> list:
     """Period map with the same value in every period (``index_name=None``: Spine's silent ``x`` index)."""
     m = {"type": "map", "index_type": "str", "rank": 1, "data": [[d, float(v)] for d in periods]}

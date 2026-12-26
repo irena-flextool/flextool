@@ -33,11 +33,6 @@ COAL_IN = "coal_market"
 COAL_OUT = "demand_node"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _solve_and_write(tmp_path_factory, eta: float, single: bool):
     """Steps of the solve and the folder of its written CSV results."""
     from flextool.engine import run_chain_from_db

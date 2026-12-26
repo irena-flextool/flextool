@@ -52,12 +52,6 @@ THERMAL = "thermal"
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def age(value: float, entity: str = PLANT) -> list:
     return ["unit", entity, "age_at_model_start", b64(value, "float")]
 

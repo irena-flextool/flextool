@@ -29,12 +29,6 @@ from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE, STOC
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _plant(method: str, invest: str = "invest_retire_no_limit", **extra) -> list:
     values = [["model", "flexTool", "social_discount_rate", b64(0.05, "float")],
               ["unit", PLANT, "invest_method", b64(invest, "str")],

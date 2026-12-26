@@ -38,12 +38,6 @@ V = 1.0 / 1.05
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def ann(r: float, n: float) -> float:
     return r / (1.0 - (1.0 + r) ** -n)
 

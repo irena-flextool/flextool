@@ -35,17 +35,6 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _curve() -> list:
     return b64({"index_type": "float", "data": [list(p) for p in POINTS]}, "map")
 

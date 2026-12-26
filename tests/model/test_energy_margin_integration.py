@@ -35,12 +35,6 @@ FARM_MW = 40.0
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 _PERIOD_LIST = b64({"value_type": "str", "index_name": "period", "data": list(PERIODS)}, "array")
 ENTITIES = [["node", "farm", None], ["connection", "farm_line", None],
             ["connection__node__node", ["farm_line", "farm", "west"], None]]

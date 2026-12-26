@@ -42,17 +42,6 @@ NESTED_ONLY = [["solve", "invest_5weeks", "contains_solves",
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _network(groups: dict[str, tuple[str, ...]]) -> tuple[list, list]:
     entities: list = [["node", n, None] for n in NODES]
     entities += [["unit", "g_a1", None], ["unit__inputNode", ["g_a1", "coal_market"], None],

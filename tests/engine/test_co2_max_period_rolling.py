@@ -52,12 +52,6 @@ TWO_PERIODS = [
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _run(tmp_path_factory, alt: str, values: list, *, warm: bool = False, base_chain=CHAIN,
          fixture_json=None) -> dict:
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=base_chain,

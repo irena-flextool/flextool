@@ -10,6 +10,7 @@ import base64
 import collections
 import contextlib
 import json
+import weakref
 from pathlib import Path
 
 import polars as pl
@@ -125,19 +126,15 @@ class RunCache:
     override values and entities and the run options, not the override alternative's name (it only names the
     scenario).  A run made while a test patches the engine (``monkeypatch`` on the build, the scaling, ...) must not
     go through the cache.  Callers only read the cached steps and work folder (copy the folder before writing into
-    it).  Hold one per module and clear it at module teardown, so a module's runs are freed when it ends and the
-    cache never crosses modules (``--dist loadfile`` keeps a module on one worker)::
-
-        _RUNS = RunCache()
-
-        @pytest.fixture(scope="module", autouse=True)
-        def _free_runs():
-            yield
-            _RUNS.clear()
+    it).  Hold one per module, ``_RUNS = RunCache()``: ``tests/conftest.py`` frees the runs of every cache when a
+    module ends, so the cache never crosses modules (``--dist loadfile`` keeps a module on one worker).
     """
+
+    _all: "weakref.WeakSet[RunCache]" = weakref.WeakSet()
 
     def __init__(self) -> None:
         self._runs: dict[str, tuple[dict, Path, str]] = {}
+        self._all.add(self)
 
     def get(self, tmp_path_factory: pytest.TempPathFactory, *, alt: str, values: list, base_chain: list[str],
             entities: list | None = None, fixture_json: Path = BASE_FIXTURE_JSON,
@@ -157,6 +154,11 @@ class RunCache:
 
     def clear(self) -> None:
         self._runs.clear()
+
+    @classmethod
+    def free_all(cls) -> None:
+        for cache in cls._all:
+            cache.clear()
 
 
 def write_run_outputs(steps: dict, work_folder: Path, scenario: str, out: Path, *,

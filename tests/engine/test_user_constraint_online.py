@@ -51,12 +51,6 @@ UNITS = ("g1", "g2", "g3")
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _entities(units=UNITS, *, constraints=("c_online",), coarse: bool = False) -> list:
     out = [["node", "elec", None], ["node", "fuel", None], ["commodity", "fuelc", None],
            ["group__node", ["electricity", "elec"], None],

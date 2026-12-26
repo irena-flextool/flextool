@@ -24,11 +24,6 @@ from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT_CHAIN, b64, make_db, run
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _west_hourly() -> list:
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     west = next(pv for pv in data["parameter_values"]

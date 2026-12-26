@@ -31,18 +31,6 @@ TOL = 1e-6
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _cost(method: str = "ramp_cost", rc: float = RC, cls: str = OUT, rel: list | None = None) -> list:
     rel = rel or REL
     return [[cls, rel, "ramp_method", b64(method, "str")], [cls, rel, "ramp_cost", b64(rc, "float")]]

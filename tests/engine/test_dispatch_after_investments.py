@@ -50,11 +50,6 @@ TESTS_JSON = ROOT / "tests" / "fixtures" / "tests.json"
 W0641 = "Warning: solve '{solve}' dispatches {periods} on investments it does not realize [W-0641]"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _arr(periods: list[str]) -> dict:
     return {"value_type": "str", "data": periods}
 

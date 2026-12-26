@@ -39,12 +39,6 @@ MW = 500.0
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def ann(n: float) -> float:
     return R / (1.0 - (1.0 + R) ** -n)
 

@@ -17,11 +17,6 @@ from tests.engine.realization_roll import test_split_roll_lp as srl
 from tests.engine.realization_roll import test_trunk_sites as ts
 
 
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _set_solve(spec: dict, name: str, value) -> dict:
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "st", name]:

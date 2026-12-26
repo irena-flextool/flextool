@@ -51,11 +51,6 @@ LINK = [["connection", "link", "existing", b64(100.0)],
         ["unit", "gas_plant", "existing", b64(GAS_CAP)]]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _shaped(v: float, shape: str, periods, timesteps) -> list:
     if shape == "scalar":
         return b64(v)

@@ -24,7 +24,6 @@ plumbing.  The filter is exercised here only.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import polars as pl
@@ -400,15 +399,7 @@ def stoch_wf(scenario_workdir):
     """The ``stoch`` scenario workdir (cascade incl. HiGHS), built
     under ``FLEXTOOL_AUTOSCALE_STRICT=1`` — cached per (scenario,
     db_fixture) by the session-scoped factory."""
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_workdir("stoch", db_fixture="stoch_two_period")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_workdir("stoch", db_fixture="stoch_two_period")
 
 
 @pytest.fixture(scope="module")

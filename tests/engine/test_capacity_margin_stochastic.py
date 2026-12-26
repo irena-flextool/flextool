@@ -32,11 +32,6 @@ MARGIN = [["group", "cm_g", "capacity_margin_absolute", b64(1.0e5, "float")],
 FAN = ("p2035_high", "p2035_low", "p2040_high", "p2040_low")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _deterministic_json(tmp_path_factory) -> Path:
     """The fixture without its stochastic fan (branches, group flag and the ``recourse`` alternative's branching
     method and realized periods removed: the deterministic solve realizes both periods, as in ``init``)."""

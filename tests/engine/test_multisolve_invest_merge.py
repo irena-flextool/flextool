@@ -92,7 +92,6 @@ def _run_chain_and_write_outputs(tmp_path, monkeypatch, *, no_p2040_invest: bool
     _add_two_solve_scenario(db_url, no_p2040_invest=no_p2040_invest)
     scenario = SCENARIO_NO_P2040_INVEST if no_p2040_invest else SCENARIO
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"
     steps = run_chain_from_db(db_url, scenario, work_folder=wf, csv_dump=True, keep_solutions=True)

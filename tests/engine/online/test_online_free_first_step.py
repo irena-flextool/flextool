@@ -33,11 +33,6 @@ FLEXTOOL_ROOT = Path(__file__).resolve().parents[3]
 ROLLING_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "rolling_separate_dispatch.json"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _steps_of(hours: int) -> list:
     return [["timeset", "2day", "timeset_duration",
              b64({"index_type": "str", "index_name": "time", "data": [["t0001", float(hours)]]}, "map")]]

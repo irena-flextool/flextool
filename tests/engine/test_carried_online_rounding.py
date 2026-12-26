@@ -151,7 +151,6 @@ def runs(tmp_path_factory):
         key = (startup, noise)
         if key not in cache:
             mp = pytest.MonkeyPatch()
-            mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
             if noise:
                 snap = _solution_noise.snap_solution
 
@@ -235,7 +234,6 @@ def test_a_unit_without_capacity_carries_no_units_online(tmp_path_factory, monke
     the solution of every roll — what the results report — holds 0 too."""
     from flextool.engine.output import _solution_noise
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     snap = _solution_noise.snap_solution
     injected: list[int] = []
 

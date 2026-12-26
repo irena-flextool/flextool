@@ -67,11 +67,6 @@ def _free_runs():
     _RUNS.clear()
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _write(tmp_path_factory, name: str, *, caplog):
     """Solve the case and write its parquet results; ``(steps, parquet folder, W5 findings, W5 messages)``."""
     from flextool.engine import run_chain_from_db

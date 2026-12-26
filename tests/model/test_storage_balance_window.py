@@ -27,12 +27,6 @@ SIZES = dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_sto
 ETA = 0.9
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _steps(tmp_path_factory, alt: str, entities: list, values: list) -> dict:
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
     return steps

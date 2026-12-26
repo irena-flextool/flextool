@@ -18,11 +18,6 @@ pmap, nested = scm.pmap, scm.nested
 pytestmark = pytest.mark.solver
 
 
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _fan(rows) -> list:
     """``stochastic_branches``: *rows* ``(period, branch, {analysis time: weight}, realized)``."""
     periods: dict = {}

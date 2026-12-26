@@ -41,12 +41,6 @@ H = 20
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _contract(r: float, n: int, life: int, off: float, built: int, retired: int | None, *, s_end: float = S,
               s_retire: float = S, cost: float = C) -> tuple[float, float]:
     """``(kept, retired)``: per MW, the objective weight of a plant built at the start of year ``built`` and kept

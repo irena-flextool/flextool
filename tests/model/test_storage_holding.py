@@ -27,12 +27,6 @@ _RUNS = RunCache()
 COST = dict(other_operational_cost=11.0, other_operational_cost_method="both_directions")
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _model(steps: int, units: dict, *, demand: "float | list[float]" = 100.0, extra: tuple = ((), ())):
     """``(entities, values)``: ``elec`` with the demand, the units ``{name: (MW, CUR/MWh or a price per step)}``."""
     load = [demand] * steps if not isinstance(demand, list) else demand

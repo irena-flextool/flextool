@@ -39,11 +39,6 @@ FO_B, WS_B, WP_B = ("bind_forward_only_blended_weights", "bind_within_solve_blen
                     "bind_within_period_blended_weights")
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ---------------------------------------------------------------------------
 # Tiny one-storage model
 # ---------------------------------------------------------------------------

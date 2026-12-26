@@ -58,12 +58,6 @@ STOCH_NODES = ("demand_node", "downriver", "hydro_reservoir")
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _run(tmp_path_factory, fixture_json: Path, scenario: str, values: list, *, entities: list | None = None) -> dict:
     """The steps of ``scenario`` of ``fixture_json`` with ``values``, solved once."""
     steps, _work_folder, _scenario = _RUNS.get(

@@ -32,11 +32,6 @@ OUTPUT_CONFIG = str(REPO / "flextool" / "schemas" / "default_plots.yaml")
 BIG = 100000.0
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def periods_array(periods: list[str]) -> list:
     return b64({"value_type": "str", "data": periods, "index_name": "period"}, "array")
 

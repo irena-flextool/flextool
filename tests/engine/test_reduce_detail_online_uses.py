@@ -49,18 +49,6 @@ MODEL_DIR = Path(_reduce_detail.__file__).resolve().parents[1] / "model"
 REPORT_FILES = (MODEL_DIR.parent / "output" / "_reserve_report.py",)
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    """A missing autoscale registry entry raises instead of falling back to an unscaled LP."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _entities() -> list:
     ents = [["node", "elec", None], ["node", "fuel", None], ["commodity", "fuelc", None],
             ["group__node", ["electricity", "elec"], None], ["commodity__node", ["fuelc", "fuel"], None],

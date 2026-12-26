@@ -30,11 +30,6 @@ SCENARIO = "rolling_separate_dispatch"
 FORECASTS = ("lower", "mid", "upper")
 
 
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _run(data: dict, folder: Path):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "rsd.json"

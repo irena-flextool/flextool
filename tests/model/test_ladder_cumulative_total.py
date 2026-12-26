@@ -129,11 +129,6 @@ ROLLING = {"rolling_solve_jump": b64(2.0, "float"), "rolling_solve_horizon": b64
 THIRD = 1.0 / 3.0
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def tiers(rows: list[tuple[str, float, float]]) -> dict:
     """``tier → {price, quantity}`` of ``(tier, price, quantity)`` rows (the content of a map)."""
     return pmap([(name, nested([("price", price), ("quantity", quantity)])) for name, price, quantity in rows],

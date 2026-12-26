@@ -51,7 +51,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 
 import pytest
@@ -175,8 +174,6 @@ def _run_collecting(url: str, work_folder: Path, solver_config_dir) -> dict:
     """Run *url* under ``FLEXTOOL_AUTOSCALE_STRICT=1`` (invariant #1: an autoscale gap is loud rather than silently
     reverting to an un-scaled LP), collecting the WARNING-level records of the whole run so the Task-1 warning can
     be asserted.  ``{"steps", "error", "warnings"}``; a ``FlexToolConfigError`` is kept in ``error``."""
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
     collector = _WarningCollector()
     flextool_logger = logging.getLogger("flextool")
     prev_level = flextool_logger.level
@@ -199,10 +196,6 @@ def _run_collecting(url: str, work_folder: Path, solver_config_dir) -> dict:
     finally:
         flextool_logger.removeHandler(collector)
         flextool_logger.setLevel(prev_level)
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
     return {"steps": steps, "error": error, "warnings": collector.messages}
 
 

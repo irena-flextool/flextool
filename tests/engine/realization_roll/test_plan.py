@@ -340,7 +340,6 @@ def _seam_input(tmp_path, monkeypatch, fixture: str, scenario: str):
 
     default = _native_run_model._roll_tail_plans
     monkeypatch.setattr(_native_run_model, "_roll_tail_plans", capture)
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     work = tmp_path / "work"
     work.mkdir()
     with pytest.raises(_Stop):

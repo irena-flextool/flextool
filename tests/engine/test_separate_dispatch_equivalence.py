@@ -37,11 +37,6 @@ CASES = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 @pytest.mark.parametrize("case", list(CASES))
 def test_the_stages_have_the_objectives_of_the_separate_dispatch_rolls(tmp_path, case) -> None:
     """Every solve of the scenario is optimal, the solves are exactly the expected ones (in order: each stochastic

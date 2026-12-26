@@ -35,7 +35,6 @@ STEPS = ["t0001", "t0002"]
 @pytest.fixture(scope="module", autouse=True)
 def _free_runs():
     yield
-    _RUNS.clear()
     _OUT.clear()
 
 

@@ -43,12 +43,6 @@ S = 200.0 * 1000.0
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _s(a: int, b: int) -> float:
     """Σ_{j=a..b} 1.05^-j: the investment factors of years a−1 … b−1."""
     return sum(R ** -j for j in range(a, b + 1))

@@ -52,11 +52,6 @@ DEMAND = {"high": {"A": 100.0, "B": 60.0}, "low": {"A": 80.0, "B": 40.0}}
 BLOCK_OF = {"t0001": "A", "t0002": "A", "t0003": "A", "t0004": "B"}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _m(data: dict, name: str) -> api.Map:
     return api.Map(list(data), list(data.values()), index_name=name)
 

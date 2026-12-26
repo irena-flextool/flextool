@@ -33,6 +33,7 @@ from spinedb_api import Array, Map, to_database
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
@@ -265,13 +266,12 @@ def _old_single_within_solve(tmp_path: Path) -> Path:
 
 
 @pytest.mark.solver
-def test_the_upgraded_single_within_solve_keeps_the_committed_units_online(tmp_path, monkeypatch) -> None:
+def test_the_upgraded_single_within_solve_keeps_the_committed_units_online(tmp_path) -> None:
     """Wind 100 MW (high 0.8, low 0.0, realized 0.9), demand 100, peaker 2 × 50 MW (min load 0.5, 10 CUR/MWh, linear
     units online), 3 steps of 2 920 h.  The stochastic stage ties the peaker's units online v over the 3 steps: low
     needs v = 2, so high runs ≥ 50 MW: (50 + 100) · 10 / 2 · 8 760 = 6 570 000.  The realization keeps v = 2 (min
     load 50 MW of the 90 MW wind's 10 MW need): 50 · 10 · 8 760 = 4 380 000 — the objectives of the 4.7 run (the
     solve and its realization solve).  Re-deciding v (0.2, 10 MW) would give 876 000."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     from flextool.engine import run_chain_from_db
     from tests.db_utils import json_to_db
 

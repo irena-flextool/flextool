@@ -44,11 +44,6 @@ T6 = [f"t{i:04d}" for i in range(1, 7)]
 TWO_P_BRANCHES = {"p2035": ("p2035_high", "p2035_low"), "p2040": ("p2040_high", "p2040_low")}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 # ---------------------------------------------------------------------------
 # Value / database helpers
 

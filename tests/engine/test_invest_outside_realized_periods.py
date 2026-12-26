@@ -60,7 +60,6 @@ def test_invest_period_outside_realized_periods_has_its_rows(tmp_path, monkeypat
     db_url = new_db(tmp_path / "db.sqlite", repo / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json")
     _add_partial_scenario(db_url)
 
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"
     steps = run_chain_from_db(db_url, SCENARIO, work_folder=wf, csv_dump=True, keep_solutions=True)

@@ -33,17 +33,6 @@ GROUP = [["group", "firm", None], ["group__unit", ["firm", "coal_plant"], None]]
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def method(cls: str, ent: str, m: str) -> list:
     return [cls, ent, "invest_method", b64(m, "str")]
 

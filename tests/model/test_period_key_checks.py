@@ -29,11 +29,6 @@ ESCAPE = "\nIf a key is a period of data you keep for other models, add it to mo
 SHAPE = "Period maps that the model cannot read:\n  "
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _map(data: list, index_name: str | None = None, index_type: str = "str") -> list:
     value = {"index_type": index_type, "data": data}
     if index_name is not None:

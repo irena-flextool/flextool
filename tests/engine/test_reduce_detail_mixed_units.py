@@ -36,11 +36,6 @@ DEMAND = {"ea": (100.0, 50.0), "eb": (50.0, 25.0)}
 FUEL = {"A": [200.0, 100.0], "B": [175.0, 87.5]}
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _run(tmp_path_factory, name: str, level: str, *, capacity: dict, n_steps: int = 2, extra: tuple = ([], []),
          extra_solve: list | None = None, rolling: tuple[float, float] | None = None) -> list:
     """The solved steps of the model at *level*; *capacity*: the capacity parameters of A and B."""

@@ -68,7 +68,6 @@ def _run(fixture: Path, folder: Path, scenarios) -> dict:
     url = scm.build_db(fixture, folder)
     out = {}
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
         for scenario in scenarios:
             work = folder / scenario
             work.mkdir()

@@ -64,17 +64,6 @@ WIND = [0.38, 0.4, 0.43, 0.46, 0.45, 0.49, 0.49, 0.58, 0.68, 0.68, 0.66, 0.63, 0
         0.8, 0.8, 0.82, 0.83, 0.84, 0.82, 0.8, 0.77, 0.73, 0.69, 0.66, 0.61]
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def ladder(tiers: list[tuple[str, float, float | None]], period: str | None = None) -> list:
     """A fee ladder ``tier -> {price, quantity}`` (quantity None: left out, unlimited), optionally under a period."""
     data = []

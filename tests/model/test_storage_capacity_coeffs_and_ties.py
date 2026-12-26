@@ -22,12 +22,6 @@ _RUNS = RunCache()
 INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0, lifetime_method="reinvest_automatic")
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _run(tmp_path_factory, base, part, name: str, extra: tuple[list, list] = ([], [])):
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1] + extra[1],
                                   base_chain=["init"], entities=base[0] + part[0] + extra[0])

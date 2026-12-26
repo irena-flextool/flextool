@@ -27,12 +27,6 @@ _UP = "reserve_storage_up_floor"
 _DN = "reserve_storage_down_headroom"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    """Make missing autoscale registry entries loud for every case."""
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _solve(d):
     pb = Problem()
     build_flextool(pb, d)

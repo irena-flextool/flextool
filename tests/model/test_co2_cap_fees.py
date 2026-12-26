@@ -47,11 +47,6 @@ STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 2190.0
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch) -> None:
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     data = []
     for name, price, qty in tiers:

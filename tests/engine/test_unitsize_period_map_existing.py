@@ -25,12 +25,6 @@ pytestmark = pytest.mark.solver
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 SOLVE = "y2020_2day_dispatch"
 FLOOR_GROUP = "sync_floor"
 FLOOR_ENTITIES = [["flowGroup", FLOOR_GROUP, None],

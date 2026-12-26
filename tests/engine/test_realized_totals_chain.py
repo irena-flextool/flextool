@@ -26,12 +26,6 @@ LIMIT = 1.0e4
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _day0_branches() -> dict:
     """``day0``'s forecasts of ``period1``: those of ``rolling_dispatch`` (made at t0001, t0025, t0049)."""
     def forecast(realized: str, weight: float) -> dict:

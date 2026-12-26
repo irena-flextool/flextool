@@ -1050,6 +1050,15 @@ def scenario_workdir(_scenario_run_factory):
     return factory
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _free_cached_runs() -> Iterator[None]:
+    """The runs that a module kept in a ``tests.engine._unit_db.RunCache`` are freed when it ends."""
+    yield
+    unit_db = sys.modules.get("tests.engine._unit_db")
+    if unit_db is not None:
+        unit_db.RunCache.free_all()
+
+
 @pytest.fixture(autouse=True)
 def _user_folders_stay_redirected() -> Iterator[None]:
     """A test leaves ``FLEXTOOL_USER_HOME``, ``HOME``, ``XDG_*`` and ``APPDATA``/``LOCALAPPDATA`` as

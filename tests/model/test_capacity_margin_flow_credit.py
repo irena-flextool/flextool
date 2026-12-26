@@ -30,11 +30,6 @@ STEPS = [f"t{i:04d}" for i in range(1, 49)]
 BASE = ["init", "west", "coal"]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _fixture_value(alt: str, entity: str, param: str):
     for row in FIXTURE["parameter_values"]:
         if row[4] == alt and row[1] == entity and row[2] == param:

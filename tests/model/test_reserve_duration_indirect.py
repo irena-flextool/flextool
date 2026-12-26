@@ -42,17 +42,6 @@ ETA = 0.9
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _model(unit: str) -> tuple[list, list]:
     """Entities and values of the fuel store, the unit on it and the reserve (module docstring)."""
     st_ents, st_vals = storage_rows("fuel_store", unit_size_energy=1.0, number_of_existing_storages=20.0,

@@ -36,11 +36,6 @@ FORECASTS = ("upper", "lower", "mid")
 ROLL_STARTS = list(range(1, 169, 24))
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _t(i: int) -> str:
     return f"t{i:04d}"
 

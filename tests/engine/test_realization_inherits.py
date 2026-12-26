@@ -36,11 +36,6 @@ STARTUPS = ["linear", pytest.param("integer", marks=pytest.mark.nightly_heavy)]
 NOINVEST = Path(__file__).resolve().parents[1] / "fixtures" / "separate_dispatch_noinvest.json"
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     """``{(startup_method, in fix_in_uc): (steps, coded warnings)}``, each run once."""
@@ -49,14 +44,9 @@ def runs(tmp_path_factory):
     def get(startup: str, fixed: bool):
         key = (startup, fixed)
         if key not in cache:
-            mp = pytest.MonkeyPatch()
-            mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-            try:
-                tmp = tmp_path_factory.mktemp(f"inherits_{startup}_{fixed}")
-                with capture_coded() as got:
-                    steps = _run_rolling(tmp, _reporter(startup, fixed))
-            finally:
-                mp.undo()
+            tmp = tmp_path_factory.mktemp(f"inherits_{startup}_{fixed}")
+            with capture_coded() as got:
+                steps = _run_rolling(tmp, _reporter(startup, fixed))
             cache[key] = (steps, got)
         return cache[key]
     return get

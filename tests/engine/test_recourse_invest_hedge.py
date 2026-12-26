@@ -35,7 +35,6 @@ to WS.
 from __future__ import annotations
 
 import logging
-import os
 from collections import defaultdict
 from types import SimpleNamespace
 
@@ -273,15 +272,7 @@ def test_step_jump_fan_at_first_self_cycles_control() -> None:
 
 
 def _strict(scenario_run, name):
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        return scenario_run(name, db_fixture="stoch_two_period_hedge")
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
+    return scenario_run(name, db_fixture="stoch_two_period_hedge")
 
 
 @pytest.fixture(scope="module")

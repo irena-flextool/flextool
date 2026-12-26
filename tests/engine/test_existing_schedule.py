@@ -58,12 +58,6 @@ SCHEMA_JSON = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "sp
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _life(method: str | None = "reinvest_choice", *, entity: str = PLANT, cls: str = "unit",
           life: float | None = 12.0, age: float | None = 3.0) -> list:
     """The life values of ``entity``: ``lifetime_method`` (none when ``None``), ``lifetime_technical``,

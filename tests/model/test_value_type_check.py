@@ -36,11 +36,6 @@ LADDER_CHAIN = ["init", "west", "coal", "ladder_ann_on", "5weeks"]
 DC_LINE = [["connection", "dc_line", None]]
 
 
-@pytest.fixture(autouse=True)
-def _strict_autoscale(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _map(data: list, index_name: str | None = None) -> dict:
     value: dict = {"index_type": "str", "data": data}
     if index_name is not None:

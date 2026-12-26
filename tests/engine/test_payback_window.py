@@ -71,12 +71,6 @@ A12 = _annuity(12.0)
 _RUNS = RunCache()
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _free_runs():
-    yield
-    _RUNS.clear()
-
-
 def _economics(method: str = "reinvest_choice", technical: float = 12.0, payback=12.0,
                invest_method: str = "invest_no_limit", rate: float = 0.05,
                end_of_life: str | None = None) -> list:

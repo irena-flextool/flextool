@@ -39,11 +39,6 @@ STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 8760 / 4
 
 
-@pytest.fixture(autouse=True)
-def _strict(monkeypatch):
-    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
-
-
 def _made(method: str) -> list[int]:
     return [1, 2, 3, 4] if method == "design" else [2, 3, 4]
 
