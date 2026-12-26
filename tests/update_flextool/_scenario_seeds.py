@@ -105,13 +105,13 @@ def seed_v42(db) -> None:
     """Groups with output flags (version 25-41, where ``yes`` is their only member): ``g_out_nodes`` (a node)
     ``output_results`` [lo] and ``output_node_flows`` [hi]; ``g_out_flows`` (a unit flow) ``output_results`` [lo] and
     ``output_aggregate_flows`` [hi]."""
-    _entity(db, "unit", "u_out")
-    _entity(db, "node", "n_out")
+    _entity(db, "unit", "u_flag")
+    _entity(db, "node", "n_flag")
     for group in ("g_out_nodes", "g_out_flows"):
         _entity(db, "group", group)
         _value(db, "group", (group,), "output_results", LO, "yes")
-    _entity(db, "group__node", "g_out_nodes", "n_out")
-    _entity(db, "group__unit__node", "g_out_flows", "u_out", "n_out")
+    _entity(db, "group__node", "g_out_nodes", "n_flag")
+    _entity(db, "group__unit__node", "g_out_flows", "u_flag", "n_flag")
     _value(db, "group", ("g_out_nodes",), "output_node_flows", HI, "yes")
     _value(db, "group", ("g_out_flows",), "output_aggregate_flows", HI, "yes")
 
@@ -136,8 +136,9 @@ def seed_v50(db) -> None:
 
 
 def seed_v55(db) -> None:
-    """Storage nodes (version 38-52) with the names of ``storage_binding_method`` before version 55: ``n_bind``
-    bind_within_timeset [lo], bind_using_blended_weights [hi]; ``n_bind_model`` bind_within_model [lo]."""
+    """Storage nodes (version 38-51: the examples shipped at 52 have other members) with the names of
+    ``storage_binding_method`` before version 55: ``n_bind`` bind_within_timeset [lo], bind_using_blended_weights
+    [hi]; ``n_bind_model`` bind_within_model [lo]."""
     for node in ("n_bind", "n_bind_model"):
         _entity(db, "node", node)
         db.add_entity_alternative(entity_class_name="node", entity_byname=(node,), alternative_name=LO, active=True)
@@ -310,7 +311,7 @@ STEP_SEEDS = {
     41: (25, 37, seed_v41, ("node", "n_end")),
     42: (25, 41, seed_v42, ("group", "g_out_nodes")),
     50: (25, 49, seed_v50, ("solve", "s_step")),
-    55: (38, 52, seed_v55, ("node", "n_bind")),
+    55: (38, 51, seed_v55, ("node", "n_bind")),
     56: (52, 55, seed_v56, ("solve", "s_solver")),
     58: (42, 57, seed_v58, ("group", "g_flow_no")),
     62: (60, 61, seed_v62, ("solve", "s_regions")),
