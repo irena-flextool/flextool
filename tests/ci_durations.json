@@ -955,7 +955,7 @@
  "tests/test_years_represented.py": 33.1,
  "tests/update_flextool/test_bundle_install.py": 0.6,
  "tests/update_flextool/test_database_handles_closed.py": 10.1,
- "tests/update_flextool/test_ensure_runtime_files.py": 118.2,
+ "tests/update_flextool/test_ensure_runtime_files.py": 31.8,
  "tests/update_flextool/test_extension_descriptions.py": 8.0,
  "tests/update_flextool/test_extension_install.py": 25.0,
  "tests/update_flextool/test_extensions.py": 3.0,
