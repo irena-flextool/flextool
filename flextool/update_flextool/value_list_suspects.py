@@ -168,7 +168,7 @@ CHECK_CLOSING = ("  after the restore they neither invest nor retire; give them 
                  "should")
 YOURS = "If you chose cumulative_limits as a default yourself, give it to the entities as their own value."
 EACH = "e goes through them here, one by one."
-SKIPS = "x skips: the defaults stay as they are, which may cause unwanted behaviour later."
+SKIPS = "x skips: the defaults stay as they are, and FlexTool does not run the database until they are its own."
 BLOCK_PROMPT = "  [Enter = restore; e = one by one; x = skip; q = quit] > "
 #: Names per check-list line in the prompt (the report lists all).
 CHECK_NAMES = 8

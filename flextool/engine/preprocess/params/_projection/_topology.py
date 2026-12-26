@@ -17,7 +17,6 @@ from flextool.engine.input._axis_enums import (
     rename_to_axis,
     schema_dtype,
 )
-from flextool.engine.preprocess.emit._mid_sets import DEFAULT_NODE_TYPE
 from flextool.input_derivation._method_constants import (
     METHOD_1WAY_1VAR,
     METHOD_2WAY_1VAR,
@@ -41,17 +40,12 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 def node_type_effective(source: "InputSource") -> pl.DataFrame | None:
-    """Every node's ``node_type``: ``[name, value]``.  A node without a value takes the parameter's default, and
-    :data:`DEFAULT_NODE_TYPE` (``balance``) when the default is empty too, as the input checks and the emit path
-    take it.  ``None`` without nodes."""
+    """Every node's ``node_type``: ``[name, value]``.  A node without a value takes the parameter's default
+    (``balance``).  ``None`` without nodes."""
     nodes = _try_entities(source, "node")
     if nodes is None:
         return None
-    try:
-        default = source.parameter_default("node", "node_type")
-    except KeyError:
-        default = None
-    fill = str(default) if default is not None else DEFAULT_NODE_TYPE
+    fill = source.parameter_default("node", "node_type")
     df = _try_param(source, "node", "node_type")
     nodes = nodes.select("name")
     if df is None:

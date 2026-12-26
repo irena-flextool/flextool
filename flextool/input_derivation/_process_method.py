@@ -352,8 +352,7 @@ def _warn_min_time_not_enabled(backend, times: dict[str, dict[str, float]], gate
     for unit in dict.fromkeys(u for name in times for u in missing[name]):
         if unit in explicit and not corrupted and unit not in undecided:
             continue
-        method = (methods[unit] if unit in explicit else "none (not set)" if methods[unit] == "none"
-                  else f"{methods[unit]} (default)")
+        method = methods[unit] if unit in explicit else "none (not set)"
         lost = [name for name in times if unit in missing[name]]
         text = ", ".join(f"{name} {times[name][unit]:g} h" for name in lost) + f", minimum_time_method {method}; "
         text += ("; ".join(_TIME_ROWS[name] for name in lost) if unit in online

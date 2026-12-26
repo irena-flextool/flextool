@@ -24,7 +24,7 @@ W_A = ("Some invest_method defaults read cumulative_limits instead of not_allowe
 SETS_A = "{}: {} on the default, which reads cumulative_limits (FlexTool's default: not_allowed)"
 YOURS = "If you chose cumulative_limits as a default yourself, give it to the entities as their own value."
 EACH = "e goes through them here, one by one."
-AS_THEY_ARE = "x skips: the defaults stay as they are, which may cause unwanted behaviour later."
+AS_THEY_ARE = "x skips: the defaults stay as they are, and FlexTool does not run the database until they are its own."
 HAND_DATE = "2026-12-01"
 _DEFAULT_COMMIT = ("UPDATE parameter_definition SET commit_id = ? WHERE name = 'invest_method' AND entity_class_id = "
                    "(SELECT id FROM entity_class WHERE name = ?)")

@@ -94,7 +94,7 @@ class StorageViewMapping:
             return by_parameter.get((cls, name), [])
 
         node_items = {e["name"]: e for e in db.find_entities(entity_class_name="node")}
-        node_types = {name: str(default("node", "node_type") or "balance") for name in node_items}
+        node_types = {name: str(default("node", "node_type")) for name in node_items}
         node_types.update({pv["entity_byname"][0]: str(pv["parsed_value"]) for pv in values("node", "node_type")})
         method_default = default("storage", "storage_method")
         methods = {name: str(method_default) for name in storages if method_default is not None}
@@ -108,11 +108,11 @@ class StorageViewMapping:
         profiles = ([tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=PROFILE_CLASS[0])]
                     if db.find_entity_classes(name=PROFILE_CLASS[0]) else [])
 
-        def resolved(name: str, fallback: str) -> dict[tuple, str]:
+        def resolved(name: str) -> dict[tuple, str]:
             given = {tuple(pv["entity_byname"]): pv["parsed_value"] for pv in values(PROFILE_CLASS[0], name)}
-            return {link: str(given.get(link, default(PROFILE_CLASS[0], name)) or fallback) for link in profiles}
+            return {link: str(given.get(link) or default(PROFILE_CLASS[0], name)) for link in profiles}
 
-        targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "upper_limit")
+        targets, profile_methods = resolved(PROFILE_TARGET), resolved("profile_method")
         view = build_storage_view(
             storages=storages,
             links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="storage__node")],

@@ -19,7 +19,6 @@ from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _arc_values,
     _arcs,
-    _effective_values,
     _has_hit,
     _entities_with_value,
     _entity_names,
@@ -31,7 +30,7 @@ from flextool.input_derivation._validators._common import (
     _str_values,
     _where,
 )
-from flextool.input_derivation._validators._limits import GROUP_LIMITS, given_limit
+from flextool.input_derivation._validators._limits import GROUP_LIMITS
 
 
 def _get_commodity_price_methods(db) -> dict[str, str]:
@@ -118,9 +117,9 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
     (``capacity_margin_relative``) / ``has_inertia`` is ``yes`` / ``has_non_synchronous`` is ``yes``, and
     nowhere else.  Warnings (``db`` is scenario-filtered):
 
-    * a limit on a group whose method / flag is not set at all and not on by the parameter's default (a forgotten
-      switch, W-0101): the limit is ignored.  A 0 counts where it would limit something (``zero_acts``: not an inertia
-      limit).  A method / flag set explicitly to another value is a choice and is not reported;
+    * a limit on a group whose method / flag is not set at all (a forgotten switch, W-0101): the limit is
+      ignored.  A 0 counts where it would limit something (``zero_acts``: not an inertia limit).  A method /
+      flag set explicitly to another value is a choice and is not reported;
     * a switched-on limit that is 0 throughout (W-0112, log only): the limit applies as given.  A 0 among other
       values is a period or time step without a requirement and is not reported.  A switched-on limit without a value
       is an error (``_limits.missing_limits``);
@@ -130,18 +129,16 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
       the value) is an error of the parameter read (``params/_direct.require_co2_cap_values``).
     """
     for row in GROUP_LIMITS:
-        switches = _effective_values(db, "group", row.switch)
+        switches = _str_values(db, "group", row.switch)
         # A value without a number (an empty map cancels the value of a lower alternative) is no limit.
         values = {g: v for g, v in _explicit_values(db, "group", row.limit).items() if v}
-        default_limit = given_limit(db, "group", row.limit).default
-        for g in sorted(set(values) | (set(switches) if default_limit is not None else set())):
-            value, default = switches.get(g, (None, True))
-            zero = all(v == 0.0 for v in values.get(g, [default_limit]))
-            if value == row.on:
+        for g in sorted(values):
+            zero = all(v == 0.0 for v in values[g])
+            if switches.get((g,)) == row.on:
                 if zero:
                     run_warnings.warn("W-0112", g, limit=row.limit,
                                       details={g: f"{row.switch} {row.on}: 0 {row.zero}"})
-            elif default and g in values and (row.zero_acts or not zero):
+            elif (g,) not in switches and (row.zero_acts or not zero):
                 run_warnings.warn("W-0101", g, limit=row.limit, details={g: f"{row.switch} is not set"})
     default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
@@ -425,7 +422,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
                 if byname[0] in anti_energy:
                     supplied.add(byname[1])
                     drained.add(byname[1])
-    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method") or "regular")
+    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method"))
     transfer = {k[0]: v for k, v in _str_values(db, "connection", "transfer_method").items()}
     group_methods = {k[0]: v for k, v in _str_values(db, "group", "transfer_method").items()
                      if v != "use_connection_transfer_methods"}
@@ -471,9 +468,9 @@ def warn_node_connections(db) -> None:
       storage state is the other side).  When in doubt the check stays silent: a missed warning is better than a
       wrong one.
     """
-    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type"))
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_method = str(parameter_definition_default(db, "node", "inflow_method") or "use_original")
+    default_method = str(parameter_definition_default(db, "node", "inflow_method"))
     methods = {k[0]: v for k, v in _str_values(db, "node", "inflow_method").items()}
     inflow_alt: dict[str, str] = {}
     inflow_in: set[str] = set()   # a positive inflow somewhere: the inflow supplies the node
@@ -631,7 +628,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
             member_capacity.setdefault(ent["entity_byname"][0], []).append((cls[7:], ent["entity_byname"][1]))
     connection_ends = {ent["entity_byname"][0]: list(ent["entity_byname"][1:])
                        for ent in db.find_entities(entity_class_name="connection__node__node")}
-    default_node_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
+    default_node_type = str(parameter_definition_default(db, "node", "node_type"))
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)

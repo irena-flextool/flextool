@@ -12,7 +12,6 @@ from flextool.engine.input._lifetime_roles import (
     BUILD_YEAR,
     LIFE_EXTENSION_COST,
     LIFE_EXTENSION_YEARS,
-    LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
     NET_SALVAGE_VALUE,
     NO_REINVESTMENT,
@@ -332,27 +331,22 @@ def _missing_lifetime(src, cls: str, methods: dict[str, str]) -> list[str]:
 def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
     """The life-extension checks of the ``cls`` entities: an error for an entity that gives only one of
     ``life_extension_cost`` / ``life_extension_years`` (the extension needs both) and for one whose
-    ``lifetime_method`` (explicit, or the default) is ``reinvest_automatic`` (its capacity is replaced at its end of
+    ``lifetime_method`` is ``reinvest_automatic`` (its capacity is replaced at its end of
     life, so an extension would be ignored), a warning for one that gives both but no ``lifetime_technical`` (its
     capacity never reaches an end of life, so there is nothing to extend: W-0225)."""
     entities_with = _entities_with(src, cls)
     cost, years = entities_with(LIFE_EXTENSION_COST), entities_with(LIFE_EXTENSION_YEARS)
     with_life = entities_with(LIFETIME_TECHNICAL)
-    db = getattr(src, "_db", src)
-    default_method = str(parameter_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
     methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
     automatic = sorted(e for e in (cost | years) & with_life
-                       if resolve_lifetime_method(methods.get(e, default_method), e in with_life)
+                       if resolve_lifetime_method(methods.get(e), e in with_life)
                        not in _BOUNDED_LIFETIME)
     for ent in automatic:
-        method = methods.get(ent, default_method)
         given = " and ".join(name for name, ents in ((LIFE_EXTENSION_COST, cost), (LIFE_EXTENSION_YEARS, years))
                              if ent in ents)
-        errors.append(f"{cls} '{ent}' has {given} but lifetime_method {method}"
-                      + ("" if ent in methods else " (the default)")
-                      + ": its capacity is replaced at the end of its life, so it is never extended. Set "
-                      "lifetime_method reinvest_choice or no_reinvestment to extend it, or remove the life "
-                      "extension.")
+        errors.append(f"{cls} '{ent}' has {given} but lifetime_method {methods[ent]}: its capacity is replaced "
+                      "at the end of its life, so it is never extended. Set lifetime_method "
+                      "reinvest_choice or no_reinvestment to extend it, or remove the life extension.")
     for ent in sorted(cost ^ years):
         given, missing = ((LIFE_EXTENSION_COST, LIFE_EXTENSION_YEARS) if ent in cost
                           else (LIFE_EXTENSION_YEARS, LIFE_EXTENSION_COST))
@@ -377,7 +371,7 @@ def validate_basic_sanity(src) -> None:
       ``storage_state_start`` / ``_end`` / ``_reference_value`` outside [0, 1] (shares of the energy capacity);
     * ``ramp_speed_up`` / ``ramp_speed_down`` (unit__inputNode, unit__outputNode) below 0, or 0 on an arc whose
       ``ramp_method`` (explicit or the default) is ``ramp_limit`` or ``both`` (no change of the flow at all; empty is
-      no limit in that direction); on such an arc also a speed that comes from the parameter's default value;
+      no limit in that direction);
     * unit__outputNode ``capacity_max_coeff`` < 0;
     * a minimum above its maximum, both explicit, when the entity's ``invest_method`` uses the pair:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
@@ -471,11 +465,6 @@ def validate_basic_sanity(src) -> None:
                     "direction.")
             scan(cls, name, [(lambda v: v < 0.0, negative, errors)])
             scan(cls, name, [(lambda v: v == 0.0, zero, errors)], only=limited)
-            speed = parameter_definition_default(db, cls, name)
-            if isinstance(speed, (int, float)) and speed <= 0.0:
-                own = {", ".join(pv["entity_byname"]) for pv in _pv_rows(src, cls, name) if pv["type"] is not None}
-                errors.extend(f"{cls} '{arc}' {name} = {speed:g} (the default): {zero if speed == 0.0 else negative}"
-                              for arc in sorted(limited - own))
     for cls in _NEGATIVE_EXISTING:
         scan(cls, "existing", [(lambda v: v < 0.0, "", "W-0223")])
 

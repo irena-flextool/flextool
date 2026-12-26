@@ -276,8 +276,7 @@ def read_node_units(provider) -> dict[str, str]:
     :data:`NODE_UNITS_FRAME` (columns ``node``, ``unit_of_measure``).
 
     Empty when there is no provider, no frame (a database without the definition) or no explicit value: every
-    node is then :data:`DEFAULT_A`.  The default is ``MWh`` whatever the database's definition default says (a
-    changed default in a user database is not read)."""
+    node is then :data:`DEFAULT_A`."""
     if provider is None or not provider.has(NODE_UNITS_FRAME):
         return {}
     frame = provider.get(NODE_UNITS_FRAME)
