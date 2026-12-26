@@ -12,10 +12,8 @@ and the run log get it, HiGHS' output included) and lints each log with ``tests/
 
 The solver's own console block is not linted, except FlexTool's ``Warning:`` / ``Note:`` / ``Error:`` lines in it.  The known offenders are allow-listed below (:data:`KNOWN_REPEATS`,
 :data:`KNOWN_LONG`) — each entry is a regular expression matched against the line template.
-TODO(P3): convert the sites behind these entries and delete the entries; ``test_allow_list_has_no_stale_entries``
-fails when an entry no longer matches anything, so a fixed site's entry cannot linger.
-
-The rolling scenario (72 rolls, ~100 s) is marked ``slow``.
+``test_allow_list_has_no_stale_entries`` fails when an entry no longer matches anything, so a fixed site's entry
+cannot linger.
 """
 from __future__ import annotations
 
@@ -31,13 +29,15 @@ import pytest
 from flextool.run_warnings import WARNINGS
 from flextool.process_outputs.write_outputs import SOLVE_SUMMARY_END, SOLVE_SUMMARY_START, solve_summary_lines
 from tests._support.log_lint import MAX_LINE, MAX_REPEATS, flextool_lines, lint, template
+from tests.engine._unit_db import FULLYEAR_ROLL_CHAIN, fullyear_roll_first_hours, make_db
 
 # Chosen to cover the warnings the test scenarios print (the survey of every tests/scenarios.yaml scenario on the
 # main fixture, 2026-11-19): unconnected nodes and empty flowGroups (base), timeset notes (base_weighted),
 # capacity margin shortfall (capacity_margin), timeset blocks (coal_wind_min_uptime), overlapping realized
 # dispatch (coal_unit_size_MIP_wind), period-map notes (network_coal_wind_battery_invest_cumulative), multi-period
-# user constraints and anti-energy units (test_a_lot), several solves (wind_battery_invest_lifetime_renew_4solve).
-FAST_SCENARIOS = (
+# user constraints and anti-energy units (test_a_lot), several solves (wind_battery_invest_lifetime_renew_4solve),
+# rolls (ROLLING).
+SCENARIOS = (
     "base",
     "base_weighted",
     "capacity_margin",
@@ -47,7 +47,10 @@ FAST_SCENARIOS = (
     "test_a_lot",
     "wind_battery_invest_lifetime_renew_4solve",
 )
-SLOW_SCENARIOS = ("fullYear_roll",)
+#: ``fullYear_roll`` cut to its first 24 h: 24 h / 4 h = 6 rolls of one solve, so a line that every roll prints is there
+#: 6 times, more than MAX_REPEATS.
+ROLLING = "log_lint_rolls"
+ROLLS = 6
 
 # (template regex, why it is allowed).  A new offender: fix the site rather than adding an entry.
 KNOWN_REPEATS: list[tuple[str, str]] = []
@@ -57,8 +60,6 @@ KNOWN_LONG: list[tuple[str, str]] = [
     (r"^Solver args: ", "the solver's whole option list, once per run (copyable as is; the GUI wraps it)"),
     (r"\[W-0541\]$", "the owner's wording, quoting the HiGHS warnings it explains; once per run"),
 ]
-# Entries that only the slow scenarios exercise (the stale check skips them when those did not run).
-SLOW_ONLY: set[str] = set()
 # Entries for lines that only some solver modes print (no scenario has to show them; never stale).
 OPTIONAL: set[str] = {r"\[W-0541\]$"}
 
@@ -68,8 +69,8 @@ _ROOT: list[Path] = []  # the runs' folder (one per scenario)
 _USED: set[str] = set()
 
 
-def _run(scenario: str, db_url: str, solver_config_dir: Path, root: Path) -> str:
-    folder = root / scenario
+def _run(case: str, scenario: str, db_url: str, solver_config_dir: Path, root: Path) -> str:
+    folder = root / case
     folder.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
         [sys.executable, "-m", "flextool.cli.cmd_run_flextool", db_url, "--scenario-name", scenario,
@@ -87,19 +88,21 @@ def _run(scenario: str, db_url: str, solver_config_dir: Path, root: Path) -> str
 
 @pytest.fixture(scope="module")
 def _runner(test_db_url, test_solver_config_dir, tmp_path_factory):
+    """``{case: log}`` as a function."""
     root = tmp_path_factory.mktemp("log_lint")
     _ROOT[:] = [root]
+    rolls_url, rolls_scenario = make_db(tmp_path_factory, alt=ROLLING, values=fullyear_roll_first_hours(4.0 * ROLLS),
+                                        base_chain=FULLYEAR_ROLL_CHAIN)
+    cases = {s: (s, test_db_url) for s in SCENARIOS} | {ROLLING: (rolls_scenario, rolls_url)}
 
-    def log_of(scenario: str) -> str:
-        if scenario not in _LOGS:
-            _LOGS[scenario] = _run(scenario, test_db_url, test_solver_config_dir, root)
-        return _LOGS[scenario]
+    def log_of(case: str) -> str:
+        scenario, url = cases[case]
+        return _run(case, scenario, url, test_solver_config_dir, root)
 
-    missing = [s for s in FAST_SCENARIOS if s not in _LOGS]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for scenario, log in zip(missing, pool.map(log_of, missing)):
-            _LOGS[scenario] = log
-    yield log_of
+        _LOGS.update(zip(cases, pool.map(log_of, cases)))
+    assert _LOGS[ROLLING].count("Solve start: ") == ROLLS
+    yield _LOGS.__getitem__
     _LOGS.clear()
     _USED.clear()
 
@@ -112,7 +115,7 @@ def _allowed(tmpl: str, entries: list[tuple[str, str]]) -> bool:
     return False
 
 
-_PARAMS = [*FAST_SCENARIOS, *(pytest.param(s, marks=pytest.mark.slow) for s in SLOW_SCENARIOS)]
+_PARAMS = [*SCENARIOS, ROLLING]
 
 
 @pytest.mark.solver
@@ -161,22 +164,13 @@ def test_codes_are_registered_and_tallied(_runner, scenario):
 @pytest.mark.solver
 def test_allow_list_has_no_stale_entries(_runner):
     """Every allow-list entry still matches a line of the scenarios (delete an entry once its site is fixed)."""
-    for scenario in FAST_SCENARIOS:
+    for scenario in _PARAMS:
         result = lint(_runner(scenario))
         for (_solve, tmpl) in result.repeats:
             _allowed(tmpl, KNOWN_REPEATS)
         for tmpl, _length in result.long_lines:
             _allowed(tmpl, KNOWN_LONG)
-    ran_slow = all(s in _LOGS for s in SLOW_SCENARIOS)
-    if ran_slow:
-        for scenario in SLOW_SCENARIOS:
-            result = lint(_LOGS[scenario])
-            for (_solve, tmpl) in result.repeats:
-                _allowed(tmpl, KNOWN_REPEATS)
-            for tmpl, _length in result.long_lines:
-                _allowed(tmpl, KNOWN_LONG)
-    stale = [p for p, _ in KNOWN_REPEATS + KNOWN_LONG
-             if p not in _USED and p not in OPTIONAL and (ran_slow or p not in SLOW_ONLY)]
+    stale = [p for p, _ in KNOWN_REPEATS + KNOWN_LONG if p not in _USED and p not in OPTIONAL]
     assert not stale, "allow-list entries that match nothing any more (delete them):\n" + "\n".join(stale)
 
 
