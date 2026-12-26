@@ -13,7 +13,7 @@ Pl: U's cumulative planned tonnes (``SolveHandoff.co2_plan``), linear by hours i
 period; f: the share of U's hours of d reached by h; a period of U before the roll's periods counts whole (its plan
 end, f = 1), a later one 0.  M, R_rep,U, w (y_d/s_d, what a tonne of the plan counts in U's row): ``SolveHandoff.
 co2_plan_allowance``.  A period that counts nothing in U's row (an earlier solve realized it) is in neither sum: what was
-emitted there is in R_rep,U.  The rows written here
+emitted there is in R_rep,U.  With each total goes ``above``, the tonnes of U's plan above it.  The rows written here
 (``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_period`` / ``co2_max_total``
 (``model.core._co2``).  A group without a plan for a period of S keeps the hours share (warning W-0650)."""
 from __future__ import annotations
@@ -23,7 +23,7 @@ import polars as pl
 from flextool.engine.preprocess.flex_data._handoff_co2 import capped_plan_groups
 from flextool.engine.solve._run_model._nested_storage import _plan_level, _upper_steps
 
-_QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64, "total": pl.Boolean}
+_QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64, "total": pl.Boolean, "above": pl.Float64}
 
 
 def _put(provider, rows: list) -> None:
@@ -71,7 +71,7 @@ def _hours_points(upper: list, period: str, time_index) -> "tuple[dict, float]":
 def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str | None",
                    parent_complete: "str | None", parent_handoff, active_time_lists: dict,
                    complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set) -> None:
-    """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total]``, module docstring) for the sub-solve ``solve``:
+    """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total, above]``, module docstring) for the sub-solve ``solve``:
     a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
     group of a total cap with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
     for the periods without a plan; raises when U's plan cannot serve the solve (:func:`_check_span`, a stochastic U without
@@ -138,11 +138,11 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
 
     unused_per: dict[tuple[str, str], float] = {}
     counted: dict[str, list[tuple[int, str, float, float]]] = {}   # per group (position, period, weight, years)
-    totals: dict[str, list[tuple[int, str, float, float]]] = {}     # per group (position, period, unused, carried)
+    totals: dict[str, list[tuple[int, str, float, float, float]]] = {}   # per group (position, period, unused, carried, above)
     if allowance is not None and allowance.height > 0:
-        for g, d, unused, carried, w, y, total, position in allowance.iter_rows():
+        for g, d, unused, carried, w, y, total, position, above in allowance.iter_rows():
             if total:
-                totals.setdefault(g, []).append((position, d, unused, carried))
+                totals.setdefault(g, []).append((position, d, unused, carried, above))
                 continue
             if unused is not None:
                 unused_per[(g, d)] = unused
@@ -189,9 +189,9 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             a = anchor.get(d, d)
             if has_plan(g, a):
                 level, share = reached(g, a, at)
-                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False))
+                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None))
     for g in sorted(total_groups):
-        for end, last, unused, carried in totals.get(g, ()) if g not in missing else ():
+        for end, last, unused, carried, above in totals.get(g, ()) if g not in missing else ():
             limit, years_reached, years_all = carried, 0.0, 0.0
             for position, d, w, y in counted.get(g, ()):
                 if position <= end:
@@ -199,7 +199,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                     limit += w * level
                     years_reached += y * share
                     years_all += y
-            rows.append((g, last, limit + unused * (years_reached / years_all if years_all > 0 else 1.0), True))
+            rows.append((g, last, limit + unused * (years_reached / years_all if years_all > 0 else 1.0), True, above))
     _put(provider, rows)
 
 

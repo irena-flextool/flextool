@@ -98,17 +98,18 @@ def co2_totals_over_run(flex_data, provider) -> None:
         totals, schema={"g": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}, orient="row"))
 
 
-def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None]":
-    """``(p_co2_plan_quota_period (g, d), p_co2_plan_quota_total (g, d))``: the CO2 limits of this roll from the plan
-    of the solve that contains it (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): tonnes per
-    (group, period) for ``co2_max_period``, represented tonnes per group and period of a total for ``co2_max_total``.
-    None where the frame has no such row (the hours share applies)."""
+def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None, Param | None]":
+    """``(p_co2_plan_quota_period, p_co2_plan_quota_total, p_co2_plan_above_total)``, all ``(g, d)``: the CO2 limits of this
+    roll from the plan of the solve that contains it (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): tonnes
+    per (group, period) for ``co2_max_period``, represented tonnes per group and period of a total for ``co2_max_total``, and
+    the part of the plan that is above that total.  None where the frame has no such row (the hours share applies)."""
     if provider is None or not provider.has("solve_data/co2_plan_quota"):
-        return None, None
+        return None, None, None
     frame = provider.get("solve_data/co2_plan_quota")
     if frame is None or frame.height == 0:
-        return None, None
+        return None, None, None
     frame = frame.pipe(rename_to_axis, {"group": "g", "period": "d"}).with_columns(pl.col("value").cast(pl.Float64))
-    parts = (frame.filter(~pl.col("total")), frame.filter(pl.col("total")))
-    per, tot = (Param(("g", "d"), part.select("g", "d", "value")) if part.height > 0 else None for part in parts)
-    return per, tot
+    totals = frame.filter(pl.col("total"))
+    parts = (frame.filter(~pl.col("total")), totals, totals.with_columns(value="above"))
+    per, tot, above = (Param(("g", "d"), part.select("g", "d", "value")) if part.height > 0 else None for part in parts)
+    return per, tot, above

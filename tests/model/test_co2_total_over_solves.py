@@ -60,7 +60,13 @@ E.  *Fee* above the cap, settled once from what was emitted.
     3. B1 with a ladder, 5 up to 4 380 t, then 50: s1 (8 760 + 2/5 · 4 380) / 4 380 = 2.4, s2 1.2; 4 380 t, 21 900 CUR.
     4. B2 with a ladder that ends, 5 up to 100 t: s1 plans 22 000 t, 4 and 4 480 / 13 140; s2 what is used is beyond its part and
        the ladder: 0, not "no solution"; s3 4 480 / 13 140; 100 t, 500 CUR.
-    5. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
+    5. Rolls below an upper solve whose plan they follow (*cap_from_upper_level*), p1 only, demand 2 MW in the first two hours.
+       Cap 4 380, a ladder 5 up to 4 380 t that ends there or goes on at 50: the upper solve burns what the cap and the first
+       tier allow, 8 760 t → 2.  The first roll (2 h) burns the same: that plan has used the first tier.  (With the roll's half
+       of the ladder on top of the plan: 2.5.)  4 380 t, 21 900 CUR.
+    6. The solves of A5, a ladder 25 up to 13 140 t, demand in p2 in the first hour only, rolls of 1 h there: u2 plans 1/3 in p2
+       and nothing above the cap.  The first roll burns 1/3 and pays nothing: it goes on in the ladder where the plan ended, at its start.
+    7. Only ``s1`` {p1, p2}, which realizes p1, fee 5: the run ends after 2 of its 5 years.  17 520 − 8 760 = 8 760 t.
 F.  *Price* ``co2_price_total_d_g``: per period of the solve that realized it.  B1 with ``clean`` 9 in p1: 0 in p1, 20 in p2.
 G.  *A total per period*, from the start of the model to the end of the period.
     1. p1 8 760, p2 21 900: 2 in p1, (21 900 − 8 760) / 13 140 = 1 in p2; (20 + 80) · 4 380 + (10 + 30) · 13 140 = 963 600 CUR, in one
@@ -364,6 +370,30 @@ def test_the_fee_is_settled_on_all_that_was_emitted(tmp_path):
     s1, s2 = _coal(_model(CAP, fee=5.0, solves=lad.BOTH), tmp_path)
     assert (s1, s2["p2"]) == (_approx({"p1": 4.0, "p2": 2.0}), pytest.approx(2.0, abs=1e-7))
     assert _settled(tmp_path) == {("1", "p1"): pytest.approx((8760.0, 43800.0)), ("1", "p2"): pytest.approx((13140.0, 65700.0))}
+
+
+@pytest.mark.parametrize("beyond", [[], [("t2", 50.0, None)]])
+def test_the_rolls_below_a_plan_do_not_get_the_tiers_that_it_has_used(tmp_path, beyond):
+    upper = {"realized_periods": None, "_contains": ["st"], "plans_to_lower_solve_periods": b64(["p1"])}
+    spec = _model(4380.0, nested=True, fee=[("t1", 5.0, 4380.0), *beyond], demand={1: 2.0, 2: 2.0, 3: 0.0, 4: 0.0},
+                  periods={"p1": (1, 4)}, years={"p1": 2.0}, clean={"p1": 40.0},
+                  solves=[("up", ["p1"], upper), ("st", ["p1"], lad.ROLLING)])
+    assert _coal(spec, tmp_path) == [_approx({"p1": 2.0}), _approx({"p1": 2.0}), _approx({"p1": 0.0})]
+    settled = _settled(tmp_path)
+    assert settled["t1", "p1"] == pytest.approx((4380.0, 21900.0))
+    assert sum(tonnes for tonnes, _cost in settled.values()) == pytest.approx(4380.0)
+
+
+def test_the_rolls_below_a_plan_within_the_cap_burn_what_it_planned(tmp_path):
+    def upper(lower: str, hands: list[str]) -> dict:
+        return {"realized_periods": None, "_contains": [lower], "plans_to_lower_solve_periods": b64(hands)}
+
+    each_hour = {**lad.ROLLING, "rolling_solve_jump": b64(1.0), "rolling_solve_horizon": b64(1.0)}
+    solves = [("u1", ["p1", "p2"], upper("d1", ["p1"])), ("d1", ["p1"], {}),
+              ("u2", ["p1", "p2"], upper("d2", ["p1", "p2"])), ("d2", ["p2"], each_hour)]
+    *_, first, second = _coal(_model(CAP, nested=True, fee=[("t1", 25.0, 13140.0)], demand={6: 0.0}, solves=solves), tmp_path)
+    assert (first, second) == (_approx({"p2": THIRD}), _approx({"p2": 0.0}))
+    assert sum(tonnes for tonnes, _cost in _settled(tmp_path).values()) == pytest.approx(0.0, abs=1e-3)
 
 
 def test_a_run_that_ends_early_is_settled_against_the_years_it_realized(tmp_path):

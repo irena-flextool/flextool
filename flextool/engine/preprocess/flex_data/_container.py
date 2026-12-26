@@ -183,6 +183,8 @@ class FlexData:
     # time reached.  None: the hours share applies.
     p_co2_plan_quota_period: Param | None = None  # (g, d)
     p_co2_plan_quota_total: Param | None = None   # (g, d)
+    # Tonnes of that plan above co2_max_total, in the unit of the fee ladder: the tiers that the plan has used.
+    p_co2_plan_above_total: Param | None = None   # (g, d)
     flowgroup_realized: pl.DataFrame | None = None  # (g, d) realized flow-group history, _flowgroup_accumulators
 
     # ─── Indirect-conversion (CHP) ────────────────────────────────────────

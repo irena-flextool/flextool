@@ -226,7 +226,9 @@ def co2_total_limits(d) -> TotalLimits:
     removal that it planned for a later roll, and that roll must keep to the plan.  What other solves emitted is taken off
     down to 0 (with a compliance fee whose ladder ends: down to what the ladder still covers) while an earlier solve has
     looked further ahead than this one: it used more than the time reached allows, or planned to remove CO2 where this
-    solve does not reach.  The first solve that reaches as far as all before it owes the rest.
+    solve does not reach.  The first solve that reaches as far as all before it owes the rest.  A roll that follows the plan
+    of the solve that contains it gets what that solve planned; below a plan above the cap, a fee ladder goes on at the tier
+    where the plan ended.
 
     A carried row without a represented value (a carrier from outside the cascade without the column, or a period its
     realizing solve had no share for) raises."""
@@ -243,9 +245,10 @@ def co2_total_limits(d) -> TotalLimits:
     years, share, passed = by_period(d, "years"), by_period(d, "reached"), by_period(d, "passed")
     reached = {g: stretch_shares([len(span) - 1], span, years, share)[0] for g, span in spans.items()}
     counts = {t.key for t in found if t.counted}
-    plan = _by_group(d.p_co2_plan_quota_total)
+    plan, above = _by_group(d.p_co2_plan_quota_total), _by_group(d.p_co2_plan_above_total)
     fee = d.p_co2_fee_above_max_total_quantity
     covered = {} if fee is None else dict(fee.frame.group_by(pl.col("g").cast(pl.Utf8)).agg(pl.col("value").sum()).iter_rows())
+    ladders = set() if fee is None else set(fee.frame.filter(pl.col("value").is_finite())["g"].cast(pl.Utf8).to_list())
     right: dict[RunTotal, float] = {}
     for t in found:
         g, used = t.key[0], past.get(t.key, {})
@@ -256,7 +259,8 @@ def co2_total_limits(d) -> TotalLimits:
             continue
         realized = sum(used.get(p, 0.0) for p in t.periods)
         if planned is not None:
-            right[t] = planned - realized
+            used_tiers = reached[g] * min(above.get(t.key, {}).get(t.last, 0.0), covered[g]) if g in ladders else 0.0
+            right[t] = planned - used_tiers - realized
             continue
         by_rolls = sum(own.get(t.key, {}).get(p, 0.0) for p in t.periods)
         left = t.allowed - (realized - by_rolls)
@@ -307,7 +311,9 @@ def _eq_co2_max_total(b: _Build) -> None:
     #     years of the solve that realized them (the w_y its own row gave them);  R_own: the part of this solve's own rolls
     #   left[g,D] = A[g,D] − Σ_{d ≤ D} (R − R_own)[g,d];  where passed[d] for a d ≤ D:  max(that, −F[g] · Σ_tier quantity[g,tier])
     #     (0 without a fee, no bound with an unlimited last tier)
-    #   co2_max_nested_method cap_from_upper_level with a plan for every period of the solve:  left − Σ R_own = Q_plan[g,D] − Σ R
+    #   co2_max_nested_method cap_from_upper_level with a plan for every period of the solve:
+    #     left − Σ R_own = Q_plan[g,D] − F[g] · X[g,D] − Σ R;  X = 0 but with a fee ladder: the tonnes of U's plan above its own right
+    #     side / F_U, so the plan fills the tiers that it filled in U, and the roll gets the rest of the ladder, not all of it
     #   Q_plan[g,D] = R_U + Σ_{d ∈ U, d ≤ D} w_U[d]·P_U[g,d](h_d) + M[g,D]·G(h);  G(h) = Σ_d y_d·f_U[d](h_d) / Σ_d y_d
     #     over the planned periods of the containing solve U that count in its row (a period before the roll's periods: its plan
     #     end and f = 1; a later one: 0);  w_U = years_represented / period_share · weight of U;  M = max(0, U's right side −
