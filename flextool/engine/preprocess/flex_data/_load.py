@@ -849,10 +849,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         _apply_coarse_frames(flex_data, sd, provider=provider)
 
         # Commodity ladders: the forecast branch periods of a stochastic solve get their anchor period's
-        # tier curve, and a tier is sold only in the periods whose ladder lists it.  Runs after every
-        # producer of the ladder Params (load_data and the direct-parameter pass).
+        # tier curve.  Runs after every producer of the ladder Params (load_data and the direct-parameter pass).
         _commodity_ladder.inherit_branch_periods(flex_data, provider)
-        _commodity_ladder.drop_unlisted_tiers(flex_data)
 
         # Reserves of groups without nodes in the solve are left out (with a warning).  After every producer
         # of the reserve sets and parameters, and of group_node.
@@ -896,6 +894,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
         if axis_enums is not None:
             cast_flexdata_axes(flex_data, axis_enums)
         _loadflex_prof("after_cast")
+
+        # A tier of a commodity ladder is sold only in the periods whose ladder lists it.  After the sweep: the sets
+        # come from the provider and the prices from the database, typed alike only now.
+        _commodity_ladder.drop_unlisted_tiers(flex_data)
 
         # Stash the resolved axis_enums on the returned FlexData so
         # downstream consumers (``build_flextool`` and the dumpers that

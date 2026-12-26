@@ -351,18 +351,9 @@ def _discover_tier_vocabulary(
     distinct tier-level keys across all parameter definitions in
     *entity_class* whose name starts with *parameter_prefix*.
 
-    The ``commodity.price_ladder_*`` maps come in two shapes:
-
-    * ``price_ladder_cumulative``: depth-2 — ``tier → {price, quantity}``.
-      Tier keys live at the top level.
-    * ``price_ladder_annual``: depth-3 — ``period → tier → {price, quantity}``.
-      Tier keys live one nesting below the top.
-
-    The invariant across both shapes is that tier keys sit at the
-    level *immediately above the {price, quantity} leaves* — i.e. the
-    level whose immediate child Map's sub-indexes are non-Map scalars.
-    This helper walks the map dynamically and grabs index labels at
-    that depth, supporting both shapes uniformly.
+    A ``commodity.price_ladder_*`` map is ``tier → {price, quantity}`` or ``period → tier → {price, quantity}``: the
+    tier keys sit at the level *immediately above the {price, quantity} leaves*, i.e. the level whose child maps hold
+    no map with content.  An empty map inside a ladder gives nothing there, so it tells no level.
 
     Returns
     -------
@@ -383,35 +374,18 @@ def _discover_tier_vocabulary(
     if not candidates:
         return []
 
+    def _is_filled_map(node) -> bool:
+        return hasattr(node, "indexes") and len(node.indexes) > 0
+
     def _collect_tier_level(node, out: list[str]) -> None:
-        """Recursively walk *node* and append indexes at the tier
-        level (the level whose immediate children are leaf-only maps).
-        """
-        if not hasattr(node, "indexes") or not hasattr(node, "values"):
+        """Append the indexes of the tier level of *node*: its own, or those of its child maps when one of these holds
+        a map (they are the ladders of the periods)."""
+        children = [child for child in node.values if _is_filled_map(child)]
+        if any(_is_filled_map(leaf) for child in children for leaf in child.values):
+            for child in children:
+                _collect_tier_level(child, out)
             return
-        # Inspect the first child to decide whether THIS node is the
-        # tier level.  A tier-level node's children are maps whose
-        # own children are non-Map scalars (the {price, quantity}
-        # leaves).  If the first child is itself a map-of-maps,
-        # recurse into each child instead.
-        first_child = next(iter(node.values), None)
-        if first_child is None:
-            return
-        if hasattr(first_child, "values"):
-            grandchild = next(iter(first_child.values), None)
-            if grandchild is not None and hasattr(grandchild, "indexes"):
-                # Grandchild is itself a Map → first_child is NOT a
-                # tier-leaf map → recurse one level deeper.
-                for child in node.values:
-                    _collect_tier_level(child, out)
-                return
-        # Either first_child is a leaf scalar (depth-1 map: caller is
-        # already at tier level — but that shouldn't happen for ladder
-        # params; treat defensively) or first_child is a map whose
-        # children are scalars (the {price, quantity} leaf map).  In
-        # the latter case, THIS node's indexes are the tier labels.
-        for idx in node.indexes:
-            out.append(str(idx))
+        out.extend(str(idx) for idx in node.indexes)
 
     tier_keys: list[str] = []
     for pname in candidates:
@@ -423,9 +397,8 @@ def _discover_tier_vocabulary(
             if param.get("type") != "map":
                 continue
             pv = param.get("parsed_value")
-            if pv is None or not hasattr(pv, "values"):
-                continue
-            _collect_tier_level(pv, tier_keys)
+            if _is_filled_map(pv):
+                _collect_tier_level(pv, tier_keys)
     unique = _dedup_keep_order(tier_keys)
     try:
         return sorted(unique, key=int)

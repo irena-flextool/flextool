@@ -18,7 +18,8 @@ Each of these fixtures crashed in Enum mode before its site was fixed:
 * ``co2_period_total`` — the co2_max_total cap's arc / CO2-node join;
 * ``coal_co2_limit`` — the rolling CO2 accumulator's concat of producers (node vs entity-union Enum);
 * ``test_a_lot`` — the rolling CO2 accumulator's attribution of arc endpoints to groups;
-* ``nested_fix_quantity`` — the fix-quantity handoff's unitsize frame (Utf8 literal vs node Enum).
+* ``nested_fix_quantity`` — the fix-quantity handoff's unitsize frame (Utf8 literal vs node Enum);
+* ``ladder_cum_stoch_rolling`` — the cells of a price ladder (from the provider) against its prices (from the database).
 
 Both snapshots are built once per module (``--dist loadfile`` puts the whole module on one xdist worker; the
 lp_snapshot pool runs the fixtures in parallel).
@@ -40,7 +41,7 @@ FIXTURES = (
     "nested_fix_quantity", "coarse_nested_fix_price",
     "stoch_recourse", "stoch_recourse_na", "stoch_invest_storage", "stoch_t0_commit", "uc_midhorizon",
     "rolling_separate_dispatch", "conn_online_roll", "ramp_roll_span",
-    "flowgroup_minload_weighted", "flowgroup_stochastic_path",
+    "flowgroup_minload_weighted", "flowgroup_stochastic_path", "ladder_cum_stoch_rolling",
 )
 _JOBS = 8
 _TIMEOUT = 3600
