@@ -11,14 +11,12 @@ from __future__ import annotations
 import pytest
 from spinedb_api import Map, from_database, to_database
 
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.initialize_database import initialize_database
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db
 
 
 def _period_time(base: float) -> Map:
@@ -65,7 +63,7 @@ def _flatten(value: object) -> object:
 def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> dict:
     out = tmp_path_factory.mktemp("xlsx_window_rt")
     src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     src_url = f"sqlite:///{src}"
     with open_database_mapping(src_url) as db:
         for cls, name, param, value in CASES:
@@ -78,7 +76,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> dict:
     xlsx = out / "rt.xlsx"
     export_to_excel(src_url, str(xlsx), include_advanced=True)
     rt = out / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     rt_url = f"sqlite:///{rt}"
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)

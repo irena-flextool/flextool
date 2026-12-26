@@ -34,19 +34,12 @@ The fixtures use the ``coal_chp`` unit from ``tests.json`` (existing
 """
 from __future__ import annotations
 
-import base64
-import json
-import sys
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import append_override_rows, inactive
+from tests.engine._unit_db import CHP_CHAIN, b64, demand, no_ratio_constraint, solve
 
-FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-TESTS_DIR = FLEXTOOL_ROOT / "tests"
-BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
 
 UNIT = "coal_chp"
 FUEL_NODE = "coal_market"
@@ -63,86 +56,21 @@ FUEL_FACTOR = max(SINK_CONV.values()) / SRC_CONV
 WEST_DEMAND = 700.0
 HEAT_DEMAND = CAPACITY
 
-_ALT = "indirect_fuel_bound"
-_SCENARIO = "indirect_fuel_bound_test"
-_BASE_CHAIN = ["init", "west", "coal_chp", "heat"]
-
-
-def _b64(x, kind: str) -> list:
-    """Spine import-format packed scalar value."""
-    return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
-
-
-def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
-             scenario: str, values: list, entities: list | None = None,
-             base_chain: list[str] | None = None) -> str:
-    """``tests.json`` + one override alternative ``alt`` (parameter rows
-    ``[class, entity, param, packed_value]``) appended to ``base_chain``
-    as scenario ``scenario``.  Built from JSON — never a checked-in DB."""
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    data = json.loads(BASE_FIXTURE_JSON.read_text())
-    data["alternatives"].append([alt, ""])
-    for ent in entities or []:
-        data["entities"].append(ent)
-    append_override_rows(data, alt, values)
-    chain = list(base_chain or _BASE_CHAIN) + [alt]
-    data["scenarios"].append([scenario, False, ""])
-    for a, before in zip(chain, chain[1:] + [None]):
-        data["scenario_alternatives"].append([scenario, a, before])
-    work = tmp_path_factory.mktemp(f"{alt}_db")
-    json_path = work / f"{alt}.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / f"{alt}.sqlite")
-    migrate_database(url)
-    return url
-
-
-def _solve(url: str, scenario: str,
-           tmp_path_factory: pytest.TempPathFactory):
-    from flextool.engine import run_chain_from_db
-
-    work_folder = tmp_path_factory.mktemp(f"{scenario}_work")
-    steps = run_chain_from_db(url, scenario, work_folder=work_folder,
-                              keep_solutions=True)
-    assert steps, "run_chain_from_db produced no orchestration steps"
-    step = list(steps.values())[-1]
-    assert step.solution is not None, "solve produced no solution"
-    return step
-
-
-def _free_chp() -> list:
-    """Switch off the ratio-fixing user constraint of coal_chp."""
-    return [inactive("constraint", "coal_chp_fix")]
-
-
-def _demand(node: str, mw: float) -> list:
-    return ["node", node, "inflow", _b64(-mw, "float")]
-
 
 @pytest.fixture(scope="module")
-def fuel_bound_db(tmp_path_factory: pytest.TempPathFactory) -> str:
+def solved_step(tmp_path_factory: pytest.TempPathFactory):
     """``tests.json`` + an override alternative making the coal_chp unit
     a 2-output indirect unit with non-unit conversion coefficients whose
     combined demand exceeds its capacity.
     """
-    values = _free_chp() + [_demand("west", WEST_DEMAND),
-                            _demand("heat", HEAT_DEMAND)]
+    values = no_ratio_constraint() + [demand("west", WEST_DEMAND),
+                            demand("heat", HEAT_DEMAND)]
     for sink, conv in SINK_CONV.items():
         values.append(["unit__outputNode", [UNIT, sink],
-                       "conversion_flow_coeff", _b64(conv, "float")])
+                       "conversion_flow_coeff", b64(conv, "float")])
     values.append(["unit__inputNode", [UNIT, FUEL_NODE],
-                   "conversion_flow_coeff", _b64(SRC_CONV, "float")])
-    return _make_db(tmp_path_factory, alt=_ALT, scenario=_SCENARIO,
-                    values=values)
-
-
-@pytest.fixture(scope="module")
-def solved_step(fuel_bound_db: str, tmp_path_factory: pytest.TempPathFactory):
-    return _solve(fuel_bound_db, _SCENARIO, tmp_path_factory)
+                   "conversion_flow_coeff", b64(SRC_CONV, "float")])
+    return solve(tmp_path_factory, alt="indirect_fuel_bound", values=values, base_chain=CHP_CHAIN)
 
 
 def _unitsize(fd) -> float:
@@ -274,12 +202,10 @@ def test_indirect_output_capacity_max_coeff_is_enforced(
     (maxToSink) — and must actually reach it, i.e. neither the per-output
     coefficient may be dropped nor may the fuel arc cap the unit below it
     (it used to pin west at 470 MW)."""
-    url = _make_db(
+    step = solve(
         tmp_path_factory, alt="indirect_capcoef_no_heat",
-        scenario="indirect_capcoef_no_heat_test",
-        values=[_demand("heat", 0.0)],
-        base_chain=_BASE_CHAIN + ["coal_chp_extraction"])
-    step = _solve(url, "indirect_capcoef_no_heat_test", tmp_path_factory)
+        values=[demand("heat", 0.0)],
+        base_chain=CHP_CHAIN + ["coal_chp_extraction"])
     us = _unitsize(step.flex_data)
     flow = _flows(step)
     assert float((_out(flow, "heat")["value"] * us).max()) == pytest.approx(
@@ -302,23 +228,21 @@ def test_sum_cap_binds_against_invested_capacity(
     of the outputs — not max(600, 300) = 600 MW as per-arc caps alone
     would allow (and the loose fuel bound does not cap investment
     solves)."""
-    values = _free_chp() + [
-        _demand("west", INV_WEST), _demand("heat", INV_HEAT),
-        ["unit", UNIT, "existing", _b64(0.0, "float")],
-        ["unit", UNIT, "virtual_unitsize", _b64(1.0, "float")],
-        ["unit", UNIT, "invest_method", _b64("invest_total", "str")],
-        ["unit", UNIT, "invest_max_total", _b64(5000.0, "float")],
-        ["unit", UNIT, "invest_cost", _b64(1.0, "float")],
-        ["unit", UNIT, "lifetime_technical", _b64(20.0, "float")],
-        ["unit", UNIT, "lifetime_method", _b64("reinvest_automatic", "str")],  # the default before data version 86
-        ["unit", UNIT, "discount_rate", _b64(0.05, "float")],
+    values = no_ratio_constraint() + [
+        demand("west", INV_WEST), demand("heat", INV_HEAT),
+        ["unit", UNIT, "existing", b64(0.0, "float")],
+        ["unit", UNIT, "virtual_unitsize", b64(1.0, "float")],
+        ["unit", UNIT, "invest_method", b64("invest_total", "str")],
+        ["unit", UNIT, "invest_max_total", b64(5000.0, "float")],
+        ["unit", UNIT, "invest_cost", b64(1.0, "float")],
+        ["unit", UNIT, "lifetime_technical", b64(20.0, "float")],
+        ["unit", UNIT, "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
+        ["unit", UNIT, "discount_rate", b64(0.05, "float")],
         ["solve", "y2020_2day_dispatch", "invest_periods",
-         _b64({"type": "array", "value_type": "str",
+         b64({"type": "array", "value_type": "str",
                "data": ["p2020"]}, "array")],
     ]
-    url = _make_db(tmp_path_factory, alt="indirect_sum_invest",
-                   scenario="indirect_sum_invest_test", values=values)
-    step = _solve(url, "indirect_sum_invest_test", tmp_path_factory)
+    step = solve(tmp_path_factory, alt="indirect_sum_invest", values=values, base_chain=CHP_CHAIN)
     us = _unitsize(step.flex_data)
     assert us == pytest.approx(1.0)
     inv = (step.solution.value("v_invest_p")
@@ -350,17 +274,15 @@ def test_sum_cap_online_variant(
     ``maxFlow_online`` alone would let it drop to max(500, 300) = 500.
     At online = output = 800 MW the unit is at full load:
     coal = 800 · (slope + section) = 800 / 0.9."""
-    values = _free_chp() + [
-        _demand("west", ON_WEST), _demand("heat", ON_HEAT),
-        ["unit", UNIT, "startup_method", _b64("linear", "str")],
+    values = no_ratio_constraint() + [
+        demand("west", ON_WEST), demand("heat", ON_HEAT),
+        ["unit", UNIT, "startup_method", b64("linear", "str")],
         ["unit", UNIT, "conversion_method",
-         _b64("min_load_efficiency", "str")],
-        ["unit", UNIT, "min_load", _b64(0.2, "float")],
-        ["unit", UNIT, "efficiency_at_min_load", _b64(0.4, "float")],
+         b64("min_load_efficiency", "str")],
+        ["unit", UNIT, "min_load", b64(0.2, "float")],
+        ["unit", UNIT, "efficiency_at_min_load", b64(0.4, "float")],
     ]
-    url = _make_db(tmp_path_factory, alt="indirect_sum_online",
-                   scenario="indirect_sum_online_test", values=values)
-    step = _solve(url, "indirect_sum_online_test", tmp_path_factory)
+    step = solve(tmp_path_factory, alt="indirect_sum_online", values=values, base_chain=CHP_CHAIN)
     us = _unitsize(step.flex_data)
     flow = _flows(step)
     west = _out(flow, "west")["value"] * us
@@ -403,23 +325,21 @@ def test_sum_cap_counts_upward_reserve(
     The capacity held for the reserve is unavailable to any output:
     heat = 1000 − 500 (west) − 200 (reserve) = 300 MW, not 500."""
     res = ["primary", "up", UNIT, "west"]
-    values = _free_chp() + [
-        _demand("west", RES_WEST), _demand("heat", CAPACITY),
+    values = no_ratio_constraint() + [
+        demand("west", RES_WEST), demand("heat", CAPACITY),
         ["reserve__upDown__group", ["primary", "up", "electricity"],
-         "reserve_method", _b64("timeseries_only", "str")],
+         "reserve_method", b64("timeseries_only", "str")],
         ["reserve__upDown__group", ["primary", "up", "electricity"],
-         "reservation", _b64(RES_UP, "float")],
+         "reservation", b64(RES_UP, "float")],
         ["reserve__upDown__group", ["primary", "up", "electricity"],
-         "penalty_reserve", _b64(20000.0, "float")],
+         "penalty_reserve", b64(20000.0, "float")],
         ["reserve__upDown__unit__node", res, "max_share",
-         _b64(1.0, "float")],
+         b64(1.0, "float")],
         ["reserve__upDown__unit__node", res, "reliability",
-         _b64(1.0, "float")],
+         b64(1.0, "float")],
     ]
-    url = _make_db(tmp_path_factory, alt="indirect_sum_reserve",
-                   scenario="indirect_sum_reserve_test", values=values,
-                   entities=[["reserve__upDown__unit__node", res, None]])
-    step = _solve(url, "indirect_sum_reserve_test", tmp_path_factory)
+    step = solve(tmp_path_factory, alt="indirect_sum_reserve", values=values, base_chain=CHP_CHAIN,
+                 entities=[["reserve__upDown__unit__node", res, None]])
     us = _unitsize(step.flex_data)
     reserve = (step.solution.value("v_reserve")
                .with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "n"))

@@ -38,7 +38,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 
 from flextool.engine.preprocess.params import _direct as dp
 from flextool.engine.input._spinedb_reader import SpineDbReader
@@ -49,8 +49,7 @@ PARAM = "constraint_invested_capacity_coeff"
 
 @pytest.fixture(scope="module")
 def db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    db_path = tmp_path_factory.mktemp("null_override") / "tests.sqlite"
-    return json_to_db(FIXTURE, db_path)
+    return new_db(tmp_path_factory.mktemp("null_override") / "tests.sqlite", FIXTURE)
 
 
 def _reader(db_url: str, scenario: str) -> SpineDbReader:

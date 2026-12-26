@@ -26,7 +26,6 @@ snapshot), migrates it through to v52, and uses
 from __future__ import annotations
 
 import logging
-import sys
 from pathlib import Path
 
 import pytest
@@ -36,14 +35,11 @@ from spinedb_api.filters.scenario_filter import (
 )
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 pytestmark = pytest.mark.platform
 
 TESTS_DIR = Path(__file__).resolve().parent.parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine.input._solve_config import (  # noqa: E402
     SolveConfig,
     SolverConfig,
@@ -52,7 +48,6 @@ from flextool.engine.solve._solver_dispatch import (  # noqa: E402
     resolve_commercial_options,
 )
 from flextool.run_options import RunOptions  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 FIXTURE = TESTS_DIR / "fixtures" / "stochastics.json"
 SCENARIO = "1_week_rolling_wind"
@@ -71,10 +66,7 @@ INJECT_ALTERNATIVE = "1week_rolling"
 
 
 def _make_migrated_db(tmp_path: Path) -> str:
-    db_path = tmp_path / "v52.sqlite"
-    url = json_to_db(FIXTURE, db_path)
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "v52.sqlite", FIXTURE)
 
 
 def _inject_param_values(

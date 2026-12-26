@@ -14,6 +14,7 @@ import pytest
 from polar_high.autoscale import ScalingMode
 
 from flextool.engine.solve import _benders
+from tests.db_utils import new_db
 from tests.engine.test_solver_options_wiring import _lp_snapshot
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
@@ -27,15 +28,9 @@ class _Stop(Exception):
 
 
 def _db(tmp_path: Path, values: list) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / f"{BASE}.json").read_text())
     data = _lp_snapshot()._overlay(data, name="custom", base=BASE, values=values)
-    (tmp_path / "f.json").write_text(json.dumps(data))
-    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "f.sqlite", data)
 
 
 def _region_scaling_mode(url: str, tmp_path: Path, monkeypatch) -> ScalingMode:

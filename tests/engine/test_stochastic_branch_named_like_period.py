@@ -12,15 +12,14 @@ fans out at p1/t0001 into two forecast branches of weight 0.5.
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 
 import pytest
 import spinedb_api as api
 
-import flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
 
-SCHEMA_JSON = Path(flextool.__file__).parent / "schemas" / "spinedb_schema.json"
+from tests.db_utils import new_db
+
 _counter = itertools.count()
 
 
@@ -31,13 +30,8 @@ def _m(d: dict, name: str) -> api.Map:
 def _run(tmp_path_factory, branches: tuple[str, str]):
     """Build the fixture with forecast *branches* at p1/t0001 and run it; ``{solve name: OrchestrationStep}``."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp(f"brname{next(_counter)}")
-    db = work / "t.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
-    url = f"sqlite:///{db.resolve().as_posix()}"
     steps = [f"t{i:04d}" for i in range(1, 9)]
     ent = [("model", "flextool"), ("timeline", "tl"), ("node", "s"), ("unit", "src"),
            ("unit__outputNode", ("src", "s")), ("solve", "sol"), ("timeset", "ts1"), ("timeset", "ts2")]
@@ -60,14 +54,10 @@ def _run(tmp_path_factory, branches: tuple[str, str]):
         ("timeset", "ts1", "timeline", "tl"), ("timeset", "ts1", "timeset_duration", _m({"t0001": 4.0}, "time")),
         ("timeset", "ts2", "timeline", "tl"), ("timeset", "ts2", "timeset_duration", _m({"t0005": 4.0}, "time")),
     ]
-    with open_database_mapping(url) as m:
-        _, err = api.import_data(
-            m, alternatives=[("a", "")], scenarios=[("sc", False, "")],
-            scenario_alternatives=[("sc", "a", None)], entities=ent,
-            entity_alternatives=[("node", ("s",), "a", True), ("unit", ("src",), "a", True)],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not err, err
-        m.commit_session("fixture")
+    url = new_db(work / "t.sqlite", alternatives=[("a", "")], scenarios=[("sc", False, "")],
+                 scenario_alternatives=[("sc", "a", None)], entities=ent,
+                 entity_alternatives=[("node", ("s",), "a", True), ("unit", ("src",), "a", True)],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return run_chain_from_db(url, "sc", work_folder=work / "w", keep_solutions=True)
 
 

@@ -20,7 +20,6 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import sys
 from pathlib import Path
 
 import polars as pl
@@ -30,6 +29,8 @@ from flextool.engine.solve import _solver_dispatch
 from flextool.engine.solve._solver_dispatch import (
     _resolve_effective_highs_options,
 )
+
+from tests.db_utils import new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
@@ -59,11 +60,6 @@ def _rename(item, old: str, new: str):
 
 
 def _build_db(tmp_path_factory, name: str, extra_values: list) -> str:
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     # Rename the unit entity (not the alternative of the same name).
     for key in ("entities", "entity_alternatives", "parameter_values"):
@@ -74,11 +70,7 @@ def _build_db(tmp_path_factory, name: str, extra_values: list) -> str:
     for a, before in zip(CHAIN, CHAIN[1:] + [None]):
         data["scenario_alternatives"].append([SCENARIO, a, before])
     work = tmp_path_factory.mktemp(name)
-    json_path = work / f"{name}.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / f"{name}.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / f"{name}.sqlite", data)
 
 
 def _legacy_solver_config(tmp_path: Path) -> Path:

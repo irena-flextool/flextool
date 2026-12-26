@@ -1,4 +1,7 @@
-"""Utilities for managing the FlexTool test database fixture.
+"""The databases of the tests: built from a fixture, the shipped schema or rows (:func:`new_db`), and the fixtures.
+
+A test of a small model starts from ``tests.engine._unit_db.make_db`` (a fixture and one override alternative) or, for
+a model of its own, from :func:`new_db`.  Neither loads the engine.
 
 Developer workflow
 ------------------
@@ -16,11 +19,13 @@ The test suite calls json_to_db() automatically at session start via conftest.py
 from __future__ import annotations
 
 import base64
+import functools
 import json
+import tempfile
 from pathlib import Path
 
 import pandas as pd
-from spinedb_api import export_data, import_data
+from spinedb_api import export_data, import_data, to_database
 
 # The fixtures' [base64, type] value packing lives with the schema-section
 # generator so that tools in the package need not import from ``tests``.
@@ -28,6 +33,8 @@ from flextool.update_flextool.fixture_schema import pack_value as _pack_value
 from flextool.update_flextool.fixture_schema import unpack_value as _unpack_value
 from flextool.update_flextool.fixture_schema import dump_fixture_json
 from flextool.update_flextool.db_handle import open_database_mapping
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def db_to_json(db_path: Path, json_path: Path) -> None:
@@ -59,6 +66,63 @@ def json_to_db(json_path: Path, db_path: Path) -> str:
         db_map.commit_session("Import test fixture")
     print(f"Imported {count} items -> {db_path}")
     return url
+
+
+def new_db(path: Path | str, source: Path | dict | None = None, **rows) -> str:
+    """A new database *path* at the current version; returns its URL.  It holds the shipped schema or, with *source*, a
+    fixture (its JSON file, or its data), and on top the *rows*: the sections of ``spinedb_api.import_data``, their
+    values packed (``[base64, type]``) or plain.
+
+    The schema and the committed fixtures are built once per process and copied from then on."""
+    path = Path(path)
+    if isinstance(source, Path) and source.resolve().parent != FIXTURES:
+        source = json.loads(source.read_text(encoding="utf-8"))
+    if isinstance(source, dict):
+        _write_db(path, source)
+    else:
+        path.write_bytes(_built(None if source is None else source.resolve()))
+    url = _url(path)
+    if rows:
+        with open_database_mapping(url) as db:
+            _import(db, rows)
+    return url
+
+
+def _url(path: Path) -> str:
+    return f"sqlite:///{path.resolve().as_posix()}"
+
+
+@functools.lru_cache(maxsize=None)
+def _built(fixture: Path | None) -> bytes:
+    """The database file of the shipped schema, or of the committed *fixture*."""
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "base.sqlite"
+        if fixture is None:
+            initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path), verbose=False)
+        else:
+            _write_db(path, json.loads(fixture.read_text(encoding="utf-8")))
+        return path.read_bytes()
+
+
+def _write_db(path: Path, data: dict) -> None:
+    from flextool.update_flextool.db_migration import migrate_database
+
+    with open_database_mapping(_url(path), create=True) as db:
+        _import(db, data)
+    migrate_database(_url(path))
+
+
+def _import(db, rows: dict) -> None:
+    def stored(value):
+        return _unpack_value(value) if isinstance(value, list) else to_database(value)
+
+    _count, errors = import_data(db, unparse_value=stored, **rows)
+    if errors:
+        raise RuntimeError(f"Import errors: {errors[:5]}")
+    db.commit_session("Import test data")
 
 
 def names_before_v85() -> dict[tuple[str, str], tuple[str, str]]:
@@ -421,8 +485,6 @@ def add_storage(db, node: str, alternative: str, *, unit_size_energy: float, num
     """Add to the open ``DatabaseMapping`` *db* a ``node_is_the_storage`` storage on *node* (named as the node),
     active in *alternative*, with the values of :func:`storage_rows` in *alternative* (Spine value objects, such as
     ``Map``, are written as they are).  Commits nothing."""
-    from spinedb_api import to_database
-
     entities, values = storage_rows(node, unit_size_energy=unit_size_energy,
                                     number_of_existing_storages=number_of_existing_storages, **parameters)
     for cls, name in entities:

@@ -28,8 +28,6 @@ from pathlib import Path
 import openpyxl
 import pytest
 
-from db_utils import json_to_db
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
@@ -41,10 +39,10 @@ from flextool.process_inputs.write_to_input_db import (
 )
 from flextool.update_flextool.initialize_database import initialize_database
 from tests._support.ods import xlsx_as_ods
+from tests.db_utils import new_db
 from tests.test_specification_excel_import import _SPEC, _V25_TEMPLATE, _current_layout_workbook, _import, _values
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
 
 @pytest.fixture(scope="module")
@@ -52,7 +50,7 @@ def exported(tmp_path_factory) -> Path:
     """``tests.json`` exported to a self-describing workbook."""
     work = tmp_path_factory.mktemp("export")
     src = work / "tests.sqlite"
-    json_to_db(FIXTURES / "tests.json", src)
+    new_db(src, FIXTURES / "tests.json")
     xlsx = work / "tests.xlsx"
     export_to_excel(f"sqlite:///{src.as_posix()}", str(xlsx), include_advanced=True, verbose=False)
     return xlsx
@@ -61,7 +59,7 @@ def exported(tmp_path_factory) -> Path:
 @pytest.fixture(scope="module")
 def template_db(tmp_path_factory) -> Path:
     db = tmp_path_factory.mktemp("template") / "template.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(db))
+    new_db(db)
     return db
 
 
@@ -121,7 +119,7 @@ def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, mon
 
     typo = _renamed_header(exported, tmp_path / "typo.xlsx")
     target = tmp_path / "target.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(target))
+    new_db(target)
     before = target.read_bytes()
     monkeypatch.setattr(sys, "argv", ["flextool-read-tabular-input", f"sqlite:///{target.as_posix()}",
                                       "--tabular-file-path", str(typo)])

@@ -21,6 +21,8 @@ import sys
 import warnings
 from pathlib import Path
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[2]
 STEPS = ("t01", "t02", "t03", "t04")
 PERIODS = {"p1": "ts_a", "p2": "ts_b"}
@@ -154,12 +156,8 @@ def write_spec(spec: dict, folder: Path, stem: str = "f") -> Path:
 
 def build_db(json_path: Path, folder: Path) -> str:
     """The migrated database of *json_path* in *folder*; returns its URL."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    url = json_to_db(json_path, folder / f"{json_path.stem}.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(folder / f"{json_path.stem}.sqlite", json_path)
 
 
 def run_capturing(url: str, scenario: str, folder: Path, **run_kwargs):

@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from flextool.model_builder.build_model import ModelBuilder, build_model
+from tests.db_utils import new_db
 from tests.engine._unit_db import unitsize, utf8
 
 _SPEC = {
@@ -67,15 +68,13 @@ def _slack_total(step) -> float:
     ({"p2025": 5, "p2030": 5}, 3_505_528.43),
 ])
 def test_built_model_solves_without_slack(tmp_path: Path, periods: dict | None, objective: float) -> None:
-    from flextool._resources import package_data_path
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool import initialize_database
 
     spec = dict(_SPEC) if periods is None else {**_SPEC, "periods": periods}
     yaml_path = tmp_path / "spec.yaml"
     yaml_path.write_text(yaml.safe_dump(spec), encoding="utf-8")
     db_path = tmp_path / "built.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
+    new_db(db_path)
     build_model(yaml_path, db_url=f"sqlite:///{db_path}", seed=1)
 
     steps = run_chain_from_db(f"sqlite:///{db_path}", "generated_scenario", work_folder=tmp_path / "work",

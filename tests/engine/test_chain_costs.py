@@ -28,6 +28,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, run, utf8
 from tests.engine.test_construction_lead_time_calendar import ROLLING, ROLLING_VALUES
 from tests.engine.test_construction_lead_time_limits import ENTITIES, _values
@@ -627,7 +628,6 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
     built from the schema JSON."""
     import spinedb_api as api
 
-    from flextool.update_flextool.initialize_database import initialize_database
 
     def m(d: dict, name: str):
         return api.Map(list(d), list(d.values()), index_name=name)
@@ -676,16 +676,10 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
         ("profile", "wprof", "profile", profile),
         ("group", "g", "include_stochastics", "yes"),
         *solve("s30", "p2030", "ts30", "t0001"), *solve("s40", "p2040", "ts40", "t0005")]
-    db = tmp_path_factory.mktemp("realized_fan_chain") / "chain.sqlite"
-    initialize_database(str(FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"), str(db))
-    url = f"sqlite:///{db.resolve().as_posix()}"
-    with open_database_mapping(url) as mp:
-        _, errors = api.import_data(
-            mp, alternatives=[("a", "")], scenarios=[("sc", False, "")], scenario_alternatives=[("sc", "a", None)],
-            entities=entities, entity_alternatives=[("node", ("elec",), "a", True), ("unit", ("wind",), "a", True)],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not errors, errors
-        mp.commit_session("realized fan chain")
+    url = new_db(tmp_path_factory.mktemp("realized_fan_chain") / "chain.sqlite", alternatives=[("a", "")],
+                 scenarios=[("sc", False, "")], scenario_alternatives=[("sc", "a", None)], entities=entities,
+                 entity_alternatives=[("node", ("elec",), "a", True), ("unit", ("wind",), "a", True)],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return url, "sc"
 
 

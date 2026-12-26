@@ -26,22 +26,18 @@ and objective equality across the cold-capture / warm-inject runs
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 
-TESTS_DIR = Path(__file__).resolve().parent.parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
+from tests.db_utils import new_db
 
+TESTS_DIR = Path(__file__).resolve().parent.parent
 import polar_high  # noqa: E402
 
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.engine.solve._orchestration._highs_options import _basis_cache_active  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 FIXTURES = TESTS_DIR / "fixtures"
 STOCHASTICS_JSON = FIXTURES / "stochastics.json"
@@ -52,10 +48,7 @@ SCENARIO = "2_day_stochastic_dispatch"
 
 def _make_migrated_db(tmp_path: Path, name: str = "v52.sqlite") -> str:
     """Import ``stochastics.json`` into a fresh sqlite and migrate."""
-    db_path = tmp_path / name
-    url = json_to_db(STOCHASTICS_JSON, db_path)
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / name, STOCHASTICS_JSON)
 
 
 def _run_cascade(db_url: str, work_folder: Path) -> float:

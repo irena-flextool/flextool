@@ -22,15 +22,14 @@ import tkinter as tk
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, import_data
+from spinedb_api import Array
 
-from flextool._resources import package_data_path
 from flextool.gui import main_window as mw
 from flextool.gui.main_window import _execution
 from flextool.gui.data_models import ProjectSettings, ScenarioInfo
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
-from flextool.update_flextool import initialize_database
-from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
 
 SCENARIO = "calib_scen"
 ALT = "calib_base"
@@ -41,10 +40,6 @@ DISPATCH_SOLVE = "dispatch_solve"
 
 def _build_db(db_path: str) -> None:
     """Schema-complete DB: model.solves = [invest, dispatch]; one scenario."""
-    initialize_database(
-        str(package_data_path("schemas/spinedb_schema.json")), db_path
-    )
-    url = f"sqlite:///{db_path}"
     entities = [
         ("model", MODEL, None),
         ("solve", INVEST_SOLVE, None),
@@ -54,18 +49,8 @@ def _build_db(db_path: str) -> None:
         ("model", MODEL, "solves", Array([INVEST_SOLVE, DISPATCH_SOLVE]), ALT),
         ("solve", INVEST_SOLVE, "invest_periods", Array(["y2050"]), ALT),
     ]
-    with open_database_mapping(url) as db:
-        _, errors = import_data(
-            db,
-            alternatives=[(ALT, "calibrate fixture")],
-            scenarios=[(SCENARIO, True, "calibrate scenario")],
-            scenario_alternatives=[(SCENARIO, ALT)],
-            entities=entities,
-            parameter_values=parameter_values,
-        )
-        if errors:
-            raise RuntimeError(f"fixture import errors: {errors[:5]}")
-        db.commit_session("calibrate fixture")
+    new_db(db_path, alternatives=[(ALT, "calibrate fixture")], scenarios=[(SCENARIO, True, "calibrate scenario")],
+           scenario_alternatives=[(SCENARIO, ALT)], entities=entities, parameter_values=parameter_values)
 
 
 @pytest.fixture()

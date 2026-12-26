@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
+
 pytestmark = pytest.mark.solver
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -45,15 +47,10 @@ def test_the_stages_have_the_objectives_of_the_separate_dispatch_rolls(tmp_path,
     """Every solve of the scenario is optimal, the solves are exactly the expected ones (in order: each stochastic
     roll before its realization roll) and each objective equals the one before the upgrade (relative 1e-7)."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     fixture, expected = CASES[case]
     data = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
-    path = tmp_path / "fixture.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(path, tmp_path / "db.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "db.sqlite", data)
     work = tmp_path / "work"
     work.mkdir()
     steps = run_chain_from_db(url, case, work_folder=work, warm=False, keep_solutions=True)

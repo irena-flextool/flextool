@@ -19,11 +19,12 @@ from pathlib import Path
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.calibrate._db_alt import calib_alt_name  # noqa: E402
 from flextool.calibrate._loop import (  # noqa: E402
@@ -38,13 +39,12 @@ pytestmark = [pytest.mark.solver, pytest.mark.slow]
 
 
 def _alt_exists(url: str, alt: str) -> bool:
-
     with open_database_mapping(url) as db:
         return any(a.name == alt for a in db.query(db.alternative_sq).all())
 
 
 def test_run_calibration_smoke(tmp_path: Path):
-    url = json_to_db(_TESTS_DIR / "fixtures" / "tests.json", tmp_path / "c.sqlite")
+    url = new_db(tmp_path / "c.sqlite", _TESTS_DIR / "fixtures" / "tests.json")
 
     config = CalibConfig(
         iterations=1,

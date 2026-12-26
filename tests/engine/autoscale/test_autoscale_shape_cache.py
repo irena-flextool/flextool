@@ -41,24 +41,19 @@ non-empty decision, not a stored ``None``.
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).resolve().parents[2]
-
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
 
 import test_commodity_ladder_rolling as _ladder  # noqa: E402
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.engine.solve import _orchestration  # noqa: E402
 from flextool.engine.solve import _warm  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 SCENARIO = "coal_cum_within_period"
 
@@ -72,9 +67,7 @@ def shape_cache_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     via :func:`json_to_db` + :func:`migrate_database` (never a checked-in
     ``.sqlite``, per the repo invariant).
     """
-    db_path = tmp_path_factory.mktemp("db_autoscale_cache") / "tests.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", db_path)
-    migrate_database(url, up_to=40)
+    url = new_db(tmp_path_factory.mktemp("db_autoscale_cache") / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
     _ladder._add_within_period_rolling_scenarios(
         url,
         ladder_method="price_ladder_cumulative",

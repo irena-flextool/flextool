@@ -43,12 +43,12 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import as_single_within_solve, build, utf8
 
@@ -136,19 +136,11 @@ def _map(template: dict, coeff: float) -> list:
 
 def _run(tmp_path: Path, patch) -> tuple[dict, Path]:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
 
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     patch(data)
-    fixture = tmp_path / "fixture.json"
-    fixture.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(fixture, tmp_path / "db.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "db.sqlite", data)
     work = tmp_path / "work"
     work.mkdir()
     prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")

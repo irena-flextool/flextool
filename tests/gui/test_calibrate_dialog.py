@@ -17,13 +17,12 @@ import types
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, import_data
+from spinedb_api import Array
 
-from flextool._resources import package_data_path
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
-from flextool.update_flextool import initialize_database
-from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
 
 SCENARIO = "calib_scen"
 ALT = "calib_base"
@@ -34,10 +33,6 @@ DISPATCH_SOLVE = "dispatch_solve"
 
 def _build_db(db_path: str) -> str:
     """Schema-complete DB: model.solves = [invest, dispatch]; one scenario."""
-    initialize_database(
-        str(package_data_path("schemas/spinedb_schema.json")), db_path
-    )
-    url = f"sqlite:///{db_path}"
     entities = [
         ("model", MODEL, None),
         ("solve", INVEST_SOLVE, None),
@@ -47,19 +42,9 @@ def _build_db(db_path: str) -> str:
         ("model", MODEL, "solves", Array([INVEST_SOLVE, DISPATCH_SOLVE]), ALT),
         ("solve", INVEST_SOLVE, "invest_periods", Array(["y2050"]), ALT),
     ]
-    with open_database_mapping(url) as db:
-        _, errors = import_data(
-            db,
-            alternatives=[(ALT, "calibrate fixture")],
-            scenarios=[(SCENARIO, True, "calibrate scenario")],
-            scenario_alternatives=[(SCENARIO, ALT)],
-            entities=entities,
-            parameter_values=parameter_values,
-        )
-        if errors:
-            raise RuntimeError(f"fixture import errors: {errors[:5]}")
-        db.commit_session("calibrate fixture")
-    return url
+    return new_db(db_path, alternatives=[(ALT, "calibrate fixture")],
+                  scenarios=[(SCENARIO, True, "calibrate scenario")], scenario_alternatives=[(SCENARIO, ALT)],
+                  entities=entities, parameter_values=parameter_values)
 
 
 @pytest.fixture()
@@ -201,29 +186,14 @@ def _build_db_with_solves(
     ``invest`` controls whether each solve carries ``invest_periods`` (an
     investment solve, pre-checked in the dialog) or not (a dispatch solve).
     """
-    initialize_database(
-        str(package_data_path("schemas/spinedb_schema.json")), db_path
-    )
-    url = f"sqlite:///{db_path}"
     entities = [("model", MODEL, None)]
     pvs = [("model", MODEL, "solves", Array(solves), ALT)]
     for sv in solves:
         entities.append(("solve", sv, None))
         if invest:
             pvs.append(("solve", sv, "invest_periods", Array(["y2050"]), ALT))
-    with open_database_mapping(url) as db:
-        _, errors = import_data(
-            db,
-            alternatives=[(ALT, "fixture")],
-            scenarios=[(scenario, True, "scenario")],
-            scenario_alternatives=[(scenario, ALT)],
-            entities=entities,
-            parameter_values=pvs,
-        )
-        if errors:
-            raise RuntimeError(f"fixture import errors: {errors[:5]}")
-        db.commit_session("fixture")
-    return url
+    return new_db(db_path, alternatives=[(ALT, "fixture")], scenarios=[(scenario, True, "scenario")],
+                  scenario_alternatives=[(scenario, ALT)], entities=entities, parameter_values=pvs)
 
 
 def test_rp_plan_filters_solves_per_scenario(tk_root, tmp_path: Path):

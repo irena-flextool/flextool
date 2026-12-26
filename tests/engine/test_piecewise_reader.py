@@ -24,6 +24,8 @@ from flextool.engine.input._piecewise_curve import curve_lines, unit_flags, unit
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 O1 = [(0.4, 0.30), (0.7, 0.40), (1.0, 0.42)]
 ELECTROLYSER = [(0.2, 0.70), (0.6, 0.66), (1.0, 0.60)]
 PERIODS = ["p2030", "p2035"]
@@ -44,11 +46,9 @@ CURVES = {
 
 
 def _db(tmp_path_factory, curves: dict) -> str:
-    from flextool.update_flextool.initialize_database import initialize_database
-    from flextool._resources import package_data_path
 
     path = tmp_path_factory.mktemp("piecewise_reader") / "db.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path))
+    new_db(path)
     url = f"sqlite:///{path}"
     with open_database_mapping(url) as db:
         db.add_scenario(name="s")

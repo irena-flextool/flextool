@@ -37,6 +37,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 BASE = "network_coal_wind_battery_invest_cumulative"
@@ -73,16 +75,11 @@ def _overlay(data: dict, extra: tuple = ()) -> tuple[dict, str]:
 def _solve(tmp_path_factory, monkeypatch, extra: tuple = ()):
     """Build the DB from the overlay (plus ``extra`` values) and run it, under autoscale-strict."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     data, scenario = _overlay(json.loads((FIXTURES / "tests.json").read_text()), extra)
     work = tmp_path_factory.mktemp("storage_divest_history")
-    json_path = work / "fixture.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(work / "fixture.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "work", keep_solutions=True)
     assert steps, "run_chain_from_db produced no orchestration steps"
     assert len(steps) == 1, f"expected a single solve, got {list(steps)}"

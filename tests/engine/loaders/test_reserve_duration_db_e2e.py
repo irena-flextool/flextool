@@ -25,6 +25,8 @@ from flextool.engine.preprocess.params import _direct as dp
 from polar_high import Param
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = TEST_DIR / "fixtures"
 
@@ -34,11 +36,9 @@ FIXTURES_DIR = TEST_DIR / "fixtures"
     reason="sqlite handle can't be unlinked while open on Windows",
 )
 def test_reserve_duration_reads_from_real_spinedb(tmp_path: Path):
-    from db_utils import json_to_db
     from spinedb_api import import_data
 
-    db_path = tmp_path / "reserve_duration.sqlite"
-    url = json_to_db(FIXTURES_DIR / "tests.json", db_path)
+    url = new_db(tmp_path / "reserve_duration.sqlite", FIXTURES_DIR / "tests.json")
 
     # Append the reserve_duration value under the pre-existing ``reserve``
     # alternative (already ranked into the network_coal_wind_reserve
@@ -82,9 +82,7 @@ def test_reserve_duration_reads_from_real_spinedb(tmp_path: Path):
 def test_reserve_duration_absent_from_real_spinedb(tmp_path: Path):
     """Without any reserve_duration value the reader yields None (byte-
     identical LP — no storage coupling)."""
-    from db_utils import json_to_db
 
-    db_path = tmp_path / "no_reserve_duration.sqlite"
-    url = json_to_db(FIXTURES_DIR / "tests.json", db_path)
+    url = new_db(tmp_path / "no_reserve_duration.sqlite", FIXTURES_DIR / "tests.json")
     reader = SpineDbReader(url, "network_coal_wind_reserve")
     assert dp.p_reserve_upDown_group_reserve_duration_from_source(reader) is None

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._unit_db import b64
 
 REPO = Path(__file__).resolve().parents[2]
@@ -118,8 +119,6 @@ def make_oracle_db(tmp_path_factory: pytest.TempPathFactory, name: str, entities
                    values: list) -> tuple[str, str]:
     """A database with the schema of ``tests.json`` and only *entities* / *values* (alternative ``base``, every
     entity active); returns ``(url, scenario)``."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     schema = json.loads(SCHEMA_JSON.read_text())
     data = {k: schema[k] for k in SCHEMA_KEYS if k in schema}
@@ -131,8 +130,5 @@ def make_oracle_db(tmp_path_factory: pytest.TempPathFactory, name: str, entities
     data["scenarios"] = [["oracle", False, ""]]
     data["scenario_alternatives"] = [["oracle", "base", None]]
     work = tmp_path_factory.mktemp(f"{name}_db")
-    path = work / f"{name}.json"
-    path.write_text(json.dumps(data))
-    url = json_to_db(path, work / f"{name}.sqlite")
-    migrate_database(url)
+    url = new_db(work / f"{name}.sqlite", data)
     return url, "oracle"

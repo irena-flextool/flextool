@@ -30,32 +30,22 @@ This module locks in three invariants:
 from __future__ import annotations
 
 import os
-import sys
 from collections import defaultdict
 from pathlib import Path
 
 import pytest
 
+from flextool.engine import run_chain_from_db
+from tests.db_utils import new_db
+from tests.engine._flex_data_accumulator import expected_basenames
+
 TESTS_DIR = Path(__file__).resolve().parent.parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
-from flextool.engine import run_chain_from_db  # noqa: E402
-from tests.engine._flex_data_accumulator import (  # noqa: E402
-    expected_basenames,
-)
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def small_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """Materialise the ``tests.json`` fixture to a sqlite DB once per module."""
-    db_path = tmp_path_factory.mktemp("db_phase4") / "tests.sqlite"
-    url = json_to_db(TESTS_DIR / "fixtures" / "tests.json", db_path)
-    migrate_database(url, up_to=40)
-    return url
+    return new_db(tmp_path_factory.mktemp("db_phase4") / "tests.sqlite", TESTS_DIR / "fixtures" / "tests.json")
 
 
 def _run_coal(small_db_url: str, workdir: Path, *, csv_dump: bool):

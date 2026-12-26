@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 from spinedb_api import Array, Map, from_database, to_database
 
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import (
     read_behaviour_markers,
@@ -21,10 +20,10 @@ from flextool.process_inputs.write_self_describing_to_db import (
     restore_behaviour_markers,
     write_sheet_data_to_db,
 )
-from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db
+
 MARKER = ("flextool_behaviour_change:user_constraint_prebuilt_nets_retirements", "77")
 
 
@@ -89,7 +88,7 @@ LINKS = [("storage__node", ("bat", "n1")), ("group__storage", ("g_retire", "bat"
 def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list, str]:
     out = tmp_path_factory.mktemp("v77_rt")
     src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     src_url = f"sqlite:///{src}"
     with open_database_mapping(src_url) as db:
         for cls, byname, _, _ in VALUES:
@@ -109,7 +108,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list,
     xlsx = out / "rt.xlsx"
     export_to_excel(src_url, str(xlsx), include_advanced=True)
     rt = out / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     rt_url = f"sqlite:///{rt}"
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
@@ -176,7 +175,7 @@ def test_restored_markers_keep_one_item_per_name(tmp_path) -> None:
     import json
 
     rt = tmp_path / "target.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     url = f"sqlite:///{rt}"
     rewritten = "flextool_behaviour_change:storage_fix_method_rewritten"
     stored = {"since": 77, "rewrites": [["ev", "A", "fix_start", "fix_nothing"]], "undecided": []}

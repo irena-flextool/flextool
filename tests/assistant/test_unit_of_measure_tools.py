@@ -23,6 +23,7 @@ from flextool.process_outputs._output_meta import UnitContext, derive_column_met
 
 from tests.assistant.conftest import FIXTURES, make_project, record_run
 from tests.assistant.results_tables import dt_index, succeed_writing
+from tests.db_utils import new_db
 
 MIXED = "Mixed units of measure!"
 SCENARIO = "desal_uom"
@@ -115,9 +116,6 @@ def _b64(value: str) -> list[str]:
 
 @pytest.fixture(scope="module")
 def uom_db(tmp_path_factory) -> Path:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     root = tmp_path_factory.mktemp("uom_assistant")
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data["alternatives"].append(["uom", "water in m3"])
@@ -128,10 +126,7 @@ def uom_db(tmp_path_factory) -> Path:
     chain.append([SCENARIO, "uom", None])
     data["scenario_alternatives"] += chain
     data["scenarios"].append([SCENARIO, False, ""])
-    path = root / "case.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    db = json_to_db(path, root / "tests.sqlite")
-    migrate_database(db)
+    new_db(root / "tests.sqlite", data)
     return root / "tests.sqlite"
 
 

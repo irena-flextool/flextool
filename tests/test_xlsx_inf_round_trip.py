@@ -13,14 +13,13 @@ import math
 import pytest
 from spinedb_api import Map, from_database, to_database
 
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.initialize_database import initialize_database
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db
+
 INF = float("inf")
 
 
@@ -75,7 +74,7 @@ def round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set[str]
 
     out = tmp_path_factory.mktemp("xlsx_inf_rt")
     src, rt = out / "src.sqlite", out / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     with open_database_mapping(f"sqlite:///{src}") as db:
         for cls, byname, param, value, _sheet in CASES:
             if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
@@ -91,7 +90,7 @@ def round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set[str]
         sheets = set(wb.sheetnames)
     finally:
         wb.close()
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     write_sheet_data_to_db(read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"}),
                            f"sqlite:///{rt}", purge_first=True, keep_entities=True)
     wanted = {(cls, byname, param) for cls, byname, param, _v, _s in CASES}

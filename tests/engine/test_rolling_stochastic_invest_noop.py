@@ -63,6 +63,7 @@ from flextool.engine.preprocess._stochastic_detect import (
     is_genuinely_stochastic,
     synthetic_branch_tokens,
 )
+from tests.db_utils import new_db
 from tests.engine._unit_db import without_realization
 
 pytestmark = [pytest.mark.solver]
@@ -153,14 +154,8 @@ def _db_url(spec: dict, work: Path) -> str:
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from db_utils import json_to_db
-    from flextool.update_flextool.db_migration import migrate_database
 
-    jpath = work / "rolling_stoch_invest.json"
-    jpath.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
-    url = json_to_db(jpath, work / "rolling_stoch_invest.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "rolling_stoch_invest.sqlite", spec)
 
 
 @pytest.fixture(scope="module")

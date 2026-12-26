@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._unit_db import RunCache, b64
 from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _obj, _round_trip
 from tests.model.test_round_trip_storage import _twin_parts as _rt_twin
@@ -264,7 +265,6 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     from flextool.input_derivation._validators import storages_with_values, warn_inactive_storages
     from flextool.update_flextool.db_migration import migrate_database
     from tests._support.coded_warnings import capture_coded
-    from tests.db_utils import json_to_db
     from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64_auto
 
     data = json.loads(Path(BASE_FIXTURE_JSON).read_text(encoding="utf-8"))
@@ -276,8 +276,7 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     data["entity_alternatives"] = [row for row in data["entity_alternatives"] if row[1] != ["n_off"]]
     data["entity_alternatives"].append(["node", ["n_off"], "w318", False])
     work = tmp_path_factory.mktemp("w318")
-    (work / "w318.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "w318.json", work / "w318.sqlite")
+    url = new_db(work / "w318.sqlite", data)
     migrate_database(url, keep_copy=False)
     with open_database_mapping(url) as db:
         linked = storages_with_values(db, scenario)

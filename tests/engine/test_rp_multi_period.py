@@ -16,6 +16,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import new_db
 from tests.engine import _rp_hourly_ref as H
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
@@ -31,14 +32,10 @@ L = H.L
 
 def _run(tmp_path_factory, patch, json_path: Path = RP_JSON, scenario: str = "custom") -> dict:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = patch(json.loads(json_path.read_text(encoding="utf-8")))
     work = tmp_path_factory.mktemp("rp_multi_period")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "w", keep_solutions=True)
     assert steps
     for step in steps.values():

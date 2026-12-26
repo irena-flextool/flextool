@@ -16,13 +16,13 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._ramp_links import online_free_start_cells
+from tests.db_utils import new_db
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, build, make_db, run, time_map, uc, utf8
 
@@ -205,17 +205,9 @@ def _two_periods(data: dict) -> dict:
 
 def _run_rolling(tmp_path: Path, patch) -> dict:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
 
-    fixture = tmp_path / "fixture.json"
-    fixture.write_text(json.dumps(patch(json.loads(ROLLING_FIXTURE.read_text()))))
-    url = json_to_db(fixture, tmp_path / "db.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "db.sqlite", patch(json.loads(ROLLING_FIXTURE.read_text())))
     work = tmp_path / "work"
     work.mkdir()
     assert os.environ.get("FLEXTOOL_AUTOSCALE_STRICT") == "1"

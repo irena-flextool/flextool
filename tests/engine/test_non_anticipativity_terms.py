@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
 
@@ -66,14 +66,9 @@ def _backflow_section_overlay(data: dict) -> dict:
 
 def _run(tmp_path_factory, data: dict, scenario: str) -> list:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     work = tmp_path_factory.mktemp(f"na_terms_{scenario}")
-    json_path = work / "fixture.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(work / "fixture.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "work", keep_solutions=True)
     assert steps, "run_chain_from_db produced no orchestration steps"
     for step in steps.values():

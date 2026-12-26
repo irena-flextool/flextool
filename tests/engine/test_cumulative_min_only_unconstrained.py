@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -24,6 +23,8 @@ import polars as pl
 from flextool.engine.preprocess.emit import _chain_params as cp
 from flextool.engine.preprocess.params import _derived as dp
 from flextool.engine.input._spinedb_reader import SpineDbReader
+
+from tests.db_utils import new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
@@ -59,9 +60,6 @@ def _b64_str(x: str) -> list:
 def min_only_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     """``tests.json`` + an override alternative: ``wind_plant`` becomes a ``cumulative_limits``
     entity with ``cumulative_min_capacity`` and the maximum ``inf``."""
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
 
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     data["alternatives"].append([_OVERRIDE_ALT, ""])
@@ -79,10 +77,7 @@ def min_only_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
         data["scenario_alternatives"].append([_SCENARIO, alt, before])
 
     work = tmp_path_factory.mktemp("cum_min_only_db")
-    json_path = work / "cum_min_only.json"
-    json_path.write_text(json.dumps(data))
-    db_path = work / "cum_min_only.sqlite"
-    url = json_to_db(json_path, db_path)
+    url = new_db(work / "cum_min_only.sqlite", data)
     return SpineDbReader(url, _SCENARIO)
 
 

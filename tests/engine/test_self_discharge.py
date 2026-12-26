@@ -28,6 +28,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.model import _self_discharge
+from tests.db_utils import new_db
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, build, utf8
 
@@ -298,14 +299,10 @@ def _agg_rp_last_step(tmp_path_factory):
     """The last step of the lp_snapshot ``agg_rp`` model (one run per module, shared by its tests)."""
     if "agg_rp" not in _JSON_RUNS:
         from flextool.engine import run_chain_from_db
-        from flextool.update_flextool.db_migration import migrate_database
-        from tests.db_utils import json_to_db
 
         data = _lp_snapshot()._patch_agg_rp(json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text()))
         work = tmp_path_factory.mktemp("sd_rp")
-        (work / "f.json").write_text(json.dumps(data))
-        url = json_to_db(work / "f.json", work / "f.sqlite")
-        migrate_database(url)
+        url = new_db(work / "f.sqlite", data)
         _JSON_RUNS["agg_rp"] = list(run_chain_from_db(url, "agg_rp", work_folder=work / "w",
                                                       keep_solutions=True).values())
     return _JSON_RUNS["agg_rp"][-1]
@@ -595,14 +592,10 @@ def _assert_same_lp(steps_a: list, steps_b: list) -> None:
 
 def _run_json(tmp_path_factory, fixture: Path, base: str, values: list, tag: str) -> list:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = _lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name="custom", base=base, values=values)
     work = tmp_path_factory.mktemp(tag)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, "custom", work_folder=work / "w", keep_solutions=True).values())
     assert steps and all(s.solution is not None for s in steps)
     _WORK[id(steps[-1])] = work / "w"

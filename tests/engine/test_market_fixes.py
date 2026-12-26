@@ -21,11 +21,9 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._unit_db import utf8
 
-FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
 ALT, SCENARIO = "market", "market_s"
 STEPS = [f"t{i:02d}" for i in range(1, 9)]
 
@@ -86,12 +84,7 @@ def flow_case() -> tuple[list, list, list]:
 
 
 def build_db(tmp_dir: Path, case, solves: dict[str, dict], *, top: list[str], timesets=("full",)) -> str:
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
-    db_path = Path(tmp_dir) / "market.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     case_entities, case_values, active = case()
     entities = [("model", "flextool"), ("timeline", "tl"), ("node", "elec"), *case_entities]
     entities += [("timeset", ts) for ts in timesets] + [("solve", s) for s in solves]
@@ -107,16 +100,10 @@ def build_db(tmp_dir: Path, case, solves: dict[str, dict], *, top: list[str], ti
         values += [("timeset", ts, "timeline", "tl"), ("timeset", ts, "timeset_duration", tmap({"t01": 8.0}))]
     for solve, params in solves.items():
         values += [("solve", solve, par, val) for par, val in params.items()]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
-            scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
-            entity_alternatives=[(c, (e,), ALT, True) for c, e in [("node", "elec"), *active]],
-            parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
-        if errors:
-            raise RuntimeError(f"import errors: {errors[:5]}")
-        db.commit_session("market model")
-    return url
+    return new_db(Path(tmp_dir) / "market.sqlite", alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
+                  scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
+                  entity_alternatives=[(c, (e,), ALT, True) for c, e in [("node", "elec"), *active]],
+                  parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
 
 
 def run(tmp_path: Path, case, solves: dict, top: list[str], **kw) -> dict:

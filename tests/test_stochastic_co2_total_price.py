@@ -24,11 +24,12 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 from pathlib import Path
 
 import pandas as pd
 import pytest
+
+from tests.db_utils import new_db
 
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
@@ -38,11 +39,6 @@ SOLVE = "stoch_2p_mid"
 GROUP = "co2g"
 CAP = 300_000.0
 WEIGHTS = {"high": 0.25, "low": 0.75}
-
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider  # noqa: E402
@@ -134,11 +130,8 @@ def _raw_dual(raw: Path, name: str) -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory, test_solver_config_dir) -> dict:
-    from flextool.update_flextool.db_migration import migrate_database
-
     tmp = tmp_path_factory.mktemp("co2_total_price")
-    url = json_to_db(_fixture(tmp), tmp / "stoch_co2_total.sqlite")
-    migrate_database(url)
+    url = new_db(tmp / "stoch_co2_total.sqlite", _fixture(tmp))
     return {scen: _run(url, scen, tmp_path_factory.mktemp(scen), test_solver_config_dir)
             for scen in ("co2_det", "co2_stoch")}
 

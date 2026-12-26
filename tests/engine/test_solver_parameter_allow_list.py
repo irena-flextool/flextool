@@ -32,6 +32,8 @@ from flextool.engine.solve._solver_dispatch import (
 from flextool.run_options import RunOptions
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[2]
 _NO_FLAGS = RunOptions.from_env({})
 ALLOW = "FLEXTOOL_ALLOW_UNLISTED_SOLVER_PARAMETERS"
@@ -369,9 +371,8 @@ def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solv
 
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.update_flextool.db_migration import v56_renames
-    from tests.db_utils import json_to_db
 
-    url = json_to_db(REPO / "tests" / "fixtures" / "stochastics.json", tmp_path / "ft3.sqlite")
+    url = new_db(tmp_path / "ft3.sqlite", REPO / "tests" / "fixtures" / "stochastics.json")
     solve, scenario, alternative = "1week_rolling", "1_week_rolling_wind", "1week_rolling"
     with open_database_mapping(url) as db:
         _count, errors = import_data(db, parameter_definitions=[
@@ -442,8 +443,6 @@ def two_solve_db(tmp_path_factory) -> str:
     import importlib.util
     import sys
 
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     name = "_lp_snapshot_for_tests"  # the fixture overlay helpers, loaded as make_check_db.py loads them
     if name not in sys.modules:
@@ -463,11 +462,7 @@ def two_solve_db(tmp_path_factory) -> str:
         ["solve", _CHECK_SOLVE, "solver_arguments",
          {"index_type": "str", "index_name": "x", "data": [["InputFile", "start.prm"]]}]])
     folder = tmp_path_factory.mktemp("upfront_check")
-    json_path = folder / "db.json"
-    json_path.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(json_path, folder / "db.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(folder / "db.sqlite", data)
 
 
 def test_a_refused_option_of_a_later_solve_stops_the_run_before_the_first_solve(two_solve_db, tmp_path) -> None:

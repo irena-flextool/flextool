@@ -31,6 +31,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 BASE = "network_coal_wind_battery_invest_cumulative"
@@ -56,15 +58,10 @@ def _pmap(values: dict[str, float], index_name: str = "period") -> dict:
 def _solve(tmp_path_factory, fixture: str, patch) -> dict:
     """Build the DB from ``fixture`` + ``patch(data) -> (data, scenario)`` and run it."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data, scenario = patch(json.loads((FIXTURES / fixture).read_text()))
     work = tmp_path_factory.mktemp("invest_cost_shapes")
-    json_path = work / "fixture.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(work / "fixture.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "work", keep_solutions=True)
     assert steps, "run_chain_from_db produced no orchestration steps"
     for step in steps.values():

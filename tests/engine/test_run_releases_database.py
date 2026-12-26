@@ -14,8 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from flextool.update_flextool.db_migration import migrate_database
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 
 pytestmark = [
     pytest.mark.solver,
@@ -39,8 +38,7 @@ def _open_files_under(folder: Path) -> list[str]:
 
 @pytest.fixture
 def input_db(tmp_path) -> str:
-    url = json_to_db(FIXTURE, tmp_path / "input.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "input.sqlite", FIXTURE)
     assert _open_files_under(tmp_path) == [], "building the input database"
     return url
 

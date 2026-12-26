@@ -27,7 +27,8 @@ from flextool.plot_outputs.plan import PLAN_SCHEMA_VERSION
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import frozen as fz
 
-SCHEMA_JSON = Path(__file__).resolve().parent.parent / "flextool" / "schemas" / "spinedb_schema.json"
+from tests.db_utils import new_db
+
 MACHINE_SETTINGS = {
     "execution_limits": {"max_cores_per_job": 8, "memory_cap_per_job_gb": 12.0, "system_reserve_gb": 0.5,
                          "swap_allowance_gb": 0.0},
@@ -40,10 +41,9 @@ T_NEW = 1_750_000_000_987_654_321
 
 @pytest.fixture(scope="module")
 def db_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    from flextool.update_flextool.initialize_database import initialize_database
 
     path = tmp_path_factory.mktemp("package_db") / "model.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(path))
+    new_db(path)
     return path
 
 

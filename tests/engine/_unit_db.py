@@ -7,12 +7,15 @@ tmp dir and migrated (never a checked-in ``.sqlite``).
 from __future__ import annotations
 
 import base64
+import collections
 import contextlib
 import json
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from tests.db_utils import new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 BASE_FIXTURE_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
@@ -102,19 +105,15 @@ def make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
     """``fixture_json`` (default ``tests.json``), changed in place by *mutate* (a callable on the packed data) when
     given, + override alternative ``alt`` appended to ``base_chain`` (:func:`add_override_alternative`);
     returns ``(url, scenario)``."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
+    path = tmp_path_factory.mktemp(f"{alt}_db") / f"{alt}.sqlite"
+    if mutate is None:
+        rows: dict = collections.defaultdict(list)
+        scenario = add_override_alternative(rows, alt, values, base_chain, entities)
+        return new_db(path, Path(fixture_json), **rows), scenario
     data = json.loads(Path(fixture_json).read_text(encoding="utf-8"))
-    if mutate is not None:
-        mutate(data)
+    mutate(data)
     scenario = add_override_alternative(data, alt, values, base_chain, entities)
-    work = tmp_path_factory.mktemp(f"{alt}_db")
-    json_path = work / f"{alt}.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / f"{alt}.sqlite")
-    migrate_database(url)
-    return url, scenario
+    return new_db(path, data), scenario
 
 
 def run(tmp_path_factory, url: str, scenario: str) -> dict:

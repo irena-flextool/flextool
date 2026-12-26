@@ -23,13 +23,10 @@ import openpyxl
 import pytest
 from spinedb_api import to_database
 
-from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.initialize_database import initialize_database
+from tests.db_utils import new_db
 from tests.test_specification_excel_import import _current_columns, _write_column_sheet
-
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
 
 def _run(monkeypatch, *argv: str) -> None:
@@ -41,7 +38,7 @@ def _run(monkeypatch, *argv: str) -> None:
 
 def _current_db(path: Path, node: str, alternative: str = "Base", inflow: float = -1.0) -> str:
     """A database at the current data version holding node *node* with *inflow* in *alternative*."""
-    initialize_database(str(MASTER_TEMPLATE), str(path))
+    new_db(path)
     url = f"sqlite:///{path.as_posix()}"
     with open_database_mapping(url) as db:
         if not db.get_alternative_items(name=alternative):

@@ -31,16 +31,15 @@ A5 (a) the representative-period ``inv`` directly containing ``disp`` and listin
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import polars as pl
 import pytest
 import spinedb_api as api
 
+from tests.db_utils import new_db
+
 pytestmark = pytest.mark.solver
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 N = 96
 SHARE = N / 8760.0
 TOL = 1e-5
@@ -69,13 +68,8 @@ def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: f
     """Toy C; ``shape``: ``nested`` (up ⊃ disp), ``alone`` (disp top-level), ``rp_direct`` (RP inv ⊃ disp),
     ``three`` (RP inv ⊃ up ⊃ disp).  ``stochastic_p2``: p2 has p1's data (gas 7 MW in u1-48), and ``disp`` forks
     into two forecasts (no realised one) at the start of p2."""
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("co2_plan")
-    db_path = work / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     periods = ["p1", "p2"] if second_period else ["p1"]
     lower = lower_periods or periods
     timesets = {"p1": "ts_full", "p2": "ts_full2"}
@@ -152,15 +146,11 @@ def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: f
         values += [("timeline", "tl2", "timestep_duration", _m({u: 1.0 for u in _steps("u")}, "time")),
                    ("timeset", "ts_full2", "timeline", "tl2"),
                    ("timeset", "ts_full2", "timeset_duration", _m({"u0001": float(N)}, "time"))]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("a", "")], scenarios=[("s", False, "")],
-            scenario_alternatives=[("s", "a", None)], entities=entities,
-            entity_alternatives=[(c, (n,) if isinstance(n, str) else n, "a", True)
-                                 for c, n in entities if c in ("node", "unit")],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not errors, errors[:5]
-        db.commit_session("co2 plan toy")
+    url = new_db(work / "tiny.sqlite", alternatives=[("a", "")], scenarios=[("s", False, "")],
+                 scenario_alternatives=[("s", "a", None)], entities=entities,
+                 entity_alternatives=[(c, (n,) if isinstance(n, str) else n, "a", True)
+                                      for c, n in entities if c in ("node", "unit")],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return url, work
 
 

@@ -37,7 +37,7 @@ from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
 from flextool.gui.platform_utils import SPINE_DB_EDITOR_MODULE
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 from tests.gui.test_gui_messages import _set_version
 
 pytestmark = pytest.mark.gui
@@ -81,7 +81,7 @@ def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown) -> Iterator[m
         (tmp_path / "projects" / name / "output_parquet").mkdir()
     sources = tmp_path / "projects" / "P" / "input_sources"
     built = tmp_path / "built.sqlite"
-    json_to_db(FIXTURE, built)
+    new_db(built, FIXTURE)
     shutil.copy2(built, sources / "tests.sqlite")
     shutil.copy2(built, sources / "newer.sqlite")
     _set_version(sources / "newer.sqlite", 999)

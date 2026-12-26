@@ -19,6 +19,8 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import build_storage_view
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -64,7 +66,6 @@ def reader_with_groups(tmp_path_factory):
     """tests.json (data version 85) with groups ``gs`` (group__storage(gs, battery) only) and ``gb`` (both
     group__storage(gb, battery) and group__node(gb, battery)); scenario ``5weeks_battery_intraperiod_blocks``
     (battery is a storage there)."""
-    from db_utils import json_to_db
 
     from flextool.engine.input._spinedb_reader import SpineDbReader
 
@@ -72,7 +73,7 @@ def reader_with_groups(tmp_path_factory):
     data = json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text(encoding="utf-8"))
     (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
     with contextlib.redirect_stdout(io.StringIO()):
-        url = json_to_db(work / "f.json", work / "f.sqlite")
+        url = new_db(work / "f.sqlite", work / "f.json")
     with open_database_mapping(url) as db:
         for g in ("gs", "gb"):
             db.add_item("entity", entity_class_name="group", name=g)

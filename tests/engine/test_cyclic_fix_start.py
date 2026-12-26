@@ -19,6 +19,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 
@@ -72,8 +73,6 @@ def test_stochastic_within_solve_pins_the_wrap_of_the_first_step(tmp_path_factor
     """Stochastic 2-day dispatch, hydro_reservoir bind_within_solve + fix_start 0.5: the pin is on the step the solve's
     first step wraps to in the state change's lag (dtttdt), whatever period that is, and the solve is optimal."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads((REPO / "tests" / "fixtures" / "stochastics.json").read_text())
     data = _lp_snapshot()._overlay(data, name="custom", base="2_day_stochastic_dispatch", values=[
@@ -81,9 +80,7 @@ def test_stochastic_within_solve_pins_the_wrap_of_the_first_step(tmp_path_factor
         ["storage", "hydro_reservoir", "storage_start_end_method", "fix_start"],
         ["storage", "hydro_reservoir", "storage_state_start", 0.5]])
     work = tmp_path_factory.mktemp("cfs_stoch")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, "custom", work_folder=work / "w", keep_solutions=True).values())
     assert all(s.solution.optimal for s in steps)
     fd = steps[0].flex_data

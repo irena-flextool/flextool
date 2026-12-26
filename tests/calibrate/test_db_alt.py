@@ -16,11 +16,12 @@ from pathlib import Path
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.calibrate._db_alt import (  # noqa: E402
     calib_alt_name,
@@ -38,7 +39,7 @@ NODE = "west"  # a real node active in the target scenario
 @pytest.fixture
 def db_url(tmp_path: Path) -> str:
     """A tmp DB built from the JSON fixture; returns the sqlite URL."""
-    return json_to_db(FIXTURE_JSON, tmp_path / "calib.sqlite")
+    return new_db(tmp_path / "calib.sqlite", FIXTURE_JSON)
 
 
 # --- read-back helpers ------------------------------------------------------

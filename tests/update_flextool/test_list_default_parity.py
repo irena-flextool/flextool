@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from flextool.update_flextool import list_default_restore as ldr
+from tests.db_utils import new_db
 from tests.update_flextool._value_list_cases import clear_defaults
 
 #: The nightly tier.  On a pull request test_list_default_restore finds the empty defaults; here a model is solved with
@@ -27,12 +28,8 @@ ALL = sorted(".".join(k) for k in ldr.reference())
 
 
 def _build(tmp_path: Path, fixture: str, stem: str, emptied) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     path = tmp_path / f"{stem}.sqlite"
-    url = json_to_db(FIXTURES / fixture, path)
-    migrate_database(url)
+    url = new_db(path, FIXTURES / fixture)
     if emptied:
         clear_defaults(path, emptied, None)
         with contextlib.closing(sqlite3.connect(path)) as con:

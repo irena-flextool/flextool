@@ -63,6 +63,7 @@ import pytest
 from polar_high import Param
 
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import new_db
 from tests.engine._unit_db import TIMESTEPS, b64, make_db, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[3]
@@ -313,8 +314,6 @@ def test_t_a3_cap_is_the_arcs_flow_ceiling(tmp_path_factory, level) -> None:
 def _rolls_with_ramp(tmp_path_factory, alt: str, values: list):
     """The roll toy with a ramp-down limit on coal_plant → west (no online variables)."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative
 
     data = json.loads(BASE_FIXTURE_JSON.read_text(encoding="utf-8"))
@@ -323,9 +322,7 @@ def _rolls_with_ramp(tmp_path_factory, alt: str, values: list):
         data["parameter_values"].append(["unit__outputNode", [PLANT, "west"], k, v, alt])
     scen = add_override_alternative(data, alt, values, ["init", "west", "coal", "wind", "fullYear", ROLL])
     work = tmp_path_factory.mktemp(f"{alt}_db")
-    (work / "t.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "t.json", work / "t.sqlite")
-    migrate_database(url)
+    url = new_db(work / "t.sqlite", data)
     with capture_coded() as got:
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
     assert all(s.solution.optimal for s in steps.values())
@@ -380,14 +377,10 @@ def _two_peakers(data: dict) -> None:
 @pytest.mark.solver
 def test_t_a2_fix_yields_to_a_realized_outage(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
     _two_peakers(data)
-    (tmp_path / "t.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "t.json", tmp_path / "t.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "t.sqlite", data)
     with capture_coded() as got:
         steps = run_chain_from_db(url, "stoch_t0_commit", work_folder=tmp_path / "work", warm=False,
                                   keep_solutions=True)
@@ -431,15 +424,11 @@ def _six_hours(data: dict) -> None:
 @pytest.mark.solver
 def test_t_a2p_fixes_are_lowered_only_at_the_outage(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
     _two_peakers(data)
     _six_hours(data)
-    (tmp_path / "t.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "t.json", tmp_path / "t.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "t.sqlite", data)
     with capture_coded() as got:
         steps = run_chain_from_db(url, "stoch_t0_commit", work_folder=tmp_path / "work", warm=False,
                                   keep_solutions=True)
@@ -532,8 +521,6 @@ def test_t_a1c_coarse_unit_keeps_its_carry(tmp_path_factory) -> None:
 @pytest.mark.solver
 def test_t_a2r_min_limits_level_keeps_the_pins(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
     _two_peakers(data)
@@ -542,9 +529,7 @@ def test_t_a2r_min_limits_level_keeps_the_pins(tmp_path) -> None:
                                          b64("integers_min_limits", "str"), "base"])
     for u in ("peaker", "dear"):
         data["parameter_values"].append(["unit", u, "startup_cost", b64(1.0, "float"), "base"])
-    (tmp_path / "t.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "t.json", tmp_path / "t.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "t.sqlite", data)
     with capture_coded() as got:
         steps = run_chain_from_db(url, "stoch_t0_commit", work_folder=tmp_path / "work", warm=False,
                                   keep_solutions=True)

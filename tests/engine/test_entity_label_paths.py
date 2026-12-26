@@ -18,6 +18,7 @@ import pytest
 from flextool.engine.input._param_shapes import _SHAPE_LABELS, Shape, shape_rank
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.fields import field_diff
+from tests.db_utils import new_db
 from tests.engine._unit_db import CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
 from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -74,8 +75,6 @@ def test_period_name_on_the_tier_level_of_a_ladder_is_an_error(tmp_path_factory)
     import json
 
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     ladder = {"index_type": "str", "rank": 2, "index_name": "period",
               "data": [["1", _tier(20.0, 100000.0)], ["2", _tier(30.0, float("inf"))]]}
@@ -86,9 +85,7 @@ def test_period_name_on_the_tier_level_of_a_ladder_is_an_error(tmp_path_factory)
     data = _lps()._overlay(data, name="lp_ladder_period", base="coal_ladder_annual",
                            values=[["commodity", "coal", "price_ladder_annual", ladder]])
     work = tmp_path_factory.mktemp("lp_ladder_period")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     with pytest.raises(FlexToolConfigError, match=r"commodity 'coal', parameter 'price_ladder_annual': level 1 "
                                                   r"of the value is named 'period'"):
         run_chain_from_db(url, "lp_ladder_period", work_folder=work / "w", warm=False)
@@ -139,7 +136,6 @@ def test_one_level_map_keyed_by_periods_and_time_steps_is_an_error(tmp_path_fact
                        match=r"unit 'coal_chp' parameter 'availability' \(alternative 'lp_mix_both'\): 1 of its 73 "
                              r"time keys is not a time step of any timeline \(p2020\)"):
         run(tmp_path_factory, url, scen)
-
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])

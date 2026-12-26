@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,12 +17,9 @@ import pytest
 
 from polar_high import Problem, Sum
 
+from tests.db_utils import new_db
+
 TESTS_DIR = Path(__file__).resolve().parent.parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.engine.input._solve_config import (  # noqa: E402
     SolverConfig,
@@ -32,7 +28,6 @@ from flextool.engine.solve._solver_dispatch import (  # noqa: E402
     FlexToolUserError,
     run_one_solve,
 )
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 FIXTURES = TESTS_DIR / "fixtures"
 STOCHASTICS_JSON = FIXTURES / "stochastics.json"
@@ -46,10 +41,7 @@ SCENARIO = "2_day_stochastic_dispatch"
 
 def _make_migrated_db(tmp_path: Path, name: str = "v52.sqlite") -> str:
     """Import ``stochastics.json`` into a fresh sqlite and migrate to v52."""
-    db_path = tmp_path / name
-    url = json_to_db(STOCHASTICS_JSON, db_path)
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / name, STOCHASTICS_JSON)
 
 
 def _make_minimal_problem() -> Problem:

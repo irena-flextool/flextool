@@ -21,13 +21,14 @@ import pandas as pd
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
 
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
-from db_utils import json_to_db  # noqa: E402  # imports after sys.path manipulation above
 from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys.path manipulation above
 
 
@@ -190,8 +191,7 @@ def _add_2_5_year_scenario(db_url: str) -> None:
 @pytest.fixture(scope="module")
 def half_year_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """Create a test DB with the extra coal_half_year scenario."""
-    db_path = tmp_path_factory.mktemp("db_half_year") / "tests.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", db_path)
+    url = new_db(tmp_path_factory.mktemp("db_half_year") / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
     _add_half_year_scenario(url)
     return url
 
@@ -199,8 +199,7 @@ def half_year_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
 @pytest.fixture(scope="module")
 def two_and_half_year_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     """Create a test DB with the extra coal_2_5_year scenario."""
-    db_path = tmp_path_factory.mktemp("db_2_5_year") / "tests.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", db_path)
+    url = new_db(tmp_path_factory.mktemp("db_2_5_year") / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
     _add_2_5_year_scenario(url)
     return url
 

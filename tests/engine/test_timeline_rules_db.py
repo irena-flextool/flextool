@@ -25,6 +25,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
+from tests.db_utils import new_db
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
 from tests.engine.test_timeline_default_db import THREE_ROLLS, three_rolls
@@ -209,14 +210,8 @@ PIN_CASES = [
 
 
 def _build(tmp_path_factory, patch, name: str, json_path: Path = TESTS_JSON) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     work = tmp_path_factory.mktemp(name)
-    (work / "f.json").write_text(json.dumps(patch(json.loads(json_path.read_text(encoding="utf-8")))))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "f.sqlite", patch(json.loads(json_path.read_text(encoding="utf-8"))))
 
 
 def _reader(url: str, scenario: str):

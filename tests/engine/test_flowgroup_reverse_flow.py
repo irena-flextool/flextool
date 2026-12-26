@@ -33,6 +33,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, build, utf8
 
@@ -83,17 +84,13 @@ def _run(tpf, alt: str, values: list, entities: list | None = None, *, inactive:
     """``lossless_2way`` + override ``alt`` (``inactive`` connections switched off in it), solved under
     FLEXTOOL_AUTOSCALE_STRICT=1; returns the single step."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(Path(BASE_FIXTURE_JSON).read_text(encoding="utf-8"))
     scenario = add_override_alternative(data, alt, values, LL, entities)
     for conn in inactive:
         data["entity_alternatives"].append(["connection", [conn], alt, False])
     work = tpf.mktemp(f"{alt}_db")
-    (work / f"{alt}.json").write_text(json.dumps(data))
-    url = json_to_db(work / f"{alt}.json", work / f"{alt}.sqlite")
-    migrate_database(url)
+    url = new_db(work / f"{alt}.sqlite", data)
     wf = tpf.mktemp(f"{alt}_w")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")

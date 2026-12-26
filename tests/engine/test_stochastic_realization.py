@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine._unit_db import is_realization, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -84,16 +85,10 @@ def _hard_node(data: dict) -> None:
 
 def _run(fixture_json: Path, tmp: Path, *, scenario: str = "stoch_t0_commit", capture_mps: bool = False):
     """Run the chain (FLEXTOOL_AUTOSCALE_STRICT=1, warm=False); return ``(steps, {solve: mps bytes})``."""
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core as model_core
-    from flextool.update_flextool.db_migration import migrate_database
 
-    url = json_to_db(fixture_json, tmp / f"{fixture_json.stem}.sqlite")
-    migrate_database(url)
+    url = new_db(tmp / f"{fixture_json.stem}.sqlite", fixture_json)
     work = tmp / "work"
     work.mkdir()
     mps: dict[str, bytes] = {}
@@ -974,7 +969,6 @@ def _flowgroup_path(invest_method: str):
                                   ["flowGroup__unit__node", ["base_flow", "base", "elec"]]],
                         values=[["flowGroup", "base_flow", "min_cumulative_flow", 1.0]])
     return data
-
 
 
 def _w3(solve: str) -> str:

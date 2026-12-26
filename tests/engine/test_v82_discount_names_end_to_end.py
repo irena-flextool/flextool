@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 from flextool.update_flextool.db_migration.v82 import V82_PARAMETER_RENAMES
+from tests.db_utils import new_db
 from tests.engine._unit_db import FLEXTOOL_ROOT, add_override_alternative, b64
 from tests.engine.test_v81_names_end_to_end import database_content
 
@@ -37,8 +38,6 @@ def _as_version_81(data: dict) -> dict:
 def test_version_81_names_migrate_to_the_same_database(tmp_path) -> None:
     """The settings written under the version-81 names, migrated: the same definitions, list members, entities and
     values (each stored value under its new name) as the database written with the new names."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(TESTS_JSON.read_text(encoding="utf-8"))
     add_override_alternative(data, "discount_settings", [["model", "flexTool", name, b64(v, "float")]
@@ -47,9 +46,7 @@ def test_version_81_names_migrate_to_the_same_database(tmp_path) -> None:
     assert {r[2] for r in old["parameter_values"] if r[0] == "model"} >= set(V82_PARAMETER_RENAMES)
     content = {}
     for name, version in (("old", old), ("new", data)):
-        (tmp_path / f"{name}.json").write_text(json.dumps(version), encoding="utf-8")
-        url = json_to_db(tmp_path / f"{name}.json", tmp_path / f"{name}.sqlite")
-        migrate_database(url)
+        url = new_db(tmp_path / f"{name}.sqlite", version)
         content[name] = database_content(url)
     assert not {k for k in content["old"]["defs"] if k[0] == "model" and k[1] in V82_PARAMETER_RENAMES}
     for part in content["new"]:

@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import Map, from_database
 
+from tests.db_utils import new_db
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, b64_auto
 from tests.model import test_round_trip_storage as rt
 from tests.model.test_round_trip_storage import ETA, ONE_WAY, R1_BASE, _base, _flows, _obj, _tmap
@@ -66,9 +67,6 @@ def _make(tmp_path_factory, name: str, base, part, *, alts: tuple = (), activity
     """The database of tests.json + alternative *name* (*base* + *part*) and each further ``(alternative, values)``
     of *alts*, stacked on it; ``activity``: extra ``entity_alternatives`` rows; ``entities``: extra entities (no
     activity of their own).  Returns ``(path, scenarios)``."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads(Path(BASE_FIXTURE_JSON).read_text(encoding="utf-8"))
     chain = ["init"]
     scenarios = [add_override_alternative(data, name, base[1] + part[1], chain, base[0] + part[0])]
@@ -78,11 +76,9 @@ def _make(tmp_path_factory, name: str, base, part, *, alts: tuple = (), activity
         chain.append(alt)
     data["entity_alternatives"] += [list(row) for row in activity]
     data["entities"] += [list(row) for row in entities]
-    work = tmp_path_factory.mktemp(f"{name}_db")
-    (work / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / f"{name}.json", work / f"{name}.sqlite")
-    migrate_database(url, keep_copy=False)
-    return work / f"{name}.sqlite", scenarios
+    path = tmp_path_factory.mktemp(f"{name}_db") / f"{name}.sqlite"
+    new_db(path, data)
+    return path, scenarios
 
 
 def _flatten(path: Path, **kwargs):

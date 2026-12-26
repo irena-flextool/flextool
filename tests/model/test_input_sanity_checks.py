@@ -18,7 +18,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._unit_db import PLANT_CHAIN, b64, b64_auto, make_db, run
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
@@ -686,11 +686,9 @@ def test_a_maximum_cancelled_in_a_workbook_stops_the_run(tmp_path_factory) -> No
     message about the name of the map's index level.)"""
     import openpyxl
 
-    from flextool._resources import package_data_path
     from flextool.export_to_tabular.export_to_excel import export_to_excel
     from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
     from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
-    from flextool.update_flextool.initialize_database import initialize_database
 
     url, scen = make_db(tmp_path_factory, alt="em_xlsx", base_chain=PLANT_CHAIN, values=[
         _INVESTS, ["unit", "coal_plant", "invest_method", b64("cumulative_limits", "str")],
@@ -706,7 +704,7 @@ def test_a_maximum_cancelled_in_a_workbook_stops_the_run(tmp_path_factory) -> No
     finally:
         workbook.close()
     assert [("coal_plant" in row) for row in rows] == [True], rows
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(back))
+    new_db(back)
     write_sheet_data_to_db(read_self_describing_excel(str(book), skip_sheets={"navigate", "version"}),
                            f"sqlite:///{back.as_posix()}", purge_first=True, keep_entities=True)
     with pytest.raises(FlexToolConfigError) as err:

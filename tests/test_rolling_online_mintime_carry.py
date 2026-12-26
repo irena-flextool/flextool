@@ -28,21 +28,16 @@ p2025 where it must cross the period boundary.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).parent
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import run_chain_from_db  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 pytestmark = [pytest.mark.solver]
 
@@ -105,10 +100,7 @@ def _min_time_violations(rows, win_len, leg):
 
 
 def _db(tmp_path_factory, name):
-    db_path = tmp_path_factory.mktemp(name) / "tests.sqlite"
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", db_path)
-    migrate_database(url, up_to=40)
-    return url
+    return new_db(tmp_path_factory.mktemp(name) / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
 
 
 #: Alternative (last in a witness's chain) that limits dispatch_fullYear_roll to some of its four periods.

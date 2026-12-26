@@ -40,6 +40,7 @@ import polars as pl
 import pytest
 
 from tests._support.load import load_scenario
+from tests.db_utils import new_db
 
 SOLVE = "stoch_2p_hedge"
 
@@ -317,12 +318,9 @@ def _write_csv(tmp_path, monkeypatch, scenario: str):
     from flextool.engine import run_chain_from_db
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     repo = Path(__file__).resolve().parents[2]
-    db_url = json_to_db(repo / "tests" / "fixtures" / "stoch_two_period_hedge.json", tmp_path / "db.sqlite")
-    migrate_database(db_url)
+    db_url = new_db(tmp_path / "db.sqlite", repo / "tests" / "fixtures" / "stoch_two_period_hedge.json")
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     monkeypatch.chdir(tmp_path)
     wf = tmp_path / "w"

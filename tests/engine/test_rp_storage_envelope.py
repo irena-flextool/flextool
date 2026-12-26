@@ -30,17 +30,14 @@ Case 3 — case 2 with fix_start 0.5 (50 MWh): the real level stays within 30-50
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import polars as pl
 import pytest
 import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 WS_B, FO_B = "bind_within_solve_blended_weights", "bind_forward_only_blended_weights"
 WP_B = "bind_within_period_blended_weights"
 PENALTY = 10000.0
@@ -63,13 +60,8 @@ def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dic
     is ``S``.  With
     ``outputs`` also writes the result tables and returns ``(step, parquet folder)``."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("rp_envelope")
-    db_path = work / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     names = _steps(steps)
     node = "e" if built_in else "s"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "ts"), ("node", node), ("solve", "sol")]
@@ -105,14 +97,10 @@ def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dic
         entities += [tuple(e) for e in s_entities]
         values += [tuple(v) for v in s_values]
         entity_alternatives.append(("storage", ("s",), "tiny", True))
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
-            scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
-            entity_alternatives=entity_alternatives,
-            parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
-        assert not errors, errors[:5]
-        db.commit_session("rp envelope tiny model")
+    url = new_db(work / "tiny.sqlite", alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
+                 scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
+                 entity_alternatives=entity_alternatives,
+                 parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
     steps_out = run_chain_from_db(url, "tiny_s", work_folder=work / "w", keep_solutions=True)
     step = steps_out["sol"]
     assert step.solution is not None and step.solution.optimal

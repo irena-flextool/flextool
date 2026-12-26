@@ -52,6 +52,7 @@ from pathlib import Path
 import pytest
 
 from tests._support.fields import field_diff
+from tests.db_utils import new_db
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -82,14 +83,7 @@ def _timeline_default_data() -> dict:
 
 
 def _build_db(tmp_path: Path, data: dict) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
-    json_path = tmp_path / "f.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, tmp_path / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "f.sqlite", data)
 
 
 def _reader(url: str, scenario: str):
@@ -199,18 +193,13 @@ def test_rule2_default_builds_the_same_lp_as_the_explicit_twin(tmp_path):
     producer once the CSV seed is no longer the only thing giving the right answer."""
     lps = _lp_snapshot()
     data = _timeline_default_data()
-    json_path = tmp_path / "f.json"
-    json_path.write_text(json.dumps(data))
 
     import warnings
 
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    url = json_to_db(json_path, tmp_path / "f.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "f.sqlite", data)
 
     def _run(scenario: str, tag: str):
         built: list[tuple[str, Path, float]] = []
@@ -342,12 +331,10 @@ technologies:
 
 
 def _build_generated_db(tmp_path: Path, tag: str, yaml_path: Path) -> str:
-    from flextool._resources import package_data_path
-    from flextool.update_flextool import initialize_database
     from flextool.model_builder.build_model import build_model
 
     db_path = tmp_path / f"{tag}.sqlite"
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
+    new_db(db_path)
     build_model(str(yaml_path), db_url=f"sqlite:///{db_path}", seed=42)
     return f"sqlite:///{db_path}"
 

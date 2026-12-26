@@ -17,6 +17,8 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
 # Parameters on split_params classes that are intentionally not surfaced in the
@@ -798,7 +800,7 @@ class TestLadderRouting:
         xlsx = out_dir / "rt.xlsx"
         export_to_excel(example_db_url, str(xlsx), include_advanced=True)
         rt_db = out_dir / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(rt_db))
+        new_db(rt_db)
         subprocess.run(
             [
                 sys.executable,
@@ -920,7 +922,7 @@ class TestLadderReaderUnit:
 
         out_dir = tmp_path_factory.mktemp("ladder_writer")
         db_path = out_dir / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(db_path))
+        new_db(db_path)
         db_url = f"sqlite:///{db_path}"
 
         meta = SheetMetadata(sheet_name="price_ladder_cumulative")
@@ -980,7 +982,7 @@ class TestRoundTripGenericRegressions:
 
         out = tmp_path_factory.mktemp("generic_rt")
         src = out / "src.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(src))
+        new_db(src)
         src_url = f"sqlite:///{src}"
 
         def _ladder(tiers: list[tuple[str, float, float]]) -> Map:
@@ -1028,7 +1030,7 @@ class TestRoundTripGenericRegressions:
         xlsx = out / "rt.xlsx"
         export_to_excel(src_url, str(xlsx), include_advanced=True)
         rt = out / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(rt))
+        new_db(rt)
         from flextool.process_inputs.read_self_describing_excel import (
             read_self_describing_excel,
         )
@@ -1146,7 +1148,7 @@ class TestGenericNestedMapRoundTrip:
 
         out = tmp_path_factory.mktemp("nested3d_rt")
         src = out / "src.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(src))
+        new_db(src)
         src_url = f"sqlite:///{src}"
         with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
@@ -1176,7 +1178,7 @@ class TestGenericNestedMapRoundTrip:
             assert isinstance(rec["value"], float)
 
         rt = out / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(rt))
+        new_db(rt)
         rt_url = f"sqlite:///{rt}"
         write_sheet_data_to_db(
             sheets, rt_url, purge_first=True, keep_entities=True,
@@ -1227,7 +1229,7 @@ class TestGenericNestedMapRoundTrip:
 
         out = tmp_path_factory.mktemp("nested2d_rt")
         db_path = out / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(db_path))
+        new_db(db_path)
         db_url = f"sqlite:///{db_path}"
         with open_database_mapping(db_url) as db:
             db.add_alternative(name="Base")
@@ -1294,7 +1296,7 @@ class TestGenericNestedMapRoundTrip:
 
         out = tmp_path_factory.mktemp("nested_numeric")
         db_path = out / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(db_path))
+        new_db(db_path)
         db_url = f"sqlite:///{db_path}"
         with open_database_mapping(db_url) as db:
             db.add_alternative(name="Base")
@@ -1372,7 +1374,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
 
         out = tmp_path_factory.mktemp("rpw_rt")
         src = out / "src.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(src))
+        new_db(src)
         src_url = f"sqlite:///{src}"
         with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
@@ -1389,7 +1391,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
         export_to_excel(src_url, str(xlsx), include_advanced=True)
 
         rt = out / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(rt))
+        new_db(rt)
         rt_url = f"sqlite:///{rt}"
         sheets = read_self_describing_excel(
             str(xlsx), skip_sheets={"navigate", "version"}
@@ -1469,7 +1471,7 @@ class TestRepGroupFlagRoundTrip:
 
         out = tmp_path_factory.mktemp("rp_group_flag_rt")
         src = out / "src.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(src))
+        new_db(src)
         src_url = f"sqlite:///{src}"
         with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
@@ -1490,7 +1492,7 @@ class TestRepGroupFlagRoundTrip:
         export_to_excel(src_url, str(xlsx), include_advanced=True)
 
         rt = out / "rt.sqlite"
-        initialize_database(str(MASTER_TEMPLATE), str(rt))
+        new_db(rt)
         rt_url = f"sqlite:///{rt}"
         sheets = read_self_describing_excel(
             str(xlsx), skip_sheets={"navigate", "version"}
@@ -1528,7 +1530,7 @@ def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, l
 
     out = tmp_path_factory.mktemp("market_rt")
     src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     src_url = f"sqlite:///{src}"
     with open_database_mapping(src_url) as db:
         for solve in ("market", "day_ahead", "real_time"):
@@ -1557,7 +1559,7 @@ def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, l
     export_to_excel(src_url, str(xlsx), include_advanced=True)
     sheet_names = openpyxl.load_workbook(xlsx, read_only=True).sheetnames
     rt = out / "rt.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
     result: dict = {}
@@ -1566,7 +1568,6 @@ def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, l
             for p in db.get_parameter_value_items(entity_class_name=cls):
                 result[(p["entity_byname"][0], p["parameter_definition_name"])] = from_database(p["value"], p["type"])
     return result, sheet_names
-
 
 
 class TestMarketStagesRoundTrip:

@@ -36,6 +36,7 @@ from flextool.engine.preprocess.flex_data import load_flextool
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._load_ramp_online import _read_process_exact
 from tests._support.load import sqlite_path_from_url
+from tests.db_utils import new_db
 from tests.engine._unit_db import b64, make_db
 
 NET_CHAIN = ["init", "west", "coal", "wind", "network"]
@@ -195,12 +196,9 @@ ROLLING_SEPARATE_DISPATCH = Path(__file__).resolve().parents[1] / "fixtures" / "
 
 def test_tests_sqlite_does_not_crash_rolling_separate_dispatch(tmp_path_factory: pytest.TempPathFactory) -> None:
     """The Enum switch made this model crash (``SchemaError: join keys b: enum vs enum``); now it runs as fresh."""
-    from db_utils import json_to_db
-    from flextool.update_flextool.db_migration import migrate_database
 
     db_dir = tmp_path_factory.mktemp("rsd_db")
-    url = json_to_db(ROLLING_SEPARATE_DISPATCH, db_dir / "rolling_separate_dispatch.sqlite")
-    migrate_database(url)
+    url = new_db(db_dir / "rolling_separate_dispatch.sqlite", ROLLING_SEPARATE_DISPATCH)
     dirty = tmp_path_factory.mktemp("rsd_sqlite_work")
     shutil.copy(sqlite_path_from_url(url), dirty / "tests.sqlite")
     fresh = tmp_path_factory.mktemp("rsd_fresh_work")

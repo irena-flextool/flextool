@@ -20,7 +20,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.fields import field_diff
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -55,12 +55,9 @@ def _data(kind: str, name: str, ladder: dict, extra: list = ()) -> dict:
 def _run(tmp_path_factory, data: dict, scenario: str) -> dict:
     """Build ``data``, run ``scenario`` cold; return the steps."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
     work = tmp_path_factory.mktemp(scenario)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "w", warm=False, keep_solutions=True)
     assert steps and all(s.solution is not None and s.solution.optimal for s in steps.values())
     return steps
@@ -166,9 +163,7 @@ def test_upgrade_marks_relabelled_ladders_and_runs_name_them(tmp_path_factory, c
 
     tag = f"lbl_mark_{labels[0]}"
     work = tmp_path_factory.mktemp(tag)
-    (work / "f.json").write_text(json.dumps(_data("annual", tag, _ladder(labels, ANN_TIERS))))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    m.migrate_database(url)
+    url = new_db(work / "f.sqlite", _data("annual", tag, _ladder(labels, ANN_TIERS)))
     with open_database_mapping(url) as db:
         v77._v77_ladder_tier_marker(db)
         names = {md["name"] for md in db.get_items("metadata")}

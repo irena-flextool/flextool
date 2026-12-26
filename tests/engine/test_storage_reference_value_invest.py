@@ -13,6 +13,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._cohorts import invest_alive
+from tests.db_utils import new_db
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 
@@ -60,14 +61,10 @@ def test_reference_value_invest_follows_the_branch(tmp_path_factory):
     v_invest_n of exactly the invest periods in service there (invest_alive: the trunk and the branch's own
     periods), never one of a sibling branch."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     src = REPO / "tests" / "fixtures" / "stoch_two_period_invest_na.json"
     work = tmp_path_factory.mktemp("rvi_na")
-    (work / "f.json").write_text(src.read_text())
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", src)
     steps = list(run_chain_from_db(url, "recourse_na", work_folder=work / "w", keep_solutions=True).values())
     checked = 0
     for step in steps:

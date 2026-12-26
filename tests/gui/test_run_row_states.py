@@ -37,7 +37,7 @@ from flextool.gui.scenario_lists import ExecutedScenarioManager, executed_row_st
 from flextool.project_package import _runs as package_runs
 from flextool.run_record import write_status_atomic
 from flextool.run_record._status import _host_key
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 
 STUB = Path(__file__).resolve().parents[1] / "run_record" / "_stub_engine.py"
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
@@ -86,7 +86,7 @@ def project(tmp_path) -> tuple[Path, ProjectSettings]:
     sources = tmp_path / "input_sources"
     sources.mkdir()
     db = sources / "tests.sqlite"
-    json_to_db(FIXTURE, db)
+    new_db(db, FIXTURE)
     os.utime(db, (_stamp(2026, 11, 5, 10, 40), _stamp(2026, 11, 5, 10, 40)))
     settings = ProjectSettings()
     settings.input_source_numbers = {"input_sources/tests.sqlite": 1}

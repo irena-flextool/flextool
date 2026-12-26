@@ -30,6 +30,8 @@ from flextool.process_inputs.write_self_describing_to_db import write_sheet_data
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 EXAMPLES_JSON = package_data_path("schemas/canonical_databases/templates_examples.json")
 SCHEMA_JSON = package_data_path("schemas/spinedb_schema.json")
 
@@ -362,7 +364,7 @@ def test_round_trip_reads_back_the_database(
     examples_db: Path, workbook_path: Path, tmp_path: Path,
 ) -> None:
     target = tmp_path / "round_trip.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(target))
+    new_db(target)
     sheets = read_self_describing_excel(str(workbook_path), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, f"sqlite:///{target}", purge_first=True, keep_entities=True)
     values, entities, activity = _snapshot(f"sqlite:///{target}")
@@ -513,7 +515,7 @@ def test_floats_survive_the_workbook_exactly(tmp_path: Path) -> None:
     third = 1 / 7  # 0.14285714285714285: 17 significant digits
     assert exact != 0.3 and float("%.16g" % third) != third
     db = tmp_path / "floats.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
+    new_db(db)
     with open_database_mapping(f"sqlite:///{db}") as mapping:
         mapping.add_entity(entity_class_name="unit", entity_byname=("u",))
         for name, value in (("existing", exact), ("efficiency", third)):
@@ -610,7 +612,7 @@ def test_index_names_survive_the_workbook(tmp_path: Path) -> None:
     #   profile.profile   {t0001, t0002}, x       -> x        (a time series: the timeline names t0001, t0002)
     #   unit.piecewise_linear_efficiency {p2020: {0.25, 1.0}}, x / x -> period / load (its per-period curve shape)
     db = tmp_path / "index_names.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
+    new_db(db)
     url = f"sqlite:///{db}"
     values = {
         ("unit", ("u",), "invest_cost"): Map(["p2020", "p2025"], [100.0, 90.0]),
@@ -643,7 +645,7 @@ def test_index_names_survive_the_workbook(tmp_path: Path) -> None:
     out = tmp_path / "index_names.xlsx"
     export_to_excel(url, str(out), include_advanced=True)
     target = tmp_path / "round_trip.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(target))
+    new_db(target)
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
     with open_database_mapping(f"sqlite:///{target}") as mapping:
@@ -675,7 +677,7 @@ def test_entity_activity_of_every_class_survives_the_workbook(tmp_path: Path) ->
     # column there) and a group__node link (a link-only class: entity existence column on the link sheet), all
     # switched off in alternative "off"; a second group__node link has no activity row.  All come back as written.
     db = tmp_path / "activity.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
+    new_db(db)
     url = f"sqlite:///{db}"
     rows = {
         ("reserve__upDown__group", ("r", "up", "g")): False,
@@ -695,7 +697,7 @@ def test_entity_activity_of_every_class_survives_the_workbook(tmp_path: Path) ->
     out = tmp_path / "activity.xlsx"
     export_to_excel(url, str(out), include_advanced=True)
     target = tmp_path / "round_trip.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(target))
+    new_db(target)
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
     with open_database_mapping(f"sqlite:///{target}") as mapping:
@@ -710,7 +712,7 @@ def test_sheet_names_fit_excel(tmp_path: Path) -> None:
     # Two stochastic unit parameters give one sheet each, named unit_s_<parameter>: unit_s_availability (19) and
     # unit_s_piecewise_linear_efficiency (34 characters; Excel allows 31) -> unit_s_piecewise_linear_efficie.
     db = tmp_path / "long_names.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db))
+    new_db(db)
     url = f"sqlite:///{db}"
     values = {
         "piecewise_linear_efficiency": Map(["p2020"], [Map([0.25, 1.0], [0.3, 0.4])]),
@@ -733,7 +735,7 @@ def test_sheet_names_fit_excel(tmp_path: Path) -> None:
     assert max(len(n) for n in names) <= 31
     assert "unit_s_piecewise_linear_efficie" in names and "unit_s_availability" in names
     target = tmp_path / "round_trip.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(target))
+    new_db(target)
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
     with open_database_mapping(f"sqlite:///{target}") as mapping:

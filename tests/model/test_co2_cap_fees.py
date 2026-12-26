@@ -36,6 +36,7 @@ import pytest
 
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
+from tests.db_utils import new_db
 from tests.engine import _solve_copy_models as scm
 from tests.engine._unit_db import utf8
 
@@ -393,7 +394,6 @@ def test_per_period_fee_with_a_mistyped_period_is_an_error(tmp_path, shape):
         _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", fee)]), tmp_path)
 
 
-
 # ---------------------------------------------------------------------------
 # 7. A zero total cap
 
@@ -505,17 +505,13 @@ def stoch_runs(tmp_path_factory) -> dict:
     import json
 
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.test_stochastic_co2_total_price import _b64, _fixture
 
     tmp = tmp_path_factory.mktemp("pld_co2_stoch")
     path = _fixture(tmp)
     data = json.loads(path.read_text(encoding="utf-8"))
     data["parameter_values"].append(["group", "co2g", "fee_above_co2_max_total", _b64(40.0, "float"), "co2"])
-    path.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(path, tmp / "stoch_co2_fee.sqlite")
-    migrate_database(url)
+    url = new_db(tmp / "stoch_co2_fee.sqlite", data)
     return {scen: run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"pld_{scen}"),
                                     keep_solutions=True)
             for scen in ("co2_det", "co2_stoch")}

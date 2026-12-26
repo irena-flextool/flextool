@@ -31,7 +31,7 @@ from pathlib import Path
 import polars as pl
 
 from tests._support.fields import field_diff
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -57,12 +57,9 @@ def _flex_data_of(tmp_path_factory, data: dict, scenario: str, tag: str, *, step
     """Build ``data`` and run ``scenario`` cold through the production loader
     (``run_chain_from_db``); return the FlexData of step ``step`` (0 = first)."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
     work = tmp_path_factory.mktemp(tag)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, scenario, work_folder=work / "w", warm=False, keep_solutions=True)
     assert steps and all(s.solution is not None and s.solution.optimal for s in steps.values())
     return list(steps.values())[step].flex_data

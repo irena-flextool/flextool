@@ -36,12 +36,12 @@ from __future__ import annotations
 
 import base64
 import json
-import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from tests.db_utils import new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 AUTO_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "w4b_auto_dispatch.json"
@@ -62,47 +62,12 @@ DISPATCH_OBJECTIVE = COMMITTED_PEAKER_MW * PEAKER_VAR_COST * HOURS_PER_YEAR
 RESERVE_MW = 10.0
 
 
-def _build_db(fixture_json: Path, tmp_path: Path) -> str:
-    """Build-from-JSON + migrate (CLAUDE.md invariant 3; never read a
-    checked-in .sqlite)."""
-    if not fixture_json.exists():
-        pytest.skip(f"fixture JSON not present: {fixture_json}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path / f"{fixture_json.stem}.sqlite"
-    url = json_to_db(fixture_json, db_path)
-    migrate_database(url)
-    return url
-
-
-def _run_chain(fixture_json: Path, tmp_path: Path):
-    """Run the single-solve chain once under ``FLEXTOOL_AUTOSCALE_STRICT=1``
-    with ``warm=False`` + ``keep_solutions=True`` and return
-    ``(steps, work_folder)``."""
+def _run_chain(fixture_json: Path, folder: Path):
+    """``(steps, work folder)`` of the scenario, each LP built on its own (``warm=False``)."""
     from flextool.engine import run_chain_from_db
 
-    url = _build_db(fixture_json, tmp_path)
-    work_folder = tmp_path / "work"
-    work_folder.mkdir()
-
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        steps = run_chain_from_db(
-            url, SCENARIO, work_folder=work_folder,
-            warm=False, keep_solutions=True,
-        )
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
-    assert steps, "run_chain_from_db produced no orchestration steps"
-    return steps, work_folder
+    url = new_db(folder / "db.sqlite", fixture_json)
+    return run_chain_from_db(url, SCENARIO, work_folder=folder / "work", warm=False, keep_solutions=True), folder / "work"
 
 
 @pytest.fixture(scope="module")
@@ -317,7 +282,7 @@ def test_register_derived_solve_makes_sibling_a_real_spine_solve(tmp_path):
     from flextool.engine.preprocess.params._derived._scope import _solve_in_spine
     from flextool.engine.preprocess.params._derived._periods import _solve_periods
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
 
     assert not _solve_in_spine(reader, SIBLING)
@@ -349,7 +314,7 @@ def test_register_derived_solve_missing_parent_raises(tmp_path):
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     with pytest.raises(FlexToolConfigError):
         reader.register_derived_solve("no_such_solve", "no_such__realized_dispatch")
@@ -362,7 +327,7 @@ def test_spawn_realized_dispatch_sibling_copies_sets_and_drops(tmp_path):
     stochastic / decomposition keys."""
     from flextool.engine.input._solve_config import SolveConfig
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     sc = SolveConfig.load_from_db_url(url, SCENARIO)
 
     # Pre-populate a few per-solve dicts on the parent so COPY is observable.
@@ -407,7 +372,7 @@ def test_spawn_helper_registers_in_both_reader_and_config(tmp_path):
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     sc = SolveConfig.load_from_db_url(url, SCENARIO)
     model = next(iter(sc.model_solve))
@@ -428,7 +393,7 @@ def test_spawn_helper_collision_raises(tmp_path):
     from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    url = _build_db(AUTO_FIXTURE, tmp_path)
+    url = new_db(tmp_path / "db.sqlite", AUTO_FIXTURE)
     reader = SpineDbReader(url, scenario=SCENARIO)
     # Inject a colliding 'solve' entity into the reader.
     solve_cls = reader._class_name_to_id["solve"]

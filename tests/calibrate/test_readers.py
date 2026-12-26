@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
+
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _TESTS_DIR.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -43,13 +45,10 @@ pytestmark = (
 
 def _generate_solve(dest_root: Path) -> Path:
     """Solve the nested-invest fixture once; return its assess dir."""
-    from db_utils import json_to_db  # noqa: PLC0415
 
     from flextool.calibrate._solve import run_solve  # noqa: PLC0415
 
-    url = json_to_db(
-        _TESTS_DIR / "fixtures" / "tests.json", dest_root / "readers.sqlite"
-    )
+    url = new_db(dest_root / "readers.sqlite", _TESTS_DIR / "fixtures" / "tests.json")
     run = run_solve(
         url,
         SCENARIO,

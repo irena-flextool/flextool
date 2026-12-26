@@ -24,6 +24,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).parent
 EXPECTED_DIR = TEST_DIR / "expected"
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -41,7 +43,6 @@ from build_lh2_three_region import (  # noqa: E402
     REGIONS,
     SCENARIO,
 )
-from db_utils import json_to_db  # noqa: E402
 
 from flextool.engine import run_chain_from_db  # noqa: E402
 
@@ -71,8 +72,7 @@ def lh2_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     truth, and ``json_to_db`` materialises a fresh SQLite for each
     pytest session (no stale state from previous runs).
     """
-    db_path = tmp_path_factory.mktemp("lh2_db") / "lh2_three_region.sqlite"
-    return json_to_db(FIXTURES_DIR / "lh2_three_region.json", db_path)
+    return new_db(tmp_path_factory.mktemp("lh2_db") / "lh2_three_region.sqlite", FIXTURES_DIR / "lh2_three_region.json")
 
 
 @pytest.fixture(scope="session")

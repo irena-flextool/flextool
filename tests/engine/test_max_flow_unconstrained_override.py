@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
 from flextool.engine.preprocess.params import _derived as dp
 from flextool.engine.input._spinedb_reader import SpineDbReader
+
+from tests.db_utils import new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
@@ -70,9 +71,6 @@ def override_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     that sets ``model.max_flow_for_unconstrained_variables`` above 1e6, and
     return a ``SpineDbReader`` bound to the override scenario.
     """
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
 
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     data["alternatives"].append([_OVERRIDE_ALT, ""])
@@ -85,10 +83,7 @@ def override_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
         data["scenario_alternatives"].append([_SCENARIO, alt, before])
 
     work = tmp_path_factory.mktemp("mfuv_override_db")
-    json_path = work / "mfuv.json"
-    json_path.write_text(json.dumps(data))
-    db_path = work / "mfuv.sqlite"
-    url = json_to_db(json_path, db_path)
+    url = new_db(work / "mfuv.sqlite", data)
     return SpineDbReader(url, _SCENARIO)
 
 
@@ -150,9 +145,6 @@ _SMALL_ALT = "mfuv_small"
 @pytest.fixture(scope="module")
 def small_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     """``tests.json`` with ``model.max_flow_for_unconstrained_variables`` = 5000 on the same chain."""
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
 
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     data["alternatives"].append([_SMALL_ALT, ""])
@@ -165,9 +157,7 @@ def small_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     for alt, before in zip(chain, chain[1:] + [None]):
         data["scenario_alternatives"].append([scenario, alt, before])
     work = tmp_path_factory.mktemp("mfuv_small_db")
-    json_path = work / "mfuv_small.json"
-    json_path.write_text(json.dumps(data))
-    return SpineDbReader(json_to_db(json_path, work / "mfuv_small.sqlite"), scenario)
+    return SpineDbReader(new_db(work / "mfuv_small.sqlite", data), scenario)
 
 
 def test_invest_no_limit_ceiling_uses_a_small_value(small_source: SpineDbReader) -> None:

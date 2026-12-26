@@ -61,7 +61,7 @@ from tests.engine.emission._helpers import (  # noqa: E402
     assert_cstr_row_count,
     build,
 )
-from tests.db_utils import storage_rows  # noqa: E402
+from tests.db_utils import new_db, storage_rows  # noqa: E402
 from tests.engine._unit_db import is_realization  # noqa: E402
 
 
@@ -81,9 +81,7 @@ def _nested(pairs):
 def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     """Build + cascade-run the storage-bearing variant's ``stoch``
     scenario; returns the finished run (:class:`tests._support.load.ScenarioRun`)."""
-    from db_utils import json_to_db
 
-    from flextool.update_flextool.db_migration import migrate_database
 
     from tests._support.load import run_scenario
 
@@ -154,11 +152,7 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     wprof[3] = [base64.b64encode(json.dumps(wind).encode()).decode("ascii"), "map"]
 
     root = tmp_path_factory.mktemp("_root_na_storage_continuation")
-    json_path = root / "stoch_two_period_storage.json"
-    json_path.write_text(json.dumps(spec))
-    db_path = root / "stoch_two_period_storage.sqlite"
-    url = json_to_db(json_path, db_path)
-    migrate_database(url)
+    url = new_db(root / "stoch_two_period_storage.sqlite", spec)
 
     return run_scenario(
         url, "stoch", root / "work_stoch",

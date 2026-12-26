@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 pytestmark = pytest.mark.platform
 
 
@@ -153,17 +155,8 @@ def group_scenario_db(tmp_path):
     Per repo rule we build the DB from JSON/schema — never read a
     checked-in ``.sqlite``.
     """
-    if not TESTS_JSON_FIXTURE.exists():
-        pytest.skip(f"tests.json fixture not present: {TESTS_JSON_FIXTURE}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
 
-    db_path = tmp_path / "group_scenario.sqlite"
-    db_url = json_to_db(TESTS_JSON_FIXTURE, db_path)
-    migrate_database(db_url)
+    db_url = new_db(tmp_path / "group_scenario.sqlite", TESTS_JSON_FIXTURE)
     return db_url, GROUP_SCENARIO
 
 

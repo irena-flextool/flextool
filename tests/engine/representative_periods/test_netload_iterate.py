@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 import spinedb_api as api
-from spinedb_api import Array, Map, import_data
+from spinedb_api import Array, Map
 
 import flextool.representative_periods.netload_iterate as ni
 from flextool.calibrate._readers import (
@@ -37,15 +37,9 @@ from flextool.representative_periods.netload_iterate import (
     NetloadIterError,
     run_netload_iteration,
 )
-from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
-_SCHEMA = (
-    Path(__file__).resolve().parents[3]
-    / "flextool"
-    / "schemas"
-    / "spinedb_schema.json"
-)
+from tests.db_utils import new_db
 
 
 # --------------------------------------------------------------------------
@@ -264,8 +258,6 @@ def _build_iter_db(
     Optionally sets an ``energy_margin_adder`` / method on the node (for the
     fail-closed guard test).
     """
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
 
     demand = Map(_KEYS, [-10.0, -40.0, -80.0, -20.0, -15.0, -90.0, -30.0, -25.0])
     wind_pf = Map(_KEYS, [0.9, 0.2, 0.1, 0.8, 0.7, 0.05, 0.6, 0.5])
@@ -294,38 +286,29 @@ def _build_iter_db(
              scenario_name]
         )
 
-    with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[[scenario_name, ""]],
-            scenarios=[[scenario_name, True, ""]],
-            scenario_alternatives=[[scenario_name, scenario_name]],
-            entities=[
-                ["node", ["n1"], None],
-                ["profile", ["wind_profile"], None],
-                ["unit", ["wind"], None],
-                ["timeline", ["main"], None],
-                ["solve", ["invest_solve"], None],
-                ["model", ["m1"], None],
-                ["unit__outputNode", ["wind", "n1"], None],
-                ["unit__node__profile", ["wind", "n1", "wind_profile"], None],
-            ],
-            entity_alternatives=[
-                ["node", ["n1"], scenario_name, True],
-                ["profile", ["wind_profile"], scenario_name, True],
-                ["unit", ["wind"], scenario_name, True],
-                ["timeline", ["main"], scenario_name, True],
-                ["solve", ["invest_solve"], scenario_name, True],
-                ["model", ["m1"], scenario_name, True],
-                ["unit__outputNode", ["wind", "n1"], scenario_name, True],
-                ["unit__node__profile", ["wind", "n1", "wind_profile"],
-                 scenario_name, True],
-            ],
-            parameter_values=param_values,
-        )
-        assert not errors, errors
-        db.commit_session("netload iterate fixture")
-    return url
+    return new_db(db_path, alternatives=[[scenario_name, ""]], scenarios=[[scenario_name, True, ""]],
+                  scenario_alternatives=[[scenario_name, scenario_name]],
+                  entities=[
+                      ["node", ["n1"], None],
+                      ["profile", ["wind_profile"], None],
+                      ["unit", ["wind"], None],
+                      ["timeline", ["main"], None],
+                      ["solve", ["invest_solve"], None],
+                      ["model", ["m1"], None],
+                      ["unit__outputNode", ["wind", "n1"], None],
+                      ["unit__node__profile", ["wind", "n1", "wind_profile"], None],
+                  ],
+                  entity_alternatives=[
+                      ["node", ["n1"], scenario_name, True],
+                      ["profile", ["wind_profile"], scenario_name, True],
+                      ["unit", ["wind"], scenario_name, True],
+                      ["timeline", ["main"], scenario_name, True],
+                      ["solve", ["invest_solve"], scenario_name, True],
+                      ["model", ["m1"], scenario_name, True],
+                      ["unit__outputNode", ["wind", "n1"], scenario_name, True],
+                      ["unit__node__profile", ["wind", "n1", "wind_profile"],
+                       scenario_name, True],
+                  ], parameter_values=param_values)
 
 
 def _count_timeset_alternatives(url: str) -> tuple[int, int]:

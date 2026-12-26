@@ -59,6 +59,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = REPO_ROOT / "tests"
 STOCHASTICS_JSON = TESTS_DIR / "fixtures" / "stochastics.json"
@@ -100,9 +102,7 @@ def _rewrite_branch_weights(
     file, and imports it into a fresh SQLite DB.  Returns the
     ``sqlite:///`` URL.
     """
-    from db_utils import json_to_db
 
-    from flextool.update_flextool.db_migration import migrate_database
 
     data = json.loads(json_path.read_text(encoding="utf-8"))
     rewritten = False
@@ -135,11 +135,7 @@ def _rewrite_branch_weights(
         "the fixture layout changed"
     )
 
-    tmp_json = db_path.with_suffix(".rewritten.json")
-    tmp_json.write_text(json.dumps(data))
-    url = json_to_db(tmp_json, db_path)
-    migrate_database(url)
-    return url
+    return new_db(db_path, data)
 
 
 def _solve_branch_scenario(weights, tmp_path_factory, test_solver_config_dir):

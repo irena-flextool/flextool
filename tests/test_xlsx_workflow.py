@@ -24,12 +24,13 @@ from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_JSON = (
     FLEXTOOL_ROOT / "flextool" / "schemas" / "canonical_databases" /
     "templates_examples.json"
 )
-SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
 
 
 @pytest.fixture(scope="session")
@@ -74,7 +75,7 @@ def _initialise_target_db(target_db: Path) -> None:
     target_db.parent.mkdir(parents=True, exist_ok=True)
     if target_db.exists():
         target_db.unlink()
-    initialize_database(str(SCHEMA_JSON), str(target_db))
+    new_db(target_db)
 
 
 class TestXlsxWorkflow(unittest.TestCase):

@@ -23,105 +23,32 @@ unit-count values equal to MW.
 """
 from __future__ import annotations
 
-import base64
-import json
-import sys
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import append_override_rows, inactive
+from tests.engine._unit_db import (
+    CHP, CHP_CHAIN, PLANT, PLANT_CHAIN, b64, demand, no_ratio_constraint,
+    solve, time_map,
+)
 
-FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-TESTS_DIR = FLEXTOOL_ROOT / "tests"
-BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
 
-CHP = "coal_chp"            # indirect: coal_market → coal_chp → {west, heat}
-PLANT = "coal_plant"        # direct:   coal_market → coal_plant → west
-CHP_CHAIN = ["init", "west", "coal_chp", "heat"]
-PLANT_CHAIN = ["init", "west", "coal"]
 SOLVE = "y2020_2day_dispatch"
-TIMESTEPS = [f"t{i:04d}" for i in range(1, 73)]
-
-
-def _b64(x, kind: str) -> list:
-    """Spine import-format packed value."""
-    return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
-
-
-def _time_map(values: dict[str, float], default: float) -> list:
-    return _b64({"index_type": "str", "index_name": "time",
-                 "data": [[t, values.get(t, default)] for t in TIMESTEPS]},
-                "map")
-
-
-def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
-             values: list, base_chain: list[str],
-             entities: list | None = None) -> tuple[str, str]:
-    """``tests.json`` + override alternative ``alt`` appended to
-    ``base_chain``; returns ``(url, scenario)``."""
-    if str(TESTS_DIR) not in sys.path:
-        sys.path.insert(0, str(TESTS_DIR))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    scenario = f"{alt}_test"
-    data = json.loads(BASE_FIXTURE_JSON.read_text())
-    data["alternatives"].append([alt, ""])
-    for ent in entities or []:
-        data["entities"].append(ent)
-    append_override_rows(data, alt, values)
-    chain = list(base_chain) + [alt]
-    data["scenarios"].append([scenario, False, ""])
-    for a, before in zip(chain, chain[1:] + [None]):
-        data["scenario_alternatives"].append([scenario, a, before])
-    work = tmp_path_factory.mktemp(f"{alt}_db")
-    json_path = work / f"{alt}.json"
-    json_path.write_text(json.dumps(data))
-    url = json_to_db(json_path, work / f"{alt}.sqlite")
-    migrate_database(url)
-    return url, scenario
-
-
-def _solve(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
-           values: list, base_chain: list[str],
-           entities: list | None = None):
-    from flextool.engine import run_chain_from_db
-
-    url, scenario = _make_db(tmp_path_factory, alt=alt, values=values,
-                             base_chain=base_chain, entities=entities)
-    work_folder = tmp_path_factory.mktemp(f"{alt}_work")
-    steps = run_chain_from_db(url, scenario, work_folder=work_folder,
-                              keep_solutions=True)
-    assert steps, "run_chain_from_db produced no orchestration steps"
-    step = list(steps.values())[-1]
-    assert step.solution is not None, "solve produced no solution"
-    return step
-
-
-def _demand(node: str, mw: float) -> list:
-    return ["node", node, "inflow", _b64(-mw, "float")]
-
-
-def _free_chp() -> list:
-    """Switch off the ratio-fixing user constraint of coal_chp."""
-    return [inactive("constraint", "coal_chp_fix")]
 
 
 def _greenfield(unit: str, method: str = "invest_total") -> list:
     """``unit`` starts from zero capacity and may invest cheaply in p2020."""
     return [
-        ["unit", unit, "existing", _b64(0.0, "float")],
-        ["unit", unit, "virtual_unitsize", _b64(1.0, "float")],
-        ["unit", unit, "invest_method", _b64(method, "str")],
-        ["unit", unit, "invest_max_total", _b64(5000.0, "float")],
-        ["unit", unit, "invest_cost", _b64(1.0, "float")],
-        ["unit", unit, "lifetime_technical", _b64(20.0, "float")],
-        ["unit", unit, "lifetime_method", _b64("reinvest_automatic", "str")],
-        ["unit", unit, "discount_rate", _b64(0.05, "float")],
+        ["unit", unit, "existing", b64(0.0, "float")],
+        ["unit", unit, "virtual_unitsize", b64(1.0, "float")],
+        ["unit", unit, "invest_method", b64(method, "str")],
+        ["unit", unit, "invest_max_total", b64(5000.0, "float")],
+        ["unit", unit, "invest_cost", b64(1.0, "float")],
+        ["unit", unit, "lifetime_technical", b64(20.0, "float")],
+        ["unit", unit, "lifetime_method", b64("reinvest_automatic", "str")],
+        ["unit", unit, "discount_rate", b64(0.05, "float")],
         ["solve", SOLVE, "invest_periods",
-         _b64({"type": "array", "value_type": "str", "data": ["p2020"]},
+         b64({"type": "array", "value_type": "str", "data": ["p2020"]},
               "array")],
     ]
 
@@ -161,12 +88,12 @@ def test_indirect_output_coeff_scales_invested_capacity(tmp_path_factory):
     300 MW of heat needs 300 / 0.2 = 1500 MW BUILT (the west output and
     the output sum fit inside it).  With the coefficient applied only to
     the existing part, 900 MW of investment delivered 900 MW of heat."""
-    step = _solve(tmp_path_factory, alt="capcoef_chp_invest",
+    step = solve(tmp_path_factory, alt="capcoef_chp_invest",
                   base_chain=CHP_CHAIN,
-                  values=_free_chp() + _greenfield(CHP) + [
-                      _demand("west", WEST), _demand("heat", HEAT),
+                  values=no_ratio_constraint() + _greenfield(CHP) + [
+                      demand("west", WEST), demand("heat", HEAT),
                       ["unit__outputNode", [CHP, "heat"],
-                       "capacity_max_coeff", _b64(0.2, "float")]])
+                       "capacity_max_coeff", b64(0.2, "float")]])
     assert _invested(step, CHP) == pytest.approx(HEAT / 0.2, rel=1e-6)
     _const(_flow(step, CHP, CHP, "heat"), HEAT, rel=1e-6)
     _const(_flow(step, CHP, CHP, "west"), WEST, rel=1e-6)
@@ -176,12 +103,12 @@ def test_indirect_output_zero_coeff_is_zero_cap_with_investment(
         tmp_path_factory):
     """``capacity_max_coeff = 0`` is a ZERO cap, also on invested
     capacity: no heat, investment sized for west only."""
-    step = _solve(tmp_path_factory, alt="capcoef_chp_zero_invest",
+    step = solve(tmp_path_factory, alt="capcoef_chp_zero_invest",
                   base_chain=CHP_CHAIN,
-                  values=_free_chp() + _greenfield(CHP) + [
-                      _demand("west", WEST), _demand("heat", HEAT),
+                  values=no_ratio_constraint() + _greenfield(CHP) + [
+                      demand("west", WEST), demand("heat", HEAT),
                       ["unit__outputNode", [CHP, "heat"],
-                       "capacity_max_coeff", _b64(0.0, "float")]])
+                       "capacity_max_coeff", b64(0.0, "float")]])
     assert _invested(step, CHP) == pytest.approx(WEST, rel=1e-6)
     _const(_flow(step, CHP, CHP, "heat"), 0.0, abs=1e-6)
     _const(_flow(step, CHP, CHP, "west"), WEST, rel=1e-6)
@@ -191,12 +118,12 @@ def test_indirect_output_zero_coeff_is_zero_cap_in_dispatch(
         tmp_path_factory):
     """Existing 1000 MW CHP, ``capacity_max_coeff = 0`` on heat: the heat
     output is pinned to zero (it used to be treated as uncapped)."""
-    step = _solve(tmp_path_factory, alt="capcoef_chp_zero_dispatch",
+    step = solve(tmp_path_factory, alt="capcoef_chp_zero_dispatch",
                   base_chain=CHP_CHAIN,
-                  values=_free_chp() + [
-                      _demand("west", 700.0), _demand("heat", 1000.0),
+                  values=no_ratio_constraint() + [
+                      demand("west", 700.0), demand("heat", 1000.0),
                       ["unit__outputNode", [CHP, "heat"],
-                       "capacity_max_coeff", _b64(0.0, "float")]])
+                       "capacity_max_coeff", b64(0.0, "float")]])
     _const(_flow(step, CHP, CHP, "heat"), 0.0, abs=1e-6)
     _const(_flow(step, CHP, CHP, "west"), 700.0, rel=1e-6)
 
@@ -204,12 +131,12 @@ def test_indirect_output_zero_coeff_is_zero_cap_in_dispatch(
 def test_direct_output_coeff_scales_invested_capacity(tmp_path_factory):
     """Direct unit (``coal_plant``), ``capacity_max_coeff = 0.2`` on its
     output: 600 MW needs 3000 MW built."""
-    step = _solve(tmp_path_factory, alt="capcoef_direct_invest",
+    step = solve(tmp_path_factory, alt="capcoef_direct_invest",
                   base_chain=PLANT_CHAIN,
                   values=_greenfield(PLANT) + [
-                      _demand("west", WEST),
+                      demand("west", WEST),
                       ["unit__outputNode", [PLANT, "west"],
-                       "capacity_max_coeff", _b64(0.2, "float")]])
+                       "capacity_max_coeff", b64(0.2, "float")]])
     assert _invested(step, PLANT) == pytest.approx(WEST / 0.2, rel=1e-6)
     _const(_flow(step, PLANT, "coal_market", "west"), WEST, rel=1e-6)
 
@@ -217,11 +144,11 @@ def test_direct_output_coeff_scales_invested_capacity(tmp_path_factory):
 # ── availability with investment ────────────────────────────────────────
 def test_direct_availability_scales_invested_capacity(tmp_path_factory):
     """Direct unit with availability 0.5: 600 MW needs 1200 MW built."""
-    step = _solve(tmp_path_factory, alt="avail_direct_invest",
+    step = solve(tmp_path_factory, alt="avail_direct_invest",
                   base_chain=PLANT_CHAIN,
                   values=_greenfield(PLANT) + [
-                      _demand("west", WEST),
-                      ["unit", PLANT, "availability", _b64(0.5, "float")]])
+                      demand("west", WEST),
+                      ["unit", PLANT, "availability", b64(0.5, "float")]])
     assert _invested(step, PLANT) == pytest.approx(WEST / 0.5, rel=1e-6)
     _const(_flow(step, PLANT, "coal_market", "west"), WEST, rel=1e-6)
 
@@ -229,11 +156,11 @@ def test_direct_availability_scales_invested_capacity(tmp_path_factory):
 def test_indirect_availability_scales_invested_capacity(tmp_path_factory):
     """Indirect CHP with availability 0.5: the output SUM (900 MW) needs
     1800 MW built (``maxOutputSum``'s invest term carries availability)."""
-    step = _solve(tmp_path_factory, alt="avail_chp_invest",
+    step = solve(tmp_path_factory, alt="avail_chp_invest",
                   base_chain=CHP_CHAIN,
-                  values=_free_chp() + _greenfield(CHP) + [
-                      _demand("west", WEST), _demand("heat", HEAT),
-                      ["unit", CHP, "availability", _b64(0.5, "float")]])
+                  values=no_ratio_constraint() + _greenfield(CHP) + [
+                      demand("west", WEST), demand("heat", HEAT),
+                      ["unit", CHP, "availability", b64(0.5, "float")]])
     assert _invested(step, CHP) == pytest.approx((WEST + HEAT) / 0.5,
                                                  rel=1e-6)
     _const(_flow(step, CHP, CHP, "west"), WEST, rel=1e-6)
@@ -246,12 +173,12 @@ def test_zero_conversion_coeff_edge_is_uncapped(tmp_path_factory):
     conversion equation and of every capacity constraint: 1500 MW of heat
     flows from a 1000 MW unit that also serves 700 MW of west, and the
     fuel covers west only."""
-    step = _solve(tmp_path_factory, alt="convcoef_zero_uncapped",
+    step = solve(tmp_path_factory, alt="convcoef_zero_uncapped",
                   base_chain=CHP_CHAIN,
-                  values=_free_chp() + [
-                      _demand("west", 700.0), _demand("heat", 1500.0),
+                  values=no_ratio_constraint() + [
+                      demand("west", 700.0), demand("heat", 1500.0),
                       ["unit__outputNode", [CHP, "heat"],
-                       "conversion_flow_coeff", _b64(0.0, "float")]])
+                       "conversion_flow_coeff", b64(0.0, "float")]])
     fd = step.flex_data
     unc = (fd.process_source_sink_uncapped
            .with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink")))
@@ -264,12 +191,12 @@ def test_zero_conversion_coeff_edge_is_uncapped(tmp_path_factory):
 def test_zero_conversion_coeff_edge_needs_no_investment(tmp_path_factory):
     """Greenfield CHP whose heat output has ``conversion_flow_coeff = 0``:
     only west needs built capacity."""
-    step = _solve(tmp_path_factory, alt="convcoef_zero_invest",
+    step = solve(tmp_path_factory, alt="convcoef_zero_invest",
                   base_chain=CHP_CHAIN,
-                  values=_free_chp() + _greenfield(CHP) + [
-                      _demand("west", WEST), _demand("heat", HEAT),
+                  values=no_ratio_constraint() + _greenfield(CHP) + [
+                      demand("west", WEST), demand("heat", HEAT),
                       ["unit__outputNode", [CHP, "heat"],
-                       "conversion_flow_coeff", _b64(0.0, "float")]])
+                       "conversion_flow_coeff", b64(0.0, "float")]])
     assert _invested(step, CHP) == pytest.approx(WEST, rel=1e-6)
     _const(_flow(step, CHP, CHP, "heat"), HEAT, rel=1e-6)
 
@@ -283,12 +210,12 @@ def test_no_limit_methods_lift_invest_limits(tmp_path_factory, method):
     to be unrecognised: ``p_entity_max_units`` stayed empty, so
     ``maxInvest_var_bound`` pinned ``v_invest ≤ 0`` (and the fuel arc's
     structural bound collapsed to 0)."""
-    period_cap = _b64({"index_type": "str", "index_name": "period",
+    period_cap = b64({"index_type": "str", "index_name": "period",
                        "data": [["p2020", 800.0]]}, "map")
-    values = _free_chp() + _greenfield(CHP, method) + [
-        _demand("west", WEST), _demand("heat", HEAT),
+    values = no_ratio_constraint() + _greenfield(CHP, method) + [
+        demand("west", WEST), demand("heat", HEAT),
         ["unit", CHP, "invest_max_period", period_cap]]
-    step = _solve(tmp_path_factory, alt=f"nolimit_{method}",
+    step = solve(tmp_path_factory, alt=f"nolimit_{method}",
                   base_chain=CHP_CHAIN, values=values)
     max_units = (step.flex_data.p_entity_max_units.frame
                  .with_columns(pl.col("e").cast(pl.Utf8))
@@ -309,13 +236,13 @@ def test_min_coeff_floor_scales_with_invested_capacity(tmp_path_factory):
     the INVESTED capacity.  (``capacity_min_coeff`` no longer scales the
     unit floor; this test used to lower it with 0.8 on the output.)"""
     dip = "t0010"
-    step = _solve(tmp_path_factory, alt="mincoef_invest",
+    step = solve(tmp_path_factory, alt="mincoef_invest",
                   base_chain=PLANT_CHAIN + ["coal_min_load"],
                   values=_greenfield(PLANT) + [
                       ["node", "west", "inflow",
-                       _time_map({dip: -100.0}, -WEST)],
-                      ["unit", PLANT, "startup_cost", _b64(1.0e6, "float")],
-                      ["unit", PLANT, "min_load", _b64(0.4, "float")]])
+                       time_map({dip: -100.0}, -WEST)],
+                      ["unit", PLANT, "startup_cost", b64(1.0e6, "float")],
+                      ["unit", PLANT, "min_load", b64(0.4, "float")]])
     built = _invested(step, PLANT)
     assert built == pytest.approx(WEST, rel=1e-6)
     t = (step.solution.value("v_flow")
@@ -332,13 +259,13 @@ def test_ramp_limit_follows_invested_capacity(tmp_path_factory):
     hour (ramp_speed 0.005: a room below 1 per step, so the rows are built)
     follows the west demand series.  Before the fix the ramp RHS used the
     existing count only (0), freezing the flow."""
-    step = _solve(tmp_path_factory, alt="ramp_invest",
+    step = solve(tmp_path_factory, alt="ramp_invest",
                   base_chain=PLANT_CHAIN + ["coal_ramp"],
                   values=_greenfield(PLANT) + [
                       ["unit__outputNode", [PLANT, "west"],
-                       "ramp_speed_up", _b64(0.005, "float")],
+                       "ramp_speed_up", b64(0.005, "float")],
                       ["unit__outputNode", [PLANT, "west"],
-                       "ramp_speed_down", _b64(0.005, "float")]])
+                       "ramp_speed_down", b64(0.005, "float")]])
     flow = _flow(step, PLANT, "coal_market", "west")
     assert flow.n_unique() > 1, "ramp limit froze the invested unit"
     assert _invested(step, PLANT) == pytest.approx(float(flow.max()),
@@ -350,12 +277,12 @@ def test_ramp_limit_scales_with_capacity_max_coeff(tmp_path_factory):
     (0.06 of capacity per hour) and ``capacity_max_coeff = 0.5``: the
     hourly increase is capped at 0.001 · 60 · 0.5 · 1000 = 30 MW and the
     demand series (rising by up to 44 MW/h) makes it bind."""
-    step = _solve(tmp_path_factory, alt="ramp_coef",
+    step = solve(tmp_path_factory, alt="ramp_coef",
                   base_chain=PLANT_CHAIN + ["coal_ramp"],
                   values=[
-                      ["unit", PLANT, "existing", _b64(1000.0, "float")],
+                      ["unit", PLANT, "existing", b64(1000.0, "float")],
                       ["unit__outputNode", [PLANT, "west"],
-                       "capacity_max_coeff", _b64(0.5, "float")]])
+                       "capacity_max_coeff", b64(0.5, "float")]])
     flow = _flow(step, PLANT, "coal_market", "west")
     steps = flow.to_list()
     # between consecutive steps (the first step has no predecessor).
@@ -369,25 +296,25 @@ def test_reverse_flow_uses_invested_capacity(tmp_path_factory):
     100 MW forward at t0001 and 100 MW backwards at t0002 on the 100 MW
     it invests (``maxFlow_back`` used to cap the reverse direction at the
     existing capacity only)."""
-    solve = "lossless_2way_solve"
-    step = _solve(tmp_path_factory, alt="ll_invest",
+    ll_solve = "lossless_2way_solve"
+    step = solve(tmp_path_factory, alt="ll_invest",
                   base_chain=["Base", "lossless_2way"],
                   values=[
-                      ["connection", "ll", "existing", _b64(0.0, "float")],
+                      ["connection", "ll", "existing", b64(0.0, "float")],
                       ["connection", "ll", "virtual_unitsize",
-                       _b64(1.0, "float")],
+                       b64(1.0, "float")],
                       ["connection", "ll", "invest_method",
-                       _b64("invest_total", "str")],
+                       b64("invest_total", "str")],
                       ["connection", "ll", "invest_max_total",
-                       _b64(1000.0, "float")],
-                      ["connection", "ll", "invest_cost", _b64(1.0, "float")],
-                      ["connection", "ll", "lifetime_technical", _b64(20.0, "float")],
+                       b64(1000.0, "float")],
+                      ["connection", "ll", "invest_cost", b64(1.0, "float")],
+                      ["connection", "ll", "lifetime_technical", b64(20.0, "float")],
                       # the lifetime_method default before data version 86
-                      ["connection", "ll", "lifetime_method", _b64("reinvest_automatic", "str")],
+                      ["connection", "ll", "lifetime_method", b64("reinvest_automatic", "str")],
                       ["connection", "ll", "discount_rate",
-                       _b64(0.05, "float")],
-                      ["solve", solve, "invest_periods",
-                       _b64({"type": "array", "value_type": "str",
+                       b64(0.05, "float")],
+                      ["solve", ll_solve, "invest_periods",
+                       b64({"type": "array", "value_type": "str",
                              "data": ["p2020"]}, "array")]])
     assert _invested(step, "ll") == pytest.approx(100.0, rel=1e-6)
     back = (step.solution.value("v_flow_back")

@@ -29,10 +29,11 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve import _benders
 from flextool.engine.solve._orchestration._highs_options import _format_solver_args_line, _highs_echo_translations
 
+from tests.db_utils import new_db
+
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 SOLVE = "y2020_2day_dispatch"
-
 
 
 def _lp_snapshot():
@@ -96,18 +97,12 @@ def test_solver_args_line_shows_the_solver_value_and_the_written_value() -> None
 
 
 def _db(tmp_path_factory, name: str, arguments: list[list]) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data = _lp_snapshot()._overlay(
         data, name="custom", base=["init", "west", "coal"],
         values=[["solve", SOLVE, "solver_arguments", {"index_type": "str", "index_name": "x", "data": arguments}]])
     work = tmp_path_factory.mktemp(name)
-    (work / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "f.sqlite", data)
 
 
 #: An objective bound far above the optimum (inactive) and an absolute gap, in €.
@@ -198,8 +193,6 @@ def test_save_memory_child_gets_the_scaled_values(options_db, factor, bound, gap
 
 def test_benders_refuses_an_objective_bound_naming_option_and_layer(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads((FIXTURES / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
     data = _lp_snapshot()._overlay(
@@ -207,9 +200,7 @@ def test_benders_refuses_an_objective_bound_naming_option_and_layer(tmp_path) ->
         values=[["solve", "lh2_trade_invest", "solver_arguments",
                  {"index_type": "str", "index_name": "x",
                   "data": [["objective_bound", 4.5e9], ["mip_abs_gap", 1e5]]}]])
-    (tmp_path / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "f.sqlite", data)
     with pytest.raises(FlexToolConfigError) as err:
         run_chain_from_db(input_db_url=url, scenario_name="custom", work_folder=tmp_path / "w")
     msg = str(err.value)

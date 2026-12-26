@@ -29,17 +29,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
+
 TEST_DIR = Path(__file__).resolve().parents[2]
-if str(TEST_DIR) not in sys.path:
-    sys.path.insert(0, str(TEST_DIR))
-
-from db_utils import json_to_db  # noqa: E402
-
 from flextool.engine import _behaviour_changes, run_chain_from_db  # noqa: E402
 from flextool.engine.autoscale import _guard  # noqa: E402
 from flextool.engine.input._solve_state import ScalingRangeError  # noqa: E402
 from flextool.engine.solve import _orchestration  # noqa: E402
-from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
 BASE = "coal_co2_limit"
 SOLVE = "y2020_2day_dispatch"
@@ -81,11 +77,7 @@ def _scenario_db(root: Path, name: str, values: list) -> str:
     data["scenarios"].append([name, False, ""])
     for a, b in zip(chain, chain[1:] + [None]):
         data["scenario_alternatives"].append([name, a, b])
-    src = root / f"{name}.json"
-    src.write_text(json.dumps(data))
-    url = json_to_db(src, root / f"{name}.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(root / f"{name}.sqlite", data)
 
 
 def _co2(value: float) -> list:

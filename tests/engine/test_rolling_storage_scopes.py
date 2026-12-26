@@ -23,12 +23,11 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import build, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
 ALT, SCENARIO = "tank", "tank_s"
 STEPS = [f"t{i:02d}" for i in range(1, 17)]
 ANCHOR, CLOSE = "storage_state_roll_anchor", "storage_state_roll_close"
@@ -50,12 +49,7 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], tank: dict, load: d
              timesets: dict | None = None) -> str:
     """The database (url): ``load`` {step: MW} drawn from the tank, ``gen`` {step: availability} of the 10 MW
     charger, ``timesets`` {name: {first step: hours}} (``full`` and ``coarse`` cover the 16 h by default)."""
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
-    db_path = Path(tmp_dir) / "tank.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     timesets = {"full": {"t01": 16.0}, "coarse": {"t01": 16.0}, **(timesets or {})}
     entities = [("model", "flextool"), ("timeline", "tl"), ("node", "tank"), ("node", "load"),
                 ("unit", "dis"), ("unit", "gen"), ("unit__inputNode", ("dis", "tank")),
@@ -87,17 +81,11 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], tank: dict, load: d
         values += [("timeset", ts, "timeline", "tl"), ("timeset", ts, "timeset_duration", tmap(blocks))]
     for solve, params in solves.items():
         values += [("solve", solve, par, val) for par, val in params.items()]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
-            scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
-            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
-                                                                   ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
-            parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
-        if errors:
-            raise RuntimeError(f"import errors: {errors[:5]}")
-        db.commit_session("tank model")
-    return url
+    return new_db(Path(tmp_dir) / "tank.sqlite", alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
+                  scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
+                  entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
+                                                                         ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
+                  parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
 
 
 def run(tmp_path, solves: dict, *, top: list[str] | None = None, tank: dict | None = None, load: dict | None = None,

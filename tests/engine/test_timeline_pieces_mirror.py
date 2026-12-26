@@ -20,6 +20,7 @@ import subprocess
 import sys
 
 from flextool.timeline_pieces import aggregate_timeline_pieces, quiet_logger, solve_step_chunks
+from tests.db_utils import new_db
 from tests.engine._unit_db import BASE_FIXTURE_JSON, FLEXTOOL_ROOT, b64, make_db
 
 
@@ -42,13 +43,8 @@ def _rp_values(step: float) -> tuple[list, list]:
 
 
 def _tests_db(tmp_path_factory) -> str:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     work = tmp_path_factory.mktemp("tp_scen_db")
-    url = json_to_db(BASE_FIXTURE_JSON, work / "tests.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "tests.sqlite", BASE_FIXTURE_JSON)
 
 
 def _configs(url: str, scenario: str):

@@ -25,6 +25,8 @@ from flextool.engine.solve._acceptance import (
 from flextool.engine.input._solve_state import FlexToolSolveError
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
 
@@ -185,8 +187,6 @@ def _lh2_ipm_unknown_db(tmp_path, values: list) -> str:
     import sys
     from pathlib import Path
 
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     repo = Path(__file__).resolve().parents[2]
     name = "_lp_snapshot_for_tests"
@@ -200,10 +200,7 @@ def _lh2_ipm_unknown_db(tmp_path, values: list) -> str:
         *values,
         ["solve", "lh2_trade_invest", "solver_arguments",
          {"index_type": "str", "index_name": "x", "data": _IPM_UNKNOWN_ARGUMENTS}]])
-    (tmp_path / "f.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "f.sqlite", data)
 
 
 def test_interior_point_solve_left_unknown_is_accepted_in_process_and_in_the_child(tmp_path, monkeypatch) -> None:

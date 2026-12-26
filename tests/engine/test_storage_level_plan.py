@@ -25,14 +25,13 @@ B5 a stochastic investment solve without a realized branch of p1 has no plan for
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import polars as pl
 import pytest
 import spinedb_api as api
 
-REPO = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
+from tests.db_utils import new_db
+
 N = 96
 TOL = 1e-6
 STATE = "S|state"
@@ -72,13 +71,8 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
            upper_full: bool = False, plans: bool = True, user_end: float | None = None, horizon: float = 30.0,
            jump: float = 24.0):
     """The toy U database; returns its URL and work folder."""
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
     work = tmp_path_factory.mktemp("storage_plan")
-    db_path = work / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     names = _steps()
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "ts_rp"), ("timeset", "ts_full"),
                 ("node", "e"), ("unit", "pv"), ("unit", "gas"), ("unit__outputNode", ("pv", "e")),
@@ -162,15 +156,11 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
         values += [("solve", "inv", "stochastic_branches",
                     _m({"p1": _m({b: _m({"t0001": _m({"no": 0.5}, "realized")}, "analysis_time")
                                   for b in ("b1", "b2")}, "branch")}, "period"))]
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[("a", "")], scenarios=[("s", False, "")],
-            scenario_alternatives=[("s", "a", None)], entities=entities,
-            entity_alternatives=[(c, (n,) if isinstance(n, str) else n, "a", True)
-                                 for c, n in entities if c in ("node", "unit", "storage")],
-            parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
-        assert not errors, errors[:5]
-        db.commit_session("storage plan toy")
+    url = new_db(work / "tiny.sqlite", alternatives=[("a", "")], scenarios=[("s", False, "")],
+                 scenario_alternatives=[("s", "a", None)], entities=entities,
+                 entity_alternatives=[(c, (n,) if isinstance(n, str) else n, "a", True)
+                                      for c, n in entities if c in ("node", "unit", "storage")],
+                 parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
     return url, work
 
 
@@ -460,7 +450,6 @@ def test_long_duration_storage_without_plan_noted(tmp_path_factory, coded_log):
     url, work = _build(tmp_path_factory, method="fix_nothing", flow=0.5)
     run_chain_from_db(url, "s", work_folder=work / "w", keep_solutions=True)
     assert "W-0649" in coded_log()
-
 
 
 def test_user_end_wins_over_the_plan(tmp_path_factory):

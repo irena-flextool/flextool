@@ -38,6 +38,7 @@ import pytest
 from spinedb_api import DatabaseMapping, to_database
 
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import new_db
 from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, make_db, time_map, uc, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -320,15 +321,10 @@ def _two_stage(rolling: bool):
 
 def _run_two_stage(tmp_path: Path, rolling: bool) -> dict:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
     _two_stage(rolling)(data)
-    fixture = tmp_path / "t3.json"
-    fixture.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(fixture, tmp_path / "t3.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "t3.sqlite", data)
     work = tmp_path / "work"
     work.mkdir()
     return run_chain_from_db(url, "stoch_t0_commit", work_folder=work, warm=False, keep_solutions=True)

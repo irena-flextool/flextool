@@ -21,7 +21,7 @@ import polars as pl
 import pytest
 from spinedb_api import Array, Map
 
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 
 from flextool.engine import run_chain_from_db
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -68,7 +68,7 @@ def _add_within_period_rolling_scenarios(
 
 
 def _db(tmp_path: Path, method: str) -> str:
-    url = json_to_db(TEST_DIR / "fixtures" / "tests.json", tmp_path / "tests.sqlite")
+    url = new_db(tmp_path / "tests.sqlite", TEST_DIR / "fixtures" / "tests.json")
     # An alternative of its own: a ladder that tests.json has in the same alternative would be merged with this one.
     _add_within_period_rolling_scenarios(url, ladder_method=method, tier1_quantity_mwh=QUANTITY, tier2_price=50.0,
                                          scenario_name="rolling_ladder", alternative_name="rolling_ladder")

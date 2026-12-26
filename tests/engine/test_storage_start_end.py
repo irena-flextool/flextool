@@ -21,7 +21,7 @@ import pytest
 
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (
     FULLYEAR_ROLL_CHAIN, RunCache, b64, b64_auto, build, fullyear_first_periods, make_db, run, time_map, utf8,
@@ -141,16 +141,12 @@ def test_timeblock_fix_start_rolling_pins_the_end_of_the_rolls_timeblock_part(tm
 
 
 def _stochastic_db(tmp_path_factory, alt: str, values: list) -> tuple[str, str]:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     data = json.loads((REPO / "tests" / "fixtures" / "stochastics.json").read_text())
     data = _lp_snapshot()._overlay(data, name=alt, base="2_day_stochastic_dispatch", values=values)
     work = tmp_path_factory.mktemp(alt)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     return url, alt
 
 
@@ -409,8 +405,6 @@ def test_stage_rolls_continue_from_the_previous_realization_roll(tmp_path_factor
     from the state the previous realization roll realised (the stochastic stage realises nothing itself).  A
     realization roll never starts from its own stochastic roll's state."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     data = json.loads((REPO / "tests" / "fixtures" / "rolling_separate_dispatch.json").read_text())
@@ -425,9 +419,7 @@ def test_stage_rolls_continue_from_the_previous_realization_roll(tmp_path_factor
         ["storage", "hydro_reservoir", "storage_binding_method", "bind_forward_only"],
         ["storage", "hydro_reservoir", "storage_solve_horizon_method", "free"]])
     work = tmp_path_factory.mktemp("sse_rsd")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, "sse_rsd", work_folder=work / "w", keep_solutions=True)
     names = list(steps)
     sib = [n for n in names if n.startswith("1week_rolling_dispatch_roll_")]
@@ -451,8 +443,6 @@ def _rp_sequence(tmp_path_factory, alt: str, second_rp: bool) -> list:
     t0001); y2025 on the same (``second_rp``) or on the chronological 5weeks timeset (the battery is then downgraded
     to bind_forward_only)."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     snap = _lp_snapshot()
@@ -475,9 +465,7 @@ def _rp_sequence(tmp_path_factory, alt: str, second_rp: bool) -> list:
         ["storage", "battery", "storage_solve_horizon_method", "free"],
         ["storage", "battery", "self_discharge_loss", 0.0]])
     work = tmp_path_factory.mktemp(alt)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, alt, work_folder=work / "w", keep_solutions=True).values())
     assert [s.solve_name for s in steps] == ["y2020_5week", "y2025_5week"]
     assert "battery" in utf8(steps[0].flex_data.nodeState_rp)["n"].to_list()
@@ -1367,16 +1355,12 @@ HYDRO_INFLOW = 400.0
 def _overlay_steps(tmp_path_factory, fixture: Path, base: str, alt: str, values: list,
                    entities: list = ()) -> list:
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     data = _lp_snapshot()._overlay(json.loads(fixture.read_text(encoding="utf-8")), name=alt, base=base, values=values,
                                    entities=list(entities))
     work = tmp_path_factory.mktemp(alt)
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = list(run_chain_from_db(url, alt, work_folder=work / "w", keep_solutions=True).values())
     assert steps and all(s.solution.optimal for s in steps)
     return steps

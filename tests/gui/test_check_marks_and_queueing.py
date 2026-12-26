@@ -32,6 +32,8 @@ from flextool.gui import main_window as main_window_module
 from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
 
+from tests.db_utils import new_db
+
 pytestmark = pytest.mark.gui
 
 SCENARIOS = ["s1", "s2", "s3", "s4", "s5"]
@@ -39,17 +41,7 @@ SOURCE = "input_sources/five.sqlite"
 
 
 def _database(path: Path, scenarios: list[str]) -> None:
-    from spinedb_api import import_data
-
-    from flextool._resources import package_data_path
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path), verbose=False)
-    with open_database_mapping("sqlite:///" + path.as_posix()) as db:
-        import_data(db, scenarios=[(s, True, "") for s in scenarios],
-                    scenario_alternatives=[(s, "Base") for s in scenarios])
-        db.commit_session("scenarios")
+    new_db(path, scenarios=[(s, True, "") for s in scenarios])
 
 
 @pytest.fixture

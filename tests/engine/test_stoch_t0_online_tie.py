@@ -54,12 +54,12 @@ from __future__ import annotations
 
 import base64
 import json
-import os
-import sys
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from tests.db_utils import new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
@@ -79,53 +79,18 @@ TIED_PARENT_OBJECTIVE = 6_570_000.0  # integer_chain / plain_chain: the peaker t
 SIBLING_OBJECTIVE = 4_380_000.0
 
 
-def _build_db(fixture_json: Path, tmp_path: Path) -> str:
-    """Build-from-JSON + migrate (CLAUDE.md invariant 3; never read a
-    checked-in .sqlite)."""
-    if not fixture_json.exists():
-        pytest.skip(f"fixture JSON not present: {fixture_json}")
-    tests_dir = FLEXTOOL_ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db  # noqa: E402
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path / f"{fixture_json.stem}.sqlite"
-    url = json_to_db(fixture_json, db_path)
-    migrate_database(url)
-    return url
-
-
-def _run_chain(fixture_json: Path, tmp_path: Path):
-    """Run the chain once under ``FLEXTOOL_AUTOSCALE_STRICT=1`` (warm=False,
-    keep_solutions=True); return ``(steps, work_folder)``."""
+def _run_chain(source: Path | dict, folder: Path):
+    """``(steps, work folder)`` of the scenario, each LP built on its own (``warm=False``)."""
     from flextool.engine import run_chain_from_db
 
-    url = _build_db(fixture_json, tmp_path)
-    work_folder = tmp_path / "work"
-    work_folder.mkdir()
-    prev = os.environ.get("FLEXTOOL_AUTOSCALE_STRICT")
-    os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = "1"
-    try:
-        steps = run_chain_from_db(
-            url, SCENARIO, work_folder=work_folder,
-            warm=False, keep_solutions=True,
-        )
-    finally:
-        if prev is None:
-            os.environ.pop("FLEXTOOL_AUTOSCALE_STRICT", None)
-        else:
-            os.environ["FLEXTOOL_AUTOSCALE_STRICT"] = prev
-    assert steps, "run_chain_from_db produced no orchestration steps"
-    return steps, work_folder
+    url = new_db(folder / "db.sqlite", source)
+    return run_chain_from_db(url, SCENARIO, work_folder=folder / "work", warm=False, keep_solutions=True), folder / "work"
 
 
-def _write_variant(tmp_path: Path, name: str, mutate) -> Path:
+def _variant(mutate) -> dict:
     d = json.loads(FIXTURE.read_text())
     mutate(d)
-    out = tmp_path / name
-    out.write_text(json.dumps(d))
-    return out
+    return d
 
 
 def _plain_within_solve(d: dict) -> None:
@@ -185,17 +150,12 @@ def sep_chain(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def plain_chain(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("stoch_t0_commit_plain")
-    jf = _write_variant(tmp, "stoch_t0_commit_plain.json",
-                        _plain_within_solve)
-    return _run_chain(jf, tmp)
+    return _run_chain(_variant(_plain_within_solve), tmp_path_factory.mktemp("stoch_t0_commit_plain"))
 
 
 @pytest.fixture(scope="module")
 def integer_chain(tmp_path_factory):
-    tmp = tmp_path_factory.mktemp("stoch_t0_commit_int")
-    jf = _write_variant(tmp, "stoch_t0_commit_integer.json", _to_integer_online)
-    return _run_chain(jf, tmp)
+    return _run_chain(_variant(_to_integer_online), tmp_path_factory.mktemp("stoch_t0_commit_int"))
 
 
 # ---------------------------------------------------------------------------

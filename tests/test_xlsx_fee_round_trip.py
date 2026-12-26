@@ -18,14 +18,12 @@ import openpyxl
 import pytest
 from spinedb_api import Map, from_database, to_database
 
-from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.initialize_database import initialize_database
 
-MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
+from tests.db_utils import new_db
 
 
 def _facets(price: float, quantity: float) -> Map:
@@ -148,7 +146,7 @@ def _flatten(value: object) -> object:
 def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
     out = tmp_path_factory.mktemp("xlsx_fee_rt")
     src = out / "src.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     src_url = f"sqlite:///{src}"
     with open_database_mapping(src_url) as db:
         for name, above, below in VALUES:
@@ -189,7 +187,7 @@ def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
 
 def _import(out, xlsx) -> dict:
     rt = out / f"rt_{xlsx.stem}.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    new_db(rt)
     rt_url = f"sqlite:///{rt}"
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
@@ -335,7 +333,7 @@ def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:
     from flextool.process_inputs.read_self_describing_excel import EntityClassDef, SheetData, SheetMetadata
 
     db_path = tmp_path / "ambiguous.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(db_path))
+    new_db(db_path)
     meta = SheetMetadata(sheet_name="fees")
     meta.entity_classes = [EntityClassDef("constraint", ["constraint"])]
     sheet = SheetData(sheet_name="fees", metadata=meta)
@@ -353,7 +351,7 @@ def test_ladder_row_naming_another_parameter_is_refused(tmp_path) -> None:
     from flextool.process_inputs.read_self_describing_excel import EntityClassDef, SheetData, SheetMetadata
 
     db_path = tmp_path / "misnamed.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(db_path))
+    new_db(db_path)
     meta = SheetMetadata(sheet_name="price_ladder_annual", ladder_parameter="price")
     meta.entity_classes = [EntityClassDef("commodity", ["commodity"])]
     sheet = SheetData(sheet_name=meta.sheet_name, metadata=meta)
@@ -369,7 +367,7 @@ def test_blank_template_has_the_time_fee_sheet(tmp_path) -> None:
     """A fee takes a time map, so a template exported from an empty database has constraint_sense_t (as it has
     commodity_t); the multi-index sheet of a period + time fee appears when the database holds one."""
     src = tmp_path / "blank.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(src))
+    new_db(src)
     xlsx = tmp_path / "blank.xlsx"
     export_to_excel(f"sqlite:///{src}", str(xlsx), include_advanced=True)
     wb = openpyxl.load_workbook(str(xlsx), read_only=True)

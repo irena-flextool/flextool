@@ -23,6 +23,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import new_db
 from tests.engine.test_output_horizon_dump import _run, _write_outputs
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db
 
@@ -33,8 +34,6 @@ FIXTURES = FLEXTOOL_ROOT / "tests" / "fixtures"
 
 def _db_without_flag(tmp_path_factory, fixture: str) -> str:
     """``fixture`` with its ``model.output_horizon`` value removed."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     data = json.loads((FIXTURES / fixture).read_text())
     before = len(data["parameter_values"])
@@ -42,11 +41,7 @@ def _db_without_flag(tmp_path_factory, fixture: str) -> str:
                                 if not (pv[0] == "model" and pv[2] == "output_horizon")]
     assert len(data["parameter_values"]) == before - 1
     work = tmp_path_factory.mktemp("db_noflag")
-    path = work / fixture
-    path.write_text(json.dumps(data))
-    url = json_to_db(path, work / "db.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(work / "db.sqlite", data)
 
 
 def _case(url: str, scenario: str, tmp_path_factory, tag: str) -> dict:

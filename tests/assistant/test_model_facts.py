@@ -58,6 +58,7 @@ from flextool.assistant.model_facts import (
 )
 from tests.assistant.conftest import FIXTURES, make_project, record_run
 from tests.assistant.results_tables import write_result
+from tests.db_utils import new_db
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 #: The scaling line of coal_1: p2020 = 48 / 8760 of a year (0.00548 to 3 digits, × 8760 / 48 = 182.5).
@@ -74,9 +75,6 @@ def _packed(value: object, kind: str) -> list:
 
 
 def _db(json_name: str, path: Path, *, step5: bool = False) -> Path:
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
-
     data = json.loads((FIXTURES / json_name).read_text(encoding="utf-8"))
     if step5:       # coal with new_stepduration 5 on its solve, as the scenario step5_test
         data["alternatives"].append(["step5", ""])
@@ -86,9 +84,7 @@ def _db(json_name: str, path: Path, *, step5: bool = False) -> Path:
         chain = ["init", "west", "coal", "step5"]
         for alt, before in zip(chain, chain[1:] + [None]):
             data["scenario_alternatives"].append([STEP5_SCENARIO, alt, before])
-    source = path.with_suffix(".json")
-    source.write_text(json.dumps(data), encoding="utf-8")
-    migrate_database(json_to_db(source, path))
+    new_db(path, data)
     return path
 
 

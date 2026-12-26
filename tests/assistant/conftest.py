@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import new_db
+
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 PROJECT_DIR_NAME = "G #2 ä%25x project"
 
@@ -188,10 +190,8 @@ def compare_rows(out: dict) -> dict[tuple, dict]:
 
 def build_tests_db(path: Path) -> Path:
     """``tests/fixtures/tests.json`` as a database at this FlexTool's version, at *path*."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
-    migrate_database(json_to_db(FIXTURES / "tests.json", path))
+    new_db(path, FIXTURES / "tests.json")
     return path
 
 

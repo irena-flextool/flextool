@@ -17,6 +17,8 @@ from flextool.representative_periods.netload_inputs import VreUnit, _print_unit_
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests.db_utils import new_db
+
 _SCHEMA = (
     Path(__file__).resolve().parents[3]
     / "flextool"
@@ -42,9 +44,6 @@ def netload_db(tmp_path: Path) -> str:
     * ``gas``    — a NON-VRE unit whose profile arc is ``profile_method ==
       fixed`` → must be EXCLUDED from the VRE set.
     """
-    db_path = tmp_path / "netload.sqlite"
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
 
     demand = Map(_KEYS, [-10.0, -40.0, -20.0, -30.0])
     wind_pf = Map(_KEYS, [0.2, 0.4, 0.6, 0.8])
@@ -52,59 +51,52 @@ def netload_db(tmp_path: Path) -> str:
     gas_pf = Map(_KEYS, [1.0, 1.0, 1.0, 1.0])
     timeline = Map(_KEYS, [1.0, 1.0, 1.0, 1.0])
 
-    with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[["base", ""]],
-            entities=[
-                ["node", ["n_load"], None],
-                ["node", ["n_vre"], None],
-                ["profile", ["wind_profile"], None],
-                ["profile", ["solar_profile"], None],
-                ["profile", ["gas_profile"], None],
-                ["unit", ["wind"], None],
-                ["unit", ["solar"], None],
-                ["unit", ["gas"], None],
-                ["timeline", ["main"], None],
-                ["unit__outputNode", ["wind", "n_vre"], None],
-                ["unit__outputNode", ["solar", "n_vre"], None],
-                ["unit__outputNode", ["gas", "n_vre"], None],
-                ["unit__node__profile", ["wind", "n_vre", "wind_profile"], None],
-                ["unit__node__profile", ["solar", "n_vre", "solar_profile"], None],
-                ["unit__node__profile", ["gas", "n_vre", "gas_profile"], None],
-            ],
-            parameter_values=[
-                ["node", "n_load", "inflow", demand, "base"],
-                ["profile", "wind_profile", "profile", wind_pf, "base"],
-                ["profile", "solar_profile", "profile", solar_pf, "base"],
-                ["profile", "gas_profile", "profile", gas_pf, "base"],
-                ["timeline", "main", "timestep_duration", timeline, "base"],
-                # wind: NO profile_method (schema default upper_limit → VRE).
-                ["unit", "wind", "existing", 3.0, "base"],
-                ["unit", "wind", "virtual_unitsize", 1.5, "base"],
-                ["unit", "wind", "invest_method", "invest_no_limit", "base"],
-                # solar: explicit upper_limit, non-investable (default), existing.
-                [
-                    "unit__node__profile",
-                    ["solar", "n_vre", "solar_profile"],
-                    "profile_method",
-                    "upper_limit",
-                    "base",
-                ],
-                ["unit", "solar", "existing", 2.0, "base"],
-                # gas: profile_method fixed → NOT VRE.
-                [
-                    "unit__node__profile",
-                    ["gas", "n_vre", "gas_profile"],
-                    "profile_method",
-                    "fixed",
-                    "base",
-                ],
-            ],
-        )
-        assert not errors, errors
-        db.commit_session("minimal net-load fixture")
-    return url
+    return new_db(tmp_path / "netload.sqlite", alternatives=[["base", ""]],
+                  entities=[
+                      ["node", ["n_load"], None],
+                      ["node", ["n_vre"], None],
+                      ["profile", ["wind_profile"], None],
+                      ["profile", ["solar_profile"], None],
+                      ["profile", ["gas_profile"], None],
+                      ["unit", ["wind"], None],
+                      ["unit", ["solar"], None],
+                      ["unit", ["gas"], None],
+                      ["timeline", ["main"], None],
+                      ["unit__outputNode", ["wind", "n_vre"], None],
+                      ["unit__outputNode", ["solar", "n_vre"], None],
+                      ["unit__outputNode", ["gas", "n_vre"], None],
+                      ["unit__node__profile", ["wind", "n_vre", "wind_profile"], None],
+                      ["unit__node__profile", ["solar", "n_vre", "solar_profile"], None],
+                      ["unit__node__profile", ["gas", "n_vre", "gas_profile"], None],
+                  ],
+                  parameter_values=[
+                      ["node", "n_load", "inflow", demand, "base"],
+                      ["profile", "wind_profile", "profile", wind_pf, "base"],
+                      ["profile", "solar_profile", "profile", solar_pf, "base"],
+                      ["profile", "gas_profile", "profile", gas_pf, "base"],
+                      ["timeline", "main", "timestep_duration", timeline, "base"],
+                      # wind: NO profile_method (schema default upper_limit → VRE).
+                      ["unit", "wind", "existing", 3.0, "base"],
+                      ["unit", "wind", "virtual_unitsize", 1.5, "base"],
+                      ["unit", "wind", "invest_method", "invest_no_limit", "base"],
+                      # solar: explicit upper_limit, non-investable (default), existing.
+                      [
+                          "unit__node__profile",
+                          ["solar", "n_vre", "solar_profile"],
+                          "profile_method",
+                          "upper_limit",
+                          "base",
+                      ],
+                      ["unit", "solar", "existing", 2.0, "base"],
+                      # gas: profile_method fixed → NOT VRE.
+                      [
+                          "unit__node__profile",
+                          ["gas", "n_vre", "gas_profile"],
+                          "profile_method",
+                          "fixed",
+                          "base",
+                      ],
+                  ])
 
 
 def test_reader_node_granularity_fallback(netload_db: str):
@@ -217,27 +209,18 @@ def test_reader_array_inflow_skipped(tmp_path, capsys):
     which the downstream ``for key, value in ts`` unpack cannot consume. The
     reader must detect the non-``(key, value)`` shape and skip it with a warning.
     """
-    db_path = tmp_path / "array_inflow.sqlite"
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
 
-    with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[["base", ""]],
-            entities=[
-                ["node", ["n_map"], None],
-                ["node", ["n_array"], None],
-            ],
-            parameter_values=[
-                # Map-typed inflow → normal (key, value) series.
-                ["node", "n_map", "inflow", Map(_KEYS, [-1.0, -2.0, -3.0, -4.0]), "base"],
-                # Array-typed inflow → keyless value list → must be skipped.
-                ["node", "n_array", "inflow", Array([-1.0, -2.0, -3.0, -4.0]), "base"],
-            ],
-        )
-        assert not errors, errors
-        db.commit_session("array inflow fixture")
+    url = new_db(tmp_path / "array_inflow.sqlite", alternatives=[["base", ""]],
+                 entities=[
+                     ["node", ["n_map"], None],
+                     ["node", ["n_array"], None],
+                 ],
+                 parameter_values=[
+                     # Map-typed inflow → normal (key, value) series.
+                     ["node", "n_map", "inflow", Map(_KEYS, [-1.0, -2.0, -3.0, -4.0]), "base"],
+                     # Array-typed inflow → keyless value list → must be skipped.
+                     ["node", "n_array", "inflow", Array([-1.0, -2.0, -3.0, -4.0]), "base"],
+                 ])
 
     with open_database_mapping(url) as db:
         inputs = read_netload_inputs(db)  # must not raise
@@ -265,37 +248,27 @@ def _build_grouped_db(tmp_path: Path) -> str:
     only of the un-flagged ``r_off``) and any un-grouped node must not
     appear as an aggregation unit under group granularity.
     """
-    db_path = tmp_path / "grouped.sqlite"
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
 
-    with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[["base", ""]],
-            entities=[
-                ["node", ["n_a"], None],
-                ["node", ["n_b"], None],
-                ["node", ["n_c"], None],
-                ["node", ["n_shared"], None],
-                ["group", ["r_north"], None],
-                ["group", ["r_south"], None],
-                ["group", ["r_off"], None],
-                ["group__node", ["r_north", "n_a"], None],
-                ["group__node", ["r_north", "n_shared"], None],
-                ["group__node", ["r_south", "n_b"], None],
-                ["group__node", ["r_south", "n_shared"], None],
-                ["group__node", ["r_off", "n_c"], None],
-            ],
-            parameter_values=[
-                ["group", "r_north", "use_for_representative_periods", "yes", "base"],
-                ["group", "r_south", "use_for_representative_periods", "yes", "base"],
-                ["group", "r_off", "use_for_representative_periods", "no", "base"],
-            ],
-        )
-        assert not errors, errors
-        db.commit_session("grouped net-load fixture")
-    return url
+    return new_db(tmp_path / "grouped.sqlite", alternatives=[["base", ""]],
+                  entities=[
+                      ["node", ["n_a"], None],
+                      ["node", ["n_b"], None],
+                      ["node", ["n_c"], None],
+                      ["node", ["n_shared"], None],
+                      ["group", ["r_north"], None],
+                      ["group", ["r_south"], None],
+                      ["group", ["r_off"], None],
+                      ["group__node", ["r_north", "n_a"], None],
+                      ["group__node", ["r_north", "n_shared"], None],
+                      ["group__node", ["r_south", "n_b"], None],
+                      ["group__node", ["r_south", "n_shared"], None],
+                      ["group__node", ["r_off", "n_c"], None],
+                  ],
+                  parameter_values=[
+                      ["group", "r_north", "use_for_representative_periods", "yes", "base"],
+                      ["group", "r_south", "use_for_representative_periods", "yes", "base"],
+                      ["group", "r_off", "use_for_representative_periods", "no", "base"],
+                  ])
 
 
 def test_reader_group_granularity(tmp_path: Path, capsys):
@@ -324,26 +297,17 @@ def test_reader_group_granularity(tmp_path: Path, capsys):
 
 def test_reader_flag_present_but_all_no_falls_back(tmp_path: Path):
     """The flag is defined but no group carries 'yes' → per-node fallback."""
-    db_path = tmp_path / "all_no.sqlite"
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
 
-    with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[["base", ""]],
-            entities=[
-                ["node", ["n_x"], None],
-                ["node", ["n_y"], None],
-                ["group", ["r_off"], None],
-                ["group__node", ["r_off", "n_x"], None],
-            ],
-            parameter_values=[
-                ["group", "r_off", "use_for_representative_periods", "no", "base"],
-            ],
-        )
-        assert not errors, errors
-        db.commit_session("all-no fixture")
+    url = new_db(tmp_path / "all_no.sqlite", alternatives=[["base", ""]],
+                 entities=[
+                     ["node", ["n_x"], None],
+                     ["node", ["n_y"], None],
+                     ["group", ["r_off"], None],
+                     ["group__node", ["r_off", "n_x"], None],
+                 ],
+                 parameter_values=[
+                     ["group", "r_off", "use_for_representative_periods", "no", "base"],
+                 ])
 
     with open_database_mapping(url) as db:
         inputs = read_netload_inputs(db)

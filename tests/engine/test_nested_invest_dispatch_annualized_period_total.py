@@ -62,7 +62,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import new_db
 
 pytestmark = pytest.mark.solver
 
@@ -91,14 +92,8 @@ def _build_mini_nested_db(db_path: Path) -> str:
     then ``import_data`` for the handful of scenario entities/params — no
     checked-in ``.sqlite`` is read (CLAUDE.md invariant #3).
     """
-    from spinedb_api import Array, Map, import_data
+    from spinedb_api import Array, Map
 
-    from flextool.update_flextool.initialize_database import initialize_database
-
-    repo_root = Path(__file__).resolve().parents[2]
-    schema_json = repo_root / "flextool" / "schemas" / "spinedb_schema.json"
-    initialize_database(str(schema_json), str(db_path))
-    url = f"sqlite:///{db_path.resolve()}"
 
     steps = [f"t{i:04d}" for i in range(1, DISPATCH_HOURS + 1)]
     raw_values = [
@@ -168,12 +163,7 @@ def _build_mini_nested_db(db_path: Path) -> str:
         "parameter_values": [(c, e, p, v, "mini") for (c, e, p, v) in raw_values],
     }
 
-    with open_database_mapping(url, create=False) as db_map:
-        count, errors = import_data(db_map, **data)
-        if errors:
-            raise RuntimeError(f"mini_nested import errors: {errors}")
-        db_map.commit_session("mini nested invest->dispatch scenario")
-    return url
+    return new_db(db_path, **data)
 
 
 def _run_and_read_outputs(url: str, work: Path, out: Path):

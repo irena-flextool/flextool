@@ -26,6 +26,8 @@ from flextool.lean_parquet import read_lean_parquet_column_meta, read_lean_parqu
 from flextool.process_outputs import _output_meta as meta
 from flextool.process_outputs._output_meta import UNIT_CONTEXT_FILE, UnitContext, resolve_columns, row_units
 
+from tests.db_utils import new_db
+
 TESTS = Path(__file__).resolve().parents[1]
 REPO = TESTS.parent
 MIXED = "Mixed units of measure!"
@@ -241,12 +243,9 @@ def case(tmp_path_factory, test_solver_config_dir):
     import sys
 
     sys.path.insert(0, str(TESTS))
-    from db_utils import json_to_db
-    from flextool.update_flextool.db_migration import migrate_database
 
     root = tmp_path_factory.mktemp("uom")
-    url = json_to_db(_case_json(root / "case.json"), root / "case.sqlite")
-    migrate_database(url)
+    url = new_db(root / "case.sqlite", _case_json(root / "case.json"))
     work = root / "work"
     work.mkdir()
     last = _solve(url, SCENARIO, work, test_solver_config_dir)

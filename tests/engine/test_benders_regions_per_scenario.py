@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests.db_utils import new_db
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests" / "fixtures" / "lh2_three_region.json"
@@ -57,19 +58,13 @@ CASES = {
 @pytest.mark.parametrize("case", list(CASES))
 def test_benders_regions_follow_the_scenario(case, tmp_path, capsys, monkeypatch) -> None:
     extra_values, expected_regions, expected_hosted = CASES[case]
-    tests_dir = REPO / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db
 
     import flextool.engine.solve._benders as benders
     from flextool.engine import run_chain_from_db
 
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     data["parameter_values"] = data["parameter_values"] + extra_values
-    json_path = tmp_path / "lh2.json"
-    json_path.write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(json_path, tmp_path / "lh2.sqlite")
+    url = new_db(tmp_path / "lh2.sqlite", data)
 
     seen: list[list[str]] = []
 

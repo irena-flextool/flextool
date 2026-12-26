@@ -36,6 +36,8 @@ from flextool.update_flextool.initialize_database import initialize_database
 
 import flextool.process_inputs as process_inputs
 
+from tests.db_utils import new_db
+
 
 def _workbook(path: Path, version: int, extensions: tuple[str, ...] = ()) -> Path:
     wb = openpyxl.Workbook()
@@ -68,8 +70,7 @@ def test_the_row_shows_an_old_version(tmp_path: Path) -> None:
     mgr = _manager(tmp_path)
     _workbook(tmp_path / "input_sources" / "old.xlsx", 80)
     _workbook(tmp_path / "input_sources" / "new.xlsx", FLEXTOOL_DB_VERSION)
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")),
-                        str(tmp_path / "input_sources" / "db.sqlite"))
+    new_db(tmp_path / "input_sources" / "db.sqlite")
 
     sources = _by_name(mgr.refresh())
 

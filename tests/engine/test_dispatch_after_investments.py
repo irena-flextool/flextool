@@ -31,7 +31,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,6 +39,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.solve._realized_overlap import check_dispatch_after_investments
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import new_db
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
@@ -108,15 +108,9 @@ def _with_dispatch_solve(tmp_path: Path, disp_realized: list[str]) -> Path:
 
 
 def _run(fixture_json: Path, scenario: str, tmp_path: Path):
-    tests_dir = ROOT / "tests"
-    if str(tests_dir) not in sys.path:
-        sys.path.insert(0, str(tests_dir))
-    from db_utils import json_to_db
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
 
-    url = json_to_db(fixture_json, tmp_path / f"{fixture_json.stem}.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / f"{fixture_json.stem}.sqlite", fixture_json)
     work = tmp_path / "work"
     work.mkdir()
     assert os.environ.get("FLEXTOOL_AUTOSCALE_STRICT") == "1"

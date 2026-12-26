@@ -27,8 +27,7 @@ import spinedb_api as api
 from flextool.run_record import MARKER, RUN_LOG_FILE, RUN_LOG_OWNER_ENV, read_status_file
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.update_flextool.db_migration import migrate_database
-from tests.db_utils import json_to_db
+from tests.db_utils import new_db
 
 pytestmark = pytest.mark.solver
 
@@ -40,9 +39,7 @@ SOLVE = "y2020_2day_dispatch"
 
 @pytest.fixture
 def base_db(tmp_path) -> str:
-    url = json_to_db(FIXTURE, tmp_path / "input.sqlite")
-    migrate_database(url)
-    return url
+    return new_db(tmp_path / "input.sqlite", FIXTURE)
 
 
 def _engine_env() -> dict[str, str]:
@@ -100,8 +97,7 @@ def test_successful_run_writes_both_files(base_db, tmp_path, source_build_tag):
 
 @pytest.fixture
 def infeasible_db(tmp_path) -> str:
-    url = json_to_db(FIXTURE, tmp_path / "input.sqlite")
-    migrate_database(url)
+    url = new_db(tmp_path / "input.sqlite", FIXTURE)
     with open_database_mapping(url) as db:
         db.add_alternative(name="no_slack")
         value, type_ = api.to_database("off")

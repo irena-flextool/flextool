@@ -36,7 +36,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
 REPO = Path(__file__).resolve().parents[2]
@@ -183,13 +183,9 @@ def test_silent_map_keyed_by_no_period_stops_the_run(tmp_path_factory, patch, sc
     model.periods_available hint), not the time-series error ("no key on a timeline")."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.input._solve_state import FlexToolConfigError
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     work = tmp_path_factory.mktemp(scenario)
-    (work / "f.json").write_text(json.dumps(patch(json.loads(json_path.read_text()))))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", patch(json.loads(json_path.read_text())))
     with pytest.raises(FlexToolConfigError) as err:
         run_chain_from_db(url, scenario, work_folder=work / "w", warm=False)
     msg = str(err.value)
@@ -249,15 +245,11 @@ def _build_and_run(tmp_path_factory, patch, scenario: str,
     (solve, MPS path, objective offset) in build order plus each step's objective."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.model import core
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     lps = _lp_snapshot()
     fn = lps.PATCHES[patch] if isinstance(patch, str) else patch
     work = tmp_path_factory.mktemp(scenario)
-    (work / "f.json").write_text(json.dumps(fn(json.loads(json_path.read_text(encoding="utf-8")))))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", fn(json.loads(json_path.read_text(encoding="utf-8"))))
 
     built: list[tuple[str, Path, float]] = []
     original = core.build_flextool
@@ -311,8 +303,6 @@ def test_roll_p2030_present_only_in_the_rolls_holding_it(tmp_path_factory):
     here with a 48 h horizon and a 36 h jump (two rolls in each of its four 72-h periods instead of 72 rolls of
     8 h / 4 h): rolls that hold p2030 and rolls that don't, as before."""
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     lps = _lp_snapshot()
     data = _probe(json.loads(TESTS_JSON.read_text(encoding="utf-8")), name="roll_p2030_guard", base="fullYear_roll", values=[
@@ -320,9 +310,7 @@ def test_roll_p2030_present_only_in_the_rolls_holding_it(tmp_path_factory):
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 48.0],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 36.0]])
     work = tmp_path_factory.mktemp("roll_p2030_presence")
-    (work / "f.json").write_text(json.dumps(data))
-    url = json_to_db(work / "f.json", work / "f.sqlite")
-    migrate_database(url)
+    url = new_db(work / "f.sqlite", data)
     steps = run_chain_from_db(url, "roll_p2030_guard", work_folder=work / "w", warm=False,
                               keep_solutions=True)
 

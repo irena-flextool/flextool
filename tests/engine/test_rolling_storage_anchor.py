@@ -27,14 +27,12 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from tests.db_utils import storage_rows
+from tests.db_utils import new_db, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import build, utf8
 
 pytestmark = pytest.mark.platform
 
-FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
 ALT, SCENARIO = "tank", "tank_s"
 STEPS = [f"t{i:02d}" for i in range(1, 17)]
 ANCHOR, CLOSE = "storage_state_roll_anchor", "storage_state_roll_close"
@@ -62,12 +60,7 @@ def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str], tank: di
              periods: tuple[str, ...] = ("p1",)) -> str:
     """The database (url) of the tiny model: ``solves`` ``{solve: {parameter: value}}``, ``top`` the model's
     solves, ``tank`` extra parameters of the tank (they replace the defaults)."""
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.initialize_database import initialize_database
 
-    db_path = Path(tmp_dir) / "tank.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
-    url = f"sqlite:///{db_path.resolve().as_posix()}"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "full"), ("timeset", "coarse"),
                 ("node", "tank"), ("node", "load"),
                 ("unit", "dis"), ("unit", "gen"), ("unit__inputNode", ("dis", "tank")),
@@ -103,17 +96,11 @@ def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str], tank: di
     for solve, params in solves.items():
         for par, val in params.items():
             values.append(("solve", solve, par, val))
-    with open_database_mapping(url) as db:
-        _count, errors = api.import_data(
-            db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
-            scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
-            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
-                                                                   ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
-            parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
-        if errors:
-            raise RuntimeError(f"import errors: {errors[:5]}")
-        db.commit_session("tank model")
-    return url
+    return new_db(Path(tmp_dir) / "tank.sqlite", alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
+                  scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
+                  entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
+                                                                         ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
+                  parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
 
 
 def run(tmp_path, solves: dict, *, top: list[str] | None = None, tank: dict | None = None) -> dict:
@@ -329,8 +316,6 @@ def _fixture_steps(tmp_path_factory, fixture: str, *, binding: str | None = None
     import json
 
     from flextool.engine import run_chain_from_db
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
     from tests.model.test_lp_snapshot_storage_fixtures import REPO, _lp_snapshot
 
     lps = _lp_snapshot()
@@ -342,9 +327,7 @@ def _fixture_steps(tmp_path_factory, fixture: str, *, binding: str | None = None
         assert len(hits) == 1
         hits[0][3] = pack(binding)
     work = tmp_path_factory.mktemp(fixture)
-    (work / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
-    url = json_to_db(work / "fixture.json", work / "fixture.sqlite")
-    migrate_database(url)
+    url = new_db(work / "fixture.sqlite", data)
     steps = run_chain_from_db(url, fixture, work_folder=work / "work", keep_solutions=True)
     for step in steps.values():
         assert step.solution is not None

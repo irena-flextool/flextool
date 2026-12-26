@@ -21,6 +21,7 @@ import logging
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import new_db
 from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT_CHAIN, b64, make_db, run
 
 LATE_WARNING = "Warning: timeset block runs past the end of its timeline; cut there ('2day, t0030') [W-0517]"
@@ -130,13 +131,9 @@ def test_overlong_representative_period_block_is_an_error(tmp_path_factory) -> N
 
 def test_coal_wind_min_uptime_fixture_warns(tmp_path_factory, coded_log) -> None:
     """``coal_min_updowntime`` keeps ``2day = {t0001: 168}`` on the 72-step timeline: 96 steps are cut."""
-    from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
 
     work = tmp_path_factory.mktemp("b222_fixture")
-    (work / "tests.json").write_text(json.dumps(json.loads(BASE_FIXTURE_JSON.read_text())))
-    url = json_to_db(work / "tests.json", work / "tests.sqlite")
-    migrate_database(url)
+    url = new_db(work / "tests.sqlite", json.loads(BASE_FIXTURE_JSON.read_text()))
     _check(url, "coal_wind_min_uptime")
     out = coded_log()
     assert out.count("Warning: timeset block runs past the end of its timeline; cut there ('2day, t0001') "
