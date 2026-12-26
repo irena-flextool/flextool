@@ -31,7 +31,8 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import scenario_chain, storage_rows
-from tests.engine._unit_db import RunCache, b64, is_realization, make_db, utf8
+from tests.engine._lp_rows import assert_same_lp
+from tests.engine._unit_db import RunCache, b64, is_realization, make_db, run, utf8
 from tests.model._weekly_rolling import (
     ANALYSIS_TIMES as AT_ROLL, BRANCH_PERIODS, BRANCHES, PERIOD as ANCHOR, ROLL_CHAIN, SINGLE_SOLVE, STOCH_NODE,
     STOCH_UNIT, STOCHASTICS_JSON, T168, THREE_ROLLS, deterministic_rolling_json, frame as _frame, ptmap, stoch_map,
@@ -603,3 +604,17 @@ def test_rank3_profile_forecasts_only_fan_solves(tmp_path_factory) -> None:
         got = cells.get(f"{ANCHOR}_{branch}")
         assert got, f"wind profile missing on {ANCHOR}_{branch}"
         assert got == {t: want[t] for t in got}, f"{ANCHOR}_{branch}: profile != the branch's own series"
+
+
+def test_a_profile_link_on_the_default_reads_the_forecasts(tmp_path_factory) -> None:
+    """The one ``wind`` link of ``2_day_stochastic_dispatch`` (unit ``wind_plant`` of the ``include_stochastics`` group
+    ``add_stochastics``) without its ``profile_method`` is on the default *upper_limit*, the value it had: the same LP.
+    Before, the link did not count, the run stopped with "No unit, connection or node that uses this profile is in a
+    group with include_stochastics"."""
+    def without_methods(data: dict) -> None:
+        data["parameter_values"] = [r for r in data["parameter_values"] if r[2] != "profile_method"]
+
+    url, scenario = make_db(tmp_path_factory, alt="stochastic", values=[],
+                            base_chain=scenario_chain(STOCHASTICS_JSON, SINGLE), fixture_json=STOCHASTICS_JSON,
+                            mutate=without_methods)
+    assert_same_lp(_first(run(tmp_path_factory, url, scenario)), _first(_run(tmp_path_factory, SINGLE, [], [])))

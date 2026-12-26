@@ -238,6 +238,7 @@ _PARAMETER_SPECS: list[dict] = [
     },
     {
         "cl_pars": [("node__profile", "profile_method")],
+        "fill_default": True,  # a link on the default counts for the profile's forecasts too
         "header": "node,profile,profile_method",
         "filename": "input/node__profile__profile_method.csv",
     },
@@ -438,6 +439,7 @@ _PARAMETER_SPECS: list[dict] = [
     },
     {
         "cl_pars": [("connection__profile", "profile_method")],
+        "fill_default": True,  # a link on the default counts for the profile's forecasts too
         "header": "process,profile,profile_method",
         "filename": "input/process__profile__profile_method.csv",
     },
@@ -562,6 +564,7 @@ _PARAMETER_SPECS: list[dict] = [
     },
     {
         "cl_pars": [("unit__node__profile", "profile_method")],
+        "fill_default": True,  # a link on the default counts for the profile's forecasts too
         "header": "process,node,profile,profile_method",
         "filename": "input/process__node__profile__profile_method.csv",
     },

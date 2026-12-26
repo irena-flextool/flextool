@@ -80,6 +80,15 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
     every period showed the price of the last roll or solve.
 
 ### Fixes
+- **A profile link without its own `profile_method` now reads the forecasts of its profile**, in releases 4.0.0 to 4.8.1 it
+  did not count when FlexTool decided whether a profile has forecasts.
+  - Affected: a profile with a value per forecast (a stochastic profile) whose only links in a group with
+    `include_stochastics` have no `profile_method`, so they are on its default.
+  - Without a forecast marked `realized: yes` the run stopped with the message that no unit, connection or node that uses
+    the profile is in a group with `include_stochastics`.  With one, every forecast read the realized values.  Now each
+    forecast reads its own, in every link of that profile, so results can change.
+  - A link with an explicit `profile_method` was right, and stays as it was.
+
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a
   certain kind.  Every unit now runs at its own full-load efficiency, as documented.
