@@ -20,6 +20,7 @@ import pytest
 
 from flextool.engine.input._solve_state import CommissioningLagError
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 from tests.engine.test_user_constraint_capacity_terms import (
     CHAIN,
@@ -39,10 +40,6 @@ def _lead(value, cls: str = "unit", entity: str = PLANT) -> list:
 
 def _method(method: str) -> list:
     return ["unit", PLANT, "construction_lead_time_method", b64(method, "str")]
-
-
-def _period_map(data: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _run(tmp_path_factory, alt: str, values: list, chain: list, *, fixture_json=None) -> dict:
@@ -256,7 +253,7 @@ def test_constant_equals_period_map(tmp_path_factory, case) -> None:
     const = _run(tmp_path_factory, f"lt_const_{case}", [_lead(b64(lead, "float"), cls, entity)] + extra, chain,
                  **kw)
     as_map = _run(tmp_path_factory, f"lt_map_{case}",
-                  [_lead(_period_map({d: lead for d in periods}), cls, entity)] + extra, chain, **kw)
+                  [_lead(b64_map({d: lead for d in periods}), cls, entity)] + extra, chain, **kw)
     assert list(const) == list(as_map)
     for name in const:
         _same_lp(const[name], as_map[name])

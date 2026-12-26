@@ -55,15 +55,6 @@ def _level(data: list, index_name: str | None) -> dict:
     return m
 
 
-def pmap(values: dict, index_name: str | None = "period") -> list:
-    """1-D map (``index_name=None``: Spine's silent ``x`` index)."""
-    return b64(_level([[k, v] for k, v in values.items()], index_name), "map")
-
-
-def tmap(tv: dict) -> list:
-    return pmap(tv, index_name="time")
-
-
 def ptmap(per: dict) -> list:
     """2-D map period -> time -> value."""
     return b64(_level([[d, _level([[t, v] for t, v in tv.items()], "time")] for d, tv in per.items()], "period"), "map")

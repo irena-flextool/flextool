@@ -11,7 +11,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._derived._unitsize import UNITSIZE_DEFAULT, unitsize_cascade
-from tests.engine._unit_db import b64, make_db, run, utf8
+from tests.db_utils import b64_map
+from tests.engine._unit_db import make_db, run, utf8
 
 
 def _cascade(existing: dict[str, list[float]]) -> dict[str, float]:
@@ -40,10 +41,6 @@ def test_cascade_ignores_empty_and_nan_period_values() -> None:
 _CHAIN = ["init", "west", "coal", "anti_energy_plant"]
 
 
-def _pmap(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 @pytest.mark.solver
 def test_negative_existing_map_solves_as_the_constant(tmp_path_factory) -> None:
     """``anti_energy_plant`` (west -> anti_energy_market, efficiency 0.5) with ``existing`` {p2020: -50, p2025: 0}
@@ -51,7 +48,7 @@ def test_negative_existing_map_solves_as_the_constant(tmp_path_factory) -> None:
     capacity in the sign-flipped row."""
     const = run(tmp_path_factory, *make_db(tmp_path_factory, alt="ae_const", values=[], base_chain=_CHAIN))
     url, scen = make_db(tmp_path_factory, alt="ae_map", base_chain=_CHAIN, values=[
-        ["unit", "anti_energy_plant", "existing", _pmap({"p2020": -50.0, "p2025": 0.0})]])
+        ["unit", "anti_energy_plant", "existing", b64_map({"p2020": -50.0, "p2025": 0.0})]])
     mapped = run(tmp_path_factory, url, scen)
     for steps in (const, mapped):
         fd = list(steps.values())[-1].flex_data

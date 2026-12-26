@@ -36,29 +36,12 @@ import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import b64_map
 from tests.engine._unit_db import RunCache, b64, make_db, run, utf8
 from tests.model._weekly_rolling import (
-    ANALYSIS_TIMES,
-    BRANCHES,
-    NESTED_CHAIN,
-    NESTED_PERIODS,
-    NO_CHILD_SOLVES,
-    PERIOD,
-    ROLL_CHAIN,
-    STOCH_NODE,
-    STOCH_UNIT,
-    STOCHASTICS_JSON,
-    T168,
-    TESTS_JSON,
-    THREE_ROLLS,
-    deterministic_rolling_json,
-    frame,
-    pmap,
-    ptmap,
-    run_deterministic,
-    scalar,
-    stoch_map,
-    tmap,
+    ANALYSIS_TIMES, BRANCHES, NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES, PERIOD, ROLL_CHAIN, STOCH_NODE,
+    STOCH_UNIT, STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, deterministic_rolling_json, frame, ptmap,
+    run_deterministic, scalar, stoch_map,
 )
 
 _RUNS = RunCache()
@@ -130,12 +113,12 @@ def _packed(mode: str, shape: str, entity: str, base: float) -> list:
     if shape == "constant":
         return scalar(base)
     if shape == "period":
-        return pmap({d: base * PERIOD_FACTOR[d] for d in periods},
+        return b64_map({d: base * PERIOD_FACTOR[d] for d in periods},
                     index_name=None if entity in ("wind", "wind_profile") else "period")
     if shape == "period_flat":
         return ptmap({d: dict.fromkeys(NESTED_STEPS, base * PERIOD_FACTOR[d]) for d in periods})
     curve = {t: base * factor for t, factor in CURVE[mode].items()}
-    return tmap(curve) if shape == "time" else ptmap(dict.fromkeys(periods, curve))
+    return b64_map(curve, "time") if shape == "time" else ptmap(dict.fromkeys(periods, curve))
 
 
 def _has_forecast_penalty(mode: str, shape: str) -> bool:
@@ -316,11 +299,11 @@ AVAILABILITY_CHAIN = ["init", "west", "coal", "wind", "battery", "network", "co2
 
 def _silent_time_values(index_name: str | None) -> list:
     return [
-        ["node", "west", "penalty_up", pmap(SILENT_PENALTY, index_name)],
-        ["connection", "west_east", "other_operational_cost", pmap(SILENT_VARCOST, index_name)],
-        ["unit__outputNode", ["coal_plant", "west"], "other_operational_cost", pmap(SILENT_VARCOST, index_name)],
+        ["node", "west", "penalty_up", b64_map(SILENT_PENALTY, index_name)],
+        ["connection", "west_east", "other_operational_cost", b64_map(SILENT_VARCOST, index_name)],
+        ["unit__outputNode", ["coal_plant", "west"], "other_operational_cost", b64_map(SILENT_VARCOST, index_name)],
         ["unit__inputNode", ["coal_plant", "coal_market"], "other_operational_cost",
-         pmap(SILENT_VARCOST, index_name)],
+         b64_map(SILENT_VARCOST, index_name)],
     ]
 
 
@@ -429,7 +412,7 @@ def test_explicit_period_row_named_like_a_timestep_is_kept_in_pd_node(tmp_path_f
     from flextool.input_derivation import run as input_derivation_run
 
     values = [["model", "flexTool", "periods_available", b64({"value_type": "str", "data": ["t0001"]}, "array")],
-              ["node", "west", "penalty_up", pmap({"p2020": 777.0, "t0001": 333.0}, "period")]]
+              ["node", "west", "penalty_up", b64_map({"p2020": 777.0, "t0001": 333.0}, "period")]]
     url, scen = make_db(tmp_path_factory, alt="c72_p76", values=values, base_chain=AVAILABILITY_CHAIN,
                         fixture_json=TESTS_JSON)
     provider = FlexDataProvider()
@@ -464,8 +447,8 @@ def test_profile_period_map_without_some_periods_warns_and_is_0_there(tmp_path_f
         steps, _, _ = _RUNS.get(
             tmp_path_factory, alt="nested_gaps", base_chain=NESTED_CHAIN, fixture_json=TESTS_JSON,
             entities=[["profile", "coal_cap", None], ["unit__node__profile", cap, None]],
-            values=[["profile", "wind_profile", "profile", pmap({"p2020": 0.3}, None)],
-                    ["profile", "coal_cap", "profile", pmap({"p2020": 0.3})],
+            values=[["profile", "wind_profile", "profile", b64_map({"p2020": 0.3}, None)],
+                    ["profile", "coal_cap", "profile", b64_map({"p2020": 0.3})],
                     ["unit__node__profile", cap, "profile_method", _text("upper_limit")], NO_CHILD_SOLVES])
     warned = [call.details for call in got.calls if call.code == "W-0310"]
     text = "alternative 'nested_gaps': no value for p2025, p2030, p2035"
@@ -503,7 +486,7 @@ def test_silent_x_profile_with_period_and_time_keys_is_an_error(tmp_path_factory
 
     alt = f"c73d_{'n' if nested else 'r'}"
     with pytest.raises(FlexToolConfigError) as err:
-        _input_check(tmp_path_factory, alt, [["profile", profile, "profile", pmap(keys, None)]], nested=nested)
+        _input_check(tmp_path_factory, alt, [["profile", profile, "profile", b64_map(keys, None)]], nested=nested)
     text = str(err.value)
     assert (f"profile '{profile}', parameter 'profile' (alternative '{alt}'): the map keys match both periods and "
             "time steps of the model; set the map's index name to 'period' or 'time'") in text, text
@@ -516,7 +499,7 @@ def test_silent_x_profile_key_that_is_a_period_and_a_timestep_is_an_error(tmp_pa
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     values = [["model", "flextool", "periods_available", b64({"value_type": "str", "data": ["t0001"]}, "array")],
-              ["profile", "wind", "profile", pmap({"t0001": 0.5}, None)]]
+              ["profile", "wind", "profile", b64_map({"t0001": 0.5}, None)]]
     with pytest.raises(FlexToolConfigError) as err:
         _input_check(tmp_path_factory, "c73_o9", values)
     assert ("profile 'wind', parameter 'profile' (alternative 'c73_o9'): the map keys match both periods and time "
@@ -529,7 +512,7 @@ def test_silent_x_profile_key_that_is_no_period_is_an_error(tmp_path_factory) ->
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError) as err:
-        _input_check(tmp_path_factory, "c73_e", [["profile", "wind", "profile", pmap({"foo": 0.5}, None)]])
+        _input_check(tmp_path_factory, "c73_e", [["profile", "wind", "profile", b64_map({"foo": 0.5}, None)]])
     text = str(err.value)
     assert "profile 'wind', parameter 'profile' (alternative 'c73_e'): map key 'foo' is not a period" in text, text
     assert "add it to model.periods_available" in text, text

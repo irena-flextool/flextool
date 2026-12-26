@@ -24,7 +24,7 @@ from tests._support.provider import record_totals
 from tests.db_utils import new_db, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (
-    FULLYEAR_ROLL_CHAIN, RunCache, b64, b64_auto, build, fullyear_first_periods, make_db, run, time_map, utf8,
+    FULLYEAR_ROLL_CHAIN, RunCache, b64, build, fullyear_first_periods, make_db, run, time_map, utf8,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -1031,7 +1031,7 @@ def a_storage_per_binding_method(tmp_path_factory):
     entities, values = [], []
     for method in BINDING_METHODS:
         s_ents, s_vals = storage_rows(
-            method, unit_size_energy=60.0, pack=b64_auto, described=True,
+            method, unit_size_energy=60.0, pack=b64, described=True,
             # 40 MWh in p2020 and 60 MWh in p2025: units of 60 MWh, 40 / 60 and 1 of them.
             number_of_existing_storages=b64({"index_type": "str", "index_name": "period",
                                              "data": [["p2020", 40.0 / 60.0], ["p2025", 1.0]]}, "map"),

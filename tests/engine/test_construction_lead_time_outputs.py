@@ -15,6 +15,7 @@ import json
 import pandas as pd
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, b64, make_db
 from tests.engine.test_construction_lead_time_limits import ENTITIES, PERIODS, _values
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
@@ -119,10 +120,6 @@ def _array(values: list[str]) -> list:
     return b64({"value_type": "str", "data": values, "index_name": "period"}, "array")
 
 
-def _period_map(values: dict[str, object]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 def test_nested_invest_then_dispatch_counts_once(tmp_path_factory) -> None:
     """An investment solve realizes the decisions of p2020 … p2035 and a dispatch solve runs on the capacity
     it hands over.  The combined results count each investment once, in the period it comes online
@@ -134,13 +131,13 @@ def test_nested_invest_then_dispatch_counts_once(tmp_path_factory) -> None:
         ["model", "flexTool", "solves",
          b64({"value_type": "str", "data": ["lt_invest", "lt_dispatch"], "index_name": "sequence_index"}, "array")],
         ["solve", "lt_invest", "solve_mode", b64("single_solve", "str")],
-        ["solve", "lt_invest", "period_timeset", _period_map(timesets)],
-        ["solve", "lt_invest", "years_represented", _period_map(years)],
+        ["solve", "lt_invest", "period_timeset", b64_map(timesets)],
+        ["solve", "lt_invest", "years_represented", b64_map(years)],
         ["solve", "lt_invest", "invest_periods", _array(PERIODS)],
         ["solve", "lt_invest", "realized_invest_periods", _array(PERIODS)],
         ["solve", "lt_dispatch", "solve_mode", b64("single_solve", "str")],
-        ["solve", "lt_dispatch", "period_timeset", _period_map(timesets)],
-        ["solve", "lt_dispatch", "years_represented", _period_map(years)],
+        ["solve", "lt_dispatch", "period_timeset", b64_map(timesets)],
+        ["solve", "lt_dispatch", "years_represented", b64_map(years)],
         ["solve", "lt_dispatch", "realized_periods", _array(PERIODS)],
     ]
     frames = _run(tmp_path_factory, "lt5_nested", 5.0, FIVE_YEAR, CHAIN, extra_values=solves,

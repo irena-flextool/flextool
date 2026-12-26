@@ -36,8 +36,9 @@ import pandas as pd
 import pytest
 
 from flextool.engine.preprocess.params._cost_lines import SALVAGE, SALVAGE_CAUSES
+from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, b64
-from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _period_map, _write_csv
+from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _write_csv
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
 
 PERIODS = ("p2020", "p2025", "p2030", "p2035")
@@ -60,7 +61,7 @@ def abar(r: float, x: float) -> float:
 
 
 def _pins(at: dict[str, float]) -> list:
-    return _period_map({d: at.get(d, 0.0) for d in PERIODS})
+    return b64_map({d: at.get(d, 0.0) for d in PERIODS})
 
 
 def _values(*, r: float = RATE, method: str = "reinvest_choice", life: float = 10.0, built: str = "p2020",
@@ -269,8 +270,8 @@ def test_benders_prices_the_cost_lines_of_the_monolith(tmp_path_factory) -> None
               ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
               ["unit", WIND, "invest_method", b64("invest_retire_period", "str")],
               ["unit", WIND, "net_salvage_value", b64(100_000.0, "float")],
-              ["unit", WIND, "invest_max_period", _period_map({"y2030": 100.0})],
-              ["unit", WIND, "retire_max_period", _period_map({"y2030": 40.0})]]
+              ["unit", WIND, "invest_max_period", b64_map({"y2030": 100.0})],
+              ["unit", WIND, "retire_max_period", b64_map({"y2030": 40.0})]]
     runs = RunCache()
     steps = {}
     for kind, extra in (("benders", []), ("monolith", [["solve", "lh2_invest", "decomposition", b64("none", "str")]])):

@@ -20,7 +20,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import RunCache, b64, b64_auto, last_stochastic, utf8
+from tests.engine._unit_db import RunCache, b64, last_stochastic, utf8
 from tests.model.test_round_trip_storage import ETA, STEPS, _base, _flows, _obj, _round_trip, _tmap, _value
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -49,7 +49,7 @@ def _twin(node: str, groups: list[str], *, inflow: list | None = None, **storage
     ``bat_link`` *node* -> bat."""
     from tests.db_utils import storage_rows
 
-    ents, vals = storage_rows("bat", unit_size_energy=100.0, number_of_existing_storages=1.0, pack=b64_auto,
+    ents, vals = storage_rows("bat", unit_size_energy=100.0, number_of_existing_storages=1.0, pack=b64,
                               described=True, storage_start_end_method="fix_start", storage_state_start=0.0,
                               **storage)
     entities = [["node", "bat", None], *ents, ["connection", "bat_link", None],
@@ -59,8 +59,8 @@ def _twin(node: str, groups: list[str], *, inflow: list | None = None, **storage
     if inflow is not None:
         # A user's node has no down_only penalty_method: regular, whose up slack (10 000) is never used.
         node_raw.update(inflow=inflow, penalty_down=1.0, penalty_method="regular")
-    values = [*(["node", "bat", k, v if isinstance(v, list) else b64_auto(v)] for k, v in node_raw.items()), *vals,
-              *(["connection", "bat_link", k, b64_auto(v)] for k, v in
+    values = [*(["node", "bat", k, v if isinstance(v, list) else b64(v)] for k, v in node_raw.items()), *vals,
+              *(["connection", "bat_link", k, b64(v)] for k, v in
                 {"efficiency": ETA, "virtual_unitsize": 22.5, "existing": 1.0, "transfer_method": "regular"}.items())]
     return entities, values
 

@@ -33,6 +33,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
@@ -56,10 +57,6 @@ def ann(r: float, n: float) -> float:
 def span(a: int, b: int, off: float = 1.0) -> float:
     """S[a, b): the service years a … b−1, each payment off years into its year."""
     return sum((1.0 + I_SOCIAL) ** -(y + off) for y in range(a, min(b, H)))
-
-
-def _map(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _values(life, *, cost=400.0, extra: list | None = None, off: float = 1.0, rate: float = R) -> list:
@@ -100,7 +97,7 @@ def test_constant_chain_at_offset_zero(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_replacement_pays_the_invest_cost_of_its_online_period(tmp_path_factory) -> None:
-    cost = _map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
+    cost = b64_map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
     a400, a300 = 400_000.0 * ann(R, 10.0), 300_000.0 * ann(R, 10.0)
     got = _lumps(tmp_path_factory, "rp_falling", _values(10.0, cost=cost))
     assert got["p2020"] == pytest.approx(a400 * span(0, 10) + a300 * span(10, 20), rel=1e-12)   # 584 173.98
@@ -182,9 +179,9 @@ def test_replacement_is_reported_when_it_comes_online(tmp_path_factory) -> None:
       at p2020 (the first plant comes online), replacement A(300 000)·S[10,20) at p2030 (its replacement);
     * cost_unit_discounted__d investment / replacement (M CUR): 100 · those in p2020 / p2030, 0 elsewhere;
       cost_unit_annualized__d: each event divided by its period's investment factor (S[0,5) / S[10,15))."""
-    from tests.engine.test_chain_costs import MEGA, _period_map, _results, _row
-    cost = _map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
-    only_p2020 = _period_map({"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
+    from tests.engine.test_chain_costs import MEGA, _results, _row
+    cost = b64_map({"p2020": 400.0, "p2025": 400.0, "p2030": 300.0, "p2035": 300.0})
+    only_p2020 = b64_map({"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0})
     values = [v for v in _values(10.0, cost=cost) if v[2] != "invest_method"] + [
                                          ["unit", PLANT, "invest_method", b64("invest_period", "str")],
                                          ["unit", PLANT, "invest_max_period", only_p2020],

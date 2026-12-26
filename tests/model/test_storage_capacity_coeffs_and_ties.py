@@ -265,11 +265,11 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     from flextool.input_derivation._validators import storages_with_values, warn_inactive_storages
     from flextool.update_flextool.db_migration import migrate_database
     from tests._support.coded_warnings import capture_coded
-    from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64_auto
+    from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative
 
     data = json.loads(Path(BASE_FIXTURE_JSON).read_text(encoding="utf-8"))
     entities = [["node", "n_on", None], ["node", "n_off", None]]
-    scenario = add_override_alternative(data, "w318", [["storage", s, "unit_size_energy", b64_auto(10.0)]
+    scenario = add_override_alternative(data, "w318", [["storage", s, "unit_size_energy", b64(10.0)]
                                                        for s in ("S", "T")], ["init"], entities)
     data["entities"] += [["storage", s, None] for s in ("S", "T", "U")]
     data["entities"] += [["storage__node", [s, n], None] for s, n in (("S", "n_on"), ("T", "n_off"), ("U", "n_on"))]

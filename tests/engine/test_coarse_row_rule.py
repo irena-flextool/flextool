@@ -22,13 +22,14 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8, without_realization
 from tests.engine.test_coarse_flows import (
     LH2_COARSE, STOCH, _STOCH_ENTITIES, _chain, _coarse_procs, _f, _forecasts, _keys, _lh2, _s, _stoch_values,
     _tmap_lh2, _total_objective,
 )
-from tests.engine.test_coarse_groups import DC, _pmap
+from tests.engine.test_coarse_groups import DC
 
 pytestmark = pytest.mark.solver
 
@@ -152,17 +153,17 @@ def _dc_case(tmp_path_factory, alt: str, buses: list[str], load3: "list[float] |
              buses_4h: tuple[str, ...] = ()) -> dict:
     """case14 on 4 hourly steps with ``buses`` in the 2-h group blk and ``buses_4h`` in the 4-h group blk4
     (constant inflows; ``load3`` the hourly inflow of bus_3)."""
-    four = _pmap({f"t000{i}": 1.0 for i in range(1, 5)}, "time")
+    four = b64_map({f"t000{i}": 1.0 for i in range(1, 5)}, "time")
     ents = [["timeline", "tl_dispatch", None], ["group", "blk", None]]
     ents += [["group__node", ["blk", n], None] for n in buses]
     vals = [["timeline", "tl_dispatch", "timestep_duration", four],
-            ["timeset", "ts_dispatch", "timeset_duration", _pmap({"t0001": 4.0}, "time")],
+            ["timeset", "ts_dispatch", "timeset_duration", b64_map({"t0001": 4.0}, "time")],
             ["group", "blk", "new_stepduration", _f(2.0)]]
     if buses_4h:
         ents += [["group", "blk4", None], *(["group__node", ["blk4", n], None] for n in buses_4h)]
         vals.append(["group", "blk4", "new_stepduration", _f(4.0)])
     if load3 is not None:
-        vals.append(["node", "bus_3", "inflow", _pmap({f"t000{i}": v for i, v in enumerate(load3, 1)}, "time")])
+        vals.append(["node", "bus_3", "inflow", b64_map({f"t000{i}": v for i, v in enumerate(load3, 1)}, "time")])
     url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=_chain(DC, "dc_opf_test"), entities=ents,
                         fixture_json=DC)
     return run(tmp_path_factory, url, scen)

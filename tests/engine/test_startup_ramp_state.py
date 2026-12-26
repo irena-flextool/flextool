@@ -20,6 +20,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, inactive, make_db, no_ratio_constraint, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -33,10 +34,6 @@ TWO_PERIODS_ENTS = [["timeset", "ta", None], ["timeset", "tb", None]]
 
 def _pmap(values: dict, index_name: str = "period") -> dict:
     return {"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}
-
-
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
 
 
 def _two_periods() -> list:
@@ -214,8 +211,8 @@ def test_boundary_capacity_drop_without_maxshutdown_stays_feasible(tmp_path_fact
         ["unit", PLANT, "existing", b64(_pmap({"p2020": 500.0, "p2025": 300.0}), "map")],
         ["unit", PLANT, "startup_method", b64("linear", "str")],
         ["unit", PLANT, "min_load", b64(0.2, "float")],
-        ["node", "west", "inflow", _tmap({f"t{i:04d}": -480.0 for i in range(1, 25)}
-                                         | {f"t{i:04d}": -250.0 for i in range(25, 49)})]])
+        ["node", "west", "inflow", b64_map({f"t{i:04d}": -480.0 for i in range(1, 25)}
+                                         | {f"t{i:04d}": -250.0 for i in range(25, 49)}, "time")]])
     url, scen = make_db(tmp_path_factory, alt="b2b_boundary_drop", values=vals,
                         base_chain=["init", "west", "coal"], entities=TWO_PERIODS_ENTS)
     step = list(run(tmp_path_factory, url, scen).values())[-1]   # raises if hard-infeasible

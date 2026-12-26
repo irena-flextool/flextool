@@ -46,26 +46,22 @@ def _map(values: dict, kind: str = "map") -> list:
     return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, kind)
 
 
-def _array(values: list[str]) -> list:
-    return b64({"value_type": "str", "data": values}, "array")
-
-
 def solve_values(solve: str = SOLVE, periods: list[str] = PERIODS, years: list[float] = YEARS,
                  realized: list[str] | None = None, invest: list[str] | None = None,
                  mode: str = "single_solve") -> list:
     """The values of a solve ``solve`` (``solve_mode`` ``mode``) over ``periods`` (timeset 2day) representing
     ``years``."""
     out = [["solve", solve, "period_timeset", _map(dict.fromkeys(periods, "2day"))],
-           ["solve", solve, "realized_periods", _array(realized if realized is not None else periods)],
+           ["solve", solve, "realized_periods", b64(realized if realized is not None else periods)],
            ["solve", solve, "years_represented", _map(dict(zip(periods, years)))],
            ["solve", solve, "solve_mode", b64(mode, "str")]]
     if invest:
-        out.append(["solve", solve, "invest_periods", _array(invest)])
+        out.append(["solve", solve, "invest_periods", b64(invest)])
     return out
 
 
 def model_solves(solves: list[str]) -> list:
-    return ["model", "flexTool", "solves", _array(solves)]
+    return ["model", "flexTool", "solves", b64(solves)]
 
 
 def coal(life: float, method: str | None = None) -> list:

@@ -23,8 +23,10 @@ import pytest
 from flextool.engine.preprocess.params import _coarse
 from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import (FLEXTOOL_ROOT, axis_vocabulary, b64, b64_auto, build, last_stochastic, make_db,
-                                   record_roll_carry, replay_roll_carry, run, utf8, without_realization)
+from tests.engine._unit_db import (
+    FLEXTOOL_ROOT, axis_vocabulary, b64, build, last_stochastic, make_db, record_roll_carry, replay_roll_carry, run,
+    utf8, without_realization,
+)
 from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
@@ -716,7 +718,7 @@ STOCH = FIX / "stochastics.json"
 # add_stochastics: its net flow (the turbine's included) is tied between the forecasts over the committed steps.
 _UPPER_ENTITIES, _UPPER_VALUES = storage_rows("upper", unit_size_energy=3000.0, number_of_existing_storages=1.0,
                                               storage_start_end_method="fix_start", storage_state_start=0.5,
-                                              pack=b64_auto, described=True)
+                                              pack=b64, described=True)
 _STOCH_ENTITIES = [["group", "daily", None], ["group__node", ["daily", "hydro_reservoir"], None],
                    ["node", "upper", None], *_UPPER_ENTITIES, ["group__node", ["daily", "upper"], None],
                    ["unit", "upper_turbine", None], ["unit__inputNode", ["upper_turbine", "upper"], None],

@@ -20,13 +20,12 @@ Expected regions, by hand from those alternatives:
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "tests" / "fixtures" / "lh2_three_region.json"
@@ -38,18 +37,14 @@ class _ReachedBenders(Exception):
     """Raised by the stand-in driver: the regions are recorded, the solve itself is not needed."""
 
 
-def _packed(value: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str"]
-
-
 CASES = {
     "control": ([], ABC, []),
     "value_in_two_alternatives": (
-        [["group", "region_A", "decomposition_method", _packed("benders_regional"), SCENARIO]], ABC, []),
+        [["group", "region_A", "decomposition_method", b64("benders_regional"), SCENARIO]], ABC, []),
     "value_in_unused_alternative": (
-        [["group", "daily_group", "decomposition_method", _packed("benders_regional"), "wind"]], ABC, []),
+        [["group", "daily_group", "decomposition_method", b64("benders_regional"), "wind"]], ABC, []),
     "scenario_switches_region_off": (
-        [["group", "region_C", "decomposition_method", _packed("none"), SCENARIO]],
+        [["group", "region_C", "decomposition_method", b64("none"), SCENARIO]],
         ["region_A", "region_B"], ["battery_C", "elec_C", "h2_C", "lh2_C"]),
 }
 

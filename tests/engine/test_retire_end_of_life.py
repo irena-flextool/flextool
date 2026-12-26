@@ -15,6 +15,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._cohorts import in_service
+from tests.db_utils import b64_map
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, run, utf8, without_realization
 from tests.engine.test_chain_costs import (
     F_OPS,
@@ -117,14 +118,12 @@ SALVAGE = 200.0
 
 
 def _pins(period: str, mw: float) -> list:
-    from tests.engine.test_chain_costs import _period_map
-    return _period_map({d: (mw if d == period else 0.0) for d in PERIODS})
+    return b64_map({d: (mw if d == period else 0.0) for d in PERIODS})
 
 
 def _retire(mw: float = 100.0, period: str = "p2025", *, pinned: bool = True, entity: str = PLANT,
             cls: str = "unit", salvage: float = SALVAGE) -> list:
-    from tests.engine.test_chain_costs import _period_map
-    low = _pins(period, mw) if pinned else _period_map(dict.fromkeys(PERIODS, 0.0))
+    low = _pins(period, mw) if pinned else b64_map(dict.fromkeys(PERIODS, 0.0))
     return [[cls, entity, "invest_method", b64("retire_period", "str")],
             [cls, entity, "retire_min_period", low],
             [cls, entity, "retire_max_period", _pins(period, mw)],
@@ -222,9 +221,8 @@ def test_retired_capacity_stays_within_the_existing_capacity(tmp_path_factory) -
     existing capacity there, 200 MW (the p2030 and p2035 rows bind); the solve retires exactly 200 MW (before:
     no such row, and with availability 0 no capacity row held the retirement back)."""
     from tests.engine._unit_db import build
-    from tests.engine.test_chain_costs import _period_map
     existing = {"p2020": 500.0, "p2025": 500.0, "p2030": 200.0, "p2035": 200.0}
-    values = _retire(400.0, pinned=False) + [["unit", PLANT, "existing", _period_map(existing)],
+    values = _retire(400.0, pinned=False) + [["unit", PLANT, "existing", b64_map(existing)],
                                              ["unit", PLANT, "availability", b64(0.0, "float")]]
     step = _single(tmp_path_factory, "ret_limit", values)
     assert step.optimal
@@ -284,9 +282,8 @@ def test_minimum_total_retirement_above_what_the_window_allows_is_an_error(tmp_p
     """reinvest_automatic, ``existing`` 500 / 500 / 200 / 200 MW, retire_total with retire_min_total 300 MW: a
     retirement in any period counts until the end of the horizon, so at most min(…, 200, 200) = 200 MW can be
     retired (the largest existing capacity, 500 MW, is not the limit) — an error naming the entity."""
-    from tests.engine.test_chain_costs import _period_map
     existing = {"p2020": 500.0, "p2025": 500.0, "p2030": 200.0, "p2035": 200.0}
-    values = [["unit", PLANT, "existing", _period_map(existing)],
+    values = [["unit", PLANT, "existing", b64_map(existing)],
               ["unit", PLANT, "invest_method", b64("retire_total", "str")],
               ["unit", PLANT, "retire_min_total", b64(300.0, "float")],
               ["unit", PLANT, "retire_max_total", b64(1000.0, "float")],
@@ -416,8 +413,7 @@ def test_fan_retirement_ends_with_the_existing_capacity(tmp_path_factory, chain)
     p2040 branch carries a retirement and their capacity is 0 (before: the end of life was year 2, so the
     retirement and 50 MW stayed in p2040)."""
     from tests.engine._unit_db import build
-    from tests.engine.test_chain_costs import _period_map
-    pins = _period_map({"p2035": 50.0, "p2040": 0.0})
+    pins = b64_map({"p2035": 50.0, "p2040": 0.0})
     values = (_lifetime("reinvest_choice", 1.0, "wind")
               + [["unit", "wind", "invest_method", b64("retire_period", "str")],
                  ["unit", "wind", "retire_min_period", pins], ["unit", "wind", "retire_max_period", pins],
@@ -538,9 +534,9 @@ def test_fixed_cost_map_saving_of_a_chain_equals_the_single_solve(tmp_path_facto
     reported as *salvage economic* −100·S·1.04^−5 at p2025 and *salvage replaced* +100·a_x·Σ F_inv at the last
     period p2035 (the plant lives past the horizon; a reinvest_automatic plant is replaced at its end of life), in
     the cost tables' *salvage* line."""
-    from tests.engine.test_chain_costs import F_INV, _period_map
+    from tests.engine.test_chain_costs import F_INV
     fixed = {"p2020": 100.0, "p2025": 100.0, "p2030": 100.0, "p2035": 200.0}
-    values = _retire() + [["unit", PLANT, "fixed_cost", _period_map(fixed)]]
+    values = _retire() + [["unit", PLANT, "fixed_cost", b64_map(fixed)]]
     single = _results(tmp_path_factory, "ret_fcmap_single", values, _no_battery_invest(SINGLE))
     chain = _results(tmp_path_factory, "ret_fcmap_chain", values, _no_battery_invest(CHAIN))
     fixed_columns = ["fixed cost pre-existing", "fixed cost reduction of divestments"]
@@ -575,8 +571,7 @@ def test_fixed_cost_map_saving_of_a_chain_equals_the_single_solve(tmp_path_facto
 
 
 def _swap_values(retire_in: tuple[str, ...]) -> list:
-    from tests.engine.test_chain_costs import _period_map
-    retire_max = _period_map({d: (500.0 if d in retire_in else 0.0) for d in PERIODS})
+    retire_max = b64_map({d: (500.0 if d in retire_in else 0.0) for d in PERIODS})
     return [["unit", PLANT, "invest_method", b64("invest_retire_period", "str")],
             ["unit", PLANT, "invest_max_period", b64(500.0, "float")],
             ["unit", PLANT, "retire_max_period", retire_max],
@@ -669,10 +664,9 @@ def test_retirement_option_without_existing_capacity_warns_once_per_run(tmp_path
 def test_lifetime_constant_equals_map(tmp_path_factory, kind) -> None:
     """lifetime_technical and payback_time 15 as constants and as the period maps {p2020 … p2035: 15}: the same
     solves (objective and retirement in every solve; the end of life counts from the run's first period in both)."""
-    from tests.engine.test_chain_costs import _period_map
     chain = _no_battery_invest(SINGLE if kind == "single" else CHAIN)
     outcomes = []
-    for shape, life in (("const", b64(15.0, "float")), ("map", _period_map(dict.fromkeys(PERIODS, 15.0)))):
+    for shape, life in (("const", b64(15.0, "float")), ("map", b64_map(dict.fromkeys(PERIODS, 15.0)))):
         values = ([["unit", PLANT, "lifetime_technical", life], ["unit", PLANT, "payback_time", life],
                    ["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")]] + _retire())
         url, scen = make_db(tmp_path_factory, alt=f"life_{shape}_{kind}", values=values, base_chain=chain)

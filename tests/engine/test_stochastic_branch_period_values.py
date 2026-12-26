@@ -27,6 +27,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, last_stochastic, make_db, run, utf8
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -52,21 +53,11 @@ def _strict_autoscale(monkeypatch):
 # Value / database helpers
 
 
-def pmap(values: dict) -> list:
-    """1-d period map."""
-    return b64({"index_type": "str", "index_name": "period",
-                "data": [[d, v] for d, v in values.items()]}, "map")
-
-
 def ptmap(per: dict) -> list:
     """2-d map period -> time -> value."""
     return b64({"index_type": "str", "index_name": "period", "data": [
         [d, {"type": "map", "index_type": "str", "index_name": "time",
              "data": [[t, v] for t, v in tv.items()]}] for d, tv in per.items()]}, "map")
-
-
-def tmap(tv: dict) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in tv.items()]}, "map")
 
 
 def scalar(v: float) -> list:
@@ -154,7 +145,7 @@ def _periods_of(frame, **keys) -> set[str]:
 
 def _values_2day(as_map: bool) -> list:
     def v(x):
-        return pmap({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else scalar(x)
 
     gas_avail = ptmap({ANCHOR: {t: 0.7 for t in T48}}) if as_map else scalar(0.7)
     return [
@@ -264,7 +255,7 @@ def curves_2day(tmp_path_factory):
 @pytest.fixture(scope="module")
 def curves_2day_ref(tmp_path_factory):
     return _steps(tmp_path_factory, "c6_curves_ref", [
-        ["profile", "wind", "profile", tmap(WIND_CURVE)],
+        ["profile", "wind", "profile", b64_map(WIND_CURVE, "time")],
     ])
 
 
@@ -282,7 +273,7 @@ def test_period_curves_equal_time_curves(curves_2day, curves_2day_ref) -> None:
 
 @pytest.fixture(scope="module")
 def profile_1d_2day(tmp_path_factory):
-    return _steps(tmp_path_factory, "c6_prof1d", [["profile", "wind", "profile", pmap({ANCHOR: 0.35})]])
+    return _steps(tmp_path_factory, "c6_prof1d", [["profile", "wind", "profile", b64_map({ANCHOR: 0.35})]])
 
 
 def test_profile_1d_period_map_reaches_branches(profile_1d_2day) -> None:
@@ -304,7 +295,7 @@ def test_profile_1d_period_map_reaches_branches(profile_1d_2day) -> None:
 
 def _values_existing_fixed_cost(as_map: bool) -> list:
     def v(x):
-        return pmap({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else scalar(x)
 
     return [
         ["unit", "coal_plant", "existing", v(1500.0)],
@@ -366,12 +357,12 @@ def _values_two_p(expand_branches: bool) -> list:
         return out
 
     return [
-        ["unit", "thermal", "efficiency", pmap(m({"p2035": 0.5, "p2040": 0.25}))],
+        ["unit", "thermal", "efficiency", b64_map(m({"p2035": 0.5, "p2040": 0.25}))],
         ["unit", "thermal", "startup_method", b64("linear", "str")],
-        ["unit", "thermal", "min_load", pmap(m({"p2035": 0.2, "p2040": 0.3}))],
-        ["unit", "thermal", "startup_cost", pmap(m({"p2035": 7.0, "p2040": 9.0}))],
-        ["unit__outputNode", ["thermal", "city"], "other_operational_cost", pmap(m({"p2035": 40.0, "p2040": 60.0}))],
-        ["node", "city", "penalty_up", pmap(m({"p2035": 8000.0, "p2040": 9000.0}))],
+        ["unit", "thermal", "min_load", b64_map(m({"p2035": 0.2, "p2040": 0.3}))],
+        ["unit", "thermal", "startup_cost", b64_map(m({"p2035": 7.0, "p2040": 9.0}))],
+        ["unit__outputNode", ["thermal", "city"], "other_operational_cost", b64_map(m({"p2035": 40.0, "p2040": 60.0}))],
+        ["node", "city", "penalty_up", b64_map(m({"p2035": 8000.0, "p2040": 9000.0}))],
         ["unit", "thermal", "availability",
          ptmap(m({"p2035": {t: 0.9 for t in T6[:3]}, "p2040": {t: 0.8 for t in T6[3:]}}))],
     ]
@@ -405,10 +396,10 @@ def test_period_maps_two_anchors(two_p_maps, two_p_full) -> None:
 @pytest.fixture(scope="module")
 def two_p_native(tmp_path_factory):
     return _steps(tmp_path_factory, "c6_2p_native", [
-        ["unit", "thermal", "efficiency", pmap({"p2035": 0.5, "p2035_high": 0.8, "p2040": 0.25})],
+        ["unit", "thermal", "efficiency", b64_map({"p2035": 0.5, "p2035_high": 0.8, "p2040": 0.25})],
         ["unit", "thermal", "startup_method", b64("linear", "str")],
         ["unit", "thermal", "min_load", scalar(0.2)],
-        ["unit", "thermal", "startup_cost", pmap({"p2035": 7.0, "p2035_high": 0.0, "p2040": 9.0})],
+        ["unit", "thermal", "startup_cost", b64_map({"p2035": 7.0, "p2035_high": 0.0, "p2040": 9.0})],
     ], fixture_json=TWO_PERIOD_JSON, scenario="stoch")
 
 
@@ -435,7 +426,7 @@ CHAIN_ROLL_SCENARIO = "1_week_rolling_wind"
 
 def _values_roll(as_map: bool) -> list:
     def v(x):
-        return pmap({ANCHOR: x}) if as_map else scalar(x)
+        return b64_map({ANCHOR: x}) if as_map else scalar(x)
 
     return [
         ["unit", "coal_plant", "startup_method", b64("linear", "str")],
@@ -463,7 +454,7 @@ def test_rolling_period_maps_equal_scalars(tmp_path_factory) -> None:
 
 def test_rolling_profile_period_map_equals_scalar(tmp_path_factory) -> None:
     def values(as_map: bool) -> list:
-        return [["profile", "wind", "profile", pmap({ANCHOR: 0.35}) if as_map else scalar(0.35)]]
+        return [["profile", "wind", "profile", b64_map({ANCHOR: 0.35}) if as_map else scalar(0.35)]]
 
     maps = _steps(tmp_path_factory, "c8_roll_profile_map", values(True), scenario=CHAIN_ROLL_SCENARIO)
     scalars = _steps(tmp_path_factory, "c8_roll_profile_scalar", values(False), scenario=CHAIN_ROLL_SCENARIO)
@@ -490,7 +481,7 @@ GROUP_CAP = 15.0
 def _recourse_steps(tmp_path_factory, alt: str, expand_branches: bool) -> dict:
     def v(x):
         periods = [p for a, brs in TWO_P_BRANCHES.items() for p in ((a, *brs) if expand_branches else (a,))]
-        return pmap({p: x for p in periods})
+        return b64_map({p: x for p in periods})
 
     values = RECOURSE_INVEST + [
         ["unit", "peaker", "invest_max_period", v(PEAKER_CAP)],

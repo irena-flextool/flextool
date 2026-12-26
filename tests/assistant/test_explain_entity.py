@@ -22,7 +22,7 @@ from flextool.assistant.results import _entity
 
 from tests.assistant.conftest import FIXTURES, fail_with, make_project, record_run, succeed
 from tests.assistant.results_tables import succeed_writing, write_result
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 PERIODS3 = ["p2020", "p2025", "p2030"]
 NAN = np.nan
@@ -505,13 +505,13 @@ def test_max_rows_caps_each_block(ectx) -> None:
 def uom_explain_ctx(tmp_path_factory):
     from flextool.lean_parquet import write_lean_parquet
     from flextool.process_outputs._output_meta import UnitContext, derive_column_meta
-    from tests.assistant.test_unit_of_measure_tools import SCENARIO, _b64  # noqa: F401 — the uom scenario
+    from tests.assistant.test_unit_of_measure_tools import SCENARIO
 
 
     root = tmp_path_factory.mktemp("uom_explain")
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data["alternatives"].append(["uom", "water in m3"])
-    data["parameter_values"].append(["node", "water", "unit_of_measure", _b64("m3"), "uom"])
+    data["parameter_values"].append(["node", "water", "unit_of_measure", b64("m3"), "uom"])
     base = [sa for sa in data["scenario_alternatives"] if sa[0] == "desal_water_storage"]
     chain = [[SCENARIO, alt, before] for _s, alt, before in base]
     chain[-1][2] = "uom"

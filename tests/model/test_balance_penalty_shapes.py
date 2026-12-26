@@ -36,26 +36,11 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import TIMESTEPS, RunCache, b64, make_db, utf8
 from tests.model._weekly_rolling import (
-    BRANCH_PERIODS,
-    BRANCHES,
-    FIXTURES,
-    NESTED_CHAIN,
-    NESTED_PERIODS,
-    NO_CHILD_SOLVES,
-    PERIOD as ANCHOR,
-    STOCHASTICS_JSON,
-    T168,
-    TESTS_JSON,
-    THREE_ROLLS,
-    frame as _frame,
-    pmap,
-    ptmap,
-    scalar,
-    scenario_chain,
-    stoch_map,
-    tmap,
+    BRANCH_PERIODS, BRANCHES, FIXTURES, NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES, PERIOD as ANCHOR,
+    STOCHASTICS_JSON, T168, TESTS_JSON, THREE_ROLLS, frame as _frame, ptmap, scalar, scenario_chain, stoch_map,
 )
 
 TWO_PERIOD_JSON = FIXTURES / "stoch_two_period.json"
@@ -136,7 +121,7 @@ def test_det_map_keeps_other_nodes_penalties(tmp_path_factory) -> None:
 
     Before the fix west and north lost their rows and the objective collapsed to 0.
     """
-    steps = _det(tmp_path_factory, pmap({"p2020": 7000.0}))
+    steps = _det(tmp_path_factory, b64_map({"p2020": 7000.0}))
     ref = _det(tmp_path_factory, scalar(7000.0))
     want = {"east": 7000.0, "north": 1000.0, "west": 900.0}
     _assert_dense(_last(steps), "p_penalty_up", want, lambda n, d, t: want[n])
@@ -161,7 +146,7 @@ def test_stoch_map_default_for_nodes_without_value(tmp_path_factory) -> None:
     """Period maps keyed by the anchor on ``demand_node``: the branch periods inherit them, ``hydro_reservoir``
     (no value) gets the default, ``downriver``'s explicit ``penalty_down = 0`` stays 0 (not the default).
     """
-    steps = _stoch(tmp_path_factory, pmap({ANCHOR: 6000.0}), pmap({ANCHOR: 4000.0}))
+    steps = _stoch(tmp_path_factory, b64_map({ANCHOR: 6000.0}), b64_map({ANCHOR: 4000.0}))
     ref = _stoch(tmp_path_factory, scalar(6000.0), scalar(4000.0))
     step = _last(steps)
     up = {"demand_node": 6000.0, "downriver": DEFAULT, "hydro_reservoir": DEFAULT}
@@ -179,11 +164,11 @@ def test_time_and_period_time_maps(tmp_path_factory) -> None:
     """A time map and a period × time map on ``demand_node``: its per-step values on every period, the default
     for the others; a constant time map equals the scalar."""
     curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T48)}
-    for value in (tmap(curve), ptmap({ANCHOR: curve})):
+    for value in (b64_map(curve, "time"), ptmap({ANCHOR: curve})):
         step = _last(_stoch(tmp_path_factory, value))
         _assert_dense(step, "p_penalty_up", STOCH_NODES,
                       lambda n, d, t: curve[t] if n == "demand_node" else DEFAULT)
-    const = _stoch(tmp_path_factory, tmap({t: 6000.0 for t in T48}))
+    const = _stoch(tmp_path_factory, b64_map({t: 6000.0 for t in T48}, "time"))
     ref = _stoch(tmp_path_factory, scalar(6000.0))
     assert _cells(_last(const), "p_penalty_up") == _cells(_last(ref), "p_penalty_up")
     assert _rel(_obj(const), _obj(ref)) < 1e-9
@@ -191,8 +176,8 @@ def test_time_and_period_time_maps(tmp_path_factory) -> None:
 
 def test_silent_label_map(tmp_path_factory) -> None:
     """A period map without ``index_name`` (Spine's silent ``x``) reads like the labelled one."""
-    silent = _stoch(tmp_path_factory, pmap({ANCHOR: 6000.0}, index_name=None))
-    labelled = _stoch(tmp_path_factory, pmap({ANCHOR: 6000.0}))
+    silent = _stoch(tmp_path_factory, b64_map({ANCHOR: 6000.0}, index_name=None))
+    labelled = _stoch(tmp_path_factory, b64_map({ANCHOR: 6000.0}))
     _assert_dense(_last(silent), "p_penalty_up", STOCH_NODES,
                   lambda n, d, t: 6000.0 if n == "demand_node" else DEFAULT)
     assert _cells(_last(silent), "p_penalty_up") == _cells(_last(labelled), "p_penalty_up")
@@ -203,7 +188,7 @@ def test_partial_period_map_gets_default(tmp_path_factory) -> None:
     """``city.penalty_up = {p2035: 8000}``: the branches of p2035 8000, the branches of p2040 the default (the
     period labels p2035 / p2040 have no dispatch)."""
     step = _last(_run(tmp_path_factory, TWO_PERIOD_JSON, "stoch",
-                      [["node", "city", "penalty_up", pmap({"p2035": 8000.0})]]))
+                      [["node", "city", "penalty_up", b64_map({"p2035": 8000.0})]]))
     periods = {d for d, _t in _dt(step)}
     assert periods == {"p2035_high", "p2035_low", "p2040_high", "p2040_low"}
     _assert_dense(step, "p_penalty_up", ("city",),
@@ -214,7 +199,7 @@ def test_map_next_to_penalty_method_off(tmp_path_factory) -> None:
     """``hydro_reservoir.penalty_method = off`` next to a map on ``demand_node``: no slack for the off node, and
     the same solve as with the scalar."""
     off = [["node", "hydro_reservoir", "penalty_method", b64("off", "str")]]
-    steps = _stoch(tmp_path_factory, pmap({ANCHOR: 6000.0}), extra=off)
+    steps = _stoch(tmp_path_factory, b64_map({ANCHOR: 6000.0}), extra=off)
     ref = _stoch(tmp_path_factory, scalar(6000.0), extra=off)
     for name in ("vq_state_up", "vq_state_down"):
         sol = utf8(_last(steps).solution.value(name))
@@ -295,7 +280,7 @@ def time_map_rolls(tmp_path_factory):
     """The rolls with a time map of ``demand_node.penalty_up`` and the resolves of the run (:func:`_count_resolves`)."""
     with pytest.MonkeyPatch.context() as patch:
         calls = _count_resolves(patch)
-        return _rolls(_roll(tmp_path_factory, tmap(WEEK_CURVE))), list(calls)
+        return _rolls(_roll(tmp_path_factory, b64_map(WEEK_CURVE, "time"))), list(calls)
 
 
 def test_rolling_reads_penalty_values_once_per_run(time_map_rolls) -> None:
@@ -312,7 +297,7 @@ def test_rolling_time_and_period_time_maps(tmp_path_factory, time_map_rolls) -> 
         for step in rolls:
             _assert_dense(step, "p_penalty_up", STOCH_NODES,
                           lambda n, d, t: curve[t] if n == "demand_node" else DEFAULT)
-    for step in _rolls(_roll(tmp_path_factory, pmap({ANCHOR: 6000.0}))):
+    for step in _rolls(_roll(tmp_path_factory, b64_map({ANCHOR: 6000.0}))):
         _assert_dense(step, "p_penalty_up", STOCH_NODES,
                       lambda n, d, t: 6000.0 if n == "demand_node" else DEFAULT)
 
@@ -342,7 +327,7 @@ def test_realization_stage_covers_every_node(tmp_path_factory) -> None:
     the fixture's timeline."""
     curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T72)}
     steps = _run(tmp_path_factory, SEPARATE_DISPATCH_JSON, "rolling_separate_dispatch",
-                 [["node", "demand_node", "penalty_up", tmap(curve)]])
+                 [["node", "demand_node", "penalty_up", b64_map(curve, "time")]])
     dispatch = [k for k in steps if k.startswith("1week_rolling_dispatch_roll_")]
     assert dispatch, f"no realization stage rolls in {list(steps)}"
     for step in steps.values():
@@ -371,7 +356,7 @@ def test_no_roll_reuses_an_lp_with_other_penalties(tmp_path_factory) -> None:
     stale LP: every roll has the penalties of its own steps."""
     varying = {t: (5.0 + 0.1 * i) if i % 2 else 5000.0 for i, t in enumerate(TIMESTEPS)}
     steps, _work_folder, _scenario = _RUNS.get(
-        tmp_path_factory, alt="warm", values=WARM_VALUES + [["node", "west", "penalty_up", tmap(varying)]],
+        tmp_path_factory, alt="warm", values=WARM_VALUES + [["node", "west", "penalty_up", b64_map(varying, "time")]],
         base_chain=["init", "west", "coal_chp", "heat"])
     assert len(steps) >= 3 and all("_roll_" in k for k in steps), list(steps)
     assert any(float(utf8(step.solution.value("vq_state_up"))["value"].sum()) > 0 for step in steps.values()), (
@@ -393,7 +378,7 @@ def test_nested_period_values_per_subsolve(tmp_path_factory, monkeypatch, label)
     from tests.engine._unit_db import run
 
     calls = _count_resolves(monkeypatch)
-    values = [["node", "west", "penalty_up", pmap(NESTED_PENALTIES, index_name=label)],
+    values = [["node", "west", "penalty_up", b64_map(NESTED_PENALTIES, index_name=label)],
               NO_CHILD_SOLVES]
     url, scen = make_db(tmp_path_factory, alt=f"c9_nested_{label}", values=values, base_chain=NESTED_CHAIN,
                         fixture_json=TESTS_JSON)
@@ -416,7 +401,7 @@ def test_nested_period_values_per_subsolve(tmp_path_factory, monkeypatch, label)
 def test_rolling_silent_time_map(tmp_path_factory) -> None:
     """A silent-label time map of ``demand_node.penalty_up`` (probed per roll, not memoised) reaches all rolls
     densely: the curve for demand_node, the default for the other balance nodes."""
-    for step in _rolls(_roll(tmp_path_factory, pmap(WEEK_CURVE, index_name=None))):
+    for step in _rolls(_roll(tmp_path_factory, b64_map(WEEK_CURVE, index_name=None))):
         _assert_dense(step, "p_penalty_up", STOCH_NODES,
                       lambda n, d, t: WEEK_CURVE[t] if n == "demand_node" else DEFAULT)
 

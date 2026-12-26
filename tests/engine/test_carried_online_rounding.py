@@ -26,8 +26,9 @@ import pytest
 
 from flextool.engine.output._coarse_flows import var_is_integer
 from flextool.engine.preprocess.flex_data import round_whole_unit_events, snap_carried_online
+from tests.db_utils import b64
 from tests.engine._unit_db import utf8
-from tests.engine.online.test_online_free_first_step import ROLLS, _enc, _reporter, _run_rolling
+from tests.engine.online.test_online_free_first_step import ROLLS, _reporter, _run_rolling
 
 UNITS = ("coal_plant", "gas_plant")
 
@@ -128,13 +129,13 @@ def _with_ramp(startup: str):
         data = base(data)
         for r in data["parameter_values"]:
             if r[0] == "unit" and r[2] in ("min_uptime", "min_downtime"):
-                r[3] = _enc(23.0, "float")
+                r[3] = b64(23.0, "float")
         for unit in UNITS:
             arc = [unit, "demand_node"]
             data["parameter_values"] += [
-                ["unit__outputNode", arc, "ramp_method", _enc("ramp_limit", "str"), "system"],
-                ["unit__outputNode", arc, "ramp_speed_up", _enc(1.0, "float"), "system"],
-                ["unit__outputNode", arc, "ramp_speed_down", _enc(1.0, "float"), "system"]]
+                ["unit__outputNode", arc, "ramp_method", b64("ramp_limit", "str"), "system"],
+                ["unit__outputNode", arc, "ramp_speed_up", b64(1.0, "float"), "system"],
+                ["unit__outputNode", arc, "ramp_speed_down", b64(1.0, "float"), "system"]]
         return data
     return patch
 
@@ -219,7 +220,7 @@ def _without_gas(data: dict) -> dict:
     data = _reporter("linear")(data)
     for r in data["parameter_values"]:
         if r[0] == "unit" and r[1] == "gas_plant" and r[2] == "existing":
-            r[3] = _enc(0.0, "float")
+            r[3] = b64(0.0, "float")
     return data
 
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine._unit_db import utf8
 
@@ -42,7 +43,7 @@ def _strict_autoscale(monkeypatch):
 
 def _branch_map(prices: dict[str, float]) -> list:
     """The stochastic-time value ``branch → analysis_time t01 → time`` (labelled)."""
-    return scm.pack(scm.pmap([(b, scm.nested([("t01", scm.nested([(t, v) for t in STEPS], index_name="time"))],
+    return b64(scm.pmap([(b, scm.nested([("t01", scm.nested([(t, v) for t in STEPS], index_name="time"))],
                                              index_name="analysis_time"))
                               for b, v in prices.items()], index_name="branch"), "map")
 
@@ -55,7 +56,7 @@ def _spec(*, stochastic: bool = True, grouped: bool = True, realized: bool = Tru
     ``include_stochastics``.  *realized*: the branch ``real`` is marked realized: yes (else it is left out)."""
     from flextool.update_flextool.fixture_schema import schema_sections
 
-    pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+    pmap, nested = scm.pmap, scm.nested
     prices = dict(PRICE if prices is None else prices)
     if not realized:
         prices.pop("real", None)
@@ -76,38 +77,38 @@ def _spec(*, stochastic: bool = True, grouped: bool = True, realized: bool = Tru
     spec["entity_alternatives"] = [["node", ["elec"], "init", True], ["node", ["fuel_node"], "init", True],
                                    ["unit", ["gen"], "init", True]]
     pv = [
-        ["model", "flextool", "solves", scm.array(["st"]), "init"],
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
+        ["model", "flextool", "solves", b64(["st"]), "init"],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
          "init"],
-        ["timeset", "ts", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts", "timeset_duration", pack(pmap([("t01", 4.0)], index_name="time"), "map"), "init"],
-        ["node", "elec", "node_type", pack("balance", "str"), "init"],
-        ["node", "elec", "penalty_up", pack(10000.0, "float"), "init"],
-        ["node", "elec", "penalty_down", pack(10000.0, "float"), "init"],
-        ["node", "elec", "inflow", pack(-100.0, "float"), "init"],
-        ["node", "fuel_node", "node_type", pack("commodity", "str"), "init"],
-        ["unit", "gen", "efficiency", pack(0.5, "float"), "init"],
-        ["unit", "gen", "existing", pack(200.0, "float"), "init"],
-        ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
-        ["solve", "st", "solve_mode", pack("single_solve", "str"), "init"],
-        ["solve", "st", "period_timeset", pack(pmap([("p1", "ts")], index_name="period"), "map"), "init"],
-        ["solve", "st", "realized_periods", scm.array(["p1"]), "init"],
-        ["solve", "st", "years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map"), "init"],
+        ["timeset", "ts", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts", "timeset_duration", b64(pmap([("t01", 4.0)], index_name="time"), "map"), "init"],
+        ["node", "elec", "node_type", b64("balance", "str"), "init"],
+        ["node", "elec", "penalty_up", b64(10000.0, "float"), "init"],
+        ["node", "elec", "penalty_down", b64(10000.0, "float"), "init"],
+        ["node", "elec", "inflow", b64(-100.0, "float"), "init"],
+        ["node", "fuel_node", "node_type", b64("commodity", "str"), "init"],
+        ["unit", "gen", "efficiency", b64(0.5, "float"), "init"],
+        ["unit", "gen", "existing", b64(200.0, "float"), "init"],
+        ["group", "sg", "include_stochastics", b64("yes", "str"), "init"],
+        ["solve", "st", "solve_mode", b64("single_solve", "str"), "init"],
+        ["solve", "st", "period_timeset", b64(pmap([("p1", "ts")], index_name="period"), "map"), "init"],
+        ["solve", "st", "realized_periods", b64(["p1"]), "init"],
+        ["solve", "st", "years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map"), "init"],
     ]
     if stochastic:
         rows = [(b, w, "no") for b, w in (("high", 1.0), ("low", 3.0))]
         if realized:
             rows.append(("real", 0.0, "yes"))
         fan = pmap([("p1", nested([(b, nested([("t01", nested([(yes, w)]))])) for b, w, yes in rows]))])
-        pv += [["solve", "st", "stochastic_branches", pack(fan, "map"), "init"],
-               ["solve", "st", "dispatch_realization_method", pack("within_solve", "str"), "init"]]
+        pv += [["solve", "st", "stochastic_branches", b64(fan, "map"), "init"],
+               ["solve", "st", "dispatch_realization_method", b64("within_solve", "str"), "init"]]
         if as_cost:
             pv.append(["unit__inputNode", ["gen", "fuel_node"], "other_operational_cost", _branch_map(prices),
                        "init"])
         else:
             pv.append(["commodity", "fuel", "price", _branch_map(prices), "init"])
     else:
-        pv.append(["commodity", "fuel", "price", pack(plain_price, "float"), "init"])
+        pv.append(["commodity", "fuel", "price", b64(plain_price, "float"), "init"])
     spec["parameter_values"] = pv
     return spec
 

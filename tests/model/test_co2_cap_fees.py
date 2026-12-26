@@ -36,11 +36,11 @@ import pytest
 
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 from tests.engine import _solve_copy_models as scm
 from tests.engine._unit_db import utf8
 
-pack, pmap, array = scm.pack, scm.pmap, scm.array
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 2190.0
@@ -52,7 +52,7 @@ def _strict_autoscale(monkeypatch) -> None:
 
 
 def scalar(v: float) -> list:
-    return pack(float(v), "float")
+    return b64(float(v), "float")
 
 
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
@@ -60,7 +60,7 @@ def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     for name, price, qty in tiers:
         leaf = [["price", price]] + ([["quantity", qty]] if qty is not None else [])
         data.append([name, {"type": "map", "index_type": "str", "data": leaf}])
-    return pack({"index_type": "str", "index_name": "tier", "data": data}, "map")
+    return b64({"index_type": "str", "index_name": "tier", "data": data}, "map")
 
 
 def _spec(*, caps: list, coal_price=10.0, rolling: bool = False, nested: bool = False) -> dict:
@@ -85,38 +85,38 @@ def _spec(*, caps: list, coal_price=10.0, rolling: bool = False, nested: bool = 
             *(["solve", s, None] for s in solves)]
     active = [("node", "elec"), ("node", "coal_n"), ("unit", "clean"), ("unit", "coal_u")]
     price = (scalar(coal_price) if isinstance(coal_price, float)
-             else pack(pmap(list(zip(STEPS, coal_price)), index_name="time"), "map"))
+             else b64(pmap(list(zip(STEPS, coal_price)), index_name="time"), "map"))
     values = [
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
          "init"],
-        ["timeset", "ts", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts", "timeset_duration", pack(pmap([("t01", 4.0)], index_name="time"), "map"), "init"],
-        ["node", "elec", "node_type", pack("balance", "str"), "init"],
+        ["timeset", "ts", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts", "timeset_duration", b64(pmap([("t01", 4.0)], index_name="time"), "map"), "init"],
+        ["node", "elec", "node_type", b64("balance", "str"), "init"],
         ["node", "elec", "inflow", scalar(-1.0), "init"],
         ["node", "elec", "penalty_up", scalar(10000.0), "init"],
         ["node", "elec", "penalty_down", scalar(10000.0), "init"],
-        ["node", "coal_n", "node_type", pack("commodity", "str"), "init"],
+        ["node", "coal_n", "node_type", b64("commodity", "str"), "init"],
         ["commodity", "coal", "price", price, "init"],
         ["commodity", "coal", "co2_content", scalar(1.0), "init"],
         *(["unit", u, par, scalar(v), "init"] for u in ("clean", "coal_u")
           for par, v in (("existing", 10.0), ("efficiency", 1.0))),
         ["unit__outputNode", ["clean", "elec"], "other_operational_cost", scalar(40.0), "init"],
-        ["group", "co2g", "co2_method", pack(method, "str"), "init"],
+        ["group", "co2g", "co2_method", b64(method, "str"), "init"],
         *(["group", "co2g", par, val, "init"] for par, val in caps),
-        ["model", "flextool", "solves", array(solves[:1]), "init"],
+        ["model", "flextool", "solves", b64(solves[:1]), "init"],
     ]
     for solve in solves:
         roll = solve == "st" and (rolling or nested)
         values += [["solve", solve, par, val, "init"] for par, val in (
-            ("solve_mode", pack("rolling_window" if roll else "single_solve", "str")),
-            ("period_timeset", pack(pmap([("p1", "ts")], index_name="period"), "map")),
-            ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")),
-            *((("realized_periods", array(["p1"])),) if solve == "st" else ()),
+            ("solve_mode", b64("rolling_window" if roll else "single_solve", "str")),
+            ("period_timeset", b64(pmap([("p1", "ts")], index_name="period"), "map")),
+            ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
+            *((("realized_periods", b64(["p1"])),) if solve == "st" else ()),
             *((("rolling_solve_jump", scalar(1.0)), ("rolling_solve_horizon", scalar(2.0))) if roll else ()))]
     if nested:
-        values += [["solve", "up", "contains_solves", array(["st"]), "init"],
-                   ["solve", "up", "plans_to_lower_solve_periods", array(["p1"]), "init"],
-                   ["group", "co2g", "co2_max_nested_method", pack("cap_from_upper_level", "str"), "init"]]
+        values += [["solve", "up", "contains_solves", b64(["st"]), "init"],
+                   ["solve", "up", "plans_to_lower_solve_periods", b64(["p1"]), "init"],
+                   ["group", "co2g", "co2_max_nested_method", b64("cap_from_upper_level", "str"), "init"]]
     spec["entities"] = ents
     spec["entity_alternatives"] = [[c, [n], "init", True] for c, n in active]
     spec["parameter_values"] = values
@@ -318,7 +318,7 @@ def test_nested_lower_solve_follows_a_plan_that_paid_the_fee(tmp_path):
 def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
     from tests.model.test_user_constraint_fees import _lp
 
-    other = {"period": pack(pmap([("p1", 20.0)], index_name="period"), "map"),
+    other = {"period": b64(pmap([("p1", 20.0)], index_name="period"), "map"),
              "one_tier_ladder": ladder([("1", 20.0, None)])}[shape]
     for rolling in (False, True):
         ref = _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(20.0))], rolling=rolling),
@@ -335,7 +335,7 @@ def test_period_map_and_one_tier_ladder_equal_the_constant(tmp_path, shape):
 def test_time_series_fee_is_an_error(tmp_path):
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    fee = pack(pmap([(t, 20.0) for t in STEPS], index_name="time"), "map")
+    fee = b64(pmap([(t, 20.0) for t in STEPS], index_name="time"), "map")
     with pytest.raises(FlexToolConfigError, match="cannot vary over time"):
         _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", fee)]), tmp_path)
 
@@ -359,9 +359,9 @@ def test_fee_zero_warns(tmp_path, coded_log):
 def _per_period(shape: str, period: str) -> list:
     """Fee 20 under one period key: a period map, or a one-tier ladder period -> tier -> price."""
     if shape == "period":
-        return pack(pmap([(period, 20.0)], index_name="period"), "map")
+        return b64(pmap([(period, 20.0)], index_name="period"), "map")
     tier = {"type": "map", "index_type": "str", "data": [["price", 20.0]]}
-    return pack({"index_type": "str", "index_name": "period", "data": [
+    return b64({"index_type": "str", "index_name": "period", "data": [
         [period, {"type": "map", "index_type": "str", "index_name": "tier", "data": [["1", tier]]}]]}, "map")
 
 
@@ -374,7 +374,7 @@ def test_per_period_fee_without_the_solve_period_has_no_fee_there(tmp_path, shap
 
     def spec(caps):
         s = _spec(caps=caps)
-        s["parameter_values"].append(["model", "flextool", "periods_available", array(["p0", "p1"]), "init"])
+        s["parameter_values"].append(["model", "flextool", "periods_available", b64(["p0", "p1"]), "init"])
         return s
 
     hard = _run(spec([PERIOD_CAP]), tmp_path / "hard")
@@ -426,15 +426,15 @@ def _chain_two_periods(spec: dict) -> dict:
         ["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_a", None], ["timeset", "ts_b", None]]
     values = [v for v in spec["parameter_values"] if v[0] != "solve" and not (v[0] == "model" and v[2] == "solves")]
     for name, start in (("ts_a", "t01"), ("ts_b", "t03")):
-        values += [["timeset", name, "timeline", pack("tl", "str"), "init"],
-                   ["timeset", name, "timeset_duration", pack(pmap([(start, 2.0)], index_name="time"), "map"), "init"]]
+        values += [["timeset", name, "timeline", b64("tl", "str"), "init"],
+                   ["timeset", name, "timeset_duration", b64(pmap([(start, 2.0)], index_name="time"), "map"), "init"]]
     for solve, period in (("s1", "p1"), ("s2", "p2")):
         values += [["solve", solve, par, val, "init"] for par, val in (
-            ("solve_mode", pack("single_solve", "str")),
-            ("period_timeset", pack(pmap([("p1", "ts_a"), ("p2", "ts_b")], index_name="period"), "map")),
-            ("realized_periods", array([period])),
-            ("years_represented", pack(pmap([("p1", 1.0), ("p2", 1.0)], index_name="period"), "map")))]
-    values.append(["model", "flextool", "solves", array(["s1", "s2"]), "init"])
+            ("solve_mode", b64("single_solve", "str")),
+            ("period_timeset", b64(pmap([("p1", "ts_a"), ("p2", "ts_b")], index_name="period"), "map")),
+            ("realized_periods", b64([period])),
+            ("years_represented", b64(pmap([("p1", 1.0), ("p2", 1.0)], index_name="period"), "map")))]
+    values.append(["model", "flextool", "solves", b64(["s1", "s2"]), "init"])
     spec["parameter_values"] = values
     return spec
 
@@ -505,12 +505,12 @@ def stoch_runs(tmp_path_factory) -> dict:
     import json
 
     from flextool.engine import run_chain_from_db
-    from tests.test_stochastic_co2_total_price import _b64, _fixture
+    from tests.test_stochastic_co2_total_price import _fixture
 
     tmp = tmp_path_factory.mktemp("pld_co2_stoch")
     path = _fixture(tmp)
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["parameter_values"].append(["group", "co2g", "fee_above_co2_max_total", _b64(40.0, "float"), "co2"])
+    data["parameter_values"].append(["group", "co2g", "fee_above_co2_max_total", b64(40.0, "float"), "co2"])
     url = new_db(tmp / "stoch_co2_fee.sqlite", data)
     return {scen: run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"pld_{scen}"),
                                     keep_solutions=True)
@@ -547,15 +547,15 @@ def _chain_split_period(spec: dict) -> dict:
         ["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_a", None], ["timeset", "ts_b", None]]
     values = [v for v in spec["parameter_values"] if v[0] != "solve" and not (v[0] == "model" and v[2] == "solves")]
     for name, start in (("ts_a", "t01"), ("ts_b", "t03")):
-        values += [["timeset", name, "timeline", pack("tl", "str"), "init"],
-                   ["timeset", name, "timeset_duration", pack(pmap([(start, 2.0)], index_name="time"), "map"), "init"]]
+        values += [["timeset", name, "timeline", b64("tl", "str"), "init"],
+                   ["timeset", name, "timeset_duration", b64(pmap([(start, 2.0)], index_name="time"), "map"), "init"]]
     for solve, timeset in (("s1", "ts_a"), ("s2", "ts_b")):
         values += [["solve", solve, par, val, "init"] for par, val in (
-            ("solve_mode", pack("single_solve", "str")),
-            ("period_timeset", pack(pmap([("p1", timeset)], index_name="period"), "map")),
-            ("realized_periods", array(["p1"])),
-            ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")))]
-    values.append(["model", "flextool", "solves", array(["s1", "s2"]), "init"])
+            ("solve_mode", b64("single_solve", "str")),
+            ("period_timeset", b64(pmap([("p1", timeset)], index_name="period"), "map")),
+            ("realized_periods", b64(["p1"])),
+            ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")))]
+    values.append(["model", "flextool", "solves", b64(["s1", "s2"]), "init"])
     spec["parameter_values"] = values
     return spec
 
@@ -634,11 +634,11 @@ def test_split_period_chain_writes_pro_rata_period_total_rows(tmp_path):
 
     spec = _chain_split_period(_spec(caps=[PERIOD_CAP]))
     spec["entities"].append(["constraint", "coal_cap", None])
-    coef = pack({"index_type": "str", "index_name": "constraint", "data": [["coal_cap", 1.0]]}, "map")
+    coef = b64({"index_type": "str", "index_name": "constraint", "data": [["coal_cap", 1.0]]}, "map")
     spec["parameter_values"] += [
-        ["constraint", "coal_cap", "sense", pack("less_than", "str"), "init"],
+        ["constraint", "coal_cap", "sense", b64("less_than", "str"), "init"],
         ["constraint", "coal_cap", "constant", scalar(1e6), "init"],
-        ["constraint", "coal_cap", "constraint_period_method", pack("period_total", "str"), "init"],
+        ["constraint", "coal_cap", "constraint_period_method", b64("period_total", "str"), "init"],
         ["unit__outputNode", ["coal_u", "elec"], "constraint_flow_coeff", coef, "init"]]
     s1, s2 = _run(spec, tmp_path)
     family = "process_constraint_less_than_period_total"

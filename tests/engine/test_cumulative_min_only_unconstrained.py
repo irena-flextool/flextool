@@ -12,7 +12,6 @@ bound of 1,000,000 MW the ceiling is (1000 + 1,000,000) / 1000 = 1001 units.
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
@@ -24,7 +23,7 @@ from flextool.engine.preprocess.emit import _chain_params as cp
 from flextool.engine.preprocess.params import _derived as dp
 from flextool.engine.input._spinedb_reader import SpineDbReader
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
@@ -48,14 +47,6 @@ _CHAIN = [
 ]
 
 
-def _b64_float(x: float) -> list:
-    return [base64.b64encode(json.dumps(x).encode()).decode(), "float"]
-
-
-def _b64_str(x: str) -> list:
-    return [base64.b64encode(json.dumps(x).encode()).decode(), "str"]
-
-
 @pytest.fixture(scope="module")
 def min_only_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     """``tests.json`` + an override alternative: ``wind_plant`` becomes a ``cumulative_limits``
@@ -64,13 +55,13 @@ def min_only_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     data["alternatives"].append([_OVERRIDE_ALT, ""])
     data["parameter_values"].append([
-        "unit", "wind_plant", "invest_method", _b64_str("cumulative_limits"), _OVERRIDE_ALT,
+        "unit", "wind_plant", "invest_method", b64("cumulative_limits"), _OVERRIDE_ALT,
     ])
     data["parameter_values"].append([
-        "unit", "wind_plant", "cumulative_min_capacity", _b64_float(MIN_CAPACITY), _OVERRIDE_ALT,
+        "unit", "wind_plant", "cumulative_min_capacity", b64(MIN_CAPACITY), _OVERRIDE_ALT,
     ])
     data["parameter_values"].append([
-        "unit", "wind_plant", "cumulative_max_capacity", _b64_float(float("inf")), _OVERRIDE_ALT,
+        "unit", "wind_plant", "cumulative_max_capacity", b64(float("inf")), _OVERRIDE_ALT,
     ])
     data["scenarios"].append([_SCENARIO, False, ""])
     for alt, before in zip(_CHAIN, _CHAIN[1:] + [None]):

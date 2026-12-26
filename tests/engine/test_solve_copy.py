@@ -44,6 +44,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
 REPO = Path(__file__).resolve().parents[2]
@@ -51,7 +52,7 @@ SEPARATE_DISPATCH_JSON = REPO / "tests" / "fixtures" / "separate_dispatch_noinve
 
 
 def _nsd(mode: str) -> dict:
-    return scm.model_a(mode, solve_rows=[["new_stepduration", scm.pack(2.0, "float")]])
+    return scm.model_a(mode, solve_rows=[["new_stepduration", b64(2.0, "float")]])
 
 
 def _separate_dispatch(mode: str) -> dict:
@@ -79,7 +80,7 @@ LOOK_AHEAD = {"invest_periods": {"p1": ["p1", "p2"], "p2": ["p2"]},
 
 
 def _lead_time(mode: str) -> dict:
-    return scm.model_a_ladder(mode, LOOK_AHEAD, unit_rows=[["construction_lead_time", scm.pack(5.0, "float")]])
+    return scm.model_a_ladder(mode, LOOK_AHEAD, unit_rows=[["construction_lead_time", b64(5.0, "float")]])
 
 
 #: One row of the 2-D maps with both periods: one split solve inv_p1 over both periods (before: IndexError).
@@ -188,7 +189,7 @@ def test_a_1d_plans_to_lower_solve_periods_does_not_give_a_split_solve_the_next_
     """A 1-D ``plans_to_lower_solve_periods`` [p1, p2] is kept over every period of each split solve, so it must not make
     st_p1 stand for its look-ahead period p2 too: st_p1 keeps the p1 fan only (else item 229's "fans out only
     once" stops the run).  The objectives are those of the look-ahead case (model B has no storage)."""
-    spec = scm.model_b("split", look_ahead=True, solve_rows=[["plans_to_lower_solve_periods", scm.array(list(scm.PERIODS))]])
+    spec = scm.model_b("split", look_ahead=True, solve_rows=[["plans_to_lower_solve_periods", b64(list(scm.PERIODS))]])
     _, steps = scm.run_spec(spec, tmp_path_factory.mktemp("fix"))
     assert list(steps) == ["st_p1", "st_p2"]
     assert steps["st_p1"].obj == pytest.approx(13_797_000.0, rel=1e-9)
@@ -196,7 +197,7 @@ def test_a_1d_plans_to_lower_solve_periods_does_not_give_a_split_solve_the_next_
 
 
 #: ``social_discount_rate`` 0.05 on the model.
-INFLATION = [["model", "flextool", "social_discount_rate", scm.pack(0.05, "float")]]
+INFLATION = [["model", "flextool", "social_discount_rate", b64(0.05, "float")]]
 
 # Hand calculation (``advanced_concepts.md``: every solve discounts from the start of the run, investments at the
 # start of each year, operations at mid-year; 4380 h per step and year; offsets inv 0 / ops 0.5):
@@ -300,9 +301,9 @@ def test_a_single_solve_in_rolls_realizing_different_periods_is_an_error(tmp_pat
 
     spec = scm.model_a_ladder("hand", {"realized_periods": {"r": ["p1", "p2"]}}, contains=["disp"])
     pv = [r for r in spec["parameter_values"] if (r[0], r[1], r[2]) != ("solve", "inv_r", "solve_mode")]
-    pv += [["solve", "inv_r", "solve_mode", scm.pack("rolling_window", "str"), "init"],
-           ["solve", "inv_r", "rolling_solve_horizon", scm.pack(2.0, "float"), "init"],
-           ["solve", "inv_r", "rolling_solve_jump", scm.pack(2.0, "float"), "init"]]
+    pv += [["solve", "inv_r", "solve_mode", b64("rolling_window", "str"), "init"],
+           ["solve", "inv_r", "rolling_solve_horizon", b64(2.0, "float"), "init"],
+           ["solve", "inv_r", "rolling_solve_jump", b64(2.0, "float"), "init"]]
     spec["parameter_values"] = pv
     with pytest.raises(FlexToolConfigError, match=r"'disp' is contained in the rolling solve 'inv_r', whose rolls "
                                                   r"realize different periods \(p1 and p2\)"):
@@ -369,14 +370,14 @@ def _invest_then_rolling() -> dict:
     spec["entities"] = [e for e in spec["entities"] if e != ["solve", "inv_p2", None]] + [["solve", "roll_p2", None]]
     for row in spec["parameter_values"]:
         if (row[0], row[2]) == ("model", "solves"):
-            row[3] = scm.array(["inv_p1", "roll_p2"])
+            row[3] = b64(["inv_p1", "roll_p2"])
     spec["parameter_values"] += [
-        ["solve", "roll_p2", "solve_mode", scm.pack("rolling_window", "str"), "init"],
-        ["solve", "roll_p2", "rolling_solve_horizon", scm.pack(1.0, "float"), "init"],
-        ["solve", "roll_p2", "rolling_solve_jump", scm.pack(1.0, "float"), "init"],
-        ["solve", "roll_p2", "period_timeset", scm.pack(scm.pmap([("p2", "ts_b")]), "map"), "init"],
-        ["solve", "roll_p2", "realized_periods", scm.array(["p2"]), "init"],
-        ["solve", "roll_p2", "years_represented", scm.pack(scm.pmap([("p2", 5.0)]), "map"), "init"]]
+        ["solve", "roll_p2", "solve_mode", b64("rolling_window", "str"), "init"],
+        ["solve", "roll_p2", "rolling_solve_horizon", b64(1.0, "float"), "init"],
+        ["solve", "roll_p2", "rolling_solve_jump", b64(1.0, "float"), "init"],
+        ["solve", "roll_p2", "period_timeset", b64(scm.pmap([("p2", "ts_b")]), "map"), "init"],
+        ["solve", "roll_p2", "realized_periods", b64(["p2"]), "init"],
+        ["solve", "roll_p2", "years_represented", b64(scm.pmap([("p2", 5.0)]), "map"), "init"]]
     return spec
 
 
@@ -420,14 +421,14 @@ def _with_solves(spec: dict, solves: list[str], extra: list | None = None) -> di
             spec["entities"].append(["solve", name, None])
     for row in spec["parameter_values"]:
         if (row[0], row[2]) == ("model", "solves"):
-            row[3] = scm.array(solves)
+            row[3] = b64(solves)
     spec["parameter_values"] += extra or []
     return spec
 
 
 def _dispatch_rows(name: str) -> list:
-    return [["solve", name, "period_timeset", scm.pack(scm.pmap([("p1", "ts_a")]), "map"), "init"],
-            ["solve", name, "realized_periods", scm.array(["p1"]), "init"]]
+    return [["solve", name, "period_timeset", b64(scm.pmap([("p1", "ts_a")]), "map"), "init"],
+            ["solve", name, "realized_periods", b64(["p1"]), "init"]]
 
 
 def test_split_solves_take_the_place_of_their_solve(tmp_path):
@@ -457,7 +458,7 @@ def _raises(spec: dict, folder, *parts: str) -> None:
 
 def test_a_contained_solve_cannot_be_split(tmp_path):
     spec = _with_solves(scm.model_a("split"), ["top"], _dispatch_rows("top") + [
-        ["solve", "top", "contains_solves", scm.array(["inv"]), "init"]])
+        ["solve", "top", "contains_solves", b64(["inv"]), "init"]])
     _raises(spec, tmp_path, "solve 'inv'", "only contained in another solve")
 
 
@@ -490,7 +491,7 @@ def test_a_2d_period_timeset_is_an_error(tmp_path):
     spec = scm.model_a("single")
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "inv", "period_timeset"]:
-            row[3] = scm.pack(scm.pmap([(p, scm.nested([(p, ts)])) for p, ts in scm.PERIODS.items()]), "map")
+            row[3] = b64(scm.pmap([(p, scm.nested([(p, ts)])) for p, ts in scm.PERIODS.items()]), "map")
     _raises(spec, tmp_path, "solve 'inv': period_timeset is a 2-D map")
 
 
@@ -562,9 +563,9 @@ def test_a_fan_of_a_look_ahead_period_no_split_solve_realizes_is_an_error(tmp_pa
 def _gurobi_split(time_limit_name: str) -> dict:
     """Model A split, on Gurobi with ``solver_mip_gap`` 0.2 and ``solver_arguments`` {*time_limit_name*: 800}."""
     return scm.model_a("split", solve_rows=[
-        ["solver", scm.pack("gurobi", "str")],
-        ["solver_mip_gap", scm.pack(0.2, "float")],
-        ["solver_arguments", scm.pack(scm.pmap([(time_limit_name, 800.0)]), "map")]])
+        ["solver", b64("gurobi", "str")],
+        ["solver_mip_gap", b64(0.2, "float")],
+        ["solver_arguments", b64(scm.pmap([(time_limit_name, 800.0)]), "map")]])
 
 
 def test_a_split_solve_runs_on_its_solves_solver_and_is_checked_as_it(tmp_path):

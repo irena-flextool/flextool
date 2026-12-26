@@ -36,8 +36,8 @@ from flextool.engine.solve._benders_final import (
     pin_invest_decisions,
 )
 from flextool.run_options import RunOptions
+from tests.db_utils import b64_map
 from tests.engine._unit_db import axis_vocabulary, b64, build, make_db, utf8
-from tests.engine.test_chain_costs import _period_map
 
 REPO = Path(__file__).resolve().parents[2]
 LH2_JSON = REPO / "tests" / "fixtures" / "lh2_three_region.json"
@@ -275,15 +275,15 @@ def test_pin_band_keeps_a_value_just_below_a_binding_floor_feasible(tmp_path_fac
 INVEST_FLOOR = [["unit", "wind_A", "existing", b64(0.0, "float")],
                 ["unit", "wind_A", "invest_method", b64("invest_period", "str")],
                 ["unit", "wind_A", "invest_cost", b64(1.0e7, "float")],
-                ["unit", "wind_A", "invest_max_period", _period_map({"y2030": 1000.0})],
-                ["unit", "wind_A", "invest_min_period", _period_map({"y2030": 100.0})]]
+                ["unit", "wind_A", "invest_max_period", b64_map({"y2030": 1000.0})],
+                ["unit", "wind_A", "invest_min_period", b64_map({"y2030": 100.0})]]
 #: wind_A builds 100 MW and retires 40 MW of them in y2030 (test_cost_lines_reported): v_divest_built_p.
 RETIRE_BUILT = [["unit", "wind_A", "existing", b64(0.0, "float")],
                 ["unit", "wind_A", "lifetime_method", b64("reinvest_choice", "str")],
                 ["unit", "wind_A", "invest_method", b64("invest_retire_period", "str")],
                 ["unit", "wind_A", "net_salvage_value", b64(100_000.0, "float")],
-                ["unit", "wind_A", "invest_max_period", _period_map({"y2030": 100.0})],
-                ["unit", "wind_A", "retire_max_period", _period_map({"y2030": 40.0})]]
+                ["unit", "wind_A", "invest_max_period", b64_map({"y2030": 100.0})],
+                ["unit", "wind_A", "retire_max_period", b64_map({"y2030": 40.0})]]
 #: liquefier_A with a two-line efficiency curve, in region A only (test_benders_piecewise_region).
 PIECEWISE = [["unit", "liquefier_A", "conversion_method", b64("piecewise_linear", "str")],
              ["unit", "liquefier_A", "piecewise_linear_efficiency",

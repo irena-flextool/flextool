@@ -48,6 +48,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
 pytestmark = pytest.mark.solver
@@ -141,7 +142,7 @@ def _first_days_only(folder: Path) -> Path:
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     data["alternatives"].append(["first_days", ""])
     data["parameter_values"].append(
-        ["solve", SOLVE, "rolling_duration", scm.pack(float(FIRST_DAYS), "float"), "first_days"])
+        ["solve", SOLVE, "rolling_duration", b64(float(FIRST_DAYS), "float"), "first_days"])
     for scenario in (s for s, n in SOLVED.items() if n < len(STEPS)):
         (last,) = [r for r in data["scenario_alternatives"] if r[0] == scenario and r[2] is None]
         last[2] = "first_days"

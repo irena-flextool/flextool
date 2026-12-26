@@ -10,12 +10,11 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine._unit_db import as_market_design
 from tests.engine.realization_roll import test_split_roll_lp as srl
 from tests.engine.realization_roll import test_trunk_sites as ts
-
-pack = scm.pack
 
 
 @pytest.fixture(autouse=True)
@@ -169,8 +168,8 @@ def test_listed_rolling_within_solve_with_delays_gets_realization_rolls(tmp_path
     spec = ts._spec(real_at=ts.OVERLAP, forecast_at=ts.OVERLAP)
     spec["entities"] += [["node", "fuel", None], ["unit__inputNode", ["gen", "fuel"], None]]
     spec["entity_alternatives"].append(["node", ["fuel"], "init", True])
-    spec["parameter_values"] += [*srl._node("fuel", "balance", pack(100.0, "float")),
-                                 ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
+    spec["parameter_values"] += [*srl._node("fuel", "balance", b64(100.0, "float")),
+                                 ["unit", "gen", "delay", b64(1.0, "float"), "init"]]
     with capture_coded() as got:
         built, _steps = scm.run_spec(spec, tmp_path)
     assert not any("__realized_dispatch" in s for s, _, _ in built)
@@ -183,7 +182,7 @@ def test_rolling_solve_with_invest_branching_is_refused(tmp_path, monkeypatch):
     says it is a rolling solve and points to ``dispatch_realization_method`` (``SolveConfig.check_invest_branching``)."""
     _listed(monkeypatch)
     spec = _set_solve(srl._tw1(0.5), "invest_solve_branching_method",
-                      pack("investments_after_reveal_period", "str"))
+                      b64("investments_after_reveal_period", "str"))
     with pytest.raises(FlexToolConfigError) as err:
         scm.run_spec(spec, tmp_path)
     text = str(err.value)

@@ -31,7 +31,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.db_utils import storage_rows
-from tests.engine._unit_db import RunCache, b64, b64_auto, is_realization, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, is_realization, make_db, utf8
 from tests.model._weekly_rolling import (
     ANALYSIS_TIMES as AT_ROLL,
     BRANCH_PERIODS,
@@ -62,7 +62,7 @@ COAL_OUT = ["coal_plant", "demand_node"]
 GAS_IN = ["gas_plant", "gas_market"]
 #: The second entity of the storage availability: a storage on an isolated node (a balance node's availability
 #: is a storage parameter since data version 85).
-AVAIL_PROBE = storage_rows("avail_probe", unit_size_energy=1.0, number_of_existing_storages=1.0, pack=b64_auto,
+AVAIL_PROBE = storage_rows("avail_probe", unit_size_energy=1.0, number_of_existing_storages=1.0, pack=b64,
                            described=True)
 AVAIL_PROBE_ENTITIES = [["node", "avail_probe", None], *AVAIL_PROBE[0]]
 ROLLING_SEPARATE_DISPATCH_JSON = STOCHASTICS_JSON.parent / "rolling_separate_dispatch.json"

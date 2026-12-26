@@ -30,21 +30,11 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, make_db, utf8
 from tests.model._weekly_rolling import (
-    NESTED_CHAIN,
-    NESTED_PERIODS,
-    PERIOD,
-    ROLL_CHAIN,
-    SINGLE_SOLVE,
-    STOCHASTICS_JSON,
-    T168,
-    TESTS_JSON,
-    deterministic_rolling_json,
-    pmap,
-    ptmap,
-    scalar,
-    tmap,
+    NESTED_CHAIN, NESTED_PERIODS, PERIOD, ROLL_CHAIN, SINGLE_SOLVE, STOCHASTICS_JSON, T168, TESTS_JSON,
+    deterministic_rolling_json, ptmap, scalar,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -70,9 +60,9 @@ def _shaped(v: float, shape: str, periods, timesteps) -> list:
     if shape == "scalar":
         return scalar(v)
     if shape == "pmap":
-        return pmap({p: v for p in periods})
+        return b64_map({p: v for p in periods})
     if shape == "tmap":
-        return tmap({t: v for t in timesteps})
+        return b64_map({t: v for t in timesteps}, "time")
     return ptmap({p: {t: v for t in timesteps} for p in periods})
 
 
@@ -310,7 +300,7 @@ def test_period_time_cost_equals_scalar_in_rolls(tmp_path_factory) -> None:
 
 def _det_curve(tmp_path_factory, shape: str, *, single: bool, warm: bool = True) -> dict:
     base = {"in": 3.0, "out": 2.0, "conn": 1.5}
-    wrap = (lambda c: ptmap({PERIOD: c})) if shape == "ptmap" else tmap
+    wrap = (lambda c: ptmap({PERIOD: c})) if shape == "ptmap" else (lambda c: b64_map(c, "time"))
     return _det(tmp_path_factory, _arc_costs(lambda k: wrap(_curve(base[k]))), single=single, warm=warm)
 
 
@@ -379,7 +369,7 @@ def test_rolling_cost_shapes_rebuild_every_roll(tmp_path_factory) -> None:
     assert (_rows(d.pssdt_varCost_eff_unit_source), _rows(d.pssdt_varCost_eff_unit_sink),
             _rows(d.pssdt_varCost_noEff)) == (24, 24, 48)
     hot = _warm_run(tmp_path_factory, lambda v: ptmap({"p2020": _rising(v)}), warm=True)
-    hot_tmap = _warm_run(tmp_path_factory, lambda v: tmap(_rising(v)), warm=True)
+    hot_tmap = _warm_run(tmp_path_factory, lambda v: b64_map(_rising(v), "time"), warm=True)
     cold = _warm_run(tmp_path_factory, lambda v: ptmap({"p2020": _rising(v)}), warm=False)
     assert list(hot) == list(cold) == list(hot_tmap)
     for name in hot:

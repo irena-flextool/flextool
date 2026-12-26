@@ -15,6 +15,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
 from tests.engine._unit_db import PLANT, b64, build, flow, make_db, run, utf8, without_realization
 
@@ -29,10 +30,6 @@ def _ramp(speed: float, cls: str = "unit__outputNode", rel: list | None = None, 
     out = [[cls, rel, "ramp_method", b64("ramp_limit", "str")]]
     out += [[cls, rel, f"ramp_speed_{d}", b64(speed, "float")] for d in dirs]
     return out
-
-
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
 
 
 def _pmap(values: dict, index_name: str = "period") -> dict:
@@ -71,7 +68,7 @@ def test_room_scales_with_step_duration(tmp_path_factory) -> None:
     Before: coefficients ±2 with RHS 0.24, i.e. 60 MW per step whatever its length."""
     durs = {f"t{i:04d}": (2.0 if i <= 24 else 1.0) for i in range(1, 49)}
     step = _last(_solve(tmp_path_factory, "ramp_2h",
-                        _ramp(0.002) + [["timeline", "y2020", "timestep_duration", _tmap(durs)]]))
+                        _ramp(0.002) + [["timeline", "y2020", "timestep_duration", b64_map(durs, "time")]]))
     pb = build(step.flex_data)
     terms = row_terms(pb, "ramp_sink_up_constraint", ARC)
     bounds = row_bounds(pb, "ramp_sink_up_constraint", ARC)
@@ -335,8 +332,8 @@ def test_shutdown_reduction_across_continuing_periods(tmp_path_factory) -> None:
     vals = _ramp(0.002) + TWO_PERIODS + [
         ["unit", PLANT, "startup_method", b64("linear", "str")],
         ["unit", PLANT, "min_load", b64(0.2, "float")],
-        ["node", "west", "inflow", _tmap({f"t{i:04d}": -450.0 for i in range(1, 25)}
-                                         | {f"t{i:04d}": 0.0 for i in range(25, 49)})]]
+        ["node", "west", "inflow", b64_map({f"t{i:04d}": -450.0 for i in range(1, 25)}
+                                         | {f"t{i:04d}": 0.0 for i in range(25, 49)}, "time")]]
     step = _last(_solve(tmp_path_factory, "uc_2p_sd", vals, entities=TWO_PERIODS_ENTS))
     pb = build(step.flex_data)
     row = row_terms(pb, "maxFlow_online_shutdown_linear", ARC)[f"maxFlow_online_shutdown_linear[{ARC}p2020,t0024]"]
@@ -707,7 +704,7 @@ def test_ramp_output_at_roll_boundary_on_direct_input(tmp_path_factory) -> None:
             ["unit", "e_boiler", "existing", b64(100.0, "float")],
             ["unit", "e_boiler", "conversion_method", b64("constant_efficiency", "str")],
             ["node", "heat", "penalty_up", b64(1000.0, "float")],
-            ["node", "heat", "inflow", _tmap({f"t{i:04d}": -(20.0 + 60.0 * (i % 3 == 0)) for i in range(1, 73)})],
+            ["node", "heat", "inflow", b64_map({f"t{i:04d}": -(20.0 + 60.0 * (i % 3 == 0)) for i in range(1, 73)}, "time")],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]]
     vals += _ramp(0.002, cls="unit__inputNode", rel=["e_boiler", "west"])

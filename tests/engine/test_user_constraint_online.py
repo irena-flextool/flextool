@@ -38,6 +38,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import RunCache, b64, build, inactive, make_db, utf8
 
@@ -62,10 +63,6 @@ def _f(x: float) -> list:
 
 def _s(x: str) -> list:
     return b64(x, "str")
-
-
-def _map(data: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "constraint", "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _entities(units=UNITS, *, constraints=("c_online",), coarse: bool = False) -> list:
@@ -97,7 +94,7 @@ def _values(startup: dict[str, str | None], *, existing: float = 100.0, virtual_
         if method is not None:
             vals.append(["unit", u, "startup_method", _s(method)])
         if constant is not None:
-            vals.append(["unit", u, "constraint_online_coeff", _map({"c_online": 1.0})])
+            vals.append(["unit", u, "constraint_online_coeff", b64_map({"c_online": 1.0}, "constraint")])
     if constant is not None:
         vals += [["constraint", "c_online", "sense", _s("greater_than")],
                  ["constraint", "c_online", "constant", _f(constant)]]
@@ -250,7 +247,7 @@ def test_online_term_makes_a_capacity_constraint_per_step(tmp_path_factory) -> N
               ["unit", "g3", "lifetime_technical", _f(20.0)],
               ["unit", "g3", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
               ["unit", "g3", "discount_rate", _f(0.05)],
-              ["unit", "g3", "constraint_invested_capacity_coeff", _map({"c_cap": 1.0})],
+              ["unit", "g3", "constraint_invested_capacity_coeff", b64_map({"c_cap": 1.0}, "constraint")],
               ["constraint", "c_cap", "sense", _s("greater_than")], ["constraint", "c_cap", "constant", _f(0.0)]]
     base = _values(dict.fromkeys(UNITS, "integer")) + invest
     entities = _entities(constraints=("c_cap",))
@@ -259,7 +256,7 @@ def test_online_term_makes_a_capacity_constraint_per_step(tmp_path_factory) -> N
     assert list(row_terms(pb, GE + "_period", "c_cap,")) == [f"{GE}_period[c_cap,p2020]"]
     assert not row_terms(pb, GE, "c_cap,")
     with_online = _solve(tmp_path_factory, "uco_F_online",
-                         base + [["unit", "g1", "constraint_online_coeff", _map({"c_cap": 1.0})]], entities)
+                         base + [["unit", "g1", "constraint_online_coeff", b64_map({"c_cap": 1.0}, "constraint")]], entities)
     pb = build(with_online.flex_data)
     assert not row_terms(pb, GE + "_period", "c_cap,")
     rows = row_terms(pb, GE, "c_cap,")
@@ -295,7 +292,7 @@ def _with_connection(startup: str | None, coeff: dict[str, float]) -> tuple[list
     values = _values(dict.fromkeys(UNITS, "integer"), constant=2.0) + [
         ["node", "elec2", "node_type", _s("balance")], inactive("constraint", "c_free"),
         ["connection", "c1", "existing", _f(100.0)],
-        ["connection", "c1", "constraint_online_coeff", _map(coeff)]]
+        ["connection", "c1", "constraint_online_coeff", b64_map(coeff, "constraint")]]
     if startup is not None:
         values.append(["connection", "c1", "startup_method", _s(startup)])
     return entities, values

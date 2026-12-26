@@ -29,6 +29,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import PLANT, RunCache, b64, build, unitsize, utf8
 
@@ -51,10 +52,6 @@ def _strict_autoscale(monkeypatch):
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
-
-
 def _model(startup: str, availability, min_load: float | None = 0.9, units: float | None = 4.0) -> list:
     vals = [["unit", PLANT, "startup_method", b64(startup, "str")],
             ["unit", PLANT, "startup_cost", b64(100.0, "float")],
@@ -66,7 +63,7 @@ def _model(startup: str, availability, min_load: float | None = 0.9, units: floa
         vals.append(["unit", PLANT, "min_load", b64(min_load, "float")])
     if availability is not None:
         vals.append(["unit", PLANT, "availability",
-                     _tmap(availability) if isinstance(availability, dict) else b64(availability, "float")])
+                     b64_map(availability, "time") if isinstance(availability, dict) else b64(availability, "float")])
     return vals
 
 

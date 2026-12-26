@@ -49,7 +49,6 @@ never a checked-in sqlite) so the committed fixture — and the existing
 """
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import os
@@ -63,7 +62,7 @@ from flextool.engine.preprocess._stochastic_detect import (
     is_genuinely_stochastic,
     synthetic_branch_tokens,
 )
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 from tests.engine._unit_db import without_realization
 
 pytestmark = [pytest.mark.solver]
@@ -74,14 +73,6 @@ FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 # 168-step horizon, rolling_solve_jump = 24 → 7 rolls (see
 # tests/engine/test_rolling_stochastic_na.py docstring).
 EXPECTED_ROLLS = 7
-
-
-def _pack(value, value_type):
-    """Spine parameter-value encoding: ``[base64(json), value_type]``."""
-    return [
-        base64.b64encode(json.dumps(value).encode()).decode("ascii"),
-        value_type,
-    ]
 
 
 def _build_invest_spec(method: str | None = None, realization: str = "within_solve",
@@ -115,38 +106,38 @@ def _build_invest_spec(method: str | None = None, realization: str = "within_sol
 
     src["parameter_values"].extend([
         # gas_plant becomes invest-eligible.
-        ["unit", "gas_plant", "invest_method", _pack("invest_total", "str"),
+        ["unit", "gas_plant", "invest_method", b64("invest_total", "str"),
          "invest"],
-        ["unit", "gas_plant", "invest_cost", _pack(50.0, "float"), "invest"],
-        ["unit", "gas_plant", "discount_rate", _pack(0.05, "float"), "invest"],
-        ["unit", "gas_plant", "lifetime_technical", _pack(1.0, "float"), "invest"],
+        ["unit", "gas_plant", "invest_cost", b64(50.0, "float"), "invest"],
+        ["unit", "gas_plant", "discount_rate", b64(0.05, "float"), "invest"],
+        ["unit", "gas_plant", "lifetime_technical", b64(1.0, "float"), "invest"],
         # The lifetime_method default before data version 86.
-        ["unit", "gas_plant", "lifetime_method", _pack("reinvest_automatic", "str"), "invest"],
-        ["unit", "gas_plant", "invest_max_total", _pack(5000.0, "float"),
+        ["unit", "gas_plant", "lifetime_method", b64("reinvest_automatic", "str"), "invest"],
+        ["unit", "gas_plant", "invest_max_total", b64(5000.0, "float"),
          "invest"],
-        ["unit", "gas_plant", "virtual_unitsize", _pack(100.0, "float"),
+        ["unit", "gas_plant", "virtual_unitsize", b64(100.0, "float"),
          "invest"],
         # Its 1000 MW as 10 units of 100 MW.
-        ["unit", "gas_plant", "existing", _pack(10.0, "float"), "invest"],
+        ["unit", "gas_plant", "existing", b64(10.0, "float"), "invest"],
         # Solve-level investment intent over the single period.
         ["solve", "1week_rolling", "invest_periods",
-         _pack({"value_type": "str", "data": ["period1"]}, "array"),
+         b64({"value_type": "str", "data": ["period1"]}, "array"),
          "invest"],
         ["solve", "1week_rolling", "realized_invest_periods",
-         _pack({"value_type": "str", "data": ["period1"]}, "array"),
+         b64({"value_type": "str", "data": ["period1"]}, "array"),
          "invest"],
         ["solve", "1week_rolling", "dispatch_realization_method",
-         _pack(realization, "str"), "invest"],
+         b64(realization, "str"), "invest"],
     ])
     if method is not None:
         src["parameter_values"].append(["solve", "1week_rolling", "invest_solve_branching_method",
-                                        _pack(method, "str"), "invest"])
+                                        b64(method, "str"), "invest"])
     if margin:
         src["entities"] += [["group", "cm_g", None], ["group__node", ["cm_g", "demand_node"], None]]
         src["parameter_values"] += [
-            ["group", "cm_g", "capacity_margin_method", _pack("absolute", "str"), "invest"],
-            ["group", "cm_g", "capacity_margin_absolute", _pack(1.0e5, "float"), "invest"],
-            ["group", "cm_g", "penalty_capacity_margin", _pack(1.0, "float"), "invest"]]
+            ["group", "cm_g", "capacity_margin_method", b64("absolute", "str"), "invest"],
+            ["group", "cm_g", "capacity_margin_absolute", b64(1.0e5, "float"), "invest"],
+            ["group", "cm_g", "penalty_capacity_margin", b64(1.0, "float"), "invest"]]
     return src
 
 

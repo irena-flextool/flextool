@@ -68,10 +68,32 @@ def json_to_db(json_path: Path, db_path: Path) -> str:
     return url
 
 
+def b64(value, kind: str | None = None) -> list:
+    """*value* as the fixtures pack it, ``[base64, type]``.  Without *kind* the type is read from the value: a text, a
+    yes / no, a number (stored as a float), a list of texts (an array), a dict (an array with ``value_type``, else a
+    map); a null has none."""
+    if kind is None and value is not None:
+        if isinstance(value, list | tuple):
+            value = {"value_type": "str", "data": list(value)}
+        if isinstance(value, dict):
+            kind = "array" if "value_type" in value else "map"
+        elif isinstance(value, bool | str):
+            kind = "bool" if isinstance(value, bool) else "str"
+        else:
+            value, kind = float(value), "float"
+    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), kind]
+
+
+def b64_map(values: dict, index_name: str | None = "period") -> list:
+    """The packed one-level map *values* (``index_name=None``: no name is written, Spine's silent ``x``)."""
+    named = {} if index_name is None else {"index_name": index_name}
+    return b64({"index_type": "str", **named, "data": [[k, v] for k, v in values.items()]}, "map")
+
+
 def new_db(path: Path | str, source: Path | dict | None = None, **rows) -> str:
     """A new database *path* at the current version; returns its URL.  It holds the shipped schema or, with *source*, a
     fixture (its JSON file, or its data), and on top the *rows*: the sections of ``spinedb_api.import_data``, their
-    values packed (``[base64, type]``) or plain.
+    values packed (:func:`b64`) or plain.
 
     The schema and the committed fixtures are built once per process and copied from then on."""
     path = Path(path)
@@ -197,7 +219,7 @@ def without_built_in_storages(data: dict) -> dict:
     import copy
 
     data = copy.deepcopy(data)
-    nits = base64.b64encode(json.dumps("node_is_the_storage").encode()).decode("ascii")
+    nits = b64("node_is_the_storage")[0]
     node_storages = {pv[1] for pv in data["parameter_values"]
                      if pv[0] == "storage" and pv[2] == "storage_method" and pv[3][0] == nits}
     built_in = {e[1] for e in data["entities"] if e[0] == "storage"} - node_storages
@@ -258,13 +280,11 @@ def as_v85_data(data: dict) -> dict:
 
     from flextool.update_flextool.db_migration import v86
 
-    def packed(value) -> list:
-        return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), "str"]
 
     data = copy.deepcopy(data)
     renamed = {(cls, new): old for cls, old, new in v86.V86_RENAMES}
     added = {("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")}
-    follow = packed("follow_quantity")[0]
+    follow = b64("follow_quantity")[0]
     data["parameter_value_lists"] = [
         [v86.V86_OLD_NESTED_LIST if r[0] == v86.V86_NESTED_LIST else r[0], *r[1:]]
         for r in data["parameter_value_lists"]
@@ -281,7 +301,7 @@ def as_v85_data(data: dict) -> dict:
         if row[3] == v86.V86_NESTED_LIST:
             row[3] = v86.V86_OLD_NESTED_LIST
         if row[1] == "lifetime_method" and row[0] in v86.V86_LIFETIME_CLASSES:
-            row[2] = packed(v86.V86_OLD_LIFETIME_DEFAULT)
+            row[2] = b64(v86.V86_OLD_LIFETIME_DEFAULT)
         definitions.append(row)
     data["parameter_definitions"] = definitions
     data["parameter_types"] = [[r[0], renamed.get((r[0], r[1]), r[1]), *r[2:]] for r in data["parameter_types"]
@@ -314,8 +334,8 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
 
     data = as_v85_data(data)
     old_name = names_before_v85()
-    renamed = {base64.b64encode(json.dumps(new).encode()).decode("ascii"):
-               base64.b64encode(json.dumps(old).encode()).decode("ascii") for old, new in V85_TRANSFER_RENAME.items()}
+    renamed = {b64(new)[0]:
+               b64(old)[0] for old, new in V85_TRANSFER_RENAME.items()}
     transfer_params = set(V85_TRANSFER_LISTS.values())
 
     def before_v85(value):
@@ -337,7 +357,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
         ["node__profile", ["node", "profile"], *profile_class[2:]]]
     lists = [[r[0], before_v85(r[1])] if r[0] in V85_TRANSFER_LISTS else r
              for r in data["parameter_value_lists"] if r[0] not in V85_LISTS]
-    lists.append(["node_type", [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]])
+    lists.append(["node_type", b64("storage")])
     data["parameter_value_lists"] = lists
     for key in ("parameter_definitions", "parameter_types"):
         rows = []
@@ -369,7 +389,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
         cls, name = entity(ea[0], ea[1])
         alternatives.append([cls, name, *ea[2:]])
     data["entity_alternatives"] = alternatives
-    storage_type = [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]
+    storage_type = b64("storage")
     values = []
     for pv in data["parameter_values"]:
         if pv[0] == "storage":
@@ -392,7 +412,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     if version is not None:
         for row in data["parameter_definitions"]:
             if row[:2] == ["model", "version"]:
-                row[2] = [base64.b64encode(json.dumps(float(version)).encode()).decode("ascii"), "float"]
+                row[2] = b64(version)
     return data
 
 

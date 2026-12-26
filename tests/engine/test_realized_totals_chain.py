@@ -17,6 +17,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, utf8
 
@@ -29,14 +30,6 @@ _RUNS = RunCache()
 def _free_runs():
     yield
     _RUNS.clear()
-
-
-def _period_map(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
-def _array(items: list) -> list:
-    return b64({"value_type": "str", "data": items}, "array")
 
 
 def _day0_branches() -> dict:
@@ -53,20 +46,20 @@ def _day0_branches() -> dict:
 ENTITIES = [["solve", "day0", None], ["flowGroup", "gas_out", None],
             ["flowGroup__unit__node", ["gas_out", "gas_peaker", "elec"], None],
             ["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_supply"], None]]
-VALUES = [["model", "flextool", "solves", _array(["day0", "rolling_dispatch"])],
+VALUES = [["model", "flextool", "solves", b64(["day0", "rolling_dispatch"])],
           ["solve", "day0", "solve_mode", b64("single_solve", "str")],
-          ["solve", "day0", "period_timeset", _period_map({"period1": "roll_ts_period1"})],
-          ["solve", "day0", "realized_periods", _array(["period1"])],
-          ["solve", "day0", "years_represented", _period_map({"period1": 1.0})],
+          ["solve", "day0", "period_timeset", b64_map({"period1": "roll_ts_period1"})],
+          ["solve", "day0", "realized_periods", b64(["period1"])],
+          ["solve", "day0", "years_represented", b64_map({"period1": 1.0})],
           ["solve", "day0", "stochastic_branches", b64(_day0_branches(), "map")],
           ["solve", "day0", "dispatch_realization_method", b64("deterministic", "str")],
           ["solve", "rolling_dispatch", "period_timeset",
-           _period_map({"period2": "roll_ts_period2", "period3": "roll_ts_period3"})],
-          ["solve", "rolling_dispatch", "realized_periods", _array(["period2", "period3"])],
+           b64_map({"period2": "roll_ts_period2", "period3": "roll_ts_period3"})],
+          ["solve", "rolling_dispatch", "realized_periods", b64(["period2", "period3"])],
           ["flowGroup", "gas_out", "max_cumulative_flow", b64(LIMIT, "float")],
           ["commodity", "gas", "co2_content", b64(0.2, "float")],
           ["group", "co2_limit", "co2_method", b64("period", "str")],
-          ["group", "co2_limit", "co2_max_period", _period_map({p: 1.0e9 for p in ("period1", "period2", "period3")})]]
+          ["group", "co2_limit", "co2_max_period", b64_map({p: 1.0e9 for p in ("period1", "period2", "period3")})]]
 
 
 def _steps(tmp_path_factory) -> dict:
@@ -151,7 +144,6 @@ def test_first_realization_roll_limit_counts_the_earlier_solve(tmp_path_factory)
         assert ub == pytest.approx(LIMIT * 48.0 + LIMIT * 72.0 - r0, rel=1e-12), name
 
 
-
 # ``sto``: a single solve of the first 24 h of ``period2`` (the ``actual`` series made at t0073 covers 24 h) with forecasts
 # high / low made at its first step and ``actual`` realized there (``within_solve``): the engine adds the realization
 # solve ``sto__realized_dispatch`` right after it.  ``day0`` realizes the first 24 h of ``period1``, so every period of
@@ -171,17 +163,17 @@ def _timeset_24h(first: str) -> list:
 SIBLING_ENTITIES = [*(e for e in ENTITIES if e[0] != "flowGroup__unit__node"),
                     ["flowGroup__unit__node", ["gas_out", "coal_units", "elec"], None], ["solve", "sto", None], ["timeset", "h24_p1", None], ["timeset", "h24_p2", None]]
 SIBLING_VALUES = [
-    ["model", "flextool", "solves", _array(["day0", "sto"])],
+    ["model", "flextool", "solves", b64(["day0", "sto"])],
     *(v for v in VALUES if v[:3] not in (["model", "flextool", "solves"], ["solve", "day0", "period_timeset"])),
     ["timeset", "h24_p1", "timeline", b64("hourly", "str")],
     ["timeset", "h24_p1", "timeset_duration", _timeset_24h("t0001")],
     ["timeset", "h24_p2", "timeline", b64("hourly", "str")],
     ["timeset", "h24_p2", "timeset_duration", _timeset_24h("t0073")],
-    ["solve", "day0", "period_timeset", _period_map({"period1": "h24_p1"})],
+    ["solve", "day0", "period_timeset", b64_map({"period1": "h24_p1"})],
     ["solve", "sto", "solve_mode", b64("single_solve", "str")],
-    ["solve", "sto", "period_timeset", _period_map({"period2": "h24_p2"})],
-    ["solve", "sto", "realized_periods", _array(["period2"])],
-    ["solve", "sto", "years_represented", _period_map({"period2": 1.0})],
+    ["solve", "sto", "period_timeset", b64_map({"period2": "h24_p2"})],
+    ["solve", "sto", "realized_periods", b64(["period2"])],
+    ["solve", "sto", "years_represented", b64_map({"period2": 1.0})],
     ["solve", "sto", "stochastic_branches", b64(_STO_BRANCHES, "map")],
     ["solve", "sto", "dispatch_realization_method", b64("within_solve", "str")],
 ]

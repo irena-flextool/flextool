@@ -38,7 +38,7 @@ OUTPUT_CONFIG = str(REPO_ROOT / "flextool" / "schemas" / "default_plots.yaml")
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
-from db_utils import round_for_comparison  # noqa: E402  # imports after sys.path manipulation above
+from tests.db_utils import round_for_comparison  # noqa: E402  # imports after sys.path manipulation above
 
 from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys.path manipulation above
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  # imports after sys.path manipulation above

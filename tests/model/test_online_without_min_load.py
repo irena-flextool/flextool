@@ -33,6 +33,7 @@ import polars as pl
 import pytest
 
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -58,10 +59,6 @@ def scalar(v: float) -> list:
 
 def s(v: str) -> list:
     return b64(v, "str")
-
-
-def tmap(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _chain(fixture_json: Path, scenario: str) -> list[str]:
@@ -306,8 +303,8 @@ def test_efficiency_at_min_load_map_leaves_cells_out(tmp_path_factory, veh) -> N
     u = UNIT[veh]
     steps_all = [f"t{i:04d}" for i in range(1, 169 if veh == "roll" else 49)]
     first = steps_all[:12]
-    partial = tmap({t: 0.3 for t in first})
-    full = tmap({t: (0.3 if t in first else EFF[veh]) for t in steps_all})
+    partial = b64_map({t: 0.3 for t in first}, "time")
+    full = b64_map({t: (0.3 if t in first else EFF[veh]) for t in steps_all}, "time")
     steps = _run(tmp_path_factory, veh, _online(veh) + _mle(u, min_load=0.3)
                  + [["unit", u, "efficiency_at_min_load", partial]])
     ref = _run(tmp_path_factory, veh, _online(veh) + _mle(u, min_load=0.3)
@@ -336,7 +333,7 @@ def _validate(tmp_path_factory, alt: str, values: list) -> None:
 
 @pytest.mark.parametrize("alt, value, match", [
     ("c11f_em_scalar", scalar(0.0), "efficiency_at_min_load 0 must be above 0"),
-    ("c11f_em_map", tmap({"t0001": 0.3, "t0002": -0.1}), r"efficiency_at_min_load \[0.3, -0.1\] must be above 0"),
+    ("c11f_em_map", b64_map({"t0001": 0.3, "t0002": -0.1}, "time"), r"efficiency_at_min_load \[0.3, -0.1\] must be above 0"),
 ], ids=["scalar_zero", "map_negative"])
 def test_efficiency_at_min_load_must_be_positive(tmp_path_factory, alt, value, match) -> None:
     """``efficiency_at_min_load`` ≤ 0 on a min_load_efficiency unit is refused at read time (it gave an infinite
@@ -349,7 +346,7 @@ def test_efficiency_at_min_load_must_be_positive(tmp_path_factory, alt, value, m
 
 
 @pytest.mark.parametrize("alt, value", [("c11f_ml_scalar", scalar(1.0)),
-                                        ("c11f_ml_map", tmap({"t0001": 0.3, "t0002": 1.2}))],
+                                        ("c11f_ml_map", b64_map({"t0001": 0.3, "t0002": 1.2}, "time"))],
                          ids=["scalar_one", "map"])
 def test_min_load_must_be_below_one(tmp_path_factory, alt, value) -> None:
     """``min_load`` ≥ 1 on a min_load_efficiency unit is refused at read time (division by 1 − min_load = 0)."""

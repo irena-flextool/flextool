@@ -5,7 +5,6 @@ rows, so every rule is exercised without a fixture file.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
@@ -29,17 +28,15 @@ from flextool.update_flextool.fixture_schema import (
 )
 from flextool.update_flextool.extensions import import_sections
 
+from tests.db_utils import b64
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _pack(value: object, value_type: str | None) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), value_type]
 
 
 def _set_version(data: dict, version: float) -> None:
     for row in data["parameter_definitions"]:
         if row[:2] == ["model", "version"]:
-            row[2] = _pack(version, "float")
+            row[2] = b64(version, "float")
 
 
 def _fixture(**data_sections) -> dict:
@@ -152,7 +149,7 @@ def test_fixture_without_version_is_synced_and_gains_the_version() -> None:
     node = next(row for row in schema_sections("packed")["entity_classes"] if row[0] == "node")
     data = {"entity_classes": [node], "entities": [["node", "n1", None]],
             "parameter_definitions": [["node", "inflow", None, None, "old text", None]],
-            "parameter_values": [["node", "n1", "inflow", _pack(-5.0, "float"), "base"]]}
+            "parameter_values": [["node", "n1", "inflow", b64(-5.0, "float"), "base"]]}
     assert fixture_version(data, "packed") is None
     out = sync_schema_sections(data, "packed")
     assert fixture_version(out, "packed") == FLEXTOOL_DB_VERSION
@@ -172,7 +169,7 @@ def test_fixture_only_definition_without_values_is_dropped() -> None:
 
 def test_value_of_a_fixture_only_definition_raises() -> None:
     data = _fixture(entities=[["node", "n1", None]],
-                    parameter_values=[["node", "n1", "retired_knob", _pack(1.0, "float"), "base"]])
+                    parameter_values=[["node", "n1", "retired_knob", b64(1.0, "float"), "base"]])
     data["parameter_definitions"].append(["node", "retired_knob", None, None, "gone", None])
     with pytest.raises(FixtureSchemaError, match=r"node 'n1' retired_knob \[base\]: parameter not in the schema"):
         sync_schema_sections(data, "packed")
@@ -189,7 +186,7 @@ def test_value_outside_the_schema_value_list_raises() -> None:
     """A value of a list-valued definition (``storage.storage_binding_method``, on ``node`` before data version 85)
     outside its list."""
     data = _fixture(entities=[["storage", "n1", None]],
-                    parameter_values=[["storage", "n1", "storage_binding_method", _pack("bind_sideways", "str"),
+                    parameter_values=[["storage", "n1", "storage_binding_method", b64("bind_sideways", "str"),
                                        "base"]])
     with pytest.raises(FixtureSchemaError, match="'bind_sideways': not in the value list"):
         sync_schema_sections(data, "packed")
@@ -197,7 +194,7 @@ def test_value_outside_the_schema_value_list_raises() -> None:
 
 def test_value_in_the_schema_value_list_passes() -> None:
     data = _fixture(entities=[["storage", "n1", None]],
-                    parameter_values=[["storage", "n1", "storage_binding_method", _pack("bind_forward_only", "str"),
+                    parameter_values=[["storage", "n1", "storage_binding_method", b64("bind_forward_only", "str"),
                                        "base"]])
     sync_schema_sections(data, "packed")
 
@@ -207,8 +204,8 @@ def test_data_sections_are_kept_byte_for_byte_and_in_order() -> None:
     stale = {key: [] for key in SCHEMA_SECTIONS}
     data = {"entity_classes": stale["entity_classes"], "entities": [["node", "n1", "a node"]],
             "parameter_value_lists": stale["parameter_value_lists"],
-            "parameter_definitions": [["model", "version", _pack(FLEXTOOL_DB_VERSION, "float"), None, "", None]],
-            "parameter_values": [["node", "n1", "inflow", _pack({"index_type": "str", "data": [["t1", 1.0]]}, "map"),
+            "parameter_definitions": [["model", "version", b64(FLEXTOOL_DB_VERSION, "float"), None, "", None]],
+            "parameter_values": [["node", "n1", "inflow", b64({"index_type": "str", "data": [["t1", 1.0]]}, "map"),
                                   "base"]],
             "alternatives": [["base", ""]], "scenarios": [["s", False, ""]],
             "scenario_alternatives": [["s", "base", None]]}

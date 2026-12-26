@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import b64, build, make_db, run, utf8
 
@@ -30,23 +31,14 @@ def _s(x) -> list:
     return b64(x, "str")
 
 
-def _arr(*xs) -> list:
-    return b64({"value_type": "str", "data": list(xs)}, "array")
-
-
-def _map(data: dict, index_name: str) -> list:
-    return b64({"type": "map", "index_type": "str", "index_name": index_name,
-                "data": [[k, v] for k, v in data.items()]}, "map")
-
-
 def _values(method: str, *, rolling: bool = False, plans=("p2020", "p2025"), start: str = "fix_start") -> list:
-    periods = _map({"p2020": "tsA", "p2025": "tsB"}, "period")
-    vals = [["model", "flexTool", "solves", _arr("st")],
+    periods = b64_map({"p2020": "tsA", "p2025": "tsB"}, "period")
+    vals = [["model", "flexTool", "solves", b64(["st"])],
             ["timeset", "tsA", "timeline", _s("y2020")], ["timeset", "tsA", "timeset_duration",
-                                                          _map({"t0001": 2.0}, "time")],
+                                                          b64_map({"t0001": 2.0}, "time")],
             ["timeset", "tsB", "timeline", _s("y2020")], ["timeset", "tsB", "timeset_duration",
-                                                          _map({"t0003": 2.0}, "time")],
-            ["node", "west", "inflow", _map({f"t{i:04d}": (-10.0 if i == 2 else 0.0) for i in range(1, 73)},
+                                                          b64_map({"t0003": 2.0}, "time")],
+            ["node", "west", "inflow", b64_map({f"t{i:04d}": (-10.0 if i == 2 else 0.0) for i in range(1, 73)},
                                             "time")],
             ["connection", "battery_inverter", "efficiency", _f(1.0)],
             ["storage", "battery", "self_discharge_loss", _f(0.0)],
@@ -57,10 +49,10 @@ def _values(method: str, *, rolling: bool = False, plans=("p2020", "p2025"), sta
     for solve in ("st", "dp"):
         vals += [["solve", solve, "solve_mode", _s("single_solve")],
                  ["solve", solve, "period_timeset", periods],
-                 ["solve", solve, "realized_periods", _arr("p2020", "p2025")],
-                 ["solve", solve, "years_represented", _map({"p2020": 5.0, "p2025": 5.0}, "period")]]
+                 ["solve", solve, "realized_periods", b64(["p2020", "p2025"])],
+                 ["solve", solve, "years_represented", b64_map({"p2020": 5.0, "p2025": 5.0}, "period")]]
     vals += [["solve", "st", "contains_solves", _s("dp")],
-             ["solve", "st", "plans_to_lower_solve_periods", _arr(*plans)]]
+             ["solve", "st", "plans_to_lower_solve_periods", b64(list(plans))]]
     if rolling:
         vals = [v for v in vals if not (v[1] == "dp" and v[2] == "solve_mode")]
         vals += [["solve", "dp", "solve_mode", _s("rolling_window")],

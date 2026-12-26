@@ -61,15 +61,8 @@ from tests.engine.emission._helpers import (  # noqa: E402
     assert_cstr_row_count,
     build,
 )
-from tests.db_utils import new_db, storage_rows  # noqa: E402
+from tests.db_utils import b64, new_db, storage_rows  # noqa: E402
 from tests.engine._unit_db import is_realization  # noqa: E402
-
-
-def _val(v: "str | float") -> list:
-    return [
-        base64.b64encode(json.dumps(v).encode()).decode("ascii"),
-        "float" if isinstance(v, float) else "str",
-    ]
 
 
 def _nested(pairs):
@@ -93,7 +86,7 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
         "reservoir", unit_size_energy=5000.0, number_of_existing_storages=1.0,
         storage_start_end_method="fix_start", storage_state_start=0.5,
         storage_solve_horizon_method="use_reference_value",
-        storage_state_reference_value=0.5, pack=_val, alternative="base",
+        storage_state_reference_value=0.5, pack=b64, alternative="base",
         described=True)
     spec["entities"] += [
         ["node", "reservoir", None],
@@ -110,9 +103,9 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     ]
     spec["parameter_values"] += [
         *s_vals,
-        ["node", "reservoir", "inflow", _val(50.0), "base"],
-        ["unit", "hydro", "existing", _val(100.0), "base"],
-        ["unit", "hydro", "efficiency", _val(1.0), "base"],
+        ["node", "reservoir", "inflow", b64(50.0), "base"],
+        ["unit", "hydro", "existing", b64(100.0), "base"],
+        ["unit", "hydro", "efficiency", b64(1.0), "base"],
     ]
 
     # Forecast-to-forecast: add a SECOND forecast ``high`` (realized: no)
@@ -133,11 +126,7 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     replaced = False
     for row in spec["parameter_values"]:
         if (row[0] == "solve" and row[2] == "stochastic_branches"):
-            row[3] = [
-                base64.b64encode(json.dumps(branches_2fc).encode())
-                .decode("ascii"),
-                "map",
-            ]
+            row[3] = b64(branches_2fc, "map")
             replaced = True
     assert replaced, "stoch_two_period.json has no stochastic_branches row"
 
@@ -149,7 +138,7 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     wind = json.loads(base64.b64decode(wprof[3][0]))
     (high,) = [series for branch, series in wind["data"] if branch == "high"]
     wind["data"].append(["rlz", high])
-    wprof[3] = [base64.b64encode(json.dumps(wind).encode()).decode("ascii"), "map"]
+    wprof[3] = b64(wind, "map")
 
     root = tmp_path_factory.mktemp("_root_na_storage_continuation")
     url = new_db(root / "stoch_two_period_storage.sqlite", spec)

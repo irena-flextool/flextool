@@ -24,7 +24,6 @@ fix (ceiling ``(existing + override) / unitsize``).
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
@@ -33,7 +32,7 @@ import pytest
 from flextool.engine.preprocess.params import _derived as dp
 from flextool.engine.input._spinedb_reader import SpineDbReader
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
@@ -60,11 +59,6 @@ _CHAIN = [
 ]
 
 
-def _b64_float(x: float) -> list:
-    """Spine import-format packed scalar float value."""
-    return [base64.b64encode(json.dumps(x).encode()).decode(), "float"]
-
-
 @pytest.fixture(scope="module")
 def override_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     """Build a DB from ``tests.json`` with an additive override alternative
@@ -76,7 +70,7 @@ def override_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     data["alternatives"].append([_OVERRIDE_ALT, ""])
     data["parameter_values"].append([
         "model", "flexTool", "max_flow_for_unconstrained_variables",
-        _b64_float(OVERRIDE_VALUE), _OVERRIDE_ALT,
+        b64(OVERRIDE_VALUE), _OVERRIDE_ALT,
     ])
     data["scenarios"].append([_SCENARIO, False, ""])
     for alt, before in zip(_CHAIN, _CHAIN[1:] + [None]):
@@ -149,7 +143,7 @@ def small_source(tmp_path_factory: pytest.TempPathFactory) -> SpineDbReader:
     data = json.loads(BASE_FIXTURE_JSON.read_text())
     data["alternatives"].append([_SMALL_ALT, ""])
     data["parameter_values"].append([
-        "model", "flexTool", "max_flow_for_unconstrained_variables", _b64_float(SMALL_VALUE), _SMALL_ALT,
+        "model", "flexTool", "max_flow_for_unconstrained_variables", b64(SMALL_VALUE), _SMALL_ALT,
     ])
     scenario = "mfuv_small_test"
     chain = _CHAIN[:-1] + [_SMALL_ALT]

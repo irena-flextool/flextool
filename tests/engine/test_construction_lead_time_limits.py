@@ -20,27 +20,24 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess.params._cohorts import invest_alive
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import b64, build, make_db, run, utf8
-from tests.engine.test_user_constraint_capacity_terms import CHAIN, GE, PLANT, SINGLE, _constraint, _map
+from tests.engine.test_user_constraint_capacity_terms import CHAIN, GE, PLANT, SINGLE, _constraint
 
 PERIODS = ["p2020", "p2025", "p2030", "p2035"]
-
-
-def _period_map(data: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _values(lead: float, online: dict[str, float]) -> list:
     pins = {d: online.get(d, 0.0) for d in PERIODS}
     return ([["unit", PLANT, "construction_lead_time", b64(lead, "float")],
              ["unit", PLANT, "invest_method", b64("invest_period", "str")],
-             ["unit", PLANT, "invest_min_period", _period_map(pins)],
-             ["unit", PLANT, "invest_max_period", _period_map(pins)],
-             ["unit", PLANT, "constraint_capacity_coeff", _map({"c_cap": 1.0})],
-             ["unit", PLANT, "constraint_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
-             ["unit", PLANT, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0})],
-             ["unit", PLANT, "constraint_in_construction_capacity_coeff", _map({"c_build": 1.0})]]
+             ["unit", PLANT, "invest_min_period", b64_map(pins)],
+             ["unit", PLANT, "invest_max_period", b64_map(pins)],
+             ["unit", PLANT, "constraint_capacity_coeff", b64_map({"c_cap": 1.0}, "constraint")],
+             ["unit", PLANT, "constraint_cumulative_pre_built_capacity_coeff", b64_map({"c_twin": 1.0}, "constraint")],
+             ["unit", PLANT, "constraint_invested_capacity_coeff", b64_map({"c_twin": 1.0}, "constraint")],
+             ["unit", PLANT, "constraint_in_construction_capacity_coeff", b64_map({"c_build": 1.0}, "constraint")]]
             + _constraint("c_cap") + _constraint("c_twin") + _constraint("c_build"))
 
 

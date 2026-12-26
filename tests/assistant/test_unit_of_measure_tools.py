@@ -8,7 +8,6 @@ by hand from the rule (A = the node's unit, R = A per hour: m3 -> m3/h; per kW =
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
@@ -23,7 +22,7 @@ from flextool.process_outputs._output_meta import UnitContext, derive_column_met
 
 from tests.assistant.conftest import FIXTURES, make_project, record_run
 from tests.assistant.results_tables import dt_index, succeed_writing
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 MIXED = "Mixed units of measure!"
 SCENARIO = "desal_uom"
@@ -110,16 +109,12 @@ def test_mixed_reason_names_the_nodes() -> None:
 
 # ─── tools end to end: a water node in m3 ────────────────────────────────
 
-def _b64(value: str) -> list[str]:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str"]
-
-
 @pytest.fixture(scope="module")
 def uom_db(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("uom_assistant")
     data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
     data["alternatives"].append(["uom", "water in m3"])
-    data["parameter_values"].append(["node", "water", "unit_of_measure", _b64("m3"), "uom"])
+    data["parameter_values"].append(["node", "water", "unit_of_measure", b64("m3"), "uom"])
     base = [sa for sa in data["scenario_alternatives"] if sa[0] == "desal_water_storage"]
     chain = [[SCENARIO, alt, before] for _s, alt, before in base]
     chain[-1][2] = "uom"

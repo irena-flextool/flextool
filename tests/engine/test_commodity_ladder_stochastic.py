@@ -72,7 +72,7 @@ def _fixture_json(tmp_path_factory, weights: dict[str, float] | None) -> Path:
                 for branch, branch_map in period_map["data"]:
                     for _step, leaf in branch_map["data"]:
                         leaf["data"] = [[leaf["data"][0][0], weights[branch]]]
-            row[3][0] = base64.b64encode(json.dumps(spine_map).encode()).decode("ascii")
+            row[3] = b64(spine_map, "map")
             rewritten = True
     assert rewritten, "2day_dispatch stochastic_branches not found; the fixture layout changed"
     path = tmp_path_factory.mktemp("stoch_weights") / "stochastics.json"

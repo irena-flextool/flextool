@@ -28,7 +28,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64_map, new_db
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, run, utf8
 from tests.engine.test_construction_lead_time_calendar import ROLLING, ROLLING_VALUES
 from tests.engine.test_construction_lead_time_limits import ENTITIES, _values
@@ -128,16 +128,11 @@ def test_single_solve_run_fields_are_its_own(tmp_path_factory) -> None:
 
 
 def _rolling(periods: dict[str, str]) -> list:
-    def arr(items: list[str]) -> list:
-        return b64({"type": "array", "value_type": "str", "data": items, "index_name": "period"}, "array")
-
-    def pmap(data: dict) -> list:
-        return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in data.items()]}, "map")
     return ROLLING_VALUES + [
         ["model", "flexTool", "social_discount_rate", b64(0.04, "float")],
-        ["solve", "y2020_2day_dispatch", "period_timeset", pmap(periods)],
-        ["solve", "y2020_2day_dispatch", "realized_periods", arr(list(periods))],
-        ["solve", "y2020_2day_dispatch", "years_represented", pmap({d: 5.0 for d in periods})]]
+        ["solve", "y2020_2day_dispatch", "period_timeset", b64_map(periods)],
+        ["solve", "y2020_2day_dispatch", "realized_periods", _array(list(periods))],
+        ["solve", "y2020_2day_dispatch", "years_represented", b64_map({d: 5.0 for d in periods})]]
 
 
 def test_rolls_of_one_period_use_their_own_factors(tmp_path_factory) -> None:
@@ -357,10 +352,6 @@ def _array(values: list[str]) -> list:
     return b64({"value_type": "str", "data": values, "index_name": "period"}, "array")
 
 
-def _period_map(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 def _solves(names: list[str]) -> list:
     return [["model", "flexTool", "solves",
              b64({"value_type": "str", "data": names, "index_name": "sequence_index"}, "array")]]
@@ -368,8 +359,8 @@ def _solves(names: list[str]) -> list:
 
 def _solve(name: str, periods: list[str], **lists: list[str]) -> list:
     rows = [["solve", name, "solve_mode", b64("single_solve", "str")],
-            ["solve", name, "period_timeset", _period_map(dict.fromkeys(periods, "5weeks"))],
-            ["solve", name, "years_represented", _period_map(dict.fromkeys(periods, 5.0))]]
+            ["solve", name, "period_timeset", b64_map(dict.fromkeys(periods, "5weeks"))],
+            ["solve", name, "years_represented", b64_map(dict.fromkeys(periods, 5.0))]]
     return rows + [["solve", name, param, _array(items)] for param, items in lists.items()]
 
 
@@ -464,7 +455,7 @@ SALVAGE = 200.0
 def _retire_values(lifetime: float) -> list:
     """coal_plant (existing 500 MW, fixed_cost 100, net_salvage_value 200, discount_rate 0.05) retires exactly 100
     MW in p2025 and invests nothing."""
-    pins = _period_map({d: (100.0 if d == "p2025" else 0.0) for d in PERIODS})
+    pins = b64_map({d: (100.0 if d == "p2025" else 0.0) for d in PERIODS})
     values = [["unit", PLANT, "invest_method", b64("retire_period", "str")],
               ["unit", PLANT, "retire_min_period", pins],
               ["unit", PLANT, "retire_max_period", pins],
@@ -590,8 +581,8 @@ STOCH_RD_CHAIN = ["init", "base", "stoch"]
 STOCH_RD_VALUES = [["model", "flextool", "social_discount_rate", b64(0.04, "float")],
                    ["unit", "wind", "fixed_cost", b64(10.0, "float")],
                    ["unit", "peaker", "fixed_cost", b64(20.0, "float")],
-                   ["solve", "stoch_rd", "years_represented", _period_map({"p2035": 5.0})],
-                   ["solve", "stoch_rd_realized_dispatch", "years_represented", _period_map({"p2035": 5.0})]]
+                   ["solve", "stoch_rd", "years_represented", b64_map({"p2035": 5.0})],
+                   ["solve", "stoch_rd_realized_dispatch", "years_represented", b64_map({"p2035": 5.0})]]
 
 
 def _stoch_variant(tmp_path_factory, name: str, mutate) -> Path:

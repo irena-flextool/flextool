@@ -21,9 +21,9 @@ import pytest
 
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
+from tests.db_utils import b64
 from tests.engine import test_flowgroup_cumulative_carry as fc
 
-pack = fc.pack
 pytestmark = pytest.mark.solver
 
 
@@ -34,10 +34,10 @@ def _co2_chain(gas_s1: float) -> dict:
     spec["entities"] += [["group", "co2g", None], ["group__node", ["co2g", "coal_n"], None]]
     for v in spec["parameter_values"]:
         if v[:3] == ["unit", "coal_u", "efficiency"]:
-            v[3] = pack(1.0, "float")
-    spec["parameter_values"] += [["commodity", "coal", "co2_content", pack(1.0, "float"), "init"],
-                                 ["group", "co2g", "co2_method", pack("total", "str"), "init"],
-                                 ["group", "co2g", "co2_max_total", pack(2190.0, "float"), "init"]]
+            v[3] = b64(1.0, "float")
+    spec["parameter_values"] += [["commodity", "coal", "co2_content", b64(1.0, "float"), "init"],
+                                 ["group", "co2g", "co2_method", b64("total", "str"), "init"],
+                                 ["group", "co2g", "co2_max_total", b64(2190.0, "float"), "init"]]
     return spec
 
 
@@ -87,28 +87,28 @@ def _chain12(solves: list, timesets: dict, *, years: "dict | None" = None, gas=4
               if v[0] not in ("solve", "timeset") and v[:3] != ["model", "flextool", "solves"]
               and v[:3] != ["timeline", "tl", "timestep_duration"]]
     gas_cost = ["unit__outputNode", ["gas", "elec"], "other_operational_cost"]
-    gas_value = pack(gas, "float") if isinstance(gas, float) else pack(
+    gas_value = b64(gas, "float") if isinstance(gas, float) else b64(
         fc.pmap(list(gas.items()), index_name="time"), "map")
     values = [[*gas_cost, gas_value, "init"] if v[:3] == gas_cost
-              else [*v[:3], pack(cap, "float"), v[4]] if v[:3] == ["group", "co2g", "co2_max_total"] else v
+              else [*v[:3], b64(cap, "float"), v[4]] if v[:3] == ["group", "co2g", "co2_max_total"] else v
               for v in values]
     values += [["timeline", "tl", "timestep_duration",
-                pack(fc.pmap([(t, 1.0) for t in STEPS12], index_name="time"), "map"), "init"],
-               ["model", "flextool", "solves", fc.array([s[0] for s in solves]), "init"]]
+                b64(fc.pmap([(t, 1.0) for t in STEPS12], index_name="time"), "map"), "init"],
+               ["model", "flextool", "solves", b64([s[0] for s in solves]), "init"]]
     for name, (start, hours) in timesets.items():
-        values += [["timeset", name, "timeline", pack("tl", "str"), "init"],
-                   ["timeset", name, "timeset_duration", pack(fc.pmap([(start, hours)], index_name="time"), "map"),
+        values += [["timeset", name, "timeline", b64("tl", "str"), "init"],
+                   ["timeset", name, "timeset_duration", b64(fc.pmap([(start, hours)], index_name="time"), "map"),
                     "init"]]
     for name, periods, roll, *realized in solves:
         periods = {"p1": periods} if isinstance(periods, str) else periods
-        rows = [("solve_mode", pack("rolling_window" if roll else "single_solve", "str")),
-                ("period_timeset", pack(fc.pmap(list(periods.items()), index_name="period"), "map")),
-                ("realized_periods", fc.array(realized[0] if realized else list(periods))),
-                ("years_represented", pack(fc.pmap([(p, (years or {}).get(p, 1.0)) for p in periods],
+        rows = [("solve_mode", b64("rolling_window" if roll else "single_solve", "str")),
+                ("period_timeset", b64(fc.pmap(list(periods.items()), index_name="period"), "map")),
+                ("realized_periods", b64(realized[0] if realized else list(periods))),
+                ("years_represented", b64(fc.pmap([(p, (years or {}).get(p, 1.0)) for p in periods],
                                                    index_name="period"), "map"))]
         if roll:
-            rows += [("rolling_solve_jump", pack(float(roll[0]), "float")),
-                     ("rolling_solve_horizon", pack(float(roll[1]), "float"))]
+            rows += [("rolling_solve_jump", b64(float(roll[0]), "float")),
+                     ("rolling_solve_horizon", b64(float(roll[1]), "float"))]
         values += [["solve", name, par, val, "init"] for par, val in rows]
     spec["parameter_values"] = values
     return spec

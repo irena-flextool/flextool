@@ -19,7 +19,7 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import new_db, storage_rows
-from tests.engine._unit_db import PLANT_CHAIN, b64, b64_auto, make_db, run
+from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 PREFIX = "Input values out of range:\n  "
@@ -234,7 +234,7 @@ def test_negative_existing_in_a_period_map_names_the_period(tmp_path_factory) ->
 
 
 #: A storage on ``west`` (the node's storage existing is the storage's count, read through the storage view).
-_WEST_STORAGE = storage_rows("west", unit_size_energy=1.0, pack=b64_auto)
+_WEST_STORAGE = storage_rows("west", unit_size_energy=1.0, pack=b64)
 
 
 def _west_storage(count: float) -> list:

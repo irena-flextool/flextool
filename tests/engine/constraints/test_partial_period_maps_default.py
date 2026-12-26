@@ -27,6 +27,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import RunCache, b64, is_realization, utf8
 
 W_OP = 43_800.0
@@ -60,15 +61,6 @@ def _str(v: str) -> list:
     return b64(v, "str")
 
 
-def _pmap(values: dict) -> list:
-    return b64({"type": "map", "index_type": "str", "index_name": "period",
-                "data": [[k, v] for k, v in values.items()]}, "map")
-
-
-def _arr(items: list[str]) -> list:
-    return b64({"type": "array", "value_type": "str", "data": items}, "array")
-
-
 ENTITIES = [
     ["timeset", "one_hour", None],
     ["commodity", "gas", None],
@@ -91,9 +83,9 @@ def _base_values() -> list:
         ["timeset", "one_hour", "timeline", _str("y2020")],
         ["timeset", "one_hour", "timeset_duration", b64({"type": "map", "index_type": "str",
                                                          "data": [["t0001", 1.0]]}, "map")],
-        ["solve", SOLVE, "period_timeset", _pmap({p: "one_hour" for p in PERIODS})],
-        ["solve", SOLVE, "realized_periods", _arr(PERIODS)],
-        ["solve", SOLVE, "years_represented", _pmap({p: 5.0 for p in PERIODS})],
+        ["solve", SOLVE, "period_timeset", b64_map({p: "one_hour" for p in PERIODS})],
+        ["solve", SOLVE, "realized_periods", b64(PERIODS)],
+        ["solve", SOLVE, "years_represented", b64_map({p: 5.0 for p in PERIODS})],
         ["node", "west", "inflow", _num(-100.0)],
         ["node", "west", "penalty_up", _num(1e4)],
         ["node", "gas_market", "node_type", _str("commodity")],
@@ -109,10 +101,10 @@ def _case_values(case: str) -> tuple[list, list]:
     """``(values, entities)`` of case A / B / C."""
     values, entities = _base_values(), list(ENTITIES)
     if case in ("A", "C"):
-        values += [["unit", "coal_plant", "availability", _pmap({"p2020": 0.8})],
+        values += [["unit", "coal_plant", "availability", b64_map({"p2020": 0.8})],
                    ["unit", "coal_plant", "efficiency", _num(1.0)]]
     if case == "B":
-        values += [["unit", "coal_plant", "efficiency", _pmap({"p2025": 0.5})]]
+        values += [["unit", "coal_plant", "efficiency", b64_map({"p2025": 0.5})]]
     if case == "C":
         entities += COAL2
         values += [["unit", "coal2", "existing", _num(100.0)], ["unit", "coal2", "efficiency", _num(0.8)]]

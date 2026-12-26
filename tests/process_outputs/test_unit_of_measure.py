@@ -11,7 +11,6 @@ The pure tests resolve hand-built columns against a hand-built :class:`UnitConte
 """
 from __future__ import annotations
 
-import base64
 import csv
 import json
 import shutil
@@ -26,7 +25,7 @@ from flextool.lean_parquet import read_lean_parquet_column_meta, read_lean_parqu
 from flextool.process_outputs import _output_meta as meta
 from flextool.process_outputs._output_meta import UNIT_CONTEXT_FILE, UnitContext, resolve_columns, row_units
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 TESTS = Path(__file__).resolve().parents[1]
 REPO = TESTS.parent
@@ -197,15 +196,11 @@ def test_startup_energy_unit() -> None:
 
 # ─── one solve with water in m3 and heat in MWh_th ───────────────────────
 
-def _b64(value: str) -> list[str]:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str"]
-
-
 def _case_json(path: Path) -> Path:
     data = json.loads((TESTS / "fixtures" / "tests.json").read_text(encoding="utf-8"))
     data["alternatives"].append(["uom", "water in m3, the CHP heat in MWh_th"])
-    data["parameter_values"] += [["node", "water", "unit_of_measure", _b64("m3"), "uom"],
-                                 ["node", "desal_heat", "unit_of_measure", _b64("MWh_th"), "uom"]]
+    data["parameter_values"] += [["node", "water", "unit_of_measure", b64("m3"), "uom"],
+                                 ["node", "desal_heat", "unit_of_measure", b64("MWh_th"), "uom"]]
     data["entities"].append(["group__node", ["electricity", "water"], None])
     base = [sa for sa in data["scenario_alternatives"] if sa[0] == DEFAULT_SCENARIO]
     chain = [[SCENARIO, alt, before] for _s, alt, before in base]

@@ -63,6 +63,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -231,7 +232,7 @@ def _fixture(case: str, unpadded: bool) -> dict:
     rows = []
     for cls, ent, par, (payload, kind), alt in data["parameter_values"]:
         value = _relabel(json.loads(base64.b64decode(payload)), unpadded)
-        rows.append([cls, ent, par, [base64.b64encode(json.dumps(value).encode()).decode(), kind], alt])
+        rows.append([cls, ent, par, b64(value, kind), alt])
     data["parameter_values"] = rows
     return data
 

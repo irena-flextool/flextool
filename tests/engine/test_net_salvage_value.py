@@ -31,8 +31,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, RunCache, b64, make_db, run, utf8
-from tests.engine.test_chain_costs import _no_battery_invest, _period_map
+from tests.engine.test_chain_costs import _no_battery_invest
 from tests.engine.test_construction_lead_time_calendar import _same_lp
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
@@ -175,7 +176,7 @@ def test_constant_salvage_value_equals_its_period_map(tmp_path_factory, chain) -
                          values=_values(15.0, "invest_retire_no_limit", extra=extra))[0]
     mapped = _RUNS.get(tmp_path_factory, alt=f"nsv_map_{chain}", base_chain=_no_battery_invest(base),
                        values=_values(15.0, "invest_retire_no_limit", extra=extra,
-                                      salvage=_period_map(dict.fromkeys(["p2020", "p2025", "p2030", "p2035"],
+                                      salvage=b64_map(dict.fromkeys(["p2020", "p2025", "p2030", "p2035"],
                                                                         200.0))))[0]
     assert list(constant) == list(mapped)
     for name in constant:
@@ -199,7 +200,7 @@ def test_constant_salvage_value_equals_its_period_map_in_a_fan(tmp_path_factory)
         return run(tmp_path_factory, url, scen)
 
     constant = steps("nsv_fan_const", b64(200.0, "float"))
-    mapped = steps("nsv_fan_map", _period_map({"p2035": 200.0, "p2040": 200.0}))
+    mapped = steps("nsv_fan_map", b64_map({"p2035": 200.0, "p2040": 200.0}))
     assert list(constant) == list(mapped)
     for name in constant:
         assert constant[name].flex_data.ed_divest_salvage is not None, name

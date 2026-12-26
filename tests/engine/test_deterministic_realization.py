@@ -20,6 +20,7 @@ import logging
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
 STEPS = ("t01", "t02", "t03", "t04", "t05", "t06")
@@ -55,7 +56,7 @@ def _spec(*, stochastic: bool, rolling: bool | tuple[float, float] = False, real
     plain = plain or _made_at("t01")
     from flextool.update_flextool.fixture_schema import schema_sections
 
-    pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+    pmap, nested = scm.pmap, scm.nested
     spec = schema_sections("packed")
     spec["alternatives"] = [["init", ""]]
     spec["scenarios"] = [["base", False, ""]]
@@ -73,58 +74,58 @@ def _spec(*, stochastic: bool, rolling: bool | tuple[float, float] = False, real
                     for b, v in FORECAST.items()]
         branches.append(("real", nested([(at, nested([(t, _real(at, t)) for t in steps]))
                                          for at, steps in forecasts.items()])))
-        profile = pack(pmap(branches), "map")
+        profile = b64(pmap(branches), "map")
     else:
-        profile = pack(pmap(list(plain.items()), index_name="time"), "map")
+        profile = b64(pmap(list(plain.items()), index_name="time"), "map")
     pv = [
-        ["model", "flextool", "solves", scm.array(["st"]), "init"],
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
+        ["model", "flextool", "solves", b64(["st"]), "init"],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in STEPS], index_name="time"), "map"),
          "init"],
-        ["timeset", "ts", "timeline", pack("tl", "str"), "init"],
-        ["timeset", "ts", "timeset_duration", pack(pmap([(start, 7.0 - int(start[1:]))], index_name="time"),
+        ["timeset", "ts", "timeline", b64("tl", "str"), "init"],
+        ["timeset", "ts", "timeset_duration", b64(pmap([(start, 7.0 - int(start[1:]))], index_name="time"),
                                                     "map"), "init"],
-        ["node", "elec", "node_type", pack("balance", "str"), "init"],
-        ["node", "elec", "penalty_up", pack(10000.0, "float"), "init"],
-        ["node", "elec", "penalty_down", pack(10000.0, "float"), "init"],
-        ["node", "elec", "inflow", pack(-100.0, "float"), "init"],
-        ["unit", "gen", "efficiency", pack(1.0, "float"), "init"],
-        ["unit", "gen", "existing", pack(200.0, "float"), "init"],
-        ["unit__outputNode", ["gen", "elec"], "other_operational_cost", pack(10.0, "float"), "init"],
-        ["unit", "wind", "efficiency", pack(1.0, "float"), "init"],
-        ["unit", "wind", "existing", pack(100.0, "float"), "init"],
-        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+        ["node", "elec", "node_type", b64("balance", "str"), "init"],
+        ["node", "elec", "penalty_up", b64(10000.0, "float"), "init"],
+        ["node", "elec", "penalty_down", b64(10000.0, "float"), "init"],
+        ["node", "elec", "inflow", b64(-100.0, "float"), "init"],
+        ["unit", "gen", "efficiency", b64(1.0, "float"), "init"],
+        ["unit", "gen", "existing", b64(200.0, "float"), "init"],
+        ["unit__outputNode", ["gen", "elec"], "other_operational_cost", b64(10.0, "float"), "init"],
+        ["unit", "wind", "efficiency", b64(1.0, "float"), "init"],
+        ["unit", "wind", "existing", b64(100.0, "float"), "init"],
+        ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
         ["profile", "wp", "profile", profile, "init"],
-        ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
-        ["solve", "st", "solve_mode", pack("rolling_window" if rolling else "single_solve", "str"), "init"],
-        ["solve", "st", "period_timeset", pack(pmap([("p1", "ts")], index_name="period"), "map"), "init"],
-        ["solve", "st", "realized_periods", scm.array(["p1"]), "init"],
-        ["solve", "st", "years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map"), "init"],
+        ["group", "sg", "include_stochastics", b64("yes", "str"), "init"],
+        ["solve", "st", "solve_mode", b64("rolling_window" if rolling else "single_solve", "str"), "init"],
+        ["solve", "st", "period_timeset", b64(pmap([("p1", "ts")], index_name="period"), "map"), "init"],
+        ["solve", "st", "realized_periods", b64(["p1"]), "init"],
+        ["solve", "st", "years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map"), "init"],
     ]
     if invest:
         pv = [row for row in pv if row[:3] != ["unit", "gen", "existing"]]
-        pv += [["unit", "gen", "existing", pack(0.0, "float"), "init"],
-               ["unit", "gen", "virtual_unitsize", pack(1.0, "float"), "init"],
-               ["unit", "gen", "invest_method", pack("invest_total", "str"), "init"],
-               ["unit", "gen", "invest_cost", pack(1.0, "float"), "init"],
-               ["unit", "gen", "discount_rate", pack(0.05, "float"), "init"],
-               ["unit", "gen", "lifetime_technical", pack(20.0, "float"), "init"],
-               ["unit", "gen", "invest_max_total", pack(1000.0, "float"), "init"],
-               ["solve", "st", "invest_periods", scm.array(["p1"]), "init"],
-               ["solve", "st", "realized_invest_periods", scm.array(["p1"]), "init"]]
+        pv += [["unit", "gen", "existing", b64(0.0, "float"), "init"],
+               ["unit", "gen", "virtual_unitsize", b64(1.0, "float"), "init"],
+               ["unit", "gen", "invest_method", b64("invest_total", "str"), "init"],
+               ["unit", "gen", "invest_cost", b64(1.0, "float"), "init"],
+               ["unit", "gen", "discount_rate", b64(0.05, "float"), "init"],
+               ["unit", "gen", "lifetime_technical", b64(20.0, "float"), "init"],
+               ["unit", "gen", "invest_max_total", b64(1000.0, "float"), "init"],
+               ["solve", "st", "invest_periods", b64(["p1"]), "init"],
+               ["solve", "st", "realized_invest_periods", b64(["p1"]), "init"]]
     if invest_method is not None:
-        pv.append(["solve", "st", "invest_solve_branching_method", pack(invest_method, "str"), "init"])
+        pv.append(["solve", "st", "invest_solve_branching_method", b64(invest_method, "str"), "init"])
     if rolling:
         jump, horizon = (2.0, 4.0) if rolling is True else rolling
-        pv += [["solve", "st", "rolling_solve_jump", pack(jump, "float"), "init"],
-               ["solve", "st", "rolling_solve_horizon", pack(horizon, "float"), "init"]]
+        pv += [["solve", "st", "rolling_solve_jump", b64(jump, "float"), "init"],
+               ["solve", "st", "rolling_solve_horizon", b64(horizon, "float"), "init"]]
     if stochastic:
         rows = [(b, w, "no") for b, w in (("high", 1.0), ("low", 3.0))]
         if realized_row:
             rows.append(("real", 0.0, "yes"))
         fan = pmap([("p1", nested([(b, nested([(at, nested([(yes, w)])) for at in times])) for b, w, yes in rows]))])
-        pv.append(["solve", "st", "stochastic_branches", pack(fan, "map"), "init"])
+        pv.append(["solve", "st", "stochastic_branches", b64(fan, "map"), "init"])
     if method is not None:
-        pv.append(["solve", "st", "dispatch_realization_method", pack(method, "str"), "init"])
+        pv.append(["solve", "st", "dispatch_realization_method", b64(method, "str"), "init"])
     spec["parameter_values"] = pv
     return spec
 

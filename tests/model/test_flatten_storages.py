@@ -20,7 +20,7 @@ import pytest
 from spinedb_api import Map, from_database
 
 from tests.db_utils import new_db
-from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, b64_auto
+from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64
 from tests.model import test_round_trip_storage as rt
 from tests.model.test_round_trip_storage import ETA, ONE_WAY, R1_BASE, _base, _flows, _obj, _tmap
 
@@ -41,11 +41,11 @@ def _units(*, energy: float = 100.0, size: float = 22.5, count: float | None = 1
     units; *count* None: no existing."""
     from tests.db_utils import storage_rows
 
-    ents, vals = storage_rows("bat", unit_size_energy=energy, number_of_existing_storages=count, pack=b64_auto,
+    ents, vals = storage_rows("bat", unit_size_energy=energy, number_of_existing_storages=count, pack=b64,
                               described=True, storage_start_end_method="fix_start", **storage)
     entities = [["node", "bat", None], *ents]
     node_raw = {"node_type": "balance", "penalty_method": "off", **(node or {})}
-    values = [*(["node", "bat", k, v if isinstance(v, list) else b64_auto(v)] for k, v in node_raw.items()), *vals]
+    values = [*(["node", "bat", k, v if isinstance(v, list) else b64(v)] for k, v in node_raw.items()), *vals]
     for name, given, efficiency, unit_size, source, sink in (
             ("chg", charge, eta, size, "elec", "bat"),
             ("dis", discharge, eta if eta_d is None else eta_d, size if size_d is None else size_d, "bat", "elec")):
@@ -55,7 +55,7 @@ def _units(*, energy: float = 100.0, size: float = 22.5, count: float | None = 1
                      ["unit__outputNode", [name, sink], None]]
         raw = {"efficiency": efficiency, "virtual_unitsize": unit_size,
                **({"existing": count} if count is not None else {}), **(unit or {})}
-        values += [["unit", name, k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+        values += [["unit", name, k, v if isinstance(v, list) else b64(v)] for k, v in raw.items()]
     return entities, values
 
 
@@ -233,7 +233,7 @@ def test_scenarios_keep_their_efficiency(tmp_path_factory) -> None:
     28.125 * 10 + 62 * 100 = 6481.25."""
     sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)
     path, scenarios = _make(tmp_path_factory, "f_m1", _base(**R1_BASE), rt._twin(**sizes),
-                            alts=(("f_m1_low", [["connection", "link", "efficiency", b64_auto(0.8)]]),))
+                            alts=(("f_m1_low", [["connection", "link", "efficiency", b64(0.8)]]),))
     out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
     written = _written(out)
@@ -339,7 +339,7 @@ def _drop(part, cls: str, name: str, param: str):
 REFUSALS = {
     "second_connection": (_with(_rt_twin(), [["connection", "link2", None],
                                              ["connection__node__node", ["link2", "elec", "bat"], None]],
-                                [["connection", "link2", "existing", b64_auto(10.0)]]),
+                                [["connection", "link2", "existing", b64(10.0)]]),
                           "connection link2"),
     "min_load": (_units(unit={"min_load": 0.2}, storage_state_start=0.0), "min_load"),
     "lifetime": (_rt_twin(connection={"lifetime_technical": 30.0}), "lifetime_technical"),
@@ -360,7 +360,7 @@ REFUSALS = {
     "reserve_on_one_unit": (_with(_units(storage_state_start=0.0),
                                   [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], None]],
                                   [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], "max_share",
-                                    b64_auto(0.5)]]), "reserve"),
+                                    b64(0.5)]]), "reserve"),
     # an efficiency above 1 between two nodes in the same unit is a unit conversion: no storage efficiency
     "efficiency_above_one": (_units(eta=1.2, storage_state_start=0.0), "outside (0, 1]"),
     "storage_life_extension": (_rt_twin(life_extension_years=5.0), "life_extension_years"),
@@ -398,7 +398,7 @@ def test_a_scenario_whose_values_cannot_be_written_per_alternative_is_named(tmp_
     path, _scenarios = _make(tmp_path_factory, "x_mix", _base(**R1_BASE), _rt_twin(),
                              alts=(("x_mix_a", [["connection", "link", "transfer_method",
                                                  b64("no_losses_no_variable_cost", "str")]]),
-                                   ("x_mix_b", [["connection", "link", "efficiency", b64_auto(0.8)]])))
+                                   ("x_mix_b", [["connection", "link", "efficiency", b64(0.8)]])))
     _out, result = _flatten(path)
     assert not result.converted
     assert "x_mix_b_test" in " ".join(result.refused["bat"])
@@ -457,7 +457,7 @@ B2_ENTITIES = (["storage", "B2", None], ["storage__node", ["B2", "elec"], None])
 
 
 def _b2_values() -> list:
-    return [["storage", "B2", k, b64_auto(v)] for k, v in (("storage_method", "round_trip_combined_limit"),
+    return [["storage", "B2", k, b64(v)] for k, v in (("storage_method", "round_trip_combined_limit"),
                                                            ("unit_size_energy", 10.0), ("unit_size_flow", 1.0))]
 
 
@@ -831,9 +831,9 @@ def _period_map(value: float) -> list:
 
 def _tied_with_limits(method: str, limit: str, flow_value, own_value):
     part = _with_invest_method(_rt_tied(), method)
-    rows = [["connection", "link", limit, flow_value if isinstance(flow_value, list) else b64_auto(flow_value)]]
+    rows = [["connection", "link", limit, flow_value if isinstance(flow_value, list) else b64(flow_value)]]
     if own_value is not None:
-        rows.append(["storage", "bat", limit, own_value if isinstance(own_value, list) else b64_auto(own_value)])
+        rows.append(["storage", "bat", limit, own_value if isinstance(own_value, list) else b64(own_value)])
     return part[0], part[1] + rows
 
 
@@ -859,7 +859,7 @@ def test_a_tied_flow_limit_becomes_an_energy_limit(tmp_path_factory, case, metho
     part = _tied_with_limits(method, limit, flow_value, own_value)
     if limit == "invest_min_period":
         # an invest_period part has its maximum too (1000 on both: min(1000, 2000) = 1000 MWh, no bind)
-        part = (part[0], part[1] + [[cls, n, "invest_max_period", b64_auto(1000.0)]
+        part = (part[0], part[1] + [[cls, n, "invest_max_period", b64(1000.0)]
                                     for cls, n in (("connection", "link"), ("storage", "bat"))])
     path, (scenario,) = _make(tmp_path_factory, name, _base(**R3_BASE), part)
     out, result = _flatten(path)
@@ -882,7 +882,7 @@ def test_a_tied_flow_limit_and_the_own_limit_in_different_alternatives_is_named(
 
     part = _tied_with_limits("invest_period", "invest_max_period", float("inf"), 20.0)
     path, _scenarios = _make(tmp_path_factory, "x_tsplit", _base(**R3_BASE), part,
-                             alts=(("x_tsplit_b", [["connection", "link", "invest_max_period", b64_auto(15.0)]]),))
+                             alts=(("x_tsplit_b", [["connection", "link", "invest_max_period", b64(15.0)]]),))
     _out, result = _flatten(path)
     assert not result.converted
     reasons = " ".join(result.refused["bat"])

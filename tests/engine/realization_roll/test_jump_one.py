@@ -29,10 +29,10 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine.realization_roll import test_split_roll_lp as srl
 
-pack = scm.pack
 pytestmark = [pytest.mark.platform, pytest.mark.solver]
 STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 8760 / 4
@@ -64,12 +64,12 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
     active = [("node", "elec"), ("unit", "coal"), ("unit", "wind")]
     startup = "integer"
-    values = [*srl._node("elec", "balance", pack(-10.0, "float")),
+    values = [*srl._node("elec", "balance", b64(-10.0, "float")),
               *srl._unit("coal", "elec", 2.0, 20.0), *srl._unit("wind", "elec", 10.0, 0.0),
-              ["unit", "coal", "virtual_unitsize", pack(5.0, "float"), "init"],
-              ["unit", "coal", "startup_method", pack(startup, "str"), "init"],
-              ["unit", "coal", "startup_cost", pack(1.0, "float"), "init"],
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["unit", "coal", "virtual_unitsize", b64(5.0, "float"), "init"],
+              ["unit", "coal", "startup_method", b64(startup, "str"), "init"],
+              ["unit", "coal", "startup_cost", b64(1.0, "float"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", srl._series(_forecasts(method)), "init"]]
     if outage:
         entities += [["unit", "peak", None], ["unit__outputNode", ["peak", "elec"], None],
@@ -79,7 +79,7 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
         for b in ("upper", "lower"):
             avail[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in _made(method)}
         values += [*srl._unit("peak", "elec", 10.0, 100.0),
-                   ["unit", "coal", "min_load", pack(0.5, "float"), "init"],
+                   ["unit", "coal", "min_load", b64(0.5, "float"), "init"],
                    ["unit", "coal", "availability", srl._series(avail), "init"]]
     fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in _made(method)}, "no"),
                     ("lower", {f"t0{k}": 3.0 for k in _made(method)}, "no"),
@@ -243,15 +243,15 @@ def _min_up_toy() -> dict:
     series = {"R": {"t01": {"t01": 1.0, "t02": 0.0, "t03": 1.0, "t04": 1.0}}}
     for b in ("upper", "lower"):
         series[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in (2, 3, 4)}
-    values = [*srl._node("elec", "balance", pack(-10.0, "float")),
+    values = [*srl._node("elec", "balance", b64(-10.0, "float")),
               *srl._unit("coal", "elec", 1.0, 20.0), *srl._unit("peak", "elec", 10.0, 100.0),
               *srl._unit("wind", "elec", 10.0, 0.0),
-              ["unit", "coal", "virtual_unitsize", pack(10.0, "float"), "init"],
-              ["unit", "coal", "startup_method", pack("integer", "str"), "init"],
-              ["unit", "coal", "min_load", pack(0.5, "float"), "init"],
-              ["unit", "coal", "minimum_time_method", pack("min_uptime", "str"), "init"],
-              ["unit", "coal", "min_uptime", pack(2.0, "float"), "init"],
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["unit", "coal", "virtual_unitsize", b64(10.0, "float"), "init"],
+              ["unit", "coal", "startup_method", b64("integer", "str"), "init"],
+              ["unit", "coal", "min_load", b64(0.5, "float"), "init"],
+              ["unit", "coal", "minimum_time_method", b64("min_uptime", "str"), "init"],
+              ["unit", "coal", "min_uptime", b64(2.0, "float"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", srl._series(series), "init"]]
     fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in (2, 3, 4)}, "no"),
                     ("lower", {f"t0{k}": 3.0 for k in (2, 3, 4)}, "no"),
@@ -298,7 +298,7 @@ def test_jump_price_is_the_base_periods_own_dual(tmp_path, w_b, state, objective
     spec = srl._tw1(w_b)
     for row in spec["parameter_values"]:
         if row[:3] == ["unit", "gas", "existing"]:
-            row[3] = pack(10.0, "float")
+            row[3] = b64(10.0, "float")
     built, steps = scm.run_spec(spec, tmp_path)
     assert len(built) == 2
     first = list(steps.values())[0]

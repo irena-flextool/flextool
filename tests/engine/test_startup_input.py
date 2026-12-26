@@ -36,12 +36,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import storage_rows
+from tests.db_utils import b64_map, storage_rows
 from tests.engine._lp_rows import row_terms
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import (
-    FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8, write_run_outputs,
-)
+from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, make_db, time_map, utf8, write_run_outputs
 from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
@@ -72,10 +70,6 @@ def _f(x: float) -> list:
 
 def _s(x: str) -> list:
     return b64(x, "str")
-
-
-def _pmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _entities(extra=()) -> list:
@@ -278,7 +272,7 @@ def test_co2_cap_binds_on_the_start_up_input_alone(tmp_path_factory) -> None:
 
 # The heat tank: 1000 MWh (one storage of that size), fix_start 0.4.
 _TANK = storage_rows("tank", unit_size_energy=1000.0, number_of_existing_storages=1.0,
-                     storage_start_end_method="fix_start", storage_state_start=0.4, pack=b64_auto, described=True)
+                     storage_start_end_method="fix_start", storage_state_start=0.4, pack=b64, described=True)
 
 
 def _csp_entities() -> list:
@@ -386,12 +380,12 @@ def test_period_map_equals_constant(tmp_path_factory, case) -> None:
     for kind, energy in (("const", _f(2.0)), ("map", None)):
         if case in ("single", "rolling"):
             extra = _rolling(3.0, 2.0) if case == "rolling" else []
-            values = _values(energy=_pmap({"p2020": 2.0}) if energy is None else energy, extra=extra)
+            values = _values(energy=b64_map({"p2020": 2.0}) if energy is None else energy, extra=extra)
             steps, _wf, _scen = _steps(tmp_path_factory, f"su_cm_{case}_{kind}", values, _entities())
         else:
             chain = ["base", "init", "system", "2day"] if case == "stochastic" else \
                 ["init", "base", "system", "1week_rolling"]
-            values = _stoch_values(_pmap({"period1": 2.0}) if energy is None else energy)
+            values = _stoch_values(b64_map({"period1": 2.0}) if energy is None else energy)
             steps, _wf, _scen = _steps(tmp_path_factory, f"su_cm_{case}_{kind}", values, _stoch_entities(),
                                        base_chain=chain, fixture_json=STOCH_JSON)
         assert all(st.flex_data.p_startup_energy is not None for st in steps.values())
@@ -497,7 +491,7 @@ def test_readers_hide_the_startup_only_arc(tmp_path_factory) -> None:
     from flextool.spinedb_backend import SpineDBBackend
 
     ents = _entities([["node", "heat_n", None], ["unit__inputNode", ["cp", "heat_n"], None]])
-    values = _values(energy=_pmap({"p2020": 2.0}),
+    values = _values(energy=b64_map({"p2020": 2.0}),
                      extra=[["unit__inputNode", ["cp", "oil_n"], "conversion_flow_coeff", _f(0.0)],
                             ["unit__inputNode", ["cp", "heat_n"], "startup_input_method", _s("startup_and_input")],
                             ["unit__inputNode", ["cp", "heat_n"], "startup_energy", _f(1.0)]])

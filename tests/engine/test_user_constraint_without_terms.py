@@ -23,6 +23,7 @@ import pytest
 from flextool import run_warnings
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, build, make_db, run
 
 SINGLE = ["init", "west", "wind", "coal", "coal_invest", "battery", "battery_invest", "5weeks",
@@ -59,10 +60,6 @@ def _rows_of(pb, cn: str) -> int:
     return total
 
 
-def _period_map(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 @pytest.mark.parametrize("other", [False, True], ids=["alone", "beside_other_constraint"])
 @pytest.mark.parametrize("sense, constant, shown", [
     ("greater_than", 600.0, "0 >= 600"),
@@ -81,7 +78,7 @@ def test_vanished_constraint_that_cannot_hold_is_an_error(tmp_path_factory, othe
 
 
 def test_vanished_constraint_with_a_period_map_constant_names_the_failing_period(tmp_path_factory):
-    constant = _period_map({"p2020": 0.0, "p2025": 0.0, "p2030": 5.0, "p2035": 0.0})
+    constant = b64_map({"p2020": 0.0, "p2025": 0.0, "p2030": 5.0, "p2035": 0.0})
     entities, values = _values("greater_than", constant, other=True)
     url, scen = make_db(tmp_path_factory, alt="uc_gone_period_map", values=values, base_chain=SINGLE,
                         entities=entities)

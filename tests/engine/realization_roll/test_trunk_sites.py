@@ -22,6 +22,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine import test_deterministic_realization as tdr
 
@@ -42,7 +43,7 @@ def _live_plan(monkeypatch) -> None:
 def _spec(*, real_at: dict, forecast_at: dict, rolling=(2.0, 4.0), start: str = "t01") -> dict:
     """The model with ``dispatch_realization_method`` ``within_solve``: ``real`` made at the analysis times of
     *real_at* and the forecasts at those of *forecast_at* (``{analysis time: steps it covers}``)."""
-    pack, pmap, nested = scm.pack, scm.pmap, scm.nested
+    pmap, nested = scm.pmap, scm.nested
     spec = tdr._spec(stochastic=True, rolling=rolling, method="within_solve", start=start)
     branches = [(b, nested([(at, nested([(t, v) for t in steps])) for at, steps in forecast_at.items()]))
                 for b, v in tdr.FORECAST.items()]
@@ -53,9 +54,9 @@ def _spec(*, real_at: dict, forecast_at: dict, rolling=(2.0, 4.0), start: str = 
                                for b, w, yes, times in rows]))])
     for row in spec["parameter_values"]:
         if row[:3] == ["profile", "wp", "profile"]:
-            row[3] = pack(pmap(branches), "map")
+            row[3] = b64(pmap(branches), "map")
         elif row[:3] == ["solve", "st", "stochastic_branches"]:
-            row[3] = pack(fan, "map")
+            row[3] = b64(fan, "map")
     return spec
 
 
@@ -211,7 +212,7 @@ def _rsd_horizon_is_jump(folder: Path) -> Path:
     data = json.loads((FIXTURES / "rolling_separate_dispatch.json").read_text(encoding="utf-8"))
     for row in data["parameter_values"]:
         if row[2] == "rolling_solve_horizon":
-            row[3] = scm.pack(24.0, "float")
+            row[3] = b64(24.0, "float")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "rsd.json"
     path.write_text(json.dumps(data), encoding="utf-8")

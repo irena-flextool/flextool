@@ -59,7 +59,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
@@ -108,11 +108,9 @@ def _to_integer_online(d: dict) -> None:
     CF -> 1.0 so high's own optimum is 0 units — the jump tie forces it UP to low's 2 units (a genuine integer
     hedge: ``low`` has no wind, so 100 MW of demand / 50 MW per unit = 2)."""
     d["entities"].append(["group__unit", ["fix_in_uc", "peaker"], None])
-    def _encs(x):
-        return [base64.b64encode(json.dumps(x).encode()).decode(), "str"]
     for r in d["parameter_values"]:
         if r[1] == "peaker" and r[2] == "startup_method":
-            r[3] = _encs("integer")
+            r[3] = b64("integer")
         if r[1] == "wprof" and r[2] == "profile":
             m = json.loads(base64.b64decode(r[3][0]).decode())
             for branch in m["data"]:
@@ -120,7 +118,7 @@ def _to_integer_online(d: dict) -> None:
                     for ts in branch[1]["data"]:
                         for cell in ts[1]["data"]:
                             cell[1] = 1.0
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _online(chain, solve: str, var: str) -> pl.DataFrame:

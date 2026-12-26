@@ -15,7 +15,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 BASE_FIXTURE_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
@@ -32,16 +32,6 @@ GAS_ENTITIES = [
     ["commodity__node", ["gas", GAS], None],
     ["unit__inputNode", [CHP, GAS], None],
 ]
-
-
-def b64(x, kind: str) -> list:
-    """Spine import-format packed value."""
-    return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
-
-
-def b64_auto(x) -> list:
-    """:func:`b64` of a string or a number, its type from the value (the *pack* of ``db_utils.storage_rows``)."""
-    return b64(x, "str") if isinstance(x, str) else b64(float(x), "float")
 
 
 #: The "parameter" of an override row ``[class, entity, ENTITY_ACTIVE, bool]`` that sets the entity's activity in the

@@ -22,8 +22,6 @@ Fixture ``stoch_two_period_invest.json`` with the alternatives ``init, base, sto
 """
 from __future__ import annotations
 
-import base64
-import json
 
 import polars as pl
 import pytest
@@ -36,17 +34,12 @@ SOLVE = "stoch_2p_inv"
 P1_PENALTY = 75.0 * 8760.0 * 1e4  # 6.570e9 €: the p2035 penalty, see the module docstring
 
 
-def _str_array(xs: list[str]) -> list:
-    payload = json.dumps({"value_type": "str", "data": xs}).encode()
-    return [base64.b64encode(payload).decode(), "array"]
-
-
 def _solve(tmp_path_factory, case: str):
     if case == "lead_time":
         values = [["unit", "peaker", "construction_lead_time", b64(1.0, "float")]]
     else:
-        values = [["solve", SOLVE, "invest_periods", _str_array(["p2040"])],
-                  ["solve", SOLVE, "realized_invest_periods", _str_array(["p2040"])]]
+        values = [["solve", SOLVE, "invest_periods", b64(["p2040"])],
+                  ["solve", SOLVE, "realized_invest_periods", b64(["p2040"])]]
     url, scen = make_db(tmp_path_factory, alt=f"fan_{case}", values=values,
                         base_chain=["init", "base", "stoch"], fixture_json=FAN)
     steps = without_realization(run(tmp_path_factory, url, scen))

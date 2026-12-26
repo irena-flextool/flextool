@@ -13,6 +13,7 @@ import copy
 
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
 #: Every schema ``solve`` parameter -> the SolveConfig / TimelineConfig field(s) it is read into.
@@ -87,32 +88,32 @@ def _all_parameters() -> list:
                                          ("low", scm.nested([(t, scm.nested([("no", 3.0)]))]))]))
                            for p, t in (("p1", "t01"), ("p2", "t03"))])
     return [
-        ["benders_in_out_weight", scm.pack(0.3, "float")],
-        ["benders_max_iter", scm.pack(7.0, "float")],
-        ["benders_tolerance", scm.pack(0.01, "float")],
-        ["contains_solves", scm.array(["child"])],
-        ["decision_offset", scm.pack(12.0, "float")],
-        ["decomposition", scm.pack("benders", "str")],
-        ["dispatch_realization_method", scm.pack("within_solve", "str")],
-        ["fixes", scm.pack(scm.pmap([("online", "all")]), "map")],
-        ["fixing_duration", scm.pack(24.0, "float")],
-        ["invest_solve_branching_method", scm.pack("investments_after_reveal_period", "str")],
-        ["lead_time", scm.pack(1.0, "float")],
+        ["benders_in_out_weight", b64(0.3, "float")],
+        ["benders_max_iter", b64(7.0, "float")],
+        ["benders_tolerance", b64(0.01, "float")],
+        ["contains_solves", b64(["child"])],
+        ["decision_offset", b64(12.0, "float")],
+        ["decomposition", b64("benders", "str")],
+        ["dispatch_realization_method", b64("within_solve", "str")],
+        ["fixes", b64(scm.pmap([("online", "all")]), "map")],
+        ["fixing_duration", b64(24.0, "float")],
+        ["invest_solve_branching_method", b64("investments_after_reveal_period", "str")],
+        ["lead_time", b64(1.0, "float")],
         # On a solve that is no market design: read (and copied), not used.
-        ["market_stages", scm.array(["child"])],
-        ["new_stepduration", scm.pack(2.0, "float")],
-        ["reduce_system_detail_method", scm.pack("reserves", "str")],
-        ["reduce_unit_detail_method", scm.pack("integers", "str")],
-        ["representative_period_storage_window", scm.pack(24.0, "float")],
-        ["rolling_duration", scm.pack(4.0, "float")],
-        ["rolling_solve_horizon", scm.pack(2.0, "float")],
-        ["rolling_solve_jump", scm.pack(1.0, "float")],
-        ["scaling", scm.pack("basic", "str")],
-        ["solver", scm.pack("gurobi", "str")],
-        ["solver_arguments", scm.pack(scm.pmap([("TimeLimit", "800")]), "map")],
-        ["solver_mip_gap", scm.pack(0.2, "float")],
-        ["solver_precommand", scm.pack("echo", "str")],
-        ["stochastic_branches", scm.pack(stochastic, "map")],
+        ["market_stages", b64(["child"])],
+        ["new_stepduration", b64(2.0, "float")],
+        ["reduce_system_detail_method", b64("reserves", "str")],
+        ["reduce_unit_detail_method", b64("integers", "str")],
+        ["representative_period_storage_window", b64(24.0, "float")],
+        ["rolling_duration", b64(4.0, "float")],
+        ["rolling_solve_horizon", b64(2.0, "float")],
+        ["rolling_solve_jump", b64(1.0, "float")],
+        ["scaling", b64("basic", "str")],
+        ["solver", b64("gurobi", "str")],
+        ["solver_arguments", b64(scm.pmap([("TimeLimit", "800")]), "map")],
+        ["solver_mip_gap", b64(0.2, "float")],
+        ["solver_precommand", b64("echo", "str")],
+        ["stochastic_branches", b64(stochastic, "map")],
     ]
 
 
@@ -131,11 +132,11 @@ def _spec(trigger: str | None, mode: str = "rolling_window") -> dict:
     spec = scm.model_a("split", split_params=_split_params(trigger),
                        solve_rows=_all_parameters() + [
                            ["plans_to_lower_solve_periods", scm.two_d({p: [p] for p in scm.PERIODS})
-                            if trigger == "plans_to_lower_solve_periods" else scm.array(list(scm.PERIODS))]])
+                            if trigger == "plans_to_lower_solve_periods" else b64(list(scm.PERIODS))]])
     spec["entities"].append(["solve", "child", None])
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "inv", "solve_mode"]:
-            row[3] = scm.pack(mode, "str")
+            row[3] = b64(mode, "str")
     return spec
 
 

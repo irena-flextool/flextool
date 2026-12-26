@@ -47,7 +47,7 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, b64_auto, unitsize, utf8
+from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, unitsize, utf8
 from tests.engine.test_end_of_life_method import CHAIN, PERIODS, SOLVE, _map, capacity, model_solves, solve_values
 
 pytestmark = pytest.mark.solver
@@ -197,7 +197,7 @@ def test_storage_schedule_follows_the_count(tmp_path_factory, coded_log) -> None
     entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
     raw = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
            "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0})}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items()]
     step = _step(tmp_path_factory, "sched_k", values + _life(entity="S", cls="storage"), entities=entities)
     printed = coded_log()
     assert capacity(step, "S|state") == {"p2020": 20.0, "p2025": 10.0, "p2030": 10.0}
@@ -234,7 +234,7 @@ def test_life_extension_of_a_storage_schedule_names_the_storage(tmp_path_factory
     raw = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
            "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0}),
            **EXTENSION}
-    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    values = [["storage", "S", k, v if isinstance(v, list) else b64(v)] for k, v in raw.items()]
     step = _step(tmp_path_factory, "sched_l_storage", values + _life(entity="S", cls="storage"), entities=entities,
                  invest=PERIODS)
     printed = coded_log()

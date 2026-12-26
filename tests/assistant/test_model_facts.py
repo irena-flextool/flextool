@@ -34,7 +34,6 @@ Every expected text is derived by hand from the fixture data, written out next t
 """
 from __future__ import annotations
 
-import base64
 import json
 from dataclasses import replace
 import subprocess
@@ -58,7 +57,7 @@ from flextool.assistant.model_facts import (
 )
 from tests.assistant.conftest import FIXTURES, make_project, record_run
 from tests.assistant.results_tables import write_result
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 #: The scaling line of coal_1: p2020 = 48 / 8760 of a year (0.00548 to 3 digits, × 8760 / 48 = 182.5).
@@ -70,16 +69,12 @@ STEP5_SCENARIO = "step5_test"
 ERROR_HEAD = "x" * 100
 
 
-def _packed(value: object, kind: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _db(json_name: str, path: Path, *, step5: bool = False) -> Path:
     data = json.loads((FIXTURES / json_name).read_text(encoding="utf-8"))
     if step5:       # coal with new_stepduration 5 on its solve, as the scenario step5_test
         data["alternatives"].append(["step5", ""])
         data["parameter_values"].append(["solve", "y2020_2day_dispatch", "new_stepduration",
-                                         _packed(5.0, "float"), "step5"])
+                                         b64(5.0, "float"), "step5"])
         data["scenarios"].append([STEP5_SCENARIO, False, ""])
         chain = ["init", "west", "coal", "step5"]
         for alt, before in zip(chain, chain[1:] + [None]):

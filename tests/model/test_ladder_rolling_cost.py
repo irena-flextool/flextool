@@ -42,10 +42,11 @@ import math
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.model.test_co2_cap_fees import _annual_line, _spec
 
-pack, pmap, array = scm.pack, scm.pmap, scm.array
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 
 EXPECTED = 70.0 * 2190.0 / 1e6
@@ -62,7 +63,7 @@ def _tier(price: float, quantity: float) -> dict:
 
 def _ladder_spec(*, rolling: bool = False, nested: bool = False, demand: tuple | None = None) -> dict:
     """The model above; *demand*: the MWh of each hour t01-t04 (1 each without)."""
-    spec = _spec(caps=[("co2_max_period", pack(1.0, "float"))], rolling=rolling, nested=nested)
+    spec = _spec(caps=[("co2_max_period", b64(1.0, "float"))], rolling=rolling, nested=nested)
     spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group")]
     values = [v for v in spec["parameter_values"] if v[0] != "group"
               and not (v[0] == "commodity" and v[2] in ("price", "co2_content"))]
@@ -72,9 +73,9 @@ def _ladder_spec(*, rolling: bool = False, nested: bool = False, demand: tuple |
     if demand is not None:
         values = [v for v in values if not (v[0] == "node" and v[2] == "inflow")]
         values.append(["node", "elec", "inflow",
-                       pack(pmap([(t, -q) for t, q in zip(scm.STEPS, demand)], index_name="time"), "map"), "init"])
-    values += [["commodity", "coal", "price_method", pack("price_ladder_annual", "str"), "init"],
-               ["commodity", "coal", "price_ladder_annual", pack(ladder, "map"), "init"]]
+                       b64(pmap([(t, -q) for t, q in zip(scm.STEPS, demand)], index_name="time"), "map"), "init"])
+    values += [["commodity", "coal", "price_method", b64("price_ladder_annual", "str"), "init"],
+               ["commodity", "coal", "price_ladder_annual", b64(ladder, "map"), "init"]]
     if nested:
         # up plans for st: no CO2 plan to hand down without the group.
         values = [v for v in values if not (v[0] == "solve" and v[2] == "plans_to_lower_solve_periods")]
@@ -128,8 +129,8 @@ def test_the_cost_is_that_of_the_ladder_that_price_method_selects(tmp_path, meth
     spec = _ladder_spec()
     cumulative = pmap([("1", _tier(1.0, 2190.0)), ("2", _tier(2.0, math.inf))], index_name="tier")
     spec["parameter_values"] = [v for v in spec["parameter_values"] if v[2] != "price_method"] + [
-        ["commodity", "coal", "price_method", pack(method, "str"), "init"],
-        ["commodity", "coal", "price_ladder_cumulative", pack(cumulative, "map"), "init"]]
+        ["commodity", "coal", "price_method", b64(method, "str"), "init"],
+        ["commodity", "coal", "price_ladder_cumulative", b64(cumulative, "map"), "init"]]
     _steps, pq = _results(spec, tmp_path)
     expected = per_4h * 2190.0 / 1e6
     assert _annual_line(pq, "commodity_cost") == pytest.approx([expected], rel=1e-9)

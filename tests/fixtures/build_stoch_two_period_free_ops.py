@@ -65,7 +65,7 @@ if str(REPO) not in sys.path:
 from flextool.update_flextool.fixture_schema import schema_sections  # noqa: E402
 from flextool.update_flextool.test_fixtures import write_built_fixture  # noqa: E402
 from tests.db_utils import storage_rows  # noqa: E402
-from tests.engine._unit_db import b64_auto  # noqa: E402
+from tests.engine._unit_db import b64  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent
 
@@ -91,7 +91,7 @@ def _nested(pairs: list[tuple[str, object]]) -> dict:
 
 
 #: The storage of node ``resv`` (named as the node): 1000 MWh, start 50 %, each horizon ends at 50 %.
-RESV = storage_rows("resv", unit_size_energy=1000.0, number_of_existing_storages=1.0, pack=b64_auto,
+RESV = storage_rows("resv", unit_size_energy=1000.0, number_of_existing_storages=1.0, pack=b64,
                     alternative="stoch", described=True, storage_state_start=0.5,
                     storage_start_end_method="fix_start", storage_solve_horizon_method="use_reference_value",
                     storage_state_reference_value=0.5)

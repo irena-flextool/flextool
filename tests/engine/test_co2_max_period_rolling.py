@@ -21,6 +21,7 @@ import sys
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, build, make_db, utf8
 
 pytestmark = pytest.mark.solver
@@ -30,12 +31,8 @@ CHAIN = ["init", "west", "coal", "co2_limit"]
 FIX = FLEXTOOL_ROOT / "tests" / "fixtures"
 
 
-def _pmap(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 def _cap(values: dict[str, float]) -> list:
-    return ["group", "co2_limit", "co2_max_period", _pmap(values)]
+    return ["group", "co2_limit", "co2_max_period", b64_map(values)]
 
 
 def _rolling(horizon: float, jump: float) -> list:
@@ -45,7 +42,7 @@ def _rolling(horizon: float, jump: float) -> list:
 
 
 TWO_PERIODS = [
-    ["solve", SOLVE, "period_timeset", _pmap({"p2020": "2day", "p2025": "2day"})],
+    ["solve", SOLVE, "period_timeset", b64_map({"p2020": "2day", "p2025": "2day"})],
     ["solve", SOLVE, "realized_periods",
      b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
 ]
@@ -403,7 +400,7 @@ STOCH_ENTITIES = [["group", "co2_limit", None], ["group__node", ["co2_limit", "g
 STOCH_CAP = 2.0e6
 STOCH_VALUES = [["commodity", "gas", "co2_content", b64(0.2, "float")],
                 ["group", "co2_limit", "co2_method", b64("period", "str")],
-                ["group", "co2_limit", "co2_max_period", _pmap({"period1": STOCH_CAP})]]
+                ["group", "co2_limit", "co2_max_period", b64_map({"period1": STOCH_CAP})]]
 STOCH_SOLVE = "1week_rolling"
 FORECASTS = ("period1_lower", "period1_mid", "period1_upper")
 
@@ -571,7 +568,7 @@ def test_stochastic_rolls_total_cap_per_forecast_path(stochastic_total_rolls) ->
 # ---------------------------------------------------------------------------
 # co2_max_total binding across rolls: the realized carry is weighted like the LHS
 
-YEARS_5 = [["solve", SOLVE, "years_represented", _pmap({"p2020": 5.0, "p2025": 5.0})]]
+YEARS_5 = [["solve", SOLVE, "years_represented", b64_map({"p2020": 5.0, "p2025": 5.0})]]
 BINDING_TOTAL_CAP = 2.0e7
 
 
@@ -662,13 +659,13 @@ def test_chained_solves_with_their_own_periods_refuse_a_total_cap(tmp_path_facto
     second = "y2025_2day_dispatch"
     values = _total_cap(BINDING_TOTAL_CAP) + [
         ["model", "flexTool", "solves", b64({"value_type": "str", "data": [SOLVE, second]}, "array")],
-        ["solve", SOLVE, "years_represented", _pmap({"p2020": 5.0})],
+        ["solve", SOLVE, "years_represented", b64_map({"p2020": 5.0})],
         ["solve", second, "solve_mode", b64("single_solve", "str")],
         ["solve", second, "solver", b64("highs", "str")],
-        ["solve", second, "period_timeset", _pmap({"p2025": "2day"})],
+        ["solve", second, "period_timeset", b64_map({"p2025": "2day"})],
         ["solve", second, "realized_periods",
          b64({"value_type": "str", "index_name": "period", "data": ["p2025"]}, "array")],
-        ["solve", second, "years_represented", _pmap({"p2025": 5.0})],
+        ["solve", second, "years_represented", b64_map({"p2025": 5.0})],
     ]
     url, scen = make_db(tmp_path_factory, alt="co2tot_chain", values=values, base_chain=CHAIN,
                         entities=[["solve", second, None]])

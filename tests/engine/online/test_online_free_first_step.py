@@ -120,10 +120,6 @@ def test_min_uptime_owes_nothing_for_the_first_step(tmp_path_factory) -> None:
 # Two-stage rolling solves (rolling_separate_dispatch: a stochastic roll and its realization per 24-h jump)
 
 
-def _enc(value, kind: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _dec(value) -> object:
     return json.loads(base64.b64decode(value[0]))
 
@@ -146,15 +142,15 @@ def _reporter(startup: str, fixed: bool = True):
             data["entity_alternatives"] = [e for e in data["entity_alternatives"] if not member(e)]
         for r in data["parameter_values"]:
             if r[0] == "unit" and r[2] == "startup_method":
-                r[3] = _enc(startup, "str")
+                r[3] = b64(startup, "str")
             elif r[0] == "unit" and r[2] in ("min_uptime", "min_downtime"):
-                r[3] = _enc(10.0, "float")
+                r[3] = b64(10.0, "float")
             elif r[0] == "unit" and r[2] == "startup_cost":
-                r[3] = _enc(0.0, "float")
+                r[3] = b64(0.0, "float")
             elif r[0] == "solve" and r[1].startswith("1week_rolling") and r[2] == "stochastic_branches":
                 m = _dec(r[3])
                 m["data"][0][1]["data"] = [x for x in m["data"][0][1]["data"] if x[0] in ("realized", "mid")]
-                r[3] = _enc(m, r[3][1])
+                r[3] = b64(m, r[3][1])
         return data
     return patch
 
@@ -183,14 +179,14 @@ def _two_periods(data: dict) -> dict:
             if r[0] == "timeset":
                 continue
             if r[2] == "period_timeset":
-                r[3] = _enc({"index_type": "str", "data": [["period1", "ts_a"], ["period2", "ts_b"]]}, "map")
+                r[3] = b64({"index_type": "str", "data": [["period1", "ts_a"], ["period2", "ts_b"]]}, "map")
             elif r[2] == "realized_periods":
-                r[3] = _enc({"value_type": "str", "data": ["period1", "period2"]}, "array")
+                r[3] = b64({"value_type": "str", "data": ["period1", "period2"]}, "array")
             elif r[2] == "stochastic_branches":
-                r[3] = _enc({"index_type": "str", "data": [["period1", fan(["t0001"])],
+                r[3] = b64({"index_type": "str", "data": [["period1", fan(["t0001"])],
                                                            ["period2", fan(["t0037", "t0061"])]]}, "map")
             elif r[1] == "wind" and r[2] == "profile":
-                r[3] = _enc({"index_type": "str", "data": [
+                r[3] = b64({"index_type": "str", "data": [
                     [b, _leaf([[a, _leaf([[t, min(1.0, cf[t] * k)] for t in window(a)])] for a in starts])]
                     for b, k in branches.items()]}, "map")
         out.append(r)
@@ -198,8 +194,8 @@ def _two_periods(data: dict) -> dict:
     data["entities"] += [["timeset", "ts_a", None], ["timeset", "ts_b", None]]
     for name, dur in (("ts_a", [["t0001", 12.0]]), ("ts_b", [["t0025", 48.0]])):
         data["parameter_values"] += [
-            ["timeset", name, "timeline", _enc("y2020", "str"), "1week_rolling"],
-            ["timeset", name, "timeset_duration", _enc({"index_type": "str", "data": dur}, "map"), "1week_rolling"]]
+            ["timeset", name, "timeline", b64("y2020", "str"), "1week_rolling"],
+            ["timeset", name, "timeset_duration", b64({"index_type": "str", "data": dur}, "map"), "1week_rolling"]]
     return data
 
 

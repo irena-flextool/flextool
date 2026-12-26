@@ -17,7 +17,6 @@ unit ``coal_chp`` renamed to ``coal chp`` (a space in an entity name).
 """
 from __future__ import annotations
 
-import base64
 import json
 import logging
 from pathlib import Path
@@ -30,7 +29,7 @@ from flextool.engine.solve._solver_dispatch import (
     _resolve_effective_highs_options,
 )
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
@@ -45,10 +44,6 @@ LEGACY_LINES = (
     "solution_file=flextool.sol\n"
     "write_solution_style=2\n"
 )
-
-
-def _b64(x, kind: str) -> list:
-    return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
 
 
 def _rename(item, old: str, new: str):
@@ -175,7 +170,7 @@ def test_requested_solution_file_keeps_space_names(
                  ["write_solution_style", "0"]],
     }
     url = _build_db(tmp_path_factory, "requested_sol", [
-        ["solve", SOLVE, "solver_arguments", _b64(args_map, "map"), "init"],
+        ["solve", SOLVE, "solver_arguments", b64(args_map, "map"), "init"],
     ])
     monkeypatch.chdir(tmp_path)
     run_chain_from_db(

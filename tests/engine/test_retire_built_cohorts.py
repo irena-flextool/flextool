@@ -25,8 +25,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build, cstr_over, make_db, run, utf8
-from tests.engine.test_chain_costs import _no_battery_invest, _period_map, _solve, _solves
+from tests.engine.test_chain_costs import _no_battery_invest, _solve, _solves
 from tests.engine.test_construction_lead_time_calendar import _same_lp
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
 
@@ -90,10 +91,10 @@ def _pinned(invest: dict[str, float], retire: dict[str, float]) -> list:
     """Investment and retirement fixed per period (min = max; 0 in the periods not given)."""
     inv = {d: invest.get(d, 0.0) for d in PERIODS}
     ret = {d: retire.get(d, 0.0) for d in PERIODS}
-    return [["unit", PLANT, "invest_min_period", _period_map(inv)],
-            ["unit", PLANT, "invest_max_period", _period_map(inv)],
-            ["unit", PLANT, "retire_min_period", _period_map(ret)],
-            ["unit", PLANT, "retire_max_period", _period_map(ret)]]
+    return [["unit", PLANT, "invest_min_period", b64_map(inv)],
+            ["unit", PLANT, "invest_max_period", b64_map(inv)],
+            ["unit", PLANT, "retire_min_period", b64_map(ret)],
+            ["unit", PLANT, "retire_max_period", b64_map(ret)]]
 
 
 def _step(tmp_path_factory, alt: str, values: list):
@@ -196,8 +197,8 @@ def test_partly_retired_cohort(tmp_path_factory, life, rest) -> None:
 #: Existing 100 MW with lifetime 10 (in service p2020, p2025); 200 MW built in p2025 (lifetime 10: p2025, p2030).
 _RETIRE_ALL = _values(existing=100.0, method="invest_retire_period_total", extra=[
     ["unit", PLANT, "retire_max_period", b64(float("inf"), "float")],  # no limit (as a missing one was)
-    ["unit", PLANT, "invest_min_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
-    ["unit", PLANT, "invest_max_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})]])
+    ["unit", PLANT, "invest_min_period", b64_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
+    ["unit", PLANT, "invest_max_period", b64_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})]])
 
 
 def _retire_total(mw: float) -> list:
@@ -235,7 +236,7 @@ def test_a_retirement_minimum_above_what_the_cohorts_have_is_an_error(tmp_path_f
     assert PLANT in msg and "301" in msg and "100" in msg and "200" in msg
     msg = _config_error(tmp_path_factory, "rb_p2035", _RETIRE_ALL + [
         ["unit", PLANT, "retire_max_total", b64(float("inf"), "float")],
-        ["unit", PLANT, "retire_min_period", _period_map({"p2020": 0.0, "p2025": 0.0, "p2030": 0.0, "p2035": 1.0})]])
+        ["unit", PLANT, "retire_min_period", b64_map({"p2020": 0.0, "p2025": 0.0, "p2030": 0.0, "p2035": 1.0})]])
     assert PLANT in msg and "p2035" in msg and "retire_min_period" in msg
 
 
@@ -246,14 +247,14 @@ _CHAIN_ENTITIES = [["solve", "rb_first", None], ["solve", "rb_second", None]]
 
 
 def _chain_values(p2030_min: float) -> list:
-    return (_values(life=40.0, existing=_period_map({"p2020": 100.0, "p2025": 0.0, "p2030": 100.0, "p2035": 100.0}),
+    return (_values(life=40.0, existing=b64_map({"p2020": 100.0, "p2025": 0.0, "p2030": 100.0, "p2035": 100.0}),
                     extra=[
-        ["unit", PLANT, "invest_min_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
-        ["unit", PLANT, "invest_max_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
+        ["unit", PLANT, "invest_min_period", b64_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
+        ["unit", PLANT, "invest_max_period", b64_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
         ["unit", PLANT, "retire_min_period",
-         _period_map({"p2020": 0.0, "p2025": 50.0, "p2030": p2030_min, "p2035": 0.0})],
+         b64_map({"p2020": 0.0, "p2025": 50.0, "p2030": p2030_min, "p2035": 0.0})],
         ["unit", PLANT, "retire_max_period",
-         _period_map({"p2020": 0.0, "p2025": 50.0, "p2030": 1000.0, "p2035": 1000.0})]])
+         b64_map({"p2020": 0.0, "p2025": 50.0, "p2030": 1000.0, "p2035": 1000.0})]])
         + _solves(["rb_first", "rb_second"])
         + _solve("rb_first", ["p2020", "p2025"], invest_periods=["p2020", "p2025"],
                  realized_periods=["p2020", "p2025"], realized_invest_periods=["p2020", "p2025"])
@@ -325,7 +326,7 @@ def test_constant_salvage_value_equals_its_period_map_with_built_retirement(tmp_
     pinned = _pinned({"p2020": 100.0}, {"p2025": 40.0})
     constant = _step(tmp_path_factory, "rb_part_10", _values(life=10.0, extra=pinned))
     mapped = _step(tmp_path_factory, "rb_part_10_map", _values(life=10.0, extra=pinned,
-                                                               salvage=_period_map(dict.fromkeys(PERIODS, 200.0))))
+                                                               salvage=b64_map(dict.fromkeys(PERIODS, 200.0))))
     assert constant.flex_data.cd_divest_built_cost is not None
     _same_lp(constant, mapped)
 
@@ -356,13 +357,13 @@ def _hedge_values(invest: dict[str, float], retire_min: dict[str, float]) -> lis
             ["unit", "base", "invest_method", b64("invest_retire_period", "str")],
             ["unit", "base", "lifetime_method", b64("reinvest_choice", "str")],
             ["unit", "base", "lifetime_technical", b64(2.0, "float")],
-            ["unit", "base", "invest_cost", _period_map({"p2035": 1.0, "p2040": 3.0})],
+            ["unit", "base", "invest_cost", b64_map({"p2035": 1.0, "p2040": 3.0})],
             ["unit", "base", "discount_rate", b64(0.05, "float")],
             ["unit", "base", "net_salvage_value", b64(0.5, "float")],
-            ["unit", "base", "invest_min_period", _period_map(invest)],
-            ["unit", "base", "invest_max_period", _period_map(invest)],
-            ["unit", "base", "retire_min_period", _period_map(retire_min)],
-            ["unit", "base", "retire_max_period", _period_map({"p2035": 50.0, "p2040": 50.0})]]
+            ["unit", "base", "invest_min_period", b64_map(invest)],
+            ["unit", "base", "invest_max_period", b64_map(invest)],
+            ["unit", "base", "retire_min_period", b64_map(retire_min)],
+            ["unit", "base", "retire_max_period", b64_map({"p2035": 50.0, "p2040": 50.0})]]
 
 
 def _hedge(tmp_path_factory, alt: str, chain: list[str], values: list):
@@ -440,8 +441,8 @@ def test_an_investment_and_the_extensions_of_one_shared_period_each_tie_to_their
               if row[2] not in ("lifetime_technical", "invest_max_period", "retire_max_period")]
     values += [["unit", "base", "existing", b64(50.0, "float")],
                ["unit", "base", "lifetime_technical", b64(1.0, "float")],
-               ["unit", "base", "invest_max_period", _period_map({"p2035": 50.0, "p2040": 5.0})],
-               ["unit", "base", "retire_max_period", _period_map({"p2035": 0.0, "p2040": retired})],
+               ["unit", "base", "invest_max_period", b64_map({"p2035": 50.0, "p2040": 5.0})],
+               ["unit", "base", "retire_max_period", b64_map({"p2035": 0.0, "p2040": retired})],
                ["unit", "base", "life_extension_cost", b64(0.5, "float")],
                ["unit", "base", "life_extension_years", b64(1.0, "float")],
                ["solve", "stoch_2p_hedge", "invest_solve_branching_method",
@@ -468,19 +469,19 @@ def test_an_investment_and_the_extensions_of_one_shared_period_each_tie_to_their
 def test_built_retirements_carry_into_a_rolling_solve(tmp_path_factory) -> None:
     """rb_first builds 200 MW in p2025 and retires 50 MW of them there; a rolling dispatch solve of p2030 that
     follows starts from the existing 100 MW and the 150 MW left of that cohort in every roll."""
-    base = _values(life=40.0, existing=_period_map({"p2020": 100.0, "p2025": 0.0, "p2030": 100.0, "p2035": 100.0}),
+    base = _values(life=40.0, existing=b64_map({"p2020": 100.0, "p2025": 0.0, "p2030": 100.0, "p2035": 100.0}),
                    extra=[
-        ["unit", PLANT, "invest_min_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
-        ["unit", PLANT, "invest_max_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
-        ["unit", PLANT, "retire_min_period", _period_map({"p2020": 0.0, "p2025": 50.0, "p2030": 0.0, "p2035": 0.0})],
-        ["unit", PLANT, "retire_max_period", _period_map({"p2020": 0.0, "p2025": 50.0, "p2030": 0.0, "p2035": 0.0})]])
+        ["unit", PLANT, "invest_min_period", b64_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
+        ["unit", PLANT, "invest_max_period", b64_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
+        ["unit", PLANT, "retire_min_period", b64_map({"p2020": 0.0, "p2025": 50.0, "p2030": 0.0, "p2035": 0.0})],
+        ["unit", PLANT, "retire_max_period", b64_map({"p2020": 0.0, "p2025": 50.0, "p2030": 0.0, "p2035": 0.0})]])
     values = (base + _solves(["rb_first", "rb_roll"])
               + _solve("rb_first", ["p2020", "p2025"], invest_periods=["p2020", "p2025"],
                        realized_periods=["p2020", "p2025"], realized_invest_periods=["p2020", "p2025"])
               + [row for row in _solve("rb_roll", ["p2030"], realized_periods=["p2030"])
                  if row[2] not in ("solve_mode", "period_timeset")]
               # a rolling solve needs a continuous timeline (5weeks has gaps): the 48 h of timeset 2day
-              + [["solve", "rb_roll", "period_timeset", _period_map({"p2030": "2day"})],
+              + [["solve", "rb_roll", "period_timeset", b64_map({"p2030": "2day"})],
                  ["solve", "rb_roll", "solve_mode", b64("rolling_window", "str")],
                  ["solve", "rb_roll", "rolling_solve_horizon", b64(8.0, "float")],
                  ["solve", "rb_roll", "rolling_solve_jump", b64(4.0, "float")]])
@@ -555,8 +556,8 @@ def _lh2_retire(tmp_path_factory, alt: str, extra: list) -> dict:
               ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
               ["unit", WIND, "invest_method", b64("invest_retire_period", "str")],
               ["unit", WIND, "net_salvage_value", b64(100_000.0, "float")],
-              ["unit", WIND, "invest_max_period", _period_map({"y2030": 100.0})],
-              ["unit", WIND, "retire_max_period", _period_map({"y2030": 40.0})]] + extra
+              ["unit", WIND, "invest_max_period", b64_map({"y2030": 100.0})],
+              ["unit", WIND, "retire_max_period", b64_map({"y2030": 40.0})]] + extra
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=values,
                             base_chain=["lh2_three_region", "lh2_three_region_invest"], fixture_json=LH2_JSON)
     return steps

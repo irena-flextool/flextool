@@ -26,7 +26,7 @@ from types import SimpleNamespace
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 from tests.engine._unit_db import is_realization, utf8
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -46,10 +46,6 @@ STEPS = ("t0001", "t0002", "t0003")
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-
-def _enc(value) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str"]
-
 
 def _variant(src: Path, tmp: Path, name: str, mutate) -> Path:
     data = json.loads(src.read_text(encoding="utf-8"))
@@ -76,11 +72,11 @@ def _set_profile(data: dict, values: dict) -> None:
                 for ts in branch[1]["data"]:
                     for cell in ts[1]["data"]:
                         cell[1] = values[branch[0]]
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _hard_node(data: dict) -> None:
-    data["parameter_values"].append(["node", "elec", "penalty_method", _enc("off"), "base"])
+    data["parameter_values"].append(["node", "elec", "penalty_method", b64("off"), "base"])
 
 
 def _run(fixture_json: Path, tmp: Path, *, scenario: str = "stoch_t0_commit", capture_mps: bool = False):
@@ -144,7 +140,7 @@ def designated(tmp_path_factory):
 def _binary_peaker(data: dict) -> None:
     for r in data["parameter_values"]:
         if r[1] == "peaker" and r[2] == "startup_method":
-            r[3] = [base64.b64encode(json.dumps("integer").encode()).decode(), "str"]
+            r[3] = b64("integer", "str")
 
 
 @pytest.fixture(scope="module")
@@ -256,26 +252,20 @@ RESERVE_MW = 30.0
 UNIT_MW = 100.0
 
 
-def _packed(value) -> list:
-    """Spine import-format value: a float, a string, or a map (a dict)."""
-    kind = "float" if isinstance(value, float) else "map" if isinstance(value, dict) else "str"
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _unit(data: dict, name: str, cost: float, extra: dict, reserve: bool) -> None:
     """Unit *name* (one unit of 100 MW, output to elec at *cost* €/MWh), with up-reserve r1 (max_share 1,
     reliability 1) when *reserve*."""
     data["entities"] += [["unit", name, None], ["unit__outputNode", [name, "elec"], None]]
     data["entity_alternatives"].append(["unit", [name], "init", True])
     pv = data["parameter_values"]
-    pv += [["unit", name, k, _packed(v), "base"] for k, v in
+    pv += [["unit", name, k, b64(v), "base"] for k, v in
            {"efficiency": 1.0, "existing": 1.0, "virtual_unitsize": UNIT_MW, **extra}.items()]
-    pv.append(["unit__outputNode", [name, "elec"], "other_operational_cost", _packed(cost), "base"])
+    pv.append(["unit__outputNode", [name, "elec"], "other_operational_cost", b64(cost), "base"])
     if reserve:
         rel = ["r1", "up", name, "elec"]
         data["entities"].append(["reserve__upDown__unit__node", rel, None])
-        pv += [["reserve__upDown__unit__node", rel, "max_share", _packed(1.0), "base"],
-               ["reserve__upDown__unit__node", rel, "reliability", _packed(1.0), "base"]]
+        pv += [["reserve__upDown__unit__node", rel, "max_share", b64(1.0), "base"],
+               ["reserve__upDown__unit__node", rel, "reliability", b64(1.0), "base"]]
 
 
 def _reserve_variant(demand: float, cf: dict, units) -> "callable":
@@ -288,7 +278,7 @@ def _reserve_variant(demand: float, cf: dict, units) -> "callable":
     def mutate(data: dict) -> None:
         data["parameter_values"] = [r for r in data["parameter_values"] if not (
             r[0] == "solve" and r[2] in ("invest_periods", "realized_invest_periods", "dispatch_realization_method"))]
-        data["parameter_values"].append(["solve", PARENT, "dispatch_realization_method", _enc("within_solve"), "init"])
+        data["parameter_values"].append(["solve", PARENT, "dispatch_realization_method", b64("within_solve"), "init"])
         t0 = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
         wprof = next(r for r in t0["parameter_values"] if r[1] == "wprof" and r[2] == "profile")
         data["entities"] = [e for e in data["entities"] if "peaker" not in json.dumps(e[1])]
@@ -302,9 +292,9 @@ def _reserve_variant(demand: float, cf: dict, units) -> "callable":
             if r[1] == "wprof" and r[2] == "profile":
                 r = wprof
             elif r[1] == "elec" and r[2] == "inflow":
-                r = [r[0], r[1], r[2], [_packed(inflow)[0], r[3][1]], r[4]]
+                r = [r[0], r[1], r[2], [b64(inflow)[0], r[3][1]], r[4]]
             elif r[2] == "reservation":
-                r = [r[0], r[1], r[2], [_packed(reservation)[0], r[3][1]], r[4]]
+                r = [r[0], r[1], r[2], [b64(reservation)[0], r[3][1]], r[4]]
             kept.append(r)
         data["parameter_values"] = kept
         for name, cost, extra, reserve in units:
@@ -411,7 +401,7 @@ def test_hard_node_realized_shortfall_raises_before_solve(tmp_path_factory) -> N
         mutate(data)
         for r in data["parameter_values"]:
             if r[1] == "peaker" and r[2] == "existing":
-                r[3] = [base64.b64encode(json.dumps(1.0).encode()).decode(), "float"]
+                r[3] = b64(1.0, "float")
     jf = _variant(T0_FIXTURE, tmp, "hard_short", one_unit)
     with pytest.raises(FlexToolConfigError, match=r"cannot balance node 'elec'.*'p2035', step 't0001'"):
         _run(jf, tmp)
@@ -684,7 +674,7 @@ def _branch_map_without(data: dict, solve: str, drop: str) -> None:
             m = json.loads(base64.b64decode(r[3][0]).decode())
             for _period, period_map in m["data"]:
                 period_map["data"] = [b for b in period_map["data"] if b[0] != drop]
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _all_forecasts(data: dict, solve: str) -> None:
@@ -696,7 +686,7 @@ def _all_forecasts(data: dict, solve: str) -> None:
                 for _branch, branch_map in period_map["data"]:
                     for _step, leaf in branch_map["data"]:
                         leaf["data"] = [["no", leaf["data"][0][1]]]
-            r[3] = [base64.b64encode(json.dumps(m).encode()).decode(), r[3][1]]
+            r[3] = b64(m, r[3][1])
 
 
 def _objective(steps, solve: str, tmp: Path) -> float:
@@ -788,29 +778,26 @@ def _rolling_hedge(data: dict) -> None:
     data["parameter_values"] = [r for r in data["parameter_values"]
                                 if not (r[0] == "solve" and r[2] == "invest_solve_branching_method")]
 
-    def enc(value, kind):
-        return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
     def nested(pairs):
         return {"type": "map", "index_type": "str", "data": [[k, v] for k, v in pairs]}
     forecasts = {"index_type": "str", "data": [["p2040", nested([
         ("high", nested([("t0004", nested([("no", 1.0)]))])), ("low", nested([("t0004", nested([("no", 3.0)]))]))])]]}
     profile = {"index_type": "str", "data": [[f"t{i:04d}", 0.8 if i <= 3 else 0.0] for i in range(1, 7)]}
     data["parameter_values"] += [
-        ["solve", "stoch_2p_hedge", "stochastic_branches", enc(forecasts, "map"), "roll"],
+        ["solve", "stoch_2p_hedge", "stochastic_branches", b64(forecasts, "map"), "roll"],
         # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-        ["solve", "stoch_2p_hedge", "dispatch_realization_method", enc("within_solve", "str"), "roll"],
-        ["profile", "wprof", "profile", enc(profile, "map"), "roll"],
-        ["solve", "stoch_2p_hedge", "solve_mode", enc("rolling_window", "str"), "roll"],
-        ["solve", "stoch_2p_hedge", "rolling_solve_horizon", enc(4.0, "float"), "roll"],
-        ["solve", "stoch_2p_hedge", "rolling_solve_jump", enc(3.0, "float"), "roll"]]
+        ["solve", "stoch_2p_hedge", "dispatch_realization_method", b64("within_solve", "str"), "roll"],
+        ["profile", "wprof", "profile", b64(profile, "map"), "roll"],
+        ["solve", "stoch_2p_hedge", "solve_mode", b64("rolling_window", "str"), "roll"],
+        ["solve", "stoch_2p_hedge", "rolling_solve_horizon", b64(4.0, "float"), "roll"],
+        ["solve", "stoch_2p_hedge", "rolling_solve_jump", b64(3.0, "float"), "roll"]]
 
 
 def _rolling_hedge_online(data: dict) -> None:
     """:func:`_rolling_hedge` with unit commitment on ``base`` (startup_method linear, min_load 0.3)."""
     _rolling_hedge(data)
-    data["parameter_values"] += [["unit", "base", "startup_method", _enc("linear"), "roll"],
-                                 ["unit", "base", "min_load", [base64.b64encode(b"0.3").decode(), "float"], "roll"]]
+    data["parameter_values"] += [["unit", "base", "startup_method", b64("linear"), "roll"],
+                                 ["unit", "base", "min_load", b64(0.3, "float"), "roll"]]
 
 
 def _stochastics_variant(tmp: Path, name: str, mutate) -> Path:
@@ -834,26 +821,25 @@ def _append_alternative(data: dict, scenario: str, alt: str, entities: list, val
 
 def _period_map(values: dict) -> list:
     value = {"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "map"]
+    return b64(value, "map")
 
 
 def _annual_tiers(quantity: float) -> list:
     """``price_ladder_annual``: tier 1 at 5 up to *quantity* per year, tier 2 at 30 unlimited."""
     def tier(price, q):
         return {"type": "map", "index_type": "str", "rank": 1, "data": [["price", price], ["quantity", q]]}
-    return [base64.b64encode(json.dumps(
-        {"index_type": "str", "rank": 2, "index_name": "tier",
-         "data": [["1", tier(5.0, quantity)], ["2", tier(30.0, float("inf"))]]}).encode()).decode(), "map"]
+    return b64({"index_type": "str", "rank": 2, "index_name": "tier",
+         "data": [["1", tier(5.0, quantity)], ["2", tier(30.0, float("inf"))]]}, "map")
 
 
 # ``1_week_rolling_wind`` (stochastics.json) with every branch a forecast and ``hydro_reservoir`` made a commodity
 # node (the ``no_storage_override`` alternative), so no storage state is carried; each roll commits its 24 h jump
 # inside the fan.
 _CO2_PERIOD_CAP = ([["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]],
-                   [["commodity", "gas", "co2_content", [base64.b64encode(b"0.2").decode(), "float"]],
-                    ["group", "co2_limit", "co2_method", _enc("period")],
+                   [["commodity", "gas", "co2_content", b64(0.2, "float")],
+                    ["group", "co2_limit", "co2_method", b64("period")],
                     ["group", "co2_limit", "co2_max_period", _period_map({"period1": 2.0e6})]])
-_ANNUAL_LADDER = ([], [["commodity", "coal", "price_method", _enc("price_ladder_annual")],
+_ANNUAL_LADDER = ([], [["commodity", "coal", "price_method", b64("price_ladder_annual")],
                        ["commodity", "coal", "price_ladder_annual", _annual_tiers(1.0e6)]])
 
 
@@ -903,12 +889,12 @@ def _rolling_hedge_with_period_carry(data: dict) -> None:
         data, "hedge_storage", "period_carry",
         [["node", "fuel", None], ["commodity", "fuel", None], ["commodity__node", ["fuel", "fuel"], None],
          ["unit__inputNode", ["base", "fuel"], None], ["group", "co2g", None], ["group__node", ["co2g", "fuel"], None]],
-        [["unit", "base", "existing", [base64.b64encode(b"100.0").decode(), "float"]],
-         ["node", "fuel", "node_type", _enc("commodity")],
-         ["commodity", "fuel", "co2_content", [base64.b64encode(b"0.5").decode(), "float"]],
-         ["commodity", "fuel", "price_method", _enc("price_ladder_annual")],
+        [["unit", "base", "existing", b64(100.0, "float")],
+         ["node", "fuel", "node_type", b64("commodity")],
+         ["commodity", "fuel", "co2_content", b64(0.5, "float")],
+         ["commodity", "fuel", "price_method", b64("price_ladder_annual")],
          ["commodity", "fuel", "price_ladder_annual", _annual_tiers(1.0e6)],
-         ["group", "co2g", "co2_method", _enc("period")],
+         ["group", "co2g", "co2_method", b64("period")],
          ["group", "co2g", "co2_max_period", _period_map({"p2035": 1.0e6, "p2040": 1.0e6})]])
 
 
@@ -922,24 +908,21 @@ def _rolling_online_only(data: dict) -> None:
     _single_within_solve(data)
     steps = ("t0001", "t0002", "t0003")
 
-    def enc(value, kind):
-        return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
     def leaf(m):
         return {"type": "map", "index_type": "str", "data": m}
     cf = {"high": 0.8, "low": 0.0}
     for r in data["parameter_values"]:
         if r[2] == "solve_mode":
-            r[3] = enc("rolling_window", "str")
+            r[3] = b64("rolling_window", "str")
         elif r[2] == "stochastic_branches":
-            r[3] = enc({"index_type": "str", "data": [["p2035", leaf(
+            r[3] = b64({"index_type": "str", "data": [["p2035", leaf(
                 [[b, leaf([[ts, leaf([["no", 0.5]])] for ts in steps])] for b in cf])]]}, "map")
         elif r[1] == "wprof" and r[2] == "profile":
-            r[3] = enc({"index_type": "str", "data": [
+            r[3] = b64({"index_type": "str", "data": [
                 [b, leaf([[ts, leaf([[t, v] for t in steps if t >= ts])] for ts in steps])] for b, v in cf.items()]},
                 "map")
-    data["parameter_values"] += [["solve", "stoch_rd", "rolling_solve_horizon", enc(2.0, "float"), "init"],
-                                 ["solve", "stoch_rd", "rolling_solve_jump", enc(1.0, "float"), "init"]]
+    data["parameter_values"] += [["solve", "stoch_rd", "rolling_solve_horizon", b64(2.0, "float"), "init"],
+                                 ["solve", "stoch_rd", "rolling_solve_jump", b64(1.0, "float"), "init"]]
 
 
 def _rolling_online_only_min_uptime(data: dict) -> None:
@@ -948,10 +931,10 @@ def _rolling_online_only_min_uptime(data: dict) -> None:
     _rolling_online_only(data)
     for r in data["parameter_values"]:
         if r[1] == "peaker" and r[2] in ("min_uptime", "min_downtime"):
-            r[3] = [base64.b64encode(json.dumps(2.0).encode()).decode(), "float"]
+            r[3] = b64(2.0, "float")
         if r[1] == "elec" and r[2] == "inflow":
             demand = {"index_type": "str", "data": [["t0001", -50.0], ["t0002", -100.0], ["t0003", -100.0]]}
-            r[3] = [base64.b64encode(json.dumps(demand).encode()).decode(), "map"]
+            r[3] = b64(demand, "map")
 
 
 def _flowgroup_path(invest_method: str):

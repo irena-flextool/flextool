@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import RunCache, b64, utf8
 
 pytestmark = pytest.mark.solver
@@ -48,17 +49,13 @@ def _text(x: str) -> list:
     return b64(x, "str")
 
 
-def _per_period(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[d, v] for d, v in values.items()]}, "map")
-
-
 _PERIOD_LIST = b64({"value_type": "str", "index_name": "period", "data": list(PERIODS)}, "array")
 ENTITIES = [["node", "farm", None], ["connection", "farm_line", None],
             ["connection__node__node", ["farm_line", "farm", "west"], None]]
 MODEL = [["solve", INVEST, "invest_periods", _PERIOD_LIST],
          ["solve", INVEST, "realized_invest_periods", _PERIOD_LIST],
-         ["solve", INVEST, "period_timeset", _per_period(dict.fromkeys(PERIODS, "5weeks"))],
-         ["solve", INVEST, "years_represented", _per_period(dict.fromkeys(PERIODS, 5.0))],
+         ["solve", INVEST, "period_timeset", b64_map(dict.fromkeys(PERIODS, "5weeks"))],
+         ["solve", INVEST, "years_represented", b64_map(dict.fromkeys(PERIODS, 5.0))],
          ["solve", INVEST, "new_stepduration", _num(2)],
          ["node", "farm", "node_type", _text("balance")], ["node", "farm", "inflow", _num(FARM_MW)],
          ["connection", "farm_line", "existing", _num(100)]]
@@ -97,7 +94,7 @@ def _others(cells: dict, node: str) -> dict:
     pytest.param(_margin("west", "inflow_multiplier", _num(1.5)) + _margin("farm", "inflow_multiplier", _num(1.5)),
                  lambda d, mwh: 1.5 * mwh, id="multiplier"),
     pytest.param(_margin("west", "inflow_adder", _num(200)), lambda d, mwh: mwh + 2 * 200, id="adder"),
-    pytest.param(_margin("west", "inflow_adder", _per_period({"p2020": 100.0, "p2025": 300.0})),
+    pytest.param(_margin("west", "inflow_adder", b64_map({"p2020": 100.0, "p2025": 300.0})),
                  lambda d, mwh: mwh + 2 * {"p2020": 100, "p2025": 300}[d], id="adder_per_period"),
 ])
 def test_margin_changes_the_demand_of_the_investment_solve_only(tmp_path_factory, request, margin, demand) -> None:

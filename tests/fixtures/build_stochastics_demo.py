@@ -69,8 +69,8 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from tests.db_utils import storage_rows  # noqa: E402
-from tests.engine._solve_copy_models import array, nested, pack, pmap  # noqa: E402
-from tests.engine._unit_db import b64_auto  # noqa: E402
+from tests.engine._solve_copy_models import nested, pmap  # noqa: E402
+from tests.engine._unit_db import b64  # noqa: E402
 
 FIXTURE = REPO / "tests" / "fixtures" / "stochastics.json"
 
@@ -134,7 +134,7 @@ ALTERNATIVES = {
 
 #: The storage of node ``battery`` (named as the node) in ``rolling_demo``: 400 MWh, self-discharge 0.0005 per
 #: hour, start 50 % (fix_start), each roll's horizon ends at 50 % (use_reference_value).
-BATTERY = storage_rows("battery", unit_size_energy=400.0, number_of_existing_storages=1.0, pack=b64_auto,
+BATTERY = storage_rows("battery", unit_size_energy=400.0, number_of_existing_storages=1.0, pack=b64,
                        alternative="rolling_demo", self_discharge_loss=0.0005, storage_start_end_method="fix_start",
                        storage_state_start=0.5, storage_solve_horizon_method="use_reference_value",
                        storage_state_reference_value=0.5)
@@ -209,7 +209,7 @@ def forecast(branch: str, a: int, i: int) -> float:
 
 def _profile(branches: dict) -> list:
     """``{branch: {analysis step index: {step index: value}}}`` -> a packed branch / analysis_time / time map."""
-    return pack(pmap([(b, nested([(step(a), nested([(step(i), v) for i, v in vals.items()], index_name="time"))
+    return b64(pmap([(b, nested([(step(a), nested([(step(i), v) for i, v in vals.items()], index_name="time"))
                                   for a, vals in made.items()], index_name="analysis_time"))
                       for b, made in branches.items()], index_name="branch"), "map")
 
@@ -220,7 +220,7 @@ def _roll_branches(rows: list[tuple[str, float, str]]) -> list:
     by_period: dict[str, list] = {}
     for a in roll_starts():
         by_period.setdefault(period_of(a), []).append(a)
-    return pack(pmap([(p, nested([(b, nested([(step(a), nested([(yes, w)], index_name="realized"))
+    return b64(pmap([(p, nested([(b, nested([(step(a), nested([(yes, w)], index_name="realized"))
                                                 for a in starts], index_name="analysis_time"))
                                    for b, w, yes in rows], index_name="branch"))
                       for p, starts in by_period.items()], index_name="period"), "map")
@@ -232,19 +232,19 @@ def _made(value, length: int) -> dict:
 
 
 def _f(v: float) -> list:
-    return pack(float(v), "float")
+    return b64(float(v), "float")
 
 
 def _s(v: str) -> list:
-    return pack(v, "str")
+    return b64(v, "str")
 
 
 def _time_map(values) -> list:
-    return pack(pmap([(step(i), v) for i, v in values], index_name="time"), "map")
+    return b64(pmap([(step(i), v) for i, v in values], index_name="time"), "map")
 
 
 def _period_map(values: dict) -> list:
-    return pack(pmap(list(values.items()), index_name="period"), "map")
+    return b64(pmap(list(values.items()), index_name="period"), "map")
 
 
 def _rolling_values() -> list:
@@ -252,7 +252,7 @@ def _rolling_values() -> list:
         return [cls, list(name) if isinstance(name, tuple) else name, par, value, alternative]
 
     return [
-        r("model", "flextool", "solves", array([ROLL_SOLVE])),
+        r("model", "flextool", "solves", b64([ROLL_SOLVE])),
         r("model", "flextool", "social_discount_rate", _f(0.0)),
         r("timeline", "hourly", "timestep_duration", _time_map((i, 1.0) for i in range(N_STEPS))),
         *(r("timeset", f"roll_ts_{p}", "timeline", _s("hourly")) for p in PERIODS),
@@ -261,7 +261,7 @@ def _rolling_values() -> list:
         r("group", "rolling_stochastic", "include_stochastics", _s("yes")),
         r("solve", ROLL_SOLVE, "solve_mode", _s("rolling_window")),
         r("solve", ROLL_SOLVE, "period_timeset", _period_map({p: f"roll_ts_{p}" for p in PERIODS})),
-        r("solve", ROLL_SOLVE, "realized_periods", array(list(PERIODS))),
+        r("solve", ROLL_SOLVE, "realized_periods", b64(list(PERIODS))),
         r("solve", ROLL_SOLVE, "years_represented", _period_map({p: 1.0 for p in PERIODS})),
         r("solve", ROLL_SOLVE, "rolling_solve_jump", _f(JUMP)),
         r("solve", ROLL_SOLVE, "rolling_solve_horizon", _f(HORIZON)),
@@ -331,7 +331,7 @@ def _invest_branches(branches: tuple[str, ...]) -> list:
     """The fan at y2030's first step: the forecasts ``high`` / ``low`` (0.5 each) and, in *branches*, ``actual``."""
     rows = [(b, WEIGHTS[b], "no") for b in ("high", "low")] + [("actual", 0.0, "yes")] * ("actual" in branches)
     first = invest_steps("y2030")[0]
-    return pack(pmap([("y2030", nested([(b, nested([(first, nested([(yes, w)], index_name="realized"))],
+    return b64(pmap([("y2030", nested([(b, nested([(first, nested([(yes, w)], index_name="realized"))],
                                                     index_name="analysis_time")) for b, w, yes in rows],
                                        index_name="branch"))], index_name="period"), "map")
 
@@ -339,7 +339,7 @@ def _invest_branches(branches: tuple[str, ...]) -> list:
 def _invest_inflow() -> list:
     """Demand as negative inflow, one series per branch made at y2030's first step covering both periods."""
     first = invest_steps("y2030")[0]
-    return pack(pmap([(b, nested([(first, nested([(t, -invest_demand(b, p)) for p in INVEST_PERIODS
+    return b64(pmap([(b, nested([(first, nested([(t, -invest_demand(b, p)) for p in INVEST_PERIODS
                                                   for t in invest_steps(p)], index_name="time"))],
                                  index_name="analysis_time"))
                       for b in ("high", "low", "actual")], index_name="branch"), "map")
@@ -357,11 +357,11 @@ def _investment_values() -> list:
         return [v("solve", name, "solve_mode", _s("single_solve")),
                 v("solve", name, "period_timeset", timesets),
                 v("solve", name, "years_represented", years),
-                v("solve", name, "invest_periods", array(every)),
-                v("solve", name, "realized_invest_periods", array(["y2030"]))]
+                v("solve", name, "invest_periods", b64(every)),
+                v("solve", name, "realized_invest_periods", b64(["y2030"]))]
 
     return [
-        v("model", "flextool", "solves", array(["invest_plan"])),
+        v("model", "flextool", "solves", b64(["invest_plan"])),
         v("model", "flextool", "social_discount_rate", _f(0.0)),
         v("timeline", "invest_hours", "timestep_duration",
           _time_map((i, 1.0) for i in range(len(INVEST_PERIODS) * INVEST_STEPS))),
@@ -370,7 +370,7 @@ def _investment_values() -> list:
             _time_map([(k * INVEST_STEPS, float(INVEST_STEPS))])) for k, p in enumerate(INVEST_PERIODS)),
         v("group", "invest_stochastic", "include_stochastics", _s("yes")),
         *invest_solve("invest_plan"),
-        v("solve", "invest_plan", "realized_periods", array(["y2030"])),
+        v("solve", "invest_plan", "realized_periods", b64(["y2030"])),
         v("solve", "invest_plan", "stochastic_branches", _invest_branches(("actual",))),
         v("node", "town", "node_type", _s("balance")),
         v("node", "town", "inflow", _invest_inflow()),
@@ -390,14 +390,14 @@ def _investment_values() -> list:
         v("solve", "invest_first", "invest_solve_branching_method", _s("investments_after_reveal_period"),
           "after_reveal_period"),
         # the investment solve, then a dispatch solve of y2030
-        v("model", "flextool", "solves", array(["invest_first", "dispatch_2030"]), "invest_then_dispatch"),
+        v("model", "flextool", "solves", b64(["invest_first", "dispatch_2030"]), "invest_then_dispatch"),
         *([*row[:4], "invest_then_dispatch"] for row in invest_solve("invest_first")),
         v("solve", "invest_first", "stochastic_branches", _invest_branches(()), "invest_then_dispatch"),
         v("solve", "dispatch_2030", "solve_mode", _s("single_solve"), "invest_then_dispatch"),
         v("solve", "dispatch_2030", "period_timeset", _period_map({"y2030": "invest_ts_y2030"}),
           "invest_then_dispatch"),
         v("solve", "dispatch_2030", "years_represented", _period_map({"y2030": YEARS}), "invest_then_dispatch"),
-        v("solve", "dispatch_2030", "realized_periods", array(["y2030"]), "invest_then_dispatch"),
+        v("solve", "dispatch_2030", "realized_periods", b64(["y2030"]), "invest_then_dispatch"),
         v("solve", "dispatch_2030", "stochastic_branches", _invest_branches(("actual",)), "invest_then_dispatch"),
     ]
 
@@ -410,8 +410,8 @@ def _market_design(rows: list, solve: str, alternative: str) -> list:
     own = [row for row in rows if row[0] == "solve" and row[1] == solve]
     out = [row for row in rows if row[:3] != ["solve", solve, "solve_mode"] or row[4] != alternative]
     out += [["solve", solve, "solve_mode", _s("market_design"), alternative],
-           ["solve", solve, "market_stages", array(stages), alternative],
-           ["solve", stages[0], "fixes", pack(pmap([("online", FIXED_GROUP)], index_name="decision_type"), "map"),
+           ["solve", solve, "market_stages", b64(stages), alternative],
+           ["solve", stages[0], "fixes", b64(pmap([("online", FIXED_GROUP)], index_name="decision_type"), "map"),
             alternative]]
     for stage in stages:
         out += [["solve", stage, *row[2:]] for row in own]

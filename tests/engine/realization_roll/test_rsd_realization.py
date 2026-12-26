@@ -19,9 +19,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
-pack = scm.pack
 pytestmark = pytest.mark.solver
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "rolling_separate_dispatch.json"
@@ -110,7 +110,7 @@ def _myopia(startup: str) -> dict:
     rows = []
     for r in data["parameter_values"]:
         if r[:2] == ["node", "demand_node"] and r[2] == "inflow":
-            r = [*r[:3], pack(-4470.0, "float"), r[4]]
+            r = [*r[:3], b64(-4470.0, "float"), r[4]]
         elif r[:2] == ["unit", "coal_plant"] and r[2] in ("startup_method", "min_uptime"):
             continue
         elif r[:3] == ["profile", "wind", "profile"] and r[4] == "1week_rolling":
@@ -119,13 +119,13 @@ def _myopia(startup: str) -> dict:
             for at, series in realized["data"]:
                 if at == "t0001":
                     series["data"] = [[t, 0.9 if int(t[1:]) <= 17 else 0.3] for t, _ in series["data"]]
-            r = [*r[:3], pack(value, "map"), r[4]]
+            r = [*r[:3], b64(value, "map"), r[4]]
         rows.append(r)
     availability = {"index_type": "str", "index_name": "time",
                     "data": [[f"t{i:04d}", 0.0 if 25 <= i <= 30 else 1.0] for i in range(1, 73)]}
-    rows += [["unit", "coal_plant", "startup_method", pack(startup, "str"), "system"],
-             ["unit", "coal_plant", "min_uptime", pack(8.0, "float"), "system"],
-             ["unit", "coal_plant", "availability", pack(availability, "map"), "system"]]
+    rows += [["unit", "coal_plant", "startup_method", b64(startup, "str"), "system"],
+             ["unit", "coal_plant", "min_uptime", b64(8.0, "float"), "system"],
+             ["unit", "coal_plant", "availability", b64(availability, "map"), "system"]]
     data["parameter_values"] = rows
     return data
 

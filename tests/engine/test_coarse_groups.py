@@ -27,9 +27,9 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _self_discharge
 from flextool.engine.model._pdt_join import compute_nodeState_dt
-from tests.db_utils import storage_rows
+from tests.db_utils import b64_map, storage_rows
 from tests.engine._lp_rows import coef, row_bounds, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, b64, b64_auto, build, last_stochastic, make_db, run, utf8
+from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, last_stochastic, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -81,14 +81,6 @@ def _f(x) -> list:
 
 def _s(x) -> list:
     return b64(x, "str")
-
-
-def _pmap(values: dict, index_name: str = "period") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}, "map")
-
-
-def _arr(*xs) -> list:
-    return b64({"value_type": "str", "data": list(xs)}, "array")
 
 
 def _lh2(tmp_path_factory, alt, values=(), entities=None) -> dict:
@@ -251,17 +243,17 @@ def test_rp_coarse_rows_start_from_rp_state(tmp_path_factory) -> None:
 
 
 def _dc(tmp_path_factory, alt, storage: bool):
-    four = _pmap({f"t000{i}": 1.0 for i in range(1, 5)}, "time")
+    four = b64_map({f"t000{i}": 1.0 for i in range(1, 5)}, "time")
     ents = [["timeline", "tl_dispatch", None], ["group", "blk", None], ["group__node", ["blk", "bus_14"], None]]
     vals = [["timeline", "tl_dispatch", "timestep_duration", four],
-            ["timeset", "ts_dispatch", "timeset_duration", _pmap({"t0001": 4.0}, "time")],
-            ["node", "bus_14", "inflow", _pmap({"t0001": -14.9, "t0002": -40.0, "t0003": -14.9, "t0004": -40.0},
+            ["timeset", "ts_dispatch", "timeset_duration", b64_map({"t0001": 4.0}, "time")],
+            ["node", "bus_14", "inflow", b64_map({"t0001": -14.9, "t0002": -40.0, "t0003": -14.9, "t0004": -40.0},
                                                "time")],
             ["group", "blk", "new_stepduration", _f(2.0)]]
     if storage:
         s_ents, s_vals = storage_rows("bus_14", unit_size_energy=100.0, number_of_existing_storages=1.0,
                                       storage_state_start=0.5, storage_start_end_method="fix_start",
-                                      pack=b64_auto, described=True)
+                                      pack=b64, described=True)
         ents += s_ents
         vals += s_vals
     return _last(_run(tmp_path_factory, alt, vals, _chain(DC, "dc_opf_test"), ents, DC))
@@ -333,8 +325,8 @@ def test_group_step_not_multiple_raises(tmp_path_factory) -> None:
 
 def _roll(jump: float) -> list:
     return [["group", "daily", "new_stepduration", _f(24.0)],
-            ["solve", "dispatch_fullYear_roll", "period_timeset", _pmap({"p2020": "fullYear"})],
-            ["solve", "dispatch_fullYear_roll", "realized_periods", _arr("p2020")],
+            ["solve", "dispatch_fullYear_roll", "period_timeset", b64_map({"p2020": "fullYear"})],
+            ["solve", "dispatch_fullYear_roll", "realized_periods", b64(["p2020"])],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(48.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(jump)]]
 
@@ -466,10 +458,10 @@ def test_coarse_storage_binding(tmp_path_factory) -> None:
     from p2020's last state.  Before: the block chain was cyclic within each period whatever the binding method,
     and fix_start never reached a coarse node."""
     vals = [["timeset", "ta", "timeline", _s("y2020")], ["timeset", "tb", "timeline", _s("y2020")],
-            ["timeset", "ta", "timeset_duration", _pmap({"t0001": 24.0}, "time")],
-            ["timeset", "tb", "timeset_duration", _pmap({"t0025": 24.0}, "time")],
-            ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "ta", "p2025": "tb"})],
-            ["solve", "y2020_2day_dispatch", "realized_periods", _arr("p2020", "p2025")],
+            ["timeset", "ta", "timeset_duration", b64_map({"t0001": 24.0}, "time")],
+            ["timeset", "tb", "timeset_duration", b64_map({"t0025": 24.0}, "time")],
+            ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "ta", "p2025": "tb"})],
+            ["solve", "y2020_2day_dispatch", "realized_periods", b64(["p2020", "p2025"])],
             ["group", "daily", "new_stepduration", _f(24.0)]]
     step = _last(_run(tmp_path_factory, "c_fwd", vals, BATTERY + ["bind_battery_forward"],
                       DAILY + [["timeset", "ta", None], ["timeset", "tb", None]]))

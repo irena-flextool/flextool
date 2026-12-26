@@ -112,10 +112,11 @@ import pytest
 
 from flextool.engine.preprocess import _provider_keys as K
 from tests._support.provider import record_totals
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.model.test_co2_cap_fees import _spec
 
-pack, pmap, nested, array = scm.pack, scm.pmap, scm.nested, scm.array
+pmap, nested = scm.pmap, scm.nested
 pytestmark = pytest.mark.solver
 
 PERIODS = {"p1": (1, 4), "p2": (5, 2)}          # first step, hours
@@ -123,8 +124,8 @@ YEARS = {"p1": 2.0, "p2": 3.0}
 CLEAN = {"p1": 40.0, "p2": 30.0}
 QUANTITY = 21900.0
 CHAIN = [("s1", ["p1"], {}), ("s2", ["p2"], {})]
-ROLLING = {"rolling_solve_jump": pack(2.0, "float"), "rolling_solve_horizon": pack(2.0, "float"),
-           "solve_mode": pack("rolling_window", "str")}
+ROLLING = {"rolling_solve_jump": b64(2.0, "float"), "rolling_solve_horizon": b64(2.0, "float"),
+           "solve_mode": b64("rolling_window", "str")}
 THIRD = 1.0 / 3.0
 
 
@@ -154,7 +155,7 @@ def _model(ladder: dict, *, periods: dict = PERIODS, years: dict = YEARS, clean:
     """The model above.  *solves* ``(name, periods, {parameter: packed value})``, all in ``model.solves`` but those an
     earlier one contains; *listed_years*: the ``years_represented`` of every solve (default: those of its own
     periods); *extra*: more entities and values."""
-    spec = _spec(caps=[("co2_max_period", pack(1.0, "float"))])
+    spec = _spec(caps=[("co2_max_period", b64(1.0, "float"))])
     solves = solves or [("st", list(periods), {})]
     steps = [f"t{i:03d}" for i in range(1, max(a + h for a, h in periods.values()))]
     spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group") and e[0] not in ("solve", "timeset")]
@@ -162,24 +163,24 @@ def _model(ladder: dict, *, periods: dict = PERIODS, years: dict = YEARS, clean:
     clean_cost = ["unit__outputNode", ["clean", "elec"], "other_operational_cost"]
     values = [v for v in spec["parameter_values"]
               if v[0] not in ("group", "solve", "timeset", "timeline", "model", "commodity") and v[:3] != clean_cost]
-    values += [["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
+    values += [["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
                 "init"],
-               [*clean_cost, pack(pmap(list(clean.items()), index_name="period"), "map"), "init"],
-               ["commodity", "coal", "price_method", pack(method, "str"), "init"],
-               ["commodity", "coal", method, pack(ladder, "map"), "init"]]
+               [*clean_cost, b64(pmap(list(clean.items()), index_name="period"), "map"), "init"],
+               ["commodity", "coal", "price_method", b64(method, "str"), "init"],
+               ["commodity", "coal", method, b64(ladder, "map"), "init"]]
     for p, (first, hours) in periods.items():
-        values += [["timeset", f"ts_{p}", "timeline", pack("tl", "str"), "init"],
+        values += [["timeset", f"ts_{p}", "timeline", b64("tl", "str"), "init"],
                    ["timeset", f"ts_{p}", "timeset_duration",
-                    pack(pmap([(steps[first - 1], float(hours))], index_name="time"), "map"), "init"]]
+                    b64(pmap([(steps[first - 1], float(hours))], index_name="time"), "map"), "init"]]
     contained = [c for _s, _ps, rows in solves for c in rows.get("_contains", ())]
-    values.append(["model", "flextool", "solves", array([s for s, *_ in solves if s not in contained]), "init"])
+    values.append(["model", "flextool", "solves", b64([s for s, *_ in solves if s not in contained]), "init"])
     for name, own, rows in solves:
-        rows = {"solve_mode": pack("single_solve", "str"), "realized_periods": array(own),
-                "period_timeset": pack(pmap([(p, f"ts_{p}") for p in own], index_name="period"), "map"),
-                "years_represented": pack(pmap(list((listed_years or {p: years[p] for p in own}).items()),
+        rows = {"solve_mode": b64("single_solve", "str"), "realized_periods": b64(own),
+                "period_timeset": b64(pmap([(p, f"ts_{p}") for p in own], index_name="period"), "map"),
+                "years_represented": b64(pmap(list((listed_years or {p: years[p] for p in own}).items()),
                                                index_name="period"), "map"), **rows}
         if (inner := rows.pop("_contains", None)) is not None:
-            rows["contains_solves"] = array(inner)
+            rows["contains_solves"] = b64(inner)
         values += [["solve", name, par, value, "init"] for par, value in rows.items() if value is not None]
     more_entities, more_values = extra or ([], [])
     spec["entities"] += more_entities
@@ -271,15 +272,15 @@ def test_a_scenario_of_one_period_has_the_whole_quantity(tmp_path, caplog):
 @pytest.mark.parametrize("quantity, duration, bought_by", [
     (8760.0, 4.0, [{"p1": 1.0}, {"p1": 1.0}]), (QUANTITY, 5.0, [{"p1": 1.0}, {"p1": 1.0}, {"p2": 1.0}])])
 def test_hours_that_the_rolls_do_not_reach_get_no_part(tmp_path, caplog, quantity, duration, bought_by):
-    rolls = {**ROLLING, "rolling_duration": pack(duration, "float")}
+    rolls = {**ROLLING, "rolling_duration": b64(duration, "float")}
     steps = _run(_model(tier_a(quantity), solves=[("st", ["p1", "p2"], rolls)]), tmp_path)
     assert [bought(s) for s in steps.values()] == [_approx(b) for b in bought_by]
     assert _shared_lines(caplog) == []
 
 
 def test_an_upper_solve_that_is_cut_plans_with_all_that_is_solved(tmp_path, caplog):
-    upper = {**ROLLING, "rolling_duration": pack(2.0, "float"), "realized_periods": None, "_contains": ["st"]}
-    lower = {**ROLLING, "rolling_solve_jump": pack(1.0, "float"), "rolling_solve_horizon": pack(1.0, "float")}
+    upper = {**ROLLING, "rolling_duration": b64(2.0, "float"), "realized_periods": None, "_contains": ["st"]}
+    lower = {**ROLLING, "rolling_solve_jump": b64(1.0, "float"), "rolling_solve_horizon": b64(1.0, "float")}
     steps = _run(_model(tier_a(8760.0), periods={"p1": PERIODS["p1"]}, clean={"p1": 40.0}, years={"p1": 2.0},
                         solves=[("up", ["p1"], upper), ("st", ["p1"], lower)]), tmp_path)
     assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p1": 1.0}), _approx({"p1": 1.0})]
@@ -291,14 +292,14 @@ def test_nothing_is_left_after_a_solve_that_looked_further_ahead(tmp_path):
     bound 0 it would be infeasible), and s3 has the rest."""
     periods = {**PERIODS, "p3": (7, 2)}
     steps = _run(_model(tier_a(QUANTITY), periods=periods, years={**YEARS, "p3": 3.0}, clean={**CLEAN, "p3": 25.0},
-                        solves=[("s1", list(periods), {"realized_periods": array(["p1"])}), ("s2", ["p2"], {}),
+                        solves=[("s1", list(periods), {"realized_periods": b64(["p1"])}), ("s2", ["p2"], {}),
                                 ("s3", ["p3"], {})]), tmp_path)
     assert [bought(s) for s in steps.values()] == [
         _approx({"p1": 4.0, "p2": THIRD, "p3": 0.0}), _approx({"p2": 0.0}), _approx({"p3": THIRD})]
 
 
 def _period_timesets(**of: str) -> dict:
-    return pack(pmap(list(of.items()), index_name="period"), "map")
+    return b64(pmap(list(of.items()), index_name="period"), "map")
 
 
 def _other_sample(spec: dict, name: str, first: int, hours: int, *, demand: "float | None" = None) -> dict:
@@ -309,16 +310,16 @@ def _other_sample(spec: dict, name: str, first: int, hours: int, *, demand: "flo
     keep = [v for v in spec["parameter_values"] if v[0] != "timeline" and (demand is None or v[2] != "inflow")]
     spec["entities"].append(["timeset", name, None])
     spec["parameter_values"] = keep + [
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map"), "init"],
-        ["timeset", name, "timeline", pack("tl", "str"), "init"],
-        ["timeset", name, "timeset_duration", pack(pmap([(steps[first - 1], float(hours))], index_name="time"), "map"),
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in steps], index_name="time"), "map"), "init"],
+        ["timeset", name, "timeline", b64("tl", "str"), "init"],
+        ["timeset", name, "timeset_duration", b64(pmap([(steps[first - 1], float(hours))], index_name="time"), "map"),
          "init"]]
     if demand is not None:
-        spec["parameter_values"].append(["node", "elec", "inflow", pack(pmap(inflow, index_name="time"), "map"), "init"])
+        spec["parameter_values"].append(["node", "elec", "inflow", b64(pmap(inflow, index_name="time"), "map"), "init"])
     return spec
 
 
-BOTH = [(s, ["p1", "p2"], {"realized_periods": array([p])}) for s, p in (("s1", "p1"), ("s2", "p2"))]
+BOTH = [(s, ["p1", "p2"], {"realized_periods": b64([p])}) for s, p in (("s1", "p1"), ("s2", "p2"))]
 
 
 @pytest.mark.parametrize("solves, clean_p2, first, second", [
@@ -342,13 +343,13 @@ def _must_run(mw: dict[int, float], steps: int = 10) -> "tuple[list, list]":
     """A lower limit of the profile of ``coal_u`` (10 MW): *mw* ``{step: MW}``, on a timeline of *steps* steps."""
     profile = pmap([(f"t{i:03d}", mw.get(i, 0.0) / 10.0) for i in range(1, steps + 1)], index_name="time")
     return ([["profile", "must_run", None], ["unit__node__profile", ["coal_u", "elec", "must_run"], None]],
-            [["unit__node__profile", ["coal_u", "elec", "must_run"], "profile_method", pack("lower_limit", "str"), "init"],
-             ["profile", "must_run", "profile", pack(profile, "map"), "init"]])
+            [["unit__node__profile", ["coal_u", "elec", "must_run"], "profile_method", b64("lower_limit", "str"), "init"],
+             ["profile", "must_run", "profile", b64(profile, "map"), "init"]])
 
 
 def _again(quantity: float, years_p1: float, mw: dict[int, float], sample: "tuple[int, int]") -> dict:
     """``s2`` holds p1 again, as *sample* ``(first step, hours)`` that stands for *years_p1*, with the must-run *mw*."""
-    years = pack(pmap([("p1", years_p1), ("p2", YEARS["p2"])], index_name="period"), "map")
+    years = b64(pmap([("p1", years_p1), ("p2", YEARS["p2"])], index_name="period"), "map")
     s2 = ("s2", ["p1", "p2"], {**BOTH[1][2], "period_timeset": _period_timesets(p1="ts_q", p2="ts_p2"),
                                "years_represented": years})
     spec = _model(tiers([("a", 10.0, quantity)]), solves=[BOTH[0], s2], clean={"p1": 9.0, "p2": 30.0},
@@ -371,7 +372,7 @@ def test_a_plan_in_a_finished_period_never_stops_a_solve(tmp_path, case, first, 
 def test_a_plan_has_no_limit_where_no_total_stands(tmp_path):
     periods = {**PERIODS, "p3": (7, 2)}
     solves = [("s1", ["p1", "p2"], {}), ("s2", ["p2", "p3"], {
-        "realized_periods": array(["p3"]), "period_timeset": _period_timesets(p2="ts_q", p3="ts_p3")})]
+        "realized_periods": b64(["p3"]), "period_timeset": _period_timesets(p2="ts_q", p3="ts_p3")})]
     only_a = {p: tiers([("a", 10.0, q)]) for p, q in (("p1", 8760.0), ("p2", math.inf), ("p3", math.inf))}
     spec = _model(per_period(only_a), periods=periods, years={**YEARS, "p3": 3.0}, solves=solves,
                   clean={"p1": 40.0, "p2": 9.0, "p3": 9.0}, extra=_must_run({5: 0.5, 6: 0.5, 9: 1.0, 10: 1.0}))
@@ -379,14 +380,14 @@ def test_a_plan_has_no_limit_where_no_total_stands(tmp_path):
     assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0, "p2": 1.0}), _approx({"p2": 2.0, "p3": 0.0})]
 
 
-@pytest.mark.parametrize("rolls", [{}, {**ROLLING, "rolling_solve_jump": pack(3.0, "float"),
-                                       "rolling_solve_horizon": pack(3.0, "float")}])
+@pytest.mark.parametrize("rolls", [{}, {**ROLLING, "rolling_solve_jump": b64(3.0, "float"),
+                                       "rolling_solve_horizon": b64(3.0, "float")}])
 def test_a_storage_can_bring_energy_that_is_planned_in_a_finished_period(tmp_path, rolls):
     """The limit that the docs name: a change that closes it changes this test and the docs."""
     storage = {"number_of_existing_storages": 1.0, "unit_size_energy": 2.0, "unit_size_flow": 2.0, "efficiency": 1.0,
                "storage_state_start": 0.0}
-    values = [["storage", "battery", name, pack(value, "float"), "init"] for name, value in storage.items()]
-    values += [["storage", "battery", name, pack(value, "str"), "init"] for name, value in (
+    values = [["storage", "battery", name, b64(value, "float"), "init"] for name, value in storage.items()]
+    values += [["storage", "battery", name, b64(value, "str"), "init"] for name, value in (
         ("storage_binding_method", "bind_forward_only"), ("storage_start_end_method", "fix_start"))]
     spec = _model(tier_a(17520.0), solves=[BOTH[0], ("s2", ["p1", "p2"], {**BOTH[1][2], **rolls})],
                   years={"p1": 2.0, "p2": 1.0},
@@ -432,7 +433,7 @@ def test_a_solve_whose_share_is_too_small_names_the_ladder(tmp_path):
 
 
 @pytest.mark.parametrize("years, solves", [
-    (YEARS, [("s1", ["p1", "p2"], {"realized_periods": array(["p1"])}), CHAIN[1]]),
+    (YEARS, [("s1", ["p1", "p2"], {"realized_periods": b64(["p1"])}), CHAIN[1]]),
     ({"p1": 0.0, "p2": 3.0}, CHAIN)])
 def test_no_warning_when_every_solve_may_use_the_whole_quantity(tmp_path, caplog, years, solves):
     """s1 looks ahead over everything; or its period represents no years, so it has no part of the quantity."""
@@ -448,17 +449,17 @@ def _forecasts(made: "tuple[str, ...]" = ("t005",), realized: "tuple[str, ...]" 
                 ["unit__outputNode", ["wind", "elec"], None], ["unit__node__profile", ["wind", "elec", "wp"], None]]
     series = pmap([(b, nested([(at, nested([(t, v) for t in steps if t >= at])) for at in times]))
                    for b, times, v in (("real", sorted({steps[0], *made}), 0.0), ("high", made, 0.5), ("low", made, 0.2))])
-    values = [["unit", "wind", "existing", pack(1.0, "float"), "init"],
-              ["unit", "wind", "efficiency", pack(1.0, "float"), "init"],
-              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
-              ["profile", "wp", "profile", pack(series, "map"), "init"],
-              ["group", "sg", "include_stochastics", pack("yes", "str"), "init"]]
+    values = [["unit", "wind", "existing", b64(1.0, "float"), "init"],
+              ["unit", "wind", "efficiency", b64(1.0, "float"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
+              ["profile", "wp", "profile", b64(series, "map"), "init"],
+              ["group", "sg", "include_stochastics", b64("yes", "str"), "init"]]
     of = {p: [t for t in made if first <= int(t[1:]) < first + hours] for p, (first, hours) in PERIODS.items()}
     branches = pmap([(p, nested([(b, nested([(at, nested([(is_real, weight)])) for at in times]))
                                  for b, is_real, weight in (("real", "yes", 0.0), ("high", "no", 1.0), ("low", "no", 3.0))]))
                      for p, times in of.items() if times])
-    return entities, values, {"stochastic_branches": pack(branches, "map"), "realized_periods": array(realized),
-                              "dispatch_realization_method": pack("within_solve", "str")}
+    return entities, values, {"stochastic_branches": b64(branches, "map"), "realized_periods": b64(realized),
+                              "dispatch_realization_method": b64("within_solve", "str")}
 
 
 def _with_wind(spec: dict) -> dict:
@@ -474,7 +475,7 @@ def test_every_forecast_path_has_the_whole_total(tmp_path):
     assert bought(step) == _approx({"p1": 4.0, "p2_high": THIRD, "p2_low": THIRD})
 
 
-KNOWN_P2 = {"stochastic_branches": pack(pmap([("p2", nested([("real", nested([("t005", nested([("yes", 1.0)]))]))]))]), "map")}
+KNOWN_P2 = {"stochastic_branches": b64(pmap([("p2", nested([("real", nested([("t005", nested([("yes", 1.0)]))]))]))]), "map")}
 
 
 def test_the_forecasts_of_a_finished_period_use_no_quota(tmp_path):
@@ -501,7 +502,7 @@ def test_the_realization_gets_the_part_that_its_stochastic_solve_had(tmp_path, c
     assert _shared_lines(caplog) == []
 
 
-AHEAD = {**ROLLING, "rolling_solve_horizon": pack(6.0, "float")}
+AHEAD = {**ROLLING, "rolling_solve_horizon": b64(6.0, "float")}
 
 
 def _realized_rolls(steps: dict, solve: str) -> list[dict]:
@@ -518,11 +519,11 @@ def test_the_rolls_of_a_realization_solve_get_the_part_of_the_rolls_they_follow(
 
 
 def test_the_last_stage_of_a_market_design_gets_the_part_of_the_stages_before_it(tmp_path, caplog):
-    design = {"solve_mode": pack("market_design", "str"), "market_stages": array(["da", "rt"])}
-    day_ahead = {**AHEAD, "rolling_solve_jump": pack(6.0, "float")}
+    design = {"solve_mode": b64("market_design", "str"), "market_stages": b64(["da", "rt"])}
+    day_ahead = {**AHEAD, "rolling_solve_jump": b64(6.0, "float")}
     spec = _model(tier_a(QUANTITY), solves=[("market", ["p1", "p2"], design), ("da", ["p1", "p2"], day_ahead),
                                             ("rt", ["p1", "p2"], ROLLING)])
-    spec["parameter_values"] = [[*v[:3], array(["market"]), v[4]] if v[:3] == ["model", "flextool", "solves"] else v
+    spec["parameter_values"] = [[*v[:3], b64(["market"]), v[4]] if v[:3] == ["model", "flextool", "solves"] else v
                                 for v in spec["parameter_values"]]
     assert _realized_rolls(_run(spec, tmp_path), "rt") == [
         _approx({"p1": 2.0}), _approx({"p1": 2.0}), _approx({"p2": THIRD})]
@@ -612,8 +613,8 @@ def test_entries_of_periods_that_are_not_solved_have_no_effect(tmp_path):
 def test_the_order_of_the_totals_is_that_of_time(tmp_path):
     """Not that in which the run meets the periods."""
     periods = {**PERIODS, "p3": (7, 2)}
-    solves = [("s1", ["p1", "p3"], {"realized_periods": array(["p1"])}),
-              ("s2", ["p2", "p3"], {"realized_periods": array(["p2"])}), ("s3", ["p3"], {})]
+    solves = [("s1", ["p1", "p3"], {"realized_periods": b64(["p1"])}),
+              ("s2", ["p2", "p3"], {"realized_periods": b64(["p2"])}), ("s3", ["p3"], {})]
     steps = _run(_model(totals_of({"p1": 10000.0, "p2": 20000.0, "p3": 30000.0}), periods=periods, solves=solves,
                         years={**YEARS, "p3": 3.0}, clean={**CLEAN, "p3": 25.0}), tmp_path / "ahead")
     part = 10000.0 / 13140.0

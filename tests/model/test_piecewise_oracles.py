@@ -19,7 +19,7 @@ import polars as pl
 import pytest
 
 from tests.db_utils import storage_rows
-from tests.engine._unit_db import b64_auto, build, cstr_over, utf8
+from tests.engine._unit_db import b64, build, cstr_over, utf8
 from tests.model._piecewise_oracle_db import (
     array, balance_node, commodity_node, curve, curve_per_period, make_oracle_db, merge, scalar, str_map, text,
     time_settings, unit,
@@ -466,7 +466,7 @@ def _storage_reserve_case(e_params: dict, extra_solve: list | None = None) -> tu
     """E (the O2a curve, 100 MW) draws from the storage node ``st`` (500 MWh) and holds upward reserve ``rs`` at elec
     with reserve_duration 2 h."""
     grp, key = ["rs", "up", "elecg"], ["rs", "up", "E", "elec"]
-    storage = storage_rows("st", unit_size_energy=500.0, number_of_existing_storages=1.0, pack=b64_auto,
+    storage = storage_rows("st", unit_size_energy=500.0, number_of_existing_storages=1.0, pack=b64,
                            described=True, storage_state_start=0.5, storage_start_end_method="fix_start")
     st = ([["node", "st", None], *storage[0]], storage[1])
     res = ([["group", "elecg", None], ["group__node", ["elecg", "elec"], None], ["reserve", "rs", None],

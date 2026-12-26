@@ -19,7 +19,6 @@ Hand-derived expectations (``--scaling basic``: no Layer 2, model values = what 
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import shutil
@@ -29,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 TEST_DIR = Path(__file__).resolve().parents[2]
 from flextool.engine import _behaviour_changes, run_chain_from_db  # noqa: E402
@@ -39,16 +38,6 @@ from flextool.engine.solve import _orchestration  # noqa: E402
 
 BASE = "coal_co2_limit"
 SOLVE = "y2020_2day_dispatch"
-
-
-def _pack(value) -> list:
-    if isinstance(value, (int, float)):
-        payload, kind = float(value), "float"
-    elif isinstance(value, str):
-        payload, kind = value, "str"
-    else:
-        payload, kind = value, "map"
-    return [base64.b64encode(json.dumps(payload).encode()).decode(), kind]
 
 
 def _map(index_name: str, items: dict) -> dict:
@@ -73,7 +62,7 @@ def _scenario_db(root: Path, name: str, values: list) -> str:
     chain.append(name)
     data["alternatives"].append([name, ""])
     for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, _pack(val), name])
+        data["parameter_values"].append([cls, ent, param, b64(val), name])
     data["scenarios"].append([name, False, ""])
     for a, b in zip(chain, chain[1:] + [None]):
         data["scenario_alternatives"].append([name, a, b])

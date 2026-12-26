@@ -32,6 +32,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _results
 from tests.engine.test_intraperiod_blocks import _chain
@@ -76,14 +77,10 @@ def _free_runs():
     _RUNS.clear()
 
 
-def _period_map(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 def _economics(method: str = "reinvest_choice", technical: float = 12.0, payback=12.0,
                invest_method: str = "invest_no_limit", rate: float = 0.05,
                end_of_life: str | None = None) -> list:
-    payback_value = _period_map(payback) if isinstance(payback, dict) else b64(float(payback), "float")
+    payback_value = b64_map(payback) if isinstance(payback, dict) else b64(float(payback), "float")
     out = [["model", "flexTool", "social_discount_rate", b64(0.05, "float")],
            ["model", "flexTool", "discount_offset_investment", b64(1.0, "float")],
            ["unit", PLANT, "invest_cost", b64(400.0, "float")],
@@ -238,7 +235,7 @@ def test_fractional_period_and_lifetime(tmp_path_factory) -> None:
     than to 0, so the p2020 decision is in service in the whole of p2020 at the price A(2.25):
     A(2.25) · (1.05^-1 + 1.05^-2 + 0.5 · 1.05^-2.5) = 442 832.59 (before: the payback years 0, 1 and half of the
     half-year row, 400 262.77)."""
-    years = _period_map({"p2020": 2.5, "p2025": 5.0, "p2030": 5.0, "p2035": 5.0})
+    years = b64_map({"p2020": 2.5, "p2025": 5.0, "p2030": 5.0, "p2035": 5.0})
     got = _ed(_step(tmp_path_factory, "pb_frac_period", _economics(technical=2.25, payback=2.25) + [
         ["solve", "y2020_2035_5week", "years_represented", years]]).flex_data.ed_entity_annual_discounted)
     want = _annuity(2.25) * (R ** -1 + R ** -2 + 0.5 * R ** -2.5)
@@ -283,7 +280,7 @@ FIXED_COST_MAP = {"p2020": 10.0, "p2025": 20.0, "p2030": 30.0, "p2035": 40.0}
 
 
 def _with_fixed_cost(fixed) -> list:
-    value = _period_map(fixed) if isinstance(fixed, dict) else b64(float(fixed), "float")
+    value = b64_map(fixed) if isinstance(fixed, dict) else b64(float(fixed), "float")
     return [v for v in _economics() if v[2] != "fixed_cost"] + [
         ["model", "flexTool", "discount_offset_operations", b64(0.5, "float")],
         ["unit", PLANT, "fixed_cost", value]]
@@ -452,8 +449,8 @@ PIN_100_IN_P2020 = {"p2020": 100.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}
 
 def _pinned(technical: float) -> list:
     return _economics(technical=technical, invest_method="invest_period") + [
-        ["unit", PLANT, "invest_min_period", _period_map(PIN_100_IN_P2020)],
-        ["unit", PLANT, "invest_max_period", _period_map(PIN_100_IN_P2020)]]
+        ["unit", PLANT, "invest_min_period", b64_map(PIN_100_IN_P2020)],
+        ["unit", PLANT, "invest_max_period", b64_map(PIN_100_IN_P2020)]]
 
 
 def _yearly_investment(results: dict[str, pd.DataFrame]) -> dict[str, float]:
@@ -525,7 +522,7 @@ def test_chain_reports_the_fixed_cost_of_each_period(tmp_path_factory) -> None:
     year)."""
     values = [v for v in _pinned(12.0) if v[2] != "fixed_cost"] + [
         ["model", "flexTool", "discount_offset_operations", b64(0.5, "float")],
-        ["unit", PLANT, "fixed_cost", _period_map(FIXED_COST_MAP)]]
+        ["unit", PLANT, "fixed_cost", b64_map(FIXED_COST_MAP)]]
     steps, _, _ = _RUNS.get(tmp_path_factory, alt="pb_chain_fixed_steps", values=values,
                             base_chain=_no_battery_invest(CHAIN))
     lump = _ed(steps["y2020_5week"].flex_data.ed_lifetime_fixed_cost)["p2020"]

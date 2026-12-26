@@ -17,10 +17,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 from tests.engine.realization_roll import test_split_roll_lp as sr
 
-pack, pmap = scm.pack, scm.pmap
+pmap = scm.pmap
 STEPS = ("t01", "t02", "t03", "t04")
 
 
@@ -47,11 +48,11 @@ def _co2() -> dict:
     entities = [["node", "coal_n", None], ["commodity", "coal", None], ["commodity__node", ["coal", "coal_n"], None],
                 ["unit__inputNode", ["coal_u", "coal_n"], None], ["group", "co2g", None],
                 ["group__node", ["co2g", "coal_n"], None]]
-    values = [["node", "coal_n", "node_type", pack("commodity", "str"), "init"],
-              ["commodity", "coal", "co2_content", pack(1.0, "float"), "init"],
-              ["commodity", "coal", "price", pack(0.0, "float"), "init"],
-              ["group", "co2g", "co2_method", pack("period", "str"), "init"],
-              ["group", "co2g", "co2_max_period", pack(pmap([("p1", 4380.0)], index_name="period"), "map"), "init"]]
+    values = [["node", "coal_n", "node_type", b64("commodity", "str"), "init"],
+              ["commodity", "coal", "co2_content", b64(1.0, "float"), "init"],
+              ["commodity", "coal", "price", b64(0.0, "float"), "init"],
+              ["group", "co2g", "co2_method", b64("period", "str"), "init"],
+              ["group", "co2g", "co2_max_period", b64(pmap([("p1", 4380.0)], index_name="period"), "map"), "init"]]
     return _base(entities=entities, active=[("node", "coal_n")], values=values)
 
 
@@ -120,9 +121,9 @@ def test_ladder_tier_on_the_path(tmp_path, monkeypatch):
                            ["commodity__node", ["coal", "coal_n"], None],
                            ["unit__inputNode", ["coal_u", "coal_n"], None]],
                  active=[("node", "coal_n")],
-                 values=[["node", "coal_n", "node_type", pack("commodity", "str"), "init"],
-                         ["commodity", "coal", "price_method", pack("price_ladder_annual", "str"), "init"],
-                         ["commodity", "coal", "price_ladder_annual", pack(tiers, "map"), "init"]],
+                 values=[["node", "coal_n", "node_type", b64("commodity", "str"), "init"],
+                         ["commodity", "coal", "price_method", b64("price_ladder_annual", "str"), "init"],
+                         ["commodity", "coal", "price_ladder_annual", b64(tiers, "map"), "init"]],
                  coal_cost=0.0)
     built, steps, _datas = sr._run(spec, tmp_path, monkeypatch)
     assert sorted(_rows_named(built[0][1], "ladder_tier_cap_annual_roll")) == [
@@ -136,7 +137,7 @@ def test_cumulative_flow_on_the_path(tmp_path, monkeypatch):
     carries it: coal <= 0.5 x (2 realized h + 2) - 2 = 0, gas only: 2 x 30 -> 131 400 (as T-pc's CO2 cap)."""
     spec = _base(entities=[["flowGroup", "fg", None], ["flowGroup__unit__node", ["fg", "coal_u", "elec"], None]],
                  values=[["flowGroup", "fg", "max_cumulative_flow",
-                          pack(pmap([("p1", 0.5)], index_name="period"), "map"), "init"]])
+                          b64(pmap([("p1", 0.5)], index_name="period"), "map"), "init"]])
     built, steps, _datas = sr._run(spec, tmp_path, monkeypatch)
     assert sorted(_rows_named(built[0][1], "maxCumulative_flow_period")) == [
         "maxCumulative_flow_period[fg,p1_A]", "maxCumulative_flow_period[fg,p1_B]"]
@@ -153,7 +154,7 @@ def test_period_balance_on_the_path(tmp_path, monkeypatch):
                  entities=[["node", "water", None], ["unit", "hyd", None],
                            ["unit__inputNode", ["hyd", "water"], None], ["unit__outputNode", ["hyd", "elec"], None]],
                  active=[("node", "water"), ("unit", "hyd")],
-                 values=[*sr._node("water", "balance_within_period", pack(0.5, "float")),
+                 values=[*sr._node("water", "balance_within_period", b64(0.5, "float")),
                          *sr._unit("hyd", "elec", 1.0, 0.0)])
     built, steps, _datas = sr._run(spec, tmp_path, monkeypatch)
     assert sorted(_rows_named(built[0][1], "nodeBalancePeriod_eq")) == [
@@ -165,11 +166,11 @@ def _period_total() -> dict:
     """User constraint ``c`` (period_total): coal_u's output <= 4380 per year (w = 8760 / 4 per MWh, so <= 2 MWh
     over the period)."""
     return _base(entities=[["constraint", "c", None]],
-                 values=[["constraint", "c", "sense", pack("less_than", "str"), "init"],
-                         ["constraint", "c", "constant", pack(4380.0, "float"), "init"],
-                         ["constraint", "c", "constraint_period_method", pack("period_total", "str"), "init"],
+                 values=[["constraint", "c", "sense", b64("less_than", "str"), "init"],
+                         ["constraint", "c", "constant", b64(4380.0, "float"), "init"],
+                         ["constraint", "c", "constraint_period_method", b64("period_total", "str"), "init"],
                          ["unit__outputNode", ["coal_u", "elec"], "constraint_flow_coeff",
-                          pack(pmap([("c", 1.0)], index_name="constraint"), "map"), "init"]])
+                          b64(pmap([("c", 1.0)], index_name="constraint"), "map"), "init"]])
 
 
 def test_period_total_constraint_on_the_path(tmp_path, monkeypatch):
@@ -233,20 +234,20 @@ def _nested_fix_usage(*, designated: bool) -> dict:
     spec = _base(entities=[["solve", "up", None], ["node", "res", None], *s_entities, ["unit", "hyd", None],
                            ["unit__inputNode", ["hyd", "res"], None], ["unit__outputNode", ["hyd", "elec"], None]],
                  active=[("node", "res"), *s_active, ("unit", "hyd")],
-                 values=[*sr._node("res", "balance", pack(0.0, "float")), *s_values,
-                         ["storage", "res", "storage_state_start", pack(0.5, "float"), "init"],
-                         ["storage", "res", "storage_nested_method", pack("fix_usage", "str"), "init"],
+                 values=[*sr._node("res", "balance", b64(0.0, "float")), *s_values,
+                         ["storage", "res", "storage_state_start", b64(0.5, "float"), "init"],
+                         ["storage", "res", "storage_nested_method", b64("fix_usage", "str"), "init"],
                          *sr._unit("hyd", "elec", 1.0, 0.0)])
     pv = [r for r in spec["parameter_values"] if r[:3] not in (["model", "flextool", "solves"],
                                                                ["solve", "st", "stochastic_branches"],
                                                                ["node", "elec", "inflow"])]
-    up = [("solve_mode", pack("single_solve", "str")),
-          ("period_timeset", pack(pmap([("p1", "ts")], index_name="period"), "map")),
-          ("plans_to_lower_solve_periods", scm.array(["p1"])),
-          ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")),
-          ("contains_solves", pack("st", "str")),
+    up = [("solve_mode", b64("single_solve", "str")),
+          ("period_timeset", b64(pmap([("p1", "ts")], index_name="period"), "map")),
+          ("plans_to_lower_solve_periods", b64(["p1"])),
+          ("years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")),
+          ("contains_solves", b64("st", "str")),
           ("stochastic_branches", sr._fan([("A", made, "no"), ("B", made, "no"), ("R", made, "yes")]))]
-    spec["parameter_values"] = [*pv, ["model", "flextool", "solves", scm.array(["up"]), "init"],
+    spec["parameter_values"] = [*pv, ["model", "flextool", "solves", b64(["up"]), "init"],
                                 ["node", "elec", "inflow", demand, "init"],
                                 ["solve", "st", "stochastic_branches", fan, "init"],
                                 *(["solve", "up", name, value, "init"] for name, value in up)]
@@ -291,7 +292,7 @@ def test_step_weights_one_scale_over_the_path(tmp_path, monkeypatch):
     p1 t03 (weight 1 -> 1): 29 200."""
     spec = sr._tcw()
     spec["parameter_values"].append(["timeset", "ts", "timeset_weights",
-                                     pack(pmap([("t01", 2.0), ("t02", 1.0), ("t03", 1.0)], index_name="time"),
+                                     b64(pmap([("t01", 2.0), ("t02", 1.0), ("t03", 1.0)], index_name="time"),
                                           "map"), "init"])
     built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     assert sr.ts._values(datas[0], "p_timestep_weight", "d", "t") == {
@@ -311,8 +312,8 @@ def test_period_total_fee_of_a_split_roll_is_reported_on_the_label(tmp_path, mon
 
     spec = _period_total()
     spec["parameter_values"] = [v for v in spec["parameter_values"] if v[:3] != ["constraint", "c", "constant"]]
-    spec["parameter_values"] += [["constraint", "c", "constant", pack(0.0, "float"), "init"],
-                                 ["constraint", "c", "fee_above", pack(0.001, "float"), "init"]]
+    spec["parameter_values"] += [["constraint", "c", "constant", b64(0.0, "float"), "init"],
+                                 ["constraint", "c", "fee_above", b64(0.001, "float"), "init"]]
     _built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
     r0 = list(steps.values())[0]
     vq = (r0.solution.value("vq_constraint_above_period_total")

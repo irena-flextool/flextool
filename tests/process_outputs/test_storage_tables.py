@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 
 from tests.db_utils import storage_rows
-from tests.engine._unit_db import RunCache, b64, b64_auto, time_map, write_run_outputs
+from tests.engine._unit_db import RunCache, b64, time_map, write_run_outputs
 
 STEPS = ["t0001", "t0002", "t0003", "t0004"]
 _RUNS = RunCache()
@@ -34,7 +34,7 @@ def _free_runs():
 
 _STORE = storage_rows("bat", storage="bat_store", unit_size_energy=100.0, number_of_existing_storages=1.0,
                       storage_start_end_method="fix_start", storage_state_start=0.5, fixed_cost_energy=2.0,
-                      pack=b64_auto, described=True)
+                      pack=b64, described=True)
 ENTITIES = [["node", "elec", None], ["node", "bat", None], *_STORE[0], ["unit", "dis", None],
             ["unit__inputNode", ["dis", "bat"], None], ["unit__outputNode", ["dis", "elec"], None]]
 VALUES = [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],

@@ -287,12 +287,9 @@ INVEST = "invest_1year_5weeks"
 
 def _chain_values(existing: float, unitsize: float | None) -> list:
     """``invest_1year_5weeks`` (p2020 on the 2day timeset, coal_chp invests) before the dispatch solve."""
-    def arr(xs: list[str]) -> list:
-        return b64({"value_type": "str", "data": xs}, "array")
-
-    out = [["model", "flexTool", "solves", arr([INVEST, SOLVE])],
-           ["solve", INVEST, "invest_periods", arr(["p2020"])],
-           ["solve", INVEST, "realized_invest_periods", arr(["p2020"])],
+    out = [["model", "flexTool", "solves", b64([INVEST, SOLVE])],
+           ["solve", INVEST, "invest_periods", b64(["p2020"])],
+           ["solve", INVEST, "realized_invest_periods", b64(["p2020"])],
            ["solve", INVEST, "period_timeset", b64({"index_type": "str", "data": [["p2020", "2day"]]}, "map")],
            ["solve", INVEST, "solve_mode", text("single_solve")],
            ["unit", "coal_chp", "existing", scalar(existing)],

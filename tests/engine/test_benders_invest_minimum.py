@@ -15,8 +15,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64_map
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, make_db, utf8
-from tests.engine.test_chain_costs import _period_map
 
 LH2_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "lh2_three_region.json"
 BASE_CHAIN = ["lh2_three_region", "lh2_three_region_invest"]
@@ -72,8 +72,8 @@ def _existing(steps: dict, entity: str) -> dict[str, float]:
 INVEST_FLOOR = [["unit", WIND, "existing", b64(0.0, "float")],
                 ["unit", WIND, "invest_method", b64("invest_period", "str")],
                 ["unit", WIND, "invest_cost", b64(1.0e7, "float")],
-                ["unit", WIND, "invest_max_period", _period_map({"y2030": 1000.0})],
-                ["unit", WIND, "invest_min_period", _period_map({"y2030": 100.0})]]
+                ["unit", WIND, "invest_max_period", b64_map({"y2030": 1000.0})],
+                ["unit", WIND, "invest_min_period", b64_map({"y2030": 100.0})]]
 
 
 @pytest.mark.solver
@@ -90,8 +90,8 @@ def test_an_invest_minimum_of_one_region_leaves_the_other_regions_feasible(tmp_p
 #: 100 MW (retire_min_period).  A retirement saves nothing here (no fixed cost, no salvage) and loses energy worth up
 #: to the shortage penalty, so the solve retires exactly the 100 MW and the dispatch solve starts from 700 MW.
 RETIRE_FLOOR = [["unit", WIND, "invest_method", b64("retire_period", "str")],
-                ["unit", WIND, "retire_max_period", _period_map({"y2030": 800.0})],
-                ["unit", WIND, "retire_min_period", _period_map({"y2030": 100.0})]]
+                ["unit", WIND, "retire_max_period", b64_map({"y2030": 800.0})],
+                ["unit", WIND, "retire_min_period", b64_map({"y2030": 100.0})]]
 
 
 @pytest.mark.solver
@@ -115,7 +115,7 @@ def test_a_group_invest_minimum_straddling_regions_is_refused(tmp_path_factory) 
     """A group invest_min_period over wind_A (region_A) and wind_B (region_B) cannot be split between the region
     subproblems (each would have to build the whole minimum from its own members): split refuses it."""
     values = [["group", "wind_AB", "invest_method", b64("invest_period", "str")],
-              ["group", "wind_AB", "invest_min_period", _period_map({"y2030": 100.0})],
+              ["group", "wind_AB", "invest_min_period", b64_map({"y2030": 100.0})],
               ["group", "wind_AB", "invest_max_period", b64(float("inf"), "float")],  # no limit
               ["unit", "wind_B", "invest_method", b64("invest_period", "str")],
               ["unit", WIND, "invest_method", b64("invest_period", "str")],

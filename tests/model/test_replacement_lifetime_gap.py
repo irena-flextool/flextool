@@ -19,6 +19,7 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, make_db, run
 
 CHAIN = ["init", "west", "coal", "retire", "5weeks"]
@@ -26,13 +27,9 @@ NESTED_CHAIN = ["init", "west", "coal", "coal_invest", "wind", "battery", "5week
                 "invest_allYears_5weeks", "invest_oneYear4Times_5weeks", "invest_twoYears4Times_5weeks"]
 
 
-def _life(periods: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[p, v] for p, v in periods.items()]}, "map")
-
-
 def _values(life: dict[str, float], invest_method: str | None = None) -> list:
     values = [["unit", "coal_plant", "age_at_model_start", b64(25.0, "float")],
-              ["unit", "coal_plant", "lifetime_technical", _life(life)]]
+              ["unit", "coal_plant", "lifetime_technical", b64_map(life)]]
     if invest_method is not None:
         values.append(["unit", "coal_plant", "invest_method", b64(invest_method, "str")])
     return values
@@ -71,7 +68,7 @@ def test_replacement_gap_names_a_storage_once(tmp_path_factory) -> None:
     """A built-in storage is replaced as its internal parts; the error names the storage, once."""
     values = [["storage", "battery_built_in", "age_at_model_start", b64(25.0, "float")],
               ["storage", "battery_built_in", "lifetime_method", b64("reinvest_automatic", "str")],
-              ["storage", "battery_built_in", "lifetime_technical", _life({"p2020": 30.0})]]
+              ["storage", "battery_built_in", "lifetime_technical", b64_map({"p2020": 30.0})]]
     url, scen = make_db(tmp_path_factory, alt="gap_storage", values=values,
                         base_chain=["init", "west", "coal", "battery_round_trip", "5weeks"])
     with pytest.raises(FlexToolConfigError) as err:
@@ -89,7 +86,7 @@ def test_existing_plant_without_lifetime_of_the_first_period_is_an_error(tmp_pat
     """The existing plant takes the ``lifetime_technical`` of the run's first period (p2020).  A map ``{p2025: 30}``
     without it gave the plant no lifetime: ``reinvest_automatic`` kept it to +inf unpriced, ``no_reinvestment``
     retired it at once, without a word.  Now an input error naming coal_plant and p2020."""
-    values = [["unit", "coal_plant", "lifetime_technical", _life({"p2025": 30.0})],
+    values = [["unit", "coal_plant", "lifetime_technical", b64_map({"p2025": 30.0})],
               ["unit", "coal_plant", "lifetime_method", b64(method, "str")]]
     url, scen = make_db(tmp_path_factory, alt=f"start_gap_{method}", base_chain=CHAIN, values=values)
     with pytest.raises(FlexToolConfigError, match=START_MESSAGE):
@@ -97,7 +94,7 @@ def test_existing_plant_without_lifetime_of_the_first_period_is_an_error(tmp_pat
 
 
 def test_existing_plant_with_lifetime_of_the_first_period_solves(tmp_path_factory) -> None:
-    values = [["unit", "coal_plant", "lifetime_technical", _life({"p2020": 30.0})]]
+    values = [["unit", "coal_plant", "lifetime_technical", b64_map({"p2020": 30.0})]]
     url, scen = make_db(tmp_path_factory, alt="start_full", base_chain=CHAIN, values=values)
     assert run(tmp_path_factory, url, scen)
 
@@ -105,8 +102,8 @@ def test_existing_plant_with_lifetime_of_the_first_period_solves(tmp_path_factor
 def test_scheduled_existing_reads_no_first_period_lifetime(tmp_path_factory) -> None:
     """A period map of ``existing`` is a schedule that never ends; with ``reinvest_choice`` it reads no lifetime at
     the first period (only ``no_reinvestment``'s investment window does), so ``{p2025: 30}`` is no error."""
-    values = [["unit", "coal_plant", "existing", _life({"p2020": 100.0, "p2025": 50.0})],
-              ["unit", "coal_plant", "lifetime_technical", _life({"p2025": 30.0})],
+    values = [["unit", "coal_plant", "existing", b64_map({"p2020": 100.0, "p2025": 50.0})],
+              ["unit", "coal_plant", "lifetime_technical", b64_map({"p2025": 30.0})],
               ["unit", "coal_plant", "lifetime_method", b64("reinvest_choice", "str")]]
     url, scen = make_db(tmp_path_factory, alt="start_schedule", base_chain=CHAIN, values=values)
     assert run(tmp_path_factory, url, scen)

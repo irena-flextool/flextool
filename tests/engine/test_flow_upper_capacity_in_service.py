@@ -36,10 +36,6 @@ def _f(x) -> list:
     return b64(float(x), "float")
 
 
-def _arr(values: list[str]) -> list:
-    return b64({"type": "array", "value_type": "str", "data": values}, "array")
-
-
 def _time_map(t1: float, t2: float) -> list:
     return b64({"index_type": "str", "index_name": "time", "data": [["t0001", t1], ["t0002", t2]]}, "map")
 
@@ -108,13 +104,13 @@ def test_roll_without_investment_takes_existing_capacity(tmp_path_factory) -> No
 # p_flow_upper = (200 + 100) / 200 = 1.5.  An n-1 up reserve at lw with ll failing (large_failure_ratio 1) sizes its
 # shortfall by the flow into lw that ll can carry: 1.5 · 200 · 1 = 300 MW.
 NESTED = [
-    ["model", "flexTool", "solves", _arr([UPPER])],
+    ["model", "flexTool", "solves", b64([UPPER])],
     ["solve", UPPER, "solve_mode", _s("single_solve")],
     ["solve", UPPER, "period_timeset", b64({"index_type": "str", "index_name": "period",
                                             "data": [["p2020", "lossless2step"]]}, "map")],
-    ["solve", UPPER, "invest_periods", _arr(["p2020"])],
-    ["solve", UPPER, "realized_invest_periods", _arr(["p2020"])],
-    ["solve", UPPER, "contains_solves", _arr([SOLVE])],
+    ["solve", UPPER, "invest_periods", b64(["p2020"])],
+    ["solve", UPPER, "realized_invest_periods", b64(["p2020"])],
+    ["solve", UPPER, "contains_solves", b64([SOLVE])],
     ["node", "lw", "inflow", _time_map(300.0, -300.0)],
     ["node", "le", "inflow", _time_map(-300.0, 300.0)],
 ]
@@ -193,9 +189,9 @@ def test_solve_investing_in_two_periods_counts_both_decisions(tmp_path_factory) 
         ["connection", "ll", "invest_method", _s("invest_period")],
         ["connection", "ll", "invest_max_period", _f(100.0)],
         ["solve", SOLVE, "period_timeset", two],
-        ["solve", SOLVE, "realized_periods", _arr(["p2020", "p2025"])],
-        ["solve", SOLVE, "invest_periods", _arr(["p2020", "p2025"])],
-        ["solve", SOLVE, "realized_invest_periods", _arr(["p2020", "p2025"])],
+        ["solve", SOLVE, "realized_periods", b64(["p2020", "p2025"])],
+        ["solve", SOLVE, "invest_periods", b64(["p2020", "p2025"])],
+        ["solve", SOLVE, "realized_invest_periods", b64(["p2020", "p2025"])],
     ]
     steps = list(_steps(tmp_path_factory, "fu_two_periods", values).values())
     assert [s.solve_name for s in steps] == [SOLVE]

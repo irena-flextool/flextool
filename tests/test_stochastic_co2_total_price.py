@@ -22,14 +22,13 @@ not realized, so the stochastic output has the p2035 row only.
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
@@ -43,10 +42,6 @@ WEIGHTS = {"high": 0.25, "low": 0.75}
 from flextool.engine import run_chain_from_db  # noqa: E402
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider  # noqa: E402
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402
-
-
-def _b64(value: object, value_type: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), value_type]
 
 
 _INVEST = {"invest_method", "invest_cost", "discount_rate", "lifetime_technical", "invest_max_total",
@@ -71,15 +66,15 @@ def _fixture(tmp: Path) -> Path:
     ]
     data["entity_alternatives"] += [["node", ["gas_node"], "init", True], ["unit", ["clean"], "init", True]]
     data["parameter_values"] += [
-        ["unit", "base", "existing", _b64(200.0, "float"), "co2"],
-        ["unit", "clean", "existing", _b64(200.0, "float"), "co2"],
-        ["unit", "clean", "efficiency", _b64(1.0, "float"), "co2"],
-        ["unit__outputNode", ["clean", "elec"], "other_operational_cost", _b64(41.0, "float"), "co2"],
-        ["node", "gas_node", "node_type", _b64("commodity", "str"), "co2"],
-        ["commodity", "gas", "price", _b64(10.0, "float"), "co2"],
-        ["commodity", "gas", "co2_content", _b64(0.5, "float"), "co2"],
-        ["group", GROUP, "co2_method", _b64("total", "str"), "co2"],
-        ["group", GROUP, "co2_max_total", _b64(CAP, "float"), "co2"],
+        ["unit", "base", "existing", b64(200.0, "float"), "co2"],
+        ["unit", "clean", "existing", b64(200.0, "float"), "co2"],
+        ["unit", "clean", "efficiency", b64(1.0, "float"), "co2"],
+        ["unit__outputNode", ["clean", "elec"], "other_operational_cost", b64(41.0, "float"), "co2"],
+        ["node", "gas_node", "node_type", b64("commodity", "str"), "co2"],
+        ["commodity", "gas", "price", b64(10.0, "float"), "co2"],
+        ["commodity", "gas", "co2_content", b64(0.5, "float"), "co2"],
+        ["group", GROUP, "co2_method", b64("total", "str"), "co2"],
+        ["group", GROUP, "co2_max_total", b64(CAP, "float"), "co2"],
     ]
     # det = the same model without the fan; its p2040 wind is the forecasts' plain 0.85 profile.
     data["alternatives"].append(["plain", "The forecasts' plain wind profile, no fan"])

@@ -13,9 +13,10 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64
 from tests.engine import _solve_copy_models as scm
 
-pack, pmap, array = scm.pack, scm.pmap, scm.array
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 PENALTY = 10000.0
 
@@ -27,10 +28,10 @@ def _steps(n: int) -> list[str]:
 def _value(v) -> list:
     """A packed constant, or a time map of a list."""
     if isinstance(v, list):
-        return pack(pmap(list(zip(_steps(len(v)), v)), index_name="time"), "map")
+        return b64(pmap(list(zip(_steps(len(v)), v)), index_name="time"), "map")
     if isinstance(v, str):
-        return pack(v, "str")
-    return pack(float(v), "float")
+        return b64(v, "str")
+    return b64(float(v), "float")
 
 
 def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | None" = None,
@@ -52,19 +53,19 @@ def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | 
             *(["solve", s, None] for s in solves)]
     active = [("node", "elec")]
     values = [
-        ["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map")],
-        ["timeset", "ts", "timeline", pack("tl", "str")],
-        ["timeset", "ts", "timeset_duration", pack(pmap([(steps[0], float(hours))], index_name="time"), "map")],
-        ["node", "elec", "node_type", pack("balance", "str")],
+        ["timeline", "tl", "timestep_duration", b64(pmap([(t, 1.0) for t in steps], index_name="time"), "map")],
+        ["timeset", "ts", "timeline", b64("tl", "str")],
+        ["timeset", "ts", "timeset_duration", b64(pmap([(steps[0], float(hours))], index_name="time"), "map")],
+        ["node", "elec", "node_type", b64("balance", "str")],
         ["node", "elec", "inflow", _value(-demand)],
-        ["node", "elec", "penalty_up", pack(PENALTY, "float")],
-        ["node", "elec", "penalty_down", pack(PENALTY, "float")],
-        ["model", "flextool", "solves", array(solves)],
+        ["node", "elec", "penalty_up", b64(PENALTY, "float")],
+        ["node", "elec", "penalty_down", b64(PENALTY, "float")],
+        ["model", "flextool", "solves", b64(solves)],
     ]
     for name, (capacity, cost) in units.items():
         ents += [["unit", name, None], ["unit__outputNode", [name, "elec"], None]]
         active.append(("unit", name))
-        values += [["unit", name, "existing", pack(float(capacity), "float")],
+        values += [["unit", name, "existing", b64(float(capacity), "float")],
                    ["unit__outputNode", [name, "elec"], "other_operational_cost", _value(cost)]]
     if group is not None:
         member, params = group
@@ -78,25 +79,25 @@ def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | 
                     and v[1] in ("map", "float", "str") else _value(v)] for k, v in params.items()]
         for unit, (flow_coef, cap_coef) in coefs.items():
             values.append(["unit__outputNode", [unit, "elec"], "constraint_flow_coeff",
-                           pack(pmap([("c", flow_coef)]), "map")])
+                           b64(pmap([("c", flow_coef)]), "map")])
             if cap_coef is not None:
-                values.append(["unit", unit, "constraint_capacity_coeff", pack(pmap([("c", cap_coef)]), "map")])
+                values.append(["unit", unit, "constraint_capacity_coeff", b64(pmap([("c", cap_coef)]), "map")])
     timesets = {"s": ("ts",)}
     if chain:
         ents += [["timeset", "ts_a", None], ["timeset", "ts_b", None]]
         for name, start, n in (("ts_a", steps[first], chain - first), ("ts_b", steps[chain], hours - chain)):
-            values += [["timeset", name, "timeline", pack("tl", "str")],
-                       ["timeset", name, "timeset_duration", pack(pmap([(start, float(n))], index_name="time"),
+            values += [["timeset", name, "timeline", b64("tl", "str")],
+                       ["timeset", name, "timeset_duration", b64(pmap([(start, float(n))], index_name="time"),
                                                                     "map")]]
         timesets = {"s1": ("ts_a",), "s2": ("ts_b",)}
     for solve, (timeset,) in timesets.items():
-        values += [["solve", solve, "solve_mode", pack("rolling_window" if rolling else "single_solve", "str")],
-                   ["solve", solve, "period_timeset", pack(pmap([("p1", timeset)], index_name="period"), "map")],
-                   ["solve", solve, "realized_periods", array(["p1"])],
-                   ["solve", solve, "years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")]]
+        values += [["solve", solve, "solve_mode", b64("rolling_window" if rolling else "single_solve", "str")],
+                   ["solve", solve, "period_timeset", b64(pmap([("p1", timeset)], index_name="period"), "map")],
+                   ["solve", solve, "realized_periods", b64(["p1"])],
+                   ["solve", solve, "years_represented", b64(pmap([("p1", 1.0)], index_name="period"), "map")]]
         if rolling:
-            values += [["solve", solve, "rolling_solve_jump", pack(float(rolling[0]), "float")],
-                       ["solve", solve, "rolling_solve_horizon", pack(float(rolling[1]), "float")]]
+            values += [["solve", solve, "rolling_solve_jump", b64(float(rolling[0]), "float")],
+                       ["solve", solve, "rolling_solve_horizon", b64(float(rolling[1]), "float")]]
     spec["entities"] = ents
     spec["entity_alternatives"] = [[c, [n], "init", True] for c, n in active]
     spec["parameter_values"] = [[*row, "init"] for row in values]
@@ -197,7 +198,7 @@ def test_c2_inf_inside_the_first_solve_step(tmp_path) -> None:
     series = [2.0] * 168
     series[120] = series[144] = float("inf")
     spec = _c2(series)
-    spec["parameter_values"].append(["solve", "s", "new_stepduration", pack(3.0, "float"), "init"])
+    spec["parameter_values"].append(["solve", "s", "new_stepduration", b64(3.0, "float"), "init"])
     coarse = _run(spec, tmp_path / "coarse")[-1]
     assert _cost(coarse, 168) == pytest.approx(40800.0, rel=1e-9)
     assert len(_rows(coarse, "maxWindow_flow")) == 5
@@ -427,12 +428,12 @@ def test_c9_window_inside_a_coarse_online_step_is_an_error(tmp_path_factory) -> 
 
 def _c10(level: "str | None", rolling=None) -> dict:
     spec = _c3(16.0, flow_coef=0.0, rolling=rolling)
-    rows = [["unit", "cheap", "startup_method", pack("linear", "str")],
-            ["unit", "cheap", "virtual_unitsize", pack(10.0, "float")],
-            ["unit", "cheap", "existing", pack(1.0, "float")],
-            ["unit", "cheap", "constraint_online_coeff", pack(pmap([("c", 1.0)]), "map")]]
+    rows = [["unit", "cheap", "startup_method", b64("linear", "str")],
+            ["unit", "cheap", "virtual_unitsize", b64(10.0, "float")],
+            ["unit", "cheap", "existing", b64(1.0, "float")],
+            ["unit", "cheap", "constraint_online_coeff", b64(pmap([("c", 1.0)]), "map")]]
     if level is not None:
-        rows.append(["solve", "s", "reduce_unit_detail_method", pack(level, "str")])
+        rows.append(["solve", "s", "reduce_unit_detail_method", b64(level, "str")])
     spec["parameter_values"] = [v for v in spec["parameter_values"] if not (v[0] == "unit" and v[1] == "cheap"
                                                                              and v[2] == "existing")]
     spec["parameter_values"] += [[*row, "init"] for row in rows]

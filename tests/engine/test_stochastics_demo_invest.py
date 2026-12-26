@@ -31,6 +31,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine import _solve_copy_models as scm
 
 pytestmark = pytest.mark.solver
@@ -209,13 +210,12 @@ def retire_runs(tmp_path_factory):
     import json
 
     from tests.engine._unit_db import b64
-    from tests.engine.test_chain_costs import _period_map
 
     folder = tmp_path_factory.mktemp("stochastics_demo_retire")
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     data["entities"] += [["unit", "old_plant", None], ["unit__outputNode", ["old_plant", "town"], None]]
     data["entity_alternatives"].append(["unit", ["old_plant"], "invest_demo", True])
-    retire = _period_map({"y2030": 50.0, "y2035": 0.0})
+    retire = b64_map({"y2030": 50.0, "y2035": 0.0})
     for par, value in (("existing", b64(50.0, "float")), ("efficiency", b64(1.0, "float")),
                        ("virtual_unitsize", b64(1.0, "float")), ("invest_method", b64("retire_period", "str")),
                        ("retire_min_period", retire), ("retire_max_period", retire)):

@@ -27,7 +27,7 @@ import pytest
 from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (
-    BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, is_realization, last_stochastic, make_db,
+    BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, build, is_realization, last_stochastic, make_db,
     record_roll_carry, replay_roll_carry, run, utf8, without_realization,
 )
 from tests.engine.test_coarse_flows import (
@@ -405,7 +405,7 @@ def test_hand_built_coarse_unit_commitment(tmp_path_factory, min_uptime, on, su,
 # units-online tie (non_anticipativity_online_linear, every online process) covers top_turbine.
 _TOP_STORAGE_ENTITIES, _TOP_STORAGE_VALUES = storage_rows(
     "top", unit_size_energy=3000.0, number_of_existing_storages=1.0, storage_start_end_method="fix_start",
-    storage_state_start=0.5, pack=b64_auto, described=True)
+    storage_state_start=0.5, pack=b64, described=True)
 _TOP_ENTITIES = _STOCH_ENTITIES + [["node", "top", None], *_TOP_STORAGE_ENTITIES, ["group__node", ["daily", "top"], None],
                                    ["unit", "top_turbine", None], ["unit__inputNode", ["top_turbine", "top"], None],
                                    ["unit__outputNode", ["top_turbine", "upper"], None]]
@@ -781,7 +781,6 @@ def test_coarse_branch_point_reduction_equals_3h_solve(tmp_path_factory) -> None
     assert [c.split(",")[1] for c in sd_cols] == ["p2040_high", "p2040_low"]
     assert len(row_terms(build(step3.flex_data), "maxFlow_online_shutdown_branch_linear", "base,")) == 2
     assert float(coarse.obj) == pytest.approx(float(step3.obj), rel=1e-9)
-
 
 
 # ---------------------------------------------------------------------------

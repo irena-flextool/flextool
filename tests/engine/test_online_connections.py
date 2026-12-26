@@ -25,6 +25,7 @@ import os
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, last_stochastic, make_db, run, utf8
 
@@ -393,18 +394,14 @@ def _startup_obj(steps: list, conn: str, kind: str) -> list[list[tuple[str, floa
     return [sorted(_obj_coefs(build(s.flex_data), f"v_startup_{kind}[{conn},").items()) for s in steps]
 
 
-def _pmap(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 def test_startup_cost_constant_vs_period_map(tmp_path_factory, uni_online, rolling, stoch) -> None:
     """A connection startup_cost authored as a constant and as the equivalent period map gives the same objective
     coefficients in a single, a rolling and a stochastic solve."""
-    single = _steps(tmp_path_factory, "oc_uni_map", _startup(WE, "linear", _pmap({"p2020": 3.0})),
+    single = _steps(tmp_path_factory, "oc_uni_map", _startup(WE, "linear", b64_map({"p2020": 3.0})),
                     UNI + ["coal_min_load"])
     assert _startup_obj(single, WE, "linear") == _startup_obj([uni_online], WE, "linear")
     per = {d: 3.0 for d in ("p2020", "p2025", "p2030", "p2035")}
-    roll_map = _steps(tmp_path_factory, "oc_roll_map", _startup(WE, "linear", _pmap(per)) + _ROLL_VALS, ROLL)
+    roll_map = _steps(tmp_path_factory, "oc_roll_map", _startup(WE, "linear", b64_map(per)) + _ROLL_VALS, ROLL)
     assert len(roll_map) == len(rolling)
     assert _startup_obj(roll_map, WE, "linear") == _startup_obj(rolling, WE, "linear")
     ents = [["node", "north", None], ["connection", "dn_north", None], ["connection", "dn_north2", None],
@@ -419,8 +416,8 @@ def test_startup_cost_constant_vs_period_map(tmp_path_factory, uni_online, rolli
             ["connection", "dn_north2", "transfer_method", b64("regular", "str")],
             ["connection", "dn_north2", "existing", b64(100.0, "float")],
             ["connection", "dn_north2", "efficiency", b64(0.9, "float")]]
-    vals += _startup("dn_north", "linear", _pmap({"period1": 3.0})) + _startup("dn_north2", "integer",
-                                                                             _pmap({"period1": 5.0}))
+    vals += _startup("dn_north", "linear", b64_map({"period1": 3.0})) + _startup("dn_north2", "integer",
+                                                                             b64_map({"period1": 5.0}))
     url, scen = make_db(tmp_path_factory, alt="oc_stoch_map", values=vals,
                         base_chain=["base", "init", "system", "2day"], entities=ents, fixture_json=STOCH_JSON)
     smap = list(run(tmp_path_factory, url, scen).values())[-1]

@@ -14,6 +14,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8
 
@@ -27,10 +28,6 @@ TOL = 1e-6
 def _solve(tpf, alt, values, chain=LL):
     url, scen = make_db(tpf, alt=alt, values=values, base_chain=list(chain))
     return list(run(tpf, url, scen).values())[-1]
-
-
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
 
 
 def _flows(step, conn: str) -> dict[tuple[str, str], dict[str, float]]:
@@ -112,8 +109,8 @@ def test_exact_invested_capacity_both_directions(tmp_path_factory, existing, mw)
     unitsize = existing, 200 MW) plus 100 MW invested (1.5 units).  lw and le swap a surplus / demand of ``mw``
     between the two steps.  The GMPL integer unit count (y ∈ ℤ, y ≤ N, forward ≤ y, reverse ≤ N − y) allows no
     forward flow in the first case and caps it at 200 MW in the second (both fail under a prototype of that form)."""
-    extra = [["node", "lw", "inflow", _tmap({"t0001": mw, "t0002": -mw})],
-             ["node", "le", "inflow", _tmap({"t0001": -mw, "t0002": mw})]]
+    extra = [["node", "lw", "inflow", b64_map({"t0001": mw, "t0002": -mw}, "time")],
+             ["node", "le", "inflow", b64_map({"t0001": -mw, "t0002": mw}, "time")]]
     step = _solve(tmp_path_factory, f"ex_inv_{int(existing)}", _invest(existing, extra))
     f = _flows(step, "ll")
     assert f[("lw", "le")]["t0001"] == pytest.approx(mw, rel=1e-6)

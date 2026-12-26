@@ -36,9 +36,9 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.db_utils import storage_rows
+from tests.db_utils import b64_map, storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import RunCache, b64, b64_auto, build, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, build, make_db, utf8
 
 pytestmark = [pytest.mark.platform, pytest.mark.solver]
 
@@ -69,10 +69,6 @@ def _f(x: float) -> list:
 
 def _s(x: str) -> list:
     return b64(x, "str")
-
-
-def _map(data: dict, index_name: str = "constraint") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in data.items()]}, "map")
 
 
 def _entities(*, csp: bool = True) -> list:
@@ -109,10 +105,10 @@ def _values(*, method: str = "period_total", csp: bool = True, gas_existing: flo
     if csp:
         vals += [["unit", "csp", "existing", _f(100.0)],
                  ["profile", "csp_prof", "profile",
-                  _map({"t0001": 1.0, "t0002": 1.0, "t0003": 0.5, "t0004": 0.0}, "time")],
+                  b64_map({"t0001": 1.0, "t0002": 1.0, "t0003": 0.5, "t0004": 0.0}, "time")],
                  ["unit__node__profile", ["csp", "elec", "csp_prof"], "profile_method", _s("upper_limit")]]
     for (cls, ent, param), value in terms.items():
-        vals.append([cls, list(ent) if len(ent) > 1 else ent[0], param, _map({"c": value})])
+        vals.append([cls, list(ent) if len(ent) > 1 else ent[0], param, b64_map({"c": value}, "constraint")])
     return vals + list(extra or [])
 
 
@@ -351,7 +347,7 @@ def test_state_coefficient_is_an_error(tmp_path_factory) -> None:
 
     # A state coefficient needs a storage: elec's (1000 MWh, nothing else) carries it.
     s_ents, s_vals = storage_rows("elec", unit_size_energy=1000.0, number_of_existing_storages=1.0,
-                                  constraint_state_coeff=_map({"c": 1.0}), pack=b64_auto, described=True)
+                                  constraint_state_coeff=b64_map({"c": 1.0}, "constraint"), pack=b64, described=True)
     values = _values(extra=s_vals)
     url, scen = make_db(tmp_path_factory, alt="pt_state", values=values, base_chain=["init"],
                         entities=_entities() + s_ents)
@@ -410,7 +406,7 @@ def _pro_rata_values() -> list:
                        ["constraint", "c2", "sense", _s("greater_than")],
                        ["constraint", "c2", "constant", _f(788_400.0)],
                        ["constraint", "c2", "constraint_period_method", _s("period_total")],
-                       ["unit__outputNode", ["oil", "elec"], "constraint_flow_coeff", _map({"c2": 1.0})],
+                       ["unit__outputNode", ["oil", "elec"], "constraint_flow_coeff", b64_map({"c2": 1.0}, "constraint")],
                        *_rolling(1.0, 2.0)])
 
 
@@ -485,7 +481,7 @@ def _stochastic() -> list:
                      # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
                      ["solve", SOLVE, "dispatch_realization_method", _s("within_solve")],
                      ["group", "b7_stoch", "include_stochastics", _s("yes")],
-                     ["constraint", "c", "constant", _map({"p2020": 21900.0}, "period")]]
+                     ["constraint", "c", "constant", b64_map({"p2020": 21900.0}, "period")]]
 
 
 def test_stochastic_branch_periods(tmp_path_factory) -> None:

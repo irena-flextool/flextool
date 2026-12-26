@@ -338,19 +338,17 @@ def _jump1_spec() -> dict:
     """One period p1 of four 1 h steps t01..t04 (one timeset block; factor 8760 / 4 = 2190), a deterministic rolling
     solve with jump 1 and horizon 2.  Node ``elec``: demand 1 MW, 1 MWh of lossless bind_intraperiod_blocks storage,
     fix_start 0.  ``gas`` 2 MW at 10 / 20 / 25 / 60 EUR/MWh in t01..t04, ``peak`` 10 MW at 100."""
-    from tests.engine import _solve_copy_models as scm
     from tests.engine.realization_roll import test_split_roll_lp as sr
 
-    pack = scm.pack
     steps = ("t01", "t02", "t03", "t04")
     s_entities, s_active, s_values = sr._storage("elec", 1.0)
-    values = [*sr._node("elec", "balance", pack(-1.0, "float")), *s_values,
-              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
-              ["storage", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"],
+    values = [*sr._node("elec", "balance", b64(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", b64("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", b64(0.0, "float"), "init"],
+              ["storage", "elec", "storage_binding_method", b64("bind_intraperiod_blocks", "str"), "init"],
               *sr._unit("gas", "elec", 2.0, dict(zip(steps, (10.0, 20.0, 25.0, 60.0)))),
               *sr._unit("peak", "elec", 10.0, 100.0)]
-    spec = sr._model(steps, jump=1, horizon=2, fan=pack("", "str"),
+    spec = sr._model(steps, jump=1, horizon=2, fan=b64("", "str"),
                      entities=[["node", "elec", None], *s_entities, ["unit", "gas", None], ["unit", "peak", None],
                                ["unit__outputNode", ["gas", "elec"], None],
                                ["unit__outputNode", ["peak", "elec"], None]],

@@ -34,14 +34,13 @@ This module pins:
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 AUTO_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "w4b_auto_dispatch.json"
@@ -480,11 +479,6 @@ def test_spawn_helper_fix_storage_guard_raises():
 # ===========================================================================
 
 
-def _enc(value) -> list:
-    kind = "str" if isinstance(value, str) else "array" if "value_type" in value else "map"
-    return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), kind]
-
-
 def _variant(tmp_path: Path, name: str, mutate) -> Path:
     data = json.loads(AUTO_FIXTURE.read_text(encoding="utf-8"))
     mutate(data)
@@ -514,10 +508,10 @@ def test_investment_solve_then_dispatch_solve(tmp_path) -> None:
         data["parameter_values"] = [r for r in rows if not (
             r[0] == "solve" and r[1] == PARENT and r[2] == "realized_periods")]
         data["parameter_values"] += copied + [
-            ["solve", DISPATCH, "dispatch_realization_method", _enc("within_solve"), "init"]]
+            ["solve", DISPATCH, "dispatch_realization_method", b64("within_solve"), "init"]]
         for r in data["parameter_values"]:
             if r[0] == "model" and r[2] == "solves":
-                r[3] = _enc({"value_type": "str", "data": [PARENT, DISPATCH]})
+                r[3] = b64({"value_type": "str", "data": [PARENT, DISPATCH]})
         data["entities"].append(["solve", DISPATCH, None])
 
     steps, wf = _run_chain(_variant(tmp_path, "w4b_two_solves", mutate), tmp_path)

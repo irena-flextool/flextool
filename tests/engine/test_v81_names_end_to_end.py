@@ -11,7 +11,6 @@ Fixtures are built from JSON: ``tests.json`` and ``stoch_two_period_invest.json`
 """
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
@@ -36,10 +35,6 @@ def _free_runs():
     _RUNS.clear()
 
 
-def _packed(value) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), "str"]
-
-
 def _as_version_80(data: dict) -> dict:
     """``data`` (a fixture JSON at version 81) written with the version-80 names: ``lifetime_technical`` is
     ``lifetime`` and ``net_salvage_value`` is ``salvage_value`` (definitions, types and values), ``payback_time`` is
@@ -47,7 +42,7 @@ def _as_version_80(data: dict) -> dict:
     ``lifetime_methods`` member and the values ``no_reinvestment`` are ``no_investment``, the storages are storage
     nodes again (the vocabulary before version 85, ``db_utils.as_node_storage_data``), and the version is 80."""
     old = as_node_storage_data(data)
-    new_member, old_member = _packed("no_reinvestment"), _packed("no_investment")
+    new_member, old_member = b64("no_reinvestment"), b64("no_investment")
     old["parameter_definitions"] = [[r[0], NEW_TO_OLD.get(r[1], r[1]), *r[2:]] for r in old["parameter_definitions"]
                                     if r[1] != "payback_time"]
     for r in old["parameter_definitions"]:

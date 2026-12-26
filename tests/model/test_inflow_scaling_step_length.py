@@ -16,6 +16,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
@@ -31,10 +32,6 @@ PEAK_VALUES = [["node", "west", "inflow_method", b64("scale_to_annual_and_peak_f
 
 def _tmap(pairs: list, index_name: str = "time") -> list:
     return b64({"index_type": "str", "index_name": index_name, "rank": 1, "data": [list(p) for p in pairs]}, "map")
-
-
-def _pmap(values: dict, index_name: str = "period") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def _timeline(durations: list[float]) -> list:
@@ -95,13 +92,13 @@ def test_two_periods_on_their_own_steps(tmp_path_factory) -> None:
     values = [
         ["timeset", "ta", "timeline", b64("y2020", "str")],
         ["timeset", "tb", "timeline", b64("y2020", "str")],
-        ["timeset", "ta", "timeset_duration", _pmap({"t0001": 24.0}, "time")],
-        ["timeset", "tb", "timeset_duration", _pmap({"t0025": 24.0}, "time")],
-        ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "ta", "p2025": "tb"})],
+        ["timeset", "ta", "timeset_duration", b64_map({"t0001": 24.0}, "time")],
+        ["timeset", "tb", "timeset_duration", b64_map({"t0025": 24.0}, "time")],
+        ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "ta", "p2025": "tb"})],
         ["solve", "y2020_2day_dispatch", "realized_periods",
          b64({"value_type": "str", "data": ["p2020", "p2025"]}, "array")],
         ["node", "west", "inflow_method", b64("scale_to_annual_and_peak_flow", "str")],
-        ["node", "west", "annual_flow", _pmap({"p2020": 5.0e6, "p2025": 7.0e6})],
+        ["node", "west", "annual_flow", b64_map({"p2020": 5.0e6, "p2025": 7.0e6})],
         ["node", "west", "peak_inflow", b64(PEAK, "float")],
     ]
     url, scen = make_db(tmp_path_factory, alt="pk_two_periods", values=values, base_chain=BATTERY,

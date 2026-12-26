@@ -18,6 +18,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import expand_divested_built, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -32,10 +33,6 @@ STOCH_CHAIN = ["init", "base", "stoch", "recourse"]
 GE = "process_constraint_greater_than"
 
 
-def _map(data: dict[str, float], index_name: str = "constraint") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in data.items()]}, "map")
-
-
 def _constraint(name: str, sense: str = "greater_than", constant: float | None = 0.0) -> list:
     out = [["constraint", name, "sense", b64(sense, "str")]]
     if constant is not None:
@@ -47,10 +44,10 @@ def _twin_values(cls: str, entity: str) -> list:
     """``c_cap``: capacity coefficient 1; ``c_twin``: pre-built 1, invested 1, retired −1.  A storage's terms are
     on its energy capacity (``constraint_energy_*``)."""
     c = "constraint_energy" if cls == "storage" else "constraint"
-    return [[cls, entity, f"{c}_capacity_coeff", _map({"c_cap": 1.0})],
-            [cls, entity, f"{c}_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, f"{c}_invested_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, f"{c}_retired_capacity_coeff", _map({"c_twin": -1.0})]]
+    return [[cls, entity, f"{c}_capacity_coeff", b64_map({"c_cap": 1.0}, "constraint")],
+            [cls, entity, f"{c}_cumulative_pre_built_capacity_coeff", b64_map({"c_twin": 1.0}, "constraint")],
+            [cls, entity, f"{c}_invested_capacity_coeff", b64_map({"c_twin": 1.0}, "constraint")],
+            [cls, entity, f"{c}_retired_capacity_coeff", b64_map({"c_twin": -1.0}, "constraint")]]
 
 
 TWIN_ENTITIES = [["constraint", "c_cap", None], ["constraint", "c_twin", None]]
@@ -147,12 +144,12 @@ GROW_ENTITIES = [["constraint", "c_grow", None]]
 GROW_VALUES = (_constraint("c_grow")
                + [["unit", PLANT, "invest_method", b64("retire_period", "str")],
                   ["unit", PLANT, "retire_min_period",
-                   _map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
+                   b64_map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
                   ["unit", PLANT, "retire_max_period",
-                   _map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
-                  ["unit", PLANT, "constraint_cumulative_pre_built_capacity_coeff", _map({"c_grow": -0.5})],
+                   b64_map({"p2020": 200.0, "p2025": 0.0, "p2030": 0.0, "p2035": 0.0}, "period")],
+                  ["unit", PLANT, "constraint_cumulative_pre_built_capacity_coeff", b64_map({"c_grow": -0.5}, "constraint")],
                   ["unit", "wind_plant", "invest_cost", b64(1.0e6, "float")],
-                  ["unit", "wind_plant", "constraint_invested_capacity_coeff", _map({"c_grow": 1.0})]])
+                  ["unit", "wind_plant", "constraint_invested_capacity_coeff", b64_map({"c_grow": 1.0}, "constraint")]])
 
 
 def _wind_invest_mw(step, period: str) -> float:
@@ -186,7 +183,7 @@ def test_prebuilt_retirement_notice(tmp_path_factory, coded_log) -> None:
     from flextool.engine import _behaviour_changes as bc
 
     values = GROW_VALUES + _constraint("c_fixed") + [
-        ["unit", "wind_plant", "constraint_cumulative_pre_built_capacity_coeff", _map({"c_fixed": 1.0})]]
+        ["unit", "wind_plant", "constraint_cumulative_pre_built_capacity_coeff", b64_map({"c_fixed": 1.0}, "constraint")]]
     single_wind = ["wind_invest" if a == "coal_invest" else a for a in SINGLE] + ["coal_invest"]
     url, scen = make_db(tmp_path_factory, alt="uc_grow_notice", values=values, base_chain=single_wind,
                         entities=GROW_ENTITIES + [["constraint", "c_fixed", None]])
@@ -211,10 +208,10 @@ PERIOD_ENTITIES = [["constraint", "c_min_coal", None]]
 # coal_plant capacity in service must reach 600 MW (existing 500): the row binds and forces investment.
 PERIOD_VALUES = ([["constraint", "c_min_coal", "sense", b64("greater_than", "str")],
                   ["constraint", "c_min_coal", "constant", b64(600.0, "float")],
-                  ["unit", PLANT, "constraint_capacity_coeff", _map({"c_min_coal": 1.0})]])
+                  ["unit", PLANT, "constraint_capacity_coeff", b64_map({"c_min_coal": 1.0}, "constraint")]])
 # The same constraint with a zero flow coefficient: one row per step.
 STEP_VALUES = PERIOD_VALUES + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff",
-                                _map({"c_min_coal": 0.0})]]
+                                b64_map({"c_min_coal": 0.0}, "constraint")]]
 
 
 def test_capacity_only_rows_per_period_same_objective(tmp_path_factory) -> None:
@@ -250,7 +247,7 @@ def test_coefficient_gives_zero_cost_entity_its_variables(tmp_path_factory, kind
                  ["unit", "wind_plant", "invest_cost", b64(0.0, "float")],
                  ["unit", "wind_plant", "fixed_cost", b64(0.0, "float")],
                  ["constraint", "c_link", "constant", b64(-1.0e9, "float")],
-                 ["unit", "wind_plant", kind, _map({"c_link": 1.0})],
+                 ["unit", "wind_plant", kind, b64_map({"c_link": 1.0}, "constraint")],
                  # without coal_invest, coal_plant's invest_period_total (from the invest_* alternatives) has no
                  # maxima of its own: 0, what the missing ones gave
                  ["unit", "coal_plant", "invest_max_period", b64(0.0, "float")],
@@ -276,10 +273,10 @@ def test_constant_kept_beside_capacity_terms_of_other_constraints(tmp_path_facto
     existing-capacity constants of the other constraints lost its period, and the rows read ``≤ 0``."""
     unit_twin = [v for v in _twin_values("unit", PLANT) if v[2] != "constraint_invested_capacity_coeff"]
     values = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin") + unit_twin
-              + [["unit", PLANT, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0, "c_inv": 1.0})]]
+              + [["unit", PLANT, "constraint_invested_capacity_coeff", b64_map({"c_twin": 1.0, "c_inv": 1.0}, "constraint")]]
               + _twin_values("storage", "battery")
               + _constraint("c_flow_cap", "less_than", 7.0) + _constraint("c_inv", "less_than", 5.0)
-              + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", _map({"c_flow_cap": 1.0})]])
+              + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", b64_map({"c_flow_cap": 1.0}, "constraint")]])
     url, scen = make_db(tmp_path_factory, alt="uc_flow_cap", values=values, base_chain=chain,
                         entities=TWIN_ENTITIES + [["constraint", "c_flow_cap", None], ["constraint", "c_inv", None]])
     for step in run(tmp_path_factory, url, scen).values():

@@ -40,7 +40,7 @@ from tests.engine._unit_db import RunCache, b64, build, utf8
 from tests.engine.test_flowgroup_cumulative_carry import _spec
 from tests.model.test_user_constraint_fees import _ROLLING, _STOCH_JSON, _chain, _lp
 
-pack, pmap = scm.pack, scm.pmap
+pmap = scm.pmap
 pytestmark = pytest.mark.solver
 STEPS = ("t01", "t02", "t03", "t04")
 FACTOR = 2190.0
@@ -52,7 +52,7 @@ def _strict_autoscale(monkeypatch) -> None:
 
 
 def scalar(v: float) -> list:
-    return pack(float(v), "float")
+    return b64(float(v), "float")
 
 
 def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
@@ -60,7 +60,7 @@ def ladder(tiers: list[tuple[str, float, "float | None"]]) -> list:
     for name, price, qty in tiers:
         leaf = [["price", price]] + ([["quantity", qty]] if qty is not None else [])
         data.append([name, {"type": "map", "index_type": "str", "data": leaf}])
-    return pack({"index_type": "str", "index_name": "tier", "data": data}, "map")
+    return b64({"index_type": "str", "index_name": "tier", "data": data}, "map")
 
 
 def single(spec: dict) -> dict:
@@ -70,7 +70,7 @@ def single(spec: dict) -> dict:
         if row[0] == "solve" and row[2] in ("rolling_solve_jump", "rolling_solve_horizon"):
             continue
         if row[0] == "solve" and row[2] == "solve_mode":
-            row = [*row[:3], pack("single_solve", "str"), *row[4:]]
+            row = [*row[:3], b64("single_solve", "str"), *row[4:]]
         rows.append(row)
     spec["parameter_values"] = rows
     return spec
@@ -146,7 +146,7 @@ def test_take_or_pay_results_and_cost_line(tmp_path):
 # 2. Soft import cap
 
 
-TIME_FEE = pack(pmap([("t01", 20.0), ("t02", 35.0), ("t03", 20.0), ("t04", 35.0)], index_name="time"), "map")
+TIME_FEE = b64(pmap([("t01", 20.0), ("t02", 35.0), ("t03", 20.0), ("t04", 35.0)], index_name="time"), "map")
 
 
 @pytest.mark.parametrize("fee, coal, cost", [(scalar(20.0), [1.0] * 4, 100.0), (scalar(35.0), [0.25] * 4, 130.0),
@@ -264,7 +264,7 @@ def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
     _flow {p1: 50, p2: inf} (p2 keeps a hard minimum), gas 10, coal 100.  p1: coal 90 dearer than gas > 50, so p1
     pays its shortfall, 0.5·2 = 1 MWh (50 CUR).  p2 is hard: 0.5·2 = 1 MWh of coal over t03-t04, no more.  A
     whole-solve row in the rolls that hold only p2 would make p2 also make up p1's paid shortfall (2 MWh)."""
-    fee = pack(pmap([("p1", 50.0), ("p2", float("inf"))], index_name="period"), "map")
+    fee = b64(pmap([("p1", 50.0), ("p2", float("inf"))], index_name="period"), "map")
     built, steps = scm.run_spec(_spec(gas=10.0, coal=100.0, two_periods=True,
                                       limits=[("min_cumulative_flow", scalar(0.5)),
                                               ("fee_below_min_cumulative_flow", fee)]), tmp_path)

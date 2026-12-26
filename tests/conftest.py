@@ -108,7 +108,7 @@ REPO_ROOT = TEST_DIR.parent
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
-from db_utils import json_to_db, round_for_comparison  # noqa: E402
+from tests.db_utils import b64, json_to_db, round_for_comparison  # noqa: E402
 
 __all__ = ["round_for_comparison"]  # re-export for test modules
 
@@ -439,8 +439,6 @@ def lh2_trade_invest_retuned_db_url(tmp_path_factory: pytest.TempPathFactory) ->
     the monolith builds BOTH pipes, ships A→B→C (C's LH2 demand served,
     no lh2_C slack) and λ = 0 Benders needs several iterations.
     """
-    import base64
-
     from flextool.update_flextool.db_migration import migrate_database
 
     spec = json.loads(
@@ -448,13 +446,10 @@ def lh2_trade_invest_retuned_db_url(tmp_path_factory: pytest.TempPathFactory) ->
     )
     alt = "lh2_three_region_trade_invest"
 
-    def _val(v: float) -> list:
-        return [base64.b64encode(json.dumps(v).encode()).decode(), "float"]
-
     spec["parameter_values"] += [
-        ["unit", "wind_A", "existing", _val(1500.0), alt],
-        ["connection", "electrolyser_A", "existing", _val(1000.0), alt],
-        ["unit", "liquefier_A", "existing", _val(800.0), alt],
+        ["unit", "wind_A", "existing", b64(1500.0), alt],
+        ["connection", "electrolyser_A", "existing", b64(1000.0), alt],
+        ["unit", "liquefier_A", "existing", b64(800.0), alt],
     ]
     root = tmp_path_factory.mktemp("db_lh2tir")
     json_path = root / "lh2_trade_invest_retuned.json"
@@ -484,8 +479,6 @@ def lh2_master_build_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
       ``maxFlow`` output-arc RHS (plan F4, the shipping-composition
       case).
     """
-    import base64
-
     from flextool.update_flextool.db_migration import migrate_database
 
     spec = json.loads(
@@ -493,25 +486,21 @@ def lh2_master_build_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     )
     alt = "lh2_three_region_trade_invest"
 
-    def _val(v: "str | float") -> list:
-        return [base64.b64encode(json.dumps(v).encode()).decode(),
-                "float" if isinstance(v, float) else "str"]
-
     spec["entities"].append(
         ["unit__outputNode", ["liquefier_B", "lh2_A"], None])
     spec["entity_alternatives"].append(
         ["unit__outputNode", ["liquefier_B", "lh2_A"], alt, True])
     spec["parameter_values"] += [
-        ["storage", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
-        ["storage", "lh2_B", "invest_cost_energy", _val(40.0), alt],
-        ["unit", "liquefier_B", "invest_method", _val("invest_no_limit"),
+        ["storage", "lh2_B", "invest_method", b64("invest_no_limit"), alt],
+        ["storage", "lh2_B", "invest_cost_energy", b64(40.0), alt],
+        ["unit", "liquefier_B", "invest_method", b64("invest_no_limit"),
          alt],
-        ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
-        ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
-        ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
+        ["unit", "liquefier_B", "invest_cost", b64(25.0), alt],
+        ["storage", "lh2_B", "lifetime_technical", b64(20.0), alt],
+        ["unit", "liquefier_B", "lifetime_technical", b64(20.0), alt],
         # The lifetime_method default before data version 86.
-        ["storage", "lh2_B", "lifetime_method", _val("reinvest_automatic"), alt],
-        ["unit", "liquefier_B", "lifetime_method", _val("reinvest_automatic"), alt],
+        ["storage", "lh2_B", "lifetime_method", b64("reinvest_automatic"), alt],
+        ["unit", "liquefier_B", "lifetime_method", b64("reinvest_automatic"), alt],
     ]
     root = tmp_path_factory.mktemp("db_lh2mb")
     json_path = root / "lh2_master_build.json"
@@ -542,8 +531,6 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
       hosted node's time-aggregation groups for exactly this reason) —
       so the C8 exactness/driver tests run on this all-hourly sibling.
     """
-    import base64
-
     from flextool.update_flextool.db_migration import migrate_database
 
     spec = json.loads(
@@ -551,21 +538,17 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     )
     alt = "lh2_three_region_trade_invest"
 
-    def _val(v: "str | float") -> list:
-        return [base64.b64encode(json.dumps(v).encode()).decode(),
-                "float" if isinstance(v, float) else "str"]
-
     spec["parameter_values"] += [
-        ["storage", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
-        ["storage", "lh2_B", "invest_cost_energy", _val(40.0), alt],
-        ["unit", "liquefier_B", "invest_method", _val("invest_no_limit"),
+        ["storage", "lh2_B", "invest_method", b64("invest_no_limit"), alt],
+        ["storage", "lh2_B", "invest_cost_energy", b64(40.0), alt],
+        ["unit", "liquefier_B", "invest_method", b64("invest_no_limit"),
          alt],
-        ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
-        ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
-        ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
+        ["unit", "liquefier_B", "invest_cost", b64(25.0), alt],
+        ["storage", "lh2_B", "lifetime_technical", b64(20.0), alt],
+        ["unit", "liquefier_B", "lifetime_technical", b64(20.0), alt],
         # The lifetime_method default before data version 86.
-        ["storage", "lh2_B", "lifetime_method", _val("reinvest_automatic"), alt],
-        ["unit", "liquefier_B", "lifetime_method", _val("reinvest_automatic"), alt],
+        ["storage", "lh2_B", "lifetime_method", b64("reinvest_automatic"), alt],
+        ["unit", "liquefier_B", "lifetime_method", b64("reinvest_automatic"), alt],
         # Small DISTINCT flow costs on the (potential) coupling
         # connections: the pure-hourly storage coupling is otherwise
         # heavily degenerate (flat optimal-flow faces), which gives the
@@ -574,13 +557,13 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
         # changing the exactness property (monolith and Benders share
         # the data).
         ["connection", "electrolyser_A", "other_operational_cost",
-         _val(0.7), alt],
+         b64(0.7), alt],
         ["connection", "electrolyser_B", "other_operational_cost",
-         _val(0.9), alt],
+         b64(0.9), alt],
         ["connection", "electrolyser_C", "other_operational_cost",
-         _val(0.8), alt],
-        ["connection", "pipe_AB", "other_operational_cost", _val(0.3), alt],
-        ["connection", "pipe_BC", "other_operational_cost", _val(0.4), alt],
+         b64(0.8), alt],
+        ["connection", "pipe_AB", "other_operational_cost", b64(0.3), alt],
+        ["connection", "pipe_BC", "other_operational_cost", b64(0.4), alt],
     ]
 
     def _mentions_daily(byname) -> bool:

@@ -28,7 +28,6 @@ realized step.  The realization stage of the single stages keeps the reference f
 """
 from __future__ import annotations
 
-import base64
 import json
 import shutil
 from pathlib import Path
@@ -268,10 +267,6 @@ STAGES = ("stoch_rd_uc", "stoch_rd_dispatch")
 STEPS = ("t0001", "t0002", "t0003")
 
 
-def _enc(value, kind: str) -> list:
-    return [base64.b64encode(json.dumps(value).encode()).decode(), kind]
-
-
 def _leaf(data) -> dict:
     return {"type": "map", "index_type": "str", "data": data}
 
@@ -292,24 +287,24 @@ def _two_stage(rolling: bool):
             if names & wind or (r[1] == "peaker" and r[2] in drop):
                 continue
             if r[1] == "elec" and r[2] == "inflow":
-                r[3] = _enc({"index_type": "str", "data": [["t0001", -100.0], ["t0002", 0.0], ["t0003", -100.0]]},
+                r[3] = b64({"index_type": "str", "data": [["t0001", -100.0], ["t0002", 0.0], ["t0003", -100.0]]},
                             "map")
             if r[0] == "solve" and r[2] == "stochastic_branches" and rolling:
                 starts = list(STEPS)
-                r[3] = _enc({"index_type": "str", "data": [["p2035", _leaf([
+                r[3] = b64({"index_type": "str", "data": [["p2035", _leaf([
                     [b, _leaf([[t, _leaf([[flag, w]])] for t in starts])]
                     for b, flag, w in (("rlz", "yes", 0.0), ("high", "no", 0.5), ("low", "no", 0.5))])]]}, "map")
             keep.append(r)
-        keep += [["unit", "peaker", "existing", _enc(1.0, "float"), "base"],
-                 ["unit", "peaker", "virtual_unitsize", _enc(100.0, "float"), "base"],
-                 ["unit", "peaker", "startup_method", _enc("integer", "str"), "base"],
-                 ["unit", "peaker", "min_downtime", _enc(2.0, "float"), "base"],
-                 ["unit", "peaker", "minimum_time_method", _enc("none", "str"), "top"]]
+        keep += [["unit", "peaker", "existing", b64(1.0, "float"), "base"],
+                 ["unit", "peaker", "virtual_unitsize", b64(100.0, "float"), "base"],
+                 ["unit", "peaker", "startup_method", b64("integer", "str"), "base"],
+                 ["unit", "peaker", "min_downtime", b64(2.0, "float"), "base"],
+                 ["unit", "peaker", "minimum_time_method", b64("none", "str"), "top"]]
         if rolling:
             for stage in STAGES:
-                keep += [["solve", stage, "solve_mode", _enc("rolling_window", "str"), "top"],
-                         ["solve", stage, "rolling_solve_horizon", _enc(2.0, "float"), "top"],
-                         ["solve", stage, "rolling_solve_jump", _enc(1.0, "float"), "top"]]
+                keep += [["solve", stage, "solve_mode", b64("rolling_window", "str"), "top"],
+                         ["solve", stage, "rolling_solve_horizon", b64(2.0, "float"), "top"],
+                         ["solve", stage, "rolling_solve_jump", b64(1.0, "float"), "top"]]
         data["parameter_values"] = keep
         data["entity_alternatives"] = [e for e in data.get("entity_alternatives", [])
                                        if not (set(e[1]) & wind)]

@@ -26,6 +26,7 @@ import math
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, TIMESTEPS, RunCache, b64, unitsize
 
@@ -48,11 +49,6 @@ FLOW_ENTITIES = [["flowGroup", FLOW_GROUP, None],
 STOCH_CHAIN = ["base", "init", "system", "2day"]
 
 
-def pmap(values: dict, index_name: str = "period") -> list:
-    return b64({"type": "map", "index_type": "str", "index_name": index_name,
-                "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 def num(v: float) -> list:
     return b64(float(v), "float")
 
@@ -62,7 +58,7 @@ def text(v: str) -> list:
 
 
 TWO_PERIODS = [
-    ["solve", SOLVE, "period_timeset", pmap({"p2020": "2day", "p2025": "2day"})],
+    ["solve", SOLVE, "period_timeset", b64_map({"p2020": "2day", "p2025": "2day"})],
     ["solve", SOLVE, "realized_periods",
      b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
 ]
@@ -143,7 +139,7 @@ def test_dispatch_limits_without_a_limit_in_one_period(tmp_path_factory, rolling
     0 in p2020: no requirement either way."""
     def values(no_limit: bool) -> list:
         def limit(infinite: float, finite: float) -> list:
-            return pmap({"p2020": infinite if no_limit else finite, "p2025": finite})
+            return b64_map({"p2020": infinite if no_limit else finite, "p2025": finite})
 
         return (ROLLING if rolling else TWO_PERIODS) + NON_SYNC + [
             ["group", "co2_limit", "co2_max_period", limit(INF, 1.0e9)],
@@ -152,7 +148,7 @@ def test_dispatch_limits_without_a_limit_in_one_period(tmp_path_factory, rolling
             ["flowGroup", FLOW_GROUP, "max_instant_flow", _instant_time_map(INF if no_limit else 1.0e5, 1.0e5)],
             ["constraint", FLOOR, "constant", limit(-INF, -1.0e6)],
             ["group", "electricity", "non_synchronous_limit", limit(INF, 1.0)],
-            ["group", "electricity", "inertia_limit", pmap({"p2020": -INF if no_limit else 0.0, "p2025": 200.0})]]
+            ["group", "electricity", "inertia_limit", b64_map({"p2020": -INF if no_limit else 0.0, "p2025": 200.0})]]
 
     a, b = (_steps(tmp_path_factory, f"inf_dispatch_{rolling}_{no_limit}", values(no_limit), DISPATCH_CHAIN,
                    entities=FLOW_ENTITIES) for no_limit in (True, False))
@@ -184,8 +180,8 @@ def test_forecasts_inherit_no_limit(tmp_path_factory) -> None:
                 ["flowGroup", "fg", None], ["flowGroup__unit__node", ["fg", "gas_plant", "demand_node"], None]]
     a, b = (_steps(tmp_path_factory, f"inf_stochastic_{no_limit}", [
         ["commodity", "gas", "co2_content", num(0.2)], ["group", "co2_limit", "co2_method", text("period")],
-        ["group", "co2_limit", "co2_max_period", pmap({"period1": INF if no_limit else 1.0e9})],
-        ["flowGroup", "fg", "min_instant_flow", pmap({"period1": -INF if no_limit else -1.0e5})]], STOCH_CHAIN,
+        ["group", "co2_limit", "co2_max_period", b64_map({"period1": INF if no_limit else 1.0e9})],
+        ["flowGroup", "fg", "min_instant_flow", b64_map({"period1": -INF if no_limit else -1.0e5})]], STOCH_CHAIN,
         entities=entities, fixture_json=STOCH_JSON) for no_limit in (True, False))
     _assert_lp_minus(a, b, ("co2_max_period[", "minInstant_flow["))
 
@@ -217,18 +213,18 @@ def test_investment_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
     (max_flow_for_unconstrained_variables), against 500 + 300 MW with the limit 300."""
     def values(no_limit: bool) -> list:
         def limit(infinite: float, finite: float, later: float) -> list:
-            return pmap({"p2020": infinite if no_limit else finite, "p2025": later})
+            return b64_map({"p2020": infinite if no_limit else finite, "p2025": later})
 
         return [["solve", INVEST_SOLVE, "invest_periods",
                  b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
                 ["unit", PLANT, "invest_method", text("invest_period")],
                 ["unit", PLANT, "invest_max_period", limit(INF, 300.0, 300.0)],
-                ["unit", PLANT, "invest_min_period", pmap({"p2020": -INF if no_limit else 0.0, "p2025": 100.0,
+                ["unit", PLANT, "invest_min_period", b64_map({"p2020": -INF if no_limit else 0.0, "p2025": 100.0,
                                                            "p2030": 100.0, "p2035": 100.0})],
                 ["group", "wind_coal", "invest_method", text("invest_period")],
                 ["group", "wind_coal", "invest_max_period", limit(INF, 1.0e5, 1.0e5)],
                 ["group", "co2_limit", "co2_max_period",
-                 pmap({d: INF if no_limit and d == "p2025" else 1.0e9 for d in YEARS})],
+                 b64_map({d: INF if no_limit and d == "p2025" else 1.0e9 for d in YEARS})],
                 ["group", "capacity_margin", "capacity_margin_absolute", limit(-INF, -1.0e3, 100.0)]]
 
     a, b = (_steps(tmp_path_factory, f"inf_invest_{no_limit}", values(no_limit),
@@ -252,14 +248,14 @@ def test_cumulative_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
     The bounds of coal_plant's p2030 investment and retirement are what may be in service: existing 500 MW + 1e6
     (max_flow_for_unconstrained_variables) without the cap, the cap itself with it."""
     def values(no_limit: bool) -> list:
-        cap = pmap({d: INF if no_limit and d == "p2030" else 1.0e5 for d in YEARS})
+        cap = b64_map({d: INF if no_limit and d == "p2030" else 1.0e5 for d in YEARS})
         return [["unit", PLANT, "invest_method", text("cumulative_limits")],
                 ["unit", PLANT, "cumulative_max_capacity", cap],
                 ["group", "wind_coal", "invest_method", text("cumulative_limits")],
                 ["group", "wind_coal", "cumulative_max_capacity", cap],
                 ["unit", "wind_plant", "invest_method", text("cumulative_limits")],
                 ["unit", "wind_plant", "cumulative_max_capacity", num(INF)],
-                ["unit", "wind_plant", "cumulative_min_capacity", pmap(
+                ["unit", "wind_plant", "cumulative_min_capacity", b64_map(
                     {"p2020": -INF if no_limit else 0.0, "p2025": 100.0, "p2030": 100.0, "p2035": 100.0})]]
 
     a, b = (_steps(tmp_path_factory, f"inf_cumulative_{no_limit}", values(no_limit), MULTI_YEAR_CHAIN)
@@ -282,7 +278,7 @@ def test_cumulative_limits_without_a_limit_in_one_period(tmp_path_factory) -> No
 ])
 def test_opposite_infinity_is_an_error(tmp_path_factory, cls, ent, param, value, chain) -> None:
     with pytest.raises(FlexToolConfigError, match=rf"{cls} '{ent}', parameter '{param}': p2020 \({value:g}\)"):
-        _steps(tmp_path_factory, f"inf_bad_{param}", [[cls, ent, param, pmap({"p2020": value})]], chain)
+        _steps(tmp_path_factory, f"inf_bad_{param}", [[cls, ent, param, b64_map({"p2020": value})]], chain)
 
 
 def test_huge_finite_limit_warns_once_and_is_kept(tmp_path_factory, coded_log) -> None:
@@ -290,7 +286,7 @@ def test_huge_finite_limit_warns_once_and_is_kept(tmp_path_factory, coded_log) -
     parameter, the period and the value, suggesting inf; the p2020 cap rows keep a finite upper bound of that size
     (the value is used as given, not dropped)."""
     steps = _steps(tmp_path_factory, "inf_huge",
-                   ROLLING + [["group", "co2_limit", "co2_max_period", pmap({"p2020": 1.0e15, "p2025": 1.0e9})]],
+                   ROLLING + [["group", "co2_limit", "co2_max_period", b64_map({"p2020": 1.0e15, "p2025": 1.0e9})]],
                    CO2_CHAIN)
     out = coded_log()
     msg = "Warning: limit has a very large value (numerically unstable) ('group co2_limit, co2_max_period') [W-0514]"

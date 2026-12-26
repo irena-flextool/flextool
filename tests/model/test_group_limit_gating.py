@@ -32,6 +32,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import b64_map
 from tests.engine._unit_db import b64, build, cstr_over, make_db, utf8
 
 REPO = Path(__file__).resolve().parents[2]
@@ -56,10 +57,6 @@ def _strict_autoscale(monkeypatch):
 
 def scalar(v: float) -> list:
     return b64(float(v), "float")
-
-
-def pmap(values: dict) -> list:
-    return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 def s(v: str) -> list:
@@ -139,7 +136,7 @@ def _limits(veh: str, *, as_map: bool = False) -> list:
     _, _, _, g_cm, g_in, periods, (cm, inertia, ns) = VEHICLES[veh]
 
     def v(x):
-        return pmap({p: x for p in periods}) if as_map else scalar(x)
+        return b64_map({p: x for p in periods}) if as_map else scalar(x)
     return [["group", g_cm, "capacity_margin_absolute", v(cm)], ["group", g_in, "inertia_limit", v(inertia)],
             ["group", g_in, "non_synchronous_limit", v(ns)]]
 
@@ -393,8 +390,8 @@ def test_a_switched_on_limit_of_zero_warns(tmp_path_factory) -> None:
         "capacity_margin_method absolute: 0 asks for capacity to cover the demand without a margin")
     assert "W-0101" not in got.codes()
     some = _checked(tmp_path_factory, "warn_some", _flags("single") + [
-        ["group", "capacity_margin", "capacity_margin_absolute", pmap({"p2020": 0.0, "p2025": 100.0})],
-        ["group", "electricity", "inertia_limit", pmap({"p2020": 0.0, "p2025": 200.0})],
+        ["group", "capacity_margin", "capacity_margin_absolute", b64_map({"p2020": 0.0, "p2025": 100.0})],
+        ["group", "electricity", "inertia_limit", b64_map({"p2020": 0.0, "p2025": 200.0})],
         ["group", "electricity", "non_synchronous_limit", scalar(float("inf"))]])
     assert "W-0112" not in some.codes()
 

@@ -22,6 +22,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._timeline import TimelineConfig, get_active_time, make_step_jump
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
 
@@ -32,17 +33,13 @@ STEP_2H_5W = [["solve", "y2020_5week", "new_stepduration", b64(2.0, "float")]]
 MIDHORIZON = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json"
 
 
-def _pmap(values: dict, index_name: str = "period") -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}, "map")
-
-
 TWO_PERIODS_ENTS = [["timeset", "ta", None], ["timeset", "tb", None]]
 TWO_PERIODS_2H = [
     ["timeset", "ta", "timeline", b64("y2020", "str")],
     ["timeset", "tb", "timeline", b64("y2020", "str")],
-    ["timeset", "ta", "timeset_duration", _pmap({"t0001": 24.0}, "time")],
-    ["timeset", "tb", "timeset_duration", _pmap({"t0025": 24.0}, "time")],
-    ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "ta", "p2025": "tb"})],
+    ["timeset", "ta", "timeset_duration", b64_map({"t0001": 24.0}, "time")],
+    ["timeset", "tb", "timeset_duration", b64_map({"t0025": 24.0}, "time")],
+    ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "ta", "p2025": "tb"})],
     ["solve", "y2020_2day_dispatch", "realized_periods",
      b64({"value_type": "str", "data": ["p2020", "p2025"]}, "array")],
     ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")],
@@ -279,7 +276,7 @@ def test_rolling_over_sampled_blocks_is_an_error(tmp_path_factory) -> None:
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     vals = [
-        ["solve", "dispatch_fullYear_roll", "period_timeset", _pmap({"p2020": "5weeks"})],
+        ["solve", "dispatch_fullYear_roll", "period_timeset", b64_map({"p2020": "5weeks"})],
         ["solve", "dispatch_fullYear_roll", "realized_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(8.0, "float")],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(4.0, "float")],
@@ -333,7 +330,7 @@ def test_scale_in_proportion_equals_unaggregated(tmp_path_factory) -> None:
     (both normalise over the whole timeline).  Before: the aggregated solve summed the inflow over the block
     hours only, against the aggregated timeline's (block-only) duration."""
     vals = [["node", "west", "inflow_method", b64("scale_in_proportion", "str")],
-            ["node", "west", "annual_flow", _pmap({"p2020": 5.0e6, "p2025": 5.0e6})]]
+            ["node", "west", "annual_flow", b64_map({"p2020": 5.0e6, "p2025": 5.0e6})]]
     mult = {}
     for alt, extra in (("sip_1h", []), ("sip_2h", STEP_2H_5W)):
         step = _last(_run(tmp_path_factory, alt, vals + extra, BATTERY + ["5weeks"]))
@@ -356,9 +353,9 @@ def test_rp_blocks_with_step(tmp_path_factory) -> None:
     rpw = {"type": "map", "index_type": "str", "index_name": "base_period", "rank": 1,
            "data": [["t0001", rep(1.0)], ["t0025", rep(0.5)], ["t0049", rep(0.0)]]}
     vals = [["timeset", "rpg", "timeline", b64("y2020", "str")],
-            ["timeset", "rpg", "timeset_duration", _pmap({"t0001": 24.0, "t0049": 24.0}, "time")],
+            ["timeset", "rpg", "timeset_duration", b64_map({"t0001": 24.0, "t0049": 24.0}, "time")],
             ["timeset", "rpg", "representative_period_weights", b64(rpw, "map")],
-            ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "rpg"})],
+            ["solve", "y2020_2day_dispatch", "period_timeset", b64_map({"p2020": "rpg"})],
             ["storage", "battery", "storage_binding_method", b64("bind_within_period_blended_weights", "str")],
             ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]]
     step = _last(_run(tmp_path_factory, "agg_rp", vals, BATTERY + ["coal"], entities=[["timeset", "rpg", None]]))

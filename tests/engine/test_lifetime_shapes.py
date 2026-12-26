@@ -23,6 +23,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import lp_by_name
 from tests.engine._unit_db import COAL_ROLL_CHAIN, PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
@@ -40,10 +41,6 @@ _RUNS = RunCache()
 def _free_runs():
     yield
     _RUNS.clear()
-
-
-def _map(values: dict[str, float], index_name: str) -> list:
-    return b64({"index_type": "str", "index_name": index_name, "data": [[k, v] for k, v in values.items()]}, "map")
 
 
 # The constant of each parameter.  The payback time is not the technical lifetime (20 against 10 years on 5-year periods,
@@ -94,7 +91,7 @@ def _steps(tmp_path_factory, case: str, shape: str, *, per_period: bool = False)
     def given(value: float) -> list:
         if shape == "constant":
             return b64(value, "float")
-        return _map({d: value * factor if per_period else value for d, factor in zip(periods, FACTORS)}, shape)
+        return b64_map({d: value * factor if per_period else value for d, factor in zip(periods, FACTORS)}, shape)
 
     kwargs = {} if fixture is None else {"fixture_json": fixture}
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"life_{case}_{shape}_{per_period}",
@@ -196,7 +193,7 @@ def test_unnamed_lifetime_map_reads_each_period(tmp_path_factory) -> None:
     runs = {}
     for shape in ("period", "x"):
         steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"life_eol_{shape}",
-                                values=NO_INVEST + [["unit", PLANT, "lifetime_technical", _map(lifetimes, shape)]],
+                                values=NO_INVEST + [["unit", PLANT, "lifetime_technical", b64_map(lifetimes, shape)]],
                                 base_chain=_no_battery_invest(SINGLE))
         runs[shape] = list(steps.values())[-1]
     want = {"p2020": 500.0, "p2025": 500.0, "p2030": 0.0, "p2035": 0.0}
@@ -216,7 +213,7 @@ def test_extension_map_is_read_at_the_extension_start(tmp_path_factory, paramete
     entity, base, extra, chain, periods, _ = CASES["single_extension"]
     constant = _steps(tmp_path_factory, "single_extension", "constant")
     shaped = {d: (start_value if d in ("p2020", "p2025") else base[parameter]) for d in periods}
-    values = list(extra) + [["unit", entity, name, _map(shaped, "period") if name == parameter else b64(v, "float")]
+    values = list(extra) + [["unit", entity, name, b64_map(shaped, "period") if name == parameter else b64(v, "float")]
                             for name, v in base.items()]
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"life_ext_start_{parameter}", values=values, base_chain=chain)
     assert list(steps) == list(constant) and constant

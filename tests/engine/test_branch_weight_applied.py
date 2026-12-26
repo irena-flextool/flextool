@@ -59,7 +59,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.db_utils import new_db
+from tests.db_utils import b64, new_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = REPO_ROOT / "tests"
@@ -126,9 +126,7 @@ def _rewrite_branch_weights(
                     for _tstep, leaf in branch_map["data"]:
                         yes_no = leaf["data"][0][0]
                         leaf["data"] = [[yes_no, weights[branch]]]
-            row[3][0] = base64.b64encode(
-                json.dumps(spine_map).encode()
-            ).decode("ascii")
+            row[3] = b64(spine_map, "map")
             rewritten = True
     assert rewritten, (
         "did not find the 2day_dispatch stochastic_branches parameter — "

@@ -16,6 +16,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import b64_map
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
 from tests.engine._unit_db import CHP, COAL, PLANT, b64, build, inactive, make_db, run, unitsize, utf8
 
@@ -39,12 +40,8 @@ def _uc(unit: str = PLANT, ml: float = ML, method: str = "linear") -> list:
     return [["unit", unit, "startup_method", b64(method, "str")], ["unit", unit, "min_load", b64(ml, "float")]]
 
 
-def _tmap(values: dict[str, float]) -> list:
-    return b64({"index_type": "str", "index_name": "time", "data": [[t, v] for t, v in values.items()]}, "map")
-
-
 def _demand(mw: dict[int, float], default: float = 0.0) -> list:
-    return [["node", "west", "inflow", _tmap({f"t{i:04d}": -mw.get(i, default) for i in range(1, 49)})]]
+    return [["node", "west", "inflow", b64_map({f"t{i:04d}": -mw.get(i, default) for i in range(1, 49)}, "time")]]
 
 
 def _solve(tmp_path_factory, alt, values, chain=("init", "west", "coal"), entities=None, fixture_json=None):
@@ -227,7 +224,7 @@ def _shape_values(kind: str, periods: list[str], value: float, param: str) -> li
     if kind == "constant":
         return [["unit", PLANT, param, b64(value, "float")]]
     if kind == "time":
-        return [["unit", PLANT, param, _tmap({f"t{i:04d}": value for i in range(1, 49)})]]
+        return [["unit", PLANT, param, b64_map({f"t{i:04d}": value for i in range(1, 49)}, "time")]]
     return [["unit", PLANT, param, b64({"index_type": "str", "index_name": "period",
                                         "data": [[p, value] for p in periods]}, "map")]]
 
@@ -287,7 +284,7 @@ def _chp_mle(avail: float, *, ramp: bool, extra=None) -> list:
                ["unit", CHP, "availability", b64(avail, "float")],
                inactive("constraint", "coal_chp_fix"),
                ["node", "heat", "inflow", b64(0.0, "float")],
-               ["node", "west", "inflow", _tmap({f"t{i:04d}": -3000.0 for i in range(1, 49)})]])
+               ["node", "west", "inflow", b64_map({f"t{i:04d}": -3000.0 for i in range(1, 49)}, "time")]])
     if ramp:
         vals += _ramp(0.005, cls="unit__inputNode", rel=[CHP, COAL])
     return vals + (extra or [])
