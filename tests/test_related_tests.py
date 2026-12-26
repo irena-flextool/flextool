@@ -94,7 +94,7 @@ def test_a_model_module_relates_the_tests_that_name_a_later_name_of_a_header() -
 def test_a_tool_relates_the_tests_that_load_it() -> None:
     """A tool of tools/ is loaded by path or imported after tools/ is put on sys.path:
     * lp_snapshot_current: test_lp_snapshot_current loads ``tools/lp_snapshot_current.py`` by path;
-    * output_snapshot: test_output_work_folder_isolation imports it, test_lp_snapshot_tool loads it by name
+    * output_snapshot: test_run_entry_options imports it, test_lp_snapshot_tool loads it by name
       (``_load("output_snapshot")``);
     * a fixture module of the lp_snapshot_fixtures package: test_label_order_invariance imports
       ``lp_snapshot_fixtures._coarse_storage``; _coarse_twins is imported by the package, which lp_snapshot imports,
@@ -103,7 +103,7 @@ def test_a_tool_relates_the_tests_that_load_it() -> None:
     tool = _tool()
     assert "tests/test_lp_snapshot_current.py" in tool.related(["tools/lp_snapshot_current.py"])
     out = set(tool.related(["tools/output_snapshot.py"]))
-    assert {"tests/test_output_work_folder_isolation.py", "tests/test_lp_snapshot_tool.py"} <= out
+    assert {"tests/test_run_entry_options.py", "tests/test_lp_snapshot_tool.py"} <= out
     assert "tests/engine/test_label_order_invariance.py" in tool.related(["tools/lp_snapshot_fixtures/_coarse_storage.py"])
     assert "tests/test_lp_snapshot_tool.py" in tool.related(["tools/lp_snapshot_fixtures/_coarse_twins.py"])
     assert "tests/assistant/grounding/test_grounding_scorer.py" in tool.related(["tools/assistant_eval_scoring.py"])
