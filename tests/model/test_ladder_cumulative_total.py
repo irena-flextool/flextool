@@ -25,7 +25,8 @@ The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade``
   has all 21 900 / 13 140 = 5/3.  The other way round (s2 first) s2 has 3 of 5 years, 13 140 → 1, and s1 the rest,
   8 760 → 2.  Two solves of p2 after s1 both have what s1 left, 13 140 → 1; the second realizes p2.
 * A scenario that solves p2 only has the whole quantity: 21 900 / 13 140 = 5/3, also when its ``years_represented``
-  lists p1.
+  lists p1.  Nor does a period get a part that ``rolling_duration`` cuts off: 2 h rolls over p1 and p2 that end after the
+  4 h of p1, with 8 760, reach 1/2 and all of it: 4 380 → 1 MWh, twice.
 * ``s1`` {p1, p2, p3} that realizes p1, then ``s2`` {p2} and ``s3`` {p3}; p3 is 2 h, 3 years, ``clean`` 25.  s1 reaches
   everything: p1 4 MWh (17 520), p2 1/3.  s2: 5 of 8 years, 13 687.5 − 17 520 < 0: nothing.  s3: 21 900 − 17 520 → 1/3.
 * ``s1`` and ``s2`` both hold p1 and p2; s1 realizes p1, s2 p2.  s1: 4 and 1/3 as in one solve, 17 520 used.  p1 is then
@@ -255,6 +256,13 @@ def test_a_scenario_of_one_period_has_the_whole_quantity(tmp_path, caplog):
     (step,) = _run(_model(tier_a(QUANTITY), periods={"p2": PERIODS["p2"]}, clean={"p2": 30.0}, listed_years=YEARS),
                    tmp_path).values()
     assert bought(step) == _approx({"p2": 5.0 / 3.0})
+    assert _shared_lines(caplog) == []
+
+
+def test_a_period_that_the_rolls_do_not_reach_gets_no_part(tmp_path, caplog):
+    rolls = {**ROLLING, "rolling_duration": pack(4.0, "float")}
+    steps = _run(_model(tier_a(8760.0), solves=[("st", ["p1", "p2"], rolls)]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 1.0})] * 2
     assert _shared_lines(caplog) == []
 
 

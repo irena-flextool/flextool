@@ -79,10 +79,11 @@ def _realized_hours(provider) -> dict[str, float]:
 
 
 def run_periods_reached(provider) -> "pl.DataFrame | None":
-    """``[d, years, reached, weight]``: every period that the solves of the run hold (the run calendar), in run order,
-    whether or not this sub-solve holds it: the years it represents (of the first solve that holds it, ``_run_calendar``)
-    and its :func:`share_reached`, with the realized hours that the run carries (an ``override_provider`` may replace
-    them).  A stochastic period counts once.  None without the frames (a load outside a run)."""
+    """``[d, years, reached, weight]``: every period that the sub-solves of the run hold, in run order, whether or not
+    this one holds it (a period that ``rolling_duration`` cuts off is in the run calendar only, and nobody solves it):
+    the years it represents (of the first solve that holds it, ``_run_calendar``) and its :func:`share_reached`, with
+    the realized hours that the run carries (an ``override_provider`` may replace them).  A stochastic period counts
+    once.  None without the frames (a load outside a run)."""
     from flextool.engine.preprocess.params._run_calendar import read_run_calendar
 
     calendar = read_run_calendar(provider)
@@ -93,7 +94,8 @@ def run_periods_reached(provider) -> "pl.DataFrame | None":
         return None
     hours = {row[0]: PeriodHours(*row[1:]) for row in frame.select(*PERIOD_HOURS_SCHEMA).iter_rows()}
     before = _realized_hours(provider)
-    rows = [(period, years, *share_reached(hours[period]._replace(before=before.get(period, 0.0))))
-            for period, years in ((p, calendar.years_represented[p]) for p in calendar.years)]
+    rows = [(period, calendar.years_represented[period],
+             *share_reached(hours[period]._replace(before=before.get(period, 0.0))))
+            for period in calendar.years if period in hours]
     return pl.DataFrame(rows, schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64, "weight": pl.Float64},
                         orient="row")

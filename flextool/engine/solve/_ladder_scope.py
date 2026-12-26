@@ -110,7 +110,9 @@ def report_divided_quantities(period_hours: Mapping[str, Mapping[str, PeriodHour
     calendar = run_calendar_from_frame(run_calendar)
     if calendar is None or (limited := _limited_tiers(provider)) is None:
         return
-    years = dict(calendar.years_represented)
+    # A period that rolling_duration cuts off is in the calendar, but nobody solves it.
+    held = {period for periods in solves for period in periods}
+    years = {period: y for period, y in calendar.years_represented.items() if period in held}
     one_quantity = sorted(set(limited.filter(pl.col("period").is_null())["commodity"].to_list()))
     if one_quantity and list(years.values()) != [1.0]:
         # One period of one year kept its results.
