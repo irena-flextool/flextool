@@ -1,11 +1,11 @@
 """``lifetime_technical``, ``payback_time``, ``net_salvage_value`` and ``no_reinvestment`` end to end (data version 81).
 
-* A database with the version-80 names (``lifetime``, ``salvage_value``, ``no_investment``), migrated, has the
-  schema and the values of the same database written with the new names, and builds the same LP in every solve.
+* A database with the version-80 names (``lifetime``, ``salvage_value``, ``no_investment``), migrated, is the same
+  database as the one written with the new names (so every scenario builds the same LP).
 * ``payback_time`` sets the annuity factor and nothing else: with the same technical lifetime (so the same
   window), the objective coefficient of every investment variable scales by the ratio of the annuity factors.
 * Without ``payback_time`` the payback time is the technical lifetime: ``lifetime_technical`` L alone builds the
-  LP of L and ``payback_time`` L, in a single, a rolling and a stochastic solve.
+  LP of L and ``payback_time`` L, in a single and a stochastic solve (a rolling solve does not invest).
 
 Fixtures are built from JSON: ``tests.json`` and ``stoch_two_period_invest.json``.
 """
@@ -20,8 +20,7 @@ from spinedb_api import from_database
 
 from tests.db_utils import as_node_storage_data
 from tests.engine._lp_rows import lp_by_name
-from tests.engine._unit_db import COAL_ROLL_CHAIN, FLEXTOOL_ROOT, PLANT, RunCache, b64, build
-from tests.engine.test_constraint_constant_period_map import ROLL_LONG_JUMP
+from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE, STOCH_CHAIN, STOCH_JSON
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -69,7 +68,9 @@ def _as_version_80(data: dict) -> dict:
     return old
 
 
-def _schema_and_values(url: str) -> dict:
+def database_content(url: str) -> dict:
+    """The definitions, list members, entities, scenarios and stored values (their bytes) of *url*: all that a model is
+    built from (not the markers of an upgrade, which only make notices)."""
     with open_database_mapping(url) as db:
         return {
             "defs": {(d["entity_class_name"], d["name"]): (d["description"], tuple(d["parameter_type_list"] or ()),
@@ -78,43 +79,37 @@ def _schema_and_values(url: str) -> dict:
                      for d in db.get_items("parameter_definition")},
             "lists": sorted((x["parameter_value_list_name"], x["index"], x["parsed_value"])
                             for x in db.get_items("list_value")),
+            "entities": {(e["entity_class_name"], tuple(e["entity_byname"])) for e in db.get_items("entity")},
+            "activity": {(e["entity_class_name"], tuple(e["entity_byname"]), e["alternative_name"]): e["active"]
+                         for e in db.get_items("entity_alternative")},
+            "classes": {c["name"]: c["active_by_default"] for c in db.get_items("entity_class")},
+            "scenarios": {(s["scenario_name"], s["alternative_name"]): s["rank"]
+                          for s in db.get_items("scenario_alternative")},
             "values": {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"],
                         v["alternative_name"]): (bytes(v["value"]), v["type"])
                        for v in db.get_items("parameter_value")},
         }
 
 
-@pytest.mark.solver
-@pytest.mark.parametrize("scenario", ["wind_battery_invest_lifetime_choice", "coal_retire",
-                                      "multi_year_wind_no_investment"])
-def test_v80_database_builds_the_same_lp_after_migration(tmp_path_factory, scenario) -> None:
-    from flextool.engine import run_chain_from_db
+def test_a_version_80_database_migrates_to_the_same_database(tmp_path) -> None:
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db, without_built_in_storages
 
-    work = tmp_path_factory.mktemp(f"v81_e2e_{scenario}")
     data = json.loads(TESTS_JSON.read_text(encoding="utf-8"))
-    (work / "old.json").write_text(json.dumps(_as_version_80(data)), encoding="utf-8")
-    old_url = json_to_db(work / "old.json", work / "old.sqlite")
+    (tmp_path / "old.json").write_text(json.dumps(_as_version_80(data)), encoding="utf-8")
+    old_url = json_to_db(tmp_path / "old.json", tmp_path / "old.sqlite")
     with open_database_mapping(old_url) as db:
         assert db.get_items("parameter_definition", entity_class_name="unit", name="lifetime")
         assert not db.get_items("parameter_definition", entity_class_name="unit", name="payback_time")
     migrate_database(old_url)
     # The built-in storages cannot be in a version 80 database (the helper leaves them out): compare without them.
-    (work / "new.json").write_text(json.dumps(without_built_in_storages(data)), encoding="utf-8")
-    new_url = json_to_db(work / "new.json", work / "new.sqlite")
-    migrated, direct = _schema_and_values(old_url), _schema_and_values(new_url)
-    assert migrated["defs"] == direct["defs"]
-    assert migrated["lists"] == direct["lists"]
+    (tmp_path / "new.json").write_text(json.dumps(without_built_in_storages(data)), encoding="utf-8")
+    new_url = json_to_db(tmp_path / "new.json", tmp_path / "new.sqlite")
+    migrated, direct = database_content(old_url), database_content(new_url)
     assert any(k[2] == "lifetime_technical" for k in migrated["values"])
     assert not any(k[2] == "payback_time" for k in migrated["values"])
-    assert migrated["values"] == direct["values"]
-
-    runs = {name: run_chain_from_db(url, scenario, work_folder=work / f"{name}_w", keep_solutions=True)
-            for name, url in (("migrated", old_url), ("direct", new_url))}
-    assert list(runs["migrated"]) == list(runs["direct"]) and runs["direct"]
-    for step in runs["direct"]:
-        assert lp_by_name(runs["migrated"][step].flex_data) == lp_by_name(runs["direct"][step].flex_data), step
+    for part in direct:
+        assert migrated[part] == direct[part], part
 
 
 # ---------------------------------------------------------------------------
@@ -195,8 +190,6 @@ CASES = {
                [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")],
                 ["unit", PLANT, "invest_method", b64("invest_retire_no_limit", "str")],
                 ["unit", PLANT, "net_salvage_value", b64(50.0, "float")]], 10.0),
-    "rolling": (PLANT, TESTS_JSON, COAL_ROLL_CHAIN,
-                ROLL_LONG_JUMP + [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")]], 10.0),
     "stochastic": ("peaker", STOCH_JSON, STOCH_CHAIN,
                    [["unit", "peaker", "lifetime_method", b64("reinvest_choice", "str")],
                     ["unit", "peaker", "invest_method", b64("invest_retire_no_limit", "str")],
@@ -219,7 +212,5 @@ def test_technical_lifetime_alone_equals_both(tmp_path_factory, case) -> None:
         runs[with_payback] = steps
     alone, both = runs[False], runs[True]
     assert list(alone) == list(both) and both
-    if case == "rolling":
-        assert len(both) == 8
     for name in both:
         assert lp_by_name(alone[name].flex_data) == lp_by_name(both[name].flex_data), name
