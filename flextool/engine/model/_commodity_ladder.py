@@ -197,7 +197,9 @@ def over_run_periods(flex_data, sd: Path, provider) -> None:
     run does not solve stay and have no effect).  A ladder without a period has one price, for every period of the run,
     and one quantity for all of them: a total at the last one.  The order of the periods is that of time
     (``_ladder_periods.period_order``), per commodity: where the solves do not tell it, the ladder's own periods do."""
-    from flextool.engine.preprocess._ladder_periods import period_order, run_periods_reached, solve_periods
+    from flextool.engine.preprocess._ladder_periods import (
+        listed_periods, period_order, run_periods_reached, solve_periods,
+    )
 
     selected = getattr(flex_data, "commodity_with_ladder_cumulative", None)
     price, quantity = flex_data.p_ladder_cum_price, flex_data.p_ladder_cum_quantity
@@ -210,10 +212,8 @@ def over_run_periods(flex_data, sd: Path, provider) -> None:
                          "(_ladder_periods.run_periods_reached).")
     commodities = selected["c"].cast(pl.Utf8).to_list()
     price = price.frame.filter(pl.col("c").is_in(commodities))
-    solves, order = solve_periods(provider), {}
-    for c in commodities:
-        listed = price.filter((pl.col("c") == c) & pl.col("d").is_not_null())["d"].cast(pl.Utf8)
-        order[c] = period_order(run["d"].to_list(), solves, listed.unique(maintain_order=True).to_list())
+    solves = solve_periods(provider)
+    order = {c: period_order(run["d"].to_list(), solves, listed_periods(provider, c)) for c in commodities}
     keys = ("c", "i", "d")
     periods = pl.DataFrame([(c, d) for c in commodities for d in order[c]], schema={"c": pl.Utf8, "d": pl.Utf8}, orient="row")
     flex_data.ladder_period_order = periods

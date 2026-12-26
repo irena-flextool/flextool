@@ -118,6 +118,7 @@ def report_divided_quantities(reaches: "list[SolveReach]", run_calendar: pl.Data
     and the warning W-0408 (log only) when a quantity is divided over the solves.  *reaches*: :func:`solve_reaches`;
     *run_calendar*: ``_run_calendar.build_run_calendar``; *years_represented* ``{solve: [(period, years)]}`` names a
     period that two solves give different years (the shares use the run calendar's, the first solve's)."""
+    from flextool.engine.preprocess._ladder_periods import listed_periods
     from flextool.engine.preprocess.params._run_calendar import run_calendar_from_frame
 
     calendar = run_calendar_from_frame(run_calendar)
@@ -130,12 +131,10 @@ def report_divided_quantities(reaches: "list[SolveReach]", run_calendar: pl.Data
         from flextool.engine import _behaviour_changes
 
         _behaviour_changes.notice("cumulative_ladder_one_total", "commodities", one_quantity)
-    ladder = provider.get("input/commodity_ladder_cumulative")
     # {the console text: {commodity: the debug text}}
     lines: dict[str, dict[str, str]] = {}
     for (commodity,), tiers in limited.group_by("commodity", maintain_order=True):
-        listed = ladder.filter((pl.col("commodity") == commodity) & pl.col("period").is_not_null())["period"]
-        divided = _divided_totals(tiers, listed.unique(maintain_order=True).to_list(), years, reaches)
+        divided = _divided_totals(tiers, listed_periods(provider, commodity), years, reaches)
         if divided:
             shown, every = (
                 "; ".join(total + ", ".join(f"{solve} {_percent(share)}" for solve, share in shares[:limit])

@@ -28,6 +28,14 @@ def solve_periods(provider) -> list[list[str]]:
     return list(out.values())
 
 
+def listed_periods(provider, commodity: str) -> list[str]:
+    """The periods of the cumulative ladder of *commodity* in the order of its own map (the provider frame keeps it, the
+    database reader sorts its rows); none for a ladder without periods."""
+    ladder = provider.get("input/commodity_ladder_cumulative")
+    periods = ladder.filter((pl.col("commodity") == commodity) & pl.col("period").is_not_null())["period"]
+    return periods.unique(maintain_order=True).to_list()
+
+
 def period_order(run: Sequence[str], solves: Iterable[Sequence[str]], ladder: Sequence[str] = ()) -> list[str]:
     """The periods *run* in the order of time, as far as the input tells it: the order inside each solve of *solves*;
     where that does not tell, the order of *ladder* (the periods of a ladder's own map); last, the order of the run

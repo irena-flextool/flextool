@@ -60,7 +60,8 @@ A ladder per period: the quantity is the total from the start of the run to the 
   20 000, 30 000 of p1, p2, p3 rise in the order of the solves' own periods (p1 before p3, p2 before p3) and of the
   ladder (p1 before p2), though the run meets p3 before p2.  s1: p1 10 000 / 4 380; p2 is not reached, so p3 what p3
   adds, 10 000 / 13 140.  s2: p2 (20 000 − 10 000) / 13 140, p3 the same again.  s3: 30 000 − 20 000: the same.
-* p2 solved before p1, totals 8 760 and 21 900: s1 {p2} what p2 adds, 13 140 → 1 MWh; s2 {p1} 8 760 → 2 MWh.
+* p2 solved before p1, totals 8 760 and 21 900: s2 {p2} what p2 adds, 13 140 → 1 MWh; s1 {p1} 8 760 → 2 MWh.  The same
+  from a ladder that lists p2 first, with totals 13 140 in p2 and 21 900 in p1.
 * Tier ``a`` listed in p2 only: p1 buys none of it (and ``b`` is dearer than ``clean``), p2 5/3.
 * The forecast ``high`` of p2 has a ladder of its own, total 13 140; p1 has no total and p2 (so ``low``) 21 900.  p1
   comes first on both paths but the path through ``high`` holds only 13 140: p1 3 MWh (13 140), ``high`` 0, ``low``
@@ -436,7 +437,9 @@ def test_the_order_of_the_totals_is_that_of_time(tmp_path):
     part = 10000.0 / 13140.0
     assert [bought(s) for s in steps.values()] == [
         _approx({"p1": 10000.0 / 4380.0, "p3": part}), _approx({"p2": part, "p3": part}), _approx({"p3": part})]
-    steps = _run(_model(totals_of(TOTALS), solves=[("s1", ["p2"], {}), ("s2", ["p1"], {})]), tmp_path / "back")
+    steps = _run(_model(totals_of(TOTALS), solves=CHAIN[::-1]), tmp_path / "back")
+    assert [bought(s) for s in steps.values()] == [_approx({"p2": 1.0}), _approx({"p1": 2.0})]
+    steps = _run(_model(totals_of({"p2": 13140.0, "p1": 21900.0}), solves=CHAIN[::-1]), tmp_path / "listed")
     assert [bought(s) for s in steps.values()] == [_approx({"p2": 1.0}), _approx({"p1": 2.0})]
 
 
