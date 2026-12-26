@@ -104,12 +104,12 @@ def test_production_enum_state(scenario_run):
 
 def test_step_guard_rejects_a_roll_whose_provider_a_later_roll_shares(scenario_run):
     """Rolls of one level share one provider, so an earlier roll cannot be rebuilt from it."""
-    run = scenario_run("fullYear_roll")
+    run = scenario_run("1_week_rolling_wind", "stochastic")
     shared = [
         s.solve_name for i, s in enumerate(run.steps)
         if s.provider is not None and any(t.provider is s.provider for t in run.steps[i + 1:])
     ]
-    assert shared, f"fullYear_roll should have rolls sharing a provider; steps: {[s.solve_name for s in run.steps]}"
+    assert shared, f"the run should have rolls sharing a provider; steps: {[s.solve_name for s in run.steps]}"
     with pytest.raises(ValueError, match="shares its provider"):
         load_scenario(run, step=shared[0])
     with pytest.raises(KeyError, match="no step"):
