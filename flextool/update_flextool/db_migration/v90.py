@@ -46,7 +46,7 @@ from flextool.update_flextool.db_migration.v77 import (
     _v77_union_types,
     classify_storage_default,
 )
-from flextool.update_flextool.list_default_restore import V85_ORIGINS_KEY, value_origins
+from flextool.update_flextool.value_list_history import V85_ORIGINS_KEY, value_origins
 
 _PRE_BUILT = "constraint_cumulative_pre_built_capacity_coeff"
 _TO_PERIOD_TIME = ("float", "1d_map", "2d_map")

@@ -68,9 +68,19 @@ STEP_COMMIT: dict[int, str] = {22: "Added cumulative investments"}
 
 _PREFIX = "Updated Flextool data structure to version "
 
-#: The repair tool's record (metadata key) and the comment of its one commit, in every run (part A, part B or both).
+#: The repair tool's record (metadata key) and the comment of its one commit, in every run.
 RECORD_KEY = "flextool_value_list_repair"
 REPAIR_COMMIT = "FlexTool value list repair"
+#: The comment of the current-version refresh that ``migrate_database`` of FlexTool 4.8.0 committed on a database
+#: already at the current version.  The refresh is gone, but databases carry such commits: they are FlexTool's own,
+#: not hand edits (:func:`changed_by_hand`).
+REFRESH_COMMIT = ("Refreshed existing / virtual_unitsize descriptions, added the current version's new definitions "
+                  "and replaced its superseded defaults")
+#: The metadata key where data version 85 records, for the node values it copied to ``storage``, the id and the
+#: commit of the node row (:func:`value_origins`): a value is judged by when the user set it, not by the date of the
+#: copy.  Only the parameters that are judged (:data:`V85_ORIGIN_PARAMETERS`).
+V85_ORIGINS_KEY = "flextool_v85_value_origins"
+V85_ORIGIN_PARAMETERS = ("storage_state_start", "invest_method")
 
 
 @dataclass(frozen=True)
@@ -288,3 +298,35 @@ def record_ends(finding: Finding, path: str | Path) -> bool:
         except (TypeError, ValueError):
             continue
     return {*PRIOR_MEMBERS[finding.step], APPENDED[finding.step]} <= members
+
+
+def commit_rows(con: sqlite3.Connection) -> dict[int, tuple[str, str]]:
+    """``{commit id: (date YYYY-MM-DD, comment)}`` of the database open on *con*."""
+    return {i: (str(d or "")[:10], c or "") for i, d, c in con.execute('SELECT id, date, comment FROM "commit"')}
+
+
+def value_origins(record: str | None) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """``{(storage, parameter, alternative): (node row id, node row commit)}`` of the values data version 85 copied
+    from a node to its storage, from the text of its metadata *record* (:data:`V85_ORIGINS_KEY`); empty without one."""
+    try:
+        rows = json.loads(record)
+    except (TypeError, ValueError):
+        return {}
+    return {(entity, parameter, alternative): (old_id, commit) for entity, parameter, alternative, old_id, commit
+            in rows}
+
+
+def moved_value_origins(con: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """:func:`value_origins` of the database open on *con*."""
+    row = con.execute("SELECT value FROM metadata WHERE name = ?", (V85_ORIGINS_KEY,)).fetchone()
+    return value_origins(row[0] if row is not None else None)
+
+
+def changed_by_hand(commit: int | None, commits: dict[int, tuple[str, str]]) -> bool:
+    """Whether a definition with *commit* was changed by hand: the commit (one of *commits*, :func:`commit_rows`) is
+    later than the last version commit and is not one of FlexTool's own (:data:`REFRESH_COMMIT`,
+    :data:`REPAIR_COMMIT`).  ``migrate_database`` ends every session with a version commit, so "after the last
+    upgrade" means after the current version's upgrade."""
+    versions = [i for i, (_, c) in commits.items() if c.startswith(_PREFIX)]
+    return (commit is not None and bool(versions) and commit > max(versions)
+            and commits.get(commit, ("", ""))[1] not in (REFRESH_COMMIT, REPAIR_COMMIT))

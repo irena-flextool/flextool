@@ -11,10 +11,7 @@ history and the ``invest_methods`` list of a database that step 22 hit (as the d
 4. "after" values are written with spinedb_api (``cumulative_limits`` resolves to R, as in a real buggy file).
 
 The siblings keep the schema's commit (2, older than the session).  No ``tests.db_utils`` import, so the polars
-string cache stays on.  TODO(v5.0.0): remove with W-0490 (except :func:`make_lost_defaults`, part B).
-
-:func:`make_lost_defaults` gives a copy of the schema database (its history ending in a version commit →82) whose
-named list defaults are ``NULL``, as after an upgrade before 4.6.3 (part B of the tool, the run note W-0491).
+string cache stays on.  TODO(v5.0.0): remove with W-0490.
 """
 from __future__ import annotations
 
@@ -118,23 +115,6 @@ def write_items(path: Path, values=(), scenarios=None) -> None:
         db.commit_session("Updated")
 
 
-FINGERPRINT = "Added cumulative investments and parameter value types"
-FINGERPRINT_DATE = "2024-08-28"
-V77_COMMIT = "v77: storage_start_end_method default fix_nothing"
-V78_COMMIT = "v78: descriptions"
-UPGRADE_DATE = "2025-10-01"
-
-
-@dataclass(frozen=True)
-class LostCase:
-    """A made-up v82 file with lost list defaults and the commit ids its construction gave (the tests' oracle)."""
-
-    path: Path
-    emptied_commit: int  # the commit of the emptied definitions (a migration step)
-    v77_commit: int | None
-    last_version_commit: int
-
-
 def clear_defaults(path: Path, names, commit: int | None) -> None:
     """Set the ``class.parameter`` definitions *names* to a ``NULL`` default with commit *commit*."""
     for name in names:
@@ -143,33 +123,6 @@ def clear_defaults(path: Path, names, commit: int | None) -> None:
                          "WHERE name = ? AND entity_class_id = (SELECT id FROM entity_class WHERE name = ?) "
                          "RETURNING id", (commit, param, cls))
         assert len(rows) == 1, name
-
-
-def make_lost_defaults(tmp_path: Path, names, fingerprint: bool = True, v77: bool = True, *, schema_db=None,
-                       name: str = "lost.sqlite", before=(), after=(), scenarios=None) -> LostCase:
-    """A copy of the schema database (*schema_db*, built here when ``None``; the current version) whose
-    ``class.parameter`` defaults *names* are ``NULL``.  History by raw ``sqlite3``: *before* values (:func:`write_items`, with
-    *scenarios*), the FlexTool 3.x v22 step commit (the fingerprint, dated 2024-08-28) and the version commit
-    →22 when *fingerprint*, the v77 step commit when *v77*, the v78 step commit (the emptied definitions'
-    commit, as on real files) and the version commit →82; then *after* values."""
-    path = tmp_path / name
-    if schema_db is None:
-        from flextool.update_flextool.initialize_database import initialize_database
-
-        schema_db = tmp_path / f"{name}.schema.sqlite"
-        initialize_database(str(Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"),
-                            str(schema_db))
-    shutil.copy2(Path(str(schema_db).removeprefix("sqlite:///")), path)
-    write_items(path, before, scenarios)
-    if fingerprint:
-        add_commit(path, FINGERPRINT, FINGERPRINT_DATE)
-        add_commit(path, VERSION_PREFIX + "22", FINGERPRINT_DATE)
-    v77_commit = add_commit(path, V77_COMMIT, UPGRADE_DATE) if v77 else None
-    emptied = add_commit(path, V78_COMMIT, UPGRADE_DATE)
-    clear_defaults(path, names, emptied)
-    last = add_commit(path, VERSION_PREFIX + "82", UPGRADE_DATE)
-    write_items(path, after)
-    return LostCase(path, emptied, v77_commit, last)
 
 
 def _repoint(path: Path, old: int, new: int) -> None:
@@ -238,28 +191,3 @@ def make_hit(tmp_path: Path, schema_db: str | Path, *, name: str = "hit.sqlite",
         sql(path, "UPDATE list_value SET commit_id = ? WHERE id = ?", (c, appended))
     write_values(path, after)
     return HitCase(path, list_id, r_id, start, c, end, template_commit)
-
-
-def repair_part_b(source: Path, output: Path, *, keep=(), skip_storage: bool = False) -> Path:
-    """The repair tool's write (P5's ``write_copy``) on *source* into *output*: each part B default ``set:`` its
-    shipped member, except the ``class.parameter`` names in *keep* (answered ``keep``); each storage question
-    ``set:fix_start``, or skipped with *skip_storage* (then no part B record is written)."""
-    from flextool.update_flextool import list_default_restore as ldr
-    from flextool.update_flextool import value_list_answers as va
-    from flextool.update_flextool import value_list_repair as vr
-    from flextool.update_flextool import value_list_write as vw
-
-    output.parent.mkdir(parents=True, exist_ok=True)
-    a = vr.analyse(vr.snapshot(source, output.parent, name=output.name))
-    found = vr.all_suspects(a)
-    answers = {}
-    for s in found:
-        if s.kind == ldr.STORAGE_KIND:
-            if not skip_storage:
-                answers[s.item] = va.Answer(va.SET, "fix_start")
-        elif f"{s.cls}.{s.parameter}" in keep:
-            answers[s.item] = va.Answer(va.KEEP)
-        else:
-            answers[s.item] = va.Answer(va.SET, s.suggestion.removeprefix("set:"))
-    vw.write_copy(a, va.make_plan(a, found, answers), output, source=source)
-    return output

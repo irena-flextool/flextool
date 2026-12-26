@@ -1,30 +1,30 @@
-"""Restoring an empty method parameter default changes no result (the repair tool's part B claim).
+"""Putting back an empty method parameter default changes no result (what the upgrade to data version 90 says).
 
-The repair tool says that restoring an empty method parameter default "does not change results: FlexTool already
-uses these defaults when none is set" (``list_default_restore.block_lines``, ``RESTORE_REASON``).  Each case builds
-one fixture twice: the database as shipped, and the same database with the method parameter defaults of
-``list_default_restore.reference()`` emptied (``NULL``, the state the repair finds).  Both are solved and every
+A run uses FlexTool's method defaults when none is stored.  Each case builds one fixture twice: the database as
+shipped, and the same database with its method parameter defaults emptied (``NULL``, as an old Spine library or an
+example of FlexTool 3.23 to 4.1.1 left them).  Both are solved and every
 solve's objective, column names and column values must be equal (twin == case; one process, so exactly equal).
 """
 from __future__ import annotations
 
-import contextlib
-import sqlite3
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from flextool.update_flextool import list_default_restore as ldr
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.shipped_defaults import default_differences, shipped_method_defaults
 from tests.db_utils import new_db
 from tests.update_flextool._value_list_cases import clear_defaults
 
-#: The nightly tier.  On a pull request test_list_default_restore finds the empty defaults; here a model is solved with
-#: them.
+#: The nightly tier.  On a pull request test_v90_shipped_defaults puts the empty defaults back; here a model is solved
+#: with them.
 pytestmark = pytest.mark.nightly_heavy
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
-ALL = sorted(".".join(k) for k in ldr.reference())
+#: Every method default but one: a run takes an empty ``unit__node__profile`` ``profile_method`` as *none*, and the upgrade
+#: to data version 90 writes that on the links (``test_v90_shipped_defaults``).
+ALL = sorted(".".join(k) for k in shipped_method_defaults() if k != ("unit__node__profile", "profile_method"))
 
 
 def _build(tmp_path: Path, fixture: str, stem: str, emptied) -> str:
@@ -32,8 +32,8 @@ def _build(tmp_path: Path, fixture: str, stem: str, emptied) -> str:
     url = new_db(path, FIXTURES / fixture)
     if emptied:
         clear_defaults(path, emptied, None)
-        with contextlib.closing(sqlite3.connect(path)) as con:
-            assert ldr.empty_shipped_defaults(con) == sorted(emptied)  # the empty set the repair restores
+        with open_database_mapping(url) as db:
+            assert [f"{d.entity_class}.{d.parameter}" for d in default_differences(db)] == sorted(emptied)
     return url
 
 

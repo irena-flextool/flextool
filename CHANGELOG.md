@@ -449,6 +449,10 @@ the results, see the first section below.
   old Spine library damaged, have method parameters without a default where FlexTool ships one.  Results do not change:
   a run used FlexTool's default there.  Where the lost default had kept the start of storages fixed
   (`storage_start_end_method`), the upgrade names the storages to check.
+  - Note W-0491 and the window's message "Method parameter defaults lost in an old upgrade" are gone, and
+    `flextool-repair-value-list` no longer asks about empty defaults: nothing is left for them to do after the upgrade.
+  - `flextool-repair-value-list` no longer keeps a changed `invest_method` default: it restores FlexTool's, or leaves the
+    default alone when you skip it or when it was changed by hand after the last upgrade.
 - `price_ladder_cumulative` takes a ladder per period too (period → tier → `price`, `quantity`), also in Excel.  The
   quantity is then the total from the start of the model to the end of that period, so more of a resource can be
   revealed later; what is not used moves on.  A total that falls from one period to the next is an input error, and

@@ -20,7 +20,6 @@ from flextool.scenario_key import (
 
 if TYPE_CHECKING:
     from flextool.process_inputs import ExcelFormatInfo
-    from flextool.update_flextool.list_default_restore import LostDefaults
     from flextool.update_flextool.value_list_history import Finding
 
 logger = logging.getLogger(__name__)
@@ -109,8 +108,8 @@ class InputSourceManager:
         # Frozen sources the user chose not to migrate this session: not asked
         # again, shown as "frozen, older version" and not runnable.
         self._frozen_declined: set[Path] = set()
-        # W-0490 findings and W-0491 results by (check, path), kept while the file's (size, mtime_ns) is unchanged
-        # (value_list_findings, list_defaults_findings; TODO(v5.0.0): remove with W-0490 / W-0491).
+        # W-0490 findings by (check, path), kept while the file's (size, mtime_ns) is unchanged
+        # (value_list_findings; TODO(v5.0.0): remove with W-0490).
         self._check_cache: dict[tuple[str, Path], tuple[tuple[int, int], Any]] = {}
         # The notes of the latest plan_db_migrations (replaced at each plan; the message list reads them).
         self.planning_notes: list[PlanningNote] = []
@@ -672,16 +671,6 @@ class InputSourceManager:
         return self._cached_checks(
             "value list history",
             lambda p: list(value_list_history.possible_value_list_overwrite_ro(p, strict=True)), unreadable=True)
-
-    def list_defaults_findings(self) -> list[tuple[Path, LostDefaults]]:
-        """W-0491: ``(path, lost)`` of every registered ``.sqlite`` source for which
-        :func:`~flextool.update_flextool.list_default_restore.list_defaults_lost_ro` gives a result (empty shipped
-        defaults and no part B record of that set), in source order; cached as :meth:`_cached_checks`.
-        TODO(v5.0.0): remove with W-0491."""
-        from flextool.update_flextool import list_default_restore
-
-        return self._cached_checks("list defaults",
-                                   lambda p: list_default_restore.list_defaults_lost_ro(p, strict=True))
 
     def plan_db_migrations(
         self,

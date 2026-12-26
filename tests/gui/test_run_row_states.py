@@ -175,7 +175,7 @@ def test_the_warning_outcomes_follow_the_principles():
     log = {"W-0311", "W-0312", "W-0500", "W-0504", "W-0506", "W-0508", "W-0523", "W-0524", "W-0525",
            "W-0535", "W-0587", "W-0593", "W-0112"}
     retired = {"W-0200", "W-0201", "W-0202", "W-0207", "W-0308", "W-0589", "W-0590", "W-0591",   # no warning
-               "W-0110", "W-0306",                                                              # a default applies
+               "W-0110", "W-0306", "W-0491",                                                    # a default applies
                "W-0309", "W-0400", "W-0402", "W-0102"}                                         # errors
     assert shown <= set(CHANGES_MODEL) and all(WARNINGS[code].changes_model for code in shown)
     assert not log & set(CHANGES_MODEL) and log <= set(WARNINGS)

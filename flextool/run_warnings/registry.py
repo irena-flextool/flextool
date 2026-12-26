@@ -223,6 +223,8 @@ RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-
                                   "W-0200", "W-0202", "W-0207", "W-0308", "W-0589", "W-0590", "W-0591",
                                   # links on a default that now applies (max_share 1, profile_method upper_limit)
                                   "W-0110", "W-0306",
+                                  # empty method defaults, which the upgrade to data version 90 puts back
+                                  "W-0491",
                                   # input that cannot be read as written, or is missing: the run stops with an error
                                   "W-0309", "W-0400", "W-0402", "W-0102"})
 

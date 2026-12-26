@@ -39,7 +39,8 @@ from flextool.update_flextool.db_migration.v90 import (
 from flextool.update_flextool.shipped_defaults import default_differences, normal_default, shipped_method_defaults
 
 from tests.db_utils import stored_values
-from tests.update_flextool._rerun import diff, restamp, snapshot, url_of
+from tests.update_flextool._rerun import at_version, copy_db, diff, migrate, restamp, snapshot, url_of
+from tests.update_flextool._value_list_cases import add_commit, clear_defaults, write_items
 
 PROFILE = ("connection__profile", "profile_method")
 SHARE = ("reserve__upDown__unit__node", "max_share")
@@ -224,6 +225,26 @@ def test_the_storages_whose_start_became_free_are_named(schema_db_url, tmp_path,
     assert ("  storage A [x] (scenario S1)" in text.splitlines()) == fingerprint
     assert "storage B" not in text and "storage C" not in text
     assert stored_values(url_of(path)) == before and _differences(path) == []
+
+
+@pytest.mark.nightly_heavy
+def test_a_start_moved_from_a_node_is_judged_by_when_the_user_set_it(tmp_path_factory, tmp_path) -> None:
+    """A database that went through the upgrades with a lost default: node A has a start value at data version 76, B gets
+    one at 84, and the upgrade to 85 copies both to storages in one commit.  Only A was there before the version 77
+    upgrade, so only A is named."""
+    path = copy_db(at_version(tmp_path_factory, 76), tmp_path / "lineage.sqlite")
+
+    def lost(*values, scenarios=None) -> None:
+        clear_defaults(path, ["node.storage_start_end_method"], None)
+        write_items(path, values, scenarios)
+
+    add_commit(path, "Added cumulative investments and parameter value types", "2024-08-28")
+    lost(("node", "A", "node_type", "base", "storage"), ("node", "A", "storage_state_start", "base", 0.5),
+         scenarios={"s1": ["base"]})
+    migrate(path, up_to=84)
+    lost(("node", "B", "node_type", "base", "storage"), ("node", "B", "storage_state_start", "base", 0.3))
+    text = _upgrade(path)
+    assert "  storage A [base] (scenario s1)" in text.splitlines() and "storage B" not in text
 
 
 def test_the_step_run_again_changes_nothing(schema_db_url, tmp_path) -> None:

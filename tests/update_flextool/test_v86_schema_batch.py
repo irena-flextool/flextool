@@ -326,21 +326,6 @@ def test_plan_without_scenarios_and_null_rows() -> None:
     assert plan.writes == () and plan.undecided == (("u", "high", (NO_SCENARIO,), ("base",)),)
 
 
-def test_repair_tool_knows_the_renamed_list_default() -> None:
-    """The list-default repair tool (standard library only) carries the v86 rename of a list-valued definition: the
-    renamed default stays bug-reachable, and a repair record written before 86 (node or storage name) still covers
-    the same empty set."""
-    from flextool.update_flextool import list_default_restore as ldr
-    from flextool.update_flextool.db_migration.v86 import V86_RENAMES
-
-    assert ldr.V86_RENAMED == {f"{c}.{new}": f"{c}.{old}" for c, old, new in V86_RENAMES if c == "storage"}
-    assert ("storage", "storage_nested_method") in ldr.bug_reachable()
-    for recorded in (["node.storage_nested_fix_method"], ["storage.storage_nested_fix_method"],
-                     ["storage.storage_nested_method"]):
-        record = ldr.PartBRecord("d", 1, 0, 0, ldr.empty_hash(recorded), None, "d")
-        assert ldr.record_covers(record, ["storage.storage_nested_method"])
-
-
 def test_plan_follows_the_winning_method_and_rewrites_null_rows() -> None:
     """Scenario S = [B, A, C] (lowest rank first), T = [A].
 

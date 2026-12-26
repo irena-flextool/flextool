@@ -484,20 +484,4 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "that you have checked every item above, and the tool records the repair in a copy without changing any "
        "value.\n\n"
        "If you copied data from this database into another one, check that one too."),
-    # TODO(v5.0.0): remove W-0491 with the repair tool (flextool/update_flextool/list_default_restore.py).
-    _w("W-0491", "defaults emptied by an old upgrade", "Method parameter defaults lost in an old upgrade", _DATABASE,
-       "An upgrade of this database before FlexTool 4.6.3 left some method parameter defaults empty: an old Spine "
-       "library had stored them in a form the upgrade could not read. The line names them (up to three; the run "
-       "log lists all of them with FlexTool's defaults). An empty default works like FlexTool's default, because "
-       "FlexTool uses its default when none is stored. Only `storage_start_end_method` can change results; "
-       "when the line names it, an unaffected database keeps the start of storages with their own start "
-       "value fixed (`fix_start`), and this one leaves it free. The GUI lists a \"Method parameter defaults lost "
-       "in an old upgrade\" message for it when it opens the project, with a button that copies the repair "
-       "command.\n\n"
-       "**How to fix:** run the repair tool on the database: `flextool-repair-value-list \"<database>\"` (or "
-       "`python -P -m flextool.cli.cmd_repair_value_list \"<database>\"`). It writes a repaired copy next to the "
-       "original, puts FlexTool's defaults back and lists each such storage to check. Then use the copy in "
-       "place of the original. The note stops once the database holds the tool's repair record. The steps are "
-       "in [Repairing a value list](../terminal_workflow.md#repairing-a-value-list-w-0490).",
-       severity=NOTE, examples=3),
 )

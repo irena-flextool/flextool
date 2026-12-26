@@ -4,13 +4,11 @@ Databases: the v82 schema (``v82_schema_db_url``: the bundled v25 template migra
 (``schema_db_url``), v75b (``_rerun.build_v75b``) and ``tests.json`` data (its storages as storage nodes again,
 ``tests.db_utils.as_node_storage_data``) imported into the v82 schema; all built in ``tmp_path``.  Expected values come from the plan's rules: the members appended at the end in their plan order, the
 shipped default ``deterministic``, the description texts of plan §2 (``test_v83_startup_method.NEW``, copied from
-the plan), the hash of the empty-default names as ``list_default_restore.empty_hash`` defines it (sha1 of the sorted
-names, newline-joined, first 12 hex), and the T1 model of C rev 3 §10.3 worked out by hand at the test.
+the plan), and the T1 model of C rev 3 §10.3 worked out by hand at the test.
 """
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import json
 import shutil
@@ -23,13 +21,11 @@ from spinedb_api import import_data, to_database
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import runner, v83
-from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.fixture_schema import unpack_value
 
 from tests.db_utils import as_node_storage_data, as_written_now
 from tests.update_flextool._rerun import v75b_url
-from tests.update_flextool._value_list_cases import add_commit, make_lost_defaults, repair_part_b, sql
 from tests.update_flextool.test_v83_startup_method import NEW, OLD_UNIT_STARTUP
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import resolve_description
@@ -182,43 +178,6 @@ def test_v75_seed_to_83_lists_no_realization_notice(tmp_path: Path, tmp_path_fac
                            parameter_definition_name="solve_mode", alternative_name="init")["parsed_value"] \
             == "single_solve"
         assert [md["name"] for md in db.get_items("metadata") if md["name"] in names] == []
-
-
-# ─── repair part B across the upgrade ────────────────────────────────────
-
-
-def test_part_b_record_stays_valid_across_the_upgrade(v82_schema_db_url: str, tmp_path: Path) -> None:
-    """A v82 database with four empty list defaults whose part B repair (by FlexTool 4.6.3) kept all four empty: its
-    record carries the hash of those names.  Migrated to 83 the defaults stay empty (parts 2 and 5 leave a ``NULL``
-    default), so the hash is the same and W-0491 stays off; the repair tool then runs at 83 and restores the shipped
-    members, ``deterministic`` for ``dispatch_realization_method``."""
-    names = ["solve.dispatch_realization_method", "solve.solve_mode", "unit.conversion_method",
-             "unit.startup_method"]
-    case = make_lost_defaults(tmp_path, names, schema_db=v82_schema_db_url)
-    empty = hashlib.sha1("\n".join(sorted(names)).encode("utf-8")).hexdigest()[:12]
-    from flextool.update_flextool.value_list_history import REPAIR_COMMIT
-    commit = add_commit(case.path, REPAIR_COMMIT, "2026-11-23")
-    sql(case.path, "INSERT INTO metadata (name, value, commit_id) VALUES (?, ?, ?)",
-        (ldr.PART_B_RECORD_KEY, ldr.part_b_record_value("2026-11-23", 0, 4, 0, empty), commit))
-    url = f"sqlite:///{case.path.resolve().as_posix()}"
-    _migrate(url)
-    with open_database_mapping(url) as db:
-        assert _definition(db, "model", "version")["parsed_value"] == FLEXTOOL_DB_VERSION
-    with contextlib.closing(sqlite3.connect(case.path)) as con:
-        assert ldr.empty_shipped_defaults(con) == sorted(names)
-        assert ldr.parse_part_b_record(con).empty == empty
-    assert ldr.list_defaults_lost_ro(case.path) is None
-    repaired = repair_part_b(case.path, tmp_path / "out" / "repaired.sqlite")
-    with open_database_mapping(f"sqlite:///{repaired.resolve().as_posix()}") as db:
-        assert {n: _definition(db, *n.split("."))["parsed_value"] for n in names} == {
-            "solve.dispatch_realization_method": "deterministic", "solve.solve_mode": "single_solve",
-            "unit.conversion_method": "constant_efficiency", "unit.startup_method": "no_startup"}
-    with contextlib.closing(sqlite3.connect(repaired)) as con:
-        assert ldr.empty_shipped_defaults(con) == []
-    assert ldr.list_defaults_lost_ro(repaired) is None
-
-
-# ─── C M2: a migrated database keeps its result ──────────────────────────
 
 
 @pytest.mark.solver

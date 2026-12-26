@@ -104,7 +104,7 @@ packages. The installed entry points are `[project.scripts]` (and `[project.gui-
 | `cmd_update_flextool` | `flextool-update` | `git pull` + project-side migration in one step. |
 | `cmd_extensions` | `flextool-extensions` | Create a database with a choice of extensions, list and add extensions (`update_flextool/extensions.py`). |
 | `cmd_freeze_database` | `flextool-freeze` | Freeze / unfreeze a released database. |
-| `cmd_repair_value_list` | `flextool-repair-value-list` | Repair a database that W-0490 names and restore method defaults an old upgrade left empty. |
+| `cmd_repair_value_list` | `flextool-repair-value-list` | Repair a database that W-0490 names. |
 | `cmd_project_package` | `flextool-project` | Export / import a project package (`project_package/`). |
 | `cmd_time_runs` | `flextool-time-runs` | Time scenario runs phase by phase. |
 | `cmd_trust_workspace` | `flextool-trust-workspace` | Trust a workspace's or project's solver option files on this computer. |
