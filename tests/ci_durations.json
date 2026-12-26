@@ -177,7 +177,7 @@
  "tests/engine/realization_roll/test_seam_steps.py": 62.0,
  "tests/engine/realization_roll/test_solve_shapes.py": 53.4,
  "tests/engine/realization_roll/test_split_roll_lp.py": 93.4,
- "tests/engine/realization_roll/test_stochastics_demo_rolling.py": 308.0,
+ "tests/engine/realization_roll/test_stochastics_demo_rolling.py": 230.9,
  "tests/engine/realization_roll/test_trunk_sites.py": 129.3,
  "tests/engine/realization_roll/test_stochastic_stage_role.py": 89.8,
  "tests/engine/realization_roll/test_wiring.py": 187.9,
