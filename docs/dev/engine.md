@@ -1752,7 +1752,7 @@ decision to `_market_clock.tie_end` (the later of `StageRoll.jump_end` and the d
 committed-window check and the online carry of a predecessor) and the stage's `fixes` in `solve_data/market_ties`
 (`emit_market_ties`; FlexData `na_market_ties` (kind, p), p null for `all`).  Its role is `market`
 (`_non_anticipativity.na_role`): only the fixed decisions of the fixed processes are tied (online, reserve, and the new
-`non_anticipativity_flow` over `fixed_arcs`), never a cell an earlier fix already holds (`_without_fixed`: a fix
+`non_anticipativity_flow` over `fixed_arcs` without the arcs whose profile asks for flow, `_arcs_with_a_floor`), never a cell an earlier fix already holds (`_without_fixed`: a fix
 lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
 (`_realization_tail.realization_roll_method` counts it as top level).  The fixes are kept on the realized timeline:
 a forecast copy's step is placed on its fan's period (`Cell.base`), so a stochastic roll reads each fix at every period
@@ -1791,8 +1791,9 @@ fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole un
 **Lowering** (`preprocess/flex_data/_fix_caps.py`, design §4 rules 1–2).  The cascade, on a market roll
 (`SolveState.current_market_roll`, set by `native_run_model`), after `apply_reduce_detail` and the coarse frames:
 `market_fixes_yield_to_stage_data` lowers `p_fix_flow` / `p_fix_online` in place to the roll's own data in one pass
-(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit), an indirect unit's fixed output sum
-≤ `maxOutputSum`, released below a lower / fixed profile; online: ≤ the units built and `online_limit_cells`, whole
+(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit; a reverse flow F < 0 of a
+one-variable connection ≥ a lower / fixed one), an indirect unit's fixed output sum ≤ `maxOutputSum`, released below a lower /
+fixed profile (on such a connection also above a negative upper / fixed one); online: ≤ the units built and `online_limit_cells`, whole
 units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
 units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in
 `SolveState.current_fix_lowered`; `carried_obligations_yield_to_outages` follows (it cuts the carried up-time only; a

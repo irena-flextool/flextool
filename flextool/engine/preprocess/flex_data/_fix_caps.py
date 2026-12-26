@@ -11,7 +11,8 @@ frames, and next to :func:`flex_data._load_ramp_online.carried_obligations_yield
 
    * *flow caps* — |F| ≤ the arc's ``maxFlow`` RHS (existing × capacity coefficient × availability; the same bound
      on the reverse of a 2-way 1-variable arc); F > 0 ≤ an ``upper_limit`` / ``fixed`` profile ×
-     availability × existing; the fixed outputs of an indirect unit ≤ its ``maxOutputSum`` (scaled down together).
+     availability × existing, and F < 0 (the reverse flow of such an arc) ≥ a ``lower_limit`` / ``fixed`` one, 0 where the
+     limit has the other sign; the fixed outputs of an indirect unit ≤ its ``maxOutputSum`` (scaled down together).
      A flow fix below a ``lower_limit`` or ``fixed`` profile, or above a negative ``upper_limit`` or ``fixed`` one (a
      connection with one signed flow), is released there (the stage decides it): it could only be met by raising it;
    * *online caps* — ≤ the units built and ≤ the units the derated capacity holds at min load
@@ -139,15 +140,14 @@ class _Lowering:
 
 
 def _apply(frame: pl.DataFrame, cap: pl.DataFrame, keys: list[str], log: _Lowering, unit: str, why: str,
-           signed: bool = False) -> pl.DataFrame:
-    """*frame* ``(keys…, value, __before)`` with ``value`` limited to *cap* ``(keys…, cap)`` (Utf8): |value| ≤ cap
-    when *signed*, else value ≤ max(cap, 0) for a positive value; the lowered cells are recorded."""
+           sign: "float | None" = 1.0) -> pl.DataFrame:
+    """*frame* ``(keys…, value, __before)`` with ``value`` limited to *cap* ``(keys…, cap)`` (Utf8): a value of the *sign*
+    to cap, or to 0 where cap has the other sign; |value| to cap when *sign* is None.  The lowered cells are recorded."""
     joined = frame.join(cap.select(*keys, "cap"), on=keys, how="left")
-    size = pl.col("value").abs() if signed else pl.col("value")
-    limit = pl.max_horizontal(pl.col("cap"), pl.lit(0.0))
-    hit = pl.col("cap").is_not_null() & (pl.col("value") > 0.0 if not signed else pl.lit(True)) & (
-        size > limit + _TOL * pl.max_horizontal(pl.lit(1.0), limit))
-    new = pl.when(hit).then(pl.col("value").sign() * limit if signed else limit).otherwise(pl.col("value"))
+    size = pl.col("value").abs() if sign is None else sign * pl.col("value")
+    limit = pl.max_horizontal((1.0 if sign is None else sign) * pl.col("cap"), pl.lit(0.0))
+    hit = pl.col("cap").is_not_null() & (size > 0.0) & (size > limit + _TOL * pl.max_horizontal(pl.lit(1.0), limit))
+    new = pl.when(hit).then(pl.col("value").sign() * limit + 0.0).otherwise(pl.col("value"))      # + 0.0: no −0
     joined = joined.with_columns(__hit=hit, __new=new)
     lowered = joined.filter(pl.col("__hit"))
     if lowered.height > 0:
@@ -191,11 +191,12 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
         rhs = rhs.join(keys_utf8(neg.select("p", "d")), on=["p", "d"], how="anti")
     rhs = _coarse_mean(rhs.join(us, on="p", how="left")
                        .select(*_FLOW, (pl.col("cap") * pl.col("us").fill_null(1.0)).alias("cap")), _ARC, fd)
-    flows = _apply(flows, rhs, _FLOW, log, "MW", "capacity x availability", signed=True)
-    for kind, why in (("upper", "profile upper limit"), ("fixed", "fixed profile")):
-        cap = _profile_cells(fd, flows, kind)
+    flows = _apply(flows, rhs, _FLOW, log, "MW", "capacity x availability", sign=None)
+    for kind, sign, why in (("upper", 1.0, "profile upper limit"), ("fixed", 1.0, "fixed profile"),
+                            ("lower", -1.0, "profile lower limit"), ("fixed", -1.0, "fixed profile")):
+        cap = _profile_cells(fd, flows, kind) if sign > 0.0 or (flows["value"] < 0.0).any() else None
         if cap is not None:
-            flows = _apply(flows, cap, _FLOW, log, "MW", why)
+            flows = _apply(flows, cap, _FLOW, log, "MW", why, sign=sign)
     # Released where the profile asks for more flow than the fix; on a one-variable connection, whose flow has a sign, also
     # backwards (a negative limit).
     signed = getattr(fd, "process_source_sink_2way_1var", None)
@@ -363,7 +364,7 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
     units_at = cells.select(*_ONLINE, "__units").join(us, on="p", how="left")
     arc_cap = (coef.join(units_at, on="p", how="inner")
                .select(*_FLOW, (pl.col("coef") * pl.col("__units") * pl.col("us").fill_null(1.0)).alias("cap")))
-    flows = _apply(flows, arc_cap, _FLOW, log, "MW", "capacity of the units online", signed=True)
+    flows = _apply(flows, arc_cap, _FLOW, log, "MW", "capacity of the units online", sign=None)
     if indirect is not None:
         sum_cap = (units_at.join(kappa.join(indirect, on="p", how="semi"), on="p", how="inner")
                    .select(*_ONLINE, (pl.col("kappa") * pl.col("__units") * pl.col("us").fill_null(1.0)).alias("cap")))
