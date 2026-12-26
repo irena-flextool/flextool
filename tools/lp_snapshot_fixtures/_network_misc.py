@@ -307,6 +307,32 @@ def _patch_timeline_default(data: dict) -> dict:
     return _overlay(data, name="timeline_default", base="base", values=[])
 
 
+def _patch_lossless_market(data: dict) -> dict:
+    """Two lossless lines between lw and commodity nodes, one written each way: the reverse flow in the commodity price, the CO2
+    price and both CO2 caps (no other emitter) and a price ladder, and a *lower_limit* profile on it."""
+    tier = {"type": "map", "index_type": "str", "rank": 1, "index_name": "field"}
+    ladder = {"index_type": "str", "rank": 2, "index_name": "tier",
+              "data": [["1", {**tier, "data": [["price", 10.0], ["quantity", 100000.0]]}],
+                       ["2", {**tier, "data": [["price", 40.0], ["quantity", 1e30]]}]]}
+    lines = {"to_market": ["lw", "mkt"], "from_fuel": ["fuel", "lw"]}
+    return _overlay(
+        data, name="lossless_market", base=_LL,
+        entities=[["node", "mkt"], ["node", "fuel"], ["commodity", "power"], ["commodity", "gas_l"],
+                  ["commodity__node", ["power", "mkt"]], ["commodity__node", ["gas_l", "fuel"]], ["group", "co2g"],
+                  ["group__node", ["co2g", "mkt"]], ["profile", "floor"], ["connection__profile", ["from_fuel", "floor"]],
+                  *(["connection", line] for line in lines),
+                  *(["connection__node__node", [line, *nodes]] for line, nodes in lines.items())],
+        values=[["node", "mkt", "node_type", "commodity"], ["node", "fuel", "node_type", "commodity"],
+                ["commodity", "power", "price", 20.0], ["commodity", "power", "co2_content", 0.5],
+                ["commodity", "gas_l", "price_method", "price_ladder_annual"],
+                ["commodity", "gas_l", "price_ladder_annual", ladder],
+                ["group", "co2g", "co2_method", "price_period_total"], ["group", "co2g", "co2_price", 30.0],
+                ["group", "co2g", "co2_max_period", 50000.0], ["group", "co2g", "co2_max_total", 40000.0],
+                ["profile", "floor", "profile", -0.1], ["connection__profile", ["from_fuel", "floor"], "profile_method", "lower_limit"],
+                *(["connection", line, "transfer_method", "no_losses_no_variable_cost"] for line in lines),
+                *(["connection", line, "existing", 50.0] for line in lines)])
+
+
 def _patch_ladder_cum_silent(data: dict) -> dict:
     """coal price_ladder_cumulative with index_name ``x`` on both levels in place of coal_ladder_cumulative's
     labelled ``tier`` level (item 169)."""
