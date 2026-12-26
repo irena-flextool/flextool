@@ -30,7 +30,7 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.engine.input._axis_enums import alias_to_axis, join_aligned, rename_to_axis, schema_dtype
-from flextool.engine.preprocess.emit._co2_accumulators import _with_represented
+from flextool.engine.preprocess.emit._co2_accumulators import with_represented
 
 #: The columns of the flow-group total (``_realized_timeline.TOTALS["flowgroup"]``, ``handoff/cumulative_flowgroup``).
 CARRIER_COLUMNS = ("group", "period", "flow", "hours", "weight")
@@ -173,7 +173,7 @@ def flowgroup_realized_increment(flex_data, sol) -> pl.DataFrame | None:
         this = this.with_columns(flow=pl.lit(None, dtype=pl.Float64))
     this = this.select(alias_to_axis("g", "group"), alias_to_axis("d", "period"),
                        value=pl.col("flow").fill_null(0.0), hours="hours")
-    weight = _with_represented(this.select("group", "period", value=pl.lit(1.0)), flex_data)["represented"]
+    weight = with_represented(this.select("group", "period", value=pl.lit(1.0)), flex_data)["represented"]
     if weight.is_null().any():
         raise ValueError("cumulative_flowgroup: a realized period of the solve has no period_share; the realized "
                          "flow-group history cannot be weighted for max/min_cumulative_flow.")

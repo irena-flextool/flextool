@@ -129,10 +129,15 @@ def commodity_realized_increment(
     sol, sd: Path, *, flex_data: "FlexData | None" = None, provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
     """The commodity the solve bought per finite ladder tier and period, ``[commodity, tier, period,
-    p_ladder_cum_realized_mwh]``: its part of the run's realized ladder purchases (``solve._realized_timeline``,
-    quantity ``commodity``); None without ``v_trade``, a finite tier or a realized purchase.
+    p_ladder_cum_realized_mwh, represented]``: its part of the run's realized ladder purchases
+    (``solve._realized_timeline``, quantity ``commodity``); None without ``v_trade``, a finite tier or a realized
+    purchase.
 
       this_roll[c, i, d] = Σ_n v_trade[c, n, d, i] × unitsize[c] × share[c, n, d]     (:func:`ladder_realized_shares`)
+
+    in MWh of the sampled hours (the annual tier cap's carry).  ``represented`` is the same purchase ×
+    ``years_represented[d] / period_share[d]`` of THIS solve, the weight its cumulative tier cap gave it; computed here
+    because a later solve need not hold the period (``_co2_accumulators.with_represented``).
 
     Restricted to the finite tiers (``ci_ladder_cumulative`` and the annual ladder's tiers, without the infinity
     sentinel): a non-finite tier's cap never binds.
@@ -257,9 +262,11 @@ def commodity_realized_increment(
 
     if not this_roll:
         return None
-    return pl.DataFrame(
+    from flextool.engine.preprocess.emit._co2_accumulators import with_represented
+
+    return with_represented(pl.DataFrame(
         [(c, i, d, v) for (c, i, d), v in sorted(this_roll.items())],
         schema={"commodity": pl.Utf8, "tier": pl.Utf8, "period": pl.Utf8,
                 "p_ladder_cum_realized_mwh": pl.Float64},
         orient="row",
-    )
+    ), flex_data, "p_ladder_cum_realized_mwh")

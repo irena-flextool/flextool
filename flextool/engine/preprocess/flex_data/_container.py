@@ -834,11 +834,16 @@ class FlexData:
     p_ladder_ann_price: Param | None = None                      # (c, i, d)
     p_ladder_ann_quantity: Param | None = None                   # (c, i, d)
     p_ladder_cum_price: Param | None = None                      # (c, i)
-    p_ladder_cum_quantity: Param | None = None                   # (c, i)
+    # The total of a tier up to the end of period d; one number for the whole run is at the run's last period.
+    p_ladder_cum_quantity: Param | None = None                   # (c, i, d)
     p_commodity_unitsize: Param | None = None                    # (c,)
     p_f_d_k: Param | None = None                                 # (d,)
     p_ladder_cum_realized_mwh: Param | None = None               # (c, i, d)
-    p_ladder_cum_weight: Param | None = None                     # (d,)
+    # The same purchases × years_represented / period_share of the solve that realized them.
+    p_ladder_cum_realized_represented: Param | None = None       # (c, i, d)
+    # The periods of the run in run order, whether or not this solve holds them: the years each represents and the
+    # share of its hours reached by this solve and the earlier ones (_co2_carry.run_periods_reached).
+    ladder_run_periods: pl.DataFrame | None = None               # (d, years, reached)
 
     # ─── Stochastic / multi-branch operational data ──────────────────────
     # All fields populated only when the active solve actually runs a

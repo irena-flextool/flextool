@@ -12,6 +12,8 @@ from flextool.engine.model._common import (
     leaf_rows,
     on_paths,
     path_rows,
+    split_period_share,
+    split_represented,
     with_share_reached,
 )
 from flextool.engine.model.core._context import _Build
@@ -176,26 +178,6 @@ def _eq_co2_max_period(b: _Build) -> None:
     )
 
 
-def _co2_total_share(d) -> "pl.DataFrame | None":
-    """``[d, share]`` for the periods with hours that earlier solves of the chain realized and that this solve sees
-    without realizing a part of them (item 1042), None when there is none.
-
-    A period that this solve realizes a part of while other solves realize the rest is split (item 1071): its
-    ``period_share`` is already the run's hours of it in every solve that splits it, and it has no such hours.  A
-    period that earlier solves realized and this solve only sees (a co2_max_total solve sees every period) is known
-    to the solve as those hours plus its own: the row uses share* = period_share + those hours / 8760
-    (``p_co2_hours_before_solve``).  Every hour of the period has one weight in the row, the realized tonnes included
-    (:func:`_co2_total_cap_with_carry`), and its share reached is counted against share*
-    (``_co2_carry.split_f_d_k``).  A single solve, and a rolling solve that holds its periods alone, have no such
-    period: nothing changes there."""
-    from flextool.engine.preprocess._co2_carry import split_share
-
-    before = getattr(d, "p_co2_hours_before_solve", None)
-    if before is None or before.frame.height == 0 or d.p_period_share is None:
-        return None
-    return split_share(d.p_period_share.frame, before.frame).rename({"value": "share"})
-
-
 def _co2_total_cap_with_carry(d) -> Param:
     """co2_max_total's remaining budget (#38): allocated up to the end of this roll's horizon minus
     what earlier rolls / chained solves already realized -- same carried-budget pattern as
@@ -237,8 +219,8 @@ def _co2_total_cap_with_carry(d) -> Param:
     realized = getattr(d, "p_co2_cum_realized_represented", None)
     if realized is not None:
         rows = realized.frame.join(cap.select("g"), on="g", how="semi")
-        if (split := _co2_total_share(d)) is not None:
-            rows = _co2_split_represented(rows, d.p_co2_cum_realized_tonnes.frame, split, d)
+        if (split := split_period_share(d)) is not None:
+            rows = split_represented(rows, d.p_co2_cum_realized_tonnes.frame, split, d, keys=("g",))
         missing = rows.filter(pl.col("value").is_null())
         if missing.height:
             raise ValueError(
@@ -252,20 +234,6 @@ def _co2_total_cap_with_carry(d) -> Param:
     else:
         cap = cap.with_columns(realized=pl.lit(0.0))
     return Param(("g",), cap.with_columns(value=pl.col("cap") - pl.col("realized")).select("g", "value"))
-
-
-def _co2_split_represented(rows: pl.DataFrame, tonnes: pl.DataFrame, split: pl.DataFrame, d) -> pl.DataFrame:
-    """``rows`` ``[g, d, value]`` (the represented realized carry) with each split period's value the period's
-    realized tonnes × years_represented / share* (:func:`_co2_total_share`): one weight for every hour of the
-    period.  Shared by the row (this solve's carry) and the extraction (the carrier it hands on)."""
-    years = getattr(d, "p_years_represented_d", None)
-    factor = split.with_columns(years=pl.lit(1.0)) if years is None else join_aligned(
-        split, years.frame.select("d", years="value"), on="d", how="left").with_columns(pl.col("years").fill_null(1.0))
-    redone = join_aligned(tonnes.select("g", "d", tonnes="value"), factor, on="d", how="inner").select(
-        "g", "d", rep=pl.col("tonnes") * pl.col("years") / pl.col("share"))
-    return (join_aligned(rows, redone, on=["g", "d"], how="left")
-            .with_columns(value=pl.when(pl.col("rep").is_null()).then(pl.col("value")).otherwise(pl.col("rep")))
-            .drop("rep"))
 
 
 def _eq_co2_max_total(b: _Build) -> None:
@@ -346,7 +314,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     # repeated per leaf (horizon_fraction_reached and the realized carry are chain-wide, not
     # per-branch quantities — the carry is kept exactly as _co2_total_cap_with_carry computes it,
     # same as the entity/group total-cap _path families reuse their own bare cap per leaf).
-    split = _co2_total_share(d)
+    split = split_period_share(d)
     share = d.p_period_share if split is None else Param(("d",), join_aligned(
         d.p_period_share.frame, split, on="d", how="left").select(
         "d", value=pl.when(pl.col("share").is_null()).then(pl.col("value")).otherwise(pl.col("share"))))

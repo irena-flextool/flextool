@@ -392,11 +392,9 @@ def emit_period_calculated_params(
     # are visited in order, never revisited) only happens once it is fully realised — at that point
     # its frozen p_ladder_cum entry already equals its own complete hours, i.e. its true f_d_k is
     # exactly 1.0.  Fold those periods back in instead of letting them drop out of the domain: the
-    # cumulative-ladder cap (`_eq_tier_cap_cumulative`) sums f_d_k over every period the chain has
-    # ever touched, not just the ones still active this roll, so dropping a finished period here
-    # made that sum reset to the new period's own local progress each time the chain advanced,
-    # while the realized-purchases carrier kept climbing — eventually driving the cap's row negative
-    # (#143's root cause).
+    # limits over the whole run (`co2_max_total`, the cumulative price ladder) count the share reached
+    # of every period the chain has ever touched (`_co2_carry`), while their realized carry holds what
+    # those periods used (#143).
     period_in_use_set = set(period_in_use)
     for d in p_ladder_cum:
         if d not in period_in_use_set:

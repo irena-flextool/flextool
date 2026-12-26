@@ -345,7 +345,8 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
     Hand-computed oracle (not copied from the function under test): step_duration 10 h at each of two steps, only
     the first realized; ``u`` draws 0.4 MW from ``coal_n`` in t1 and 0.1 MW in t2 (4 + 1 = 5 MWh, the purchase
     ``v_trade`` 5.0).  The realized part is what the realized step draws: ``this_roll = 5.0 · 4 / 5 = 4.0``; on top
-    of 7.0 MWh realized earlier that is ``7.0 + 4.0 = 11.0``, and the hours ``3 + 10 = 13``.
+    of 7.0 MWh realized earlier that is ``7.0 + 4.0 = 11.0``, and the hours ``3 + 10 = 13``.  The period is 20 h long
+    and stands for 5 years, so a MWh stands for 5 · 8760 / 20 = 2190 MWh (the ``represented`` amount): 11 · 2190.
     """
     from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
     from flextool.engine.solve._realized_timeline import Cell, RealizedTimeline
@@ -379,15 +380,17 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
         commodity__tier_ann=pl.DataFrame(schema={"c": pl.Utf8, "i": pl.Int64}),
         p_step_duration=Param(("d", "t"), pl.DataFrame(
             {"d": ["period1", "period1"], "t": ["t1", "t2"], "value": [10.0, 10.0]})),
+        p_period_share=Param(("d",), pl.DataFrame({"d": ["period1"], "value": [20.0 / 8760.0]})),
+        p_years_represented_d=Param(("d",), pl.DataFrame({"d": ["period1"], "value": [5.0]})),
         realized_dispatch=pl.DataFrame({"period": ["period1"], "step": ["t1"]}),
     )
     earlier = {
         "commodity": pl.DataFrame({"commodity": ["coal"], "tier": ["1"], "period": ["period1"],
-                                   "p_ladder_cum_realized_mwh": [7.0]}),
+                                   "p_ladder_cum_realized_mwh": [7.0], "represented": [7.0 * 2190.0]}),
         "sim_hours": pl.DataFrame({"period": ["period1"], "p_ladder_cum_sim_hours": [3.0]}),
     }
 
-    def _totals(sibling_parent: bool) -> tuple[float, float]:
+    def _totals(sibling_parent: bool) -> tuple[float, float, float]:
         timeline = RealizedTimeline(lambda d, t, dur: Cell(d, 0, 10.0 * (int(t[1:]) - 1), dur))
         timeline.start("earlier")
         for quantity, frame in earlier.items():
@@ -395,13 +398,16 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
         timeline.start("roll")
         write_realized_totals(timeline, sol=_FakeSol(v_trade, v_flow), flex_data=flex_data, provider=_NoProvider(),
                               work_folder=Path("/nonexistent"), sibling_parent=sibling_parent)
-        mwh = timeline.total("commodity").filter(pl.col("period") == "period1")["p_ladder_cum_realized_mwh"][0]
+        ((mwh, represented),) = timeline.total("commodity").filter(pl.col("period") == "period1").select(
+            "p_ladder_cum_realized_mwh", "represented").iter_rows()
         hours = timeline.total("sim_hours").filter(pl.col("period") == "period1")["p_ladder_cum_sim_hours"][0]
-        return float(mwh), float(hours)
+        return float(mwh), float(represented), float(hours)
 
-    assert _totals(False) == (pytest.approx(11.0, abs=0.0), pytest.approx(13.0, abs=0.0))
+    assert _totals(False) == (pytest.approx(11.0, abs=0.0), pytest.approx(11.0 * 2190.0, rel=1e-12),
+                              pytest.approx(13.0, abs=0.0))
     # The realization sibling's parent adds nothing of its own: the totals stay exactly the earlier ones.
-    assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(3.0, abs=0.0))
+    assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(7.0 * 2190.0, rel=1e-12),
+                             pytest.approx(3.0, abs=0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -557,42 +563,6 @@ def test_rolling_forecast_annual_cap_counts_realized_hours(tmp_path_factory) -> 
             assert ub >= 0.0, (k, b)
 
 
-def test_cumulative_ladder_fallback_counts_realized_hours_once(tmp_path_factory) -> None:
-    """Without ``p_ladder_cum_weight`` (the derived-param pass skipped) a scenario path's weight is Σ f_d_k over its
-    periods with the fan label left out: f_d_k[forecast] alone, which already holds the realized hours.  Adding the
-    label's f_d_k (24k/168) as well would count the realized hours twice.
-
-    Hand values, roll k: with p_ladder_cum_weight (years_represented 1) a path weighs the label's realized hours
-    plus the forecast's own, (24k + min(96, 168 - 24k)) / 8760; the f_d_k fallback weighs the same hours over the
-    period's 168 h, min(24k + 96, 168) / 168 — i.e. 8760/168 times the first."""
-    import dataclasses
-
-    from tests.engine._lp_rows import row_bounds
-
-    quantity = 5.0e7
-    steps = _steps(tmp_path_factory, "c59_roll_cum_fallback", _gas_ladder("price_ladder_cumulative", quantity),
-                   chain=CHAIN_ROLL)
-    for k, step in list(enumerate(_stochastic_rolls(steps)))[1:6]:  # roll 6 has no forecast paths
-        fd = step.flex_data
-        assert fd.p_ladder_cum_weight is not None
-        realized = float(fd.p_ladder_cum_realized_mwh.frame.filter(
-            (pl.col("c").cast(pl.Utf8) == "gas") & (pl.col("i").cast(pl.Utf8) == "1"))["value"].sum())
-        assert realized > 0.0, k
-
-        def weights(flex_data) -> dict[str, float]:
-            rows = row_bounds(build(flex_data), "ladder_tier_cap_cumulative_roll_path", "gas,1,")
-            assert len(rows) == len(ROLL_FORECASTS), (k, rows)
-            return {nm[nm.rindex(",") + 1:-1]: (ub + realized) / quantity for nm, (_lb, ub) in rows.items()}
-
-        with_weight = weights(fd)
-        fallback = weights(dataclasses.replace(fd, p_ladder_cum_weight=None))
-        assert set(with_weight) == set(fallback) == {b.removeprefix("period1_") for b in ROLL_FORECASTS}, k
-        for b in (f.removeprefix("period1_") for f in ROLL_FORECASTS):
-            assert with_weight[b] == pytest.approx((24 * k + min(96, 168 - 24 * k)) / 8760, rel=1e-12), (k, b)
-            assert fallback[b] == pytest.approx(_forecast_f(k), rel=1e-12), (k, b)
-            assert fallback[b] == pytest.approx(with_weight[b] * 8760 / 168, rel=1e-12), (k, b)
-
-
 # ---------------------------------------------------------------------------
 # A rolling fan over two periods: the second period's roll starts after the first period has finished.
 
@@ -671,16 +641,13 @@ def test_rolling_path_tier_cap_counts_finished_periods(tmp_path_factory) -> None
     """A scenario path's cumulative tier cap counts the periods earlier rolls finished: one realized past, shared by
     every path, the same past whose purchases ``realized`` subtracts.
 
-    Hand values (q = 1e5; every period is 3 one-hour steps; years_represented 1, the fixture sets none).  The thermal
-    unit burns at least 100 − 60 = 40 MW (demand 100, wind 100 MW × profile ≤ 0.6) for 3 h = 120 MWh of fuel per
-    period, above any tier-1 cap below, so tier 1 binds.  Realization roll 0 (p2035 realized) has the cap
-    q·3/8760 = 34.247 MWh and buys it all: R_0 = q·3/8760.  Roll 1 is the p2040 fan, with p2035 finished (outside its
-    period_in_use).  A path weighs the finished p2035 (3 realized hours: 3/8760), the label p2040 (no hours yet: 0)
-    and its forecast's own 3 hours (3/8760): RHS = q·6/8760 − R_0 = q·3/8760.  Without the history the RHS would be
-    q·3/8760 − R_0 = 0.  The f_d_k fallback weighs the same periods by the share of their hours realized:
-    f_d_k[p2035] = 3/3 = 1 and f_d_k[p2040_<f>] = 3/3 = 1, the label left out: RHS = q·2 − R_0."""
-    import dataclasses
-
+    Hand values (q = 1e5 over the two periods of the run; every period is 3 one-hour steps; years_represented 1, the
+    fixture sets none, so a MWh stands for 8760/3 = 2920).  The thermal unit burns at least 100 − 60 = 40 MW (demand
+    100, wind 100 MW × profile ≤ 0.6) for 3 h = 120 MWh of fuel per period, above any tier-1 cap below, so tier 1
+    binds.  Realization roll 0 (p2035 realized) reaches one of the two years, q/2, and buys it all: R_0 = q/2/2920 =
+    17.123 MWh.  Roll 1 is the p2040 fan, with p2035 finished (outside its period_in_use).  On each path both years are
+    reached: RHS = (q − q/2)/2920 = R_0 again.  Without the finished p2035 in the years reached it would be
+    (q/2 − q/2)/2920 = 0."""
     from tests.engine._lp_rows import row_bounds
 
     quantity = 1.0e5
@@ -689,22 +656,16 @@ def test_rolling_path_tier_cap_counts_finished_periods(tmp_path_factory) -> None
         (pl.col("c") == "fuel") & (pl.col("i") == "1"))
     assert set(bought0["d"]) == {"p2035"}
     r0 = float(bought0["value"].sum())
-    assert r0 == pytest.approx(quantity * 3 / 8760, rel=1e-9)
+    assert r0 == pytest.approx(quantity / 2 * 3 / 8760, rel=1e-9)
 
     fd = steps["stoch_2p_uc_roll_1"].flex_data
     assert "p2035" not in set(utf8(fd.period_in_use_set)["d"])
     assert set(utf8(fd.d_leaf).iter_rows()) == set(utf8(_hand_d_leaf(fd, "p2040")).iter_rows())
 
-    def rhs(flex_data) -> dict[str, float]:
-        rows = row_bounds(build(flex_data), "ladder_tier_cap_cumulative_roll_path", "fuel,1,")
-        return {nm[nm.rindex(",") + 1:-1]: ub for nm, (_lb, ub) in rows.items()}
-
-    with_weight = rhs(fd)
-    fallback = rhs(dataclasses.replace(fd, p_ladder_cum_weight=None))
-    assert set(with_weight) == set(fallback) == set(TWO_PERIOD_FORECASTS)
-    for f in TWO_PERIOD_FORECASTS:
-        assert with_weight[f] == pytest.approx(quantity * 6 / 8760 - r0, rel=1e-9), f
-        assert fallback[f] == pytest.approx(quantity * 2 - r0, rel=1e-9), f
+    rows = row_bounds(build(fd), "ladder_tier_cap_cumulative_roll_path", "fuel,1,")
+    assert set(rows) == {f"ladder_tier_cap_cumulative_roll_path[fuel,1,p2040,{f}]" for f in TWO_PERIOD_FORECASTS}
+    for name, (_lb, ub) in rows.items():
+        assert ub == pytest.approx(quantity / 2 * 3 / 8760, rel=1e-9), name
 
 
 # ---------------------------------------------------------------------------
@@ -734,7 +695,7 @@ def test_rolling_fan_cumulative_tier_cap_per_forecast_path(tmp_path_factory) -> 
         pb = build(step.flex_data)
         assert row_bounds(pb, family, "") == {}, k
         rows = row_bounds(pb, f"{family}_path", "gas,1,")
-        assert set(rows) == {f"{family}_path[gas,1,{f.removeprefix('period1_')}]" for f in ROLL_FORECASTS}, k
+        assert set(rows) == {f"{family}_path[gas,1,period1,{f.removeprefix('period1_')}]" for f in ROLL_FORECASTS}, k
         want = quantity * (24 * k + min(96, 168 - 24 * k)) / 8760 - bought
         for nm, (_lb, ub) in rows.items():
             assert ub == pytest.approx(want, rel=1e-9), (k, nm)
@@ -747,7 +708,7 @@ def test_rolling_fan_cumulative_tier_cap_per_forecast_path(tmp_path_factory) -> 
     assert binding > 0
     pb = build(realization[6].flex_data)
     assert row_bounds(pb, f"{family}_path", "") == {}
-    assert set(row_bounds(pb, family, "")) == {f"{family}[gas,1]"}
+    assert set(row_bounds(pb, family, "")) == {f"{family}[gas,1,period1]"}
 
 
 def _single_reveal_branches() -> list:

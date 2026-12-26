@@ -25,12 +25,10 @@ Per the legacy ladder rolling accumulator algorithm:
                                               × unitsize[coal] × fraction
 
 Both finite tiers share the same 1,000,000 MWh quantity, so both bind
-at the same cap: ``quantity_cum × years_represented[p2020] ×
-realized_hrs[p2020] / 8760 = 1,000,000 × 1.0 × 48 / 8760 ≈ 5479.452``
-(the years_represented/realized-hours annualisation
-``_eq_tier_cap_cumulative`` applies, mirroring the annual cap's
-period_share annualisation, #89).  Tier 3 (+∞) absorbs the rest of
-the 2-day coal demand.  The exact MWh totals are cross-checked
+at the same purchase: one MWh of the 48 h stands for 8760 / 48 MWh of
+the 1 year that p2020 represents, so ``1,000,000 / (8760 / 48) ≈
+5479.452`` MWh use up the whole quantity.  Tier 3 (+∞) absorbs the rest
+of the 2-day coal demand.  The exact MWh totals are cross-checked
 against ``v_trade`` directly in the test below rather than hard-coded
 here.
 
@@ -144,6 +142,8 @@ def test_cumulative_commodity_extracted_from_v_trade(_fixture):
         f"tier 1 should bind at {expected_cap}; got {by_tier.get(('coal', 1))}")
     assert abs(by_tier.get(("coal", 2), 0.0) - expected_cap) < 1e-6, (
         f"tier 2 should also bind at {expected_cap}; got {by_tier.get(('coal', 2))}")
+    # Each stands for the whole total: 5479.452 MWh of the 48 h, times 8760 / 48 h and the 1 year of p2020.
+    assert carrier["represented"].to_list() == [pytest.approx(1_000_000.0, rel=1e-9)] * 2
 
     # Independent re-derivation from v_trade for the parity
     # cross-check (mirror of the extractor's algorithm, computed
@@ -177,8 +177,9 @@ def test_running_totals_add_the_solve_part_to_earlier_ones(_fixture):
     """
     sol, increments, _run, _data, _provider = _fixture
     earlier_hours = pl.DataFrame([("p2019", 100.0)], schema=["period", "p_ladder_cum_sim_hours"], orient="row")
-    earlier_mwh = pl.DataFrame([("coal", "1", "p2019", 12.0)],
-                               schema=["commodity", "tier", "period", "p_ladder_cum_realized_mwh"], orient="row")
+    earlier_mwh = pl.DataFrame(
+        [("coal", "1", "p2019", 12.0, 12.0 * 8760 / 100)],
+        schema=["commodity", "tier", "period", "p_ladder_cum_realized_mwh", "represented"], orient="row")
     sim_hours = add_totals("sim_hours", [earlier_hours, increments["sim_hours"]])
     commodity = add_totals("commodity", [earlier_mwh, increments["commodity"]])
     # cum_sim_hours: prior p2019=100 carried; this-roll p2020=48 added.

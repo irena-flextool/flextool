@@ -36,6 +36,7 @@ from flextool.engine.solve._co2_total_scope import (
     solve_period_views,
     weightless_periods,
 )
+from flextool.engine.solve._ladder_scope import warn_shared_quantity
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
     effective_realized_invest_periods,
@@ -437,12 +438,16 @@ def native_run_model(state, solver) -> int:
                            getattr(state, "input_source", None))
     # A solve instance whose total-capped groups all follow the plan of the solve that contains it, and which gets
     # that plan for every period it sees, is exempt: that solve still sees every period.
-    _co2_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, realization_parent)
+    _period_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, realization_parent)
     _co2_total = co2_total_groups(getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
     check_co2_total_sees_all_periods(
-        _co2_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
-        exempt=co2_plan_exempt_instances(_co2_views, _co2_total, state.solve, complete_solve,
+        _period_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
+        exempt=co2_plan_exempt_instances(_period_views, _co2_total, state.solve, complete_solve,
                                          getattr(state, "cascade_input_provider", None)))
+    # A cumulative price ladder with one quantity needs no such solve: the quantity is shared by years, and the log
+    # says how.
+    warn_shared_quantity(_period_views, run_calendar, state.solve.solve_period_years_represented,
+                         getattr(state, "cascade_input_provider", None))
 
     # ------------------------------------------------------------------
     # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so

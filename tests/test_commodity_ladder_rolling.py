@@ -667,15 +667,15 @@ class TestWithinPeriodAnnualRolling:
 
 
 class TestCumulativeLadderBindingCap:
-    """Tiny tier-1 cap (1 MWh/year) across both single solve and two-roll
+    """Tiny tier-1 cap (1 MWh in all) across both single solve and two-roll
     rolling.  Under the rolling-aware formulation the cap binds
     actively (not inactive on first-solve as it was under the old
     sentinel-1e30 convention), so:
 
     - Single solve: LP routes most dispatch through tier 2; tier-1
       v_trade sums to roughly the cap (1 MWh).
-    - Two-roll: roll 1 consumes its own allocation (p2020's share of the
-      per-year cap) in full; roll 2's budget is the allocation through
+    - Two-roll: roll 1 consumes its own allocation (p2020's part of the
+      total) in full; roll 2's budget is the allocation through
       the END of roll 2's horizon minus what roll 1 already realized
       (``_eq_tier_cap_cumulative``) — a roll's budget is monotone
       non-decreasing, never a one-shot total that locks later rolls
@@ -729,18 +729,14 @@ class TestCumulativeLadderBindingCap:
         monotone non-decreasing across rolls, never a one-shot cap that locks later rolls out once an
         earlier roll saturates it.
 
-        Roll 1 (p2020 only in the realized set): allocation = quantity_cum[coal,1] (1.0 MWh/year) ×
-        years_represented[p2020] (1.0) × realized_hours[p2020]/8760 (48/8760 = 2/365) = 2/365 =
-        0.0054794520... MWh; roll 1's demand exceeds that, so tier 1 saturates there (confirmed by the
-        accumulator: ``ladder_cum_realized_mwh[coal, 1, p2020] == 2/365``, read via
-        ``_read_accumulator`` in the sibling single-solve test above).
+        The quantity, 1 MWh, is one total over the two years that the run solves (p2020 and p2025, one year
+        each, 48 h each), and one MWh of the solved hours stands for 8760/48 = 182.5 MWh.  Roll 1 (p2020)
+        reaches one of the two years: 1/2 MWh, 0.5/182.5 = 1/365 MWh of its hours; its demand exceeds that,
+        so tier 1 saturates.
 
-        Roll 2 brings p2025 into the realized set too, so the allocation through roll 2's horizon end
-        is 2/365 (p2020, unchanged — already fully realized) + 2/365 (p2025, newly realized this
-        roll) = 4/365.  Budget for roll 2 = 4/365 − 2/365 (already realized by roll 1) = 2/365 — p2025's
-        own allocation, not zero.  Tier 1 in roll 2 therefore sums to 2/365 MWh (the new period's share,
-        every bit as binding as roll 1's), and the rest of roll 2's larger demand spills into whichever
-        other tier is cheapest.
+        Roll 2 reaches both years: 1 MWh less the 1/2 MWh that roll 1 used = 1/2 MWh, again 1/365 MWh of
+        the solved hours — p2025's own part, not zero.  The rest of roll 2's larger demand spills into
+        whichever other tier is cheapest.
 
         ``cumulative_db_url_overspend``'s ``price_ladder_cumulative`` ends up with 3 tiers, not the 2
         ``_add_cumulative_ladder_scenarios`` authors directly: tiers are a Map keyed by tier index, and
@@ -763,7 +759,7 @@ class TestCumulativeLadderBindingCap:
 
         final_roll = parquets[-1]
         per_tier = _sum_v_trade_per_tier(final_roll)
-        new_period_allocation = 2.0 / 365.0  # see docstring: years_represented x realized_hours/8760
+        new_period_allocation = 1.0 / 365.0  # see docstring: half of 1 MWh, over 8760 / 48
         assert per_tier.get(1, 0.0) == pytest.approx(new_period_allocation, rel=1e-9), (
             f"Tier 1 in roll 2 must bind at the new period's own allocation "
             f"({new_period_allocation}), not be locked out at 0 or left unbounded. Got tier-1 sum="

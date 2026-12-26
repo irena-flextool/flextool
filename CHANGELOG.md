@@ -41,6 +41,18 @@ same.
 - **`rolling_duration` 0 stops the run**, as does a negative value other than -1.  Before, 0 meant the whole timeline on
   a market design, and one roll of a single step on a rolling solve.  Give no value for the whole timeline.
 
+- **The `quantity` of a cumulative price ladder is one total over all the periods that the scenario solves**, as its
+  documentation says.  A purchase counts for the time it stands for: a sample week is scaled up to its year and
+  multiplied by `years_represented`, as `co2_max_total` counts emissions.
+  - Before, this held only for one period that represents one year.  One period of 5 years could buy 25 times the
+    quantity, and two periods of one year twice the quantity.  Releases before 4.2.0 did not scale the purchases up at
+    all.
+  - A model of one period that represents one year keeps its results.  A model of several years buys less of the limited
+    tiers, so its costs rise.  Periods shorter than a year can buy more than before.
+  - Solves that each hold only some of the scenario's periods share the quantity by `years_represented`.  What one solve
+    leaves unused moves on to the next, and the run log says how the quantity is shared (W-0408).
+  - A scenario that solves only some periods may use the whole quantity in them: give it one that fits.
+
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a

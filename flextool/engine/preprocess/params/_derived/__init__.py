@@ -148,7 +148,7 @@ from flextool.engine.preprocess.params._derived._storage import (
 )
 from flextool.engine.preprocess.params._derived._ladder import (
     p_f_d_k_from_source,
-    p_ladder_cum_realized_mwh_from_workdir,
+    ladder_realized_from_provider,
     apply_derived_g,
 )
 
@@ -232,6 +232,6 @@ __all__ = [
     "period_branch_from_source",
     "apply_derived_e",
     "p_f_d_k_from_source",
-    "p_ladder_cum_realized_mwh_from_workdir",
+    "ladder_realized_from_provider",
     "apply_derived_g",
 ]

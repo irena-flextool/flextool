@@ -523,4 +523,5 @@ def apply_direct_params_b(source: "InputSource",
     if p_cum_price is not None:
         flex_data.p_ladder_cum_price = p_cum_price
     if p_cum_qty is not None:
-        flex_data.p_ladder_cum_quantity = p_cum_qty
+        from flextool.engine.model._commodity_ladder import run_totals
+        flex_data.p_ladder_cum_quantity = run_totals(p_cum_qty.frame, flex_data.ladder_run_periods)

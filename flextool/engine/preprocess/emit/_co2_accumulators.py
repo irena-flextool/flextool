@@ -131,7 +131,7 @@ def co2_realized_increment(flex_data, sol, *, work_folder: Path,
     attributed = (contrib.group_by(["g", "period"])
                   .agg(pl.col("contribution").sum().alias("value"))
                   .pipe(rename_to_axis, {"g": "group"}))
-    return _with_represented(attributed, flex_data).sort(["group", "period"])
+    return with_represented(attributed, flex_data).sort(["group", "period"])
 
 
 def _empty_contributions() -> pl.DataFrame:
@@ -189,26 +189,27 @@ def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
 def reweigh_split_periods(carrier: pl.DataFrame, flex_data) -> pl.DataFrame:
     """*carrier* (``[group, period, value, represented]``) with the represented tonnes of each period that earlier
     solves realized and this solve only sees (item 1042) set to the period's realized tonnes × years_represented /
-    share* of this solve (``core._co2._co2_total_share``): one weight for every hour of the period, the earlier
+    share* of this solve (``model._common.split_period_share``): one weight for every hour of the period, the earlier
     solves' part included, as this solve's co2_max_total weighs them."""
-    from flextool.engine.model.core._co2 import _co2_split_represented, _co2_total_share
+    from flextool.engine.model._common import split_period_share, split_represented
 
-    split = _co2_total_share(flex_data)
+    split = split_period_share(flex_data)
     if split is None or carrier.height == 0:
         return carrier
     frame = carrier.select(alias_to_axis("group", "g"), alias_to_axis("period", "d"), "value", "represented")
-    redone = _co2_split_represented(frame.select("g", "d", value="represented"),
-                                    frame.select("g", "d", "value"), split, flex_data)
+    redone = split_represented(frame.select("g", "d", value="represented"), frame.select("g", "d", "value"), split,
+                               flex_data, keys=("g",))
     return carrier.with_columns(represented=redone["value"])
 
 
-def _with_represented(attributed: pl.DataFrame, flex_data) -> pl.DataFrame:
-    """``attributed`` ``[group, period, value]`` plus ``represented`` = value · years_represented[d] /
-    period_share[d] of the extracting solve (null where the solve has no period_share row for d)."""
+def with_represented(realized: pl.DataFrame, flex_data, value: str = "value") -> pl.DataFrame:
+    """``realized`` ``[…, period, <value>]`` plus ``represented`` = value · years_represented[d] / period_share[d] of
+    the extracting solve (null where the solve has no period_share row for d): the amount in the units of the limits
+    over the whole run (``co2_max_total``, the cumulative flow-group limits, the cumulative price ladder)."""
     share = _param_frame(getattr(flex_data, "p_period_share", None), "d").select(
         pl.col("d").cast(pl.Utf8).alias("_pk"), pl.col("value").cast(pl.Float64).alias("share"))
     years_p = getattr(flex_data, "p_years_represented_d", None)
-    out = (attributed.with_columns(_pk=pl.col("period").cast(pl.Utf8))
+    out = (realized.with_columns(_pk=pl.col("period").cast(pl.Utf8))
            .join(share.unique("_pk"), on="_pk", how="left"))
     if years_p is None:
         out = out.with_columns(years=pl.lit(1.0))
@@ -217,12 +218,13 @@ def _with_represented(attributed: pl.DataFrame, flex_data) -> pl.DataFrame:
                                      pl.col("value").cast(pl.Float64).alias("years"))
         out = out.join(years.unique("_pk"), on="_pk", how="left")
     return out.with_columns(
-        represented=pl.col("value") * pl.col("years") / pl.col("share"),
-    ).select("group", "period", "value", "represented")
+        represented=pl.col(value) * pl.col("years") / pl.col("share"),
+    ).select(*realized.columns, "represented")
 
 
 __all__ = [
     "co2_contributions",
     "co2_realized_increment",
     "reweigh_split_periods",
+    "with_represented",
 ]

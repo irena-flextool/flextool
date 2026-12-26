@@ -433,6 +433,16 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(results written by an earlier FlexTool are not plotted at all: re-run the scenario). The plot settings "
        "file is not changed.\n\n"
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
+    _w("W-0408", "one price_ladder_cumulative quantity shared by years over solves: {shares}",
+       "One cumulative ladder quantity shared over several solves", _COMMODITIES,
+       "A tier of the commodity's `price_ladder_cumulative` has one `quantity`: a total over all the periods that the "
+       "scenario solves. At least one solve holds only some of these periods, so FlexTool divides the quantity "
+       "between the periods by the years they represent (`years_represented`), as the line shows. A solve may buy "
+       "the part of the periods reached so far, less what the solves before it bought, so an unused part moves on to "
+       "the later periods. The debug log lists every period, the solves that lack some of them, and a period that "
+       "two solves give different years.\n\n"
+       "**How to fix:** nothing, if these parts are right. Otherwise give the solves all the periods of the scenario, "
+       "so that the model chooses when to buy."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).
     _w("W-0490", "a spinedb_api bug may have changed the value list on {date}",

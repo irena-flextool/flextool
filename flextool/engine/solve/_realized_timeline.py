@@ -102,8 +102,8 @@ class TotalSpec:
 TOTALS: dict[str, TotalSpec] = {
     # tonnes net of removal, and the same tonnes × years_represented / period_share of the realizing solve
     "co2": TotalSpec(keys=("group",), sums=("value", "represented")),
-    # MWh bought per finite ladder tier
-    "commodity": TotalSpec(keys=("commodity", "tier"), sums=("p_ladder_cum_realized_mwh",)),
+    # MWh bought per finite ladder tier, and the same MWh × years_represented / period_share of the realizing solve
+    "commodity": TotalSpec(keys=("commodity", "tier"), sums=("p_ladder_cum_realized_mwh", "represented")),
     # simulated hours
     "sim_hours": TotalSpec(keys=(), sums=("p_ladder_cum_sim_hours",)),
     # net flow into a flow group with a cumulative limit (MWh, weighted), its weighted hours, and the

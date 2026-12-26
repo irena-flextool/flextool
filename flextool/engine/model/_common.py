@@ -9,7 +9,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 from polar_high.engine import Var
 
-from flextool.engine.input._axis_enums import filter_isin, rename_to_axis
+from flextool.engine.input._axis_enums import filter_isin, join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.params._branch import inherit_anchor_period
 
@@ -168,12 +168,13 @@ def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axi
     return out if out.height > 0 else pl.DataFrame(schema=out_schema)
 
 
-def leaf_rows(terms: pl.DataFrame, key: str, var: "Var | pl.DataFrame", d_leaf: "pl.DataFrame | None"
+def leaf_rows(terms: pl.DataFrame, key: "str | tuple[str, ...]", var: "Var | pl.DataFrame", d_leaf: "pl.DataFrame | None"
              ) -> tuple[bool, pl.DataFrame, pl.DataFrame]:
     """``(is_path, rows, mask)`` for the ``Σ_d`` block shared by every ``*_total`` family.
 
     ``terms`` is the actual support of the Σ term — every row has a ``key`` column (``"p"``/
-    ``"n"`` for an entity total, ``"g"`` for a group total) and a ``"d"`` column, already
+    ``"n"`` for an entity total, ``"g"`` for a group total; a tuple of columns for a row with
+    several) and a ``"d"`` column, already
     restricted to rows that have the variable (an entity caller intersects its ``over`` with
     ``var.frame.select(key, "d")``; a group caller additionally joins in the group's members —
     callers apply the #43 restriction this way before calling this).  With one scenario leaf (or
@@ -191,26 +192,63 @@ def leaf_rows(terms: pl.DataFrame, key: str, var: "Var | pl.DataFrame", d_leaf: 
     returned.  ``var`` is the variable of the Σ term, or a frame with the ``d`` of the variables when the term
     sums several (a retirement total: v_divest and v_divest_built).
     """
+    keys = [key] if isinstance(key, str) else list(key)
     if d_leaf is None or getattr(d_leaf, "height", 0) == 0:
-        return False, terms.select(key).unique(), terms
+        return False, terms.select(keys).unique(), terms
     support = var if isinstance(var, pl.DataFrame) else var.frame
     d_dtype = support.schema["d"]
     leaves_all = (d_leaf if d_leaf.schema["d"] == d_dtype
                   else d_leaf.with_columns(pl.col("d").cast(d_dtype, strict=False)))
     leaves = leaves_all.join(support.select("d").unique(), on="d", how="semi")
     if leaves.height == 0 or leaves["leaf"].n_unique() <= 1:
-        return False, terms.select(key).unique(), terms
+        return False, terms.select(keys).unique(), terms
     mask = terms.join(leaves_all, on="d", how="inner")
     # Leaves of one key with the SAME d-support give the same row (e.g. a here-and-now investment at a period
     # label, on every branch path): keep the first sorted leaf.  When that leaves one row per key, the rows are the
     # legacy single-path shape (each key's row sums its whole support).
-    support = (mask.group_by(key, "leaf").agg(pl.col("d").cast(pl.Utf8).sort().alias("__support"))
-               .sort(key, "leaf").unique(subset=[key, "__support"], keep="first", maintain_order=True))
-    mask = mask.join(support.select(key, "leaf"), on=[key, "leaf"], how="semi")
-    if support.group_by(key).len()["len"].max() <= 1:
-        return False, terms.select(key).unique(), terms
-    rows = mask.select(key, "leaf").unique()
+    support = (mask.group_by(*keys, "leaf").agg(pl.col("d").cast(pl.Utf8).sort().alias("__support"))
+               .sort(*keys, "leaf").unique(subset=[*keys, "__support"], keep="first", maintain_order=True))
+    mask = mask.join(support.select(*keys, "leaf"), on=[*keys, "leaf"], how="semi")
+    if support.group_by(keys).len()["len"].max() <= 1:
+        return False, terms.select(keys).unique(), terms
+    rows = mask.select(*keys, "leaf").unique()
     return True, rows, mask
+
+
+def split_period_share(d) -> "pl.DataFrame | None":
+    """``[d, share]`` for the periods with hours that earlier solves of the chain realized and that this solve sees
+    without realizing a part of them (item 1042), None when there is none.  Read by the limits over the whole run
+    (``co2_max_total``, the cumulative price ladder).
+
+    A period that this solve realizes a part of while other solves realize the rest is split (item 1071): its
+    ``period_share`` is already the run's hours of it in every solve that splits it, and it has no such hours.  A
+    period that earlier solves realized and this solve only sees is known to the solve as those hours plus its own:
+    the row uses share* = period_share + those hours / 8760 (``p_co2_hours_before_solve``).  Every hour of the period
+    has one weight in the row, the realized amounts included (:func:`split_represented`), and its share reached is
+    counted against share* (``_co2_carry.split_f_d_k``).  A single solve, and a rolling solve that holds its periods
+    alone, have no such period: nothing changes there."""
+    from flextool.engine.preprocess._co2_carry import split_share
+
+    before = getattr(d, "p_co2_hours_before_solve", None)
+    if before is None or before.frame.height == 0 or d.p_period_share is None:
+        return None
+    return split_share(d.p_period_share.frame, before.frame).rename({"value": "share"})
+
+
+def split_represented(rows: pl.DataFrame, realized: pl.DataFrame, split: pl.DataFrame, d,
+                      *, keys: "tuple[str, ...]") -> pl.DataFrame:
+    """``rows`` ``[*keys, d, value]`` (a realized carry in represented amounts) with each split period's value the
+    period's *realized* amount ``[*keys, d, value]`` (tonnes, MWh) × years_represented / share*
+    (:func:`split_period_share`): one weight for every hour of the period.  Shared by the rows (this solve's carry)
+    and the extraction (the carrier it hands on)."""
+    years = getattr(d, "p_years_represented_d", None)
+    factor = split.with_columns(years=pl.lit(1.0)) if years is None else join_aligned(
+        split, years.frame.select("d", years="value"), on="d", how="left").with_columns(pl.col("years").fill_null(1.0))
+    redone = join_aligned(realized.select(*keys, "d", amount="value"), factor, on="d", how="inner").select(
+        *keys, "d", rep=pl.col("amount") * pl.col("years") / pl.col("share"))
+    return (join_aligned(rows, redone, on=[*keys, "d"], how="left")
+            .with_columns(value=pl.when(pl.col("rep").is_null()).then(pl.col("value")).otherwise(pl.col("rep")))
+            .drop("rep"))
 
 
 PATH_D = "__path_d"   # the row period of a cell period in d_period_path

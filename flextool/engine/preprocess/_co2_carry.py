@@ -1,6 +1,7 @@
 """The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22, item 1042): what a solve reads of
 the CO2 its chain already realized, and how much of the horizon it reaches (``load_co2_rolling_carry``, the
-consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).
+consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).  The cumulative
+price ladder counts the same share reached, over the periods of the whole run (:func:`run_periods_reached`).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
 hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  A
@@ -77,6 +78,56 @@ def _fan_members(workdir: Path, provider) -> "tuple[set[str], dict[str, str]]":
     return members, first
 
 
+def _hours_share_reached(provider) -> "pl.DataFrame | None":
+    """``[d, value]`` of ``solve_data/f_d_k``: per period the share of its hours reached by the end of the solve's
+    horizon; None when the frame is absent or empty."""
+    if not provider.has("solve_data/f_d_k"):
+        return None
+    raw = provider.get("solve_data/f_d_k")
+    if raw is None or raw.height == 0 or not {"period", "value"}.issubset(raw.columns):
+        return None
+    return (raw.pipe(rename_to_axis, {"period": "d"})
+            .with_columns(pl.col("value").cast(pl.Float64, strict=False))
+            .select("d", "value"))
+
+
+def _share_reached(fdk: pl.DataFrame, before: "Param | None", first_member: "dict[str, str]",
+                   provider) -> pl.DataFrame:
+    """``[d, reached]`` (Utf8 periods): :func:`_hours_share_reached` with a period that the solves of a chain split
+    counted against the hours known so far (:func:`split_f_d_k`), and the period label of a stochastic fan at the
+    share of its first member with steps (*first_member*), which holds the label's realized hours and this solve's."""
+    frame = fdk if before is None else split_f_d_k(fdk, before.frame, provider)
+    of = {str(a): float(v) for a, v in zip(frame["d"].to_list(), frame["value"].to_list()) if v is not None}
+    out = frame.select(pl.col("d").cast(pl.Utf8), reached=pl.col("value"))
+    if first_member:
+        out = out.with_columns(pl.col("d").replace_strict(
+            {a: of.get(b, 0.0) for a, b in first_member.items()}, default=pl.col("reached"),
+            return_dtype=pl.Float64).alias("reached"))
+    return out
+
+
+def run_periods_reached(sd: Path, *, provider: "object | None") -> "pl.DataFrame | None":
+    """``[d, years, reached]``: every period that the solves of the run hold (the run calendar), in run order, with the
+    years it represents and the share of its hours that this solve and the earlier ones have reached: 1 for a finished
+    period, 0 for one that no solve has reached yet, whether or not this solve holds it.  A stochastic period counts
+    once (:func:`_share_reached`).  A period that two solves give different years has those of the first
+    (``_run_calendar``).  None without a run calendar (a load outside a run)."""
+    from flextool.engine.preprocess.params._run_calendar import read_run_calendar
+
+    calendar = read_run_calendar(provider)
+    if calendar is None:
+        return None
+    fdk = _hours_share_reached(provider)
+    reached: dict[str, float] = {}
+    if fdk is not None:
+        _members, first_member = _fan_members(sd.parent, provider)
+        reached = dict(_share_reached(fdk, _hours_before_solve(provider), first_member, provider).iter_rows())
+    periods = list(calendar.years)
+    return pl.DataFrame({"d": periods, "years": [calendar.years_represented[p] for p in periods],
+                         "reached": [min(reached.get(p) or 0.0, 1.0) for p in periods]},
+                        schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64})
+
+
 def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
     """``(p_co2_f_d_k, p_co2_cum_realized_tonnes, p_co2_cum_realized_represented, horizon_fraction_reached,
     p_co2_hours_before_solve)`` for the CO2 cap rolling / chained carry (#38, Q22, item 1042).
@@ -100,8 +151,9 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
     ``horizon_fraction_reached`` — ``Σ_d years_represented[d]·f_d_k[d] / Σ_d years_represented[d]``,
     over every period of the whole chain, each counted once: a stochastic fan's members are left out and its
     period label stands for the period (the f_d_k of its first member with steps: the realized share plus this
-    solve's share; in a split realization roll the label holds the jump, which that f_d_k counts) (``solve_data/p_years_represented.csv``, the solve's static period→year map, not dt-pruned — the same un-pruned source the ladder's cumulative tier cap reads
-    for its own carried weight, ``p_ladder_cum_weight``). The fraction of the chain's total represented
+    solve's share; in a split realization roll the label holds the jump, which that f_d_k counts)
+    (``solve_data/p_years_represented.csv``, the solve's static period→year map, not dt-pruned). The fraction of the
+    chain's total represented
     years reached by the end of this roll — scales ``co2_max_total``'s fixed whole-horizon budget down
     to "allocated so far". ``1.0`` (the old, full-cap-every-roll behaviour) outside rolling / chained
     solves, or when either CSV is unavailable (a fixture that skips the derived-param pass).  A period that the
@@ -116,15 +168,7 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
 
-    fdk_df = None
-    if provider.has("solve_data/f_d_k"):
-        raw = provider.get("solve_data/f_d_k")
-        if raw is not None and raw.height > 0 and {"period", "value"}.issubset(raw.columns):
-            fdk_df = (raw.pipe(rename_to_axis, {"period": "d"})
-                      .with_columns(pl.col("value").cast(pl.Float64, strict=False))
-                      .select("d", "value"))
-            if fdk_df.height == 0:
-                fdk_df = None
+    fdk_df = _hours_share_reached(provider)
     p_fdk = Param(("d",), fdk_df) if fdk_df is not None else None
     before = _hours_before_solve(provider)
 
@@ -159,18 +203,11 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
                      .group_by("d").agg(pl.col("p_years_represented").sum().alias("years")))
             total_years = float(years["years"].sum())
             if total_years > 0.0 and fdk_df is not None:
-                fdk_frame = fdk_df if before is None else split_f_d_k(fdk_df, before.frame, provider)
-                fdk_of = {str(a): float(v) for a, v in zip(fdk_frame["d"].to_list(), fdk_frame["value"].to_list())
-                          if v is not None}
-                eff = fdk_frame.with_columns(pl.col("d").cast(pl.Utf8)).select("d", pl.col("value").alias("fdk"))
-                if first_member:
-                    eff = eff.with_columns(pl.col("d").replace_strict(
-                        {a: fdk_of.get(b, 0.0) for a, b in first_member.items()}, default=pl.col("fdk"),
-                        return_dtype=pl.Float64).alias("fdk"))
+                eff = _share_reached(fdk_df, before, first_member, provider)
                 reached = (years.with_columns(pl.col("d").cast(pl.Utf8)).join(eff, on="d", how="left")
-                           .with_columns(pl.col("fdk").fill_null(0.0)))
+                           .with_columns(pl.col("reached").fill_null(0.0)))
                 fraction_reached = min(
-                    float((reached["years"] * reached["fdk"]).sum()) / total_years, 1.0)
+                    float((reached["years"] * reached["reached"]).sum()) / total_years, 1.0)
     return p_fdk, p_realized, p_realized_rep, fraction_reached, before
 
 

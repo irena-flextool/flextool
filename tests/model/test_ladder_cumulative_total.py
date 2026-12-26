@@ -1,0 +1,242 @@
+"""A tier of ``price_ladder_cumulative`` sells at most its ``quantity`` over all the periods that the scenario solves,
+and a purchase counts for the time it stands for: × 8760 / the period's solved hours × ``years_represented``.
+
+Model (:func:`_model`, on the node and units of ``test_co2_cap_fees._spec``): node ``elec`` with demand 1 MW, 1 h steps,
+no discounting.  ``coal_u`` (efficiency 1) buys coal: tier ``a`` 10 CUR/MWh up to the quantity, tier ``b`` 60 without
+limit (never used).  ``clean`` costs 40 CUR/MWh in p1 and 30 in p2, so coal of tier ``a`` is always wanted and a MWh of
+the quantity saves more in p1.
+
+    p1: 4 h, 2 years: one solved MWh stands for w = 2 · 8760/4 = 4 380 MWh;  p2: 2 h, 3 years: w = 3 · 8760/2 = 13 140.
+    Demand: 4 · 4 380 + 2 · 13 140 = 43 800 MWh.  Quantity (unless a case says otherwise) 21 900 MWh.
+
+The expected tier ``a`` purchases are in MWh of the solved hours, as ``v_trade`` (unit size 1); an objective is
+Σ_d w[d] · (cost of the period's solved hours).
+
+* One period, 168 h, quantity 4 380.  1 year: w = 52.142857, 4 380 / w = 84 of the 168 MWh; (84·10 + 84·40)·w =
+  219 000.  5 years: w = 260.714286, 16.8 MWh; (168 + 151.2·40)·w = 1 620 600.  (Before, the limit of the 5 years was
+  4 380·5·168/8760 = 420 MWh: 25 times the quantity.)  4 h that stand for half a year: w = 1 095, 4 MWh, the whole
+  demand (before: 1 MWh).
+* One solve of p1 and p2: p1 4 MWh (17 520), p2 the remaining 4 380 / 13 140 = 1/3; 40·4 380 + (10/3 + 50)·13 140 =
+  876 000.  (Before: 6 MWh, the 43 800 MWh of the whole demand.)
+* Rolling, 2 h rolls: 1, 2, 5 of the 5 years reached.  21 900/5 = 4 380 → 1 MWh; 8 760 − 4 380 → 1;
+  21 900 − 8 760 = 13 140 → 1.  The same under an upper solve of both periods, whose own purchase (4, 1/3) is a plan.
+* Two solves ``s1`` {p1} and ``s2`` {p2}: s1 the part of its 2 of 5 years, 8 760 → 2 MWh; s2 21 900 − 8 760 → 1.
+  Costs (20 + 80)·4 380 = 438 000 and (10 + 30)·13 140 = 525 600.  With ``clean`` at 9 in p1, s1 buys nothing and s2
+  has all 21 900 / 13 140 = 5/3.  The other way round (s2 first) s2 has 3 of 5 years, 13 140 → 1, and s1 the rest,
+  8 760 → 2.  Two solves of p2 after s1 both have what s1 left, 13 140 → 1; the second realizes p2.
+* A scenario that solves p2 only has the whole quantity: 21 900 / 13 140 = 5/3, also when its ``years_represented``
+  lists p1.
+* ``s1`` {p1, p2, p3} that realizes p1, then ``s2`` {p2} and ``s3`` {p3}; p3 is 2 h, 3 years, ``clean`` 25.  s1 reaches
+  everything: p1 4 MWh (17 520), p2 1/3.  s2: 5 of 8 years, 13 687.5 − 17 520 < 0: nothing.  s3: 21 900 − 17 520 → 1/3.
+* ``s1`` and ``s2`` both hold p1 and p2; s1 realizes p1, s2 p2.  s1: 4 and 1/3 as in one solve, 17 520 used.  s2 sees
+  p1 again: its 4 h and the 4 h that s1 realized, so a MWh there stands for 2 · 8760/8 = 2 190 and s1's 4 MWh for
+  8 760.  21 900 − 8 760 = 13 140 is left: p1 4 MWh again (8 760; it saves more per MWh of the quantity) and p2
+  4 380 / 13 140 = 1/3.  The run realizes 17 520 + 4 380, the quantity.
+* p2 with two forecasts (``wind`` 1 MW at 0.5 / 0.2, so 1 / 1.6 MWh of demand are left): each path has the whole
+  quantity: p1 4 MWh and 1/3 in each forecast.
+"""
+from __future__ import annotations
+
+import logging
+import math
+
+import polars as pl
+import pytest
+
+from flextool.engine.preprocess import _provider_keys as K
+from tests._support.provider import record_totals
+from tests.engine import _solve_copy_models as scm
+from tests.model.test_co2_cap_fees import _spec
+
+pack, pmap, nested, array = scm.pack, scm.pmap, scm.nested, scm.array
+pytestmark = pytest.mark.solver
+
+PERIODS = {"p1": (1, 4), "p2": (5, 2)}          # first step, hours
+YEARS = {"p1": 2.0, "p2": 3.0}
+CLEAN = {"p1": 40.0, "p2": 30.0}
+QUANTITY = 21900.0
+CHAIN = [("s1", ["p1"], {}), ("s2", ["p2"], {})]
+ROLLING = {"rolling_solve_jump": pack(2.0, "float"), "rolling_solve_horizon": pack(2.0, "float"),
+           "solve_mode": pack("rolling_window", "str")}
+THIRD = 1.0 / 3.0
+
+
+@pytest.fixture(autouse=True)
+def _strict_autoscale(monkeypatch) -> None:
+    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+
+
+def tiers(rows: list[tuple[str, float, float]]) -> dict:
+    """``tier → {price, quantity}`` of ``(tier, price, quantity)`` rows (the content of a map)."""
+    return pmap([(name, nested([("price", price), ("quantity", quantity)])) for name, price, quantity in rows],
+                index_name="tier")
+
+
+def tier_a(quantity: float, price: float = 10.0) -> dict:
+    return tiers([("a", price, quantity), ("b", 60.0, math.inf)])
+
+
+def _model(ladder: dict, *, periods: dict = PERIODS, years: dict = YEARS, clean: dict = CLEAN,
+           solves: "list[tuple[str, list[str], dict]] | None" = None, method: str = "price_ladder_cumulative",
+           listed_years: "dict | None" = None, extra: "tuple[list, list] | None" = None) -> dict:
+    """The model above.  *solves* ``(name, periods, {parameter: packed value})``, all in ``model.solves`` but those an
+    earlier one contains; *listed_years*: the ``years_represented`` of every solve (default: those of its own
+    periods); *extra*: more entities and values."""
+    spec = _spec(caps=[("co2_max_period", pack(1.0, "float"))])
+    solves = solves or [("st", list(periods), {})]
+    steps = [f"t{i:03d}" for i in range(1, max(a + h for a, h in periods.values()))]
+    spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group") and e[0] not in ("solve", "timeset")]
+    spec["entities"] += [["timeset", f"ts_{p}", None] for p in periods] + [["solve", s, None] for s, *_ in solves]
+    clean_cost = ["unit__outputNode", ["clean", "elec"], "other_operational_cost"]
+    values = [v for v in spec["parameter_values"]
+              if v[0] not in ("group", "solve", "timeset", "timeline", "model", "commodity") and v[:3] != clean_cost]
+    values += [["timeline", "tl", "timestep_duration", pack(pmap([(t, 1.0) for t in steps], index_name="time"), "map"),
+                "init"],
+               [*clean_cost, pack(pmap(list(clean.items()), index_name="period"), "map"), "init"],
+               ["commodity", "coal", "price_method", pack(method, "str"), "init"],
+               ["commodity", "coal", method, pack(ladder, "map"), "init"]]
+    for p, (first, hours) in periods.items():
+        values += [["timeset", f"ts_{p}", "timeline", pack("tl", "str"), "init"],
+                   ["timeset", f"ts_{p}", "timeset_duration",
+                    pack(pmap([(steps[first - 1], float(hours))], index_name="time"), "map"), "init"]]
+    contained = [c for _s, _ps, rows in solves for c in rows.get("_contains", ())]
+    values.append(["model", "flextool", "solves", array([s for s, *_ in solves if s not in contained]), "init"])
+    for name, own, rows in solves:
+        rows = {"solve_mode": pack("single_solve", "str"), "realized_periods": array(own),
+                "period_timeset": pack(pmap([(p, f"ts_{p}") for p in own], index_name="period"), "map"),
+                "years_represented": pack(pmap(list((listed_years or {p: years[p] for p in own}).items()),
+                                               index_name="period"), "map"), **rows}
+        if (inner := rows.pop("_contains", None)) is not None:
+            rows["contains_solves"] = array(inner)
+        values += [["solve", name, par, value, "init"] for par, value in rows.items() if value is not None]
+    more_entities, more_values = extra or ([], [])
+    spec["entities"] += more_entities
+    spec["parameter_values"] = values + more_values
+    return spec
+
+
+def _run(spec: dict, folder) -> dict:
+    return scm.run_spec(spec, folder)[1]
+
+
+def bought(step, tier: str = "a") -> dict[str, float]:
+    """``{period: MWh}`` of *tier* in *step* (every period with the tier)."""
+    frame = step.solution.value("v_trade").with_columns(pl.col("d", "i").cast(pl.Utf8))
+    return dict(frame.filter(pl.col("i") == tier).select("d", "value").iter_rows())
+
+
+def _approx(expected: dict[str, float]):
+    return pytest.approx(expected, abs=1e-7)
+
+
+def _shared_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "W-0408" in r.getMessage() and r.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize("hours, years, expected, cost", [
+    (168, 1.0, 84.0, 219_000.0), (168, 5.0, 16.8, 1_620_600.0), (4, 0.5, 4.0, 43_800.0)])
+def test_one_period_counts_the_time_it_stands_for(tmp_path, hours, years, expected, cost):
+    steps = _run(_model(tier_a(4380.0), periods={"p1": (1, hours)}, years={"p1": years}, clean={"p1": 40.0}), tmp_path)
+    (step,) = steps.values()
+    assert bought(step) == _approx({"p1": expected})
+    assert step.solution.obj == pytest.approx(cost, rel=1e-9)
+
+
+def test_one_total_over_two_periods(tmp_path, caplog):
+    (step,) = _run(_model(tier_a(QUANTITY)), tmp_path).values()
+    assert bought(step) == _approx({"p1": 4.0, "p2": THIRD})
+    assert step.solution.obj == pytest.approx(876_000.0, rel=1e-9)
+    assert _shared_lines(caplog) == []
+
+
+@pytest.mark.parametrize("nest", [False, True])
+def test_rolls_use_the_part_of_the_time_reached(tmp_path, caplog, nest):
+    st = ("st", ["p1", "p2"], ROLLING)
+    solves = [("up", ["p1", "p2"], {"realized_periods": None, "_contains": ["st"]}), st] if nest else [st]
+    steps = list(_run(_model(tier_a(QUANTITY), solves=solves), tmp_path).values())
+    if nest:
+        assert bought(steps.pop(0)) == _approx({"p1": 4.0, "p2": THIRD})
+    assert [bought(s) for s in steps] == [_approx({"p1": 1.0}), _approx({"p1": 1.0}), _approx({"p2": 1.0})]
+    assert _shared_lines(caplog) == []
+
+
+def test_solves_of_their_own_periods_share_the_total_by_years(tmp_path, caplog, monkeypatch):
+    """Also the carry: s2 reads the 2 MWh of p1 with the 8 760 MWh they stand for, and the log names the shares once."""
+    totals = record_totals(monkeypatch)
+    steps = _run(_model(tier_a(QUANTITY), solves=CHAIN), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p2": 1.0})]
+    assert [s.solution.obj for s in steps.values()] == pytest.approx([438_000.0, 525_600.0], rel=1e-9)
+    carried = totals[steps["s1"].solve_name][K.HANDOFF_CUMULATIVE_COMMODITY]
+    assert carried.select("tier", "period", "p_ladder_cum_realized_mwh", "represented").rows() == [
+        ("a", "p1", pytest.approx(2.0, abs=1e-9), pytest.approx(8760.0, rel=1e-9))]
+    (line,) = _shared_lines(caplog)
+    assert "shared by years over solves: p1 40 %, p2 60 % ('coal')" in line
+
+
+def test_an_unused_part_moves_on(tmp_path):
+    steps = _run(_model(tier_a(QUANTITY), solves=CHAIN, clean={"p1": 9.0, "p2": 30.0}), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 0.0}), _approx({"p2": 5.0 / 3.0})]
+
+
+def test_the_order_of_the_solves_gives_no_more_than_the_total(tmp_path):
+    steps = _run(_model(tier_a(QUANTITY), solves=CHAIN[::-1]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p2": 1.0}), _approx({"p1": 2.0})]
+
+
+def test_two_solves_of_one_later_period_both_have_what_is_left(tmp_path):
+    steps = _run(_model(tier_a(QUANTITY), solves=[CHAIN[0], ("s2a", ["p2"], {}), ("s2b", ["p2"], {})]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 2.0}), _approx({"p2": 1.0}), _approx({"p2": 1.0})]
+
+
+def test_a_scenario_of_one_period_has_the_whole_quantity(tmp_path, caplog):
+    """Only the periods that are solved count: p1, which ``years_represented`` lists, is not one of them."""
+    (step,) = _run(_model(tier_a(QUANTITY), periods={"p2": PERIODS["p2"]}, clean={"p2": 30.0}, listed_years=YEARS),
+                   tmp_path).values()
+    assert bought(step) == _approx({"p2": 5.0 / 3.0})
+    assert _shared_lines(caplog) == []
+
+
+def test_nothing_is_left_after_a_solve_that_looked_further_ahead(tmp_path):
+    """s2 reaches 5 of the 8 years but s1, which saw all 8, used more than that: s2 may buy nothing (without the lower
+    bound 0 it would be infeasible), and s3 has the rest."""
+    periods = {**PERIODS, "p3": (7, 2)}
+    steps = _run(_model(tier_a(QUANTITY), periods=periods, years={**YEARS, "p3": 3.0}, clean={**CLEAN, "p3": 25.0},
+                        solves=[("s1", list(periods), {"realized_periods": array(["p1"])}), ("s2", ["p2"], {}),
+                                ("s3", ["p3"], {})]), tmp_path)
+    assert [bought(s) for s in steps.values()] == [
+        _approx({"p1": 4.0, "p2": THIRD, "p3": 0.0}), _approx({"p2": 0.0}), _approx({"p3": THIRD})]
+
+
+def test_a_period_that_is_seen_again_counts_its_hours_once(tmp_path):
+    solves = [(s, ["p1", "p2"], {"realized_periods": array([p])}) for s, p in (("s1", "p1"), ("s2", "p2"))]
+    steps = _run(_model(tier_a(QUANTITY), solves=solves), tmp_path)
+    assert [bought(s) for s in steps.values()] == [_approx({"p1": 4.0, "p2": THIRD})] * 2
+
+
+def _forecasts() -> "tuple[list, list, dict]":
+    """Entities, values and solve rows of a 1 MW wind unit with the forecasts high (0.5) and low (0.2) of p2; the
+    realized data, no wind, hold in p1 (weight 0, so they are no path of p2)."""
+    first = f"t{PERIODS['p2'][0]:03d}"
+    steps = [f"t{i:03d}" for i in range(1, sum(PERIODS["p2"]))]
+    entities = [["unit", "wind", None], ["group", "sg", None], ["profile", "wp", None], ["group__unit", ["sg", "wind"], None],
+                ["unit__outputNode", ["wind", "elec"], None], ["unit__node__profile", ["wind", "elec", "wp"], None]]
+    series = pmap([(b, nested([(made, nested([(t, v) for t in steps if t >= made]))]))
+                   for b, made, v in (("real", steps[0], 0.0), ("high", first, 0.5), ("low", first, 0.2))])
+    values = [["unit", "wind", "existing", pack(1.0, "float"), "init"],
+              ["unit", "wind", "efficiency", pack(1.0, "float"), "init"],
+              ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
+              ["profile", "wp", "profile", pack(series, "map"), "init"],
+              ["group", "sg", "include_stochastics", pack("yes", "str"), "init"]]
+    branches = pmap([("p2", nested([(b, nested([(first, nested([(realized, weight)]))]))
+                                    for b, realized, weight in (("real", "yes", 0.0), ("high", "no", 1.0),
+                                                                ("low", "no", 3.0))]))])
+    return entities, values, {"stochastic_branches": pack(branches, "map"), "realized_periods": array(["p1"]),
+                              "dispatch_realization_method": pack("within_solve", "str")}
+
+
+def test_every_forecast_path_has_the_whole_total(tmp_path):
+    entities, values, rows = _forecasts()
+    spec = _model(tier_a(QUANTITY), solves=[("st", ["p1", "p2"], rows)], extra=(entities, values))
+    spec["entity_alternatives"].append(["unit", ["wind"], "init", True])
+    (step,) = _run(spec, tmp_path).values()
+    assert bought(step) == _approx({"p1": 4.0, "p2_high": THIRD, "p2_low": THIRD})

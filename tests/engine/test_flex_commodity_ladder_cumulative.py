@@ -6,13 +6,12 @@ with ``price_method = price_ladder_cumulative`` and a 3-tier ladder
 cumulative; tier 3: 30 €/MWh, +∞).
 
 Hand-derivation of the binding cap (``_eq_tier_cap_cumulative``,
-``flextool/engine/model/_commodity_ladder.py``): on this single-period,
-non-rolling solve (``y2020_2day_dispatch``, 48 realized hours of
-``p2020``) the cap is each tier's cumulative quantity times
-``years_represented[p2020] (= 1.0, no multi-year chain here) ×
-realized_hours[p2020] (= 48) / 8760``:
+``flextool/engine/model/_commodity_ladder.py``): on this single solve
+(``y2020_2day_dispatch``, 48 hours of ``p2020``, which represents one
+year) one MWh of the solved hours stands for 8760 / 48 MWh, so each
+tier's quantity allows
 
-    cap[tier] = 1,000,000 × 1.0 × 48 / 8760 = 5479.452054794521
+    cap[tier] = 1,000,000 / (8760 / 48) = 5479.452054794521
 
 Both finite tiers share that cap (same 1,000,000 quantity), so tier 1
 and tier 2 both saturate at ~5479.45 MWh and the +∞ tier 3 absorbs the
