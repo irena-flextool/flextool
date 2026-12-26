@@ -93,7 +93,6 @@ TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/engine/test_param_shapes_axes_contract.py",
     "tests/engine/test_spinedb_settings.py",
     "tests/gui/test_input_source_numbering.py",
-    "tests/model/test_examples_e2e.py",
     "tests/test_ensure_settings_db.py",
     "tests/test_export_to_tabular.py",
     "tests/test_open_results_db.py",
