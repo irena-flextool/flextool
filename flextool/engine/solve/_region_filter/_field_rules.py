@@ -54,8 +54,8 @@ _WHOLE: tuple[str, ...] = (
     "realized_dispatch", "plan_timesteps", "realized_invest_periods",
     # the decision types a market stage ties, p null for every process (a process filter would drop those rows)
     "na_market_ties",
-    # the periods of the run, and the CO2 carry share of the solve's periods
-    "run_periods", "p_co2_f_d_k",
+    # the periods of the run, the steps that the solve does not realize, and the CO2 carry share of the solve's periods
+    "run_periods", "look_ahead_steps", "p_co2_f_d_k",
     # lookup tables: commodity, profile, storage, reserve
     "p_commodity_price", "p_co2_content", "p_profile_value", "storage_unit_conversion", "reserve_released_dt",
     "commodity_with_ladder", "commodity_with_ladder_annual", "commodity_with_ladder_cumulative",

@@ -487,7 +487,7 @@ def test_total_weight_counts_a_split_period_once():
         p_years_represented_d=per_d({"p1": 5.0, "p1_f": 5.0, "p2_f": 5.0}),
         d_leaf=pl.DataFrame({"d": periods, "leaf": ["L"] * 3}),
         period_branch_full=pl.DataFrame({"d": ["p1", "p1", "p2", "p2"], "b": ["p1", "p1_f", "p2", "p2_f"]}))
-    whole = TotalLimits(right={}, spans={"co2g": ("p1", "p2")}, reached={"co2g": 1.0}, counted={}, order={"co2g": ["p1", "p2"]})
+    whole = TotalLimits(right={}, realized={}, spans={"co2g": ("p1", "p2")}, reached={"co2g": 1.0}, counted={}, order={"co2g": ["p1", "p2"]})
     weight = _co2_total_fee_weight(SimpleNamespace(d=d), pl.DataFrame({"g": ["co2g"], "leaf": ["L"], "value": [1.0]}), whole)
     assert weight.frame["value"].to_list() == pytest.approx([0.375], rel=1e-12)
 
