@@ -51,6 +51,7 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
                                    "startup", "shutdown", "duration", "hours_to_end"),
     K.HANDOFF_CUMULATIVE_CO2:     ("group", "period", "value", "represented"),
     K.HANDOFF_OWN_CO2:            ("group", "period", "represented"),
+    K.HANDOFF_CO2_ROUNDING:       ("group", "period", "value", "represented"),
     K.HANDOFF_CUMULATIVE_COMMODITY: ("commodity", "tier", "period",
                                       "p_ladder_cum_realized_mwh", "represented"),
     K.HANDOFF_CUM_SIM_HOURS:      ("period", "p_ladder_cum_sim_hours"),
@@ -197,6 +198,7 @@ def translate_delay_history_to_provider(timeline, solve: str, provider, active_t
 TOTAL_KEYS: tuple[tuple[str, str], ...] = (
     ("co2", K.HANDOFF_CUMULATIVE_CO2),
     ("own_co2", K.HANDOFF_OWN_CO2),
+    ("co2_rounding", K.HANDOFF_CO2_ROUNDING),
     ("commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
     ("sim_hours", K.HANDOFF_CUM_SIM_HOURS),
     ("flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),

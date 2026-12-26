@@ -145,8 +145,10 @@ _BY_GROUP: tuple[str, ...] = (
     # CO2 price / cap groups (their capped and priced flows are arc rows below)
     "p_co2_price", "group_co2_max_period", "p_co2_max_period", "group_d_co2_capped", "group_co2_max_total",
     "p_co2_max_total", "co2_period_order", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented",
-    "p_co2_own_realized_represented", "p_co2_plan_quota_period",
-    "p_co2_plan_quota_total", "p_co2_plan_quota_realized", "p_co2_plan_above_total", "p_co2_fee_above_max_period", "p_co2_fee_above_max_period_quantity",
+    "p_co2_own_realized_represented", "p_co2_cum_rounding_tonnes", "p_co2_cum_rounding_represented",
+    "p_co2_plan_quota_period", "p_co2_plan_rounding_period", "p_co2_plan_quota_total",
+    "p_co2_plan_quota_realized", "p_co2_plan_above_total", "p_co2_plan_rounding_total",
+    "p_co2_fee_above_max_period", "p_co2_fee_above_max_period_quantity",
     "p_co2_fee_above_max_total", "p_co2_fee_above_max_total_quantity",
     # group investment / retirement / cumulative-capacity limits
     "g_invest_total", "g_divest_total", "g_invest_cumulative", "g_invest_period", "g_divest_period",

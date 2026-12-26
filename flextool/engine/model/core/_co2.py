@@ -24,6 +24,16 @@ from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
 
 
+def _with_rounding(limit: float, covered: float, rounding: float) -> float:
+    """The right side *limit* of a cap: looser by *rounding* where it asks for removal beyond the tonnes *covered* by a fee
+    ladder, but no looser than nothing left (-*covered*).
+
+    *rounding*: the tonnes that the solvers' tolerance leaves open in what the limit is computed from, that is what was
+    realized and the plan of the solve above (``_co2_accumulators.rounding_of``).  A roll that removes at full power, or that
+    cannot remove, could not make up for them."""
+    return min(limit + rounding, -covered) if limit < -covered else limit
+
+
 def _co2_period_cap_with_carry(d) -> Param:
     """co2_max_period's remaining budget (Q22): allocated up to the end of this roll's horizon minus
     what earlier rolls already realized -- the commodity ladder's realized-based carried-budget pattern
@@ -55,32 +65,37 @@ def _co2_period_cap_with_carry(d) -> Param:
     (``fee_above_co2_max_period``) an earlier roll may have realized more than its allocation, so the remainder can be
     negative; the row's priced deviation keeps it feasible, and the realized excess stays in the carry (no
     forgiveness: the excess is paid once, at settlement, ``output/_co2_fee_settlement``).
+
+    A remainder that asks for removal is looser by the rounding of the solvers (:func:`_with_rounding`).
     """
+    def with_value(rows: pl.DataFrame, name: str, field: str) -> pl.DataFrame:
+        """*rows* with the column *name*: the values of the ``(g, d)`` Param *field*, null where it has no row."""
+        param = getattr(d, field, None)
+        if param is None:
+            return rows.with_columns(pl.lit(None, dtype=pl.Float64).alias(name))
+        return rows.join(branch_periods_inherit(d, param.frame, ("g",)).rename({"value": name}), on=["g", "d"], how="left")
+
     keys = d.group_d_co2_capped.select("g", "d").unique()
     cap = with_share_reached(d, keys.join(d.p_co2_max_period.frame.rename({"value": "cap"}), on=["g", "d"],
                                            how="left"))
     cap = cap.join(branch_periods_inherit(d, d.p_period_share.frame, ()).rename({"value": "share"}),
                    on="d", how="left")
-    realized = getattr(d, "p_co2_cum_realized_tonnes", None)
-    if realized is not None:
-        cap = (cap.join(branch_periods_inherit(d, realized.frame, ("g",)).rename({"value": "realized"}),
-                        on=["g", "d"], how="left")
-               .with_columns(pl.col("realized").fill_null(0.0)))
+    for name, field in (("realized", "p_co2_cum_realized_tonnes"), ("rounding", "p_co2_cum_rounding_tonnes"),
+                        ("quota", "p_co2_plan_quota_period"), ("plan_rounding", "p_co2_plan_rounding_period")):
+        cap = with_value(cap, name, field)
+    # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the hours share where it has a row
+    # (solve._run_model._nested_co2).
+    cap = cap.with_columns(value=pl.when(pl.col("quota").is_null()).then(pl.col("cap") * pl.col("fdk"))
+                           .otherwise(pl.col("quota") / pl.col("share"))
+                           - pl.col("realized").fill_null(0.0) / pl.col("share"))
+    if (fee := getattr(d, "p_co2_fee_above_max_period_quantity", None)) is not None:
+        cap = join_aligned(cap, fee.frame.group_by("g", "d").agg(covered=pl.col("value").sum()), on=["g", "d"], how="left")
+        cap = cap.with_columns(covered=pl.when(pl.col("fdk") > 0.0).then(pl.col("covered") * pl.col("fdk")).fill_null(0.0))
     else:
-        cap = cap.with_columns(realized=pl.lit(0.0))
-    quota = getattr(d, "p_co2_plan_quota_period", None)
-    if quota is None:
-        cap = cap.with_columns(value=pl.col("cap") * pl.col("fdk") - pl.col("realized") / pl.col("share"))
-    else:
-        # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the hours share where it
-        # has a row (solve._run_model._nested_co2).
-        cap = (cap.join(branch_periods_inherit(d, quota.frame, ("g",)).rename({"value": "quota"}),
-                        on=["g", "d"], how="left")
-               .with_columns(value=pl.when(pl.col("quota").is_null())
-                             .then(pl.col("cap") * pl.col("fdk"))
-                             .otherwise(pl.col("quota") / pl.col("share"))
-                             - pl.col("realized") / pl.col("share")))
-    return Param(("g", "d"), cap.select("g", "d", "value"))
+        cap = cap.with_columns(covered=pl.lit(0.0))
+    rows = cap.select("value", "covered", (pl.col("rounding").fill_null(0.0) + pl.col("plan_rounding").fill_null(0.0)) / pl.col("share"))
+    return Param(("g", "d"), cap.select("g", "d").with_columns(
+        value=pl.Series([_with_rounding(*row) for row in rows.iter_rows()], dtype=pl.Float64)))
 
 
 def _eq_co2_max_period(b: _Build) -> None:
@@ -102,6 +117,8 @@ def _eq_co2_max_period(b: _Build) -> None:
     #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped, t} v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]
     #       · co2_content[c]·w[d,t]/step_duration[d,t]   (start-up energy: an event, no step_duration)
     #   ≤ co2_max_period[g,d] · f_d_k[d]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d]
+    #     (a right side that asks for removal, below −f_d_k[d] · Σ_tier quantity[g,d,tier], is looser by the rounding of the
+    #      solvers, up to that value: _with_rounding, _co2_accumulators.rounding_of)
     #     (co2_max_nested_method cap_from_upper_level with a plan:  ≤ Q_per[g,α(d)] / period_share[d]
     #      −  co2_cum_realized_tonnes[g,α(d)] / period_share[d])
     #   − f_d_k[d] · Σ_tier vq_co2_max_period[g,tier,d]   on the left, on the (g,d) with fee_above_co2_max_period in d
@@ -284,6 +301,7 @@ def co2_total_limits(d) -> TotalLimits:
     reached = {g: stretch_shares([len(span) - 1], span, by_period(d, "years"), share["furthest"])[0] for g, span in spans.items()}
     counts = {t.key for t in found if t.counted}
     plan, plan_realized, above = map(_by_group, (d.p_co2_plan_quota_total, d.p_co2_plan_quota_realized, d.p_co2_plan_above_total))
+    left_open, plan_rounding = _by_group(d.p_co2_cum_rounding_represented), _by_group(d.p_co2_plan_rounding_total)
     fee = d.p_co2_fee_above_max_total_quantity
     covered = {} if fee is None else dict(fee.frame.group_by(pl.col("g").cast(pl.Utf8)).agg(pl.col("value").sum()).iter_rows())
     ladders = set() if fee is None else set(fee.frame.filter(pl.col("value").is_finite())["g"].cast(pl.Utf8).to_list())
@@ -302,13 +320,11 @@ def co2_total_limits(d) -> TotalLimits:
             continue
         before, ladder = sum(used.get(p, 0.0) for p in t.periods), covers.get(g, 0.0)
         by_rolls = sum(own.get(t.key, {}).get(p, 0.0) for p in t.periods)
-        # The solver keeps a row to its feasibility tolerance (HiGHS: 1e-7 of the scaled row), so a solve that uses all that is
-        # left can end that much above it.  That is no debt; a roll without removal could not pay it.  At least one of the
-        # represented tonnes: where emissions and removal cancel out, the net tonnes do not show how large they are.
-        rounding = max(1.0, 1e-7 * max(abs(t.allowed), abs(planned or 0.0), sum(abs(used.get(p, 0.0)) for p in t.periods)))
+        rounding = (sum(left_open.get(t.key, {}).get(p, 0.0) for p in t.periods)
+                    + plan_rounding.get(t.key, {}).get(t.last, 0.0))
 
         def at_least(limit: float, nothing: float) -> float:
-            return limit if g in removes and limit < nothing - rounding else max(limit, nothing)
+            return _with_rounding(limit, ladder, rounding) if g in removes else max(limit, nothing)
 
         def limit_of_part(part: float) -> float:
             nothing = min(part, 0.0) - ladder
@@ -366,7 +382,10 @@ def _eq_co2_max_total(b: _Build) -> None:
     #     years of the solve that realized them (the w_y its own row gave them);  R_own: the part of this solve's own rolls
     #   left[g,D] = max(A[g,D] − Σ_{d ≤ D} (R − R_own)[g,d], N[g,D]);  N[g,D] = min(0, A[g,D]) − F[g] · Σ_tier quantity[g,tier]:
     #     nothing left (0 without a fee and with a cap ≥ 0; −inf with an unlimited last tier).  The right side is N where it is
-    #     below it by no more than the solver's tolerance, and in a group that cannot remove CO2
+    #     below it in a group that cannot remove CO2
+    #   A right side that asks for removal (below −F[g] · Σ_tier quantity) is looser by the rounding of the solvers, up to that
+    #     value:  Σ_{d ≤ D} tolerance · gross tonnes (emissions + removal) realized in d, and of the plan of U
+    #     (_co2_accumulators.rounding_of)
     #   co2_max_nested_method cap_from_upper_level with a plan for every period of the solve:
     #     left − Σ R_own = Q_plan[g,D] − F[g] · X[g,D] − Σ R;  X = 0 but with a fee ladder: the tonnes of U's plan above its own right
     #     side / F_U, so the plan fills the tiers that it filled in U, and the roll gets the rest of the ladder, not all of it

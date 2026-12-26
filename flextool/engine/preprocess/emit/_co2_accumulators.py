@@ -94,11 +94,37 @@ def _read_commodity_node_co2(
 # ---------------------------------------------------------------------------
 
 
+def rounding_of(sol, gross: "float | pl.Expr") -> "float | pl.Expr":
+    """The tonnes by which a row of a CO2 cap in the solve *sol* can end above its right side and still be kept, for
+    *gross* tonnes in it: emissions and removal added up.
+
+    A solver takes a row as kept when it is broken by no more than its feasibility tolerance (HiGHS: 1e-7 unless the user
+    sets it; ``NoiseFloors.tolerance``) in the problem it solves.  That is not in tonnes: FlexTool scales the rows and the
+    columns, HiGHS too, so that a coefficient and a flow are of size one there.  In tonnes it is the tolerance times what
+    one such flow emits in one step.  The gross tonnes add up all those flows, so tolerance · gross is not less; the net
+    tonnes would not do, since emissions and removal can cancel out.  Seen: at most 2.5e-9 of the gross tonnes, in systems
+    of 1 MW to 600 GW, with and without crossover.
+
+    It cannot hide a real debt: at the tolerance of HiGHS it is 1 kg of 10 000 t burned or removed, in a small system as in
+    a large one."""
+    from polar_high.autoscale._precedence import HIGHS_DEFAULT_FEASIBILITY_TOLERANCE
+
+    floors = getattr(sol, "flextool_noise_floors", None)
+    return (floors.tolerance if floors is not None else HIGHS_DEFAULT_FEASIBILITY_TOLERANCE) * gross
+
+
 def co2_realized_increment(flex_data, sol, *, work_folder: Path,
                            provider: "object | None" = None) -> "pl.DataFrame | None":
-    """The CO2 the solve realized, ``[group, period, value, represented]`` per CO2-capped group and period: its part of
-    the run's realized CO2 total (``solve._realized_timeline``, quantity ``co2``); None without a capped group or a
-    realized tonne.
+    """The CO2 the solve realized: the first frame of :func:`co2_realized`."""
+    return co2_realized(flex_data, sol, work_folder=work_folder, provider=provider)[0]
+
+
+def co2_realized(flex_data, sol, *, work_folder: Path, provider: "object | None" = None
+                 ) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
+    """``(the CO2 the solve realized, its rounding)``, each ``[group, period, value, represented]`` per CO2-capped group and
+    period: the solve's part of the run's realized totals ``co2`` and ``co2_rounding`` (``solve._realized_timeline``); None
+    without a capped group or a realized tonne.  The rounding is what the solver's tolerance leaves open in the tonnes
+    (:func:`rounding_of`); it adds up over the solves, as each can end that much above what the one before it left.
 
     ``value`` is the physical tonnes (co2_max_period's carry, divided by the period share there).  ``represented``
     is the same tonnes in co2_max_total's units: each realized step's tonnes × ``years_represented[d] /
@@ -115,23 +141,25 @@ def co2_realized_increment(flex_data, sol, *, work_folder: Path,
     """
     co2_groups = _read_co2_capped_groups(work_folder, provider=provider)
     if not co2_groups:
-        return None
+        return None, None
     cn_co2 = _read_commodity_node_co2(work_folder, provider=provider)
     if cn_co2.height == 0:
-        return None
+        return None, None
     realized = _set_frame(getattr(flex_data, "realized_dispatch", None), "period", "step")
     if realized.height == 0:
-        return None
+        return None, None
     realized_dt = (realized
         .select(alias_to_axis("period", "d"), alias_to_axis("step", "t"))
         .unique())
     contrib = _contributions(flex_data, sol, co2_groups, cn_co2, realized_dt)
     if contrib.height == 0:
-        return None
-    attributed = (contrib.group_by(["g", "period"])
-                  .agg(pl.col("contribution").sum().alias("value"))
-                  .pipe(rename_to_axis, {"g": "group"}))
-    return with_represented(attributed, flex_data).sort(["group", "period"])
+        return None, None
+
+    def per_period(tonnes: pl.Expr) -> pl.DataFrame:
+        attributed = contrib.group_by(["g", "period"]).agg(tonnes.sum().alias("value")).pipe(rename_to_axis, {"g": "group"})
+        return with_represented(attributed, flex_data).sort(["group", "period"])
+
+    return per_period(pl.col("contribution")), per_period(rounding_of(sol, pl.col("contribution").abs()))
 
 
 def _empty_contributions() -> pl.DataFrame:
@@ -208,6 +236,8 @@ def with_represented(realized: pl.DataFrame, flex_data, value: str = "value") ->
 
 __all__ = [
     "co2_contributions",
+    "co2_realized",
     "co2_realized_increment",
+    "rounding_of",
     "with_represented",
 ]

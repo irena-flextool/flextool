@@ -149,9 +149,12 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
   could deliver 50.  A profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways
   at once could avoid it.
-- **`co2_max_total` no longer stops a roll when the rolls before it have used up the cap** (releases 4.2.0 to 4.8.1: "infeasible").
-  It happened in large systems, where the rounding of the solver left a limit just below 0 tonnes, and in a rolling solve that
-  goes on over a period which it does not realize: its last rolls look less far ahead and got a limit below 0.
+- **`co2_max_total` and `co2_max_period` no longer stop a roll when the rolls before it have used up the cap** (releases 4.2.0 to
+  4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0 tonnes, or asked for a trifle
+  more CO2 removal than a roll below a plan (`co2_max_nested_method` *cap_from_upper_level*) is able to do: in systems of some
+  GW, mostly with removal.  Such a limit is now looser by 1e-7 of the tonnes emitted and removed.  With `co2_max_total` it also
+  happened in a rolling solve that goes on over a period which it does not realize: its last rolls look less far ahead and
+  got a limit below 0.
 - A run that ends above `co2_max_total` says so in the log (W-0655), with the tonnes: a cap for net removal when nobody solved
   the last part of it.
 - **A fee ladder in `fee_above_co2_max_total` works.**  In releases 4.8.0 and 4.8.1 a ladder there, which the

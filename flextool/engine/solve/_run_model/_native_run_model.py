@@ -1614,7 +1614,7 @@ def native_run_model(state, solver) -> int:
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
     if _with_total:
         report_exceeded_totals(
-            realized_timeline.total("co2"), list(_run_solve_periods.values()), run_calendar,
+            realized_timeline.total("co2"), realized_timeline.total("co2_rounding"), list(_run_solve_periods.values()), run_calendar,
             getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
 
     if len(state.solve.model_solve) > 1:

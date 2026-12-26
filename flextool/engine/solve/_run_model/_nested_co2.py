@@ -20,8 +20,8 @@ emitted there is in R_rep,U.
 E is what may be emitted up to the end of D (below a cap for net removal E(h) is the share of the time reached).  U can plan to
 emit more before, because it removes CO2 later.  S may do that as far as it realizes the removal itself: z is the end of its
 last hour, and a removal that U plans before z for a period that another solve realizes is left out of Pl_tot(z).  With
-each total go ``realized`` = max(Q_tot, E(h)), for the row over the hours that S realizes itself, and ``above``, the tonnes of
-U's plan above the cap.
+each total go ``realized`` = max(Q_tot, E(h)), for the row over the hours that S realizes itself, ``above``, the tonnes of
+U's plan above the cap, and ``rounding``, what the solver's tolerance leaves open in the plan.
 
 The rows written here
 (``solve_data/co2_plan_quota``) replace the hours share of the rows ``co2_max_period`` / ``co2_max_total``
@@ -36,7 +36,7 @@ from flextool.engine.preprocess.flex_data._handoff_co2 import capped_plan_groups
 from flextool.engine.solve._run_model._nested_storage import _plan_level, _upper_steps
 
 _QUOTA_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "value": pl.Float64, "total": pl.Boolean, "realized": pl.Float64,
-                 "above": pl.Float64}
+                 "above": pl.Float64, "rounding": pl.Float64}
 
 
 def _put(provider, rows: list) -> None:
@@ -84,7 +84,7 @@ def _hours_points(upper: list, period: str, time_index) -> "tuple[dict, float]":
 def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str | None",
                    parent_complete: "str | None", parent_handoff, active_time_lists: dict,
                    complete_active_time_list: dict, period_branch: list, time_index, provider, warned: set, own_steps: dict) -> None:
-    """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total, realized, above]``, module docstring) for the sub-solve ``solve``:
+    """Put ``solve_data/co2_plan_quota`` (``[group, period, value, total, realized, above, rounding]``, module docstring) for the sub-solve ``solve``:
     (*own_steps* ``{period: [steps]}``: what all its rolls realize): a row per (group, period of the roll) with a plan, and with ``total`` true one per total (at the end of ``period``) of a
     group of a total cap with a plan for every period of the solve; header-only when none.  Warns W-0650 once per (group, rolling solve)
     for the periods without a plan; raises when U's plan cannot serve the solve (:func:`_check_span`, a stochastic U without
@@ -150,13 +150,15 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                           f"of solve '{parent_complete}'.")
 
     unused_per: dict[tuple[str, str], float] = {}
+    rounding_per: dict[tuple[str, str], float] = {}
     counted: dict[str, list[tuple[int, str, float, float]]] = {}   # per group (position, period, weight, years)
-    totals: dict[str, list[tuple]] = {}   # per group (position, period, unused, carried, at_end, above)
+    totals: dict[str, list[tuple]] = {}   # per group (position, period, unused, carried, at_end, above, rounding)
     if allowance is not None and allowance.height > 0:
-        for g, d, unused, carried, w, y, total, position, at_end, above in allowance.iter_rows():
+        for g, d, unused, carried, w, y, total, position, at_end, above, rounding in allowance.iter_rows():
             if total:
-                totals.setdefault(g, []).append((position, d, unused, carried, at_end, above))
+                totals.setdefault(g, []).append((position, d, unused, carried, at_end, above, rounding))
                 continue
+            rounding_per[(g, d)] = rounding
             if unused is not None:
                 unused_per[(g, d)] = unused
             if w is not None and position is not None:
@@ -208,9 +210,9 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             a = anchor.get(d, d)
             if has_plan(g, a):
                 level, share = reached(g, a, at)
-                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, None))
+                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share, False, None, None, rounding_per.get((g, a), 0.0)))
     for g in sorted(total_groups):
-        for end, last, unused, carried, at_end, above in totals.get(g, ()) if g not in missing else ():
+        for end, last, unused, carried, at_end, above, rounding in totals.get(g, ()) if g not in missing else ():
             def planned_up_to(level_of) -> tuple[float, float]:
                 """``(Pl_tot, E)`` where the plan has reached ``level_of(period) = (Pl, f)``."""
                 total, years_reached, years_all = carried, 0.0, 0.0
@@ -229,10 +231,10 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
                 return (max(level, 0.0) if others else level), share
 
             limit, most = planned_up_to(lambda d: reached(g, d, latest.get(d)))
-            if limit > most + 1e-9 * max(abs(most), abs(carried)):   # not for a rounding
+            if limit > most + rounding:
                 planned_end, most_end = planned_up_to(when_done) if own_ends else (math.inf, most)
                 limit = max(limit - max(0.0, planned_end - most_end), most)
-            rows.append((g, last, limit, True, max(limit, most), above))
+            rows.append((g, last, limit, True, max(limit, most), above, rounding))
     _put(provider, rows)
 
 

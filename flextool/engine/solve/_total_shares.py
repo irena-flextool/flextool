@@ -208,12 +208,12 @@ def report_divided_totals(period_hours: Mapping[str, Mapping[str, PeriodHours]],
                                   details={name: every + different for name, every in details.items()})
 
 
-def report_exceeded_totals(emitted: "pl.DataFrame | None", solves: Sequence[Sequence[str]], run_calendar: pl.DataFrame, provider,
-                           source) -> None:
+def report_exceeded_totals(emitted: "pl.DataFrame | None", rounding: "pl.DataFrame | None", solves: Sequence[Sequence[str]],
+                           run_calendar: pl.DataFrame, provider, source) -> None:
     """The warning W-0655 after the last solve, for a group without a compliance fee that is above a ``co2_max_total``.  Each
     solve keeps to what is left of the cap, so this is for a cap for net removal whose last part nobody solved, and for
-    emissions given from outside the run.  *emitted*: the running total ``co2`` (``_realized_timeline.TOTALS``); *source*: the
-    input reader; the other arguments: :func:`report_divided_totals`."""
+    emissions given from outside the run.  *emitted*, *rounding*: the running totals ``co2`` and ``co2_rounding``
+    (``_realized_timeline.TOTALS``); *source*: the input reader; the other arguments: :func:`report_divided_totals`."""
     from flextool import run_warnings
     from flextool.engine.input._param_shapes import resolve_ladder_param
     from flextool.engine.preprocess.params._run_calendar import run_calendar_from_frame
@@ -224,17 +224,20 @@ def report_exceeded_totals(emitted: "pl.DataFrame | None", solves: Sequence[Sequ
     held = {period for periods in solves for period in periods}
     fee, ladders = resolve_ladder_param(source, "group", "fee_above_co2_max_total") if source is not None else (None, ())
     priced = {g for of in (fee, *ladders) if of is not None and of.frame is not None for g in of.frame[of.entity_dim_columns[0]].cast(pl.Utf8)}
-    tonnes = {(g, d): value for g, d, value in emitted.select(pl.col("group", "period").cast(pl.Utf8), "represented").iter_rows()}
+    tonnes, left_open = ({} if frame is None else
+                         {(g, d): value for g, d, value in frame.select(pl.col("group", "period").cast(pl.Utf8), "represented").iter_rows()}
+                         for frame in (emitted, rounding))
     for group, (totals, listed) in _limited_groups(provider).items():
         order = period_order([period for period in calendar.years_represented if period in held], solves, listed)
         for period, _tier, limit in totals.iter_rows():
             last = period or order[-1]
             if group in priced or last not in order:
                 continue
-            used = [tonnes.get((group, p)) or 0.0 for p in order[:order.index(last) + 1]]
-            # Ten times the rounding of the solver that the rows of the cap leave out of account (core._co2.co2_total_limits).
-            if sum(used) - limit > 10.0 * max(1.0, 1e-7 * max(abs(limit), sum(map(abs, used)))):
-                run_warnings.warn_grouped("W-0655", [group], tonnes=_tonnes(sum(used)), period=last, limit=_tonnes(limit))
+            used, off = (sum(of.get((group, p)) or 0.0 for p in order[:order.index(last) + 1]) for of in (tonnes, left_open))
+            # The rows of the cap are looser by the rounding of the solvers (core._co2.co2_total_limits).  Below an upper solve
+            # that of its plan comes on top, and the last solve adds its own: ten times is still 1e-6 of the gross tonnes.
+            if used - limit > 10.0 * off:
+                run_warnings.warn_grouped("W-0655", [group], tonnes=_tonnes(used), period=last, limit=_tonnes(limit))
 
 
 def _tonnes(value: float) -> str:

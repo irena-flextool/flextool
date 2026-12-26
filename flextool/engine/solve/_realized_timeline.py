@@ -104,6 +104,8 @@ TOTALS: dict[str, TotalSpec] = {
     "co2": TotalSpec(keys=("group",), sums=("value", "represented")),
     # the represented tonnes again, per solve instance: what its own earlier rolls emitted
     "own_co2": TotalSpec(keys=("group",), sums=("represented",), scoped=True),
+    # what the solvers' tolerance leaves open in them (_co2_accumulators.co2_realized), in the same two units
+    "co2_rounding": TotalSpec(keys=("group",), sums=("value", "represented")),
     # MWh bought per finite ladder tier, and the same MWh × years_represented / period_share of the realizing solve
     "commodity": TotalSpec(keys=("commodity", "tier"), sums=("p_ladder_cum_realized_mwh", "represented")),
     # simulated hours

@@ -430,8 +430,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             kept = (None if g_co2_max_total is None else startup["startup_from_co2_capped_total"].join(
                 g_co2_max_total.select(pl.col("g").cast(pl.Utf8)).unique(), on="g", how="semi"))
             startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
-        co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_own_realized_rep = load_co2_rolling_carry(provider)
-        co2_plan_quota_period, co2_plan_quota_total, co2_plan_quota_realized, co2_plan_above_total = load_co2_plan_quota(provider)
+        co2_carry = {**load_co2_rolling_carry(provider), **load_co2_plan_quota(provider)}
 
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
@@ -607,14 +606,18 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flow_from_co2_capped_total_noEff = flow_co2_cap_total_noEff,
             flow_to_co2_capped_total = flow_co2_cap_total_rem,
             p_co2_max_total = co2_max_total_p,
-            p_co2_f_d_k = co2_f_d_k,
-            p_co2_cum_realized_tonnes = co2_cum_realized,
-            p_co2_cum_realized_represented = co2_cum_realized_rep,
-            p_co2_own_realized_represented = co2_own_realized_rep,
-            p_co2_plan_quota_period = co2_plan_quota_period,
-            p_co2_plan_quota_total = co2_plan_quota_total,
-            p_co2_plan_quota_realized = co2_plan_quota_realized,
-            p_co2_plan_above_total = co2_plan_above_total,
+            p_co2_f_d_k = co2_carry.get("p_co2_f_d_k"),
+            p_co2_cum_realized_tonnes = co2_carry.get("p_co2_cum_realized_tonnes"),
+            p_co2_cum_realized_represented = co2_carry.get("p_co2_cum_realized_represented"),
+            p_co2_own_realized_represented = co2_carry.get("p_co2_own_realized_represented"),
+            p_co2_cum_rounding_tonnes = co2_carry.get("p_co2_cum_rounding_tonnes"),
+            p_co2_cum_rounding_represented = co2_carry.get("p_co2_cum_rounding_represented"),
+            p_co2_plan_quota_period = co2_carry.get("p_co2_plan_quota_period"),
+            p_co2_plan_rounding_period = co2_carry.get("p_co2_plan_rounding_period"),
+            p_co2_plan_quota_total = co2_carry.get("p_co2_plan_quota_total"),
+            p_co2_plan_quota_realized = co2_carry.get("p_co2_plan_quota_realized"),
+            p_co2_plan_above_total = co2_carry.get("p_co2_plan_above_total"),
+            p_co2_plan_rounding_total = co2_carry.get("p_co2_plan_rounding_total"),
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
             user_constraint_realized = _uc_carry.load_user_constraint_carry(provider),
 

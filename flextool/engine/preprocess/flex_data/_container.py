@@ -177,6 +177,10 @@ class FlexData:
     p_co2_cum_realized_represented: Param | None = None  # (g, d)
     # The part of them that the earlier rolls of this solve instance realized: co2_max_total keeps a solve to its own debt.
     p_co2_own_realized_represented: Param | None = None  # (g, d)
+    # What the solvers' tolerance leaves open in the realized tonnes, in the same two units (_co2_accumulators.rounding_of):
+    # a right side that asks for removal is that much looser.
+    p_co2_cum_rounding_tonnes: Param | None = None  # (g, d)
+    p_co2_cum_rounding_represented: Param | None = None  # (g, d)
     # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method
     # cap_from_upper_level; _co2_carry.load_co2_plan_quota): tonnes per (g, d) replacing co2_max_period·f_d_k·share,
     # represented tonnes per (g, d), the total up to the end of d, replacing the part of co2_max_total that belongs to the
@@ -187,6 +191,9 @@ class FlexData:
     p_co2_plan_quota_realized: Param | None = None   # (g, d)
     # Tonnes of that plan above co2_max_total, in the unit of the fee ladder: the tiers that the plan has used.
     p_co2_plan_above_total: Param | None = None   # (g, d)
+    # What the solver's tolerance leaves open in the plan: tonnes, represented tonnes up to the end of d.
+    p_co2_plan_rounding_period: Param | None = None  # (g, d)
+    p_co2_plan_rounding_total: Param | None = None   # (g, d)
     flowgroup_realized: pl.DataFrame | None = None  # (g, d) realized flow-group history, _flowgroup_accumulators
 
     # ─── Indirect-conversion (CHP) ────────────────────────────────────────
