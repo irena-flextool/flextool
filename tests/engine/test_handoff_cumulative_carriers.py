@@ -66,9 +66,6 @@ def _fixture(scenario_run):
     """Solve ``coal_ladder_cumulative`` once and return
     ``(sol, increments, run, data, provider)``.
 
-    The same scenario is used by ``test_flex_commodity_ladder_cumulative``
-    for objective-level parity; here we focus on the carrier extraction.
-
     The production call pair: the FlexData is rebuilt with the step's
     provider (a clone, so the session-cached provider is never touched) and
     the realized parts are measured from the same provider and FlexData, as
