@@ -1,17 +1,20 @@
-"""Steps whose old meaning came from the scenario ranking keep it per scenario: v36 (``max/min_capacity_coefficient``
-from ``flow_coefficient``), v38 (``node_type`` from ``has_balance`` / ``has_storage``), v50 (``new_stepduration`` from
-the timeset to the solve), v56 (the solver settings folded into ``solver_arguments``; the floor of
-``unit__node__profile.profile_method`` and ``is_enabled``), v58 (``flowGroup.flow_aggregator``), v65
-(``capacity_margin_method``), v88 (``separate_dispatch`` → market design), v89 (``invest_forced``).
+"""Stored values reach the current version with the meaning they had.
 
-One database: the bundled v25 template migrated step by step; at 31 (v36's, v38's and v50's, the v3.23 stamp), 49
-(v58's), 55 (v56's, the 4.0.0a2-a4 stamp), 56 (v65's), 84 (v88's, the 4.7.x stamp) and 88 (v89's, 4.8.0) the seeds of
-``_scenario_seeds.py`` are added (each at a version before its step; ``lo`` overridden by ``hi``; scenarios S_over =
-[lo, hi] and S_lo = [lo], no ``Base``), then it is migrated on to the current version.  A value is read per scenario
-as FlexTool reads it: the highest-ranked alternative of the scenario with a row (the scenario's alternatives as the
-database has them, with the floors the steps add), else the definition default.
+* The steps that move, rename or convert a value: v25, 28, 37, 41, 42, 55, 56, 58, 62, 66, 70, 75, 77, 81-85
+  (:data:`VALUES_AT_HEAD`, with the derivation of each value).
+* The steps whose old meaning came from the scenario ranking keep it per scenario: v36 (``max/min_capacity_coefficient``
+  from ``flow_coefficient``), v38 (``node_type`` from ``has_balance`` / ``has_storage``), v50 (``new_stepduration`` from
+  the timeset to the solve), v56 (the solver settings folded into ``solver_arguments``; the floor of
+  ``unit__node__profile.profile_method`` and ``is_enabled``), v58 (``flowGroup.flow_aggregator``), v65
+  (``capacity_margin_method``), v88 (``separate_dispatch`` → market design), v89 (``invest_forced``).
 
-Expected, by hand from the seeds and the old rules:
+One database: the bundled v2 template (no data version, the oldest) migrated step by step; at the versions of
+:data:`SEEDED_AT` the seeds of ``_scenario_seeds.py`` are added (each at a version before its step; ``lo`` overridden by
+``hi``; scenarios S_over = [lo, hi] and S_lo = [lo], no ``Base``), then it is migrated on to the current version.  A
+value is read per scenario as FlexTool reads it: the highest-ranked alternative of the scenario with a row (the
+scenario's alternatives as the database has them, with the floors the steps add), else the definition default.
+
+Expected of the steps that follow the ranking, by hand from the seeds and the old rules:
 
 * v36 (before: ``coefficient`` u_cap → n_cap_out S_over 1, S_lo 2; n_cap_in → u_cap S_over 1, S_lo 0.5; the old
   formulas: output max = min = coefficient, input max = 1 / coefficient, min = coefficient; 1 = the defaults): at 38
@@ -53,6 +56,7 @@ Expected, by hand from the seeds and the old rules:
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 from pathlib import Path
 
@@ -69,10 +73,67 @@ from tests.update_flextool._rerun import TEMPLATES, already_applied_records, cop
 from tests.update_flextool._scenario_seeds import HI, LO, SCENARIOS, add_scenario_seeds
 
 
-#: ``{data version: the steps whose seeds are added there}``: v36's, v38's and v50's at the v3.23 stamp, v58's at
-#: the v3.28 stamp, v56's at the 4.0.0a2-a4 stamp, v65's at the 4.0.0a5-b4 stamp, the 4.7.x stamp, the 4.8.0 stamp;
-#: at 38, 57 and 64 nothing (the copy gives a step's result or its input as the step meets it).
-SEEDED_AT = {31: [36, 38, 50], 38: [], 49: [58], 55: [56], 56: [65], 57: [], 64: [], 84: [88], 88: [89]}
+#: ``{data version: the steps whose seeds are added there}``: 31 is the v3.23 stamp, 49 v3.28's, 55 that of 4.0.0a2-a4,
+#: 56 that of 4.0.0a5-b4, 84 that of 4.7.x, 88 that of 4.8.0; at 57, 64 and 75 nothing (the copy gives a step's result
+#: or its input as the step meets it).
+SEEDED_AT = {24: [25, 28], 31: [36, 38, 41, 42, 50, 77, 83], 38: [55, 81], 49: [58], 55: [56], 56: [65], 57: [],
+             61: [62], 64: [], 65: [66], 74: [75, 84], 75: [], 84: [88], 88: [89]}
+
+
+def _periods(**values) -> Map:
+    return Map(list(values), list(values.values()), index_name="period")
+
+
+#: ``{step: {(class, parameter, entity): {alternative: value}}}``: every row of the entity at the current version (at
+#: 75 for v75, whose names v84 removes), by hand from the seeds and the rule of the step.
+VALUES_AT_HEAD = {
+    # The timeset takes the name of the timeline it was related to; block_duration is now timeset_duration.
+    "v25": {("timeset", "timeline", "ts_old"): {LO: "tl_old"},
+            ("timeset", "timeset_duration", "ts_old"): {LO: Map(["t0001"], [24.0], index_name="timestep")}},
+    # Names only, twice for the model's (v28 to inflation_*, v82 back, the rate to social_discount_rate).
+    "v28_v82": {("model", "social_discount_rate", "m_rate"): {LO: 0.03},
+                ("model", "discount_offset_investment", "m_rate"): {LO: 0.75, HI: 0.5},
+                ("model", "discount_offset_operations", "m_rate"): {LO: 0.25},
+                ("unit", "discount_rate", "u_rate"): {LO: 0.08, HI: 0.06}},
+    # The coefficient of an output now multiplies the flow instead of dividing it: 1 / 2 and 1 / 1; an input keeps 0.5
+    # and 1.  v70: v36's maxima of the input (1 / 0.5, 1 / 1) are its input_share_max, the old minima are deleted; the
+    # output keeps its maxima (2, 1) and loses the minimum outside [0, 1] (2).
+    "v37_v70": {("unit__outputNode", "conversion_flow_coeff", "u_cap/n_cap_out"): {LO: 0.5, HI: 1.0},
+                ("unit__inputNode", "conversion_flow_coeff", "u_cap/n_cap_in"): {LO: 0.5, HI: 1.0},
+                ("unit__inputNode", "input_share_max", "u_cap/n_cap_in"): {LO: 2.0, HI: 1.0},
+                ("unit__inputNode", "input_share_min", "u_cap/n_cap_in"): {},
+                ("unit__outputNode", "capacity_max_coeff", "u_cap/n_cap_out"): {LO: 2.0, HI: 1.0},
+                ("unit__outputNode", "capacity_min_coeff", "u_cap/n_cap_out"): {HI: 1.0}},
+    # The misspelt name's value moves where the right name has none (lo); the right name's 0.9 stays (hi).  v85: the
+    # storage node is a storage.
+    "v41": {("storage", "storage_state_end", "n_end"): {LO: 0.4, HI: 0.9}},
+    # output_results: the indicators of the members the group has.  v58 combines a flow group's two flags: both in
+    # S_over, the indicators alone in S_lo.
+    "v42": {("group", "print_indicators", "g_out_nodes"): {LO: "yes"},
+            ("group", "print_dispatch", "g_out_nodes"): {HI: "yes"},
+            ("flowGroup", "flow_aggregator", "g_out_flows"): {LO: "standalone_aggregator_only", HI: "both"}},
+    "v55": {("storage", "storage_binding_method", "n_bind"): {
+                LO: "bind_within_timeblock", HI: "bind_within_solve_blended_weights"},
+            ("storage", "storage_binding_method", "n_bind_model"): {LO: "bind_within_solve"}},
+    "v56": {("group", "co2_method", "g_co2"): {LO: "price", HI: "none"}},
+    "v58": {("flowGroup", "max_instant_flow", "g_flow_pair"): {LO: 100.0, HI: 80.0}},
+    "v62": {("solve", "decomposition", "s_regions"): {LO: "benders", HI: "none"},
+            ("group", "decomposition_method", "g_region"): {LO: "benders_regional"}},
+    "v66": {("node", "energy_margin_multiplier", "n_margin"): {LO: 1.1, HI: 1.25}},
+    "v75": {("solve", "shared_operation_periods", "s_shared"): {LO: Array(["p1"])},
+            ("solve", "shared_invest_periods", "s_shared"): {HI: Array(["p1", "p2"])}},
+    "v77": {("group", "invest_method", "g_invest"): {LO: "invest_total", HI: "not_active"}},
+    "v81": {("unit", "lifetime_technical", "u_life"): {LO: _periods(p1=20.0, p2=25.0), HI: 30.0},
+            ("unit", "net_salvage_value", "u_life"): {LO: 50.0, HI: _periods(p1=40.0, p2=45.0)},
+            ("unit", "lifetime_method", "u_life"): {LO: "no_reinvestment"}},
+    # binary is integer (v83 by way of integer_fix_in_uc, v88).  The unit is online in both scenarios and has both
+    # times: the method is written beside the startup_method that each scenario reads.
+    "v83": {("unit", "startup_method", "u_start"): {LO: "integer", HI: "linear"},
+            ("unit", "minimum_time_method", "u_start"): {LO: "both", HI: "both"}},
+    # On an investment solve with branches: recourse is after the reveal period, any other member operations only.
+    "v84": {("solve", "invest_solve_branching_method", "s_recourse"): {
+                LO: "investments_after_reveal_period", HI: "operations_only"}},
+}
 
 
 def _migrate(path: Path, up_to: int | None = None) -> str:
@@ -89,7 +150,7 @@ def chain(tmp_path_factory) -> dict:
     folder = tmp_path_factory.mktemp("scenario_ranked")
     path = folder / "db.sqlite"
     with contextlib.redirect_stdout(io.StringIO()):
-        initialize_database(str(TEMPLATES / "flextool_template_v25.json"), str(path))
+        initialize_database(str(TEMPLATES / "flextool_template_v2.json"), str(path))
     out: dict = {}
     printed = []
     for version in SEEDED_AT:
@@ -103,20 +164,33 @@ def chain(tmp_path_factory) -> dict:
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def _content(path: Path) -> dict:
+    """What the readers below need of the database file *path*, read once: nothing changes a file of the chain."""
+    with open_database_mapping(url_of(path)) as db:
+        out: dict = {"values": {}, "active": {}, "ranking": {}}
+        for pv in db.get_items("parameter_value"):
+            out["values"].setdefault((pv["entity_class_name"], pv["parameter_definition_name"]), {})[
+                "/".join(pv["entity_byname"]), pv["alternative_name"]] = pv["parsed_value"]
+        for ea in db.get_items("entity_alternative"):
+            out["active"].setdefault((ea["entity_class_name"], tuple(ea["entity_byname"])), {})[
+                ea["alternative_name"]] = ea["active"]
+        for sa in sorted(db.get_items("scenario_alternative"), key=lambda sa: sa["rank"]):
+            out["ranking"].setdefault(sa["scenario_name"], []).append(sa["alternative_name"])
+        out["defaults"] = {(d["entity_class_name"], d["name"]): d["parsed_value"]
+                           for d in db.get_items("parameter_definition")}
+        out["active_by_default"] = {c["name"]: c["active_by_default"] for c in db.get_items("entity_class")}
+        return out
+
+
 def _rows(path: Path, cls: str, name: str) -> dict:
     """``{(entity name, alternative): parsed value}`` of *cls*.*name*."""
-    with open_database_mapping(url_of(path)) as db:
-        if not db.get_item("parameter_definition", entity_class_name=cls, name=name):
-            return {}
-        return {("/".join(pv["entity_byname"]), pv["alternative_name"]): pv["parsed_value"]
-                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)}
+    return _content(path)["values"].get((cls, name), {})
 
 
 def _ranking(path: Path, scenario: str) -> list[str]:
     """The alternatives of *scenario* in the database, lowest rank first (with the floors the steps add)."""
-    with open_database_mapping(url_of(path)) as db:
-        return [sa["alternative_name"] for sa in sorted(db.find_scenario_alternatives(scenario_name=scenario),
-                                                        key=lambda sa: sa["rank"])]
+    return _content(path)["ranking"][scenario]
 
 
 def _read(path: Path, cls: str, entity: str, name: str, scenario: str):
@@ -126,26 +200,29 @@ def _read(path: Path, cls: str, entity: str, name: str, scenario: str):
     for alternative in reversed(_ranking(path, scenario)):
         if alternative in rows:
             return rows[alternative]
-    with open_database_mapping(url_of(path)) as db:
-        return db.get_item("parameter_definition", entity_class_name=cls, name=name)["parsed_value"]
+    return _content(path)["defaults"][cls, name]
 
 
 def _active(path: Path, cls: str, byname: tuple, scenario: str) -> bool:
     """Whether *scenario* has the entity *byname* of *cls* on: its highest-ranked entity alternative, else the
     class's ``active_by_default``."""
-    with open_database_mapping(url_of(path)) as db:
-        rows = {ea["alternative_name"]: ea["active"] for ea in db.find_entity_alternatives(
-            entity_class_name=cls, entity_byname=byname)}
-        by_default = db.get_item("entity_class", name=cls)["active_by_default"]
+    rows = _content(path)["active"].get((cls, byname), {})
     for alternative in reversed(_ranking(path, scenario)):
         if alternative in rows:
             return rows[alternative]
-    return by_default
+    return _content(path)["active_by_default"][cls]
 
 
 def _entity_rows(path: Path, cls: str, name: str, entity: str) -> dict:
     """``{alternative: parsed value}`` of *entity* (its names joined by ``/``)."""
     return {alt: v for (e, alt), v in _rows(path, cls, name).items() if e == entity}
+
+
+@pytest.mark.parametrize("step", list(VALUES_AT_HEAD))
+def test_an_old_value_reaches_the_current_version(chain, step) -> None:
+    path = chain[75] if step == "v75" else chain["head"]
+    assert {(cls, name, entity): _entity_rows(path, cls, name, entity)
+            for cls, name, entity in VALUES_AT_HEAD[step]} == VALUES_AT_HEAD[step]
 
 
 def test_v36_an_explicit_one_keeps_the_default_capacity_coefficients(chain) -> None:
