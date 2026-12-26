@@ -38,12 +38,12 @@ def _percent(share: float) -> str:
 
 
 def report_one_quantity_ladders(views: Mapping[Instance, set[str]], run_calendar: pl.DataFrame,
-                         years_represented: Mapping[str, Iterable[tuple[str, float]]], provider) -> None:
+                                years_represented: Mapping[str, Iterable[tuple[str, float]]], provider) -> None:
     """For the commodities on a cumulative ladder with one quantity: the notice of the changed meaning, and the warning
-    W-0408 (log only) when a solve of the run does not hold every period of it.  *views*: the periods each solve instance sees
-    (``_co2_total_scope.solve_period_views``; the instances of one solve are counted together); *run_calendar*:
-    ``_run_calendar.build_run_calendar``; *years_represented* ``{solve: [(period, years)]}`` names a period that two
-    solves give different years (the share uses the run calendar's, the first solve's)."""
+    W-0408 (log only) when a solve of the run does not hold every period of it.  *views*: the periods each solve
+    instance sees (``_co2_total_scope.solve_period_views``; the instances of one solve are counted together);
+    *run_calendar*: ``_run_calendar.build_run_calendar``; *years_represented* ``{solve: [(period, years)]}`` names a
+    period that two solves give different years (the share uses the run calendar's, the first solve's)."""
     from flextool.engine.preprocess.params._run_calendar import run_calendar_from_frame
 
     calendar = run_calendar_from_frame(run_calendar)

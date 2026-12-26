@@ -173,7 +173,7 @@ V90_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
         "[CUR/MWh; MWh] Stepped supply curve, with one total quantity per tier over all solved periods.\n"
         "- **Works only** with `price_method` `price_ladder_cumulative`.\n"
         "- A purchase counts for the **years** it represents.\n"
-        "- **Fewer periods** need a smaller quantity.\n"
+        "- Solves **share** the quantity by years, and what is unused moves on.\n"
         "- Per period, it is the total **up to its end**.\n"
         "- `inf` means no limit.\n"
         "- Index: tier, value: price and quantity, optionally under period."),
