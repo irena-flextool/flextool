@@ -1,0 +1,233 @@
+"""A flow with a *fixed* profile offers no reserve; with a fee on the profile it may, and the reserve pays the fee.
+
+*fixed* is an *upper_limit* and a *lower_limit* at once, for the flow and its reserve together
+(``profile_flow_upper_limit``, ``profile_flow_lower_limit``, ``profile_flow_*_limit_reserve``).  Before, a fixed profile held
+only the flow, so a unit of 100 MW fixed at 60 could hold 40 MW upward and 60 MW downward.
+
+The model: one step of an hour, 200 MW of demand at node w, served by *plant* (100 MW, efficiency 0.5, no cost, input from node
+x) and by a second unit at *energy* CUR/MWh.  Every requirement that nobody holds costs ``penalty_reserve`` 100 CUR/MW.  The
+expected values are derived by hand in each test, in CUR/h.
+"""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+from spinedb_api import Array, Map
+
+from flextool.engine import run_chain_from_db
+from tests.db_utils import new_db
+from tests.engine._unit_db import utf8
+
+pytestmark = pytest.mark.solver
+
+PLANT, LINE, STORE = ("unit", "plant"), ("connection", "line"), ("storage", "store")
+LINKS = {PLANT: ("reserve__upDown__unit__node", "unit__node__profile"),
+         LINE: ("reserve__upDown__connection__node", "connection__profile"),
+         STORE: ("reserve__upDown__storage", "storage__profile")}
+INF = float("inf")
+
+
+def _over(axis: str, values: dict) -> Map:
+    return Map(list(values), list(values.values()), index_name=axis)
+
+
+def _ladder(*tiers: tuple[float, float]) -> Map:
+    return _over("tier", {str(i): _over("field", {"price": p, "quantity": q}) for i, (p, q) in enumerate(tiers, 1)})
+
+
+def _system(energy: float, demand: float = 200.0) -> dict:
+    """Node w with its demand and the second unit; node x with plenty of free fuel."""
+    slack = {"node_type": "balance", "penalty_up": 3000.0}
+    return {("node", "w"): {**slack, "penalty_down": 3000.0, "inflow": -demand},
+            ("node", "x"): {**slack, "penalty_down": 0.0, "inflow": 400.0},
+            ("unit", "second"): {"existing": 1000.0}, ("unit__outputNode", ("second", "w")): {"other_operational_cost": energy}}
+
+
+def _plant(**values) -> dict:
+    return {PLANT: {"existing": 100.0, "efficiency": 0.5, **values}, ("unit__inputNode", ("plant", "x")): {},
+            ("unit__outputNode", ("plant", "w")): {}}
+
+
+def _line(method: str, first: str = "x", second: str = "w", efficiency: float = 1.0) -> dict:
+    """A line of 100 MW; node x has 60 MW to give, and more at 40 CUR/MWh."""
+    return {LINE: {"existing": 100.0, "efficiency": efficiency, "transfer_method": method},
+            ("connection__node__node", ("line", first, second)): {}, ("node", "x"): {
+                "node_type": "balance", "penalty_up": 3000.0, "penalty_down": 3000.0, "inflow": 60.0},
+            ("unit", "sender"): {"existing": 1000.0}, ("unit__outputNode", ("sender", "x")): {"other_operational_cost": 40.0}}
+
+
+def _store(method: str) -> dict:
+    """A half full storage at w: 100 MW, 1,000 MWh, 0.9 each way."""
+    return {STORE: {"storage_method": method, "number_of_existing_storages": 1.0, "unit_size_flow": 100.0,
+                    "unit_size_energy": 1000.0, "efficiency": 0.9 if method.endswith("_only") else 0.81,
+                    "storage_state_start": 0.5, "storage_start_end_method": "fix_start"},
+            ("storage__node", ("store", "w")): {}}
+
+
+def _profiles(flow: tuple, *profiles: tuple, node: str = "w", target: str | None = None) -> dict:
+    """The profiles ``(profile_method, value, fees)`` of *flow*; a unit's are at *node*, a storage's on its *target*."""
+    rows: dict = {}
+    for i, (method, value, fees) in enumerate(profiles):
+        ends = (flow[1], node, f"p{i}") if flow == PLANT else (flow[1], f"p{i}")
+        rows[("profile", f"p{i}")] = {"profile": value}
+        rows[(LINKS[flow][1], ends)] = {"profile_method": method, **fees, **({"profile_target": target} if target else {})}
+    return rows
+
+
+def _reserve(flow: tuple, products: dict[str, float], penalty: float = 100.0) -> dict:
+    """*flow* may hold the *products* ``{"up@w": MW required}``, each a reserve of its own, up to its capacity."""
+    rows: dict = {}
+    for product, need in products.items():
+        ud, node = product.split("@")
+        link = (product, ud, flow[1]) if flow == STORE else (product, ud, flow[1], node)
+        rows |= {("reserve", product): {}, ("upDown", ud): {}, ("group", f"at_{node}"): {},
+                 ("group__node", (f"at_{node}", node)): {}, (LINKS[flow][0], link): {"max_share": 1.0, "reliability": 1.0},
+                 ("reserve__upDown__group", (product, ud, f"at_{node}")): {
+                     "reserve_method": "timeseries_only", "reservation": need, "penalty_reserve": penalty}}
+    return rows
+
+
+class _Run:
+    """The model of the merged *parts* solved for *periods* of *steps* hours: ``cost`` {solve: CUR/h}, the ``held`` reserve and
+    the ``flow`` of the first step."""
+
+    def __init__(self, tmp_path, *parts: dict, steps: int = 1, periods: tuple[str, ...] = ("p1",), solves: dict | None = None):
+        names = [f"t{i}" for i in range(1, steps + 1)]
+        model: dict = {("model", "flextool"): {"solves": Array(["s"])},
+                       ("timeline", "tl"): {"timestep_duration": _over("time", {t: 1.0 for t in names})},
+                       ("timeset", "ts"): {"timeline": "tl", "timeset_duration": _over("time", {"t1": float(steps)})}}
+        for name, values in (solves or {"s": {"solve_mode": "single_solve"}}).items():
+            model[("solve", name)] = {"period_timeset": _over("period", {p: "ts" for p in periods}),
+                                      "years_represented": _over("period", {p: 1.0 for p in periods}),
+                                      "realized_periods": Array(list(periods)), **values}
+        for part in parts:
+            for key, values in part.items():
+                model[key] = {**model.get(key, {}), **values}
+        entities = sorted(model, key=lambda key: isinstance(key[1], tuple))
+        url = new_db(tmp_path / "m.sqlite", alternatives=[("a", "")], scenarios=[("s", False, "")],
+                     scenario_alternatives=[("s", "a", None)], entities=entities,
+                     entity_alternatives=[(c, (e,), "a", True) for c, e in entities if c in ("node", "unit", "connection", "storage")],
+                     parameter_values=[(c, e, p, v, "a") for (c, e), values in model.items() for p, v in values.items()])
+        self.steps = run_chain_from_db(url, "s", work_folder=tmp_path / "work", keep_solutions=True)
+        self.last = list(self.steps.values())[-1]
+        self.cost = {name: step.solution.obj * steps / 8760 for name, step in self.steps.items()}
+        size = dict(utf8(self.last.flex_data.p_unitsize.frame).select("p", "value").iter_rows())
+
+        def values(name: str) -> pl.DataFrame:
+            frame = utf8(self.last.solution.value(name)).filter(pl.col("p").str.split("|").list.first().is_in(["plant", "line", "store"]))
+            first_step = frame.select("d", "t").unique().sort("d", "t").head(1)
+            return (frame.join(first_step, on=["d", "t"], how="semi")
+                    .with_columns(pl.col("value") * pl.col("p").replace_strict(size, return_dtype=pl.Float64)))
+
+        self.held = dict(values("v_reserve").select("r", "value").iter_rows())
+        self.flow = {(source, sink): mw for source, sink, mw in values("v_flow").select("source", "sink", "value").iter_rows()}
+
+
+ALL = {"up@w": 1000.0, "down@w": 1000.0, "up@x": 1000.0, "down@x": 1000.0}
+AT_W = {"up@w": 1000.0, "down@w": 1000.0}
+ONE_VAR = "no_losses_no_variable_cost"
+
+
+@pytest.mark.parametrize("flow, parts, share, products", [
+    (PLANT, _plant(), 0.6, ALL),
+    (PLANT, _plant(startup_method="linear", min_load=0.3), 0.6, ALL),
+    (LINE, _line("unidirectional", efficiency=0.8), 0.6, ALL),
+    (LINE, _line("regular"), 0.6, ALL),
+    (LINE, _line(ONE_VAR), 0.6, ALL),
+    (LINE, _line(ONE_VAR, "w", "x"), -0.6, ALL),
+    (STORE, _store("charge_only"), 0.3, AT_W),
+    (STORE, _store("discharge_only"), 0.3, AT_W),
+    (STORE, _store("round_trip_exclusive_mip"), 0.3, AT_W)],
+    ids=["unit", "online_unit", "one_way", "regular", "lossless", "lossless_from_w", "charge_only", "discharge_only", "exclusive"])
+def test_a_fixed_flow_offers_no_reserve(tmp_path, flow, parts, share, products) -> None:
+    """No headroom in either direction, at either node.  Before, the unit held 40 up and 60 down at w (120 and 80 at x), the
+    one-way line 40, 60, 75 and 50.  An *exclusive_mip* storage that is set to discharge cannot charge instead."""
+    target = {"charge_only": "charge", "discharge_only": "discharge", "round_trip_exclusive_mip": "discharge"}.get(
+        parts.get(STORE, {}).get("storage_method"))
+    run = _Run(tmp_path, _system(20.0), parts, _profiles(flow, ("fixed", share, {}), target=target), _reserve(flow, products))
+    assert run.held == pytest.approx({product: 0.0 for product in products}, abs=1e-5)
+
+
+def test_a_storage_offers_reserve_with_its_other_flow(tmp_path) -> None:
+    """Discharge fixed at 30 MW, both ways at once allowed, the level at the end as at the start: it charges 30 / 0.9 = 33.33
+    into the storage, 37.04 at w.  Up: the charge it can stop, 37.04; down: the charge it can add, (100 − 33.33) / 0.9 = 74.07.
+    Before, 100 each: the discharge was free to change."""
+    ends = {STORE: {"storage_start_end_method": "fix_start_end", "storage_state_end": 0.5}}
+    run = _Run(tmp_path, _system(20.0), _store("round_trip_simultaneous_allowed"), ends,
+               _profiles(STORE, ("fixed", 0.3, {}), target="discharge"), _reserve(STORE, AT_W))
+    assert run.held == pytest.approx({"up@w": 30 / 0.81, "down@w": (100 - 30 / 0.9) / 0.9})
+
+
+def test_the_lower_limit_of_a_storage_that_goes_one_way_at_a_time(tmp_path) -> None:
+    """*round_trip_exclusive_mip*, discharge at least 30: it discharges 100 and can stop 70.  Before (since 4.8.0) it held 100,
+    as if it could charge while it is set to discharge."""
+    run = _Run(tmp_path, _system(20.0), _store("round_trip_exclusive_mip"),
+               _profiles(STORE, ("lower_limit", 0.3, {}), target="discharge"), _reserve(STORE, {"down@w": 1000.0}))
+    assert run.held == pytest.approx({"down@w": 70.0})
+
+
+@pytest.mark.parametrize("energy, fees, need, penalty, flow, held, cost", [
+    (20.0, {"fee_above": 35.0}, {"up@w": 10.0}, 100.0, 60.0, 10.0, 140 * 20 + 10 * 35),
+    (20.0, {"fee_above": 35.0}, {"up@w": 10.0}, 30.0, 60.0, 0.0, 140 * 20 + 10 * 30),
+    (50.0, {"fee_above": 35.0}, {"up@w": 10.0}, 100.0, 90.0, 10.0, 110 * 50 + 40 * 35),
+    (50.0, {"fee_above": _ladder((10.0, 20.0), (40.0, INF))}, {"up@w": 30.0}, 100.0, 70.0, 30.0, 130 * 50 + 20 * 10 + 20 * 40),
+    (50.0, {"fee_below": 35.0}, {"down@w": 10.0}, 100.0, 60.0, 10.0, 140 * 50 + 10 * 35),
+    (50.0, {"fee_below": 35.0}, {"up@w": 10.0}, 100.0, 50.0, 10.0, 150 * 50 + 10 * 35)],
+    ids=["above", "dearer_than_the_penalty", "flow_and_reserve_above", "ladder", "below", "up_by_producing_less"])
+def test_reserve_beyond_a_fixed_profile_pays_the_fee(tmp_path, energy, fees, need, penalty, flow, held, cost) -> None:
+    """The plant fixed at 60 MW.  One excess for the flow and its reserve: with energy at 50 it pays 35 to produce up to its 100
+    MW, 10 of them held as reserve; on a ladder of 20 MW at 10 and the rest at 40, 10 MW of flow and 30 of reserve.  With a fee
+    below only, the upward side stays hard: it holds 10 MW by producing 10 less."""
+    run = _Run(tmp_path, _system(energy), _plant(), _profiles(PLANT, ("fixed", 0.6, fees)), _reserve(PLANT, need, penalty))
+    assert run.cost["s"] == pytest.approx(cost)
+    assert run.flow == pytest.approx({("x", "w"): flow})
+    assert run.held == pytest.approx(dict.fromkeys(need, held), abs=1e-6)
+
+
+def test_one_change_of_a_lines_flow_pays_the_fee_once(tmp_path) -> None:
+    """One-way line, efficiency 0.8, fixed at 60 MW with a fee of 35: 10 MW more arrive at w (upward there) and 12.5 more leave x
+    (downward there).  140 · 20 + (75 − 60) · 40 + 10 · 35."""
+    run = _Run(tmp_path, _system(20.0), _line("unidirectional", efficiency=0.8),
+               _profiles(LINE, ("fixed", 0.6, {"fee_above": 35.0})), _reserve(LINE, {"up@w": 10.0, "down@x": 12.5}))
+    assert run.cost["s"] == pytest.approx(2800 + 600 + 350)
+    assert run.held == pytest.approx({"up@w": 10.0, "down@x": 12.5})
+
+
+def test_a_period_without_a_fee_is_hard(tmp_path) -> None:
+    """The fee starts in p2: the plant holds nothing in p1 (2,800 + 10 · 100) and pays 350 in p2 (2,800 + 350)."""
+    run = _Run(tmp_path, _system(20.0), _plant(), _profiles(PLANT, ("fixed", 0.6, {"fee_above": _over("period", {"p2": 35.0})})),
+               _reserve(PLANT, {"up@w": 10.0}), periods=("p1", "p2"))
+    held = {d: 100 * mw for d, mw in utf8(run.last.solution.value("v_reserve")).select("d", "value").iter_rows()}
+    assert held == pytest.approx({"p1": 0.0, "p2": 10.0}, abs=1e-6)
+    assert run.cost["s"] == pytest.approx(3800 + 3150)
+
+
+def test_fixed_is_both_limits_at_once(tmp_path_factory) -> None:
+    """Over three hours of changing profile and demand, with a ladder above and a fee below, a *fixed* profile gives the cost of
+    an *upper_limit* and a *lower_limit* with its values and its fee on the side that each makes hard."""
+    share = _over("time", {"t1": 0.3, "t2": 0.7, "t3": 0.5})
+    above, below = {"fee_above": _ladder((5.0, 15.0), (45.0, 20.0))}, {"fee_below": 25.0}
+    demand = {("node", "w"): {"inflow": _over("time", {"t1": -150.0, "t2": -80.0, "t3": -200.0})}}
+    costs = [_Run(tmp_path_factory.mktemp("both"), _system(30.0), demand, _plant(), _profiles(PLANT, *profiles),
+                  _reserve(PLANT, {"up@w": 30.0, "down@x": 60.0}), steps=3).cost["s"]
+             for profiles in ([("fixed", share, {**above, **below})],
+                              [("upper_limit", share, above), ("lower_limit", share, below)])]
+    assert costs[0] == pytest.approx(costs[1])
+
+
+def test_a_later_market_stage_holds_its_own_profile(tmp_path) -> None:
+    """The first stage plans in steps of two hours, at the mean of the profile, 55 MW, and fixes the flow and 10 MW of reserve;
+    the second holds the 60 and 50 MW of its hours.  It keeps the award and pays the fee: (140 · 20 + 350) and (150 · 20 +
+    350)."""
+    fixes = _over("decision_type", {"flow": "fixed", "reserve": "fixed"})
+    jump = {"rolling_solve_jump": 2.0, "rolling_solve_horizon": 2.0}
+    solves = {"s": {"solve_mode": "market_design", "market_stages": Array(["plan", "real"])},
+              "plan": {**jump, "new_stepduration": 2.0, "fixes": fixes, "period_timeset": _over("period", {"p1": "own"})},
+              "real": jump}
+    run = _Run(tmp_path, _system(20.0), _plant(), {("group", "fixed"): {}, ("group__unit", ("fixed", "plant")): {},
+                                                    ("timeset", "own"): {"timeline": "tl", "timeset_duration": _over("time", {"t1": 2.0})}},
+               _profiles(PLANT, ("fixed", _over("time", {"t1": 0.6, "t2": 0.5}), {"fee_above": 35.0})),
+               _reserve(PLANT, {"up@w": 10.0}), steps=2, solves=solves)
+    assert run.flow == pytest.approx({("x", "w"): 60.0})
+    assert run.held == pytest.approx({"up@w": 10.0})
+    assert run.cost[list(run.cost)[-1]] == pytest.approx(3150 + 3350)

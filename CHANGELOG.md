@@ -123,6 +123,14 @@ No value changes; for what changes in the results, see the first section below.
   - Lossless connections between other nodes change only with a *lower_limit* or *fixed* profile, a negative *upper_limit*, a
     profile fee, an *upper_limit* on a connection that also holds reserve, or a *fix_usage* storage (see Fixes).
 
+- **A flow with a *fixed* profile offers no reserve**: it has no headroom.  Before, a unit, connection or storage could hold
+  reserve there that would take it off its profile when used.  Other providers now hold the reserve, or it is left short at
+  `penalty_reserve`.
+  - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
+    with *upper_limit* and *lower_limit*.  The reserve price includes the fee.
+  - A storage with a fixed charge or discharge still offers reserve with its other flow.
+  - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
+
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
   *min_load_efficiency* unit burned the wrong amount of fuel when the same solve also had a *piecewise_linear* unit of a
@@ -189,7 +197,9 @@ No value changes; for what changes in the results, see the first section below.
     with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
   - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
     what is above the limit.
-  - A *fixed* profile does not limit the reserve, as before.
+- **A storage that goes one way at a time keeps the *lower_limit* of its charge or discharge when it provides reserve**
+  (`round_trip_exclusive_mip`, wrong since 4.8.0).  It counted on the other direction, which it cannot use in that step: a
+  storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
 - **`co2_max_cumulative` and `co2_max_annual` no longer stop a roll when the rolls before it have used up the cap**
   (releases 4.2.0 to 4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0
   tonnes, or asked for a trifle more CO2 removal than a roll below a plan (`co2_max_nested_method`

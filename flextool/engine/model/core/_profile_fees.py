@@ -4,7 +4,9 @@ A profile row bounds a flow (``profile_flow_*``) or a storage state (``profile_s
 in service; its ``profile_method`` makes sides hard: upper_limit above, lower_limit below, fixed both, none neither
 (``preprocess/params/_profile_fees.HARD_SIDES``).  ``fee_above`` / ``fee_below`` make a side priced:
 
-* **a hard side priced** — the existing row (with its reserve terms) gets − Σ_tier vq_above / + Σ_tier vq_below;
+* **a hard side priced** — the existing row (with its reserve terms) gets − Σ_tier vq_above / + Σ_tier vq_below: one
+  excess for the flow and its reserve, so a ladder counts them together (a *fixed* flow with reserve has the rows of both
+  limits, ``_profiles._row_arcs``);
 * **the free side of an upper_limit (lower_limit) flow row priced with one unlimited tier, the other side hard and
   unpriced** — the determined deviation (no variable, no row): the objective gets fee·(PK − net)
   (fee·(net − PK), net = the arc's flow, ``_common.net_flow``), charged on the flow without its reserve terms, so up-reserve held in the headroom counts
@@ -58,11 +60,13 @@ class _Plan:
 
     def relax_terms(self, family: str) -> dict:
         """The left-side terms a profile row of ``family`` (``profile_flow_<method>[_reserve]``,
-        ``profile_state_<method>``) gets from the fees on its hard sides; empty without such a fee."""
+        ``profile_state_<method>``) gets from the fees on its hard sides; empty without such a fee.  The flow rows of a limit
+        also hold the fixed arcs with reserve (``_profiles._row_arcs``), with the fees of the fixed profile."""
         method = next((m for m in HARD_SIDES if family.endswith(m) or family.endswith(f"{m}_reserve")), None)
+        methods = {method, "fixed"} if self.kind == "flow" else {method}
         out = {}
         for side in HARD_SIDES.get(method, ()):
-            if method in self.relaxed.get(side, ()):
+            if methods & set(self.relaxed.get(side, ())):
                 out[f"fee_{side}"] = _priced_limits.deviation(self.vars[side]) * _SIGN[side]
         return out
 

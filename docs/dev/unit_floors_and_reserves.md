@@ -381,8 +381,12 @@ where the connection has one, σ the slope and K·P the limit:
   the other.
 * A built-in storage's connection has the exact rows at both sides of its arcs (its reserve is always at its node); its
   profile rows carry no reserve.
-* A *fixed* profile has no reserve term, for units and connections alike: they may hold reserve that would take them
-  off the profile when it is used.
+* The opposite flow of a *round_trip_exclusive_mip* storage can only rise while the storage is set to that direction:
+  its K is `Ū·(1 − v_exact_forward)` (of the forward arc's row), so a storage that must discharge cannot count on charging.
+* A *fixed* profile is both limits at once, for units, connections and storages.  A fixed arc with an active reserve at
+  one of its nodes is in the rows of both (`_profiles._row_arcs`) and in no `profile_flow_fixed` row; without a fee its
+  reserve is 0.  A fee relaxes the rows by one excess for the flow and its reserve, so that a ladder counts them
+  together.
 
 The reverse flow `v_flow_back` also counts in the dynamic and n-1 requirements, their shortfall scale
 and the storage energy rows (reverse orientation of a one-variable connection to a storage node, slope 1),
