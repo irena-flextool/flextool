@@ -38,6 +38,10 @@ B.  *Shares by years.*
     7. Coal must run 1 MW in p1 (17 520 < 21 900): one solve can, ``s1`` {p1} may emit 8 760: no solution, and the message
        names the cap.
     8. One solve of p1 and p2 that rolls 2 h, alone or below an upper solve: 1/5, 2/5, all → 1, 1, 1, as before.
+    9. ``s1`` {p1, p2} realizes p1 in rolls of 1 h that look 6 h ahead, and goes on over p2.  Every roll of p1 reaches all: 1 each,
+       17 520.  The roll of all p2 has 4 380 left, 1/3.  The last one holds half of p2: 3.5 of 5 years, 15 330 − 17 520 < 0:
+       nothing, not "no solution" (as 4.8.1).  ``s2`` realizes p2, 1/3.  The same with a removal that costs 35 a tonne, more than
+       the 30 that a tonne of the cap saves, and only in the first hour of p2.
 C.  *Solves that realize the plan of another one* reach as far as that plan.  A stochastic solve of p1 and p2 with forecasts
     from its first step (realized wind 0): the realization of p1 has all, 4; ``s2`` {p2} then 1/3.  A realization solve that rolls (2 h) with its
     stochastic solve (2 h / 6 h, realized wind 0): 2, 2, then 4 380 → 1/3.  The same for the real-time stage of a market design.
@@ -284,6 +288,14 @@ def test_the_rolls_of_one_solve_share_the_cap_over_time(tmp_path, caplog, nest):
     assert (first, second, third) == (_approx({"p1": 1.0}), _approx({"p1": 1.0}), _approx({"p2": 1.0}))
     assert above == ([_approx({"p1": 4.0, "p2": THIRD})] if nest else [])
     assert lad._shared_lines(caplog) == []
+
+
+@pytest.mark.parametrize("removal", [None, (35.0, {5: 1.0})])
+def test_a_roll_that_looks_less_far_ahead_than_one_before_it_is_not_stopped(tmp_path, removal):
+    rolls = {**lad.ROLLING, "rolling_solve_jump": b64(1.0), "rolling_solve_horizon": b64(6.0), "realized_periods": b64(["p1"])}
+    *s1, s2 = _coal(_model(CAP, removal=removal, solves=[("s1", ["p1", "p2"], rolls), lad.BOTH[1]]), tmp_path)
+    assert s1 == [*(_approx({"p1": hours, "p2": THIRD}) for hours in (4.0, 3.0, 2.0, 1.0)), _approx({"p2": THIRD}), _approx({"p2": 0.0})]
+    assert s2["p2"] == pytest.approx(THIRD, abs=1e-7)
 
 
 @pytest.mark.parametrize("cap, duration, expected", [

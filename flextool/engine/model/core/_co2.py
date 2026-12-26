@@ -222,8 +222,9 @@ def co2_total_limits(d) -> TotalLimits:
     """What each ``co2_max_total`` row of this solve allows (the EQ. header of :func:`_eq_co2_max_total`), in represented
     tonnes: the part of each total that belongs to the time reached, less what is realized.
 
-    What this solve's own earlier rolls emitted is always taken off: a roll that emitted more than its part counted on a
-    removal that it planned for a later roll, and that roll must keep to the plan.  What other solves emitted is taken off
+    What this solve's own earlier rolls emitted is taken off in full: a roll that emitted more than its part counted on a
+    removal that it planned for a later roll, and that roll must keep to the plan (not a roll that looks less far ahead than
+    one before it: it may not hold the hours of the plan).  What other solves emitted is taken off
     down to 0 (with a compliance fee whose ladder ends: down to what the ladder still covers) while an earlier solve has
     looked further ahead than this one: it used more than the time reached allows, or planned to remove CO2 where this
     solve does not reach.  The first solve that reaches as far as all before it owes the rest.  A roll that follows the plan
@@ -242,7 +243,7 @@ def co2_total_limits(d) -> TotalLimits:
     counted = represented_weights(d, sorted(d.dt["d"].cast(pl.Utf8).unique()))
     found = run_totals(d, totals, order, counted, past, falling_total)
     spans = {t.key[0]: max((u.periods for u in found if u.key == t.key), key=len) for t in found}
-    years, share, passed = by_period(d, "years"), by_period(d, "reached"), by_period(d, "passed")
+    years, share, passed, receded = (by_period(d, column) for column in ("years", "reached", "passed", "receded"))
     reached = {g: stretch_shares([len(span) - 1], span, years, share)[0] for g, span in spans.items()}
     counts = {t.key for t in found if t.counted}
     plan, above = _by_group(d.p_co2_plan_quota_total), _by_group(d.p_co2_plan_above_total)
@@ -262,7 +263,7 @@ def co2_total_limits(d) -> TotalLimits:
             used_tiers = reached[g] * min(above.get(t.key, {}).get(t.last, 0.0), covered[g]) if g in ladders else 0.0
             right[t] = planned - used_tiers - realized
             continue
-        by_rolls = sum(own.get(t.key, {}).get(p, 0.0) for p in t.periods)
+        by_rolls = 0.0 if any(receded[p] for p in t.periods) else sum(own.get(t.key, {}).get(p, 0.0) for p in t.periods)
         left = t.allowed - (realized - by_rolls)
         if any(passed[p] for p in t.periods) and math.isfinite(covered.get(g, 0.0)):
             left = max(left, -reached[g] * covered.get(g, 0.0))
@@ -302,13 +303,14 @@ def _eq_co2_max_total(b: _Build) -> None:
     #   ∀ (g,D) with a finite total Q[g,D] (co2_max_total; one number stands at the last period of the run) after a period of
     #     this solve that counts (, leaf ∈ d_leaf when v_flow spans >1 leaf)
     #   w_y[d,t] = step_duration · timestep_weight / period_share[d] · years_represented[d] · weight[d]
-    #   weight[d], reached[d], passed[d] (run_periods; _period_reach.share_reached): weight 0, so no term, in a period that is
+    #   weight[d], reached[d], passed[d], receded[d] (run_periods; _period_reach.share_reached): weight 0, so no term, in a period that is
     #     finished or of which this solve holds realized hours again; reached the part of its hours that this solve and the
-    #     earlier ones have reached; passed: an earlier solve reached more of it
+    #     earlier ones have reached; passed: an earlier solve reached more of it; receded: an earlier roll of this solve did
     #   A[g,D_k] = Σ_{j ≤ k} (Q[g,D_j] − Q[g,D_{j−1}]) · F_j;  F_j = Σ_d years[d] · reached[d] / Σ_d years[d] over the periods
     #     of the run after D_{j−1} up to D_j (1 when the years add up to 0);  F[g] the same over all of them up to the last D
     #   R[g,d] = realized tonnes of d from earlier rolls / solves · years_represented[d] / period_share[d], with the share and
-    #     years of the solve that realized them (the w_y its own row gave them);  R_own: the part of this solve's own rolls
+    #     years of the solve that realized them (the w_y its own row gave them);  R_own: the part of this solve's own rolls,
+    #     0 where receded[d] for a d ≤ D
     #   left[g,D] = A[g,D] − Σ_{d ≤ D} (R − R_own)[g,d];  where passed[d] for a d ≤ D:  max(that, −F[g] · Σ_tier quantity[g,tier])
     #     (0 without a fee, no bound with an unlimited last tier)
     #   co2_max_nested_method cap_from_upper_level with a plan for every period of the solve:
@@ -328,7 +330,7 @@ def _eq_co2_max_total(b: _Build) -> None:
     # Without removal the right side is never negative: earlier solves emitted within their own, smaller part, and where one
     # looked further ahead and used more than the time reached allows, nothing is left until the share catches up (max).
     # With removal a solve can emit more than its part, counting on a removal later in its plan.  Its own rolls stay bound to
-    # that plan (R_own); another solve owes it only when it reaches as far as every solve before it, so a solve that
+    # that plan (R_own) while they look as far ahead; another solve owes it only when it reaches as far as every solve before it, so a solve that
     # does not hold the hours of the removal is not stopped, and the cap still holds in the end.  With a
     # compliance fee the priced deviation covers what is realized above the cap; it stays in the row, so the next
     # tonne falls on the right tier.

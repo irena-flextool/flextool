@@ -31,7 +31,8 @@ class PeriodHours(NamedTuple):
     part of the period that the sub-solves have reached whose plan this one realizes, 0 without such a plan;
     ``realizes``: whether the complete solve realizes a part of the period; ``again``: whether this sub-solve holds an
     hour that an earlier one realized; ``passed``: whether an earlier sub-solve has reached more of the period than this
-    one (it looked further ahead)."""
+    one (it looked further ahead); ``receded``: whether that was a roll of the same solve instance (the rolls of a solve that
+    go on over a period that it does not realize reach less of it towards its end)."""
 
     run: float
     before: float
@@ -42,11 +43,12 @@ class PeriodHours(NamedTuple):
     realizes: bool
     again: bool
     passed: bool
+    receded: bool
 
 
 #: ``solve_data/period_hours``: one row per period of the run.
 PERIOD_HOURS_SCHEMA = {"period": pl.Utf8, **dict.fromkeys(("run", "before", "window", "length", "left", "planned"), pl.Float64),
-                       **dict.fromkeys(("realizes", "again", "passed"), pl.Boolean)}
+                       **dict.fromkeys(("realizes", "again", "passed", "receded"), pl.Boolean)}
 
 
 def share_reached(hours: PeriodHours) -> tuple[float, float]:
@@ -94,11 +96,11 @@ def _realized_hours(provider) -> dict[str, float]:
 
 
 def run_periods_reached(provider, held: "Mapping[str, float] | None" = None) -> "pl.DataFrame | None":
-    """``[d, years, reached, weight, passed]``: every period that the sub-solves of the run hold, in run order, whether or not
+    """``[d, years, reached, weight, passed, receded]``: every period that the sub-solves of the run hold, in run order, whether or not
     this one holds it (a period that ``rolling_duration`` cuts off is in the run calendar only, and nobody solves it):
     the years it represents (of the first solve that holds it, ``_run_calendar``), its :func:`share_reached`, with
     the realized hours that the run carries (an ``override_provider`` may replace them), and ``passed``
-    (:class:`PeriodHours`).  A stochastic period counts once.  *held* ``{period: hours}``: how far the sub-solve has got up
+    and ``receded`` (:class:`PeriodHours`).  A stochastic period counts once.  *held* ``{period: hours}``: how far the sub-solve has got up
     to a step, in place of all that it holds and of the plan that it realizes.  None without the frames (a load outside a
     run, or a run without a limit that needs them)."""
     from flextool.engine.preprocess.params._run_calendar import read_run_calendar
@@ -114,7 +116,8 @@ def run_periods_reached(provider, held: "Mapping[str, float] | None" = None) -> 
     hours = {period: of._replace(before=before.get(period, 0.0)) for period, of in hours.items()}
     if held is not None:
         hours = {period: of._replace(window=held.get(period, 0.0), planned=0.0) for period, of in hours.items()}
-    rows = [(period, calendar.years_represented[period], *share_reached(hours[period]), hours[period].passed)
+    rows = [(period, calendar.years_represented[period], *share_reached(hours[period]), hours[period].passed,
+             hours[period].receded)
             for period in calendar.years if period in hours]
     return pl.DataFrame(rows, schema={"d": pl.Utf8, "years": pl.Float64, "reached": pl.Float64, "weight": pl.Float64,
-                                      "passed": pl.Boolean}, orient="row")
+                                      "passed": pl.Boolean, "receded": pl.Boolean}, orient="row")

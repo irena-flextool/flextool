@@ -314,7 +314,7 @@ def _toy_2node_chp_with_co2_total(d: FlexData, *,
     p_cap = Param(("g", "d"),
         pl.DataFrame({"g": ["g1"], "d": [periods[-1]], "value": [cap]}))
     run = pl.DataFrame({"d": periods}).with_columns(
-        years=pl.lit(1.0), reached=pl.lit(1.0), weight=pl.lit(1.0), passed=pl.lit(False))
+        years=pl.lit(1.0), reached=pl.lit(1.0), weight=pl.lit(1.0), passed=pl.lit(False), receded=pl.lit(False))
     p_years = Param(("d",),
         pl.DataFrame({"d": periods, "value": [1.0] * len(periods)}))
     new = dataclasses.replace(d,
