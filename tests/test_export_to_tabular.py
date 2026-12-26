@@ -17,7 +17,7 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import new_db, round_trip, stored_values
 
 MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
@@ -976,14 +976,7 @@ class TestRoundTripGenericRegressions:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import (
-            Array, Map, from_database, to_database,
-        )
-
-        out = tmp_path_factory.mktemp("generic_rt")
-        src = out / "src.sqlite"
-        new_db(src)
-        src_url = f"sqlite:///{src}"
+        from spinedb_api import Array, Map
 
         def _ladder(tiers: list[tuple[str, float, float]]) -> Map:
             # Map(tier -> Map(price/quantity)).  ``tiers`` intentionally
@@ -997,59 +990,25 @@ class TestRoundTripGenericRegressions:
                 index_name="tier",
             )
 
-        with open_database_mapping(src_url) as db:
-            db.add_alternative(name="override")
-            for ent in ("h2_a", "co2_a"):
-                db.add_entity(entity_class_name="commodity", entity_byname=(ent,))
-            for solve in ("s_main", "s_child"):
-                db.add_entity(entity_class_name="solve", entity_byname=(solve,))
-
-            def put(ec, bn, pn, alt, value):
-                v, t = to_database(value)
-                db.add_parameter_value(
-                    entity_class_name=ec, entity_byname=bn,
-                    parameter_definition_name=pn, alternative_name=alt,
-                    value=v, type=t,
-                )
-
+        folder = tmp_path_factory.mktemp("generic_rt")
+        url = new_db(folder / "src.sqlite", alternatives=["override"], entities=[
+            ("commodity", "h2_a"), ("commodity", "co2_a"), ("solve", "s_main"), ("solve", "s_child"),
+        ], parameter_values=[
             # Annual + cumulative ladders coexisting, both 2d (tier,) — the
             # shape that collided.  Tiers given out of order to test sorting.
-            put("commodity", ("h2_a",), "price_method", "base", "price_ladder_annual")
-            put("commodity", ("h2_a",), "price_ladder_annual", "base",
-                _ladder([("2", 2.0, 20.0), ("10", 10.0, 100.0), ("1", 1.0, 10.0)]))
-            put("commodity", ("co2_a",), "price_method", "base", "price_ladder_cumulative")
-            put("commodity", ("co2_a",), "price_ladder_cumulative", "base",
-                _ladder([("1", 5.0, 0.5), ("2", 9.0, float("inf"))]))
-
+            ("commodity", "h2_a", "price_method", "price_ladder_annual", "base"),
+            ("commodity", "h2_a", "price_ladder_annual",
+             _ladder([("2", 2.0, 20.0), ("10", 10.0, 100.0), ("1", 1.0, 10.0)]), "base"),
+            ("commodity", "co2_a", "price_method", "price_ladder_cumulative", "base"),
+            ("commodity", "co2_a", "price_ladder_cumulative",
+             _ladder([("1", 5.0, 0.5), ("2", 9.0, float("inf"))]), "base"),
             # solve: decomposition knob + an empty contains_solves override.
-            put("solve", ("s_main",), "decomposition", "base", "benders")
-            put("solve", ("s_main",), "contains_solves", "base", Array(["s_child"]))
-            put("solve", ("s_main",), "contains_solves", "override", Array([]))
-            db.commit_session("setup")
-
-        xlsx = out / "rt.xlsx"
-        export_to_excel(src_url, str(xlsx), include_advanced=True)
-        rt = out / "rt.sqlite"
-        new_db(rt)
-        from flextool.process_inputs.read_self_describing_excel import (
-            read_self_describing_excel,
-        )
-        from flextool.process_inputs.write_self_describing_to_db import (
-            write_sheet_data_to_db,
-        )
-        sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
-        write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
-
-        result: dict = {}
-        with open_database_mapping(f"sqlite:///{rt}") as db:
-            for p in db.get_parameter_value_items():
-                key = (
-                    p["parameter_definition_name"],
-                    tuple(p["entity_byname"]),
-                    p["alternative_name"],
-                )
-                result[key] = from_database(p["value"], p["type"])
-        return result
+            ("solve", "s_main", "decomposition", "benders", "base"),
+            ("solve", "s_main", "contains_solves", Array(["s_child"]), "base"),
+            ("solve", "s_main", "contains_solves", Array([]), "override"),
+        ])
+        return {(name, byname, alternative): value for (_cls, byname, name, alternative), value
+                in stored_values(round_trip(url, folder)).items()}
 
     def test_annual_ladder_keeps_its_identity(self, round_tripped: dict) -> None:
         # Was relabelled to price_ladder_cumulative before the fix.
@@ -1363,47 +1322,12 @@ class TestRepresentativePeriodWeightsRoundTrip:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import from_database, to_database
-
-        from flextool.process_inputs.read_self_describing_excel import (
-            read_self_describing_excel,
-        )
-        from flextool.process_inputs.write_self_describing_to_db import (
-            write_sheet_data_to_db,
-        )
-
-        out = tmp_path_factory.mktemp("rpw_rt")
-        src = out / "src.sqlite"
-        new_db(src)
-        src_url = f"sqlite:///{src}"
-        with open_database_mapping(src_url) as db:
-            db.add_alternative(name="Base")
-            db.add_entity(entity_class_name="timeset", entity_byname=("rp_set",))
-            value, type_ = to_database(self._weights_map())
-            db.add_parameter_value(
-                entity_class_name="timeset", entity_byname=("rp_set",),
-                parameter_definition_name="representative_period_weights",
-                alternative_name="Base", value=value, type=type_,
-            )
-            db.commit_session("setup")
-
-        xlsx = out / "out.xlsx"
-        export_to_excel(src_url, str(xlsx), include_advanced=True)
-
-        rt = out / "rt.sqlite"
-        new_db(rt)
-        rt_url = f"sqlite:///{rt}"
-        sheets = read_self_describing_excel(
-            str(xlsx), skip_sheets={"navigate", "version"}
-        )
-        write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
-
-        got = None
-        with open_database_mapping(rt_url) as db:
-            for p in db.get_parameter_value_items():
-                if p["parameter_definition_name"] == "representative_period_weights":
-                    got = from_database(p["value"], p["type"])
-        return {"xlsx": xlsx, "value": got}
+        folder = tmp_path_factory.mktemp("rpw_rt")
+        url = new_db(folder / "src.sqlite", alternatives=["Base"], entities=[("timeset", "rp_set")], parameter_values=[
+            ("timeset", "rp_set", "representative_period_weights", self._weights_map(), "Base")])
+        values = stored_values(round_trip(url, folder))
+        return {"xlsx": folder / "book.xlsx",
+                "value": values.get(("timeset", ("rp_set",), "representative_period_weights", "Base"))}
 
     def test_routes_to_stochastic_sheet(
         self, sheet_specs: list[SheetSpec],
@@ -1460,53 +1384,16 @@ class TestRepGroupFlagRoundTrip:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import from_database, to_database
-
-        from flextool.process_inputs.read_self_describing_excel import (
-            read_self_describing_excel,
-        )
-        from flextool.process_inputs.write_self_describing_to_db import (
-            write_sheet_data_to_db,
-        )
-
-        out = tmp_path_factory.mktemp("rp_group_flag_rt")
-        src = out / "src.sqlite"
-        new_db(src)
-        src_url = f"sqlite:///{src}"
-        with open_database_mapping(src_url) as db:
-            db.add_alternative(name="Base")
-            # One flagged group, one explicitly-unflagged group — both the
-            # "yes" and an explicit "no" override must survive.
-            db.add_entity(entity_class_name="group", entity_byname=("rp_region",))
-            db.add_entity(entity_class_name="group", entity_byname=("other",))
-            for ent, flag in (("rp_region", "yes"), ("other", "no")):
-                value, type_ = to_database(flag)
-                db.add_parameter_value(
-                    entity_class_name="group", entity_byname=(ent,),
-                    parameter_definition_name="use_for_representative_periods",
-                    alternative_name="Base", value=value, type=type_,
-                )
-            db.commit_session("setup")
-
-        xlsx = out / "out.xlsx"
-        export_to_excel(src_url, str(xlsx), include_advanced=True)
-
-        rt = out / "rt.sqlite"
-        new_db(rt)
-        rt_url = f"sqlite:///{rt}"
-        sheets = read_self_describing_excel(
-            str(xlsx), skip_sheets={"navigate", "version"}
-        )
-        write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
-
-        got: dict = {}
-        with open_database_mapping(rt_url) as db:
-            for p in db.get_parameter_value_items():
-                if p["parameter_definition_name"] == "use_for_representative_periods":
-                    got[p["entity_byname"][0]] = from_database(
-                        p["value"], p["type"]
-                    )
-        return got
+        folder = tmp_path_factory.mktemp("rp_group_flag_rt")
+        # One flagged group, one explicitly-unflagged group — both the
+        # "yes" and an explicit "no" override must survive.
+        name = "use_for_representative_periods"
+        url = new_db(folder / "src.sqlite", alternatives=["Base"],
+                     entities=[("group", "rp_region"), ("group", "other")],
+                     parameter_values=[("group", "rp_region", name, "yes", "Base"),
+                                       ("group", "other", name, "no", "Base")])
+        return {byname[0]: value for (_cls, byname, parameter, _alt), value
+                in stored_values(round_trip(url, folder)).items() if parameter == name}
 
     def test_flagged_group_value_survives(self, round_tripped: dict) -> None:
         assert round_tripped.get("rp_region") == "yes", (
@@ -1523,51 +1410,25 @@ class TestRepGroupFlagRoundTrip:
 
 @pytest.fixture(scope="module")
 def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list[str]]:
-    from spinedb_api import Array, Map, from_database, to_database
+    from spinedb_api import Array, Map
 
-    from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-    from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
-
-    out = tmp_path_factory.mktemp("market_rt")
-    src = out / "src.sqlite"
-    new_db(src)
-    src_url = f"sqlite:///{src}"
-    with open_database_mapping(src_url) as db:
-        for solve in ("market", "day_ahead", "real_time"):
-            db.add_entity(entity_class_name="solve", entity_byname=(solve,))
-        db.add_entity(entity_class_name="group", entity_byname=("thermal",))
-
-        def put(name: str, par: str, value) -> None:
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name="solve", entity_byname=(name,),
-                                   parameter_definition_name=par, alternative_name="base", value=v, type=t)
-
-        put("market", "solve_mode", "market_design")
-        put("market", "market_stages", Array(["day_ahead", "real_time"]))
-        put("day_ahead", "decision_offset", 12.0)
-        put("day_ahead", "lead_time", 12.0)
-        put("day_ahead", "fixing_duration", 24.0)
-        put("day_ahead", "fixes", Map(["online", "reserve"], ["thermal", "all"], index_name="decision_type"))
-        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
-        v, t = to_database("release")
-        db.add_parameter_value(entity_class_name="reserve", entity_byname=("primary",),
-                               parameter_definition_name="realization_release_method", alternative_name="base",
-                               value=v, type=t)
-        db.commit_session("market stages")
-
-    xlsx = out / "rt.xlsx"
-    export_to_excel(src_url, str(xlsx), include_advanced=True)
-    sheet_names = openpyxl.load_workbook(xlsx, read_only=True).sheetnames
-    rt = out / "rt.sqlite"
-    new_db(rt)
-    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
-    write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
-    result: dict = {}
-    with open_database_mapping(f"sqlite:///{rt}") as db:
-        for cls in ("solve", "reserve"):
-            for p in db.get_parameter_value_items(entity_class_name=cls):
-                result[(p["entity_byname"][0], p["parameter_definition_name"])] = from_database(p["value"], p["type"])
-    return result, sheet_names
+    folder = tmp_path_factory.mktemp("market_rt")
+    url = new_db(folder / "src.sqlite", entities=[
+        ("solve", "market"), ("solve", "day_ahead"), ("solve", "real_time"), ("group", "thermal"),
+        ("reserve", "primary"),
+    ], parameter_values=[(*row, "base") for row in (
+        ("solve", "market", "solve_mode", "market_design"),
+        ("solve", "market", "market_stages", Array(["day_ahead", "real_time"])),
+        ("solve", "day_ahead", "decision_offset", 12.0),
+        ("solve", "day_ahead", "lead_time", 12.0),
+        ("solve", "day_ahead", "fixing_duration", 24.0),
+        ("solve", "day_ahead", "fixes", Map(["online", "reserve"], ["thermal", "all"], index_name="decision_type")),
+        ("reserve", "primary", "realization_release_method", "release"),
+    )])
+    values = stored_values(round_trip(url, folder))
+    sheet_names = openpyxl.load_workbook(folder / "book.xlsx", read_only=True).sheetnames
+    return {(byname[0], name): value for (cls, byname, name, _alternative), value in values.items()
+            if cls in ("solve", "reserve")}, sheet_names
 
 
 class TestMarketStagesRoundTrip:

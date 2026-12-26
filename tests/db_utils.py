@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 
 import pandas as pd
-from spinedb_api import export_data, import_data, to_database
+from spinedb_api import Array, Map, export_data, from_database, import_data, to_database
 
 # The fixtures' [base64, type] value packing lives with the schema-section
 # generator so that tools in the package need not import from ``tests``.
@@ -155,6 +155,40 @@ def _import(db, rows: dict) -> None:
     if errors:
         raise RuntimeError(f"Import errors: {errors[:5]}")
     db.commit_session("Import test data")
+
+
+def stored_values(url: str) -> dict:
+    """``{(class, byname, parameter, alternative): value}`` of the database, as Spine reads them."""
+    with open_database_mapping(url) as db:
+        return {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"],
+                 v["alternative_name"]): from_database(v["value"], v["type"]) for v in db.get_items("parameter_value")}
+
+
+def plain(value):
+    """A value to compare, with its index names (a ladder and a map with the same numbers differ only there): a map as
+    ``(index name, ((index, value), ...))``, an array as ``("array", (value, ...))``."""
+    if isinstance(value, Map):
+        return value.index_name, tuple((str(i), plain(v)) for i, v in zip(value.indexes, value.values))
+    return ("array", tuple(plain(v) for v in value.values)) if isinstance(value, Array) else value
+
+
+def round_trip(url: str, folder: Path, *, include_advanced: bool = True) -> str:
+    """The database written to the workbook ``folder/book.xlsx`` and read into a new one; returns the new one's URL."""
+    from flextool.export_to_tabular.export_to_excel import export_to_excel
+
+    export_to_excel(url, str(folder / "book.xlsx"), include_advanced=include_advanced, verbose=False)
+    return db_of_workbook(folder / "book.xlsx", folder / "back.sqlite")
+
+
+def db_of_workbook(xlsx: Path, path: Path) -> str:
+    """A new database *path* with the content of the workbook, as the window imports it; returns its URL."""
+    from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
+    from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
+
+    url = new_db(path)
+    write_sheet_data_to_db(read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"}), url,
+                           purge_first=True, keep_entities=True)
+    return url
 
 
 def names_before_v85() -> dict[tuple[str, str], tuple[str, str]]:

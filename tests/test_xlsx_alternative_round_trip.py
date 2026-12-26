@@ -16,11 +16,9 @@ import pytest
 from spinedb_api import to_database
 
 from flextool.export_to_tabular.export_to_excel import export_to_excel
-from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import db_of_workbook, new_db
 
 ALTERNATIVES = [("Base", "default"), ("init", "the data"), ("extra", "a scenario's own")]
 
@@ -56,11 +54,7 @@ def workbook(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _import(xlsx: Path, folder: Path) -> str:
-    db = folder / "rt.sqlite"
-    new_db(db)
-    url = f"sqlite:///{db}"
-    write_sheet_data_to_db(read_self_describing_excel(str(xlsx)), url, purge_first=True, keep_entities=True)
-    return url
+    return db_of_workbook(xlsx, folder / "rt.sqlite")
 
 
 def test_every_alternative_comes_back_with_its_description(workbook, tmp_path) -> None:

@@ -14,15 +14,15 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from spinedb_api import Array, Map, from_database, to_database
+from spinedb_api import Array, Map, to_database
 
 from flextool.cli import cmd_export_to_tabular
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.export_to_tabular.sheet_config import UnexportableValueError
-from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
+
+from tests.db_utils import plain, round_trip, stored_values
 
 
 def _map(name: str, entries: dict) -> Map:
@@ -85,37 +85,25 @@ def _database(folder: Path, schema_db_url: str, values: list, types: dict | None
     return url
 
 
-def _plain(value):
-    if isinstance(value, Map):
-        return {str(i): _plain(v) for i, v in zip(value.indexes, value.values)}
-    return [_plain(v) for v in value.values] if isinstance(value, Array) else value
-
-
-def _round_trip(url: str, folder: Path, schema_db_url: str) -> dict:
-    workbook, target = folder / "book.xlsx", folder / "target.sqlite"
-    export_to_excel(url, str(workbook), verbose=False)
-    shutil.copy(schema_db_url.removeprefix("sqlite:///"), target)
-    write_sheet_data_to_db(read_self_describing_excel(str(workbook), skip_sheets={"navigate"}),
-                           f"sqlite:///{target.as_posix()}", purge_first=True, keep_entities=True)
-    with open_database_mapping(f"sqlite:///{target.as_posix()}") as db:
-        return {(pv["entity_class_name"], tuple(pv["entity_byname"]), pv["parameter_definition_name"]):
-                _plain(from_database(pv["value"], pv["type"])) for pv in db.get_items("parameter_value")}
+def _round_trip(url: str, folder: Path) -> dict:
+    values = stored_values(round_trip(url, folder, include_advanced=False))
+    return {(cls, byname, name): plain(value) for (cls, byname, name, _alternative), value in values.items()}
 
 
 def _expected(values: list) -> dict:
-    return {(cls, byname, name): _plain(value) for cls, byname, name, value in values}
+    return {(cls, byname, name): plain(value) for cls, byname, name, value in values}
 
 
 def test_values_of_parameters_without_a_type_list_come_back(schema_db_url, tmp_path) -> None:
     url = _database(tmp_path, schema_db_url, UNTYPED, {(cls, name): () for cls, _byname, name, _value in UNTYPED})
-    assert _round_trip(url, tmp_path, schema_db_url) == _expected(UNTYPED)
+    assert _round_trip(url, tmp_path) == _expected(UNTYPED)
 
 
 def test_values_of_a_shape_the_type_list_lacks_come_back(schema_db_url, tmp_path) -> None:
     """``penalty_up`` holds a period + time map on one node and a stochastic map on another: a sheet for each."""
     url = _database(tmp_path, schema_db_url, SHORT,
                     {(cls, name): ("1d_map", "float") for cls, _byname, name, _value in SHORT})
-    assert _round_trip(url, tmp_path, schema_db_url) == _expected(SHORT)
+    assert _round_trip(url, tmp_path) == _expected(SHORT)
 
 
 def test_a_parameter_without_a_type_list_and_values_has_a_column(schema_db_url, tmp_path) -> None:
@@ -140,7 +128,8 @@ def _tier(**facets) -> Map:
 #: Ladders as the documentation allows them: the last tier may leave out its quantity.  In the workbook that is a blank
 #: cell, which the import reads as a null; both mean unlimited (``docs/reference/commodities.md``).
 _LADDER = _map("tier", {"1": _tier(price=20.0, quantity=100.0), "2": _tier(price=30.0)})
-_READ_LADDER = {"1": {"price": 20.0, "quantity": 100.0}, "2": {"price": 30.0, "quantity": None}}
+_READ_LADDER = ("tier", (("1", ("x", (("price", 20.0), ("quantity", 100.0)))),
+                         ("2", ("x", (("price", 30.0), ("quantity", None))))))
 LADDERS = [
     ("commodity", ("gas",), "price_ladder_annual", _LADDER),
     ("commodity", ("oil",), "price_ladder_annual", _map("period", {"p1": _LADDER, "p2": _LADDER})),
@@ -151,19 +140,19 @@ LADDERS = [
 
 def test_a_ladder_tier_without_a_quantity_goes_through_the_workbook_and_again(schema_db_url, tmp_path) -> None:
     """The first import turns the missing quantity into a null; the database with the null exports as well."""
-    want = {(cls, byname, name): {"p1": _READ_LADDER, "p2": _READ_LADDER} if byname == ("oil",) else _READ_LADDER
-            for cls, byname, name, _value in LADDERS}
-    assert _round_trip(_database(tmp_path, schema_db_url, LADDERS), tmp_path, schema_db_url) == want
+    by_period = ("period", (("p1", _READ_LADDER), ("p2", _READ_LADDER)))
+    want = {(cls, byname, name): by_period if byname == ("oil",) else _READ_LADDER for cls, byname, name, _value in LADDERS}
+    assert _round_trip(_database(tmp_path, schema_db_url, LADDERS), tmp_path) == want
     again = tmp_path / "again"
     again.mkdir()
-    assert _round_trip(f"sqlite:///{(tmp_path / 'target.sqlite').as_posix()}", again, schema_db_url) == want
+    assert _round_trip(f"sqlite:///{(tmp_path / 'back.sqlite').as_posix()}", again) == want
 
 
 def test_an_empty_text_comes_back(schema_db_url, tmp_path) -> None:
     """In the workbook it is ``(empty)`` in the text column: a blank cell is no value."""
     values = [("node", ("n1",), "unit_of_measure", ""), ("node", ("n2",), "unit_of_measure", "kg"),
               ("solve", ("s1",), "solver_arguments", _map("argument", {"a": "", "b": "x"}))]
-    assert _round_trip(_database(tmp_path, schema_db_url, values), tmp_path, schema_db_url) == _expected(values)
+    assert _round_trip(_database(tmp_path, schema_db_url, values), tmp_path) == _expected(values)
 
 
 def test_a_text_that_reads_as_a_number_stays_a_text(schema_db_url, tmp_path) -> None:
@@ -171,7 +160,7 @@ def test_a_text_that_reads_as_a_number_stays_a_text(schema_db_url, tmp_path) -> 
     takes numbers and texts, and the import would read a number: the export names the text."""
     values = [("solve", ("s1",), "solver_arguments", _map("argument", {"solver": "ipm", "time_limit": "10800"})),
               ("solve", ("s1",), "period_timeset", _map("period", {"p1": "2030"}))]
-    assert _round_trip(_database(tmp_path, schema_db_url, values), tmp_path, schema_db_url) == _expected(values)
+    assert _round_trip(_database(tmp_path, schema_db_url, values), tmp_path) == _expected(values)
     folder = tmp_path / "beside"
     folder.mkdir()
     number = ("solve", ("s2",), "solver_arguments", _map("argument", {"threads": 4.0}))
@@ -184,7 +173,7 @@ def test_a_text_that_reads_as_a_number_stays_a_text(schema_db_url, tmp_path) -> 
 def test_a_period_and_time_fee_comes_back_beside_a_deeper_map(schema_db_url, tmp_path) -> None:
     """A fee takes no map of 3 levels that is not a ladder: the export names that one, not the valid fee."""
     valid = ("constraint", ("c1",), "fee_above", _PERIOD_TIME)
-    assert _round_trip(_database(tmp_path, schema_db_url, [valid]), tmp_path, schema_db_url) == _expected([valid])
+    assert _round_trip(_database(tmp_path, schema_db_url, [valid]), tmp_path) == _expected([valid])
     folder = tmp_path / "beside"
     folder.mkdir()
     message = _refused(_database(folder, schema_db_url, [valid, ("constraint", ("c2",), "fee_above", _STOCHASTIC)]), folder)

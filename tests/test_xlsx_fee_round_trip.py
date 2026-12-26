@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import openpyxl
 import pytest
-from spinedb_api import Map, from_database, to_database
+from spinedb_api import Map
 
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import db_of_workbook, new_db, plain, stored_values
 
 
 def _facets(price: float, quantity: float) -> Map:
@@ -134,67 +134,32 @@ _FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flo
                ("group", "fee_above_co2_max_period"), ("group", "fee_above_co2_max_total")}
 
 
-def _flatten(value: object) -> object:
-    """The value with its index names: a ladder and a period + time map differ only there."""
-    if isinstance(value, Map):
-        return (value.index_name,
-                tuple((str(i), _flatten(v)) for i, v in zip(value.indexes, value.values)))
-    return value
+#: The elements of a multi-dimensional entity, made with it.
+_ELEMENTS = {"unit__node__profile": ("unit", "node", "profile"), "connection__profile": ("connection", "profile"),
+             "storage__profile": ("storage", "profile"), "reserve__upDown__group": ("reserve", "upDown", "group"),
+             "unit__inputNode": ("unit", "node"), "unit__outputNode": ("unit", "node"), "unit": ()}
 
 
 @pytest.fixture(scope="module")
 def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
     out = tmp_path_factory.mktemp("xlsx_fee_rt")
-    src = out / "src.sqlite"
-    new_db(src)
-    src_url = f"sqlite:///{src}"
-    with open_database_mapping(src_url) as db:
-        for name, above, below in VALUES:
-            db.add_entity(entity_class_name="constraint", entity_byname=(name,))
-            for param, value in (("fee_above", above), ("fee_below", below)):
-                v, t = to_database(value)
-                db.add_parameter_value(entity_class_name="constraint", entity_byname=(name,),
-                                       parameter_definition_name=param, alternative_name="base", value=v, type=t)
-        for name, param, value in FG_CASES:
-            db.add_entity(entity_class_name="flowGroup", entity_byname=(name,))
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name="flowGroup", entity_byname=(name,),
-                                   parameter_definition_name=param, alternative_name="base", value=v, type=t)
-        for name, param, value in CO2_CASES:
-            if not db.get_item("entity", entity_class_name="group", name=name):
-                db.add_entity(entity_class_name="group", entity_byname=(name,))
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name="group", entity_byname=(name,),
-                                   parameter_definition_name=param, alternative_name="base", value=v, type=t)
-        for cls, byname, param, value in [*PROFILE_CASES, *MULTIDIM_CASES]:
-            dims = {"unit__node__profile": ("unit", "node", "profile"),
-                    "connection__profile": ("connection", "profile"), "storage__profile": ("storage", "profile"),
-                    "reserve__upDown__group": ("reserve", "upDown", "group"),
-                    "unit__inputNode": ("unit", "node"), "unit__outputNode": ("unit", "node"), "unit": ("unit",)}[cls]
-            for dim, name in zip(dims, byname):
-                if not db.get_item("entity", entity_class_name=dim, name=name):
-                    db.add_entity(entity_class_name=dim, entity_byname=(name,))
-            if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
-                db.add_entity(entity_class_name=cls, entity_byname=byname)
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=param,
-                                   alternative_name="base", value=v, type=t)
-        db.commit_session("compliance fees")
-    xlsx = out / "rt.xlsx"
-    export_to_excel(src_url, str(xlsx), include_advanced=True)
-    return out, xlsx
+    rows = [("constraint", (name,), param, value) for name, above, below in VALUES
+            for param, value in (("fee_above", above), ("fee_below", below))]
+    rows += [("flowGroup", (name,), param, value) for name, param, value in FG_CASES]
+    rows += [("group", (name,), param, value) for name, param, value in CO2_CASES]
+    rows += [*PROFILE_CASES, *MULTIDIM_CASES]
+    entities = [entity for cls, byname, _param, _value in rows
+                for entity in (*((dim, (name,)) for dim, name in zip(_ELEMENTS.get(cls, ()), byname)), (cls, byname))]
+    url = new_db(out / "src.sqlite", entities=list(dict.fromkeys(entities)),
+                 parameter_values=[(*row, "base") for row in rows])
+    export_to_excel(url, str(out / "rt.xlsx"), include_advanced=True)
+    return out, out / "rt.xlsx"
 
 
 def _import(out, xlsx) -> dict:
-    rt = out / f"rt_{xlsx.stem}.sqlite"
-    new_db(rt)
-    rt_url = f"sqlite:///{rt}"
-    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
-    write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
-    with open_database_mapping(rt_url) as db:
-        return {(_name(p["entity_byname"]), p["parameter_definition_name"]): from_database(p["value"], p["type"])
-                for p in db.get_parameter_value_items()
-                if (p["entity_class_name"], p["parameter_definition_name"]) in _FEE_PARAMS}
+    values = stored_values(db_of_workbook(xlsx, out / f"rt_{xlsx.stem}.sqlite"))
+    return {(_name(byname), param): value for (cls, byname, param, _alt), value in values.items()
+            if (cls, param) in _FEE_PARAMS}
 
 
 def _name(byname: tuple[str, ...]) -> "str | tuple[str, ...]":
@@ -210,38 +175,38 @@ def round_tripped(exported) -> dict:
 @pytest.mark.parametrize("name,param,value", CASES, ids=[f"{c[0]}-{c[1]}" for c in CASES])
 def test_fee_survives_workbook_round_trip(round_tripped, name, param, value) -> None:
     assert (name, param) in round_tripped, f"{param} of {name} was lost on the workbook round-trip"
-    assert _flatten(round_tripped[(name, param)]) == _flatten(value)
+    assert plain(round_tripped[(name, param)]) == plain(value)
 
 
 @pytest.mark.parametrize("name,param,value", FG_CASES, ids=[f"{c[0]}-{c[1]}" for c in FG_CASES])
 def test_flowgroup_fee_survives_workbook_round_trip(round_tripped, name, param, value) -> None:
     assert (name, param) in round_tripped, f"{param} of {name} was lost on the workbook round-trip"
-    assert _flatten(round_tripped[(name, param)]) == _flatten(value)
+    assert plain(round_tripped[(name, param)]) == plain(value)
 
 
 @pytest.mark.parametrize("cls,byname,param,value", PROFILE_CASES,
                          ids=[f"{c[0]}-{'_'.join(c[1])}-{c[2]}" for c in PROFILE_CASES])
 def test_profile_fee_survives_workbook_round_trip(round_tripped, cls, byname, param, value) -> None:
     assert (byname, param) in round_tripped, f"{param} of {cls} {byname} was lost on the workbook round-trip"
-    assert _flatten(round_tripped[(byname, param)]) == _flatten(value)
+    assert plain(round_tripped[(byname, param)]) == plain(value)
 
 
 @pytest.mark.parametrize("name,param,value", CO2_CASES, ids=[f"{c[0]}-{c[1]}" for c in CO2_CASES])
 def test_co2_fee_survives_workbook_round_trip(round_tripped, name, param, value) -> None:
     assert (name, param) in round_tripped, f"{param} of {name} was lost on the workbook round-trip"
-    assert _flatten(round_tripped[(name, param)]) == _flatten(value)
+    assert plain(round_tripped[(name, param)]) == plain(value)
 
 
 def test_reservation_time_series_survives_workbook_round_trip(round_tripped) -> None:
     """primary / up / grid: t01 40, t02 45 (a 1-level time map on the reserve__upDown__group _t sheet)."""
-    assert _flatten(round_tripped[(RESERVATION_BYNAME, "reservation")]) == ("time", (("t01", 40.0), ("t02", 45.0)))
+    assert plain(round_tripped[(RESERVATION_BYNAME, "reservation")]) == ("time", (("t01", 40.0), ("t02", 45.0)))
 
 
 @pytest.mark.parametrize("cls,byname,param,value", MULTIDIM_CASES,
                          ids=[f"{c[0]}-{'_'.join(c[1])}-{c[2]}" for c in MULTIDIM_CASES])
 def test_multi_index_value_survives_workbook_round_trip(round_tripped, cls, byname, param, value) -> None:
     """Every stochastic and period + time value, also when one class (and parameter) holds both kinds."""
-    assert _flatten(round_tripped[(_name(byname), param)]) == _flatten(value)
+    assert plain(round_tripped[(_name(byname), param)]) == plain(value)
 
 
 def test_period_time_and_stochastic_maps_have_sheets_of_their_own(exported) -> None:
@@ -265,9 +230,9 @@ def test_period_time_and_stochastic_maps_have_sheets_of_their_own(exported) -> N
 def test_merged_class_values_survive_workbook_round_trip(exported, round_tripped) -> None:
     """u_out / n_out (unit__outputNode): t01 1.5, t02 2.5 on unit_node_t; u_in / n_in (unit__inputNode): branch fc1
     2, 3 and real 4, 5 over t01, t02 (analysis time t01) on unit_node_s; each under its own class."""
-    assert _flatten(round_tripped[(("u_out", "n_out"), "other_operational_cost")]) == (
+    assert plain(round_tripped[(("u_out", "n_out"), "other_operational_cost")]) == (
         "time", (("t01", 1.5), ("t02", 2.5)))
-    assert _flatten(round_tripped[(("u_in", "n_in"), "other_operational_cost")]) == ("branch", tuple(
+    assert plain(round_tripped[(("u_in", "n_in"), "other_operational_cost")]) == ("branch", tuple(
         (b, ("analysis_time", (("t01", ("time", (("t01", v), ("t02", v + 1.0)))),))) for b, v in (("fc1", 2.0),
                                                                                                     ("real", 4.0))))
     out, xlsx = exported
@@ -322,9 +287,9 @@ def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
         wb.close()
     values = _import(tmp_path, renamed)
     for name, param, value in (*CASES, *FG_CASES):
-        assert _flatten(values[(name, param)]) == _flatten(value), (name, param)
+        assert plain(values[(name, param)]) == plain(value), (name, param)
     for _cls, byname, param, value in PROFILE_CASES:
-        assert _flatten(values[(byname, param)]) == _flatten(value), (byname, param)
+        assert plain(values[(byname, param)]) == plain(value), (byname, param)
 
 
 def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:

@@ -11,14 +11,10 @@ from __future__ import annotations
 import math
 
 import pytest
-from spinedb_api import Map, from_database, to_database
+from spinedb_api import Map
 
-from flextool.export_to_tabular.export_to_excel import export_to_excel
-from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
-from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.db_utils import new_db
+from tests.db_utils import new_db, plain, round_trip, stored_values
 
 INF = float("inf")
 
@@ -62,52 +58,28 @@ CASES: list[tuple[str, tuple[str, ...], str, object, str]] = [
 ]
 
 
-def _flatten(value: object) -> object:
-    if isinstance(value, Map):
-        return (value.index_name, tuple((str(i), _flatten(v)) for i, v in zip(value.indexes, value.values)))
-    return value
-
-
 @pytest.fixture(scope="module")
-def round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set[str]]:
+def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set[str]]:
     import openpyxl
 
-    out = tmp_path_factory.mktemp("xlsx_inf_rt")
-    src, rt = out / "src.sqlite", out / "rt.sqlite"
-    new_db(src)
-    with open_database_mapping(f"sqlite:///{src}") as db:
-        for cls, byname, param, value, _sheet in CASES:
-            if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
-                db.add_entity(entity_class_name=cls, entity_byname=byname)
-            v, t = to_database(value)
-            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=param,
-                                   alternative_name="base", value=v, type=t)
-        db.commit_session("infinite values")
-    xlsx = out / "rt.xlsx"
-    export_to_excel(f"sqlite:///{src}", str(xlsx), include_advanced=True)
-    wb = openpyxl.load_workbook(str(xlsx), read_only=True)
+    folder = tmp_path_factory.mktemp("xlsx_inf_rt")
+    url = round_trip(new_db(folder / "src.sqlite", entities=list(dict.fromkeys(case[:2] for case in CASES)),
+                            parameter_values=[(*case[:4], "base") for case in CASES]), folder)
+    wb = openpyxl.load_workbook(folder / "book.xlsx", read_only=True)
     try:
         sheets = set(wb.sheetnames)
     finally:
         wb.close()
-    new_db(rt)
-    write_sheet_data_to_db(read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"}),
-                           f"sqlite:///{rt}", purge_first=True, keep_entities=True)
-    wanted = {(cls, byname, param) for cls, byname, param, _v, _s in CASES}
-    with open_database_mapping(f"sqlite:///{rt}") as db:
-        values = {(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"]):
-                  from_database(p["value"], p["type"]) for p in db.get_parameter_value_items()
-                  if (p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"]) in wanted}
-    return values, sheets
+    return stored_values(url), sheets
 
 
 @pytest.mark.parametrize("cls,byname,param,value,sheet", CASES, ids=[f"{c[4]}-{c[1][0]}" for c in CASES])
-def test_infinite_value_survives_workbook_round_trip(round_trip, cls, byname, param, value, sheet) -> None:
-    values, sheets = round_trip
+def test_infinite_value_survives_workbook_round_trip(round_tripped, cls, byname, param, value, sheet) -> None:
+    values, sheets = round_tripped
     assert sheet in sheets
-    got = values.get((cls, byname, param))
+    got = values.get((cls, byname, param, "base"))
     assert got is not None, f"{cls} {byname} {param} was lost on the workbook round-trip"
-    assert _flatten(got) == _flatten(value)
+    assert plain(got) == plain(value)
 
 
 def test_the_values_are_infinite() -> None:
