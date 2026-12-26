@@ -361,9 +361,28 @@ node and `x + R↑ ≤ C` (the old maxFlow coupling) at its receiving node; a on
 is 0.  The same capacity may back upward reserve at one end and downward reserve at the other (one
 action serves both), as for units (separate up / down rows).
 
-Kept as they were: `reserve_process_*` (`max_share` × built capacity, c = 1 for connections) and
-`profile_flow_upper_limit`, which keeps the upward-reserve term on the in-arc of a connection with a
-`connection__profile` — conservative: it does not count reserve from stopping the out-flow.
+Kept as it was: `reserve_process_*` (`max_share` × built capacity, c = 1 for connections).
+
+A `connection__profile` with *upper_limit* or *lower_limit* holds after the reserve is used (`core/_profiles.py`).  With
+x the flow of the profiled arc s → k (the signed flow of a one-variable connection), y the flow of the opposite arc
+where the connection has one, σ the slope and K·P the limit:
+
+| reserve | row | rule |
+|---|---|---|
+| at k (raises x: up, lowers x: down) | `profile_flow_{upper,lower}_limit` | `x + R↑ ≤ K·P`, `x − R↓ ≥ K·P` |
+| at s (raises x: down, lowers x: up) | `profile_flow_{upper,lower}_limit_reserve` | `x − y/σ + R↓/σ ≤ K·P`, `x − y/σ − R↑/σ ≥ K·P − K/σ` |
+
+* A one-way or one-variable connection has no y and no `K/σ`: both rows are exact.  A line a → b of 100 MW with
+  *upper_limit* 0.5 that brings 40 MW from b to a holds 90 MW upward at b and 90 MW downward at a, whichever node it is
+  written from.  A negative *upper_limit* (a floor on the reverse flow) works the same.
+* On a two-way connection the row at s counts the opposite flow that the reserve stops; the row at k does not, so it is
+  conservative: 50 MW upward at b in the same case.
+* The two rows are apart because one change of the flow serves the upward reserve at one end and the downward one at
+  the other.
+* A built-in storage's connection has the exact rows at both sides of its arcs (its reserve is always at its node); its
+  profile rows carry no reserve.
+* A *fixed* profile has no reserve term, for units and connections alike: they may hold reserve that would take them
+  off the profile when it is used.
 
 The reverse flow `v_flow_back` also counts in the dynamic and n-1 requirements, their shortfall scale
 and the storage energy rows (reverse orientation of a one-variable connection to a storage node, slope 1),

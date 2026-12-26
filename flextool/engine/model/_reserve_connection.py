@@ -165,10 +165,12 @@ def _add_connection_reserve_constraints(b: "_Build") -> None:
     # row holds one channel's capacity.  A one-way connection gets a floor at its sending node (upward reserve ≤
     # what it draws there) and its old capacity row at the receiving node; a one-variable connection's rows bound
     # the reserve by its signed flow (C ∓ f).  Reserve at a node the connection does not link is 0.  maxFlow /
-    # maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units); the profile cap
-    # profile_flow_upper_limit keeps the connection's in-arc term (conservative: it does not count stopping the
-    # out-flow), except for a built-in storage's connection, whose net reserve within its charge or discharge
-    # profile has rows of its own (profile_flow_{upper,lower}_limit_reserve, core/_profiles.py).
+    # maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units).  An upper_limit or
+    # lower_limit profile of the connection holds after the reserve is used too (core/_profiles.py): the reserve at
+    # the arc's sink is in profile_flow_{upper,lower}_limit, whose flow is the signed one on a one-variable
+    # connection and the arc's own on a two-way one (conservative: it does not count stopping the opposite flow); the
+    # reserve at the arc's source, and every reserve of a built-in storage's connection, has net-position rows
+    # profile_flow_{upper,lower}_limit_reserve.  A fixed profile does not limit the reserve.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     for ud in ("up", "down"):

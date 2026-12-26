@@ -94,8 +94,8 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   - The results show energy bought in `commodity_cost` and energy sold in `commodity_sales`, and the cost tables add up to the
     objective.  Before, a purchase could stand as a negative sale, and its CO2 was missing where no group had a CO2 price or
     cap.
-  - Nothing changes for lossless connections between other nodes, except with a *lower_limit* or *fixed* profile, a profile
-    fee or a *fix_usage* storage (see Fixes).
+  - Lossless connections between other nodes change only with a *lower_limit* or *fixed* profile, a negative *upper_limit*, a
+    profile fee, an *upper_limit* on a connection that also holds reserve, or a *fix_usage* storage (see Fixes).
 
 ### Fixes
 - **Wrong fuel use under `reduce_unit_detail_method` *online* / *online_ramps*, in releases 4.5.0 to 4.8.1.**  A
@@ -149,8 +149,19 @@ per period too, and `co2_max_total` a period map.  No value changes; for what ch
   that the containing solve planned and in the limit of the solve below it, so that solve could use too much or too little.
 - **A *lower_limit* or *fixed* profile holds on a lossless connection**, as documented: it limits the signed flow, from the
   first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
-  could deliver 50.  A profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways
-  at once could avoid it.
+  could deliver 50, and a negative *upper_limit*, which asks for flow from the second node to the first, had no solution.  A
+  profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways at once could avoid it.
+- **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
+  break the limit before.  Models with a profile and a reserve on the same connection are affected; units are not.
+  - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
+    *upper_limit* of 0.5 that sends 40 MW could hold 60 MW of downward reserve at its first node; now 10.
+  - A two-way connection (*regular*, *variable_cost_only*, *exclusive_mip*) did not count its downward reserve under an
+    *upper_limit*, nor its upward reserve at the node that a *lower_limit* makes it draw from.
+  - A lossless connection also counts the reverse flow that its reserve can stop, so it can hold more than before: the same line
+    with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
+  - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
+    what is above the limit.
+  - A *fixed* profile does not limit the reserve, as before.
 - **`co2_max_total` and `co2_max_period` no longer stop a roll when the rolls before it have used up the cap** (releases 4.2.0 to
   4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0 tonnes, or asked for a trifle
   more CO2 removal than a roll below a plan (`co2_max_nested_method` *cap_from_upper_level*) is able to do: in systems of some

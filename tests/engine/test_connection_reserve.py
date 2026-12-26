@@ -5,6 +5,10 @@
 requirement of a connection failing while it flows backwards, in the shortfall scale, and in the storage energy
 rows of a one-variable connection to a storage node.  Before, these rows summed ``v_flow`` only.
 
+(4) The reserve of a connection leaves it within its *upper_limit* and *lower_limit* profile at both nodes.  Before, the
+profile rows counted the reserve at the second node of a one-way or one-variable connection only, and the downward one at
+neither node of a two-way connection.
+
 Fixtures (JSON): ``tests.json`` lossless_2way — ll (no_losses_no_variable_cost, 200 MW) between lw and le; ll
 exports 100 MW from lw at t0001 (v_flow) and imports 100 MW into lw at t0002 (v_flow_back) — and wind_battery
 (battery_inverter west → battery).
@@ -15,7 +19,7 @@ import polars as pl
 import pytest
 
 from tests.engine._lp_rows import coef, row_terms
-from tests.engine._unit_db import b64, build, last_stochastic, make_db, run, utf8
+from tests.engine._unit_db import b64, build, inactive, last_stochastic, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -425,3 +429,58 @@ def test_net_position_single_product_capped_by_max_share(tmp_path_factory) -> No
         for row, terms in rows.items():
             t = row.split(",")[-1].rstrip("]")
             assert coef(terms, f"v_reserve[ll,{r},") == pytest.approx(1.0), (row, t)
+
+
+# ---------------------------------------------------------------------------
+# (4) The profile of a connection holds after the reserve is used, at both nodes
+
+#: ``{line: (transfer_method, first node, second node)}``.
+PROFILED = {"regular": ("regular", "lw", "le"), "one_way": ("unidirectional", "lw", "le"), "lossless": (ONE_VAR, "lw", "le"),
+            "lossless_from_le": (ONE_VAR, "le", "lw")}
+BAND, ONE_DIRECTION = (-0.5, 0.5), (0.2, 0.5)
+
+
+@pytest.mark.parametrize("line, sent, limits, efficiency, up_le, down_lw, up_lw, down_le", [
+    ("lossless", -40.0, BAND, 1.0, 90.0, 90.0, 10.0, 10.0),
+    ("lossless_from_le", -40.0, BAND, 1.0, 90.0, 90.0, 10.0, 10.0),
+    ("regular", -40.0, (None, 0.5), 1.0, 50.0, 90.0, 10.0, 10.0),
+    ("regular", -40.0, (None, 0.5), 0.8, 50.0, 100.0, 10.0, 12.5),
+    ("one_way", 40.0, ONE_DIRECTION, 1.0, 10.0, 10.0, 20.0, 20.0),
+    ("one_way", 40.0, ONE_DIRECTION, 0.8, 10.0, 12.5, 25.0, 20.0),
+    ("lossless", 40.0, ONE_DIRECTION, 1.0, 10.0, 10.0, 20.0, 20.0),
+    ("lossless_from_le", 40.0, ONE_DIRECTION, 1.0, 10.0, 10.0, 20.0, 20.0)])
+def test_a_profile_holds_after_the_reserve_is_used(tmp_path_factory, line, sent, limits, efficiency, up_le, down_lw, up_lw,
+                                                   down_le) -> None:
+    """A line of 100 MW brings *sent* MW from lw to le, or 40 back, within *limits* (lower, upper) on its flow from lw to le.
+    Four products, 200 MW each, are held side by side: one change of the flow serves the upward reserve at one end and the
+    downward one at the other.  max_share 1 is 100 MW.
+
+    40 MW towards lw within ±50: the flow can turn by 90 (upward at le, downward at lw) and grow by 10 (upward at lw, downward
+    at le).  An *upper_limit* on a *regular* line is that band, as it holds in each direction; its row at the receiving node
+    does not count the flow that it can stop: 50 at le, not 90.  40 MW towards le within 20 … 50: 10 more or 20 less.
+    With losses the power at the sending node is 1/0.8 of the flow: 10 → 12.5 and 20 → 25; of the *regular* line, downward at
+    lw, 40 stopped and 50/0.8 sent, more than the 100."""
+    method, first, second = PROFILED[line]
+    lower, upper = limits if first == "lw" else (-limits[1], -limits[0])
+    drawn = abs(sent) / efficiency
+    inflow = {"lw": drawn if sent > 0 else sent, "le": -sent if sent > 0 else drawn}
+    ents = [*_group("glw", "lw"), *_group("gle", "le"), ["connection", "line", None],
+            ["connection__node__node", ["line", first, second], None]]
+    vals = [inactive("connection", "ll"),
+            *(["node", n, k, b64(v)] for n in inflow for k, v in {"inflow": inflow[n], "penalty_up": 10000.0,
+                                                                  "penalty_down": 10000.0}.items()),
+            *(["connection", "line", k, b64(v)] for k, v in {"transfer_method": method, "existing": 100.0,
+                                                             "efficiency": efficiency}.items())]
+    for name, share in (("lower_limit", lower), ("upper_limit", upper)):
+        if share is not None:
+            ents += [["profile", name, None], ["connection__profile", ["line", name], None]]
+            vals += [["profile", name, "profile", b64(share)], ["connection__profile", ["line", name], "profile_method", b64(name)]]
+    held = {"up_le": up_le, "down_lw": down_lw, "up_lw": up_lw, "down_le": down_le}
+    for product in held:
+        ud, node = product.split("_")
+        more = _reserve(product, ud, f"g{node}", [("line", node)], reservation=200.0)
+        ents, vals = ents + more[0], vals + more[1]
+    step = _steps(tmp_path_factory, "cr_prof", ents, vals)[-1]
+    for product, mw in held.items():
+        for t, units in _vals(step, "v_reserve", p="line", r=product).items():
+            assert 100.0 * units == pytest.approx(mw), (product, t)

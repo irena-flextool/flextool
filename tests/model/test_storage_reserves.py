@@ -360,3 +360,20 @@ def test_r7_round_trip_profile_and_net_reserve(tmp_path_factory, case) -> None:
     assert flows.get(("S|flow", "S|state", "elec"), [0.0])[0] == pytest.approx(discharge, abs=1e-6)
     assert _reserve(step, "S|flow") >= 20.0 - 1e-6     # it may hold more at no cost
     assert _shortfall(step) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("method, ud, target, held", [("charge_only", "up", "charge", 15.0),
+                                                      ("discharge_only", "down", "discharge", 13.5)])
+def test_a_one_way_storage_keeps_its_lower_limit(tmp_path_factory, method, ud, target, held) -> None:
+    """R7's *lower_limit* 0.4 (9 MW of flow) and reservation of 20 on a storage with one direction only: no other flow takes
+    the reserve over.  It runs at its flow size and can stop all but the 9: charging (22.5 − 9) / 0.9 = 15 MW at elec,
+    discharging 13.5.  Before, the row counted a flow that the storage does not have, so it held 20."""
+    from tests.model.test_storage_flow_links import _profile
+
+    step = _run(tmp_path_factory, _base(**R1_BASE),
+                _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5, storage_method=method),
+                f"rs_r7_{method}", _join(_group(reservation=20.0, ud=ud), _provider(STORAGE, "S", ud=ud, max_share=1.0),
+                                         _profile("storage__profile", ["S", "f"], [0.4], "lower_limit", target)))
+    assert _reserve(step, "S|flow") == pytest.approx(held, abs=1e-6)
+    assert _shortfall(step) == pytest.approx(20.0 - held, abs=1e-6)
