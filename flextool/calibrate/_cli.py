@@ -30,6 +30,7 @@ from flextool.calibrate._final_outputs import (
 )
 from flextool.calibrate._report import format_summary, remaining_by_cause, write_report
 from flextool.calibrate._sizing import DEFAULT_SIZING, SIZING_MODES
+from flextool.engine.input._solve_state import FlexToolConfigError
 
 DEFAULT_WORK_DIR = Path("calib_work")
 DEFAULT_OUT_ROOT = Path("calib_out")
@@ -347,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result: CalibResult = run_calibration(args.db, args.scenario, config)
-    except CalibError as exc:
+    except (CalibError, FlexToolConfigError) as exc:    # the second: a database that cannot be run
         print(f"calibration failed: {exc}", file=sys.stderr)
         return EXIT_FAILED
 

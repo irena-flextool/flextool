@@ -253,6 +253,17 @@ def test_the_version_message_comes_for_an_older_database(tests_db, tmp_path) -> 
     assert "differs from FlexTool's" not in text
 
 
+def test_a_calibration_stops_with_the_message(tests_db, tmp_path, capsys) -> None:
+    """The sizing reads the database before the first run."""
+    from flextool.calibrate import _cli
+
+    assert _cli.main([tests_db, "multi_year", "--iterations", "1", "--work-dir", str(tmp_path / "work"),
+                      "--output-location", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr().err
+    assert err.endswith("calibration failed: The input database has 1 default that differs from FlexTool's:\n"
+                        "  unit.efficiency: 0.9 (FlexTool: 1)\n" + WHY + REMEDY + "\n")
+
+
 def test_the_database_reader_refuses(tests_db) -> None:
     with pytest.raises(FlexToolConfigError, match=r"unit\.efficiency: 0\.9 \(FlexTool: 1\)"):
         SpineDbReader(tests_db, "coal")
