@@ -334,7 +334,8 @@ changes in the results, see the first two sections below.
     only (W-0500, W-0504, W-0506, W-0508, W-0523, W-0524, W-0525, W-0535, W-0587, W-0593).
   - W-0214 says what the run does: "min_share_of_min_load below 1 does not lower the minimum load".  Its text and the
     reference say what `min_share_of_min_load` is for: it restricts how a unit splits its output between two or more
-    outputs, and has no effect on a unit with one output.
+    outputs, and has no effect on a unit with one output.  A share on a unit with several outputs no longer gives the
+    warning, unless all its outputs have 0.
 - The colours of the rows of Input sources, Available scenarios, Executed scenarios and the Execution jobs list
   follow the theme: light tints in the light theme, dark ones in the dark theme.  Before, the light theme showed the
   dark theme's colours, such as a dark red behind black text for a file FlexTool cannot use.

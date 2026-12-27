@@ -226,6 +226,20 @@ def test_all_zero_coefficients_keep_full_floor_and_warn(
     assert CHP in got.names("W-0214")
 
 
+def test_a_share_on_one_of_two_outputs_is_a_choice(tmp_path_factory) -> None:
+    """``coal_chp`` has 0.5 on west and 0 on heat, ``coal_plant`` 0.5 on its only output.  The first is an extra floor,
+    west ≥ 0.5 · 0.4 · online, and no warning; on one output the share does nothing, and the warning says so.  Before,
+    both units had the warning."""
+    with capture_coded() as got:
+        step = solve(tmp_path_factory, alt="ml_choice", base_chain=["init", "west", "coal", "coal_chp", "heat"],
+                     values=no_ratio_constraint() + uc(CHP, 0.4) + uc(PLANT, 0.5)
+                     + [["unit__outputNode", [u, n], "min_share_of_min_load", b64(share, "float")]
+                        for u, n, share in ((CHP, "west", 0.5), (CHP, "heat", 0.0), (PLANT, "west", 0.5))])
+    over = cstr_over(build(step.flex_data), "minFlow_output_floor_linear")
+    assert set(over.select("p", "source", "sink").unique().iter_rows()) == {(CHP, CHP, "west")}
+    assert got.names("W-0214") == [PLANT]
+
+
 def test_direct_unit_coefficient_no_longer_softens(tmp_path_factory) -> None:
     """Direct ``coal_plant`` (500 MW, linear UC, min_load 0.5, prohibitive
     startup cost keeps it online) with ``min_share_of_min_load = 0.5``: in a

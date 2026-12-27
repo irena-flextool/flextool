@@ -542,9 +542,11 @@ def validate_min_share_of_min_load(db, provider, logger: logging.Logger) -> None
     output of a multi-output unit.  Runs once per scenario.
 
     * Error: an explicit ``min_share_of_min_load`` outside [0, 1].
-    * Warning: a unit with online variables and ``min_load > 0`` whose
-      explicit values are all below 1 (0 included — the old
-      way to lower or switch off the minimum load).
+    * Warning: a unit with online variables and ``min_load > 0`` where a
+      value below 1 does nothing: on a unit with one output, or 0 on every
+      output of a unit with several (the old way to lower or switch off the
+      minimum load).  Any other share of a unit with several outputs is a
+      choice, the extra floor.
     * Warning: a multi-output online unit whose per-output floors
       ``Σ_k min_share_of_min_load_k · min_load > 1`` or
       ``min_share_of_min_load_k · min_load > max_share_of_capacity_k`` may be
@@ -582,15 +584,12 @@ def validate_min_share_of_min_load(db, provider, logger: logging.Logger) -> None
         ml = min_load.get(unit, 0.0)
         if ml <= 0.0 or unit not in online:
             continue
-        nodes = outputs[unit]
-        explicit = [max(cmin[(unit, n)]) for n in nodes if (unit, n) in cmin]
-        if explicit and max(explicit) < 1.0:
-            run_warnings.warn("W-0214", unit)
-        live = [n for n in nodes
+        # Without an output whose conversion_flow_coeff is not 0: validate_zero_conversion_coeff reports it.
+        live = [n for n in outputs[unit]
                 if any(v != 0.0 for v in conv.get((unit, n), [1.0]))]
-        if not live:
-            # All outputs have conversion_flow_coeff = 0: validate_zero_conversion_coeff reports it.
-            continue
+        given = [max(cmin[(unit, n)]) for n in live if (unit, n) in cmin]
+        if given and (max(given) < 1.0 if len(live) < 2 else len(given) == len(live) and max(given) == 0.0):
+            run_warnings.warn("W-0214", unit)
         if len(live) < 2:
             continue
         floors = {n: max(cmin.get((unit, n), [0.0])) for n in live}

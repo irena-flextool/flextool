@@ -180,10 +180,10 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "min_share_of_min_load below 1 on an online unit", _UNITS,
        "The minimum load is once per unit on the sum of its outputs: `min_load` × online capacity. "
        "`min_share_of_min_load` restricts how a unit splits its output between two or more outputs: it is "
-       "an extra floor on one of them, and has no effect on a unit with one output. All the values that the unit has "
-       "are below 1 (0 included), which does not lower or switch off the minimum load.\n\n"
-       "**How to fix:** to lower the minimum load, set `min_load` lower (`min_load: 0` switches it off). Remove the "
-       "share from a unit with one output; keep it on a unit with several if the extra floor is meant."),
+       "an extra floor on one of them, and has no effect on a unit with one output. The unit has one output with a "
+       "share below 1, or several outputs that all have the share 0. Neither lowers or switches off the minimum load.\n\n"
+       "**How to fix:** to lower the minimum load, set `min_load` lower (`min_load: 0` switches it off), and remove the "
+       "share."),
     _w("W-0215", "per-output floors may stop the online unit from running",
        "Per-output floors above the capacity", _UNITS,
        "The per-output floors of the multi-output unit (`min_share_of_min_load` × `min_load`) sum above 1, or exceed "
