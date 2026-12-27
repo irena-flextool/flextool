@@ -86,7 +86,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       period); storage_state_roll_match (rolling forward chains);
                       storage_state_end_match[_share] (forward chains whose start the solve decides);
                       storage_state_solve_horizon_reference_value
-  Profiles            profile_flow_{upper_limit,lower_limit,fixed}
+  Profiles            profile_flow_{upper_limit,lower_limit,fixed}, profile_flow_{upper,lower}_limit_reserve,
+                      storage_profiles_reserve_{up,down}
   Objective           balance slack penalty, flow-fix slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
                       ramp cost, storage reference price, invest/divest annuities, existing fixed cost (optional
                       constant),

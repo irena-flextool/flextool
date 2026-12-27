@@ -1124,6 +1124,27 @@ def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
     return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
 
 
+def with_unit_slope(d, grid: pl.DataFrame, *, smallest: bool) -> pl.DataFrame:
+    """*grid* ``(p, …, d, t)`` with ``value``: the input per unit of output of each unit, ``p_slope`` (1 where it has none).  A
+    piecewise_linear unit takes the slope of one of its curve's lines, ``min_g`` (*smallest*) or ``max_g pw_slope[p,g,d]``: the
+    least or the most input that one more unit of output can need."""
+    if d.p_slope is not None:
+        grid = grid.join(d.p_slope.frame, on=["p", "d", "t"], how="left")
+        val = pl.col("value").fill_null(1.0)
+    else:
+        val = pl.lit(1.0)
+    if getattr(d, "p_piecewise_slope", None) is not None:
+        agg = pl.col("value").min() if smallest else pl.col("value").max()
+        pw = (d.p_piecewise_slope.frame.lazy()
+              .select(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"),
+                      pl.col("value").cast(pl.Float64))
+              .group_by("__pp", "__pd").agg(agg.alias("__pw")).collect())
+        grid = (grid.with_columns(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"))
+                .join(pw, on=["__pp", "__pd"], how="left", maintain_order="left"))
+        val = pl.when(pl.col("__pw").is_not_null()).then(pl.col("__pw")).otherwise(val)
+    return grid.with_columns(value=val)
+
+
 def _add_storage_energy_constraints(b: "_Build") -> None:
     """Storage-backed reserve providers hold the energy to sustain their reserve for reserve_duration."""
     d = b.d
@@ -1200,21 +1221,8 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
         for the row:
         the largest (upward, energy drawn per MW of output) or the smallest (downward, ``reciprocal``: energy
         stored per MW of input), ``max_g`` / ``min_g pw_slope[p,g,d]``."""
-        grid = providers.join(dt, how="cross")
-        if d.p_slope is not None:
-            grid = grid.join(d.p_slope.frame, on=["p", "d", "t"], how="left")
-            val = pl.col("value").fill_null(1.0)
-        else:
-            val = pl.lit(1.0)
-        if getattr(d, "p_piecewise_slope", None) is not None:
-            agg = pl.col("value").min() if reciprocal else pl.col("value").max()
-            pw = (d.p_piecewise_slope.frame.lazy()
-                  .select(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"),
-                          pl.col("value").cast(pl.Float64))
-                  .group_by("__pp", "__pd").agg(agg.alias("__pw")).collect())
-            grid = (grid.with_columns(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"))
-                    .join(pw, on=["__pp", "__pd"], how="left", maintain_order="left"))
-            val = pl.when(pl.col("__pw").is_not_null()).then(pl.col("__pw")).otherwise(val)
+        grid = with_unit_slope(d, providers.join(dt, how="cross"), smallest=reciprocal)
+        val = pl.col("value")
         if back is not None and back.height > 0:
             grid = grid.with_columns(pl.col("p").is_in(back["p"].implode()).alias("__b"))
             val = pl.when(pl.col("__b")).then(pl.lit(1.0)).otherwise(val)

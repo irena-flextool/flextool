@@ -145,6 +145,17 @@ changes in the results, see the first section below.
   - Lossless connections between other nodes change only with a *lower_limit* or *fixed* profile, a negative *upper_limit*, a
     profile fee, an *upper_limit* on a connection that also holds reserve, or a *fix_usage* storage (see Fixes).
 
+- **A flow with a *fixed* profile offers no reserve**: it has no headroom.  Before, a unit, connection or storage could hold
+  reserve there that would take it off its profile when used.  Other providers now hold the reserve, or it is left short at
+  `penalty_reserve`; the run log names the links that can offer nothing (W-0113).
+  - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
+    with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
+  - A storage with a fixed charge or discharge still offers reserve with its other flow.
+  - A profile on the only fuel input of a unit with several outputs now also limits the reserve at its outputs, with every
+    `profile_method`: a CHP plant could hold upward reserve for which it had no fuel.  The same holds between the two ends of
+    a `piecewise_linear` unit with one input and one output.
+  - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
+
 ### Fixes
 - **The upgrade could limit a unit by a profile that did not limit it before**, in releases 4.8.0 and 4.8.1.  The examples of
   FlexTool 4.0.0 to 4.1.1 have no default for `profile_method` of `unit__node__profile`, and a run up to 4.7.3 did not
@@ -227,7 +238,18 @@ changes in the results, see the first section below.
     with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
   - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
     what is above the limit.
-  - A *fixed* profile does not limit the reserve, as before.
+- **A fee on a profile at the input of a `piecewise_linear` unit with one input and one output is charged as documented**
+  (wrong since 4.8.0, where the curve has several lines).  The profile limits the unit's output, but its `fee_above` or
+  `fee_below` stayed with the input.  So the profile stayed hard on a side that a fee should have made soft, and a curtailment
+  cost was charged on the fuel.  With the profile at the output the fee was right.
+- **A storage keeps the profiles of its charge and discharge when it provides reserve** (wrong since 4.8.0, in these cases):
+  - *round_trip_exclusive_mip* with a *lower_limit*: it counted on the other direction, which it cannot use in that step.  A
+    storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
+  - *round_trip_combined_limit* with a *lower_limit*: it counted on the whole capacity for the other direction, beside the
+    limited one that shares it.
+  - Profiles on both the charge and the discharge: each was kept on its own, not both together.
+- **A run stopped with "constraint 'profile_flow_upper_limit_reserve' already declared"** when a storage had an *upper_limit* (or a
+  *lower_limit*) on both its charge and its discharge and provided upward and downward reserve (4.8.0 and 4.8.1).
 - **`co2_max_cumulative` and `co2_max_annual` no longer stop a roll when the rolls before it have used up the cap**
   (releases 4.2.0 to 4.8.1: "infeasible").  It happened where the rounding of the solver left a limit just below 0
   tonnes, or asked for a trifle more CO2 removal than a roll below a plan (`co2_max_nested_method`
@@ -248,6 +270,13 @@ changes in the results, see the first section below.
   (4.8.0, 4.8.1): the model could keep to the cap although the fee was cheaper.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
+- **`flextool-read-self-describing-tabular-input` took a workbook of another data version than the database.**  It upgrades
+  nothing, so parameters with a new name were refused after the data of the database was gone, and a link without a value
+  got today's default.  It now stops before it changes anything.
+  - To replace the data of a database by an older workbook, use `flextool-read-tabular-input`, which upgrades it as the
+    window does.
+  - To add the data of an older workbook (`--no-purge`), update the workbook first: right-click it in the window →
+    **Update to current version…**.
 - **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does
   and compares the values with the database.  It writes every value now, or stops and names those that a workbook
   cannot hold and why (then no file is written).  The export of a large database takes about a third longer.

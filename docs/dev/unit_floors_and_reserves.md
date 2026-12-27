@@ -381,8 +381,20 @@ where the connection has one, σ the slope and K·P the limit:
   the other.
 * A built-in storage's connection has the exact rows at both sides of its arcs (its reserve is always at its node); its
   profile rows carry no reserve.
-* A *fixed* profile has no reserve term, for units and connections alike: they may hold reserve that would take them
-  off the profile when it is used.
+* What the opposite flow can reach (K in the row of a *lower_limit*) depends on the storage: with
+  *round_trip_exclusive_mip* it is `Ū·(1 − v_exact_forward)` (of the forward arc's row), so a storage that must discharge
+  cannot count on charging; with *round_trip_combined_limit* K − K·P, as the two flows share the capacity.
+* A storage with a limit on both its charge y and its discharge x (`storage_profiles_reserve_{up,down}`):
+  `x − σy + R↑ ≤ K·P_x − σ·K·P_y` with an upper limit of x and a lower one of y, `x − σy − R↓ ≥ K·P_x − σ·K·P_y` the other
+  way round.  With one limit only, the rows above count on all of the other flow.
+* A unit with an arc for each input and output (`_profiles._far_reserves`): the profile rows of its only energy input also
+  hold the reserve at its outputs, `x + Σ_o slope·conv_o/conv_in·R↑_o ≤ K·P`, those of its only output (with one input)
+  the reserve at the input.  Of a `piecewise_linear` unit the line that changes the profiled flow most counts
+  (`_reserve.with_unit_slope`).  Delayed units are left out.
+* A *fixed* profile is both limits at once, for units, connections and storages.  A fixed arc with a reserve
+  in these rows is in the rows of both (`_profiles._row_arcs`) and in no `profile_flow_fixed` row; without a fee its
+  reserve is 0.  A fee relaxes the rows by one excess for the flow and its reserve, so that a ladder counts them
+  together; `engine/output/_priced_limits_report._with_reserve_part` tells them apart afterwards.
 
 The reverse flow `v_flow_back` also counts in the dynamic and n-1 requirements, their shortfall scale
 and the storage energy rows (reverse orientation of a one-variable connection to a storage node, slope 1),

@@ -707,7 +707,9 @@ reference, "Compliance fees on profiles"):
   curtailment cost of a unit whose flow is decided once per coarse step (a coarser `new_stepduration` of its
   nodes) is evaluated in each time step against that step's profile, so a single step can show a negative
   curtailment where the profile is below the coarse step's flow; the sum over the coarse step is its
-  curtailment.
+  curtailment.  Where a fee is on a side that the `profile_method` makes hard and the unit, connection or storage holds
+  reserve, two more quantities follow: `reserve_deviation` and `reserve_cost`, the parts of `deviation` and `cost` that are
+  reserve held beyond the profile and not flow. The flow's own deviation takes the cheapest tiers of a ladder.
 - `profile_fee_d_eefstp` — the same per period and year: Σ deviation · step duration · weight / period share
   [MWh/a] and the cost [CUR/a].
 - The cost tables: *profile fee* (in `costs__dt`, annualised and discounted like the operating costs).

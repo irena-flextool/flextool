@@ -291,6 +291,9 @@ DEFAULT_UNITS_ONLY: frozenset[str] = frozenset({
     # The flow groups' compliance fees: a flow group mixes the arcs of several nodes; its limits are in MW.
     "flowGroup_fee_dt_glstp",
     "flowGroup_fee_d_glstp",
+    # The profiles' compliance fees: the part of a deviation that is reserve is in MW, as the reserves.
+    "profile_fee_dt_eefstp",
+    "profile_fee_d_eefstp",
     "reserve_prices_dt_ppg",
     "process_reserve_upDown_node_dt_eppe",
     "market_reserve_dt_eppe",

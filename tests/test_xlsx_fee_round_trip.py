@@ -23,6 +23,7 @@ from flextool.process_inputs.read_self_describing_excel import read_self_describ
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from tests._support.older_workbook import as_workbook_of
 from tests.db_utils import db_of_workbook, new_db, plain, stored_values
 
 
@@ -292,26 +293,6 @@ def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
         assert plain(values[(byname, param)]) == plain(value), (byname, param)
 
 
-def _with_the_names_of_data_version_89(xlsx, target) -> None:
-    """A copy of the workbook as FlexTool 4.8.1 wrote it: the version cell 89, and every cell that is a parameter or a
-    ``co2_method`` choice which data version 90 renamed (column heads, ``ladder`` rows, values) with the old name."""
-    from flextool.process_inputs.read_self_describing_excel import NAVIGATE_VERSION_LABEL
-    from flextool.update_flextool.db_migration.v90_names import V90_CO2_CHOICES, V90_RENAMES
-
-    old = {new: name for _cls, name, new in V90_RENAMES} | {new: name for name, new in V90_CO2_CHOICES.items()}
-    wb = openpyxl.load_workbook(str(xlsx))
-    try:
-        for sheet in wb:
-            for cell in (cell for row in sheet.iter_rows() for cell in row):
-                if cell.value == NAVIGATE_VERSION_LABEL:
-                    sheet.cell(cell.row, cell.column + 1).value = 89
-                elif isinstance(cell.value, str) and cell.value.removeprefix("parameter: ") in old:
-                    cell.value = cell.value.replace(name := cell.value.removeprefix("parameter: "), old[name])
-        wb.save(str(target))
-    finally:
-        wb.close()
-
-
 def test_a_workbook_with_the_names_of_an_older_data_version_is_imported(tmp_path) -> None:
     """A workbook of data version 89 names the CO2 limits, their fee ladders and the shares of a unit's output as that
     version did: the import takes them under those names, and the upgrade renames them."""
@@ -327,7 +308,7 @@ def test_a_workbook_with_the_names_of_an_older_data_version_is_imported(tmp_path
     entities = [("group", ("g",)), ("unit", ("chp",)), ("node", ("heat",)), ("unit__outputNode", ("chp", "heat"))]
     url = new_db(tmp_path / "src.sqlite", entities=entities, parameter_values=[(*row, "base") for row in rows])
     export_to_excel(url, str(tmp_path / "now.xlsx"), include_advanced=True, verbose=False)
-    _with_the_names_of_data_version_89(tmp_path / "now.xlsx", tmp_path / "v89.xlsx")
+    as_workbook_of(89, tmp_path / "now.xlsx", tmp_path / "v89.xlsx")
     assert detect_excel_format(tmp_path / "v89.xlsx").version == 89
     import_workbook(tmp_path / "v89.xlsx", tmp_path / "back.sqlite")
     values = stored_values(f"sqlite:///{(tmp_path / 'back.sqlite').as_posix()}")

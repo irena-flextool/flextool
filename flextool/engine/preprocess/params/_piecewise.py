@@ -452,7 +452,8 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
           ramp_speed_{dir}_sink'[p,o] = min(ramp_speed_{dir}_sink[p,o], ramp_speed_{dir}_source[p,s])
     * ramp cost: the input arc's cost is added to the output arc's (``ramp_change_eq`` on the output flow);
           p_ramp_cost_arc'[p,p,o] = p_ramp_cost_arc[p,p,o] + p_ramp_cost_arc[p,s,p]
-    * profiles (``unit__node__profile`` on the input node): the profile rows act on the output arc;
+    * profiles (``unit__node__profile`` on the input node) and their compliance fees: the profile rows act on the output arc,
+      and the fees price the output flow's deviation;
     * ``constraint_flow_coeff`` on the input: the coefficient of the output arc in that constraint, added to an
       output coefficient there.
           p_flow_constraint_coef'[p,p,o,cn] = p_flow_constraint_coef[p,p,o,cn] + p_flow_constraint_coef[p,s,p,cn]
@@ -551,6 +552,15 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
         rest, moved = _move_arcs(prof, remap)
         if moved.height > 0:
             setattr(fd, name, _union(rest, moved, [*_ARC, "f"]))
+    priced = frame_of(getattr(fd, "process_profile_priced", None))
+    rest, moved = _move_arcs(priced, remap)
+    if moved.height > 0:
+        fd.process_profile_priced = _union(rest, moved, [*_ARC, "f"])
+        for name in (f"p_process_profile_fee_{side}{q}" for side in ("above", "below") for q in ("", "_quantity")):
+            fee = getattr(fd, name, None)
+            rest, moved = _move_arcs(frame_of(fee), remap)
+            if moved.height > 0:
+                setattr(fd, name, Param(fee.dims, _union(rest, moved, list(fee.dims)), name=fee.name))
 
     # User-constraint flow coefficients.
     coef = getattr(fd, "p_flow_constraint_coef", None)

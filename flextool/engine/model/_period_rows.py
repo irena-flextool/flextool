@@ -150,6 +150,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "reserve_storage_down_headroom_coarse", "reserve_storage_up_floor", "reserve_storage_up_floor_coarse",
     "reserve_total_upper", "rp_block_max_state", "rp_block_state_max", "rp_block_state_min",
     "stateConstantCoarse_eq", "stateConstantWithinBlock_eq", "storage_split_path_end", "storage_follow_quantity_floor",
+    *(f"storage_profiles_reserve_{ud}{coarse}" for ud in ("up", "down") for coarse in ("", "_coarse")),
     "storage_balance_window", "storage_balance_window_group",
     "maxWindow_flow", "minWindow_flow", "process_constraint_equal_window_total",
     "process_constraint_less_than_window_total", "process_constraint_greater_than_window_total",

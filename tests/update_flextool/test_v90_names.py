@@ -35,9 +35,12 @@ import pytest
 from spinedb_api import Map, append_filter_config, to_database
 from spinedb_api.filters.scenario_filter import scenario_filter_config
 
+from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.extensions import extension_names, remove_from_new
+from flextool.update_flextool.initialize_database import initialize_database
 
 from tests.update_flextool._rerun import at_version, copy_db, diff, migrate, restamp_file, snapshot, url_of
 
@@ -225,6 +228,22 @@ def test_the_descriptions_are_the_shipped_ones_and_an_edited_one_stays(path, sch
     after, shipped = fields(url_of(path)), fields(schema_db_url)
     assert after.pop("co2_max_cumulative") == {**shipped.pop("co2_max_cumulative"), "description": _OWN_TEXT}
     assert after == shipped
+
+
+@pytest.mark.parametrize("installed", [(), ("reserves", "stochastics")], ids=["core", "two"])
+def test_a_database_with_few_extensions_ends_as_a_new_one(tmp_path, tmp_path_factory, installed) -> None:
+    """Some descriptions depend on the extensions of the database (``extensions.DESCRIPTION_VARIANTS``).  A database of
+    data version 89 without data, and with these extensions only, ends with the definitions and classes of a new database
+    with the same extensions: it gets no text that names an item it does not have."""
+    old, new = copy_db(at_version(tmp_path_factory, 89), tmp_path / "old.sqlite"), tmp_path / "new.sqlite"
+    with open_database_mapping(url_of(old)) as db:
+        remove_from_new(db, set(extension_names()) - set(installed))
+        db.commit_session("only these extensions")
+    _upgrade(old)
+    with contextlib.redirect_stdout(io.StringIO()):
+        initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(new), extensions=installed)
+    expected, found = snapshot(new), snapshot(old)
+    assert diff({part: expected[part] for part in ("definitions", "classes")}, found) == []
 
 
 def test_nothing_else_changes_and_a_second_run_changes_nothing(path) -> None:

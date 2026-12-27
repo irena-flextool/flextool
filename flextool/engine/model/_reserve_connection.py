@@ -170,7 +170,7 @@ def _add_connection_reserve_constraints(b: "_Build") -> None:
     # the arc's sink is in profile_flow_{upper,lower}_limit, whose flow is the signed one on a one-variable
     # connection and the arc's own on a two-way one (conservative: it does not count stopping the opposite flow); the
     # reserve at the arc's source, and every reserve of a built-in storage's connection, has net-position rows
-    # profile_flow_{upper,lower}_limit_reserve.  A fixed profile does not limit the reserve.
+    # profile_flow_{upper,lower}_limit_reserve.  A fixed profile is both limits at once.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     for ud in ("up", "down"):

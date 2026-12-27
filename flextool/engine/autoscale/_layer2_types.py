@@ -796,6 +796,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "profile_flow_lower_limit_reserve": CstrFamily(QuantityType.POWER),
     "profile_flow_upper_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_lower_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    **{f"storage_profiles_reserve_{ud}{coarse}": CstrFamily(QuantityType.POWER)
+       for ud in ("up", "down") for coarse in ("", "_coarse")},
     # The deviation rows of the profile compliance fees — core/_profile_fees.py add_constraints.
     **{f"profile_flow_fee_{side}{soft}{coarse}": CstrFamily(QuantityType.POWER)
        for side in ("above", "below") for soft in ("", "_soft") for coarse in ("", "_coarse")},

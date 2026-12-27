@@ -4,7 +4,9 @@ A profile row bounds a flow (``profile_flow_*``) or a storage state (``profile_s
 in service; its ``profile_method`` makes sides hard: upper_limit above, lower_limit below, fixed both, none neither
 (``preprocess/params/_profile_fees.HARD_SIDES``).  ``fee_above`` / ``fee_below`` make a side priced:
 
-* **a hard side priced** — the existing row (with its reserve terms) gets − Σ_tier vq_above / + Σ_tier vq_below;
+* **a hard side priced** — the existing row (with its reserve terms) gets − Σ_tier vq_above / + Σ_tier vq_below: one
+  excess for the flow and its reserve, so a ladder counts them together (a *fixed* flow with reserve has the rows of both
+  limits, ``_profiles._row_arcs``);
 * **the free side of an upper_limit (lower_limit) flow row priced with one unlimited tier, the other side hard and
   unpriced** — the determined deviation (no variable, no row): the objective gets fee·(PK − net)
   (fee·(net − PK), net = the arc's flow, ``_common.net_flow``), charged on the flow without its reserve terms, so up-reserve held in the headroom counts
@@ -30,7 +32,7 @@ from polar_high.engine import Expr
 from flextool.engine.input._axis_enums import align_join_dtypes
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _priced_limits
-from flextool.engine.model._common import net_flow
+from flextool.engine.model._common import _var_view, net_flow
 from flextool.engine.model.core._context import _Build
 from flextool.engine.preprocess.params._profile_fees import ARC_KEYS, HARD_SIDES, NODE_KEYS, SIDES
 
@@ -58,13 +60,25 @@ class _Plan:
 
     def relax_terms(self, family: str) -> dict:
         """The left-side terms a profile row of ``family`` (``profile_flow_<method>[_reserve]``,
-        ``profile_state_<method>``) gets from the fees on its hard sides; empty without such a fee."""
+        ``profile_state_<method>``) gets from the fees on its hard sides; empty without such a fee.  The flow rows of a limit
+        also hold the fixed arcs with reserve (``_profiles._row_arcs``), with the fees of the fixed profile."""
         method = next((m for m in HARD_SIDES if family.endswith(m) or family.endswith(f"{m}_reserve")), None)
-        out = {}
-        for side in HARD_SIDES.get(method, ()):
-            if method in self.relaxed.get(side, ()):
-                out[f"fee_{side}"] = _priced_limits.deviation(self.vars[side]) * _SIGN[side]
-        return out
+        methods = {method, "fixed"} if self.kind == "flow" else {method}
+        return {f"fee_{side}": self._term(self.vars[side], side) for side in HARD_SIDES.get(method, ())
+                if methods & set(self.relaxed.get(side, ()))}
+
+    def relax_term(self, side: str, *, opposite: bool = False) -> "Expr | None":
+        """The left-side term of a row that holds a flow and its reserve on *side* of its profile; with *opposite* of the profile
+        ``f_other`` on the opposite arc.  None when no such profile has a fee there."""
+        if not {"upper_limit" if side == "above" else "lower_limit", "fixed"} & set(self.relaxed.get(side, ())):
+            return None
+        var = self.vars[side]
+        return self._term(_var_view(var, "__other_arc", {"source": "sink", "sink": "source", "f": "f_other"}) if opposite else var,
+                          side)
+
+    @staticmethod
+    def _term(var, side: str) -> "Expr":
+        return _priced_limits.deviation(var) * _SIGN[side]
 
 
 def flow_plan(b: _Build) -> _Plan:
