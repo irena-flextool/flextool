@@ -1,40 +1,35 @@
-"""``end_of_life_method``: the end of life of every cohort rounded to a period start, in a solved model.
+"""``end_of_life_method``: the end of life of every cohort rounded to a period start, in solved models.
 
-Built from ``tests/fixtures/tests.json`` (alternatives init, west, wind, coal): coal_plant has 500 MW existing,
-wind_plant 1000 MW.  The solve ``life_L`` holds p2020, p2025, p2030 representing 5, 5 and 10 years: their run years
-are 0, 5, 10, the horizon ends at 20, the seams are {0, 5, 10, 20}.  A cohort is in service in ``d`` while
-``y_on <= y[d] < y_eol``.  Expected values, by hand:
+Built from ``tests/fixtures/tests.json`` (alternatives init, west, wind, coal).  The solve ``life_L`` holds p2020, p2025,
+p2030 representing 5, 5 and 10 years: their run years are 0, 5, 10, the horizon ends at 20, the seams are
+{0, 5, 10, 20}.  A cohort is in service in ``d`` while ``y_on <= y[d] < y_eol``, with ``y_eol`` its end of life
+``Y = y_on + lifetime_technical`` rounded: ``previous_seam`` down, ``next_seam`` up, ``closest_seam`` (the default) to
+the nearer seam, a tie up.  There is no inflation, so a sum over the periods in service is a sum of their years.
 
-* coal_plant reinvest_choice, lifetime_technical 9: Y = 0 + 9 = 9.  closest_seam: 9 − 5 = 4 > 10 − 9 = 1 → 10;
-  next_seam → 10; previous_seam → 5.  Existing capacity per period: closest / next 500, 500, 0; previous 500, 0, 0.
-* lifetime_technical 12: Y = 12 → next_seam 20 (500, 500, 500); closest (12 − 10 = 2 < 20 − 12 = 8) and previous
-  → 10 (500, 500, 0).
-* wind_plant invests in p2025 (reinvest_choice, lifetime_technical 7): y_on = 5, Y = 12 → closest / previous 10
-  (in service in p2025 only), next 20 (p2025 and p2030).
-* An explicit closest_seam builds the same LP as no end_of_life_method (the default).
-* wind_plant lifetime_technical 4, decided in p2025 under previous_seam: Y = 9 → 5 = y_on, in service nowhere: a
-  warning names it, and the decision is not offered (no investment column).
+The cases stand side by side: each is a unit of its own that feeds node west, named after its case, and one model holds
+all cases that can share it.
 """
 from __future__ import annotations
 
 import polars as pl
 import pytest
 
-from tests.engine._lp_rows import assert_same_lp
-from tests.engine._unit_db import RunCache, b64, build, utf8
+from flextool.engine import run_chain_from_db
+from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
 from flextool.update_flextool.db_handle import open_database_mapping
+from tests._support.coded_warnings import capture_coded
+from tests.engine._lp_rows import assert_same_part
+from tests.engine._unit_db import b64, build, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
 PLANT = "coal_plant"
-WIND = "wind_plant"
 PERIODS = ["p2020", "p2025", "p2030"]
 YEARS = [5.0, 5.0, 10.0]
 CHAIN = ["init", "west", "wind", "coal"]
 SOLVE = "life_L"
-
-_RUNS = RunCache()
-
+NOTICE_ID = "end_of_life_closest_seam"
+NO_COST_ID = "invest_without_cost_offered"
 
 def _map(values: dict, kind: str = "map") -> list:
     return b64({"index_type": "str", "index_name": "period", "data": [[k, v] for k, v in values.items()]}, kind)
@@ -66,465 +61,307 @@ def coal(life: float, method: str | None = None) -> list:
     return out
 
 
-def wind_invest(life: float, method: str | None = None) -> list:
-    out = [["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-           ["unit", WIND, "invest_method", b64("invest_period", "str")],
-           ["unit", WIND, "invest_cost", b64(1000.0, "float")],
-           ["unit", WIND, "invest_max_period", _map({"p2025": 100.0})],
-           ["unit", WIND, "lifetime_technical", b64(life, "float")]]
-    if method is not None:
-        out.append(["unit", WIND, "end_of_life_method", b64(method, "str")])
-    return out
-
-
-def steps_of(tmp_path_factory, alt: str, values: list, solves: list[str] = (SOLVE,)) -> dict:
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=[model_solves(list(solves))] + values,
-                            base_chain=CHAIN, entities=[["solve", s, None] for s in solves])
-    return steps
-
-
 def capacity(step, entity: str = PLANT) -> dict[str, float]:
     """``{period: MW}`` of the solve's ``p_entity_all_existing`` of ``entity`` (the capacity the LP builds on)."""
     f = step.flex_data.p_entity_all_existing.frame.filter(pl.col("e").cast(pl.Utf8) == entity)
     return {str(d): float(v) for d, v in f.select("d", "value").iter_rows()}
 
 
-def invest_alive(step, entity: str = WIND) -> list[tuple[str, str]]:
-    """``[(decision period, period in service)]`` of ``entity``'s investments (the solve's cohort_alive)."""
-    alive = step.flex_data.cohort_alive.filter((pl.col("kind") == "invest") & (pl.col("e").cast(pl.Utf8) == entity))
-    return sorted((str(a), str(b)) for a, b in alive.select("d_build", "d").iter_rows())
+def _unit(name: str, **parameters) -> tuple[list, list]:
+    """The entities and values of a unit *name* that feeds node west: a float, a string (a method) or a period map."""
+    kinds = {float: lambda v: b64(v, "float"), str: lambda v: b64(v, "str"), dict: _map}
+    values = {"efficiency": 1.0, "existing": 0.0, "lifetime_method": "reinvest_choice", **parameters}
+    return ([["unit", name, None], ["unit__outputNode", [name, "west"], None]],
+            [["unit", name, param, kinds[type(v)](v)] for param, v in values.items() if v is not None])
 
 
-@pytest.mark.parametrize("life,method,want", [
-    (9.0, "closest_seam", [500.0, 500.0, 0.0]),
-    (9.0, "next_seam", [500.0, 500.0, 0.0]),
-    (9.0, "previous_seam", [500.0, 0.0, 0.0]),
-    (12.0, "closest_seam", [500.0, 500.0, 0.0]),
-    (12.0, "previous_seam", [500.0, 500.0, 0.0]),
-    (12.0, "next_seam", [500.0, 500.0, 500.0]),
-])
-def test_existing_capacity_by_end_of_life_method(tmp_path_factory, life, method, want) -> None:
-    steps = steps_of(tmp_path_factory, f"eol_{method}_{life:g}", solve_values() + coal(life, method))
-    (step,) = steps.values()
-    assert capacity(step) == dict(zip(PERIODS, want))
-    count = step.flex_data.p_process_existing_count.frame.filter(pl.col("p").cast(pl.Utf8) == PLANT)
-    gone = [d for d, v in zip(PERIODS, want) if v == 0.0]
-    assert all(v == 0.0 for d, v in count.select(pl.col("d").cast(pl.Utf8), "value").iter_rows() if d in gone)
+def _offer(name: str, life, method: str | None = None, **parameters) -> tuple[list, list]:
+    """A unit *name* that may invest 100 MW in every period."""
+    return _unit(name, **{"invest_method": "invest_period", "invest_cost": 1000.0,
+                          "invest_max_period": dict.fromkeys(PERIODS, 100.0), "lifetime_technical": life,
+                          "end_of_life_method": method, **parameters})
 
 
-@pytest.mark.parametrize("method,alive", [
-    ("closest_seam", [("p2025", "p2025")]),
-    ("previous_seam", [("p2025", "p2025")]),
-    ("next_seam", [("p2025", "p2025"), ("p2025", "p2030")]),
-])
-def test_investment_in_service_by_end_of_life_method(tmp_path_factory, method, alive) -> None:
-    steps = steps_of(tmp_path_factory, f"eol_inv_{method}",
-                     solve_values(invest=["p2025"]) + wind_invest(7.0, method))
-    (step,) = steps.values()
-    assert invest_alive(step) == alive
-    edd = step.flex_data_provider.get("solve_data/edd_invest")
-    edd = edd.filter(pl.col("entity").cast(pl.Utf8) == WIND)
-    assert sorted((str(a), str(b)) for a, b in edd.select("period_history", "period").iter_rows()) == alive
+def _run(tmp_path_factory, alt: str, solves: list, units: list, markers: dict[str, str] | None = None):
+    """``([step, …], what the run printed)`` of the *units* over the rows *solves*; *markers*: the behaviour changes that
+    the upgrade left in the database, with the entities that it names."""
+    names = list(dict.fromkeys(row[1] for row in solves))
+    url, scenario = make_db(
+        tmp_path_factory, alt=alt, base_chain=CHAIN,
+        entities=[["solve", s, None] for s in names] + [row for entities, _ in units for row in entities],
+        values=[model_solves(names)] + solves + [row for _, values in units for row in values])
+    if markers:
+        with open_database_mapping(url) as db:
+            for change, value in markers.items():
+                db.add_item("metadata", name=MARKER_PREFIX + change, value=value)
+            db.commit_session("behaviour-change markers")
+    with capture_coded() as log:
+        steps = run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
+    return list(steps.values()), log
 
 
-def test_explicit_closest_seam_is_the_default(tmp_path_factory) -> None:
-    unset = steps_of(tmp_path_factory, "eol_unset", solve_values(invest=["p2025"]) + coal(12.0) + wind_invest(7.0))
-    explicit = steps_of(tmp_path_factory, "eol_closest", solve_values(invest=["p2025"]) + coal(12.0, "closest_seam")
-                        + wind_invest(7.0, "closest_seam"))
-    assert list(unset) == list(explicit)
-    for name in unset:
-        assert_same_lp(unset[name], explicit[name])
+def _notices(log, change: str) -> list[str]:
+    """The full texts of the notices of ``change``."""
+    return [text for call in log.calls for text in call.details.values() if BEHAVIOUR_CHANGES[change].summary in text]
 
 
-def _invest_columns(step, entity: str = WIND) -> list[str]:
-    """The decision periods of ``entity``'s investment columns in the LP of ``step``."""
-    var = build(step.flex_data)._vars.get("v_invest_p")
-    if var is None:
-        return []
-    return sorted(str(d) for d in utf8(var.frame).filter(pl.col("p") == entity)["d"].to_list())
+def in_service(step, entity: str) -> dict[str, list[str]]:
+    """``{decision period: [periods in service]}`` of ``entity``'s investments (the solve's cohort_alive); the
+    investment window of the per-solve emit (``edd_invest``) is the same."""
+    of_solve = step.flex_data.cohort_alive.filter(pl.col("kind") == "invest").select("e", "d_build", "d")
+    of_emit = step.flex_data_provider.get("solve_data/edd_invest").select("entity", "period_history", "period")
+    found: list[dict[str, list[str]]] = []
+    for frame in (of_solve, of_emit):
+        windows: dict[str, list[str]] = {}
+        for _e, built, d in sorted(row for row in utf8(frame).iter_rows() if row[0] == entity):
+            windows.setdefault(built, []).append(d)
+        found.append(windows)
+    assert found[0] == found[1], entity
+    return found[0]
 
 
-def _offered(step, entity: str = WIND) -> list[str]:
-    """The decision periods of ``entity`` in the solve's investment set."""
+def _offered(step, entity: str) -> list[str]:
+    """The decision periods of ``entity`` in the solve's investment set: those of its investment columns in the LP."""
     offered = step.flex_data.ed_invest_set
-    if offered is None:
-        return []
-    return sorted(str(d) for e, d in offered.select("e", "d").iter_rows() if str(e) == entity)
+    in_set = [] if offered is None else sorted(str(d) for e, d in offered.select("e", "d").iter_rows() if str(e) == entity)
+    var = build(step.flex_data)._vars.get("v_invest_p")
+    assert in_set == ([] if var is None else sorted(utf8(var.frame).filter(pl.col("p") == entity)["d"]))
+    return in_set
 
 
-def _cap_every_period(values: list) -> list:
-    """``values`` with wind_plant's ``invest_max_period`` 100 MW in every period of the solve."""
-    return [row if row[2] != "invest_max_period" else ["unit", WIND, "invest_max_period",
-                                                        _map(dict.fromkeys(PERIODS, 100.0))]
-            for row in values]
-
-
-def test_investment_that_never_operates_is_not_offered(tmp_path_factory, coded_log) -> None:
-    """wind_plant may invest in p2020, p2025 and p2030 (lifetime_technical 7, previous_seam).  Hand: p2020 y_on 0,
-    Y 7 → 5 (in service in p2020); p2025 y_on 5, Y 12 → 10 (p2025); p2030 y_on 10, Y 17 → 10 = y_on: it would
-    never operate, so the solve has no investment column for it; a warning names p2030 once."""
-    coded_log()
-    values = solve_values(invest=PERIODS) + _cap_every_period(wind_invest(7.0, "previous_seam"))
-    (step,) = steps_of(tmp_path_factory, "eol_never_one", values).values()
-    printed = coded_log()
-    assert "Warning: investments would never operate (end of life at start) ('wind_plant') [W-0522]" in printed
-    assert ("W-0522 wind_plant: unit: investments decided in p2030 (lifetime_technical 7 years, "
-            "end_of_life_method previous_seam)") in printed
-    assert printed.count("investments decided in") == 1
-    assert _offered(step) == ["p2020", "p2025"]
-    assert _invest_columns(step) == ["p2020", "p2025"]
-    assert invest_alive(step) == [("p2020", "p2020"), ("p2025", "p2025")]
-
-
-@pytest.mark.parametrize("lead", [False, True, "map"])
-def test_entity_whose_every_investment_never_operates_solves(tmp_path_factory, lead) -> None:
-    """wind_plant (the only entity that invests) lifetime_technical 4, previous_seam.  Decided in p2025: y_on 5,
-    Y 9 → 5 = y_on.  With a 5-year construction lead time, decided in p2020: starts to operate in p2025, y_on 5,
-    Y 9 → 5 = y_on; also with the lifetime the map {p2020: 20, p2025: 4, p2030: 20}, whose online period's value
-    describes the plant (as constructed; the decision period's 20 would give Y 25 → 20, in service in p2025
-    and p2030).  Each way the one decision would never operate: the solve has no investment set and no investment
-    column, and it solves."""
-    if lead:
-        values = solve_values(invest=["p2020"]) + _cap_every_period(_lead_time_wind(4.0, "previous_seam"))
-        if lead == "map":
-            values = [row if row[2] != "lifetime_technical" else
-                      ["unit", WIND, "lifetime_technical", _map({"p2020": 20.0, "p2025": 4.0, "p2030": 20.0})]
-                      for row in values]
-    else:
-        values = solve_values(invest=["p2025"]) + wind_invest(4.0, "previous_seam")
-    steps = steps_of(tmp_path_factory, f"eol_never_all_{lead}", values)
-    (step,) = steps.values()
-    assert _offered(step) == []
-    assert _invest_columns(step) == []
-    assert step.flex_data.ed_invest_commission is None
-
-
-@pytest.mark.parametrize("method,periods", [
-    ("previous_seam", ["p2025"]),
-    ("closest_seam", ["p2025"]),
-    ("next_seam", ["p2025", "p2030"]),
-    (None, ["p2025"]),
-])
-def test_fixed_cost_of_an_investment_stops_at_its_rounded_end_of_life(tmp_path_factory, method, periods) -> None:
-    """wind_plant decided in p2025 (y_on 5, lifetime_technical 7, fixed_cost 10 CUR/kW/a): its end of life
-    Y = 12 lies inside p2030 [10, 20).  previous_seam / closest_seam (also the default, no end_of_life_method) end
-    the cohort at 10, so it pays its fixed cost in p2025 only: ``lifetime_fixed_cost = 10 · 1000 ·
-    inflation_op[p2025]``; next_seam keeps p2030: ``10 · 1000 · (inflation_op[p2025] + inflation_op[p2030])``, the
-    periods the cohort is in service in."""
-    values = solve_values(invest=["p2025"]) + wind_invest(7.0, method) + [
-        ["unit", WIND, "fixed_cost", b64(10.0, "float")]]
-    (step,) = steps_of(tmp_path_factory, f"eol_fc_{method}", values).values()
-    fd = step.flex_data
-    op = {str(d): float(v) for d, v in fd.p_inflation_op.frame.select(pl.col("d").cast(pl.Utf8), "value").iter_rows()}
-    lfc = fd.ed_lifetime_fixed_cost.frame.filter((pl.col("e").cast(pl.Utf8) == WIND)
-                                                 & (pl.col("d").cast(pl.Utf8) == "p2025"))
-    assert lfc["value"].to_list() == [pytest.approx(10.0 * 1000.0 * sum(op[d] for d in periods), rel=1e-12)]
-    assert invest_alive(step) == [("p2025", d) for d in periods]
-
-
-def test_lead_time_investment_takes_the_lifetime_of_its_online_period(tmp_path_factory) -> None:
-    """wind_plant decided in p2020 (y 0) with a 5-year construction lead time starts to operate in p2025 (y_on 5);
-    lifetime_technical is a map {p2020: 3, p2025: 20, p2030: 20}, end_of_life_method next_seam, fixed_cost 10
-    CUR/kW/a.  The period map describes the plant as constructed, so the lifetime is that of
-    the online period p2025, 20: Y = 5 + 20 = 25, past the horizon end 20 (the last seam) → next_seam +inf, so the
-    cohort is in service in p2025 and p2030 and pays its fixed cost there: ``lifetime_fixed_cost[p2020] = 10 · 1000
-    · (inflation_op[p2025] + inflation_op[p2030])``.  (The lifetime of
-    the decision period, 3, would give Y = 8 → 10: p2025 only.)  The per-solve emit's investment window
-    (``edd_invest``) is the same."""
-    values = solve_values(invest=["p2020"]) + [
-        ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-        ["unit", WIND, "invest_method", b64("invest_period", "str")],
-        ["unit", WIND, "invest_cost", b64(1000.0, "float")],
-        ["unit", WIND, "invest_max_period", _map({"p2025": 100.0})],
-        ["unit", WIND, "lifetime_technical", _map({"p2020": 3.0, "p2025": 20.0, "p2030": 20.0})],
-        ["unit", WIND, "payback_time", b64(20.0, "float")],
-        ["unit", WIND, "construction_lead_time", b64(5.0, "float")],
-        ["unit", WIND, "end_of_life_method", b64("next_seam", "str")],
-        ["unit", WIND, "fixed_cost", b64(10.0, "float")]]
-    (step,) = steps_of(tmp_path_factory, "eol_lead_life", values).values()
-    fd = step.flex_data
-    assert invest_alive(step) == [("p2020", "p2025"), ("p2020", "p2030")]
-    # The solve's emitted investment window (edd_invest, the bounds of the per-solve emit) is the same window.
-    edd = step.flex_data_provider.get("solve_data/edd_invest").filter(pl.col("entity").cast(pl.Utf8) == WIND)
-    assert sorted((str(a), str(b)) for a, b in edd.select("period_history", "period").iter_rows()) == [
-        ("p2020", "p2025"), ("p2020", "p2030")]
-    op = {str(d): float(v) for d, v in fd.p_inflation_op.frame.select(pl.col("d").cast(pl.Utf8), "value").iter_rows()}
-    lfc = fd.ed_lifetime_fixed_cost.frame.filter((pl.col("e").cast(pl.Utf8) == WIND)
-                                                 & (pl.col("d").cast(pl.Utf8) == "p2020"))
-    assert lfc["value"].to_list() == [pytest.approx(10.0 * 1000.0 * (op["p2025"] + op["p2030"]), rel=1e-12)]
+def _at_decision(step, table: str, entity: str) -> dict[str, float]:
+    """``{decision period: value}`` of the decisions that the solve offers ``entity``, in ``table`` (``[e, d, value]``)."""
+    frame = getattr(step.flex_data, table).frame.select("e", "d", "value")
+    offered = _offered(step, entity)
+    return {str(d): v for e, d, v in frame.iter_rows() if str(e) == entity and str(d) in offered}
 
 
 # ---------------------------------------------------------------------------
-# The default closest_seam: a tie, a lead time, and the notice of an upgraded database
+# Constant lifetimes: existing capacity, investments, a construction lead time
+
+#: name: (existing MW, lifetime_technical, end_of_life_method, the periods in service).  Y = lifetime_technical:
+#: * 9: closest 10 (10 − 9 < 9 − 5), next 10, previous 5;  12: closest 10 (12 − 10 < 20 − 12), previous 10, next 20;
+#: * 7.5: a tie (7.5 − 5 = 10 − 7.5), which goes to the later seam 10, as next_seam does.
+EXISTING = {
+    "old_9_closest": (110.0, 9.0, "closest_seam", 2), "old_9_next": (120.0, 9.0, "next_seam", 2),
+    "old_9_previous": (130.0, 9.0, "previous_seam", 1),
+    "old_12_unset": (140.0, 12.0, None, 2), "old_12_closest": (140.0, 12.0, "closest_seam", 2),
+    "old_12_previous": (150.0, 12.0, "previous_seam", 2), "old_12_next": (160.0, 12.0, "next_seam", 3),
+    "old_7.5_unset": (170.0, 7.5, None, 2), "old_7.5_next": (170.0, 7.5, "next_seam", 2),
+}
+
+#: name: (lifetime_technical, end_of_life_method, fixed_cost, {decision period: periods in service}), decided in every
+#: period (y_on 0, 5, 10):
+#: * 7: Y = 7, 12, 17: closest 5, 10, 20; next 10, 20, 20; previous 5, 10 and 10 = y_on: the last never operates;
+#: * 15: Y = 15 (a tie: 20), 20 (a seam), 25 (past the horizon: in service to its end), each as next_seam.
+OWN = {d: [d] for d in PERIODS}
+INVESTED = {
+    "new_7_unset": (7.0, None, 10.0, OWN), "new_7_closest": (7.0, "closest_seam", 10.0, OWN),
+    "new_7_previous": (7.0, "previous_seam", 11.0, {d: [d] for d in PERIODS[:2]}),
+    "new_7_next": (7.0, "next_seam", 12.0, {"p2020": PERIODS[:2], "p2025": PERIODS[1:], "p2030": PERIODS[2:]}),
+    "new_15_unset": (15.0, None, 13.0, {d: PERIODS[i:] for i, d in enumerate(PERIODS)}),
+    "new_15_next": (15.0, "next_seam", 13.0, {d: PERIODS[i:] for i, d in enumerate(PERIODS)}),
+}
+
+#: The same with a construction lead time of 5 years: decided in p2020 / p2025, in operation from p2025 / p2030 (y_on 5 /
+#: 10); decided in p2030, after the horizon.  Lifetime 6: Y = 11 → closest 10 (1 < 9), next 20; Y = 16 → 20 either way.
+LEAD = {
+    "lead_6_unset": (6.0, None, 14.0, {"p2020": ["p2025"], "p2025": ["p2030"]}),
+    "lead_6_next": (6.0, "next_seam", 15.0, {"p2020": ["p2025", "p2030"], "p2025": ["p2030"]}),
+}
 
 
-def test_tie_and_seam_ends_of_life_are_rounded_alike_by_the_default(tmp_path_factory) -> None:
-    """coal_plant (existing) lifetime_technical 7.5: Y = 7.5, a tie (7.5 − 5 = 10 − 7.5) goes to the later start
-    10; wind_plant decided in p2025 with lifetime_technical 15: Y = 5 + 15 = 20, the horizon end (a seam).  Both
-    round as next_seam does, so the default builds the same LP as an explicit next_seam."""
-    unset = steps_of(tmp_path_factory, "eol_tie_unset", solve_values(invest=["p2025"]) + coal(7.5)
-                     + wind_invest(15.0))
-    explicit = steps_of(tmp_path_factory, "eol_tie_next", solve_values(invest=["p2025"]) + coal(7.5, "next_seam")
-                        + wind_invest(15.0, "next_seam"))
-    for name in unset:
-        assert_same_lp(unset[name], explicit[name])
-    assert capacity(next(iter(unset.values()))) == dict(zip(PERIODS, [500.0, 500.0, 0.0]))
+@pytest.fixture(scope="module")
+def constants(tmp_path_factory):
+    units = [_unit(name, existing=mw, lifetime_technical=life, end_of_life_method=method)
+             for name, (mw, life, method, _) in EXISTING.items()]
+    units += [_offer(name, life, method, fixed_cost=cost, construction_lead_time=5.0 if name in LEAD else None)
+              for name, (life, method, cost, _) in (INVESTED | LEAD).items()]
+    (step,), log = _run(tmp_path_factory, "eol_constants", solve_values(invest=PERIODS), units)
+    return step, log
 
 
-def _lead_time_wind(life: float, method: str | None) -> list:
-    out = [["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-           ["unit", WIND, "invest_method", b64("invest_period", "str")],
-           ["unit", WIND, "invest_cost", b64(1000.0, "float")],
-           ["unit", WIND, "invest_max_period", _map({"p2025": 100.0})],
-           ["unit", WIND, "lifetime_technical", b64(life, "float")],
-           ["unit", WIND, "construction_lead_time", b64(5.0, "float")],
-           ["unit", WIND, "fixed_cost", b64(10.0, "float")]]
-    if method is not None:
-        out.append(["unit", WIND, "end_of_life_method", b64(method, "str")])
-    return out
+def test_existing_capacity_by_end_of_life_method(constants) -> None:
+    step, _ = constants
+    count = utf8(step.flex_data.p_process_existing_count.frame)
+    for name, (mw, _life, _method, n) in EXISTING.items():
+        assert capacity(step, name) == dict(zip(PERIODS, [mw] * n + [0.0] * (3 - n))), name
+        units = dict(count.filter(pl.col("p") == name).select("d", "value").iter_rows())
+        assert [units.get(d, 0.0) > 0.0 for d in PERIODS] == [i < n for i in range(3)], name
 
 
-@pytest.mark.parametrize("method,periods", [(None, ["p2025"]), ("next_seam", ["p2025", "p2030"])])
-def test_lead_time_investment_end_of_life_by_the_default(tmp_path_factory, method, periods) -> None:
-    """wind_plant ordered in p2020 (y 0) with a 5-year construction lead time starts to operate in p2025 (y_on 5);
-    lifetime_technical 6: Y = 5 + 6 = 11 lies inside p2030 [10, 20).  The default closest_seam rounds it to 10
-    (11 − 10 = 1 < 20 − 11 = 9): in service in p2025 only, fixed cost ``10 · 1000 · inflation_op[p2025]``;
-    next_seam rounds it to 20: p2025 and p2030."""
-    values = solve_values(invest=["p2020"]) + _lead_time_wind(6.0, method)
-    (step,) = steps_of(tmp_path_factory, f"eol_lead_default_{method}", values).values()
-    assert invest_alive(step) == [("p2020", d) for d in periods]
-    fd = step.flex_data
-    op = {str(d): float(v) for d, v in fd.p_inflation_op.frame.select(pl.col("d").cast(pl.Utf8), "value").iter_rows()}
-    lfc = fd.ed_lifetime_fixed_cost.frame.filter((pl.col("e").cast(pl.Utf8) == WIND)
-                                                 & (pl.col("d").cast(pl.Utf8) == "p2020"))
-    assert lfc["value"].to_list() == [pytest.approx(10.0 * 1000.0 * sum(op[d] for d in periods), rel=1e-12)]
+def test_investment_in_service_by_end_of_life_method(constants) -> None:
+    """Each decision is in service, and pays its fixed cost, in the periods of its rounded life: ``lifetime_fixed_cost =
+    fixed_cost [CUR/kW/a] · 1000 · the years of those periods`` (5, 5 and 10)."""
+    step, _ = constants
+    years = dict(zip(PERIODS, YEARS))
+    for name, (_life, _method, cost, windows) in (INVESTED | LEAD).items():
+        assert in_service(step, name) == windows, name
+        assert _at_decision(step, "ed_lifetime_fixed_cost", name) == pytest.approx(
+            {d: cost * 1000.0 * sum(years[x] for x in alive) for d, alive in windows.items()}, rel=1e-12), name
 
 
-NOTICE_ID = "end_of_life_closest_seam"
-#: A chain of two solves on the layout: life_a holds p2020, life_b p2025 and p2030 (run years 0, 5, 10; the horizon
-#: ends at 20).
-CHAIN_SOLVES = (solve_values("life_a", ["p2020"], [5.0], invest=["p2020"])
-                + solve_values("life_b", ["p2025", "p2030"], [5.0, 10.0]))
-
-
-def _notice_lines(tmp_path_factory, log, alt: str, values: list, solves: tuple[str, ...] = (SOLVE,),
-                  marker: bool = True) -> list[str]:
-    """The printed lines of the ``end_of_life_closest_seam`` notice of a run of ``solves`` whose database carries
-    the upgrade's marker naming coal_plant and wind_plant (none with ``marker`` False)."""
-
-    from flextool.engine import run_chain_from_db
-    from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
-    from tests.engine._unit_db import make_db
-
-    url, scen = make_db(tmp_path_factory, alt=alt, values=[model_solves(list(solves))] + values, base_chain=CHAIN,
-                        entities=[["solve", s, None] for s in solves])
-    if marker:
-        with open_database_mapping(url) as db:
-            db.add_item("metadata", name=MARKER_PREFIX + NOTICE_ID,
-                        value='{"since": 81, "entities": ["coal_plant", "wind_plant"]}')
-            db.commit_session("behaviour-change marker")
-    log()
-    run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
-    summary = BEHAVIOUR_CHANGES[NOTICE_ID].summary
-    return [ln for ln in log.notices() if summary in ln]
-
-
-def test_notice_names_each_entity_whose_end_of_life_moves_once(tmp_path_factory, coded_log) -> None:
-    """Over the chain life_a | life_b, coal_plant (existing 500 MW, lifetime_technical 12: Y = 12 → 10 instead of
-    20) is named once, when the run places its existing cohort; wind_plant (no existing capacity, decided in p2020
-    with lifetime_technical 12: Y = 12 → 10) is named by the solve that offers the decision."""
-    values = CHAIN_SOLVES + coal(12.0) + [
-        ["unit", WIND, "existing", b64(0.0, "float")],
-        ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-        ["unit", WIND, "invest_method", b64("invest_period", "str")],
-        ["unit", WIND, "invest_cost", b64(1000.0, "float")],
-        ["unit", WIND, "invest_max_period", _map({"p2020": 100.0})],
-        ["unit", WIND, "lifetime_technical", b64(12.0, "float")]]
-    lines = _notice_lines(tmp_path_factory, coded_log, "eol_notice_chain", values, solves=("life_a", "life_b"))
-    assert len(lines) == 2, lines
-    assert "Affected entities: coal_plant." in lines[0]
-    assert ("coal_plant (existing): end of life at year 12 of the run, out of service from p2030 (next_seam: in "
-            "service to the end of the horizon).") in lines[0]
-    assert "Affected entities: wind_plant." in lines[1]
-    assert ("wind_plant (decided in p2020): end of life at year 12 of the run, out of service from p2030 "
-            "(next_seam: in service to the end of the horizon).") in lines[1]
-
-
-@pytest.mark.parametrize("alt,values,marker", [
-    # a tie (7.5 → 10 = next_seam) and an investment ending past the horizon (5 + 18 = 23: in service to the end)
-    ("eol_quiet_tie", coal(7.5) + wind_invest(18.0), True),
-    # an explicit end_of_life_method, either one
-    ("eol_quiet_explicit", coal(12.0, "closest_seam") + wind_invest(7.0, "next_seam"), True),
-    # reinvest_automatic: renewed, no end of life
-    ("eol_quiet_automatic", [["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")],
-                             ["unit", PLANT, "lifetime_technical", b64(12.0, "float")]], True),
-    # no existing capacity and no investment
-    ("eol_quiet_no_existing", coal(12.0) + [["unit", PLANT, "existing", b64(0.0, "float")]], True),
-    # no marker (a database that was not upgraded)
-    ("eol_quiet_no_marker", coal(12.0) + wind_invest(7.0), False),
+@pytest.mark.parametrize("unset, explicit", [
+    ("old_12_unset", "old_12_closest"), ("new_7_unset", "new_7_closest"),
+    ("old_7.5_unset", "old_7.5_next"), ("new_15_unset", "new_15_next"),     # a tie, a seam, past the horizon
 ])
-def test_notice_is_silent_where_nothing_moves(tmp_path_factory, coded_log, alt, values, marker) -> None:
-    lines = _notice_lines(tmp_path_factory, coded_log, alt, solve_values(invest=["p2025"]) + values, marker=marker)
-    assert lines == []
+def test_the_default_is_closest_seam(constants, unset, explicit) -> None:
+    """No end_of_life_method is the same part of the LP as closest_seam, and as next_seam where both round alike."""
+    assert_same_part(constants[0], unset, explicit)
 
 
-def test_notice_is_registered() -> None:
-    from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
-
-    assert NOTICE_ID in BEHAVIOUR_CHANGES
-
-
-def _lead_time_annuity_step(tmp_path_factory, alt: str, payback: list | None):
-    """The step of wind_plant decided in p2020 with a 5-year construction lead time (online in p2025),
-    lifetime_technical {p2020: 3, p2025: 20, p2030: 20}, and ``payback`` (an encoded value) as its payback_time
-    (none when None)."""
-    values = solve_values(invest=["p2020"]) + [
-        ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-        ["unit", WIND, "invest_method", b64("invest_period", "str")],
-        ["unit", WIND, "invest_cost", b64(1000.0, "float")],
-        ["unit", WIND, "discount_rate", b64(0.05, "float")],
-        ["unit", WIND, "invest_max_period", _map({"p2025": 100.0})],
-        ["unit", WIND, "lifetime_technical", _map({"p2020": 3.0, "p2025": 20.0, "p2030": 20.0})],
-        ["unit", WIND, "construction_lead_time", b64(5.0, "float")],
-        ["unit", WIND, "end_of_life_method", b64("next_seam", "str")]]
-    if payback is not None:
-        values.append(["unit", WIND, "payback_time", payback])
-    (step,) = steps_of(tmp_path_factory, alt, values).values()
-    return step
+def test_investment_that_never_operates_is_not_offered(constants) -> None:
+    """The decision of p2030 with lifetime 7 and previous_seam ends at its own start: no investment column, and a warning
+    names it once.  The other units keep all their decisions (those with a lead time: all that start in the run)."""
+    step, log = constants
+    offered = {name: _offered(step, name) for name in INVESTED | LEAD}
+    assert offered == {name: list(windows) for name, (*_, windows) in (INVESTED | LEAD).items()}
+    assert log.names("W-0522") == ["new_7_previous"]
+    assert log.detail("W-0522", "new_7_previous") == (
+        "unit: investments decided in p2030 (lifetime_technical 7 years, end_of_life_method previous_seam)")
+    assert len(log.lines("W-0522")) == 1
 
 
-def _at_decision(frame: pl.DataFrame, d: str = "p2020") -> float:
-    """The value of wind_plant's decision ``d`` in ``frame`` (``[e, d, value]``)."""
-    rows = frame.filter((pl.col("e").cast(pl.Utf8) == WIND) & (pl.col("d").cast(pl.Utf8) == d))
-    (value,) = rows["value"].to_list()
-    return float(value)
+def test_a_run_of_which_every_investment_never_operates_solves(tmp_path_factory) -> None:
+    """previous_seam, decided in p2020 and p2025.  Lifetime 4: Y = 4 → 0 and 9 → 5, each its y_on.  With a lead time of 5
+    years: y_on 5 and 10, Y = 9 → 5 and 14 → 10.  The same with the lifetimes 20 / 4 / 3 of p2020 / p2025 / p2030: the
+    plant as constructed has that of the period it starts to operate in, 4 and 3 (10 + 3 → 10); the 20 of p2020 would
+    give Y = 25.  Nothing is offered, so the solve has no investment set at all, and it solves."""
+    units = [_offer("never", 4.0, "previous_seam"),
+             _offer("never_lead", 4.0, "previous_seam", construction_lead_time=5.0),
+             _offer("never_map", dict(zip(PERIODS, (20.0, 4.0, 3.0))), "previous_seam", construction_lead_time=5.0)]
+    (step,), log = _run(tmp_path_factory, "eol_never", solve_values(invest=PERIODS[:2]), units)
+    assert log.names("W-0522") == ["never", "never_lead", "never_map"]
+    assert step.flex_data.ed_invest_set is None and step.flex_data.ed_invest_commission is None
+    assert "v_invest_p" not in build(step.flex_data)._vars
 
 
-def _lead_time_annuity(step) -> tuple[float, float]:
-    """``(the price per year in service, ed_entity_annual_discounted)`` of wind_plant's decision p2020 in ``step``."""
+# ---------------------------------------------------------------------------
+# Period maps and a construction lead time: every map is read at the period the plant comes online in
+
+#: A plant decided in p2020 with a lead time of 5 years is online in p2025, decided in p2025 in p2030.
+LIFE_MAP = dict(zip(PERIODS, (3.0, 20.0, 25.0)))
+MAPS = {"invest_cost": dict(zip(PERIODS, (2000.0, 1000.0, 1500.0))),
+        "payback_time": dict(zip(PERIODS, (10.0, 4.0, 8.0)))}
+
+
+@pytest.fixture(scope="module")
+def maps(tmp_path_factory):
+    """No unit of this model has an end_of_life_method: closest_seam is the default of the database here, and that of the
+    engine in the model above, where other units have a method."""
+    def lead(name: str, **parameters):
+        return _offer(name, **{"construction_lead_time": 5.0, "discount_rate": 0.05, **parameters})
+
+    units = [lead("life_no_payback", life=LIFE_MAP, fixed_cost=10.0),
+             lead("life_payback_copy", life=LIFE_MAP, fixed_cost=10.0, payback_time=LIFE_MAP),
+             lead("every_map", life=dict(zip(PERIODS, (3.0, 7.0, 30.0))), fixed_cost=11.0, **MAPS),
+             lead("cost_online", life=20.0, invest_cost=dict(zip(PERIODS, (0.0, 1000.0, 1000.0)))),
+             lead("no_cost_online", life=20.0, invest_cost=dict(zip(PERIODS, (1000.0, 0.0, 0.0))))]
+    (step,), log = _run(tmp_path_factory, "eol_maps", solve_values(invest=PERIODS[:2]), units, {NO_COST_ID: "{}"})
+    return step, log
+
+
+def _price(step, entity: str) -> dict[str, float]:
+    """``{decision period: a_cap − a_salv}``: the price per year in service of ``entity``'s investment cohorts."""
+    rows = step.flex_data.cohort.filter((pl.col("e").cast(pl.Utf8) == entity) & (pl.col("kind") == "invest"))
+    return {str(r["d_build"]): r["a_cap"] - r["a_salv"] for r in rows.iter_rows(named=True)}
+
+
+def _annuity(cost: float, n: float) -> float:
+    """CUR/MW/a of ``cost`` CUR/kW over ``n`` years at 5 %, paid at the start of each year (discount_offset_investment
+    0)."""
+    return cost * 1000.0 * 0.05 / (1.0 - 1.05 ** -n) / 1.05
+
+
+def test_lead_time_investment_takes_the_lifetime_of_its_online_period(maps) -> None:
+    """Lifetimes 3 / 20 / 25.  Decided in p2020 (y_on 5): Y = 5 + 20 = 25, past the horizon: in service in p2025 and p2030
+    (15 years); the 3 of the decision period would give 8 → 10, p2025 only.  Decided in p2025 (y_on 10): Y = 35, p2030
+    (10 years).  Without payback_time the annuity is over the same 20 and 25 years: 1000 · 1000 · 0.0802426 / 1.05 =
+    76 421.51 and 1000 · 1000 · 0.0709525 / 1.05 = 67 573.77 CUR/MW/a, paid in each year in service."""
+    step, _ = maps
+    assert in_service(step, "life_no_payback") == {"p2020": ["p2025", "p2030"], "p2025": ["p2030"]}
+    assert _at_decision(step, "ed_lifetime_fixed_cost", "life_no_payback") == pytest.approx(
+        {"p2020": 10.0 * 1000.0 * 15.0, "p2025": 10.0 * 1000.0 * 10.0}, rel=1e-12)
+    price = _price(step, "life_no_payback")
+    assert price == pytest.approx({"p2020": 76_421.51, "p2025": 67_573.77}, rel=1e-7)
+    assert _at_decision(step, "ed_entity_annual_discounted", "life_no_payback") == pytest.approx(
+        {"p2020": 15.0 * price["p2020"], "p2025": 10.0 * price["p2025"]}, rel=1e-12)
+
+
+def test_payback_time_copy_of_the_lifetime_is_the_empty_payback_time(maps) -> None:
+    """A payback_time equal to lifetime_technical, as a database migrated by an earlier development build of v81 holds it,
+    is the same part of the LP as an empty payback_time: both are read at the period the capacity comes online in."""
+    step, _ = maps
+    assert_same_part(step, "life_no_payback", "life_payback_copy")
+    assert _price(step, "life_payback_copy") == pytest.approx(_price(step, "life_no_payback"), rel=1e-12)
+
+
+def test_lead_time_investment_reads_every_period_map_at_its_online_period(maps) -> None:
+    """invest_cost 2000 / 1000 / 1500 CUR/kW, payback_time 10 / 4 / 8, lifetime_technical 3 / 7 / 30, fixed_cost 11.
+
+    * Decided in p2020 (y_on 5), all of p2025: annuity 1000 · 1000 · 0.05 / (1 − 1.05^-4) / 1.05 = 268 582.70 CUR/MW/a for
+      4 years.  Y = 5 + 7 = 12 → 10: in service in p2025, 5 years.  The level price over the life of 7 years is
+      268 582.70 · 4 / 7 = 153 475.83 CUR/MW for each year in service: 767 379.14 in all.
+    * Decided in p2025 (y_on 10), all of p2030: annuity 1500 · 1000 · 0.05 / (1 − 1.05^-8) / 1.05 = 221 031.16 for 8 years,
+      Y = 40: 10 years in the model at the price 221 031.16 · 8 / 30 = 58 941.64: 589 416.43."""
+    step, _ = maps
     fd = step.flex_data
-    return _price(fd), _at_decision(fd.ed_entity_annual_discounted.frame)
+    price = {"p2020": _annuity(1000.0, 4.0) * 4.0 / 7.0, "p2025": _annuity(1500.0, 8.0) * 8.0 / 30.0}
+    assert price == pytest.approx({"p2020": 153_475.83, "p2025": 58_941.64}, abs=0.01)
+    assert _price(step, "every_map") == pytest.approx(price, rel=1e-12)
+    total = {"p2020": 5.0 * price["p2020"], "p2025": 10.0 * price["p2025"]}
+    assert total == pytest.approx({"p2020": 767_379.14, "p2025": 589_416.43}, abs=0.01)
+    for table in ("ed_entity_annual_discounted", "ed_entity_annual_discounted_run"):
+        assert _at_decision(step, table, "every_map") == pytest.approx(total, rel=1e-12)
+    lines = utf8(fd.edl_invest_lines_run).filter(pl.col("e") == "every_map").select("line", "d", "d_report", "value")
+    assert {row[:3]: row[3] for row in lines.iter_rows()} == pytest.approx(     # reported where the operation starts
+        {("investment", "p2020", "p2025"): total["p2020"], ("investment", "p2025", "p2030"): total["p2025"]}, rel=1e-12)
+    cohorts = fd.cohort.filter((pl.col("kind") == "invest") & (pl.col("e").cast(pl.Utf8) == "every_map")).select(
+        pl.col("d_build", "d_on").cast(pl.Utf8), "y_on", "y_life", "y_eol")
+    assert sorted(cohorts.iter_rows()) == [
+        ("p2020", "p2025", 5.0, 7.0, 10.0), ("p2025", "p2030", 10.0, 30.0, 20.0)]
+    assert in_service(step, "every_map") == {"p2020": ["p2025"], "p2025": ["p2030"]}
+    assert _at_decision(step, "ed_lifetime_fixed_cost", "every_map") == pytest.approx(
+        {"p2020": 11.0 * 1000.0 * 5.0, "p2025": 11.0 * 1000.0 * 10.0}, rel=1e-12)
 
 
-def _price(fd) -> float:
-    """The price per year in service a_cap − a_salv of wind_plant's investment cohort of p2020 (the cohort table:
-    the plant as constructed, its period maps read at its online period)."""
-    rows = fd.cohort.filter((pl.col("e").cast(pl.Utf8) == WIND) & (pl.col("cohort") == "invest:p2020"))
-    (value,) = (rows["a_cap"] - rows["a_salv"]).to_list()
-    return float(value)
+def test_zero_cost_notice_reads_the_cost_of_the_online_period(maps) -> None:
+    """After the upgrade that offers investments without a cost: an invest_cost of 0 only in the decision period p2020 is
+    a cost (the plant is online in p2025), one of 0 from p2025 on is none, and the notice names its decisions."""
+    (line,) = _notices(maps[1], NO_COST_ID)
+    assert "Investment without invest_cost (entity, periods): no_cost_online (p2020, p2025)." in line
+    assert "Affected entities: no_cost_online." in line
 
 
-def test_lead_time_annuity_without_payback_time_takes_the_lifetime_of_its_online_period(tmp_path_factory) -> None:
-    """Without payback_time the annuity of wind_plant (decided in p2020, online in p2025) is over the
-    lifetime_technical of its online period, 20 years (not that of p2020, 3): the period map describes the plant as
-    constructed, as for its end of life.  The same as with payback_time 20.  By hand:
-    1.05^-20 = 0.3768895, factor 0.05 / (1 − 0.3768895) = 0.0802426, annuity 1000 · 1000 · 0.0802426 / 1.05 (paid
-    at the start of each year, the default discount_offset_investment 0) = 76 421.51 CUR/MW/a; reinvest_choice pays
-    it for 20 years from y_on 5, of which the 15 to the horizon end 20 are in the model (no inflation): 15 · 76 421.51
-    = 1 146 322.67.  (Over 3 years: 349 722.44 a year for 3 years.)"""
-    ann, discounted = _lead_time_annuity(_lead_time_annuity_step(tmp_path_factory, "lead_annuity_no_payback", None))
-    twin = _lead_time_annuity(_lead_time_annuity_step(tmp_path_factory, "lead_annuity_payback_20",
-                                                      b64(20.0, "float")))
-    assert ann == pytest.approx(76_421.51, rel=1e-7)
-    assert discounted == pytest.approx(1_146_322.67, rel=1e-7)
-    assert (ann, discounted) == pytest.approx(twin, rel=1e-12)
+# ---------------------------------------------------------------------------
+# The notice of an upgraded database: the entities whose end of life the default moves
+
+def test_notice_names_each_entity_whose_end_of_life_moves_once(tmp_path_factory) -> None:
+    """The chain life_a (p2020, invests) | life_b (p2025, p2030); the marker names every unit but one.  Lifetime 12: Y = 12
+    → 10 instead of 20, for the existing cohort, named when the run places it, and for the decision of p2020, named by the
+    solve that offers it.  Not named: a tie (7.5 → 10, as next_seam), an end of life past the horizon (23), an explicit
+    method, reinvest_automatic (renewed, no end of life), no existing capacity, a unit that the marker does not name."""
+    moves = {"lifetime_technical": 12.0}
+    units = [_unit("moves_existing", existing=110.0, **moves), _offer("moves_invested", 12.0),
+             _unit("quiet_tie", existing=120.0, lifetime_technical=7.5), _offer("quiet_past", 23.0),
+             _unit("quiet_explicit", existing=130.0, end_of_life_method="closest_seam", **moves),
+             _offer("quiet_explicit_invested", 12.0, "closest_seam"),
+             _unit("quiet_automatic", existing=140.0, **moves | {"lifetime_method": "reinvest_automatic"}),
+             _unit("quiet_nothing_there", **moves), _unit("unknown", existing=150.0, **moves)]
+    names = [entities[0][1] for entities, _ in units if entities[0][1] != "unknown"]
+    chain = (solve_values("life_a", ["p2020"], [5.0], invest=["p2020"])
+             + solve_values("life_b", ["p2025", "p2030"], [5.0, 10.0]))
+    marker = '{"since": 81, "entities": ["%s"]}' % '", "'.join(names)
+    _steps, log = _run(tmp_path_factory, "eol_notice", chain, units, {NOTICE_ID: marker})
+    existing, invested = _notices(log, NOTICE_ID)
+    assert "Affected entities: moves_existing." in existing
+    assert ("moves_existing (existing): end of life at year 12 of the run, out of service from p2030 (next_seam: in "
+            "service to the end of the horizon).") in existing
+    assert "Affected entities: moves_invested." in invested
+    assert ("moves_invested (decided in p2020): end of life at year 12 of the run, out of service from p2030 "
+            "(next_seam: in service to the end of the horizon).") in invested
 
 
-def test_payback_time_copy_of_the_lifetime_is_the_empty_payback_time(tmp_path_factory) -> None:
-    """A payback_time equal to lifetime_technical (the period map {p2020: 3, p2025: 20, p2030: 20}, as a database
-    migrated by an earlier development build of v81 holds it) builds the same annuity, lumps and LP as an empty
-    payback_time, with a construction lead time and period-varying values: both are read at the period the
-    capacity comes online."""
-    empty = _lead_time_annuity_step(tmp_path_factory, "lead_payback_empty", None)
-    copy = _lead_time_annuity_step(tmp_path_factory, "lead_payback_copy",
-                                   _map({"p2020": 3.0, "p2025": 20.0, "p2030": 20.0}))
-    assert _lead_time_annuity(copy) == pytest.approx(_lead_time_annuity(empty), rel=1e-12)
-    assert_same_lp(empty, copy)
-
-
-def test_lead_time_investment_reads_every_period_map_at_its_online_period(tmp_path_factory) -> None:
-    """wind_plant decided in p2020 (y 0) with a 5-year construction lead time comes online in p2025 (y_on 5).  Its
-    period maps differ between the decision and the online period: invest_cost {p2020: 2000, p2025: 1000, p2030:
-    1500} CUR/kW, payback_time {10, 4, 10}, lifetime_technical {3, 7, 30}; discount_rate 0.05, fixed_cost 10
-    CUR/kW/a, end_of_life_method next_seam, reinvest_choice, no inflation.  The maps describe the plant as
-    constructed: every value is that of p2025.  By hand:
-
-    * annuity = invest_cost · 1000 · r / (1 − (1+r)^-n) / (1 + r) = 1000 · 1000 · 0.05 / (1 − 1.05^-4) / 1.05 =
-      268 582.70 CUR/MW/a, paid back over payback_time 4 years at the start of each year (the default
-      discount_offset_investment 0);
-    * end of life Y = 5 + 7 = 12 → next_seam 20: the cohort (y_life 7, y_eol 20) is in service in p2025 and
-      p2030 (5 + 10 = 15 years), the fixed cost ``10 · 1000 · (inflation_op[p2025] + inflation_op[p2030])``
-      (``ed_lifetime_fixed_cost``);
-    * the level price over lifetime_technical 7 (no inflation: G(x) = x) is a = 268 582.70 · 4 / 7 = 153 475.83
-      CUR/MW a year in service (the cohort's price; before: the annuity for 4 of p2025's 5 years), so the lump
-      ``ed_entity_annual_discounted`` (and its run-level twin ``ed_entity_annual_discounted_run``: the solve is the
-      run) = 15 · a = 2 302 137.41 (before: the 4 payback years, 4 · 268 582.70 = 1 074 330.79), the reported
-      investment at its start of operation p2025.
-
-    (At the decision period: annuity 2000 · 1000 · 0.05 / (1 − 1.05^-10) over 10 years, end of life 0 + 5 + 3 =
-    8 → 10, in service and paying fixed cost in p2025 only.)"""
-    values = solve_values(invest=["p2020"]) + [
-        ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-        ["unit", WIND, "invest_method", b64("invest_period", "str")],
-        ["unit", WIND, "invest_cost", _map({"p2020": 2000.0, "p2025": 1000.0, "p2030": 1500.0})],
-        ["unit", WIND, "payback_time", _map({"p2020": 10.0, "p2025": 4.0, "p2030": 10.0})],
-        ["unit", WIND, "lifetime_technical", _map({"p2020": 3.0, "p2025": 7.0, "p2030": 30.0})],
-        ["unit", WIND, "discount_rate", b64(0.05, "float")],
-        ["unit", WIND, "invest_max_period", _map({"p2025": 100.0})],
-        ["unit", WIND, "construction_lead_time", b64(5.0, "float")],
-        ["unit", WIND, "end_of_life_method", b64("next_seam", "str")],
-        ["unit", WIND, "fixed_cost", b64(10.0, "float")]]
-    (step,) = steps_of(tmp_path_factory, "lead_online_maps", values).values()
-    fd = step.flex_data
-    ann = 1000.0 * 1000.0 * 0.05 / (1.0 - 1.05 ** -4) / 1.05
-    assert ann == pytest.approx(268_582.70, rel=1e-8)
-    price = ann * 4.0 / 7.0
-    assert price == pytest.approx(153_475.83, abs=0.01)
-    assert _price(fd) == pytest.approx(price, rel=1e-12)
-    assert 15.0 * price == pytest.approx(2_302_137.41, abs=0.01)
-    lines = fd.edl_invest_lines_run.filter((pl.col("e") == WIND) & (pl.col("d") == "p2020"))
-    assert {(li, d): v for li, d, v in lines.select("line", "d_report", "value").iter_rows()} == pytest.approx(
-        {("investment", "p2025"): 15.0 * price}, rel=1e-12)
-    assert _at_decision(fd.ed_entity_annual_discounted.frame) == pytest.approx(15.0 * price, rel=1e-12)
-    assert _at_decision(fd.ed_entity_annual_discounted_run.frame) == pytest.approx(15.0 * price, rel=1e-12)
-    (cohort,) = fd.cohort.filter((pl.col("kind") == "invest") & (pl.col("e").cast(pl.Utf8) == WIND)).iter_rows(
-        named=True)
-    assert (str(cohort["d_on"]), cohort["y_on"], cohort["y_life"], cohort["y_eol"]) == ("p2025", 5.0, 7.0, 20.0)
-    assert invest_alive(step) == [("p2020", "p2025"), ("p2020", "p2030")]
-    op = {str(d): float(v) for d, v in fd.p_inflation_op.frame.select(pl.col("d").cast(pl.Utf8), "value").iter_rows()}
-    fixed = 10.0 * 1000.0 * (op["p2025"] + op["p2030"])
-    assert _at_decision(fd.ed_lifetime_fixed_cost.frame) == pytest.approx(fixed, rel=1e-12)
-
-
-@pytest.mark.parametrize(("cost", "named"), [
-    ({"p2020": 0.0, "p2025": 1000.0, "p2030": 1000.0}, False),
-    ({"p2020": 1000.0, "p2025": 0.0, "p2030": 0.0}, True),
-], ids=["cost_online", "no_cost_online"])
-def test_zero_cost_notice_reads_the_cost_of_the_online_period(tmp_path_factory, coded_log, cost, named) -> None:
-    """With the ``invest_without_cost_offered`` marker, wind_plant decided in p2020 with a 5-year construction lead
-    time comes online in p2025 and pays the invest_cost of p2025 (the plant as constructed): an invest_cost map
-    with 0 only in p2020 has a cost, so wind_plant is not named; a map with 0 from p2025 on has none, so it is named
-    with its decision period p2020.  (Before, the notice read the decision period's cost: the other way round.)"""
-
-    from flextool.engine import run_chain_from_db
-    from flextool.engine._behaviour_changes import MARKER_PREFIX
-    from tests.engine._unit_db import make_db
-
-    values = [model_solves([SOLVE])] + solve_values(invest=["p2020"]) + [
-        ["unit", WIND, "lifetime_method", b64("reinvest_choice", "str")],
-        ["unit", WIND, "invest_method", b64("invest_period", "str")],
-        ["unit", WIND, "invest_cost", _map(cost)],
-        ["unit", WIND, "invest_max_period", _map({"p2025": 100.0})],
-        ["unit", WIND, "lifetime_technical", b64(20.0, "float")],
-        ["unit", WIND, "construction_lead_time", b64(5.0, "float")]]
-    alt = f"zero_cost_online_{named}"
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=CHAIN,
-                        entities=[["solve", SOLVE, None]])
-    with open_database_mapping(url) as db:
-        db.add_item("metadata", name=MARKER_PREFIX + "invest_without_cost_offered", value="{}")
-        db.commit_session("behaviour-change marker")
-    coded_log()
-    run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
-    lines = [ln for ln in coded_log.notices() if "invest_without_cost_offered" in ln]
-    listed = [ln for ln in lines if f"{WIND} (p2020)" in ln]
-    assert bool(listed) == named, lines
+def test_no_notice_in_a_database_that_was_not_upgraded(constants) -> None:
+    """The constant lifetimes hold ends of life that the default moves, and no marker."""
+    assert _notices(constants[1], NOTICE_ID) == []
