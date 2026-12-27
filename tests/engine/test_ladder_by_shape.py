@@ -43,7 +43,7 @@ from tests._support.coded_warnings import capture_coded
 from tests._support.fields import field_diff, field_frame
 from tests.db_utils import b64, scenario_chain
 from tests.engine._lp_rows import part_of_lp
-from tests.engine._unit_db import BASE_FIXTURE_JSON, make_db
+from tests.engine._unit_db import BASE_FIXTURE_JSON, make_db, utf8
 
 STOCH_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "stochastics.json"
 INF = float("inf")
@@ -134,9 +134,10 @@ def _runs() -> dict[str, dict]:
                              values=_coal("cumulative", _ladder(PLAIN, CUM_TIERS)) + labels["values"]),
         "cumulative_rolls": dict(chain=cumulative, entities=binding["entities"],
                                  values=_coal("cumulative", _ladder(PLAIN, CUM_TIERS)) + binding["values"] + rolls),
-        # The first solve of the fixture's chain multi_year, which has two periods.
-        "two_periods": dict(chain=scenario_chain(BASE_FIXTURE_JSON, "multi_year"), values=_coal("annual", two_tiers) + [
-            ["model", "flexTool", "solves", b64(["y2020_5week"])]]),
+        # The first solve of the fixture's chain multi_year, which has two periods; no other ladder has letters here.
+        "two_periods": dict(chain=scenario_chain(BASE_FIXTURE_JSON, "multi_year"), values=[
+            *_coal("annual", _ladder(("a", "b"), ((20.0, 1.0), (30.0, INF)))),
+            ["commodity", "coal", "price_method", b64("price_ladder_annual")], ["model", "flexTool", "solves", b64(["y2020_5week"])]]),
         "stochastic_depth2": dict(stoch, values=_coal("annual", two_tiers)),
         "stochastic_depth3": dict(stoch, values=_coal("annual", _by_period(two_tiers, ["period1"], "period")))}
 
@@ -267,14 +268,16 @@ def test_mixed_depths_each_commodity_keeps_its_own(solved):
 
 
 def test_annual_depth2_one_row_per_tier_per_period(solved):
-    """A solve of two periods (p2020, p2025) that share one timeset."""
+    """A solve of two periods (p2020, p2025) that share one timeset; the tiers are a and b, the only labels of the model."""
     fd = solved("two_periods").steps[0].flex_data
     periods = sorted(set(fd.dt["d"].cast(pl.Utf8).to_list()))
     assert periods == ["p2020", "p2025"]
     rows = fd.p_ladder_ann_price.frame.filter(pl.col("c").cast(pl.Utf8) == "coal").sort("i", "d")
     assert sorted(set(rows["d"].cast(pl.Utf8).to_list())) == periods
-    assert rows.filter(pl.col("i") == "1")["value"].to_list() == [20.0, 20.0]
-    assert rows.filter(pl.col("i") == "2")["value"].to_list() == [30.0, 30.0]
+    assert rows.filter(pl.col("i") == "a")["value"].to_list() == [20.0, 20.0]
+    assert rows.filter(pl.col("i") == "b")["value"].to_list() == [30.0, 30.0]
+    assert utf8(fd.cndi_ladder_ann).select("c", "i", "d").unique().sort("i", "d").rows() == [
+        ("coal", i, d) for i in ("a", "b") for d in periods]
 
 
 def test_stochastic_depth2_excludes_branch_periods(solved):
