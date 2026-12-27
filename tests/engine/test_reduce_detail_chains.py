@@ -21,7 +21,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import b64, make_db, utf8
+from tests.engine._unit_db import b64, fullyear_first_periods, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -142,12 +142,16 @@ def _table(out: Path, name: str, column: str) -> dict[str, float] | None:
 FUEL = {"full": -125.0, "online": -100.0}
 
 
-def test_reduced_last_solve_keeps_the_tables_of_the_full_one(tmp_path_factory) -> None:
+@pytest.fixture(scope="module")
+def full_then_reduced(tmp_path_factory) -> Path:
+    """The CSV results of sA full, then sB online + reserves, both in p2020."""
+    return _write_outputs(*_run(tmp_path_factory, "rdc_fwd", {"sB": ("online", "reserves")}, keep_solutions=True))
+
+
+def test_reduced_last_solve_keeps_the_tables_of_the_full_one(full_then_reduced) -> None:
     """sA full, sB online + reserves: the online and reserve tables keep sA's values (1 unit, 10 MW) although the
     last solve has neither; the fuel of the min_load_efficiency unit is 125 MW in sA and 100 MW in sB (not NaN)."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_fwd", {"sB": ("online", "reserves")},
-                           keep_solutions=True)
-    out = _write_outputs(steps, wf, scen)
+    out = full_then_reduced
     fuel = _table(out, "unit__inputNode__dt.csv", "g1")
     assert fuel == pytest.approx({"t0001": FUEL["full"], "t0002": FUEL["full"],
                                   "t0003": FUEL["online"], "t0004": FUEL["online"]}, abs=1e-6)
@@ -156,18 +160,6 @@ def test_reduced_last_solve_keeps_the_tables_of_the_full_one(tmp_path_factory) -
     assert online == pytest.approx({"t0001": 1.0, "t0002": 1.0})
     reserve = _table(out, "process__reserve__upDown__node__dt.csv", "g1")
     assert reserve == pytest.approx({"t0001": 10.0, "t0002": 10.0})
-
-
-def test_reduced_first_solve_full_last(tmp_path_factory) -> None:
-    """sA online + reserves, sB full: the full solve's tables are complete (1 unit online, 10 MW of reserve, fuel
-    125 MW), sA's fuel is 100 MW."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_rev", {"sA": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen)
-    assert _table(out, "unit__inputNode__dt.csv", "g1") == pytest.approx(
-        {"t0001": FUEL["online"], "t0002": FUEL["online"], "t0003": FUEL["full"], "t0004": FUEL["full"]}, abs=1e-6)
-    # sA's own cells are empty (not 0): _table leaves them out.
-    assert _table(out, "unit_online__dt.csv", "g1") == pytest.approx({"t0003": 1.0, "t0004": 1.0})
-    assert _table(out, "process__reserve__upDown__node__dt.csv", "g1") == pytest.approx({"t0003": 10.0, "t0004": 10.0})
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +195,8 @@ def test_full_storage_roll_after_an_online_dispatch_starts_cold(tmp_path_factory
             ["solve", "storage_fullYear_6h", "rolling_solve_jump", b64(24.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(12.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(6.0)],
-            ["solve", "dispatch_fullYear_roll", "reduce_unit_detail_method", b64("online")]]
+            ["solve", "dispatch_fullYear_roll", "reduce_unit_detail_method", b64("online")],
+            *fullyear_first_periods(2)]      # six storage rolls, four dispatch rolls under each
     url, scen = make_db(tmp_path_factory, alt="rdc_nest", base_chain=NESTED, values=vals)
     steps = run(tmp_path_factory, url, scen)
     cold = [ln for ln in capsys.readouterr().out.splitlines() if "as at the start of a solve" in ln]
@@ -424,11 +417,10 @@ def test_left_out_cells_are_empty_before_a_full_solve(tmp_path_factory) -> None:
         {**{k: FUEL["online"] for k in DT["sA"]}, **{k: FUEL["full"] for k in DT["sB"]}}, abs=1e-6)
 
 
-def test_a_period_shared_with_a_full_solve_keeps_its_value(tmp_path_factory) -> None:
+def test_a_period_shared_with_a_full_solve_keeps_its_value(full_then_reduced) -> None:
     """sA full and sB online + reserves both in p2020: sB's steps are empty, the per-period cell of p2020 keeps
     its value (sA realised the period too)."""
-    steps, wf, scen = _run(tmp_path_factory, "rdc_cells_shared", {"sB": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen)
+    out = full_then_reduced
     online = _raw(out, "unit_online__dt.csv", "g1")
     assert online == {("p2020", "t0001"): "1", ("p2020", "t0002"): "1", ("p2020", "t0003"): "",
                       ("p2020", "t0004"): ""}

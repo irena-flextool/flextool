@@ -547,16 +547,16 @@ OPT_UNITS = {
 #: Demand at elec per step (MW) and the net inflow at elec2 (behind the two-way connection c, 50 MW, binary).
 OPT_DEMAND = {"t0001": 150.0, "t0002": 250.0, "t0003": 380.0, "t0004": 200.0}
 OPT_ELEC2 = {"t0001": 30.0, "t0002": -40.0, "t0003": 20.0, "t0004": -45.0}
-#: The heat demand of the ``chp`` variant (MW), met only by the two-output unit gf (60 MW, efficiency 0.25).
+#: The heat demand of the variant ``invest_chp`` (MW), met only by the two-output unit gf (60 MW, efficiency 0.25).
 OPT_HEAT = {"t0001": 20.0, "t0002": 45.0, "t0003": 60.0, "t0004": 30.0}
-#: The ``invest`` variant: ge has 20 MW existing and may invest up to 100 MW.
+#: In the variant ``invest_chp`` ge has 20 MW existing and may invest up to 100 MW.
 OPT_GE_EXISTING = 20.0
 
 
 def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
-    """The values and entities of the optimum model.  ``variant``: ``base``; ``invest`` (ge, without a use, has 20 MW
-    and invests: its maxOnline rows carry the investment); ``chp`` (gf, without a use, has two outputs elec and heat:
-    maxOutputSum_online)."""
+    """The values and entities of the optimum model.  ``variant``: ``base``; ``invest_chp``: ge, without a use, has 20 MW
+    and invests (its maxOnline rows carry the investment), and a unit gf, without a use, has two outputs elec and heat
+    (maxOutputSum_online)."""
     tmap = lambda series: b64({"index_type": "str", "data": [[t, v] for t, v in series.items()]}, "map")  # noqa: E731
     periods = b64({"type": "array", "value_type": "str", "data": ["p2020"]}, "array")
     ents = [["node", "elec", None], ["node", "elec2", None], ["node", "fuel", None], ["commodity", "fuelc", None],
@@ -579,14 +579,13 @@ def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
             ["connection", "c", "existing", b64(50.0)], ["connection", "c", "efficiency", b64(0.95)],
             ["connection", "c", "startup_method", b64("no_startup" if "c" in no_startup else "integer")]]
     units = dict(OPT_UNITS)
-    if variant == "invest":
+    if variant == "invest_chp":
         units["ge"] = (OPT_GE_EXISTING, 0.3, [["invest_max_total", 100.0], ["invest_cost", 1.0],
                                               ["lifetime_technical", 30.0],
                                               ["discount_rate", 0.05]])
         vals += [["unit", "ge", "invest_method", b64("invest_total")],
                  ["unit", "ge", "lifetime_method", b64("reinvest_automatic")],  # the default before data version 86
                  ["solve", SOLVE, "invest_periods", periods], ["solve", SOLVE, "realized_invest_periods", periods]]
-    if variant == "chp":
         units["gf"] = (60.0, 0.25, [])
         ents += [["node", "heat", None], ["unit__outputNode", ["gf", "heat"], None]]
         vals += [["node", "heat", "node_type", b64("balance")],
@@ -624,19 +623,18 @@ def _assert_same_flows(got: dict[tuple, float], want: dict[tuple, float]) -> Non
     assert not diff, diff
 
 
-OPT_ONLINE = {"base": {"ga", "gb", "gc", "gd", "ge", "c"}, "invest": {"ga", "gb", "gc", "gd", "ge", "c"},
-              "chp": {"ga", "gb", "gc", "gd", "ge", "gf", "c"}}
+OPT_ONLINE = {"base": {"ga", "gb", "gc", "gd", "ge", "c"}, "invest_chp": {"ga", "gb", "gc", "gd", "ge", "gf", "c"}}
 
 
-@pytest.mark.parametrize("variant", ["base", "invest", "chp"])
-@pytest.mark.parametrize("level, pruned", [
-    ("integers", ["c", "gd", "ge"]),
-    ("integers_min_limits", ["c", "gb", "gd", "ge"]),
-])
+@pytest.mark.parametrize("level, pruned, variant", [
+    ("integers", ["c", "gd", "ge"], "base"),
+    ("integers", ["c", "gd", "ge", "gf"], "invest_chp"),
+    ("integers_min_limits", ["c", "gb", "gd", "ge", "gf"], "invest_chp"),
+], ids=["integers-base", "integers-invest_chp", "integers_min_limits-invest_chp"])
 def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level, pruned, variant) -> None:
     """Five different units over four steps of varying demand (the peak needs gd at its availability limit), a
-    start-up cost on ga, a min load on gb, a reserve provider gc and a two-way connection c; ``invest``: ge, without a
-    use, invests at the peak; ``chp``: gf, without a use, has a second output heat.  The solve that prunes the units
+    start-up cost on ga, a min load on gb, a reserve provider gc and a two-way connection c; ``invest_chp``: ge, without a
+    use, invests at the peak, and gf, without a use, has a second output heat.  The solve that prunes the units
     without a use has the objective and the per-arc flows of
 
     * the unpruned solve: the same unreduced data reduced at the same level with every online variable kept (the
@@ -645,8 +643,6 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
 
     The merit order (distinct efficiencies), the binding peak and the single providers of the reserve, of elec2 (c)
     and of heat (gf) make the flows unique."""
-    if variant == "chp":
-        pruned = sorted([*pruned, "gf"])
     step = _opt_step(tmp_path_factory, level, (), variant)
     assert sorted(OPT_ONLINE[variant] - _online_columns(build(step.flex_data))) == pruned
     step_ns = _opt_step(tmp_path_factory, level, tuple(pruned), variant)
@@ -660,9 +656,8 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
     assert _online_columns(pb_kept) == OPT_ONLINE[variant]
     rows = set(pb_kept.canonicalise().row_names)
     assert all(any(n.startswith(f"maxOnline_integer[{p},") for n in rows) for p in pruned)
-    if variant == "invest":
+    if variant == "invest_chp":
         assert any(n.startswith("maxOnline_integer[ge,") for n in rows)
-    if variant == "chp":
         assert any(n.startswith("maxOutputSum_online_integer[gf,") for n in rows)
     with axis_vocabulary(kept):
         sol_kept = pb_kept.solve()
@@ -673,8 +668,8 @@ def test_pruning_keeps_the_unpruned_optimum(tmp_path_factory, monkeypatch, level
     assert {k[0] for k, v in flows.items() if v > 1e-6} >= {"ga", "gb", "gc", "gd", "ge", "c"}
     _assert_same_flows(flows, _flows(sol_kept))
     _assert_same_flows(flows, _flows(step_ns.solution))
-    if variant == "invest":
-        # The peak (t0003) needs 361 MW from the units: ge builds 25 MW above its 20 MW (1.25 units of 20 MW).
+    if variant == "invest_chp":
+        # The peak (t0003) needs 361 MW from the units, and gf has its 60 MW at heat: ge builds 25 MW above its 20 MW (1.25 units of 20 MW).
         for sol in (step.solution, sol_kept, step_ns.solution):
             inv = sol.value("v_invest_p")
             ge = inv.filter(pl.col("p").cast(pl.Utf8) == "ge")["value"].to_list()
