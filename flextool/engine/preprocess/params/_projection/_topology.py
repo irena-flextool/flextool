@@ -444,9 +444,7 @@ def _single_input_curve_arcs(source: "InputSource") -> pl.DataFrame:
                 .get_column("name").cast(pl.Utf8).to_list())
     multi = set(_piecewise_flags(source).filter(pl.col("multi_line")).get_column("p").cast(pl.Utf8).to_list())
     units &= multi
-    delay = _try_param(source, "unit", "delay")
-    if delay is not None:
-        units -= set(delay.get_column("name").cast(pl.Utf8).to_list())
+    units -= set(process_delayed(source).get_column("p").cast(pl.Utf8).to_list())
     uin, uout = _try_entities(source, "unit__inputNode"), _try_entities(source, "unit__outputNode")
     if not units or uin is None or uout is None:
         return empty

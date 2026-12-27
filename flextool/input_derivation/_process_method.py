@@ -50,6 +50,7 @@ from flextool.engine.input._piecewise_curve import curves_by_unit, rises_first, 
 from flextool.input_derivation._method_constants import MIN_TIME_ENABLES, STARTUP_CLASSES, startup_class
 from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._specs import METHODS_MAPPING
+from flextool.input_derivation._validators._common import delayed_units
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -205,14 +206,7 @@ def derive_process_method(
     # Units only: a connection ``delay`` is not implemented and is ignored
     # (``_validators.validate_connection_delay`` warns about it); it must
     # not make the connection ``fork_yes``.
-    delayed_processes: set[str] = set()
-    for cl in ["unit"]:
-        for pv in backend.find_parameter_values(
-            entity_class_name=cl, parameter_definition_name="delay",
-        ):
-            if pv["type"] is None:
-                continue
-            delayed_processes.add(pv["entity_byname"][0])
+    delayed_processes = delayed_units(backend)
 
     # --- Collect all processes and which class they belong to ---
     all_processes: dict[str, str] = {}  # process_name -> "unit" or "connection"

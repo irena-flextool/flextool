@@ -70,6 +70,12 @@ def _entities_with_value(db, entity_class: str, parameter: str, value: str) -> s
             if pv["type"] is not None and pv["parsed_value"] == value}
 
 
+def delayed_units(db) -> set[str]:
+    """The units with a ``delay``: a value other than the constant 0, which is no delay."""
+    return {pv["entity_byname"][0] for pv in db.find_parameter_values(
+        entity_class_name="unit", parameter_definition_name="delay") if pv["type"] is not None and pv["parsed_value"] != 0}
+
+
 def _numeric_values(parsed) -> list[float]:
     """Every numeric element of a parsed parameter value (a float, or the
     values of a Map / TimeSeries / array).  Non-numeric values give []."""

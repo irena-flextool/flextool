@@ -23,6 +23,7 @@ from flextool.input_derivation._validators._common import (
     _numeric_values,
     _process_methods,
     _str_values,
+    delayed_units,
 )
 from flextool.input_derivation._validators._time_facts import (
     _branch_periods,
@@ -219,8 +220,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
               for pv in db.find_parameter_values(entity_class_name="unit", parameter_definition_name="min_load")
               if pv["type"] is not None}
     n_inputs = _arcs(db, "unit__inputNode")
-    delayed = {pv["entity_byname"][0] for pv in db.find_parameter_values(
-        entity_class_name="unit", parameter_definition_name="delay") if pv["type"] is not None}
+    delayed = delayed_units(db)
     # W7 inertia: a unit without online variables (or a solve that leaves them out) counts inertia from its flow.
     startup = {k[0]: v for k, v in _str_values(db, "unit", "startup_method").items()}
     min_time = {k[0]: v for k, v in _str_values(db, "unit", "minimum_time_method").items()}

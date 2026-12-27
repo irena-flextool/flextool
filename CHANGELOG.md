@@ -551,6 +551,8 @@ changes in the results, see the first two sections below.
 - The list of a run's raw result files, `output_raw/manifest.json`, describes seven tables of investment duals as they
   are: `v_dual_invest_unit`, `_connection` and `_node` have the level `entity`, and the four duals of the limits over the
   whole horizon (`v_dual_maxInvest_total`, …) have no period.  The tables themselves do not change.
+- A unit `delay` of 0 means no delay, and the unit is modelled as one without the parameter.  Before, the run stopped with
+  a `DelayDataError`.
 
 ### Improvements
 - **The FlexTool window says when a run of a database would stop** because its defaults are not FlexTool's: a message in the

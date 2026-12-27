@@ -130,11 +130,13 @@ def derive_group_entity(input_dir: Path,
 def derive_process_delayed__duration(input_dir: Path,
                                       *, provider: "object | None" = None,
                                       ) -> pl.DataFrame:
-    """flextool.mod:950 — ``process_delay_weighted ∪ process_delay_single``."""
+    """flextool.mod:950 — ``process_delay_weighted ∪ process_delay_single``, without a single delay of 0, which is no
+    delay."""
     w = _read_csv(input_dir / "p_process_delay_weighted.csv",
                   ["process", "delay_duration"], provider=provider)
     s = _read_csv(input_dir / "process_delay_single.csv",
                   ["process", "delay_duration"], provider=provider)
+    s = s.filter(pl.col("delay_duration").cast(pl.Float64, strict=False).fill_null(1.0) != 0.0)
     return _ordered_union_pairs([w, s], ["process", "delay_duration"])
 
 
