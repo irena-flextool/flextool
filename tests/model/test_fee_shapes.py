@@ -128,6 +128,8 @@ _SECOND = {"constraint": "time", "instant": "period", "cumulative": "ladder", "c
 #: (vehicle, name) -> the shape of each fee.
 SHAPES = {
     **{(veh, name): shapes for veh in VEHICLES for name, shapes in (("first", _FIRST), ("second", _SECOND))},
+    # a profile's ladder per period in branch periods; its period map there: cap in ``first``
+    ("stochastic", "second"): {**_SECOND, "curtailment": "period_ladder"},
     ("single", "third"): {"constraint": "ladder", "instant": "period_ladder", "cumulative": "period_ladder",
                           "co2": "ladder", "cap": "period_ladder", "curtailment": "ladder"},
     ("single", "fourth"): {"constraint": "period_ladder", "instant": "ladder", "cumulative": "period", "co2": "period",
@@ -159,9 +161,11 @@ def test_each_cell_of_a_fee_is_charged(tmp_path_factory, veh, name) -> None:
 
 def test_a_branch_pays_the_fee_with_its_probability(tmp_path_factory) -> None:
     """By hand, for one MW below the limit throughout: the 48 h stand for a year, so 20 CUR/MWh are 20 · 8760 CUR and in
-    each of the four forecasts of weight 0.25 a quarter, 43 800; a step is one 48th of it."""
+    each of the four forecasts of weight 0.25 a quarter, 43 800; a step is one 48th of it, 912.5."""
     (step,) = _run(tmp_path_factory, "stochastic", "constant", REFERENCE).values()
     cols = lp_by_name(step.flex_data)[1]
     assert _costs(cols, "cumulative") == {(d, None): pytest.approx(43_800.0, rel=1e-9) for d in BRANCH_PERIODS}
     for fee in ("constraint", "instant"):
-        assert set(_costs(cols, fee).values()) == {pytest.approx(43_800.0 / 48.0, rel=1e-9)}, fee
+        costs = _costs(cols, fee)
+        assert costs == {(d, t): pytest.approx(912.5, rel=1e-9) for d, t in costs}, fee
+        assert {d for d, _t in costs} == set(BRANCH_PERIODS), fee
