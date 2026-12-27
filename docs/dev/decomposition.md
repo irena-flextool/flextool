@@ -683,7 +683,13 @@ Engine wiring:
 
 - The `RecursiveSolveBuilder` walks the solve tree at
   ``define_solve_recursive`` time and threads `ParentSolveInfo` into
-  nested children.
+  nested children.  A rolling child of a rolling parent rolls over the
+  child's steps in the time that the parent's roll realizes
+  (`_steps_in_roll`, by hours, so the step lengths may differ); a
+  single child runs once (`_check_runs_once` stops the run otherwise).
+- Before the first solve, `_realized_overlap.unrealized_steps` compares
+  the steps that each solve is run for with those that the sub-solves
+  realize, and W-0560 reports what the results will lack.
 - The parent's realised capacity / storage state rides
   `SolveHandoff.realized_cohort` / `realized_retire` /
   `fix_storage` / `plan_timesteps`.

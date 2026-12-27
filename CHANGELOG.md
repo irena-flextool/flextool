@@ -97,14 +97,24 @@ changes in the results, see the first two sections below.
     every period showed the price of the last roll or solve.
 
 ### Fixes
-- **A rolling dispatch solve inside a rolling storage solve lost hours when the two share one period.**  This concerns nested
-  solves (`contains_solves`) where both have `solve_mode` *rolling_window* and the lower solve runs one period at a time: its
-  solve has one period, or the investment solve above it does.
-  - The dispatch rolls under each roll of the storage solve took the names of those before, so the results had only the hours
-    under the last storage roll.
-  - Each of these dispatch rolls also began anew, with the start levels of the storages and without the ramps and online units
-    of the roll before.
-  - Now the rolls count on, every hour is in the results, and each roll continues from the one before.  Run such models again.
+- **A rolling dispatch solve inside a rolling storage solve lost hours, or the run gave no results.**  This concerns nested
+  solves (`contains_solves`) in releases 3.19.0 to 4.8.1 that both have `solve_mode` *rolling_window*, in these cases:
+  - **The two share one period:** the model has one period, or one storage solve for each period above a dispatch solve with
+    several.  Usually the run ended with "The solves finished, but writing the results failed" and gave no results.  When the
+    last storage solve had a single roll, the run ended normally and the results lacked the hours before (24 of 48 h in an
+    example).
+  - **Three rolling levels, or one dispatch solve in several storage solves that share a period:** the same, and with several
+    periods hours were missing without a word.
+  - The first dispatch roll under a storage roll then also began anew: with the start levels of the storages, and without the
+    ramps, the units online and the minimum up and down times of the roll before.
+  - Now every hour is in the results once, and each roll continues from the one before.  Run such models again.
+- **`rolling_duration` of a rolling storage solve also ends the dispatch solve in it.**  Before, the dispatch went on to the
+  end of the last `rolling_solve_jump`, without a storage plan: with 30 h and a jump of 12 h it covered 36 h.
+- **A *single_solve* in a rolling solve with several rolls stops with an input error that says what works.**  It ran again in
+  each roll, over all its time steps, and usually the run ended without results.  The how-to on solve sequences says which
+  solve can contain which.
+- **A warning says when the results lack hours that a solve should realize** (W-0560), for example when a storage solve does
+  not cover the time of the dispatch solve in it.
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
   connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
   commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its

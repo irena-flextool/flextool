@@ -24,12 +24,6 @@ Architecture notes
   - ``derive_solve(...)`` is invoked for the single-matching-period
     rename path which fans an input solve into ``solve + "_" + period``.
 
-* Lazy import of :class:`StochasticSolver`: ``recursive_solve`` only
-  needs ``find_next_timestep`` (called once when a child is constrained
-  by a parent's roll start).  ``_stochastic`` does not currently import
-  back, but the lazy import is defensive against future cross-module
-  growth.
-
 * :func:`get_active_time` is imported from :mod:`_timeline` and called
   at every node of the tree walk.
 
@@ -52,12 +46,21 @@ Behavioural quirks
   single-solve-with-multi-period parent case: keep the original solve
   name and let the active-time filter constrain it later.
 
+* **A solve below a rolling solve** gets the time steps that the roll
+  realizes (:meth:`RecursiveSolveBuilder._steps_in_roll`): the rolls of a
+  contained rolling solve go over these and no further.  A roll in which it
+  has no step runs without it.
+
+* **A name runs once.**  A single solve has one name for all its runs, so
+  a contained single solve that would run a second time stops the run.
+
 * **"More than one solve in a rolling solve, not managed"** raise:
   the fix-storage handoff between sibling rolling children of a
   rolling parent isn't implemented downstream.
 """
 from __future__ import annotations
 
+import bisect
 import logging
 from collections import namedtuple
 from typing import TYPE_CHECKING
@@ -68,6 +71,7 @@ from flextool.engine.input._solve_state import (
     SolveResult,
 )
 from flextool.engine.input._timeline import get_active_time
+from flextool.engine.solve._stochastic import connect_two_timelines
 
 if TYPE_CHECKING:
     from flextool.engine.input._solve_state import RunnerState
@@ -77,6 +81,10 @@ if TYPE_CHECKING:
 # deliberate ERROR-silencing of the per-run ``state.logger`` (see
 # :meth:`RecursiveSolveBuilder._warn_if_rolling_carries_invest`).
 _MODULE_LOGGER = logging.getLogger(__name__)
+
+
+#: Hours by which the sums of step lengths of two timelines may differ at the same moment.
+_HOURS_TOL = 1e-6
 
 
 # ---------------------------------------------------------------------------
@@ -116,12 +124,20 @@ class RecursiveSolveBuilder:
         # Keyed by base solve name so the warning fires once per PARENT rolling
         # solve, never once per roll.
         self._rolling_invest_warned: set[str] = set()
-        # A contained single solve that keeps its name (it shares more than one period with its containing solve):
-        # ``{name: (containing solve, the periods that solve stands for, the scope the run got)}`` of its first
-        # run, so a second run of the same name under a different scope stops the run (both would write one name).
-        self._kept_name_scopes: dict[str, tuple[str, frozenset[str], frozenset[str]]] = {}
+        # A contained single solve: ``{its name: the solve that contains it}`` of its run (:meth:`_check_runs_once`).
+        self._single_runs: dict[str, str] = {}
         # A solve renamed for one period of its containing solve: ``{renamed name: base solve}``.
         self._renamed_from: dict[str, str] = {}
+        # ``{(contained solve, rolling solve): whether a roll had a time step for it}``, in the tree being walked.
+        self._found_in_rolls: dict[tuple[str, str], bool] = {}
+        # The hours from the start of the timeline to each step, of two solves in a period (:meth:`_steps_in_roll`);
+        # kept while a tree is walked.
+        self._hours_of_steps: dict[tuple[str, str, str], tuple[dict[str, float], dict[str, float]]] = {}
+        #: ``{complete solve: {period: its steps}}`` of the periods that it is run for: what its rolls are to realize
+        #: together, of the periods that it realizes (``_realized_overlap.unrealized_steps``).
+        self.steps_to_run: dict[str, dict[str, list]] = {}
+        #: The complete solves whose rolls a ``rolling_duration`` ends, their own or that of a solve above them.
+        self.shortened: set[str] = set()
 
     # ------------------------------------------------------------------
     # Rolling expansion
@@ -133,7 +149,6 @@ class RecursiveSolveBuilder:
         full_active_time_list: dict,
         jump: float,
         horizon: float,
-        start: list | None = None,
         duration: float = -1,
     ) -> tuple[list[str], dict, dict]:
         """Expand *solve* into an overlapping sequence of "rolls".
@@ -151,9 +166,6 @@ class RecursiveSolveBuilder:
                 covering the entire solve's domain.
             jump: Per-roll commitment horizon (hours).
             horizon: Per-roll optimisation horizon (hours).
-            start: Optional ``[period, timestep]`` to start from.  When
-                ``None``, the first entry of *full_active_time_list*
-                wins.
             duration: Total duration (hours) the rolling sequence
                 should cover.  ``-1`` means "until the active time
                 list is exhausted".
@@ -162,7 +174,7 @@ class RecursiveSolveBuilder:
             ``(roll_solve_names, active_time_lists, realized_time_lists)``.
 
         Raises:
-            FlexToolConfigError: Start point not found in active time.
+            FlexToolConfigError: *full_active_time_list* has no time step.
         """
         active_time_lists: dict = dict()
         realized_time_lists: dict = dict()
@@ -200,15 +212,14 @@ class RecursiveSolveBuilder:
                         duration_counter += float(step.duration)
                         last_index = [period, i]
                     else:
-                        if start is None or (start == [period, step.timestep]):
-                            starts.append([period, i])
-                            started = True
-                            horizon_counter += float(step.duration)
-                            jump_counter += float(step.duration)
-                            duration_counter += float(step.duration)
-                            last_index = [period, i]
+                        starts.append([period, i])
+                        started = True
+                        horizon_counter += float(step.duration)
+                        jump_counter += float(step.duration)
+                        duration_counter += float(step.duration)
+                        last_index = [period, i]
         if not started:
-            message = "Start point not found"
+            message = f"Rolling solve '{solve}' has no time steps: check its period_timeset and its timesets"
             self.logger.error(message)
             raise FlexToolConfigError(message)
 
@@ -340,6 +351,34 @@ class RecursiveSolveBuilder:
                 filtered[period] = timesteps
         return filtered
 
+    def _steps_in_roll(self, solve: str, time_list: dict, parent: str, roll_steps: dict) -> dict:
+        """The steps of *time_list* (``{period: [ActiveTimeEntry, ...]}`` of *solve*) that start in the time of
+        *roll_steps*, the steps that a roll of *parent* realizes, by the hours of the two timelines: the step lengths may
+        differ, and a timeset may have several blocks, in any order.
+
+        The rolls of *parent* follow each other without a gap or an overlap, so no step of *solve* is in two of them."""
+        held: dict = {}
+        for period, steps in roll_steps.items():
+            if not steps or not time_list.get(period):
+                continue
+            key = (parent, solve, period)
+            if key not in self._hours_of_steps:
+                self._hours_of_steps[key] = connect_two_timelines(self.state, period, parent, solve, [(period, period)])
+            of_parent, of_solve = self._hours_of_steps[key]
+            blocks: list[list[float]] = []      # [start, end] in hours, of steps that follow each other
+            for step in steps:
+                start = of_parent[step.timestep]
+                if not blocks or abs(start - blocks[-1][1]) > _HOURS_TOL:
+                    blocks.append([start, start])
+                blocks[-1][1] = start + float(step.duration)
+            blocks.sort()
+            starts = [start - _HOURS_TOL for start, _end in blocks]
+            inside = [step for step in time_list[period] if (k := bisect.bisect_right(starts, of_solve[step.timestep]))
+                      and of_solve[step.timestep] < blocks[k - 1][1] - _HOURS_TOL]
+            if inside:
+                held[period] = inside
+        return held
+
     # ------------------------------------------------------------------
     # Investment-intent-in-rolling warning
     # ------------------------------------------------------------------
@@ -406,23 +445,17 @@ class RecursiveSolveBuilder:
         complete_solve_name: str,
         full_active_time_list: dict,
         parent_info: ParentSolveInfo,
-        start: list | None,
         duration: float,
     ) -> SolveResult:
         """Expand a rolling-window solve into per-roll sub-solves.
 
-        Recurses into ``contains_solves`` once per roll, threading the
-        roll's first timestep + the parent's jump as the child's
-        ``start`` / ``duration``.
+        Recurses into ``contains_solves`` once per roll, with the time
+        steps that the roll realizes.  *duration*: the hours that the
+        rolls cover, -1 for all of *full_active_time_list*.
         """
         # Log-only guard: a flat rolling solve silently drops any investment
         # intent authored on the solve itself (fires once per parent solve).
         self._warn_if_rolling_carries_invest(solve)
-
-        # Lazy import: keep the cross-module dependency one-way at
-        # import time; both modules are needed only when a parent's roll
-        # constrains a child.
-        from flextool.engine.solve._stochastic import StochasticSolver
 
         solves: list[str] = []
         complete_solves: dict = dict()
@@ -431,28 +464,11 @@ class RecursiveSolveBuilder:
         realized_time_lists: dict = dict()
         parent_roll_lists: dict = dict()
 
-        rolling_times = self.state.solve.rolling_times[solve]  # [jump, horizon, duration]
-        if duration == -1:
-            duration = float(rolling_times[2])
-
-        # Find start timestep if constrained by parent.
-        period_start_timestep = start
-        if start is not None:
-            start_timestep = StochasticSolver(self.state).find_next_timestep(
-                full_active_time_list, start, parent_info.solve, solve
-            )
-            period_start_timestep = [start[0], start_timestep]
+        jump, horizon = (float(hours) for hours in self.state.solve.rolling_times[solve][:2])
 
         # Create rolling solves.
         roll_solves, roll_active_time_lists, roll_realized_time_lists = (
-            self.create_rolling_solves(
-                solve,
-                full_active_time_list,
-                float(rolling_times[0]),
-                float(rolling_times[1]),
-                period_start_timestep,
-                duration,
-            )
+            self.create_rolling_solves(solve, full_active_time_list, jump, horizon, duration)
         )
 
         # Track metadata for each roll.
@@ -489,33 +505,13 @@ class RecursiveSolveBuilder:
 
             contains_solve = contain_solves[0]
 
-            for index, roll_name in enumerate(roll_solves):
+            for roll_name in roll_solves:
                 solves.append(roll_name)
-
-                # The first roll passes start=None (use first active-time
-                # entry); subsequent rolls explicitly pass the roll's
-                # first timestep as the child's start point.
-                if index != 0:
-                    first_period = list(roll_active_time_lists[roll_name].keys())[0]
-                    first_timestep = roll_active_time_lists[roll_name][first_period][0].timestep
-                    child_start = [first_period, first_timestep]
-                else:
-                    child_start = None
-
-                # Child duration equals parent's jump (the realized portion).
-                child_duration = float(rolling_times[0])
-
-                # Get parent's realized periods for child to use as scope.
-                parent_realized_periods = set(roll_realized_time_lists[roll_name].keys())
-
-                # Recursively process child solve.
-                child_parent_info = ParentSolveInfo(solve=solve, roll=roll_name)
                 child = self.define_solve_recursive(
                     contains_solve,
-                    child_parent_info,
-                    parent_realized_periods,
-                    child_start,
-                    child_duration,
+                    ParentSolveInfo(solve=solve, roll=roll_name),
+                    set(roll_realized_time_lists[roll_name]),
+                    roll_realized_time_lists[roll_name],
                 )
 
                 solves += child.solves
@@ -617,7 +613,7 @@ class RecursiveSolveBuilder:
             for contain_solve in contain_solves:
                 child_parent_info = ParentSolveInfo(solve=solve, roll=solve)
                 child = self.define_solve_recursive(
-                    contain_solve, child_parent_info, parent_scope_periods, None, -1
+                    contain_solve, child_parent_info, parent_scope_periods
                 )
 
                 solves += child.solves
@@ -659,59 +655,60 @@ class RecursiveSolveBuilder:
                 return realized
         return all_periods
 
-    def _check_kept_name(self, name: str, parent: str, parent_periods: set[str],
-                         scope: set[str] | None) -> None:
-        """Stop the run when the contained single solve *name* keeps its name under two different scopes.
+    def _check_runs_once(self, name: str, solve: str, parent: str) -> None:
+        """Stop the run when the single solve *solve*, contained in *parent*, would run a second time as *name*.
 
-        Every run of one name writes the same time lists and results, so the last run would replace the others
-        (a solve contained in two solves that each realize several periods, in several rolls of one rolling
-        solve, or below a solve renamed for one period, which keeps the periods of its base solve).
+        Every run of one name writes the same time lists and results, so the last run would replace the others: a solve
+        in several rolls of one rolling solve, in two solves that have the same period or that each realize several of
+        its periods, or below a solve renamed for one period, which keeps the periods of its base solve.
         """
-        scope_set = frozenset(scope or ())
-        first = self._kept_name_scopes.setdefault(name, (parent, frozenset(parent_periods), scope_set))
-        first_parent, first_periods, first_scope = first
-        if first_scope == scope_set:
+        if name not in self._single_runs:
+            self._single_runs[name] = parent
             return
-
-        def fmt(periods) -> str:
-            return ", ".join(sorted(periods))
-
-        if first_parent == parent:
+        first = self._single_runs[name]
+        if first == parent:
+            rolling = self._renamed_from.get(parent, parent)
             message = (
-                f"Solve '{name}' is contained in the rolling solve '{parent}', whose rolls realize different "
-                f"periods ({fmt(first_scope)} and {fmt(scope_set)}). '{parent}' realizes {fmt(first_periods)} and "
-                f"'{name}' has more than one of them, so it keeps its name in every roll and the runs would "
-                f"replace each other's results. Make '{name}' a rolling_window solve, or let '{parent}' realize "
-                f"one period."
+                f"Solve '{solve}' is contained in the rolling solve '{rolling}' and is no rolling solve itself: it would "
+                f"run in more than one roll of '{rolling}', each time over all its time steps, and each run would replace "
+                f"the results of the one before. Give '{solve}' solve_mode rolling_window (its rolls then follow the "
+                f"rolls of '{rolling}'), or give '{rolling}' solve_mode single_solve."
+            )
+        elif name != solve:
+            message = (
+                f"Solve '{solve}' is contained in '{first}' and in '{parent}', and both have period "
+                f"{name.removeprefix(f'{solve}_')}. '{solve}' is no rolling solve, so it would run in each of them as "
+                f"'{name}', and the second run would replace the results of the first. Let each containing solve realize a "
+                f"period of its own, or contain a different solve in each."
             )
         else:
-            def role(solve: str) -> str:
-                # A copy renamed for one period keeps all periods of its base solve: it stands for them.
-                return "standing for" if solve in self._renamed_from else "realizing"
-
-            message = (
-                f"Solve '{name}' is contained in '{first_parent}' ({role(first_parent)} {fmt(first_periods)}) and "
-                f"in '{parent}' ({role(parent)} {fmt(parent_periods)}). '{name}' shares more than one of these periods "
-                f"with each of them, so it keeps its name in both and the runs would replace each other's "
-                f"results."
-            )
-            copies = [(p, self._renamed_from[p]) for p in (first_parent, parent) if p in self._renamed_from]
-            if copies:
-                message += " " + " ".join(
-                    f"'{copy}' is the copy of '{base}' for one period, but it keeps all periods of '{base}'."
-                    for copy, base in copies
-                ) + (
-                    f" A single solve contained in such a copy is not renamed per period: make '{name}' a "
-                    f"rolling_window solve (its rolls get their own names), or contain it directly in the "
-                    f"solves that realize one period each."
-                )
-            else:
-                message += (
-                    f" Let each containing solve realize one period that '{name}' has (it then runs as "
-                    f"'{name}_<period>'), or contain a different solve in each."
-                )
+            message = self._kept_name_message(name, first, parent)
         self.logger.error(message)
         raise FlexToolConfigError(message)
+
+    def _kept_name_message(self, name: str, first_parent: str, parent: str) -> str:
+        """The error of a contained single solve that shares several periods with each of two solves."""
+        def of(solve: str) -> str:
+            # A copy renamed for one period keeps all periods of its base solve: it stands for them.
+            role = "standing for" if solve in self._renamed_from else "realizing"
+            return f"'{solve}' ({role} {', '.join(sorted(self._rename_periods(solve, as_parent=True)))})"
+
+        message = (
+            f"Solve '{name}' is contained in {of(first_parent)} and in {of(parent)}. '{name}' shares more than one of these "
+            f"periods with each of them, so it keeps its name in both and the runs would replace each other's results."
+        )
+        copies = [(p, self._renamed_from[p]) for p in (first_parent, parent) if p in self._renamed_from]
+        if not copies:
+            return message + (
+                f" Let each containing solve realize one period that '{name}' has (it then runs as '{name}_<period>'), or "
+                f"contain a different solve in each."
+            )
+        return " ".join([
+            message,
+            *(f"'{copy}' is the copy of '{base}' for one period, but it keeps all periods of '{base}'."
+              for copy, base in copies),
+            f"A single solve contained in such a copy is not renamed per period: make '{name}' a rolling_window solve (its "
+            f"rolls get their own names), or contain it directly in the solves that realize one period each."])
 
     # ------------------------------------------------------------------
     # Recursive entry
@@ -722,8 +719,7 @@ class RecursiveSolveBuilder:
         solve: str,
         parent_info: ParentSolveInfo,
         parent_scope_periods: set[str] | None = None,
-        start: list | None = None,
-        duration: float = -1,
+        roll_steps: dict | None = None,
     ) -> SolveResult:
         """Walk the solve tree rooted at *solve*.
 
@@ -738,7 +734,10 @@ class RecursiveSolveBuilder:
         3. Compute the full active-time list via :func:`get_active_time`.
         4. If *parent_scope_periods* is non-empty, restrict the active-
            time list to those periods.
-        5. Dispatch to :meth:`_process_rolling_solve` or
+        5. Below a roll, restrict the active-time list of a rolling solve
+           to the time of *roll_steps*; a solve without a step there does
+           not run in this roll.
+        6. Dispatch to :meth:`_process_rolling_solve` or
            :meth:`_process_single_solve`.
 
         A market design (``solve_mode`` ``market_design``) is expanded by its stage clock instead
@@ -750,10 +749,9 @@ class RecursiveSolveBuilder:
                 ``ParentSolveInfo(None, None)``).
             parent_scope_periods: Periods the parent committed to.
                 ``None`` for top-level solves.
-            start: ``[period, timestep]`` start (rolling-window child
-                only).
-            duration: Hours of duration to cover (rolling-window child
-                only).
+            roll_steps: The time steps ``{period: [ActiveTimeEntry, ...]}``
+                that the roll above realizes; ``None`` when the parent
+                does not roll.
         """
         if self.state.solve.solve_modes.get(solve) == MARKET_DESIGN:
             # Lazy import: the stage clock lives in the _run_model package, which imports this module.
@@ -790,11 +788,6 @@ class RecursiveSolveBuilder:
                     overrides["roll_counter"] = self.state.solve.roll_counter[new_name]
                 self.state.solve.derive_solve(solve, new_name, overrides=overrides)
                 self._renamed_from[new_name] = solve
-            elif (len(matching_periods) > 1
-                  and self.state.solve.solve_modes.get(solve, "single_solve") != "rolling_window"):
-                # A single solve that keeps its name runs under that one name each time (a rolling solve's runs
-                # get ``_roll_N`` names).
-                self._check_kept_name(solve, parent_info.solve, parent_period, parent_scope_periods)
             # When multiple periods match (single-solve parent with
             # multiple periods), keep the original solve name and all
             # its timesets — the active time will be filtered by
@@ -818,33 +811,46 @@ class RecursiveSolveBuilder:
                 full_active_time_list_own, parent_scope_periods
             )
 
-        # Determine solve mode.
+        for period, steps in full_active_time_list.items():
+            self.steps_to_run.setdefault(solve, {}).setdefault(period, steps)
+
         solve_mode = self.state.solve.solve_modes.get(new_name, "single_solve")
+        above = self._renamed_from.get(parent_info.solve, parent_info.solve)
+        if above in self.shortened:
+            self.shortened.add(solve)
+        if roll_steps is not None:
+            in_roll = self._steps_in_roll(new_name, full_active_time_list, parent_info.solve, roll_steps)
+            pair = (solve, above)
+            self._found_in_rolls[pair] = self._found_in_rolls.get(pair, False) or bool(in_roll)
+            if not in_roll:
+                return SolveResult()
+            if solve_mode == "rolling_window":
+                full_active_time_list = in_roll
+
+        # The complete solve is the *original* name, so renamed solves (e.g. ``storage_fullYear_6h_p2020``) keep mapping
+        # back to the complete-solve name in ``state.solve.real_solves`` / ``solve_period_history``.
         if solve_mode == "rolling_window":
-            complete_solve_name = solve
-            return self._process_rolling_solve(
-                new_name,
-                complete_solve_name,
-                full_active_time_list,
-                parent_info,
-                start,
-                duration,
-            )
+            # A solve inside a rolling solve covers what the roll realizes; its own rolling_duration is not read.
+            duration = -1.0 if roll_steps is not None else float(self.state.solve.rolling_times[new_name][2])
+            if duration != -1:
+                self.shortened.add(solve)
+            result = self._process_rolling_solve(new_name, solve, full_active_time_list, parent_info, duration)
         else:
-            # Single-solve: pass the *original* name as
-            # complete_solve_name so renamed solves (e.g.
-            # ``storage_fullYear_6h_p2020``) keep mapping back to the
-            # complete-solve name in ``state.solve.real_solves`` /
-            # ``solve_period_history``.
-            return self._process_single_solve(
-                new_name,
-                full_active_time_list,
-                parent_info,
-                complete_solve_name=solve,
-            )
+            if parent_info.solve:
+                self._check_runs_once(new_name, solve, parent_info.solve)
+            result = self._process_single_solve(new_name, full_active_time_list, parent_info, complete_solve_name=solve)
+        if not parent_info.solve:
+            self._check_found_in_rolls()
+        return result
 
-
-__all__ = [
-    "ParentSolveInfo",
-    "RecursiveSolveBuilder",
-]
+    def _check_found_in_rolls(self) -> None:
+        """The end of a tree: stop the run when a rolling solve of it contains a solve that has no time step in any of its
+        rolls, so that it would never run."""
+        self._hours_of_steps.clear()
+        found, self._found_in_rolls = self._found_in_rolls, {}
+        for (solve, parent), any_step in found.items():
+            if not any_step:
+                message = (f"Solve '{solve}' is contained in '{parent}', but has none of the time steps that '{parent}' "
+                           "realizes: check the periods (period_timeset) and the timesets of both.")
+                self.logger.error(message)
+                raise FlexToolConfigError(message)

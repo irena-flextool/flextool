@@ -114,7 +114,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 
     - *rolling_solve_jump*: Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Also the output interval. This should be smaller than the horizon
     - *rolling_solve_horizon*: Hours, (Required if rolling_window solve). The length of the horizon of the roll. How long into the future the roll sees. For an individual roll, horizon is the solve length and jump is the output length.
-    - *rolling_duration*: Hours, (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve. It must be above 0 (a 0 stops the run with an input error)
+    - *rolling_duration*: Hours, (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve. It must be above 0 (a 0 stops the run with an input error). It also ends the solves that this one contains; a solve contained in a rolling solve does not use its own
 
   - Nested solve sequence parameters:
 

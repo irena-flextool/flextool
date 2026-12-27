@@ -10,6 +10,7 @@ the registry merges them.
 * W-054x what the solver's outcome means (notes after a solve that ended optimal, but not cleanly); from W-0543
   the scaling guard (the solver's accuracy on the LP it gets)
 * W-055x warm start and how the solves are run (in this process or a separate one)
+* W-0560 solves (continued from W-050x)
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
@@ -837,6 +838,23 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "memory of this process low. Each solve takes some tens of seconds more for the file I/O. The results "
             "are not affected. The note is printed once per run.\n\n"
             "**How to fix:** nothing, if it was meant. For faster solves, leave `warm` at its default (`True`)."
+        ),
+    ),
+    WarningSpec(
+        code="W-0560",
+        message="the results lack {steps} of solve '{solve}' ({periods})",
+        title="Time steps that no solve realizes",
+        topic=_SOLVES,
+        entityless=True,
+        body=(
+            "The named solve has periods in its `realized_periods` with time steps that no roll of it, and no other solve "
+            "of the run, realizes. The results have no values for these time steps, and their costs and energy are not in "
+            "the totals. This happens when the solve is contained in a rolling solve (`contains_solves`) whose time steps "
+            "do not cover it: a contained solve gets the time that the rolls above it realize. The debug log gives the "
+            "time steps. The time that a `rolling_duration` cuts off is not reported.\n\n"
+            "**How to fix:** give the containing solve a timeset that covers the time of the contained solve "
+            "(`period_timeset`; its time steps may be longer, `new_stepduration`), or give the contained solve only the "
+            "time that it should realize."
         ),
     ),
     WarningSpec(

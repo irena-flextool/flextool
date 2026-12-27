@@ -195,6 +195,7 @@ CHANGES_MODEL: dict[str, str] = {
     "W-0530": "the capacity margin is not met: its penalty is paid instead",
     "W-0536": "storage_state_start is used instead of the reference value",
     "W-0546": "HiGHS drops or refuses coefficient terms",
+    "W-0560": "some of the time to be realized is missing from the results",
     "W-0572": "the final solve of the Benders solve failed or disagrees",
     "W-0580": "the storage closes at the carried level, not at its start",
     "W-0581": "the first roll cycles the storage instead of starting from the upper level",
