@@ -457,24 +457,6 @@ def test_csv_dump_mode_multi_roll_cascade(tmp_path: Path, scenario_workdir) -> N
 
 
 # ---------------------------------------------------------------------------
-# Legacy disk-only mode.
-# ---------------------------------------------------------------------------
-
-
-def test_legacy_disk_only_mode_skipped() -> None:
-    """The disk-only orchestration path is retired.  The CLI
-    routes through ``run_chain_from_db`` exclusively; ``--csv-dump``
-    only toggles emission of cascade-internal CSVs, NOT a different
-    orchestration entry point.  This test documents the deprecation."""
-    pytest.skip(
-        "Legacy disk-only orchestration is retired.  All cascade "
-        "dispatches go through "
-        "run_chain_from_db; --csv-dump only flips the writer-port "
-        "_write helpers' disk emission gate."
-    )
-
-
-# ---------------------------------------------------------------------------
 # External-consumer smoke test (the "fresh eye" gate from the handoff).
 # ---------------------------------------------------------------------------
 

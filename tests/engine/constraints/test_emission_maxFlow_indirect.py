@@ -180,8 +180,7 @@ def test_indirect_zero_coef_aux_arcs_unconstrained(fixture_db) -> None:
            .join(out_arcs, on=("p", "source", "sink"), how="anti")
            .join(in_arcs, on=("p", "source", "sink"), how="anti")
            .select("p", "source", "sink").unique())
-    if aux.height == 0:
-        pytest.skip("no zero-coef aux arcs in this fixture")
+    assert aux.height > 0, "the fixture has no arc without a flow coefficient"
 
     aux_rows = rhs.join(aux, on=("p", "source", "sink"), how="semi")
     assert aux_rows.height > 0

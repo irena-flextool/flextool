@@ -100,9 +100,6 @@ def _startup_term(d, sol) -> float:
 
 
 def test_perturb_startup_cost_scales_starts_term(mip_data):
-    if mip_data.p_startup_cost is None:
-        pytest.skip("p_startup_cost not present in fixture")
-
     factor = 2.0
 
     pb_base, sol_base = solve_full(mip_data)

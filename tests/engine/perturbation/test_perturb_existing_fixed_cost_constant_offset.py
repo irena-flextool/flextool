@@ -69,11 +69,6 @@ def _existing_fixed_cost_constant(d) -> float:
 
 
 def test_perturb_p_entity_existing_fixed_cost_constant_obj_offset(retire_data):
-    if retire_data.p_ed_fixed_cost is None:
-        pytest.skip("p_ed_fixed_cost not present in fixture")
-    if retire_data.p_entity_all_existing is None:
-        pytest.skip("p_entity_all_existing not present in fixture")
-
     factor = 2.0
 
     base_obj = solve_obj(retire_data, include_existing_fixed_cost=True)

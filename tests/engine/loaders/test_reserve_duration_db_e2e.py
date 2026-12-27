@@ -31,10 +31,6 @@ TEST_DIR = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = TEST_DIR / "fixtures"
 
 
-@pytest.mark.skipif(
-    __import__("sys").platform == "win32",
-    reason="sqlite handle can't be unlinked while open on Windows",
-)
 def test_reserve_duration_reads_from_real_spinedb(tmp_path: Path):
     from spinedb_api import import_data
 
@@ -75,10 +71,6 @@ def test_reserve_duration_reads_from_real_spinedb(tmp_path: Path):
     assert match[0]["value"] == pytest.approx(0.75)
 
 
-@pytest.mark.skipif(
-    __import__("sys").platform == "win32",
-    reason="sqlite handle can't be unlinked while open on Windows",
-)
 def test_reserve_duration_absent_from_real_spinedb(tmp_path: Path):
     """Without any reserve_duration value the reader yields None (byte-
     identical LP — no storage coupling)."""

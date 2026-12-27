@@ -546,8 +546,8 @@ the tests; the folder still raises. `tests/_support/result_files.py` does it.
 
 The AI assistant's backend tests run on synthetic payloads (`tests/assistant/llm/payloads/`). The real answers of
 each AI service are kept as recordings under `tests/assistant/llm/recorded/<preset>/<case>.json`, made by hand with
-`tools/record_llm_replies.py` and checked in CI by `tests/assistant/llm/test_recorded_replies.py` (skipped while
-there are none). A recording is made **only** against the synthetic test project that the tool builds itself
+`tools/record_llm_replies.py` and checked in CI by `tests/assistant/llm/test_recorded_replies.py`.
+A recording is made **only** against the synthetic test project that the tool builds itself
 (`tests/fixtures/tests.json` with the runs of the assistant tests), never against a user's project.
 
 To record one service:

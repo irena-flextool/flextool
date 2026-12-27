@@ -194,11 +194,7 @@ def test_registry_columns_match_parquet_schema(
     manifest = _manifest_for(work)
 
     present = _present_keys_in_category(manifest, "raw")
-    if registry_key not in present:
-        pytest.skip(
-            f"REGISTRY key {registry_key!r} not present in fixture's "
-            f"output_raw/; skipping spot-check.",
-        )
+    assert registry_key in present
 
     # Find the parquet path for this key.
     entry = next(e for e in manifest["files"]
@@ -206,8 +202,7 @@ def test_registry_columns_match_parquet_schema(
     parquet_path = work / entry["path"]
 
     spec: ParquetSpec = REGISTRY[registry_key]
-    if not spec.columns:
-        pytest.skip(f"REGISTRY entry {registry_key!r} declares no columns")
+    assert spec.columns
 
     schema_cols = set(pl.scan_parquet(parquet_path).collect_schema().names())
 

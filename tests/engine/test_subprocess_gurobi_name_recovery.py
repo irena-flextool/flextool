@@ -48,16 +48,11 @@ from flextool.engine.solve._subprocess_solve import (
     _solve_commercial_subprocess,
 )
 
-# The commercial-solver stubs are POSIX shebang scripts made executable via
-# chmod; Windows can't spawn them (WinError 193). Skip the module there — the
-# name-recovery logic itself is platform-agnostic and covered on Linux/macOS.
-pytestmark = [
-    pytest.mark.platform,
-    pytest.mark.skipif(
-        sys.platform == "win32",
-        reason="commercial-solver subprocess stubs are POSIX shebang scripts",
-    ),
-]
+pytestmark = pytest.mark.platform
+
+#: The tests that start a solver program: the stubs are scripts made executable with chmod, which Windows cannot start
+#: (WinError 193).  The names, the parsers and the acceptance rules are tested everywhere.
+posix_stub = pytest.mark.skipif(sys.platform == "win32", reason="the solver stub is a POSIX shebang script")
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +236,7 @@ def _argv_of_calls(tmp_path: Path) -> list[list[str]]:
     return [json.loads(line) for line in (tmp_path / "argv.json").read_text(encoding="utf-8").splitlines()]
 
 
+@posix_stub
 def test_commercial_path_maps_generic_primal_by_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -273,6 +269,7 @@ def test_commercial_path_maps_generic_primal_by_index(
     assert sol.row_dual.size == 0
 
 
+@posix_stub
 def test_commercial_path_missing_primal_stops_the_solve(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -290,6 +287,7 @@ def test_commercial_path_missing_primal_stops_the_solve(
         )
 
 
+@posix_stub
 def test_commercial_path_unreadable_value_stops_the_solve(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -306,6 +304,7 @@ def test_commercial_path_unreadable_value_stops_the_solve(
         )
 
 
+@posix_stub
 def test_commercial_path_no_real_names_in_mps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -440,6 +439,7 @@ def _make_solver_shim(solver: str, tmp_path: Path) -> Path | None:
     return stub
 
 
+@posix_stub
 @pytest.mark.parametrize("solver", ["gurobi", "cplex", "xpress", "copt"])
 def test_real_commercial_solver_handles_spaces(
     solver: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -515,6 +515,7 @@ def _gurobi(stub: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
 
+@posix_stub
 def test_gurobi_time_limit_from_the_console(tmp_path, monkeypatch) -> None:
     """A text result file has no status: ``Time limit reached`` on the console makes it TIME_LIMIT, and the
     gap line gives the gap; a MIP is then kept with a warning naming it."""
@@ -528,6 +529,7 @@ def test_gurobi_time_limit_from_the_console(tmp_path, monkeypatch) -> None:
     assert acc.accepted and acc.limit_stopped and "1.0101%" in acc.message
 
 
+@posix_stub
 def test_gurobi_without_the_time_limit_line_is_optimal(tmp_path, monkeypatch) -> None:
     _gurobi(_write_fake_gurobi(tmp_path, _SOL_20, stdout="Optimal solution found\n"), monkeypatch)
     sol = _solve_commercial_subprocess(
@@ -536,6 +538,7 @@ def test_gurobi_without_the_time_limit_line_is_optimal(tmp_path, monkeypatch) ->
     assert (sol.shim_status, sol.optimal) == ("OPTIMAL", True)
 
 
+@posix_stub
 def test_gurobi_json_result_gives_status_and_gap_with_logging_off(tmp_path, monkeypatch, caplog) -> None:
     """The JSON result file carries the status whatever the console says; it lists non-zero values only, so a
     missing column is a zero, not a warning."""
@@ -604,6 +607,7 @@ def test_gurobi_json_files_written_by_gurobi_parse() -> None:
     )
 
 
+@posix_stub
 def test_gurobi_text_result_with_another_limit_keeps_a_mip(tmp_path, monkeypatch) -> None:
     """A text result file with ``Node limit reached`` on the console is ``NODE_LIMIT`` with the console's gap: a
     MIP keeps the solution with a warning naming the limit, its option and the gap (item 246)."""
@@ -631,6 +635,7 @@ def _gurobi_json(status: int, *, with_vars: bool) -> str:
     return json.dumps(payload)
 
 
+@posix_stub
 @pytest.mark.parametrize(("status", "name", "model_status", "options"), [
     (8, "NODE_LIMIT", "kSolutionLimit", "Gurobi NodeLimit"),
     (10, "SOLUTION_LIMIT", "kSolutionLimit", "Gurobi SolutionLimit"),
@@ -649,6 +654,7 @@ def test_gurobi_json_limit_with_a_solution_keeps_a_mip(status, name, model_statu
     assert f"({options}, in the solver's option file" in acc.message and "5.0000%" in acc.message
 
 
+@posix_stub
 @pytest.mark.parametrize(("status", "reason"), [
     (10, "stopped at its solution limit before finding a solution"),
     (15, "stopped at its objective limit (BestObjStop or BestBdStop) before finding a solution"),
@@ -662,6 +668,7 @@ def test_gurobi_json_stop_without_a_solution_names_it(status, reason, tmp_path, 
         )
 
 
+@posix_stub
 def test_gurobi_text_result_without_a_status_line_is_not_optimal(tmp_path, monkeypatch) -> None:
     """Review L2-2: a text result file and a console without a status line (``LogToConsole 0``): how the solve
     ended is unknown (a node limit would read the same), so it is ``NO_STATUS`` and the run stops, saying why."""
@@ -768,6 +775,7 @@ def test_cplex_aborted_mip_is_rejected_naming_the_status() -> None:
     assert not acc.accepted and "interrupted" in acc.message
 
 
+@posix_stub
 def test_gurobi_unknown_parameter_is_a_warning_naming_its_layer(tmp_path, monkeypatch, caplog) -> None:
     """One warning naming the parameter and its layer, once per run: the next roll of the solve passes the same
     options and adds no line."""
@@ -788,6 +796,7 @@ def test_gurobi_unknown_parameter_is_a_warning_naming_its_layer(tmp_path, monkey
     _behaviour_changes.start_run(None)
 
 
+@posix_stub
 def test_flags_reach_gurobi_and_set_the_watchdog(tmp_path, monkeypatch) -> None:
     """End to end through ``run_one_solve``: the flags become Gurobi parameters and the subprocess timeout is
     2 x 60 + 600 = 720 s."""

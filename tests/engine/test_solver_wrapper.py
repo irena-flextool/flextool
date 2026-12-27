@@ -28,7 +28,7 @@ from tests.engine.test_commercial_solver_log import _gurobi_stub, _solve, _stub,
 
 pytestmark = pytest.mark.platform
 
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the stubs are POSIX shebang scripts")
+posix_stub = pytest.mark.skipif(sys.platform == "win32", reason="the solver stub is a POSIX shebang script")
 
 WRAPPER_ENV = ("FLEXTOOL_SOLVER_WRAPPER_GUROBI", "FLEXTOOL_SOLVER_WRAPPER_CPLEX", "FLEXTOOL_SOLVER_WRAPPER_XPRESS",
                "FLEXTOOL_SOLVER_WRAPPER_COPT")
@@ -74,12 +74,12 @@ def _recording_wrapper(tmp_path: Path) -> tuple[Path, Path]:
 # ---------------------------------------------------------------------------
 
 
-@posix_only
 @pytest.mark.parametrize(("make", "windows", "problem"), [
     (lambda d: ["relative/lic_hold"], False, "is not a full path"),
     (lambda d: [str(d / "missing")], False, "does not exist"),
     (lambda d: [str(_program(d, "x").parent)], False, "is not a file"),
-    (lambda d: [str(_program(d, "plain", executable=False))], False, "is not executable"),
+    pytest.param(lambda d: [str(_program(d, "plain", executable=False))], False, "is not executable",
+                 marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows files have no executable bit")),
     (lambda d: [str(_program(d, "hold.bat"))], False, "a script that Windows runs through a command interpreter"),
     (lambda d: [str(_program(d, "HOLD.CMD"))], True, "a script that Windows runs through a command interpreter"),
     (lambda d: [str(_program(d, "hold.ps1"))], True, "a script that Windows runs"),
@@ -106,7 +106,7 @@ def test_refused_wrappers(tmp_path, make, windows, problem) -> None:
     assert str(err.value).startswith("The solver wrapper from SRC") and problem in str(err.value)
 
 
-@posix_only
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")
 @pytest.mark.parametrize("windows", [False, True])
 def test_a_link_to_a_script_is_refused_by_its_target(tmp_path, windows) -> None:
     """A wrapper named like a program (``hold.exe``) that is a symbolic link to a ``.bat``: refused by the
@@ -118,7 +118,6 @@ def test_a_link_to_a_script_is_refused_by_its_target(tmp_path, windows) -> None:
         check_wrapper([str(link)], source="SRC", windows=windows)
 
 
-@posix_only
 def test_a_program_with_arguments_passes(tmp_path) -> None:
     hold = _program(tmp_path / "bin", "hold")
     assert check_wrapper([str(hold), "--queue", "opt", ""], source="SRC", windows=False) == (
@@ -135,10 +134,9 @@ def test_a_program_with_arguments_passes(tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@posix_only
 def test_the_environment_wins_over_the_settings_file(tmp_path, monkeypatch) -> None:
-    from_file = _program(tmp_path / "file bin", "hold_file")
-    from_env = _program(tmp_path / "env bin", "hold env")  # a space: one program path, never split
+    from_file = _program(tmp_path / "file bin", "hold_file.exe")     # .exe: Windows takes no other
+    from_env = _program(tmp_path / "env bin", "hold env.exe")  # a space: one program path, never split
     settings.update_settings_file(
         lambda data: settings.apply_settings(data, wrappers={"cplex": [str(from_file), "--queue", "opt"]}))
     got = solver_wrapper("cplex")
@@ -157,11 +155,10 @@ def test_the_environment_wins_over_the_settings_file(tmp_path, monkeypatch) -> N
         solver_wrapper("cplex")
 
 
-@posix_only
 def test_a_wrapper_in_the_project_or_current_folder_is_never_read(tmp_path, monkeypatch) -> None:
     """A settings file that came with a workspace (in the current folder, its ``solver_config/``, a ``config/``
     folder) does not set a wrapper: only this computer's user config folder does."""
-    hold = _program(tmp_path / "bin", "hold")
+    hold = _program(tmp_path / "bin", "hold.exe")
     planted = json.dumps({"format": 1, "wrappers": {"gurobi": [str(hold)]}})
     ws = tmp_path / "ws"
     for place in (ws, ws / "solver_config", ws / "config"):
@@ -171,16 +168,16 @@ def test_a_wrapper_in_the_project_or_current_folder_is_never_read(tmp_path, monk
     assert solver_wrapper("gurobi") is None
 
 
-@posix_only
 def test_the_solver_program_is_found_only_in_absolute_path_folders(tmp_path, monkeypatch) -> None:
     """A relative ``PATH`` entry (``.``, ``bin``) depends on the current folder, a workspace that may have come
     from someone else: skipped.  The program found is an absolute path."""
     from flextool.engine.solve._subprocess_solve import _find_solver_binary
 
     ws = tmp_path / "ws"
-    planted = _program(ws / "bin", "gurobi_cl")
-    _program(ws, "gurobi_cl")
-    real = _program(tmp_path / "opt" / "gurobi", "gurobi_cl")
+    name = "gurobi_cl.exe" if sys.platform == "win32" else "gurobi_cl"
+    planted = _program(ws / "bin", name)
+    _program(ws, name)
+    real = _program(tmp_path / "opt" / "gurobi", name)
     monkeypatch.chdir(ws)
     monkeypatch.setenv("PATH", os.pathsep.join([".", "bin", "", str(tmp_path / "opt" / "gurobi")]))
     found = _find_solver_binary("gurobi")
@@ -205,7 +202,7 @@ class _Recorder:
         return lambda *a, **k: None
 
 
-@posix_only
+@posix_stub
 def test_a_solve_runs_through_the_wrapper(tmp_path, monkeypatch, capsys) -> None:
     """The wrapper gets its own items, then the solver's absolute path and the solver's arguments; the solve's
     result is read as without a wrapper; the marker line names the wrapper and where it was set, and the run record
@@ -234,7 +231,7 @@ def test_a_solve_runs_through_the_wrapper(tmp_path, monkeypatch, capsys) -> None
                                             "source": "environment variable FLEXTOOL_SOLVER_WRAPPER_GUROBI"}}
 
 
-@posix_only
+@posix_stub
 def test_the_watchdog_stops_the_wrapper_the_solver_and_its_child(tmp_path, monkeypatch, capsys) -> None:
     """A wrapper that keeps running while the solver runs under it: the 1 s watchdog stops the wrapper, the solver
     and the process the solver started, keeps the log, and the message names the wrapper."""
@@ -261,7 +258,6 @@ def test_the_watchdog_stops_the_wrapper_the_solver_and_its_child(tmp_path, monke
     assert _wait_gone(wrapper_pid) and _wait_gone(solver_pid) and _wait_gone(child_pid)
 
 
-@posix_only
 def test_an_unusable_wrapper_stops_the_solve_before_the_model_is_written(tmp_path, monkeypatch) -> None:
     stub = _gurobi_stub(tmp_path)
     monkeypatch.setenv("FLEXTOOL_SOLVER_WRAPPER_GUROBI", "relative/lic_hold")

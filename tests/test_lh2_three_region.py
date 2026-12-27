@@ -229,13 +229,7 @@ class TestLh2ThreeRegion:
                     break
             if any_variance:
                 return
-        # If no battery showed variance, the LP might just have decided
-        # to keep batteries idle — that's a legitimate optimum.  The
-        # test stops asserting in that case to avoid false positives.
-        pytest.skip(
-            "no battery showed intra-day variance — LP optimum may be "
-            "idle batteries (acceptable, not a regression signal)."
-        )
+        pytest.fail("no battery level changes within a day")
 
     def test_output_row_counts_match_fine_timeline(
         self, lh2_solve: Path

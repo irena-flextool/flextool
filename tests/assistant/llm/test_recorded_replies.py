@@ -6,7 +6,7 @@ provider library, only the fixture's project name, no private address or host), 
 backend to its recorded final answers, each question answered or not as recorded.  The first question of the Ollama
 recording is not answered: at the tool limit the model asked for another tool (``ok`` was corrected by hand; the
 recorder refuses such a chat now).  The recordings are made by the owner with ``tools/record_llm_replies.py``
-(``docs/dev/testing.md``, "Recorded provider replies"); while there are none, these tests are skipped.
+(``docs/dev/testing.md``, "Recorded provider replies").
 
 The recorder itself is tested here without any AI service: against a loopback server whose answers are written
 in this file, its recording must pass the same check and replay, and the scrub and the check are tested on texts
@@ -28,12 +28,12 @@ from tests.assistant.conftest import PROJECT_DIR_NAME
 from tests.assistant.llm import recordings
 from tests.assistant.llm.wire import openai_sse
 
-NO_RECORDINGS = ("No recorded provider replies yet. Record them with tools/record_llm_replies.py "
-                 "(docs/dev/testing.md, \"Recorded provider replies\").")
-RECORDINGS = recordings.recordings()
-CASES = [pytest.param(p, id=f"{p.parent.name}/{p.stem}") for p in RECORDINGS] or \
-    [pytest.param(None, id="none", marks=pytest.mark.skip(reason=NO_RECORDINGS))]
+CASES = [pytest.param(p, id=f"{p.parent.name}/{p.stem}") for p in recordings.recordings()]
 
+
+def test_there_are_recordings() -> None:
+    """Without one, the two tests below have no case and pytest passes over them in silence."""
+    assert {case.values[0].parent.name for case in CASES} >= {"anthropic", "ollama"}
 
 @pytest.mark.parametrize("path", CASES)
 def test_a_recording_passes_the_scrub_check(path: Path) -> None:

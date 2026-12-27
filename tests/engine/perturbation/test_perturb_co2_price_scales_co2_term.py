@@ -71,11 +71,6 @@ def _co2_term(d, sol) -> float:
 
 
 def test_perturb_co2_price_scales_co2_term(co2_data):
-    if co2_data.p_co2_price is None:
-        pytest.skip("p_co2_price not present in fixture")
-    if co2_data.flow_from_co2_priced is None or co2_data.flow_from_co2_priced.height == 0:
-        pytest.skip("flow_from_co2_priced empty in fixture")
-
     factor = 2.0
 
     pb_base, sol_base = solve_full(co2_data)
