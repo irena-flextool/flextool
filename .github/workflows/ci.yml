@@ -136,10 +136,10 @@ jobs:
             pyproject.toml
             .github/constraints.txt
 
-      - name: Install the display and the window manager
+      - name: Install the display, the window manager and xdotool (real clicks and keys)
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb openbox
+          sudo apt-get install -y xvfb openbox xdotool
 
       - name: Install dependencies
         run: |

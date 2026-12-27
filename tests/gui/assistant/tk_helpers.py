@@ -51,10 +51,12 @@ def key(widget: tk.Misc, sequence: str) -> None:
 
 @pytest.fixture
 def real_input() -> Iterator[None]:
-    """For a test that sends real X input with ``xdotool``: skips without it, and holds a lock per display so that
-    such tests in other pytest workers on the same xvfb display do not take the pointer and keyboard grab or
-    receive this test's clicks and keys."""
+    """For a test that sends real X input with ``xdotool``: skips without it (on CI it fails: the GUI job installs
+    it), and holds a lock per display so that such tests in other pytest workers on the same xvfb display do not take
+    the pointer and keyboard grab or receive this test's clicks and keys."""
     if shutil.which("xdotool") is None:
+        if os.environ.get("CI"):
+            pytest.fail("xdotool is not installed: the GUI tests job of ci.yml installs it")
         pytest.skip("xdotool is not installed")
     fcntl = pytest.importorskip("fcntl")
     display = os.environ.get("DISPLAY", "").replace(":", "_").replace("/", "_")

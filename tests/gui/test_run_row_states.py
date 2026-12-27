@@ -323,6 +323,7 @@ def _host(tk_root, project_dir: Path, settings: ProjectSettings, execution_mgr):
     return host
 
 
+@pytest.mark.gui
 def test_the_executed_list_shows_window_outcomes_as_failed_rows(tk_root, manager, monkeypatch):
     def full(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -353,6 +354,7 @@ def test_the_executed_list_shows_window_outcomes_as_failed_rows(tk_root, manager
     assert "elsewhere" not in tips["base"]
 
 
+@pytest.mark.gui
 def test_the_executed_list_has_no_run_column_and_draws_a_changed_input_in_italic(tk_root, project):
     from flextool.gui.row_colours import configure_row_tags
 
@@ -373,6 +375,7 @@ def test_the_executed_list_has_no_run_column_and_draws_a_changed_input_in_italic
     assert str(host.executed_tree.tag_configure("input_changed", "foreground")) == ""
 
 
+@pytest.mark.gui
 def test_the_viewer_says_when_the_shown_results_input_changed(tk_root, project):
     from types import SimpleNamespace
 

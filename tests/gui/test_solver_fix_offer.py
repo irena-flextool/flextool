@@ -135,6 +135,7 @@ def dialog_root(monkeypatch):
         pass
 
 
+@pytest.mark.gui
 def test_dialog_no_runs_nothing(monkeypatch, dialog_root):
     shown = _boxes(monkeypatch, False)
     pip = _Pip(0)
@@ -143,6 +144,7 @@ def test_dialog_no_runs_nothing(monkeypatch, dialog_root):
     assert shown == [("ask", "REASON + COMMAND\n\nFlexTool can install it now.")]
 
 
+@pytest.mark.gui
 def test_dialog_yes_installs_and_says_so(monkeypatch, dialog_root):
     shown = _boxes(monkeypatch, True)
     pip = _Pip(0)
@@ -152,6 +154,7 @@ def test_dialog_yes_installs_and_says_so(monkeypatch, dialog_root):
     assert [kind for kind, _text in shown] == ["ask", "info"]
 
 
+@pytest.mark.gui
 def test_dialog_failed_install_shows_pip_output(monkeypatch, dialog_root):
     shown = _boxes(monkeypatch, True)
     assert env_check.compat_install_dialog("REASON", [_STEP], _Pip(1)) == "failed"

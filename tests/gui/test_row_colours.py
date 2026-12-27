@@ -39,11 +39,13 @@ def test_a_background_is_light_in_the_light_theme_and_dark_in_the_dark_one():
             assert lightness(looks[DARK]["background"]) < 110, tag
 
 
+@pytest.mark.gui
 def test_unknown_tags_are_refused(sv_ttk_root):
     with pytest.raises(KeyError):
         configure_row_tags(ttk.Treeview(sv_ttk_root), ("amber",))
 
 
+@pytest.mark.gui
 def test_the_tags_follow_the_theme(sv_ttk_root):
     import sv_ttk
 

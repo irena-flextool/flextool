@@ -671,6 +671,7 @@ def _executed_list_host(tk_root, project: Path, settings: ProjectSettings):
     return host
 
 
+@pytest.mark.gui
 def test_the_executed_list_unchecks_and_refuses_rows_whose_run_did_not_succeed(project, tk_root, monkeypatch):
     settings = ProjectSettings()
     settings.checked_executed_scenarios = ["1|bad", "1|good", "1|live"]
@@ -714,6 +715,7 @@ def test_the_gui_shows_times_in_one_format():
     assert _format_mtime(datetime(2026, 11, 5, 14, 2).timestamp()) == "05.11.26 14:02"
 
 
+@pytest.mark.gui
 def test_the_run_log_window_shows_a_long_log_as_its_head_and_tail(project, tk_root, monkeypatch):
     from flextool.run_record import _owner
 
@@ -757,6 +759,7 @@ def test_scan_survives_a_malformed_or_unreadable_status(project):
                                            "in a moment")
 
 
+@pytest.mark.gui
 def test_an_unreadable_row_is_scanned_again_at_most_three_times(project, tk_root):
     cut = _run_folder(project, "cut_1", state="failed", parquet_state="previous_run")
     status = cut / "_run_status.json"
@@ -781,6 +784,7 @@ def test_an_unreadable_row_is_scanned_again_at_most_three_times(project, tk_root
     assert host._unreadable_rescans_left == mw.UNREADABLE_RESCANS
 
 
+@pytest.mark.gui
 def test_closing_with_jobs_hides_the_window_and_keeps_its_event_loop_going(tk_root):
     tk_root.deiconify()
     seen: list[tuple[str, bool]] = []

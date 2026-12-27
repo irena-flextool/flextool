@@ -358,8 +358,9 @@ no issue.
 The tests that open a real Tk window are marked `gui`: by `tests/conftest.py`
 for the modules listed in its `_GUI_DISPLAY_MODULES`, else in the module
 (`pytestmark = pytest.mark.gui`, e.g. every module of `tests/gui/assistant/`).
-They are skipped unless `--run-gui` is given; `--gui-only` deselects
-everything else.  Never run them on your own display — they move windows
+A test without the marker that opens a window fails (`tests/gui/conftest.py`): no
+CI job would run it on a display. They are skipped unless `--run-gui` is given;
+`--gui-only` deselects everything else.  Never run them on your own display — they move windows
 and the keyboard focus. Run them under xvfb, with openbox as the window
 manager as the CI job does (mapping, focus, grabs and the work area then
 behave as on a desktop):
@@ -369,7 +370,8 @@ xvfb-run -a sh -c 'openbox & sleep 1; python -m pytest tests/gui --run-gui --gui
 ```
 
 The `gui-tests` job of `ci.yml` runs exactly this on Linux (Python 3.14,
-`--timeout 300`). It runs serially: the focus is one per display, so tests
+`--timeout 300`), with `xdotool` installed: the tests of popup menus send real clicks
+and keys, and are skipped without it (on CI they fail). It runs serially: the focus is one per display, so tests
 in parallel processes on one display take it from each other. A test that
 checks where the focus went asks the window (`focus_lastfor()`), not the
 display (`focus_get()`). A dialog is transient to its parent, and a window

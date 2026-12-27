@@ -18,6 +18,9 @@ process.  ``sv_ttk.set_theme`` sources the theme (``sv.tcl``, its theme and spri
 each new Tk interpreter; a fresh root per test re-reads those files for every case, and on the Windows CI runners
 such a read intermittently fails (``couldn't read file ".../sv_ttk/sv.tcl": No error``).
 
+A test that opens a Tk window carries the ``gui`` marker: without it no CI job runs the test on a display (the shards
+have none, the GUI job takes the marked tests only), so ``tk.Tk`` fails an unmarked test instead of leaving it skipped.
+
 Every test module's leftover cyclic garbage is collected when the module ends, on the Tk (main) thread: a
 ``tkinter.Variable`` of a destroyed window collected later on a worker thread (the project hooks of
 test_project_change_store_hooks.py, say) waits about a second per variable for a main loop that never runs.
@@ -118,6 +121,25 @@ def _collect_garbage_on_the_tk_thread():
     yield
     gc.collect()
     gc.enable()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item: pytest.Item):
+    """An unmarked test cannot make a Tk root, in its fixtures neither."""
+    if item.get_closest_marker("gui") is not None:
+        return (yield)
+    import tkinter as tk
+
+    init = tk.Tk.__init__
+
+    def refuse(*_args, **_kwargs) -> None:
+        pytest.fail("This test opens a Tk window: mark it with pytest.mark.gui, or no CI job runs it on a display.")
+
+    tk.Tk.__init__ = refuse
+    try:
+        return (yield)
+    finally:
+        tk.Tk.__init__ = init
 
 
 def pytest_configure(config: pytest.Config) -> None:
