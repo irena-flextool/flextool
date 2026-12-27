@@ -290,14 +290,14 @@ def compute_costs(par, s, v, r) -> None:
     # realized (d, t) has branch weight 1, so no branch weight is applied here or below.
     step_x_rp = par.step_duration.mul(par.timestep_weight, axis=0)
 
+    # One price per commodity, whatever the number of its nodes: the flows get the commodity of their node.
     commodity_price = par.commodity_price[commodity_node.get_level_values('commodity').unique()]
-    commodity_price.columns = commodity_price.columns.join(commodity_node)
     flow_from_commodity_node.columns.names = ['process', 'node', 'sink']
-    flow_from_commodity_node.columns = flow_from_commodity_node.columns.join(commodity_price.columns)
+    flow_from_commodity_node.columns = flow_from_commodity_node.columns.join(commodity_node)
     flow_from_commodity = flow_from_commodity_node.T.groupby('commodity').sum().T
     r.cost_commodity_dt = flow_from_commodity.mul(commodity_price).mul(step_x_rp, axis=0)
     flow_to_commodity_node.columns.names = ['process', 'source', 'node']
-    flow_to_commodity_node.columns = flow_to_commodity_node.columns.join(commodity_price.columns)
+    flow_to_commodity_node.columns = flow_to_commodity_node.columns.join(commodity_node)
     flow_to_commodity = flow_to_commodity_node.T.groupby('commodity').sum().T
     r.sales_commodity_dt = flow_to_commodity.mul(commodity_price).mul(step_x_rp, axis=0)
 
@@ -348,12 +348,8 @@ def compute_costs(par, s, v, r) -> None:
     # level= broadcast raises NotImplementedError on the non-unique commodity
     # key.  Summing these over 'process' reproduces r.cost_commodity_dt /
     # r.sales_commodity_dt exactly (reconciliation invariant).
-    _price_by_commodity = commodity_price.droplevel('node', axis=1)
-    _price_by_commodity = _price_by_commodity.loc[:, ~_price_by_commodity.columns.duplicated()]
-
     def _per_process_commodity_cost(flow_frame):
-        pf = _price_by_commodity.reindex(
-            columns=flow_frame.columns.get_level_values('commodity'))
+        pf = commodity_price.reindex(columns=flow_frame.columns.get_level_values('commodity'))
         pf.columns = flow_frame.columns
         return flow_frame.mul(step_x_rp, axis=0).mul(pf).T.groupby('process').sum().T
 

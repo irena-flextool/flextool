@@ -554,6 +554,8 @@ changes in the results, see the first two sections below.
   whole horizon (`v_dual_maxInvest_total`, …) have no period.  The tables themselves do not change.
 - A unit `delay` of 0 means no delay, and the unit is modelled as one without the parameter.  Before, the run stopped with
   a `DelayDataError`.
+- **The results of a scenario in which a commodity has two or more nodes are written.**  In releases 4.0.0 to 4.8.1 the
+  solve finished and the run then stopped with "Length mismatch" while it calculated the costs.
 - A compliance fee of `inf` as a constant or for a period (no fee) works next to a fee that varies in time on another
   constraint, group or profile.  In releases 4.8.0 and 4.8.1 the run stopped with a message about a time series with `inf`
   in some time steps.
