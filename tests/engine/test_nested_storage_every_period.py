@@ -171,3 +171,39 @@ def test_only_the_handed_periods_are_fixed(tmp_path_factory) -> None:
     assert set(_rows(steps["dp"], "node_balance_fix_quantity_eq_lower")) == {
         "node_balance_fix_quantity_eq_lower[battery,p2020,t0002]"}
     assert all(s.solution.optimal for s in steps.values())
+
+
+def test_dispatch_rolls_of_one_period_follow_the_rolls_of_the_storage_solve(tmp_path_factory) -> None:
+    """One period, p2020 (t0001-t0004): the storage solve rolls by 2 h and contains a dispatch solve that rolls by 1 h.
+    west needs 10 MWh at t0002 and at t0004; the battery starts full (20 MWh) and nothing else is free, so the dispatch
+    takes both from it: its level is 20, 10, 10 and 0 MWh.  The four dispatch rolls have names of their own and each starts
+    from the end of the one before.  Before, the rolls under the second storage roll had the names of those under the first
+    and started from a full battery (levels 20 and 10 at t0003 and t0004), and the results had t0003 and t0004 only."""
+    import polars as pl
+
+    from flextool.engine import run_chain_from_db
+
+    one = [v for v in _values("fix_nothing") if v[0] != "timeset" and v[2] not in (
+        "period_timeset", "realized_periods", "years_represented", "plans_to_lower_solve_periods", "solve_mode", "inflow")]
+    vals = one + [["timeset", "tsA", "timeline", b64("y2020")],
+                  ["timeset", "tsA", "timeset_duration", b64_map({"t0001": 4.0}, "time")],
+                  ["node", "west", "inflow", b64_map({f"t{i:04d}": (-10.0 if i in (2, 4) else 0.0) for i in range(1, 73)}, "time")],
+                  ["storage", "battery", "storage_solve_horizon_method", b64("free")],
+                  ["solve", "st", "plans_to_lower_solve_periods", b64(["p2020"])]]
+    for solve, hours in (("st", 2.0), ("dp", 1.0)):
+        vals += [["solve", solve, "solve_mode", b64("rolling_window")], ["solve", solve, "rolling_solve_horizon", b64(hours)],
+                 ["solve", solve, "rolling_solve_jump", b64(hours)], ["solve", solve, "period_timeset", b64_map({"p2020": "tsA"})],
+                 ["solve", solve, "realized_periods", b64(["p2020"])], ["solve", solve, "years_represented", b64_map({"p2020": 5.0})]]
+    url, scen = make_db(tmp_path_factory, alt="nse_rr", values=vals, base_chain=_CHAIN, entities=_ENTITIES)
+    work = tmp_path_factory.mktemp("nse_rr_w")
+    steps = run_chain_from_db(url, scen, work_folder=work, keep_solutions=True)
+    dispatch = [name for name in steps if name.startswith("dp")]
+    assert dispatch == [f"dp_p2020_roll_{k}" for k in range(4)]
+    level = {}
+    for name in dispatch:
+        state = utf8(steps[name].solution.value("v_state")).filter(pl.col("n") == "battery")
+        level.update({t: value * 20.0 for t, value in state.select("t", "value").iter_rows()})
+    assert level == pytest.approx({"t0001": 20.0, "t0002": 10.0, "t0003": 10.0, "t0004": 0.0})
+    hours = pl.concat([pl.read_parquet(f).select(pl.col("time").cast(pl.Utf8))
+                       for f in (work / "output_raw").glob("v_flow__dp*.parquet")])["time"].to_list()
+    assert sorted(hours) == ["t0001", "t0002", "t0003", "t0004"]

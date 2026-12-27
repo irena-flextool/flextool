@@ -97,6 +97,14 @@ changes in the results, see the first two sections below.
     every period showed the price of the last roll or solve.
 
 ### Fixes
+- **A rolling dispatch solve inside a rolling storage solve lost hours when the two share one period.**  This concerns nested
+  solves (`contains_solves`) where both have `solve_mode` *rolling_window* and the lower solve runs one period at a time: its
+  solve has one period, or the investment solve above it does.
+  - The dispatch rolls under each roll of the storage solve took the names of those before, so the results had only the hours
+    under the last storage roll.
+  - Each of these dispatch rolls also began anew, with the start levels of the storages and without the ramps and online units
+    of the roll before.
+  - Now the rolls count on, every hour is in the results, and each roll continues from the one before.  Run such models again.
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
   connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
   commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its

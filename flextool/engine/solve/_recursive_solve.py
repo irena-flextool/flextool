@@ -783,9 +783,12 @@ class RecursiveSolveBuilder:
                 for pt in self.state.solve.timesets_used_by_solves.get(solve, []):
                     if pt[0] == current_solve_period and pt not in timesets:
                         timesets.append(pt)
-                self.state.solve.derive_solve(
-                    solve, new_name, overrides={"timesets_used_by_solves": timesets},
-                )
+                overrides: dict = {"timesets_used_by_solves": timesets}
+                if new_name in self.state.solve.roll_counter:
+                    # Under a rolling parent the solve comes back for each roll of the parent: its rolls count on, so
+                    # that no two of them have one name.
+                    overrides["roll_counter"] = self.state.solve.roll_counter[new_name]
+                self.state.solve.derive_solve(solve, new_name, overrides=overrides)
                 self._renamed_from[new_name] = solve
             elif (len(matching_periods) > 1
                   and self.state.solve.solve_modes.get(solve, "single_solve") != "rolling_window"):
