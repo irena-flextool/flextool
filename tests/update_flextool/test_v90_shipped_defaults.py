@@ -360,8 +360,12 @@ def test_another_default_the_user_changed_stays(schema_db_url, tmp_path) -> None
     with _at_89(schema_db_url, path, changed):
         pass
     _upgrade(path)
-    assert _differences(path) == [(*NESTED, "fix_quantity", "fix_nothing"), ("unit", "efficiency", 0.9, 1.0), ("unit", "startup_method", "linear", "no_startup"),
-                                  ("unit__node__profile", "profile_method", "none", "upper_limit")]
+    # The last of each: an efficiency has no value list, and the lists of the methods are FlexTool's, so that each has
+    # FlexTool's default: none is lacking.
+    assert _differences(path) == [(*NESTED, "fix_quantity", "fix_nothing", None),
+                                  ("unit", "efficiency", 0.9, 1.0, None),
+                                  ("unit", "startup_method", "linear", "no_startup", None),
+                                  ("unit__node__profile", "profile_method", "none", "upper_limit", None)]
 
 
 @pytest.mark.parametrize("fingerprint", [True, False])
@@ -470,4 +474,5 @@ def test_the_text_of_a_member_stored_for_its_reference_is_no_default(schema_db_u
     with contextlib.closing(sqlite3.connect(path)) as con, con:
         con.execute("UPDATE parameter_definition SET default_value = ?, default_type = 'list_value_ref' WHERE name = "
                     "'conversion_method'", (json.dumps("constant_efficiency").encode(),))
-    assert _differences(path) == [("unit", "conversion_method", None, "constant_efficiency")]
+    # The list itself is untouched and has the member, so FlexTool's default can be set back: no list lacks it.
+    assert _differences(path) == [("unit", "conversion_method", None, "constant_efficiency", None)]
