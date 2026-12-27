@@ -35,7 +35,7 @@ import pytest
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import (
     CHP, CHP_CHAIN, COAL, GAS, GAS_ENTITIES, PLANT, PLANT_CHAIN, b64, build,
-    cstr_over, demand, flow, gas, no_ratio_constraint, online, run, solve,
+    RunCache, cstr_over, flow, gas, no_ratio_constraint, online, run, solve,
     time_map, uc, utf8, make_db,
 )
 
@@ -45,14 +45,81 @@ pytestmark = pytest.mark.platform
 COAL_ONLY_OBJ = 21_097_000.0
 
 
-def cflow(step, source: str, sink: str) -> pl.Series:
-    """coal_chp arc flow in MW."""
-    return flow(step, CHP, source, sink)
+def cflow(step, source: str, sink: str, unit: str = CHP) -> pl.Series:
+    """coal_chp (or *unit*) arc flow in MW."""
+    return flow(step, unit, source, sink)
+
+
+_RUNS = RunCache()
 
 
 def _chp(tpf, alt: str, values: list, entities=None):
-    return solve(tpf, alt=alt, values=no_ratio_constraint() + values,
-                 base_chain=CHP_CHAIN, entities=entities)
+    return _last(_RUNS.get(tpf, alt=alt, values=no_ratio_constraint() + values, base_chain=CHP_CHAIN, entities=entities))
+
+
+def _last(run: tuple):
+    return list(run[0].values())[-1]
+
+
+def _plant(name: str, *, west, heat: float | None = 300.0, efficiency: float = 0.9, min_load: float = 0.4,
+           coefficients: tuple = (), shares: dict | None = None, west_down: float = 800.0, startup_cost: float | None = None,
+           existing: float = 1000.0) -> tuple[list, list]:
+    """The entities and values of a unit like coal_chp (*heat* None: like coal_plant, with one output) with a town of its own,
+    ``<name>_west`` and ``<name>_heat``: *west* and *heat* the demand in MW (*west* also a packed inflow), *coefficients* the
+    ``conversion_flow_coeff`` and *shares* the ``min_share_of_min_load`` per output."""
+    outputs = ["west"] if heat is None else ["west", "heat"]
+    ents = [["unit", name, None], ["unit__inputNode", [name, COAL], None]]
+    vals = [["unit", name, "efficiency", b64(efficiency)], ["unit", name, "existing", b64(existing)], *uc(name, min_load)]
+    if startup_cost is not None:
+        vals.append(["unit", name, "startup_cost", b64(startup_cost)])
+    for k, inflow, up, down in (("west", west, 900.0, west_down), ("heat", heat, 100.0, 50.0)):
+        if k not in outputs:
+            continue
+        node = f"{name}_{k}"
+        ents += [["node", node, None], ["unit__outputNode", [name, node], None]]
+        vals += [["node", node, "node_type", b64("balance")], ["node", node, "penalty_up", b64(up)],
+                 ["node", node, "penalty_down", b64(down)],
+                 ["node", node, "inflow", inflow if isinstance(inflow, list) else b64(-inflow)]]
+    for param, given in (("conversion_flow_coeff", dict(coefficients)), ("min_share_of_min_load", shares or {})):
+        vals += [["unit__outputNode", [name, f"{name}_{k}"], param, b64(x)] for k, x in given.items()]
+    return ents, vals
+
+
+#: An extraction unit: the ``conversion_flow_coeff`` of its outputs.
+_EXTRACTION = (("west", 2.0), ("heat", 0.2))
+DIP = "t0010"
+
+
+@pytest.fixture(scope="module")
+def floors(tmp_path_factory):
+    """``floors(shares)``: ``(step, log)`` of a model of units with a minimum load.  With *shares* some have a
+    ``min_share_of_min_load``: coal_chp 0.5 on west and 0 on heat, coal_plant 0.5 on its only output, ``extraction`` 1 on
+    west, ``direct`` 0.5.  Without, the shares given are all 0: those of coal_chp's two outputs and of the heat of
+    ``extraction``."""
+    logs = {}
+
+    def get(shares: bool):
+        def given(u, *pairs):
+            return [["unit__outputNode", [u, n], "min_share_of_min_load", b64(x)] for n, x in pairs]
+
+        if shares:
+            chain = ["init", "west", "coal", "coal_chp", "heat"]
+            own = uc(PLANT, 0.5) + given(CHP, ("west", 0.5), ("heat", 0.0)) + given(PLANT, ("west", 0.5))
+            plants = [_plant("extraction", west=0.0, heat=500.0, coefficients=_EXTRACTION, shares={"west": 1.0}, west_down=1.0),
+                      _plant("direct", west=time_map({DIP: -100.0}, -500.0), heat=None, efficiency=0.4, min_load=0.5,
+                             existing=500.0, startup_cost=1.0e6, shares={"west": 0.5})]
+        else:
+            chain, own = CHP_CHAIN, given(CHP, ("west", 0.0), ("heat", 0.0))
+            plants = [_plant("extraction", west=0.0, heat=500.0, coefficients=_EXTRACTION, shares={"heat": 0.0}),
+                      _plant("pure_heat", west=0.0, heat=500.0, coefficients=_EXTRACTION),
+                      _plant("heat_pump", west=500.0, heat=300.0, efficiency=3.0)]
+        with capture_coded() as log:
+            run = _RUNS.get(tmp_path_factory, alt=f"ml_shares_{shares}", base_chain=chain,
+                            values=no_ratio_constraint() + uc(CHP, 0.4) + own + [v for p in plants for v in p[1]],
+                            entities=[e for p in plants for e in p[0]])
+        return _last(run), logs.setdefault(shares, log)
+
+    return get
 
 
 # ── measured regressions ────────────────────────────────────────────────
@@ -75,38 +142,29 @@ def test_unit_runs_when_second_input_cannot_supply(tmp_path_factory) -> None:
     assert step.solution.obj == pytest.approx(COAL_ONLY_OBJ, rel=1e-9)
 
 
-def test_heat_pump_like_unit_runs(tmp_path_factory) -> None:
+def test_heat_pump_like_unit_runs(floors) -> None:
     """Single-input indirect unit with efficiency 3: the old input floor
     ``in ≥ 0.4 · online`` meant ``Σ out ≥ 1.2 · online`` so the unit never
     ran.  Now it serves west 500 + heat 300 on 800 / 3 MW of input."""
-    step = _chp(tmp_path_factory, "ml_hp",
-                [demand("west", 500.0), demand("heat", 300.0),
-                 ["unit", CHP, "efficiency", b64(3.0, "float")]]
-                + uc(CHP, 0.4))
-    west, heat = cflow(step, CHP, "west"), cflow(step, CHP, "heat")
-    coal = cflow(step, COAL, CHP)
+    step, u = floors(False)[0], "heat_pump"
+    west, heat = cflow(step, u, f"{u}_west", u), cflow(step, u, f"{u}_heat", u)
+    coal = cflow(step, COAL, u, u)
+    assert west.len() == step.flex_data.dt.height
     assert west.to_list() == pytest.approx([500.0] * west.len(), rel=1e-6)
     assert heat.to_list() == pytest.approx([300.0] * heat.len(), rel=1e-6)
-    assert coal.to_list() == pytest.approx([800.0 / 3.0] * coal.len(),
-                                           rel=1e-6)
+    assert coal.to_list() == pytest.approx([800.0 / 3.0] * coal.len(), rel=1e-6)
 
 
-def test_extraction_chp_pure_heat_mode(tmp_path_factory) -> None:
+def test_extraction_chp_pure_heat_mode(floors) -> None:
     """Extraction CHP (conversion_flow_coeff west 2 / heat 0.2), heat
     demand only: no electricity is forced and coal = 500 · 0.2 / 0.9
     (was 48.8 MW of unwanted electricity and 219.5 MW of coal)."""
-    step = _chp(tmp_path_factory, "ml_pureheat",
-                [demand("west", 0.0), demand("heat", 500.0),
-                 ["unit__outputNode", [CHP, "west"], "conversion_flow_coeff",
-                  b64(2.0, "float")],
-                 ["unit__outputNode", [CHP, "heat"], "conversion_flow_coeff",
-                  b64(0.2, "float")]] + uc(CHP, 0.4))
-    assert cflow(step, CHP, "west").abs().max() == pytest.approx(0.0, abs=1e-6)
-    coal = cflow(step, COAL, CHP)
-    assert coal.to_list() == pytest.approx([500.0 * 0.2 / 0.9] * coal.len(),
-                                           rel=1e-6)
-    on = online(step, CHP)
-    heat = cflow(step, CHP, "heat")
+    step, u = floors(False)[0], "pure_heat"
+    assert cflow(step, u, f"{u}_west", u).abs().max() == pytest.approx(0.0, abs=1e-6)
+    coal = cflow(step, COAL, u, u)
+    assert coal.to_list() == pytest.approx([500.0 * 0.2 / 0.9] * coal.len(), rel=1e-6)
+    on = online(step, u)
+    heat = cflow(step, u, f"{u}_heat", u)
     assert ((heat - 0.4 * on) >= -1e-6).all()
 
 
@@ -168,97 +226,57 @@ def test_sinkless_indirect_unit_without_output_is_internal_error() -> None:
 
 
 # ── min_share_of_min_load: opt-in per-output floor ─────────────────────────
-_EXTRACTION = [
-    ["unit__outputNode", [CHP, "west"], "conversion_flow_coeff",
-     b64(2.0, "float")],
-    ["unit__outputNode", [CHP, "heat"], "conversion_flow_coeff",
-     b64(0.2, "float")],
-]
-
-
-def test_per_output_floor_binds(tmp_path_factory) -> None:
+def test_per_output_floor_binds(floors) -> None:
     """``min_share_of_min_load = 1`` on west, west demand 0 / heat 500 (west
     may dump its excess cheaply): while online, west = 0.4 · online (the
-    documented per-output floor binds), and the only per-output row is on
-    (coal_chp, west)."""
-    step = _chp(tmp_path_factory, "ml_floor_west",
-                [demand("west", 0.0), demand("heat", 500.0),
-                 ["node", "west", "penalty_down", b64(1.0, "float")]]
-                + _EXTRACTION
-                + [["unit__outputNode", [CHP, "west"], "min_share_of_min_load",
-                    b64(1.0, "float")]] + uc(CHP, 0.4))
-    west, on = cflow(step, CHP, "west"), online(step, CHP)
+    documented per-output floor binds), and the only per-output row of the unit is on west."""
+    step, u = floors(True)[0], "extraction"
+    west, on = cflow(step, u, f"{u}_west", u), online(step, u)
     assert (on > 1.0).all()
-    assert (west - 0.4 * on).to_list() == pytest.approx(
-        [0.0] * west.len(), abs=1e-6)
+    assert (west - 0.4 * on).to_list() == pytest.approx([0.0] * west.len(), abs=1e-6)
     over = cstr_over(build(step.flex_data), "minFlow_output_floor_linear")
-    assert over is not None
-    assert set(over.select("p", "source", "sink").unique().iter_rows()) == {
-        (CHP, CHP, "west")}
+    assert set(over.filter(pl.col("p") == u).select("p", "source", "sink").unique().iter_rows()) == {(u, u, f"{u}_west")}
 
 
-def test_zero_coefficient_adds_no_per_output_row(tmp_path_factory) -> None:
+def test_zero_coefficient_adds_no_per_output_row(floors) -> None:
     """Heat ``min_share_of_min_load = 0`` authored, west unauthored: no
     per-output row; the unit floor still applies to west + heat."""
-    step = _chp(tmp_path_factory, "ml_floor_zero",
-                [demand("west", 0.0), demand("heat", 500.0)] + _EXTRACTION
-                + [["unit__outputNode", [CHP, "heat"], "min_share_of_min_load",
-                    b64(0.0, "float")]] + uc(CHP, 0.4))
-    assert cstr_over(build(step.flex_data),
-                     "minFlow_output_floor_linear") is None
-    assert cflow(step, CHP, "west").abs().max() == pytest.approx(0.0, abs=1e-6)
+    step, u = floors(False)[0], "extraction"
+    assert cstr_over(build(step.flex_data), "minFlow_output_floor_linear") is None
+    assert cflow(step, u, f"{u}_west", u).abs().max() == pytest.approx(0.0, abs=1e-6)
 
 
-def test_all_zero_coefficients_keep_full_floor_and_warn(
-        tmp_path_factory) -> None:
+def test_all_zero_coefficients_keep_full_floor_and_warn(floors) -> None:
     """Every output ``min_share_of_min_load = 0`` used to switch the minimum
     load off; now the full unit floor applies and a warning tells the user
-    to lower min_load instead."""
-    with capture_coded() as got:
-        step = _chp(tmp_path_factory, "ml_allzero",
-                    [["unit__outputNode", [CHP, k], "min_share_of_min_load",
-                      b64(0.0, "float")] for k in ("west", "heat")]
-                    + uc(CHP, 0.4))
+    to lower min_load instead.  The unit with one share of 0 is not named."""
+    step, log = floors(False)
     over = cstr_over(build(step.flex_data), "minFlow_minload_linear")
     assert over is not None and over.filter(pl.col("p") == CHP).height > 0
     total = cflow(step, CHP, "west") + cflow(step, CHP, "heat")
     assert ((total - 0.4 * online(step, CHP)) >= -1e-6).all()
-    assert CHP in got.names("W-0214")
+    assert log.names("W-0214") == [CHP]
 
 
-def test_a_share_on_one_of_two_outputs_is_a_choice(tmp_path_factory) -> None:
+def test_a_share_on_one_of_two_outputs_is_a_choice(floors) -> None:
     """``coal_chp`` has 0.5 on west and 0 on heat, ``coal_plant`` 0.5 on its only output.  The first is an extra floor,
     west ≥ 0.5 · 0.4 · online, and no warning; on one output the share does nothing, and the warning says so.  Before,
     both units had the warning."""
-    with capture_coded() as got:
-        step = solve(tmp_path_factory, alt="ml_choice", base_chain=["init", "west", "coal", "coal_chp", "heat"],
-                     values=no_ratio_constraint() + uc(CHP, 0.4) + uc(PLANT, 0.5)
-                     + [["unit__outputNode", [u, n], "min_share_of_min_load", b64(share, "float")]
-                        for u, n, share in ((CHP, "west", 0.5), (CHP, "heat", 0.0), (PLANT, "west", 0.5))])
+    step, log = floors(True)
     over = cstr_over(build(step.flex_data), "minFlow_output_floor_linear")
-    assert set(over.select("p", "source", "sink").unique().iter_rows()) == {(CHP, CHP, "west")}
-    assert got.names("W-0214") == [PLANT]
+    assert set(over.select("p", "source", "sink").unique().iter_rows()) == {
+        (CHP, CHP, "west"), ("extraction", "extraction", "extraction_west")}
+    assert sorted(log.names("W-0214")) == [PLANT, "direct"]
 
 
-def test_direct_unit_coefficient_no_longer_softens(tmp_path_factory) -> None:
-    """Direct ``coal_plant`` (500 MW, linear UC, min_load 0.5, prohibitive
+def test_direct_unit_coefficient_no_longer_softens(floors) -> None:
+    """A direct unit (500 MW, linear UC, min_load 0.5, prohibitive
     startup cost keeps it online) with ``min_share_of_min_load = 0.5``: in a
     100 MW demand dip it still runs at the full floor 0.5 · 500 = 250 MW
-    (the coefficient used to halve it to 125 MW), plus a warning."""
-    dip = "t0010"
-    with capture_coded() as got:
-        step = solve(tmp_path_factory, alt="ml_direct_half",
-                     base_chain=PLANT_CHAIN,
-                     values=uc(PLANT, 0.5) + [
-                         ["node", "west", "inflow", time_map({dip: -100.0},
-                                                             -500.0)],
-                         ["unit", PLANT, "startup_cost", b64(1.0e6, "float")],
-                         ["unit__outputNode", [PLANT, "west"],
-                          "min_share_of_min_load", b64(0.5, "float")]])
-    out = flow(step, PLANT, COAL, "west")
-    assert out[9] == pytest.approx(250.0, rel=1e-6)   # t0010
-    assert online(step, PLANT)[9] == pytest.approx(500.0, rel=1e-6)
-    assert PLANT in got.names("W-0214")
+    (the coefficient used to halve it to 125 MW), plus a warning (above)."""
+    step, u = floors(True)[0], "direct"
+    assert flow(step, u, COAL, f"{u}_west")[9] == pytest.approx(250.0, rel=1e-6)   # t0010
+    assert online(step, u)[9] == pytest.approx(500.0, rel=1e-6)
 
 
 def test_out_of_range_output_coefficient_is_an_error(tmp_path_factory) -> None:
