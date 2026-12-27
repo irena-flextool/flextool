@@ -113,12 +113,14 @@ _EXACT = [["connection", "pipe_AB", "transfer_method", b64("exclusive_mip")],
           ["solve", "lh2_week", "solver_mip_gap", b64(1e-9)]]
 
 
-def test_exact_connection_is_coarse_with_one_direction_per_day(tmp_path_factory) -> None:
+def test_exact_connection_is_coarse_with_one_direction_per_day(tmp_path_factory, monkeypatch) -> None:
     """pipe_AB (lh2_A <-> lh2_B, both daily) with the exclusive_mip transfer method is coarse: its direction switch has 7
     columns (one per day), its direction rows are one averaged row per day (maxFlow_exact_{forward,reverse}_coarse:
     v_flow ≤ Ū_b · v_exact_forward[pipe_AB,d,b]) and none per hour; its flows have 7 columns per arc.  Before: an
-    exact connection kept the solve's step (168 columns, 168 rows per direction)."""
-    fd = last_stochastic(_lh2(tmp_path_factory, "rr_exact_struct", _EXACT)).flex_data
+    exact connection kept the solve's step (168 columns, 168 rows per direction).  With every parameter constant within a day, the
+    objective is that of the hourly model whose flows and direction switch are tied over each day."""
+    coarse = _lh2(tmp_path_factory, "rr_exact", _EXACT)
+    fd = last_stochastic(coarse).flex_data
     assert _coarse_procs(fd) == LH2_COARSE
     pb = build(fd)
     assert [_keys(c)[-1] for c in _cols(pb, "v_exact_forward[pipe_AB,")] == _DAYS
@@ -132,15 +134,8 @@ def test_exact_connection_is_coarse_with_one_direction_per_day(tmp_path_factory)
     row = row_terms(pb, "maxFlow_exact_forward_coarse", "pipe_AB,lh2_A,lh2_B,y2030,t0025")
     terms = next(iter(row.values()))
     assert set(terms) == {"v_flow[pipe_AB,lh2_A,lh2_B,y2030,t0025]", "v_exact_forward[pipe_AB,y2030,t0025]"}
-
-
-def test_coarse_exact_equals_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
-    """With every parameter constant within a day, the coarse exact connection has the objective of the hourly
-    model whose flows and direction switch are tied over each day."""
-    coarse = _lh2(tmp_path_factory, "rr_exact_tie", _EXACT)
-    assert "pipe_AB" in _coarse_procs(last_stochastic(coarse).flex_data)
     _tied_fine(monkeypatch)
-    _assert_equals_tied(coarse, _lh2(tmp_path_factory, "rr_exact_tie_fine", _EXACT))
+    _assert_equals_tied(coarse, _lh2(tmp_path_factory, "rr_exact_fine", _EXACT))
 
 
 # ---------------------------------------------------------------------------
@@ -170,12 +165,22 @@ def _dc_case(tmp_path_factory, alt: str, buses: list[str], load3: "list[float] |
     return run(tmp_path_factory, url, scen)
 
 
-def test_all_coarse_dc_network_has_angles_per_coarse_step(tmp_path_factory) -> None:
+#: The two networks that several tests read: every bus coarse, with a bus_3 inflow that changes between the two coarse steps
+#: (constant within each), and only bus_13 and bus_14.
+_NETWORKS = {"all": (_BUSES, [-94.2, -94.2, -250.0, -250.0]), "mixed": (["bus_13", "bus_14"], None)}
+
+
+@pytest.fixture(scope="module")
+def dc(tmp_path_factory) -> dict[str, dict]:
+    return {k: _dc_case(tmp_path_factory, f"rr_dc_{k}", *case) for k, case in _NETWORKS.items()}
+
+
+def test_all_coarse_dc_network_has_angles_per_coarse_step(dc) -> None:
     """Every bus of case14 in a 2-h group: every line is coarse, every bus a coarse-angle node with 2 angle
     columns (t0001, t0003); each line has one dc_flow_eq_coarse row per coarse step on its flow, reverse flow and
     the two end angles of that step, and no hourly row; the reference angle is pinned once per coarse step.
     Before: DC lines kept the solve's step (angles, flows and rows on all 4 hours)."""
-    fd = last_stochastic(_dc_case(tmp_path_factory, "rr_dc_all", _BUSES)).flex_data
+    fd = last_stochastic(dc["all"]).flex_data
     lines = set(utf8(fd.connection_dc_power_flow)["p"].to_list())
     assert lines and _coarse_procs(fd) == lines
     pb = build(fd)
@@ -191,25 +196,23 @@ def test_all_coarse_dc_network_has_angles_per_coarse_step(tmp_path_factory) -> N
     assert _steps_of(row_terms(pb, "dc_reference_angle_eq")) == ["t0001", "t0003"]
 
 
-def test_coarse_dc_network_equals_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
-    """The all-coarse DC network (constant inflows) has the objective of the hourly model whose flows and angles
-    are tied over each 2-h step; and so does the mixed case (bus_13 and bus_14 coarse, line_13_14 coarse, the
-    other lines at the solve's step)."""
-    coarse = {k: _dc_case(tmp_path_factory, f"rr_dc_tie_{k}", b) for k, b in
-              (("all", _BUSES), ("mixed", ["bus_13", "bus_14"]))}
+@pytest.mark.parametrize("network", list(_NETWORKS))
+def test_coarse_dc_network_equals_tied_fine_model(tmp_path_factory, monkeypatch, dc, network) -> None:
+    """The all-coarse DC network (inflows constant within each coarse step) has the objective of the hourly model whose
+    flows and angles are tied over each 2-h step; and so does the mixed case (bus_13 and bus_14 coarse, line_13_14
+    coarse, the other lines at the solve's step)."""
     _tied_fine(monkeypatch)
-    for k, b in (("all", _BUSES), ("mixed", ["bus_13", "bus_14"])):
-        _assert_equals_tied(coarse[k], _dc_case(tmp_path_factory, f"rr_dc_tie_{k}_fine", b))
+    _assert_equals_tied(dc[network], _dc_case(tmp_path_factory, f"rr_dc_{network}_fine", *_NETWORKS[network]))
 
 
-def test_dc_line_at_a_node_with_a_fine_line_keeps_per_step_rows(tmp_path_factory) -> None:
+def test_dc_line_at_a_node_with_a_fine_line_keeps_per_step_rows(dc) -> None:
     """bus_13 and bus_14 in the 2-h group: line_13_14 is coarse (2 flow columns per arc), but bus_13 also has the
     hourly lines line_12_13 and line_6_13, and bus_14 the hourly line_9_14, so both keep an angle per solve step
     (Q3); line_13_14's dc_flow_eq stays per solve step (4 rows) with its flow at the coarse step's column (the row
     rule: a mixed row) and the behaviour notice names it."""
     from flextool.engine.preprocess.flex_data import coarse_process_reasons
 
-    fd = last_stochastic(_dc_case(tmp_path_factory, "rr_dc_mixed", ["bus_13", "bus_14"])).flex_data
+    fd = last_stochastic(dc["mixed"]).flex_data
     assert _coarse_procs(fd) == {"line_13_14"}
     pb = build(fd)
     assert [_keys(c)[-1] for c in _cols(pb, "v_flow[line_13_14,")] == ["t0001", "t0003"]
@@ -261,24 +264,22 @@ def test_dc_network_not_all_coarse_keeps_per_step_angles(tmp_path_factory, monke
     assert _total_objective(coarse) == pytest.approx(_total_objective(per_step), rel=1e-9)
 
 
-def test_all_coarse_dc_network_equals_per_step_angles(tmp_path_factory, monkeypatch) -> None:
+def test_all_coarse_dc_network_equals_per_step_angles(tmp_path_factory, monkeypatch, dc) -> None:
     """In an all-coarse DC network with one set of coarse steps the per-step rows of the coarse lines already hold
     every angle difference constant over a coarse step, and the reference angle is 0: one angle per coarse step
     is exact (equal objective with every angle per solve step), here with a bus_3 inflow that changes between the
     two coarse steps."""
-    load3 = [-94.2, -94.2, -250.0, -250.0]
-    coarse = _dc_case(tmp_path_factory, "rr_dc_allc", _BUSES, load3)
     _per_step_angles(monkeypatch)
-    per_step = _dc_case(tmp_path_factory, "rr_dc_allc_ps", _BUSES, load3)
-    assert _total_objective(coarse) == pytest.approx(_total_objective(per_step), rel=1e-9)
+    per_step = _dc_case(tmp_path_factory, "rr_dc_all_ps", *_NETWORKS["all"])
+    assert _total_objective(dc["all"]) == pytest.approx(_total_objective(per_step), rel=1e-9)
 
 
-def test_angle_outputs_are_constant_within_a_coarse_step(tmp_path_factory) -> None:
+def test_angle_outputs_are_constant_within_a_coarse_step(dc) -> None:
     """The readers write a coarse-angle node's angle on every solve step, constant through its coarse step
     (``engine.output._coarse_flows.var_values``, copy mode): 4 values per bus, equal in pairs."""
     from flextool.engine.output._coarse_flows import var_values
 
-    step = last_stochastic(_dc_case(tmp_path_factory, "rr_dc_out", _BUSES))
+    step = last_stochastic(dc["all"])
     ang = utf8(var_values(step.solution, step.flex_data, "v_angle"))
     for n in ("bus_5", "bus_9"):
         v = ang.filter(pl.col("n") == n).sort("t")
@@ -288,315 +289,257 @@ def test_angle_outputs_are_constant_within_a_coarse_step(tmp_path_factory) -> No
 
 
 # ---------------------------------------------------------------------------
-# The row rule: group rows, flow-group instant limits and user constraints
+# The row rule: group rows, flow-group instant limits and user constraints, all in one investment solve
+#
+# Each limit has members of its own.  A *sink* is a daily node fed only by a daily link from h2_B, with a demand above what
+# its limit lets through, so the limit binds; the lh2 nodes have a constant demand (their hourly inflow would vary within a
+# day).  ``constants``: every parameter constant within a day, so that the model equals the tied hourly model;
+# ``varying``: limits that vary within a day.
 
-# lh2_A / lh2_B with a constant demand (their hourly inflow would vary within a day).
+#: The demand of each sink (MW): fg_day and fg_part limit the instant flow of their link, uc_day is a user constraint on the
+#: flow of its link and cm_day a capacity margin at its node.
+_SINKS = {"fg_day": 9.0, "fg_part": 8.0, "uc_day": 7.0, "cm_day": 5.0}
 _CONST_LH2 = [["node", "lh2_A", "inflow", b64(-60.0)], ["node", "lh2_B", "inflow", b64(-60.0)]]
+_INVEST = [["solve", "lh2_week", param, b64({"value_type": "str", "data": ["y2030"]}, "array")]
+           for param in ("invest_periods", "realized_invest_periods")]
 
 
-def _group(g: str, nodes: list[str]) -> list:
-    return [["group", g, None]] + [["group__node", [g, n], None] for n in nodes]
-
-
-# Inertia: liquefier_A / liquefier_B carry an inertia constant on their lh2 outputs; the group lh2_in (lh2_A,
-# lh2_B) needs more inertia than the liquefiers give at their usual load, so the slack is used.
-_INERTIA_ENTS = _group("lh2_in", ["lh2_A", "lh2_B"])
-_INERTIA = _CONST_LH2 + [
-    ["group", "lh2_in", "has_inertia", b64("yes")], ["group", "lh2_in", "inertia_limit", b64(5000.0)],
-    ["group", "lh2_in", "penalty_inertia", b64(10.0)],
-    ["unit__outputNode", ["liquefier_A", "lh2_A"], "inertia_constant", b64(2.0)],
-    ["unit__outputNode", ["liquefier_B", "lh2_B"], "inertia_constant", b64(3.0)]]
-# Non-synchronous: liquefier_A's output is non-synchronous, the group lh2_ns (lh2_A, lh2_B) allows 2 % (binding).
-_NONSYNC_ENTS = _group("lh2_ns", ["lh2_A", "lh2_B"])
-_NONSYNC = _CONST_LH2 + [
-    ["group", "lh2_ns", "has_non_synchronous", b64("yes")], ["group", "lh2_ns", "non_synchronous_limit", b64(0.02)],
-    ["group", "lh2_ns", "penalty_non_synchronous", b64(10.0)],
-    ["unit__outputNode", ["liquefier_A", "lh2_A"], "is_non_synchronous", b64("yes")]]
-
-
-def _case(tmp_path_factory, alt: str, values: list, entities: list) -> dict:
-    return _lh2(tmp_path_factory, alt, values, entities)
-
-
-@pytest.mark.parametrize("family,ents,vals,slack", [
-    ("inertia_constraint", _INERTIA_ENTS, _INERTIA, "vq_inertia[lh2_in,"),
-    ("non_sync_constraint", _NONSYNC_ENTS, _NONSYNC, "vq_non_synchronous[lh2_ns,"),
-])
-def test_group_row_of_coarse_processes_is_one_row_per_day(tmp_path_factory, family, ents, vals, slack) -> None:
-    """A group of daily nodes whose row members are all coarse (the liquefiers and pipes at lh2_A / lh2_B) has one
-    averaged row per day (<family>_coarse) and one slack column per day; no hourly row.  Before: a process at a
-    node of an inertia / non-synchronous group kept the solve's step (168 rows and slack columns)."""
-    fd = last_stochastic(_case(tmp_path_factory, f"rr_{family}", vals, ents)).flex_data
-    assert _coarse_procs(fd) == LH2_COARSE
-    pb = build(fd)
-    assert _steps_of(row_terms(pb, f"{family}_coarse")) == _DAYS
-    assert not row_terms(pb, family)
-    assert [_keys(c)[-1] for c in _cols(pb, slack)] == _DAYS
-
-
-@pytest.mark.parametrize("family,ents,vals", [
-    ("inertia", _INERTIA_ENTS, _INERTIA), ("non_sync", _NONSYNC_ENTS, _NONSYNC)])
-def test_group_row_equals_tied_fine_model(tmp_path_factory, monkeypatch, family, ents, vals) -> None:
-    """With every parameter constant within a day, the averaged inertia / non-synchronous rows give the objective
-    of the hourly model whose flows and slacks are tied over each day; the slack outputs are constant within each
-    day (copy mode) and equal the tied model's."""
-    from flextool.engine.output._coarse_flows import var_values
-
-    slack = {"inertia": "vq_inertia", "non_sync": "vq_non_synchronous"}[family]
-    coarse = _case(tmp_path_factory, f"rr_tie_{family}", vals, ents)
-    _tied_fine(monkeypatch)
-    tied = _case(tmp_path_factory, f"rr_tie_{family}_fine", vals, ents)
-    _assert_equals_tied(coarse, tied)
-    c, f = (last_stochastic(x) for x in (coarse, tied))
-    vc = utf8(var_values(c.solution, c.flex_data, slack)).sort("g", "d", "t")
-    vf = utf8(var_values(f.solution, f.flex_data, slack)).sort("g", "d", "t")
-    assert vc.height == vf.height == 168
-    assert vc["value"].to_list() == pytest.approx(vf["value"].to_list(), abs=1e-6)
-    assert vc["value"].sum() > 1e-6
-
-
-def _with_limit(vals: list, group: str, name: str, value: list) -> list:
-    """``vals`` with ``group.name`` replaced by ``value``."""
-    return [v for v in vals if not (v[1] == group and v[2] == name)] + [["group", group, name, value]]
-
-
-def test_inertia_limit_varying_within_a_day_uses_its_step_mean(tmp_path_factory) -> None:
-    """lh2_in's inertia_limit as a time map, 4000 MWs in the first 12 hours of each day and 6000 MWs in the last
-    12.  Hand derivation (EQ. inertia_constraint_coarse, w = Δt/Δ_b = 1/24): the row's right-hand side is the step
-    mean of the limit, (12·4000 + 12·6000)/24 = 5000 MWs, and so is the coefficient of the day's one slack column
-    (vq · mean(L)).  The coarse-flow behaviour notice names the varying limit for the liquefiers."""
-    from flextool.engine.preprocess.flex_data import coarse_process_reasons
-
-    lim = _tmap_lh2(lambda h: 4000.0 if h % 24 < 12 else 6000.0)
-    vals = _with_limit(_INERTIA, "lh2_in", "inertia_limit", lim)
-    fd = last_stochastic(_case(tmp_path_factory, "rr_inertia_tmap", vals, _INERTIA_ENTS)).flex_data
-    pb = build(fd)
-    bounds = row_bounds(pb, "inertia_constraint_coarse", "lh2_in,")
-    assert _steps_of(bounds) == _DAYS
-    assert all(lo == pytest.approx(5000.0, rel=1e-12) for lo, _ in bounds.values())
-    terms = row_terms(pb, "inertia_constraint_coarse", "lh2_in,y2030,t0025")
-    assert terms["inertia_constraint_coarse[lh2_in,y2030,t0025]"]["vq_inertia[lh2_in,y2030,t0025]"] == (
-        pytest.approx(5000.0, rel=1e-12))
-    why = coarse_process_reasons(fd, fd.process_coarse_step)["liquefier_A"]
-    assert any("inertia row of 'lh2_in' uses the step mean" in w for w in why)
-
-
-def test_non_synchronous_limit_varying_within_a_day_is_named(tmp_path_factory) -> None:
-    """lh2_ns's non_synchronous_limit as a time map (1 % then 3 % within each day): the averaged row uses its step
-    mean, which the coarse-flow behaviour notice names for the liquefiers; a constant limit is not named.
-
-    Hand derivation (EQ. non_sync_constraint_coarse, w = Δt/Δ_b = 1/24): every right-hand-side term is × ns_limit
-    and the rest of each term is constant within the day (the coarse flows are one column per day, the inflows a
-    constant −60 MW), so the row's coefficients and bound take the limit's step mean (12·0.01 + 12·0.03)/24 = 0.02:
-    the row of the constant 2 %, coefficient by coefficient."""
-    from flextool.engine.preprocess.flex_data import coarse_process_reasons
-
-    lim = _tmap_lh2(lambda h: 0.01 if h % 24 < 12 else 0.03)
-    vals = _with_limit(_NONSYNC, "lh2_ns", "non_synchronous_limit", lim)
-    fd = last_stochastic(_case(tmp_path_factory, "rr_nonsync_tmap", vals, _NONSYNC_ENTS)).flex_data
-    pb = build(fd)
-    terms = row_terms(pb, "non_sync_constraint_coarse", "lh2_ns,")
-    assert _steps_of(terms) == _DAYS
-    why = coarse_process_reasons(fd, fd.process_coarse_step)["liquefier_A"]
-    assert any("non-synchronous row of 'lh2_ns' uses the step mean" in w for w in why)
-    const = last_stochastic(_case(tmp_path_factory, "rr_nonsync_const", _NONSYNC, _NONSYNC_ENTS)).flex_data
-    pb_const = build(const)
-    terms_const = row_terms(pb_const, "non_sync_constraint_coarse", "lh2_ns,")
-    assert terms.keys() == terms_const.keys()
-    for row, cols in terms_const.items():
-        assert terms[row].keys() == cols.keys(), row
-        for col, v in cols.items():
-            assert terms[row][col] == pytest.approx(v, rel=1e-12), (row, col)
-    assert any(not c.startswith(("vq_", "v_flow[liquefier_A,")) for cols in terms.values() for c in cols), (
-        "no right-hand-side (× ns_limit) column in the coarse row")
-    bounds, bounds_const = (row_bounds(x, "non_sync_constraint_coarse", "lh2_ns,") for x in (pb, pb_const))
-    assert bounds.keys() == bounds_const.keys()
-    for row, (lo, hi) in bounds_const.items():
-        assert bounds[row] == (lo, pytest.approx(hi, rel=1e-12)), row
-    why = coarse_process_reasons(const, const.process_coarse_step).get("liquefier_A", [])
-    assert not any("non-synchronous row of 'lh2_ns' uses the step mean" in w for w in why)
-
-
-_FG_ENTS = [["flowGroup", "fg_pipe", None], ["flowGroup__connection__node", ["fg_pipe", "pipe_AB", "lh2_B"], None]]
-
-
-def _fg(cap) -> list:
-    return [["flowGroup", "fg_pipe", "max_instant_flow", cap]]
-
-
-def test_instant_flow_of_coarse_flow_group_is_one_row_per_day(tmp_path_factory) -> None:
-    """flowGroup fg_pipe (pipe_AB into lh2_B) with a max_instant_flow that is 10 MW in the first 12 hours of each
-    day and 30 MW in the last 12: one maxInstant_flow_coarse row per day and none per hour.  Hand derivation
-    (EQ. <family>_coarse, w = Δt/Δ_b = 1/24): the row's bound is the step mean of the cap,
-    (12·10 + 12·30)/24 = 20 MW, on the day's one pipe flow column.  The behaviour notice names the varying limit."""
-    from flextool.engine.preprocess.flex_data import coarse_process_reasons
-
-    cap = _tmap_lh2(lambda h: 10.0 if h % 24 < 12 else 30.0)
-    fd = last_stochastic(_case(tmp_path_factory, "rr_fg_struct", _fg(cap), _FG_ENTS)).flex_data
-    assert "pipe_AB" in _coarse_procs(fd)
-    pb = build(fd)
-    assert not row_terms(pb, "maxInstant_flow")
-    bounds = row_bounds(pb, "maxInstant_flow_coarse", "fg_pipe,")
-    assert _steps_of(bounds) == _DAYS
-    assert all(hi == pytest.approx(20.0) for _, hi in bounds.values())
-    terms = row_terms(pb, "maxInstant_flow_coarse",
-                      "fg_pipe,y2030,t0025")["maxInstant_flow_coarse[fg_pipe,y2030,t0025]"]
-    assert set(terms) == {"v_flow[pipe_AB,lh2_A,lh2_B,y2030,t0025]", "v_flow[pipe_AB,lh2_B,lh2_A,y2030,t0025]"}
-    why = coarse_process_reasons(fd, fd.process_coarse_step)["pipe_AB"]
-    assert any("flow-group instant-flow row of 'fg_pipe' uses the step mean" in w for w in why)
-
-
-def _partial_cap() -> list:
-    """max_instant_flow 10 MW authored on the first 12 hours of each day only (no limit on the other hours)."""
-    return b64({"index_type": "str", "index_name": "time",
-                "data": [[f"t{h + 1:04d}", 10.0] for h in range(168) if h % 24 < 12]}, "map")
-
-
-def test_instant_flow_on_part_of_a_coarse_step_stays_per_step(tmp_path_factory, monkeypatch) -> None:
-    """fg_pipe's max_instant_flow is authored on the first 12 hours of each day only, so the fine model has a row
-    on those hours and none on the others.  An averaged row would count the 12 hours without a row as a limit of 0
-    (bound (12·10 + 12·0)/24 = 5 MW); instead the row stays per solve step on the hours it covers: 12 rows per day
-    with the authored bound 10 MW, each on the day's pipe flow column, no maxInstant_flow_coarse row; and the model
-    equals the hourly model with the pipe flows tied over each day."""
-    coarse = _case(tmp_path_factory, "rr_fg_partial", _fg(_partial_cap()), _FG_ENTS)
-    fd = last_stochastic(coarse).flex_data
-    assert "pipe_AB" in _coarse_procs(fd)
-    pb = build(fd)
-    assert not row_terms(pb, "maxInstant_flow_coarse")
-    bounds = row_bounds(pb, "maxInstant_flow", "fg_pipe,")
-    assert len(bounds) == 7 * 12
-    assert all(hi == pytest.approx(10.0) for _, hi in bounds.values())
-    terms = row_terms(pb, "maxInstant_flow", "fg_pipe,y2030,t0030")["maxInstant_flow[fg_pipe,y2030,t0030]"]
-    assert set(terms) == {"v_flow[pipe_AB,lh2_A,lh2_B,y2030,t0025]", "v_flow[pipe_AB,lh2_B,lh2_A,y2030,t0025]"}
-    _tied_fine(monkeypatch)
-    _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_fg_partial_fine", _fg(_partial_cap()), _FG_ENTS))
-
-
-@pytest.mark.parametrize("partial", [False, True], ids=["whole_day", "part_of_the_day"])
-def test_instant_flow_fee_deviation_follows_the_rows(tmp_path_factory, partial) -> None:
-    """fee_above_max_instant_flow 5 on fg_pipe: the deviation has one column per row, so with the cap on the whole
-    day (one maxInstant_flow_coarse row per day) one column per day, and with the cap on the first 12 hours of each
-    day only (12 rows a day, as above) one column per hour row: 7 vs 84 columns; each row holds its own column."""
-    cap = _partial_cap() if partial else _tmap_lh2(lambda h: 10.0 if h % 24 < 12 else 30.0)
-    values = _fg(cap) + [["flowGroup", "fg_pipe", "fee_above_max_instant_flow", b64(5.0)]]
-    fd = last_stochastic(_case(tmp_path_factory, f"rr_fg_fee_{partial}", values, _FG_ENTS)).flex_data
-    pb = build(fd)
-    cols = _cols(pb, "vq_instant_flow_above[fg_pipe,")
-    family = "maxInstant_flow" if partial else "maxInstant_flow_coarse"
-    rows = row_terms(pb, family, "fg_pipe,")
-    assert len(cols) == len(rows) == (7 * 12 if partial else 7)
-    for row, terms in rows.items():
-        devs = [c for c in terms if c.startswith("vq_instant_flow_above[")]
-        assert len(devs) == 1 and _keys(devs[0])[-1] == _keys(row)[-1], (row, devs)
-
-
-def test_instant_flow_equals_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
-    """A constant max_instant_flow (15 MW, binding: the pipe would carry more): coarse == tied hourly model."""
-    coarse = _case(tmp_path_factory, "rr_fg_tie", _fg(b64(15.0)), _FG_ENTS)
-    _tied_fine(monkeypatch)
-    _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_fg_tie_fine", _fg(b64(15.0)), _FG_ENTS))
-
-
-def test_instant_flow_with_a_fine_member_stays_per_step(tmp_path_factory) -> None:
-    """fg_pipe also holds electrolyser_A (elec_A hourly -> h2_A): the group mixes coarse and fine flows, so its
-    maxInstant_flow rows stay per solve step (168), each reading pipe_AB's flow at its day's column, and the
-    behaviour notice names pipe_AB's mixed row."""
-    from flextool.engine.preprocess.flex_data import coarse_process_reasons
-
-    ents = _FG_ENTS + [["flowGroup__connection__node", ["fg_pipe", "electrolyser_A", "h2_A"], None]]
-    fd = last_stochastic(_case(tmp_path_factory, "rr_fg_mixed", _fg(b64(15.0)), ents)).flex_data
-    pb = build(fd)
-    rows = row_terms(pb, "maxInstant_flow", "fg_pipe,")
-    assert len(rows) == 168 and not row_terms(pb, "maxInstant_flow_coarse")
-    assert "v_flow[pipe_AB,lh2_A,lh2_B,y2030,t0025]" in rows["maxInstant_flow[fg_pipe,y2030,t0030]"]
-    why = coarse_process_reasons(fd, fd.process_coarse_step)["pipe_AB"]
-    assert any("flow-group instant-flow row of 'fg_pipe' stays at the solve's step" in w for w in why)
-
-
-def _uc(coeffs: list[tuple[str, str]]) -> tuple[list, list]:
-    """User constraint cap_ab (≤ 30) with flow coefficient 1 on each ``(connection, node)``."""
-    ents = [["constraint", "cap_ab", None]] + [["connection__node", [c, n], None] for c, n in coeffs]
-    vals = [["constraint", "cap_ab", "sense", b64("less_than")], ["constraint", "cap_ab", "constant", b64(30.0)]]
-    vals += [["connection__node", [c, n], "constraint_flow_coeff",
-              b64({"index_type": "str", "index_name": "constraint", "data": [["cap_ab", 1.0]]}, "map")]
-             for c, n in coeffs]
+def _sinks() -> tuple[list, list]:
+    ents, vals = [], [*_CONST_LH2, *_INVEST]
+    for name, mw in _SINKS.items():
+        node, link = f"sink_{name}", f"link_{name}"
+        ents += [["node", node, None], ["group__node", ["daily_group", node], None], ["connection", link, None],
+                 ["connection__node__node", [link, "h2_B", node], None]]
+        vals += [["node", node, "node_type", b64("balance")], ["node", node, "inflow", b64(-mw)],
+                 ["node", node, "penalty_up", b64(9000.0)], ["connection", link, "existing", b64(100.0)],
+                 ["connection", link, "efficiency", b64(1.0)], ["connection", link, "transfer_method", b64("regular")]]
     return ents, vals
 
 
-def test_user_constraint_on_coarse_flows_is_one_row_per_day(tmp_path_factory, monkeypatch) -> None:
-    """A user constraint with a flow coefficient on pipe_AB only: pipe_AB is coarse and the constraint has one
-    process_constraint_less_than_coarse row per day, none per hour; with constant coefficients it is the hourly
-    row itself, so the objective equals the tied hourly model's.  Before: a flow term in a user constraint kept
-    pipe_AB at the solve's step."""
-    ents, vals = _uc([("pipe_AB", "lh2_B")])
-    coarse = _case(tmp_path_factory, "rr_uc", vals, ents)
-    fd = last_stochastic(coarse).flex_data
-    assert _coarse_procs(fd) == LH2_COARSE
-    pb = build(fd)
-    assert _steps_of(row_terms(pb, "process_constraint_less_than_coarse", "cap_ab,")) == _DAYS
-    assert not row_terms(pb, "process_constraint_less_than", "cap_ab,")
+def _group(g: str, nodes: list[str], **values) -> tuple[list, list]:
+    return ([["group", g, None]] + [["group__node", [g, n], None] for n in nodes],
+            [["group", g, param, v if isinstance(v, list) else b64(v)] for param, v in values.items()])
+
+
+def _inertia(g: str, limit) -> tuple[list, list]:
+    """Liquefier_A / _B carry an inertia constant on their lh2 outputs, less than ``limit`` at their usual load: the slack is
+    used."""
+    ents, vals = _group(g, ["lh2_A", "lh2_B"], has_inertia="yes", inertia_limit=limit, penalty_inertia=10.0)
+    return ents, vals + [["unit__outputNode", [f"liquefier_{x}", f"lh2_{x}"], "inertia_constant", b64(v)]
+                         for x, v in (("A", 2.0), ("B", 3.0))]
+
+
+def _nonsync(g: str, limit) -> tuple[list, list]:
+    """Liquefier_A's output is non-synchronous; the group allows less than its share: the slack is used."""
+    ents, vals = _group(g, ["lh2_A", "lh2_B"], has_non_synchronous="yes", non_synchronous_limit=limit, penalty_non_synchronous=10.0)
+    return ents, vals + [["unit__outputNode", ["liquefier_A", "lh2_A"], "is_non_synchronous", b64("yes")]]
+
+
+def _instant(fg: str, members: list[tuple[str, str]], cap, fee: float | None = None) -> tuple[list, list]:
+    vals = [["flowGroup", fg, "max_instant_flow", cap if isinstance(cap, list) else b64(cap)]]
+    if fee is not None:
+        vals.append(["flowGroup", fg, "fee_above_max_instant_flow", b64(fee)])
+    return [["flowGroup", fg, None]] + [["flowGroup__connection__node", [fg, *m], None] for m in members], vals
+
+
+def _uc(name: str, members: list[tuple[str, str]], constant: float) -> tuple[list, list]:
+    """User constraint ``name``: Σ flows of ``members`` (``(connection, node)``) ≤ ``constant``."""
+    ents = [["constraint", name, None]] + [["connection__node", [*m], None] for m in members]
+    vals = [["constraint", name, "sense", b64("less_than")], ["constraint", name, "constant", b64(constant)]]
+    return ents, vals + [["connection__node", [*m], "constraint_flow_coeff", b64_map({name: 1.0}, "constraint")] for m in members]
+
+
+def _margin(g: str, node: str, mw: float) -> tuple[list, list]:
+    return _group(g, [node], capacity_margin_method="absolute", capacity_margin_absolute=mw, penalty_capacity_margin=100.0)
+
+
+def _first_half_of_the_day(cap: float) -> list:
+    """``cap`` authored on the first 12 hours of each day only (no limit on the other hours)."""
+    return b64_map({f"t{h + 1:04d}": cap for h in range(168) if h % 24 < 12}, "time")
+
+
+def _halves(first: float, second: float) -> list:
+    """``first`` in the first 12 hours of each day, ``second`` in the last 12."""
+    return _tmap_lh2(lambda h: first if h % 24 < 12 else second)
+
+
+_CONSTANTS = [
+    _sinks(), _inertia("lh2_in", 5000.0), _nonsync("lh2_ns", 0.02),
+    _instant("fg_day", [("link_fg_day", "sink_fg_day")], 6.0),
+    _instant("fg_part", [("link_fg_part", "sink_fg_part")], _first_half_of_the_day(5.0)),
+    _instant("fg_mixed", [("pipe_AB", "lh2_B"), ("electrolyser_A", "h2_A")], 60.0),
+    _uc("uc_day", [("link_uc_day", "sink_uc_day")], 4.0),
+    _uc("uc_mixed", [("pipe_BC", "lh2_C"), ("electrolyser_C", "h2_C")], 70.0),
+    # The flow members of a margin are the processes at its nodes that do not count at capacity (storage-backed units,
+    # connections, consumption): cm_day has the coarse link only; h2_A the hourly electrolyser_A and the coarse liquefier_A.
+    _margin("cm_day", "sink_cm_day", 10.0), _margin("cm_mixed", "h2_A", 20.0)]
+_VARYING = [
+    _sinks(), _inertia("lh2_in", _halves(4000.0, 6000.0)),
+    _nonsync("ns_map", _halves(0.01, 0.03)), _nonsync("ns_const", 0.02),
+    _instant("fg_day", [("link_fg_day", "sink_fg_day")], _halves(3.0, 7.0), fee=5.0),
+    _instant("fg_part", [("link_fg_part", "sink_fg_part")], _first_half_of_the_day(5.0), fee=6.0)]
+
+
+def _limits(tmp_path_factory, alt: str, limits: list) -> dict:
+    ents, vals = ([row for part in limits for row in part[i]] for i in (0, 1))
+    seen: list = []
+    for row in vals:                # what two limits share is written once
+        if row not in seen:
+            seen.append(row)
+    return _lh2(tmp_path_factory, alt, seen, ents)
+
+
+@pytest.fixture(scope="module")
+def constants(tmp_path_factory):
+    steps = _limits(tmp_path_factory, "rr_const", _CONSTANTS)
+    return steps, last_stochastic(steps), build(last_stochastic(steps).flex_data)
+
+
+@pytest.fixture(scope="module")
+def varying(tmp_path_factory):
+    from flextool.engine.preprocess.flex_data import coarse_process_reasons
+
+    fd = last_stochastic(_limits(tmp_path_factory, "rr_varying", _VARYING)).flex_data
+    return fd, build(fd), coarse_process_reasons(fd, fd.process_coarse_step)
+
+
+#: The averaged rows, and the group, flow group or constraint they belong to.
+_AVERAGED = {"inertia_constraint": "lh2_in", "non_sync_constraint": "lh2_ns", "maxInstant_flow": "fg_day",
+             "process_constraint_less_than": "uc_day", "capacityMargin": "cm_day"}
+
+
+@pytest.mark.parametrize("family, key", list(_AVERAGED.items()))
+def test_a_row_of_coarse_processes_is_one_row_per_day(constants, family, key) -> None:
+    """A row whose members are all coarse is one averaged row per day (<family>_coarse), none per hour.  Before, a process
+    at a node of an inertia / non-synchronous group, or with a flow term in a user constraint, kept the solve's step."""
+    _, step, pb = constants
+    assert _coarse_procs(step.flex_data) == LH2_COARSE | {f"link_{name}" for name in _SINKS}
+    assert _steps_of(row_terms(pb, f"{family}_coarse", f"{key},")) == _DAYS
+    assert not row_terms(pb, family, f"{key},")
+
+
+def test_the_slack_of_an_averaged_row_is_one_per_day(constants) -> None:
+    _, _, pb = constants
+    for slack in ("vq_inertia[lh2_in,", "vq_non_synchronous[lh2_ns,"):
+        assert [_keys(c)[-1] for c in _cols(pb, slack)] == _DAYS, slack
+
+
+@pytest.mark.parametrize("family, key, coarse_flow", [
+    ("maxInstant_flow", "fg_mixed", "v_flow[pipe_AB,"), ("process_constraint_less_than", "uc_mixed", "v_flow[pipe_BC,"),
+    ("capacityMargin", "cm_mixed", "v_flow[liquefier_A,")])
+def test_a_row_that_mixes_coarse_and_fine_flows_stays_per_step(constants, family, key, coarse_flow) -> None:
+    """The row also has an hourly electrolyser: 168 rows, each reading the coarse flow at its day's column."""
+    _, step, pb = constants
+    rows = row_terms(pb, family, f"{key},")
+    assert len(rows) == 168 and not row_terms(pb, f"{family}_coarse", f"{key},")
+    for row, terms in rows.items():
+        day = _DAYS[(int(_keys(row)[-1][1:]) - 1) // 24]
+        read = {_keys(c)[-1] for c in terms if c.startswith(coarse_flow)}
+        assert read == {day}, row
+        assert any(c.startswith("v_flow[electrolyser_") and _keys(c)[-1] == _keys(row)[-1] for c in terms), row
+
+
+def test_the_notice_names_a_mixed_row(constants) -> None:
+    from flextool.engine.preprocess.flex_data import coarse_process_reasons
+
+    fd = constants[1].flex_data
+    why = coarse_process_reasons(fd, fd.process_coarse_step)
+    assert any("flow-group instant-flow row of 'fg_mixed' stays at the solve's step" in w for w in why["pipe_AB"])
+    assert not any("uses the step mean" in w for reasons in why.values() for w in reasons)          # all limits are constant
+
+
+def test_instant_flow_on_part_of_a_coarse_step_stays_per_step(constants) -> None:
+    """fg_part's max_instant_flow is authored on the first 12 hours of each day only, so the fine model has a row
+    on those hours and none on the others.  An averaged row would count the 12 hours without a row as a limit of 0
+    (bound (12·5 + 12·0)/24 = 2.5 MW); instead the row stays per solve step on the hours it covers: 12 rows per day
+    with the authored bound 5 MW, each on the day's flow column, no maxInstant_flow_coarse row."""
+    _, _, pb = constants
+    assert not row_terms(pb, "maxInstant_flow_coarse", "fg_part,")
+    bounds = row_bounds(pb, "maxInstant_flow", "fg_part,")
+    assert _steps_of(bounds) == [f"t{h + 1:04d}" for h in range(168) if h % 24 < 12]
+    assert all(hi == pytest.approx(5.0) for _, hi in bounds.values())
+    terms = row_terms(pb, "maxInstant_flow", "fg_part,y2030,t0030")["maxInstant_flow[fg_part,y2030,t0030]"]
+    assert set(terms) == {f"v_flow[link_fg_part,{a},{b},y2030,t0025]"
+                          for a, b in (("h2_B", "sink_fg_part"), ("sink_fg_part", "h2_B"))}
+
+
+def test_the_coarse_rows_equal_the_tied_fine_model(tmp_path_factory, monkeypatch, constants) -> None:
+    """With every parameter constant within a day, the coarse model has the objective of the hourly model whose flows and
+    slacks are tied over each day.  Each limit counts in it: its rows have a price (a sink's demand is above its limit; the
+    inertia, the non-synchronous share and the margins use their slack).  The slack outputs are constant within each day
+    (copy mode) and equal the tied model's."""
+    from flextool.engine.output._coarse_flows import var_values
+
+    coarse, step, _ = constants
+    for family, key in [*((f"{f}_coarse", k) for f, k in _AVERAGED.items()), ("maxInstant_flow", "fg_part"),
+                        ("maxInstant_flow", "fg_mixed"), ("process_constraint_less_than", "uc_mixed"),
+                        ("capacityMargin", "cm_mixed")]:
+        price = [v for k, v in step.solution.constraint_dual(family).iter_rows() if k.startswith(f"{key},")]
+        assert max(map(abs, price)) > 1e-9, (family, key)
     _tied_fine(monkeypatch)
-    _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_uc_fine", vals, ents))
+    tied = _limits(tmp_path_factory, "rr_const_fine", _CONSTANTS)
+    _assert_equals_tied(coarse, tied)
+    fine = last_stochastic(tied)
+    for slack in ("vq_inertia", "vq_non_synchronous"):
+        vc, vf = (utf8(var_values(x.solution, x.flex_data, slack)).sort("g", "d", "t") for x in (step, fine))
+        assert vc.height == vf.height == 168
+        assert vc["value"].to_list() == pytest.approx(vf["value"].to_list(), abs=1e-6)
+        assert vc["value"].sum() > 1e-6
 
 
-def test_user_constraint_mixing_coarse_and_fine_flows_stays_per_step(tmp_path_factory) -> None:
-    """The user constraint also has a flow coefficient on electrolyser_A (hourly): its rows stay per solve step
-    (168) and read pipe_AB's flow at one column per day (the row rule for a mixed row)."""
-    ents, vals = _uc([("pipe_AB", "lh2_B"), ("electrolyser_A", "h2_A")])
-    fd = last_stochastic(_case(tmp_path_factory, "rr_uc_mixed", vals, ents)).flex_data
-    assert "pipe_AB" in _coarse_procs(fd)
-    pb = build(fd)
-    rows = row_terms(pb, "process_constraint_less_than", "cap_ab,")
-    assert len(rows) == 168 and not row_terms(pb, "process_constraint_less_than_coarse")
-    pipe = {c for terms in rows.values() for c in terms if c.startswith("v_flow[pipe_AB,lh2_B,")}
-    assert sorted(_keys(c)[-1] for c in pipe) == _DAYS
+def test_a_limit_that_varies_within_a_day_uses_its_step_mean(varying) -> None:
+    """Hand derivation (EQ. <family>_coarse, w = Δt/Δ_b = 1/24):
+
+    * inertia_limit 4000 / 6000 MWs: the bound is (12·4000 + 12·6000)/24 = 5000 MWs, and so is the coefficient of the
+      day's one slack column (vq · mean(L));
+    * max_instant_flow 3 / 7 MW: the bound is (12·3 + 12·7)/24 = 5 MW, on the day's one column of each direction.
+
+    The coarse-flow behaviour notice names the varying limit for the processes in its rows."""
+    _, pb, why = varying
+    bounds = row_bounds(pb, "inertia_constraint_coarse", "lh2_in,")
+    assert _steps_of(bounds) == _DAYS
+    assert all(lo == pytest.approx(5000.0, rel=1e-12) for lo, _ in bounds.values())
+    row = row_terms(pb, "inertia_constraint_coarse", "lh2_in,y2030,t0025")["inertia_constraint_coarse[lh2_in,y2030,t0025]"]
+    assert row["vq_inertia[lh2_in,y2030,t0025]"] == pytest.approx(5000.0, rel=1e-12)
+    assert any("inertia row of 'lh2_in' uses the step mean" in w for w in why["liquefier_A"])
+    bounds = row_bounds(pb, "maxInstant_flow_coarse", "fg_day,")
+    assert _steps_of(bounds) == _DAYS and not row_terms(pb, "maxInstant_flow", "fg_day,")
+    assert all(hi == pytest.approx(5.0) for _, hi in bounds.values())
+    row = row_terms(pb, "maxInstant_flow_coarse", "fg_day,y2030,t0025")["maxInstant_flow_coarse[fg_day,y2030,t0025]"]
+    assert {c for c in row if c.startswith("v_flow[")} == {
+        f"v_flow[link_fg_day,{a},{b},y2030,t0025]" for a, b in (("h2_B", "sink_fg_day"), ("sink_fg_day", "h2_B"))}
+    assert any("flow-group instant-flow row of 'fg_day' uses the step mean" in w for w in why["link_fg_day"])
 
 
-# Capacity margin in an investment solve.  Its flow members are the processes at its nodes that do not count at
-# capacity (storage-backed units, connections, consumption).  h2_A has the hourly connection electrolyser_A (from
-# elec_A) and the coarse liquefier_A: a mixed row.  h2_sink, a daily node fed only by the daily connection h2_link
-# from h2_A, has one coarse member.
-_INVEST = [["solve", "lh2_week", "invest_periods", b64({"value_type": "str", "data": ["y2030"]}, "array")],
-           ["solve", "lh2_week", "realized_invest_periods", b64({"value_type": "str", "data": ["y2030"]}, "array")]]
-_CM_ENTS = _group("cm_h2", ["h2_A"])
-_CM = [["group", "cm_h2", "capacity_margin_method", b64("absolute")],
-       ["group", "cm_h2", "capacity_margin_absolute", b64(10.0)],
-       ["group", "cm_h2", "penalty_capacity_margin", b64(100.0)]] + _INVEST
-_CM_SINK_ENTS = (_group("cm_sink", ["h2_sink"])
-                 + [["node", "h2_sink", None], ["group__node", ["daily_group", "h2_sink"], None],
-                    ["connection", "h2_link", None], ["connection__node__node", ["h2_link", "h2_A", "h2_sink"], None]])
-_CM_SINK = [["node", "h2_sink", "node_type", b64("balance")], ["node", "h2_sink", "inflow", b64(-5.0)],
-            ["connection", "h2_link", "existing", b64(100.0)], ["connection", "h2_link", "efficiency", b64(1.0)],
-            ["connection", "h2_link", "transfer_method", b64("regular")],
-            ["group", "cm_sink", "capacity_margin_method", b64("absolute")],
-            ["group", "cm_sink", "capacity_margin_absolute", b64(10.0)],
-            ["group", "cm_sink", "penalty_capacity_margin", b64(100.0)]] + _INVEST
+def test_non_synchronous_limit_varying_within_a_day_is_its_step_mean(varying) -> None:
+    """non_synchronous_limit 1 % / 3 %: every right-hand-side term is × ns_limit and the rest of each term is constant
+    within the day (the coarse flows are one column per day, the inflows a constant −60 MW), so the row's coefficients and
+    bound take the limit's step mean (12·0.01 + 12·0.03)/24 = 0.02: the row of ns_const with its constant 2 %, coefficient
+    by coefficient.  The notice names ns_map only."""
+    _, pb, why = varying
+    rows = {g: row_terms(pb, "non_sync_constraint_coarse", f"{g},") for g in ("ns_map", "ns_const")}
+    assert _steps_of(rows["ns_map"]) == _steps_of(rows["ns_const"]) == _DAYS
+    bounds = {g: row_bounds(pb, "non_sync_constraint_coarse", f"{g},") for g in rows}
+    for name, terms in rows["ns_const"].items():
+        twin = name.replace("ns_const", "ns_map")
+        assert {c.replace("ns_map", "ns_const"): v for c, v in rows["ns_map"][twin].items()} == pytest.approx(terms, rel=1e-12)
+        assert bounds["ns_map"][twin] == pytest.approx(bounds["ns_const"][name], rel=1e-12)
+        assert any(not c.startswith(("vq_", "v_flow[liquefier_A,")) for c in terms), "no right-hand-side (× ns_limit) column"
+    named = [w for w in why["liquefier_A"] if "non-synchronous row of" in w]
+    assert any("'ns_map' uses the step mean" in w for w in named) and not any("ns_const" in w for w in named)
 
 
-def test_capacity_margin_of_coarse_flows_is_one_row_per_day(tmp_path_factory, monkeypatch) -> None:
-    """Group cm_sink (h2_sink): its only flow member, the connection h2_link, is coarse, so the margin has one
-    capacityMargin_coarse row per day and none per hour; with constant inflow it is the hourly row, so the
-    objective equals the tied hourly model's."""
-    coarse = _case(tmp_path_factory, "rr_cm", _CM_SINK, _CM_SINK_ENTS)
-    fd = last_stochastic(coarse).flex_data
-    assert "h2_link" in _coarse_procs(fd)
-    pb = build(fd)
-    assert _steps_of(row_terms(pb, "capacityMargin_coarse", "cm_sink,")) == _DAYS
-    assert not row_terms(pb, "capacityMargin", "cm_sink,")
-    _tied_fine(monkeypatch)
-    _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_cm_fine", _CM_SINK, _CM_SINK_ENTS))
-
-
-def test_capacity_margin_mixing_coarse_and_fine_flows_stays_per_step(tmp_path_factory) -> None:
-    """Group cm_h2 (h2_A): the hourly connection electrolyser_A and the coarse liquefier_A both enter by their
-    flow, so the rows stay per solve step (168) and read liquefier_A's flow at one column per day."""
-    fd = last_stochastic(_case(tmp_path_factory, "rr_cm_mixed", _CM, _CM_ENTS)).flex_data
-    assert "liquefier_A" in _coarse_procs(fd)
-    pb = build(fd)
-    rows = row_terms(pb, "capacityMargin", "cm_h2,")
-    assert len(rows) == 168 and not row_terms(pb, "capacityMargin_coarse", "cm_h2,")
-    liq = {c for terms in rows.values() for c in terms if c.startswith("v_flow[liquefier_A,")}
-    assert sorted({_keys(c)[-1] for c in liq}) == _DAYS
+@pytest.mark.parametrize("fg, family, n", [("fg_day", "maxInstant_flow_coarse", 7), ("fg_part", "maxInstant_flow", 7 * 12)])
+def test_instant_flow_fee_deviation_follows_the_rows(varying, fg, family, n) -> None:
+    """fee_above_max_instant_flow: the deviation has one column per row, so with the cap on the whole day (one
+    maxInstant_flow_coarse row per day) one column per day, and with the cap on the first 12 hours of each day only (12
+    rows a day) one column per hour row: 7 vs 84 columns; each row holds its own column."""
+    _, pb, _ = varying
+    rows = row_terms(pb, family, f"{fg},")
+    assert len(_cols(pb, f"vq_instant_flow_above[{fg},")) == len(rows) == n
+    for row, terms in rows.items():
+        (dev,) = [c for c in terms if c.startswith("vq_instant_flow_above[")]
+        assert _keys(dev)[-1] == _keys(row)[-1], (row, dev)
 
 
 # ---------------------------------------------------------------------------
