@@ -53,7 +53,7 @@ def _unit(name: str) -> list:
 
 
 def _write_outputs(steps: dict, work: Path, monkeypatch) -> Path:
-    """The csv outputs of a run (as ``tests/model/test_other_operational_cost_shapes._write_outputs``)."""
+    """The csv outputs of a run."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
 
