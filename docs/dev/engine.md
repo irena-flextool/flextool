@@ -1903,6 +1903,12 @@ API of the other packages is in architecture.md
 - **Fail loud on schema surprises.** Prefer `FlexToolConfigError` /
   `ValueError` / `NotImplementedError` over silent fallbacks: the engine
   walks back to the input the moment a shape doesn't match.
+- **Terms that polar-high builds in the wrong rows** (up to 3.16.1, without an error). The common one: a `Where`
+  that adds a dimension, then a `Param` over it. `Where(var * share, rows) * factor`, with `t` only in `rows`
+  and `factor`, stands in every row that `factor` has. Write `Sum(Where(var * share, rows), over=()) * factor`,
+  or put the factor inside the `Where`. Also: a `Where` that filters on a dimension that an earlier `Where`
+  added, a `Sum` over a dimension that the constraint has too, and `Sum(..., where=)`. Every model that the tests
+  build is checked for them (`tests/_support/lost_where.py`, which says what to write instead).
 - **LP determinism.** `flextool/engine/__init__.py::_install_polar_high_determinism`
   makes `add_var` / `add_cstr` sort their domains before assigning column /
   row ids; a script that builds an LP with `polar_high` directly must call

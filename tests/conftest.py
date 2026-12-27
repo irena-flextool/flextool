@@ -108,7 +108,11 @@ REPO_ROOT = TEST_DIR.parent
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
+from tests._support import lost_where  # noqa: E402
 from tests.db_utils import b64, new_db, round_for_comparison  # noqa: E402
+
+# Every model that a test builds in this process is checked for a term that polar-high would build without its Where.
+lost_where.install()
 
 __all__ = ["round_for_comparison"]  # re-export for test modules
 
