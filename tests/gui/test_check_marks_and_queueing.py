@@ -29,7 +29,7 @@ from flextool.gui import main_window as main_window_module
 from flextool.gui.execution_manager import JobStatus, JobType
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
 
-from tests.gui.window_kit import make_database, make_project
+from tests.gui.window_kit import click_row, make_database, make_project, press
 
 pytestmark = pytest.mark.gui
 
@@ -54,10 +54,11 @@ def _checks(tree) -> dict[str, str]:
 
 
 def _set_checked(main, names: set[str]) -> None:
+    """Click the box of every row whose tick is not as *names* says."""
     tree = main.available_tree
     for iid in tree.get_children():
-        tree.set(iid, "check", CHECK_ON if tree.set(iid, "scenario_name") in names else CHECK_OFF)
-    main._on_available_toggled(list(tree.get_children()))
+        if (tree.set(iid, "check") == CHECK_ON) != (tree.set(iid, "scenario_name") in names):
+            click_row(tree, iid, "check")
 
 
 def _queue(main) -> list[tuple[str, JobStatus]]:
@@ -83,16 +84,12 @@ def test_a_new_source_arrives_checked_and_the_button_counts(window):
 def test_no_source_ticked_lists_nothing_and_says_why(window):
     main = window
     tree = main.input_sources_tree
-    tree.set(SOURCE, "check", CHECK_OFF)
-    main._on_input_sources_toggled([SOURCE])
-    main.update()
+    click_row(tree, SOURCE, "check")
     assert main.available_tree.get_children() == ()
     assert main.available_hint.winfo_manager() == "place"
     assert main.available_hint.cget("text") == "Tick an input source to list its scenarios"
 
-    tree.set(SOURCE, "check", CHECK_ON)
-    main._on_input_sources_toggled([SOURCE])
-    main.update()
+    click_row(tree, SOURCE, "check")
     assert sorted(_checks(main.available_tree)) == SCENARIOS
     assert main.available_hint.winfo_manager() == ""
 
@@ -122,7 +119,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> _Asked:
 def _run_s1(main) -> None:
     """Queue s1 and s2, then s1 starts running at 10:00 (s2 waits)."""
     _set_checked(main, {"s1", "s2"})
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     job = main.execution_mgr.get_jobs()[0]
     assert job.scenario_name == "s1"
     job.status, job.start_time = JobStatus.RUNNING, datetime(2026, 12, 23, 10, 0)
@@ -131,10 +128,10 @@ def _run_s1(main) -> None:
 def test_queuing_again_adds_only_the_new_ones_without_asking(window, asked):
     main = window
     _run_s1(main)
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     assert _queue(main) == [("s1", JobStatus.RUNNING), ("s2", JobStatus.PENDING)]
     _set_checked(main, {"s1", "s2", "s3"})
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     assert _queue(main) == [("s1", JobStatus.RUNNING), ("s2", JobStatus.PENDING), ("s3", JobStatus.PENDING)]
     assert asked == []
     # The checks stay after queueing.
@@ -153,7 +150,7 @@ def test_an_editor_session_before_the_run_asks_nothing(window, asked):
     _run_s1(main)
     _edited(main, (9, 50), (9, 55))
     _set_checked(main, {"s1", "s2", "s3"})
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     assert asked == []
     assert _queue(main) == [("s1", JobStatus.RUNNING), ("s2", JobStatus.PENDING), ("s3", JobStatus.PENDING)]
 
@@ -170,6 +167,6 @@ def test_an_editor_session_after_the_run_started_asks(window, asked, answer, exp
     _edited(main, (10, 1), (10, 2))
     _set_checked(main, {"s1", "s2", "s3"})
     asked.answer = answer
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     assert asked == ["Restart the running scenarios?"]
     assert _queue(main) == expected

@@ -35,7 +35,7 @@ from flextool.gui.platform_utils import SPINE_DB_EDITOR_MODULE
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.gui.test_gui_messages import _set_version
-from tests.gui.window_kit import make_project
+from tests.gui.window_kit import make_project, press
 
 pytestmark = pytest.mark.gui
 
@@ -162,7 +162,7 @@ def test_an_editor_left_open_over_a_restart_is_found(window, tmp_path, shown):
         assert main.input_sources_tree.set(TESTS, "status") == "▶"
         assert all(main.available_tree.item(iid, "tags") == ("editing_source",) for iid in _rows(main, 2))
         shown.clear()
-        main._on_add_to_execution()
+        press(main.add_to_execution_btn)
         assert shown == ["Run with uncommitted changes?"]
     finally:
         editor.kill()
@@ -217,7 +217,7 @@ def test_the_newer_database_box_shows_once_in_a_session(window, tmp_path, shown)
     main.update()
     main._switch_project("P")
     main.update()
-    main._on_refresh_sources()
+    press(main.refresh_btn)
     assert shown.count(NEWER_TITLE) == 1
     # The message list has no entry for it: the box is the only notice.
     center = main._messages.center

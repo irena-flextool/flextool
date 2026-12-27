@@ -29,7 +29,8 @@ from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.execution_manager import JobStatus, JobType
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
 
-from tests.gui.window_kit import make_database, make_project, make_result
+from tests.gui.assistant.tk_helpers import widgets
+from tests.gui.window_kit import boxes, click_row, close_window, make_database, make_project, make_result, press
 
 pytestmark = pytest.mark.gui
 
@@ -64,12 +65,10 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     assert [r[2] for r in _rows(tree)] == ["1", "2"]
 
     # Ticking: only the external source -> only its scenario; the settings keep its path.
-    tree.set(INTERNAL, "check", CHECK_OFF)
-    main._on_input_sources_toggled([INTERNAL])
+    click_row(tree, INTERNAL, "check")
     assert [r[1:] for r in _rows(main.available_tree)] == [("2", "base")]
     assert main.project_settings.checked_input_sources == [EXTERNAL]
-    tree.set(INTERNAL, "check", CHECK_ON)
-    main._on_input_sources_toggled([INTERNAL])
+    click_row(tree, INTERNAL, "check")
     assert sorted(r[1:] for r in _rows(main.available_tree)) == [("1", "base"), ("1", "high"), ("2", "base")]
 
     # Queue: jobs stay pending (no engine).
@@ -99,19 +98,18 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     assert main.executed_tree.set(row1, "timestamp") != "22.12.26 15:00"
 
     # ▶ opens the viewer on the row's own folder.
-    main._open_executed_row(row2)
+    click_row(main.executed_tree, row2, "view")
     viewer = main._result_viewer
     assert viewer is not None
     listbox = viewer._scenario_listbox
     assert [listbox.get(i) for i in listbox.curselection()] == ["base_2"]
-    main._open_executed_row(row1)
+    click_row(main.executed_tree, row1, "view")
     assert [listbox.get(i) for i in listbox.curselection()] == ["base_1"]
 
     # Closing the viewer in comparison mode leaves the comparison record alone.
     main.project_settings.comp_plots_scenarios = ["1|base", "2|base"]
-    viewer._mode.set("comparison")
-    viewer._on_mode_changed()
-    viewer.close()
+    press(next(w for w in widgets(viewer) if w.winfo_class() == "TRadiobutton" and w.cget("text") == "Comparison"))
+    close_window(viewer)
     assert main.project_settings.comp_plots_scenarios == ["1|base", "2|base"]
 
     # The post-batch comparison's record (on the Tk thread): the folders' keys and the workbook it wrote.
@@ -136,9 +134,9 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     main._xlsx_conversion_queue.clear()
 
     # Delete the internal row: its file goes, the external reference stays.
-    monkeypatch.setattr(main_window_module._source_actions.message_box, "ask", lambda *_a, **_kw: "delete")
-    tree.selection_set(INTERNAL)
-    main._on_delete_source()
+    click_row(tree, INTERNAL, "name")
+    with boxes(main, "delete"):
+        press(main.delete_source_btn)
     assert not (project / "input_sources" / "model.sqlite").exists()
     assert main.project_settings.external_refs == {"model.sqlite": EXTERNAL}
     # Source 1's results stay, shown as a retired row of number 1.

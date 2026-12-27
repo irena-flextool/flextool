@@ -111,7 +111,8 @@ def _mouse(widget: tk.Misc, at: dict[str, int], *events: str) -> None:
     second after the events before them: two calls never make a double click, one call with two clicks always does."""
     start = next(_clock)
     for i, event in enumerate(events):
-        widget.event_generate(event, time=start + 50 * i, **at)
+        if widget.winfo_exists():               # a double click acts at its second press, and may close the window
+            widget.event_generate(event, time=start + 50 * i, **at)
 
 
 def press(widget: tk.Misc) -> None:
@@ -137,13 +138,15 @@ def _spot(tree: ttk.Treeview, iid: str, name: str) -> dict[str, int]:
 
 def click_row(tree: ttk.Treeview, iid: str, name: str, *, times: int = 1) -> None:
     """A left click (*times* 2: a double click) on the cell of row *iid* in the column *name*."""
-    _mouse(tree, _spot(tree, iid, name), *CLICK * times)
-    tree.update()
+    at = _spot(tree, iid, name)
+    click_at(tree, at["x"], at["y"], times=times)
 
 
-def double_click(widget: tk.Misc) -> None:
-    """A double click near the left edge of *widget*."""
-    _mouse(widget, {"x": 5, "y": 5}, *CLICK * 2)
+def click_at(widget: tk.Misc, x: int, y: int, *, times: int = 1) -> None:
+    """A left click (*times* 2: a double click) at the point (*x*, *y*) of *widget*."""
+    _mouse(widget, {"x": x, "y": y}, *CLICK * times)
+    with contextlib.suppress(tk.TclError):
+        widget.update()
 
 
 def drag_rows(tree: ttk.Treeview, first: str, last: str, name: str) -> None:
@@ -167,8 +170,7 @@ def click_heading(tree: ttk.Treeview, name: str) -> None:
     x, row_top, width, _height = tree.bbox(iid, name)
     at = {"x": x + width // 2, "y": row_top // 2}
     assert tree.identify_region(at["x"], at["y"]) == "heading"
-    _mouse(tree, at, *CLICK)
-    tree.update()
+    click_at(tree, at["x"], at["y"])
 
 
 def choose(combo: ttk.Combobox, value: str) -> None:
@@ -182,6 +184,11 @@ def choose(combo: ttk.Combobox, value: str) -> None:
     call(listbox, "selection", "set", index)
     call("ttk::combobox::LBSelected", listbox)      # what a click on the line and Enter run
     combo.update()
+
+
+def close_window(window: tk.Wm) -> None:
+    """The close button of the frame of *window*."""
+    window.tk.call(window.protocol("WM_DELETE_WINDOW"))
 
 
 # == menus =============================================================================================================

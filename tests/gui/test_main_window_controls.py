@@ -27,7 +27,7 @@ from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON, MainWindow, _outputs
 from tests.gui.assistant.tk_helpers import key, pump, widgets
 from tests.gui.window_kit import (
-    boxes, buttons, choose, choose_entry, click_row, column, double_click, enabled, entries, in_dialog, make_database, make_project,
+    boxes, buttons, choose, choose_entry, click_row, click_at, close_window, column, enabled, entries, in_dialog, make_database, make_project,
     make_result, posted_menu, press, right_click, row, selected)
 
 pytestmark = pytest.mark.gui
@@ -594,7 +594,7 @@ def test_the_project_list_opens_the_chosen_project(main):
 
 
 @pytest.mark.parametrize("way", [
-    lambda main: key(main.project_combo, "<F2>"), lambda main: double_click(main.project_combo),
+    lambda main: key(main.project_combo, "<F2>"), lambda main: click_at(main.project_combo, 5, 5, times=2),
 ], ids=["F2", "double click"])
 def test_the_project_list_renames_the_open_project(main, tmp_path: Path, way: Callable):
     def rename(dialog: simpledialog.Dialog) -> None:
@@ -651,7 +651,7 @@ def test_each_button_opens_its_window(main, monkeypatch: pytest.MonkeyPatch):
     def read(name: str) -> Callable:
         def act(window: tk.Toplevel) -> None:
             opened[name] = window.title()
-            main.tk.call(window.protocol("WM_DELETE_WINDOW"))
+            close_window(window)
         return act
 
     expected = {
@@ -671,7 +671,7 @@ def test_the_assistant_buttons_open_its_windows(main):
 
     def read(window: tk.Toplevel) -> None:
         titles.append(window.title())
-        main.tk.call(window.protocol("WM_DELETE_WINDOW"))
+        close_window(window)
 
     for button in (main._assistant.chat_button, main._assistant.settings_button):
         with in_dialog(main, tk.Toplevel, read):
@@ -735,7 +735,7 @@ def test_the_ui_settings_menu(main, open_window):
 def test_the_window_button_closes_flextool_and_keeps_the_ticks(main, open_window):
     """The next start opens the project with the scenario still checked."""
     _tick(main.available_tree, "high")
-    main.tk.call(main.protocol("WM_DELETE_WINDOW"))
+    close_window(main)
     with pytest.raises(tk.TclError):
         main.winfo_exists()
     again = open_window("P")

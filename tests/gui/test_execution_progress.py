@@ -24,7 +24,7 @@ from flextool.gui.data_models import ProjectSettings
 from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
 from flextool.gui.execution_window import ExecutionWindow, _format_status_text, _limit_status_color, progress_parts
 from flextool.gui.main_window import CHECK_ON, MainWindow
-from tests.gui.window_kit import make_project
+from tests.gui.window_kit import make_project, press
 
 pytestmark = pytest.mark.gui
 
@@ -61,7 +61,7 @@ def test_the_counts_follow_the_jobs_and_the_window_stays_closed(window):
     assert _progress(main) == ("", "", "")
     assert [main.available_tree.set(i, "check") for i in main.available_tree.get_children()] == [CHECK_ON] * 4
 
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     main.update()
     assert main.execution_window is None
     assert _progress(main) == ("4 to run", "", "")
@@ -90,7 +90,7 @@ def test_the_counts_follow_the_jobs_and_the_window_stays_closed(window):
 def test_the_setting_opens_the_window_when_a_run_starts(window):
     main = window
     main.global_settings.open_execution_window_on_run = True
-    main._on_add_to_execution()
+    press(main.add_to_execution_btn)
     main.update()
     assert main.execution_window is not None and main.execution_window.winfo_exists()
 

@@ -40,7 +40,8 @@ from flextool.gui.dialogs.project_dialog import PROJECT_EDITOR_OPEN, PROJECT_JOB
 from flextool.gui.execution_manager import JobType
 from flextool.gui.main_window import MainWindow
 from flextool.gui.project_utils import list_projects
-from tests.gui.window_kit import make_project
+from tests.gui.assistant.tk_helpers import key, pump
+from tests.gui.window_kit import boxes, click_at, close_window, enabled, in_dialog, make_project, press
 from tests.test_project_package_cli import db_template  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.gui
@@ -75,39 +76,36 @@ def window(open_window, tmp_path: Path, told) -> MainWindow:
 
 
 def _with_dialog(main, action) -> None:
-    """Open the window's project dialog and run *action(dialog)* once it is up (the dialog waits in its
-    constructor)."""
-    def drive() -> None:
-        dialogs = [w for w in main.winfo_children() if isinstance(w, ProjectDialog)]
-        if not dialogs or not dialogs[0].winfo_viewable():
-            main.after(50, drive)
-            return
-        try:
-            action(dialogs[0])
-        finally:
-            if dialogs[0].winfo_exists():
-                dialogs[0]._on_cancel()
+    """Press Projects…, run *action(dialog)* once the dialog is up, and close it with Cancel if it is still open."""
+    def act(dialog: ProjectDialog) -> None:
+        action(dialog)
+        if dialog.winfo_exists():
+            press(dialog._cancel_btn)
 
-    main.after(50, drive)
-    main._open_project_dialog()
-    main.update()
+    with in_dialog(main, ProjectDialog, act):
+        press(main.project_menu_btn)
 
 
-def _select(dialog: ProjectDialog, name: str) -> None:
-    names = list(dialog._project_listbox.get(0, "end"))
-    dialog._project_listbox.selection_set(names.index(name))
-    dialog._update_ok_state()
+def _click(dialog: ProjectDialog, name: str, *, times: int = 1) -> None:
+    """A click (*times* 2: a double click) on the project *name* in the list."""
+    listbox = dialog._project_listbox
+    x, y, _width, height = listbox.bbox(list(listbox.get(0, "end")).index(name))
+    click_at(listbox, x + 5, y + height // 2, times=times)
 
 
 def _rename(dialog: ProjectDialog, old: str, new: str) -> None:
     """Rename… on *old*, type *new*, Enter."""
-    _select(dialog, old)
-    dialog._rename_btn.invoke()
+    _click(dialog, old)
+    press(dialog._rename_btn)
+    _type_name(dialog, new)
+
+
+def _type_name(dialog: ProjectDialog, new: str) -> None:
     if dialog._rename_entry is None:
         return      # refused before the name is asked
     dialog._rename_entry.delete(0, "end")
     dialog._rename_entry.insert(0, new)
-    dialog._finish_inline_rename()
+    key(dialog._rename_entry, "<Return>")
 
 
 def test_create_opens_the_new_project(window, tmp_path: Path) -> None:
@@ -115,7 +113,7 @@ def test_create_opens_the_new_project(window, tmp_path: Path) -> None:
 
     def create(dialog: ProjectDialog) -> None:
         dialog._new_name_var.set("new1")
-        dialog._create_btn.invoke()
+        press(dialog._create_btn)
 
     _with_dialog(main, create)
     assert (tmp_path / "projects" / "new1").is_dir()
@@ -311,29 +309,89 @@ def test_solver_settings_name_a_file_waiting_for_review(window, tmp_path: Path,
 
 
 def test_verify_shows_the_report(window, tmp_path: Path, db_template: Path) -> None:  # noqa: F811
-    """Verify… on a package of project P (model.sqlite only): the last line says OK for its files; with one byte of
-    model.sqlite flipped a red problem line names it."""
+    """Verify… on a package of project P (model.sqlite only), chosen in the file chooser: the last line says OK for its
+    files; with one byte of model.sqlite flipped a red problem line names it."""
     from flextool import project_package as pp
+    from flextool.gui.dialogs.file_picker import FilePickerDialog
     from flextool.gui.dialogs.project_package_dialog import ERROR_FG, VerifyDialog
     from tests.test_project_package_cli import _rewrite, _tamper
 
-    main = window
     project = tmp_path / "projects" / "P"
     shutil.copy2(db_template, project / "input_sources" / "model.sqlite")
     good = tmp_path / "out" / "P.flextool.zip"
     manifest = pp.export_project(project, good, [], solver_config_dir=[])
     bad = good.with_name("bad.flextool.zip")
     _rewrite(good, bad, _tamper)
+    said: list[tuple[str, bool]] = []
 
-    for path, expected in (
-            (good, f"OK: {len(manifest.files)} files match their checksums. {pp.CHECKSUM_NOTE}"),
-            (bad, "P/input_sources/model.sqlite: the checksum does not match the manifest (the file is damaged).")):
-        dialog = VerifyDialog(main, path)
-        try:
-            _pump(main, 30, until=lambda d=dialog: d.report is not None)
-            assert dialog.label_texts()[-1] == expected
-            if path is bad:
-                assert str(dialog.status_label.cget("foreground")) == ERROR_FG
-        finally:
-            dialog.cancel()
+    def choose_file(picker: FilePickerDialog, path: Path) -> None:
+        picker._loc_var.set(str(path))
+        key(picker._loc_entry, "<Return>")
 
+    def read(report: VerifyDialog) -> None:
+        pump(report, lambda: report.report is not None, timeout=30)
+        said.append((report.label_texts()[-1], str(report.status_label.cget("foreground")) == ERROR_FG))
+        close_window(report)
+
+    def verify(dialog: ProjectDialog) -> None:
+        for path in (good, bad):
+            with (in_dialog(dialog, VerifyDialog, read),
+                  in_dialog(dialog, FilePickerDialog, lambda picker, p=path: choose_file(picker, p))):
+                press(dialog._verify_btn)
+
+    _with_dialog(window, verify)
+    assert said == [
+        (f"OK: {len(manifest.files)} files match their checksums. {pp.CHECKSUM_NOTE}", False),
+        ("P/input_sources/model.sqlite: the checksum does not match the manifest (the file is damaged).", True)]
+
+
+def test_open_and_delete_a_project(window, tmp_path: Path) -> None:
+    """"Open the selected project" and a double click open the project; Delete asks, removes its folder and takes it
+    from the list."""
+    main = window
+
+    def open_q(dialog: ProjectDialog) -> None:
+        assert not enabled(dialog._open_btn)
+        _click(dialog, "Q")
+        press(dialog._open_btn)
+
+    _with_dialog(main, open_q)
+    assert main.title() == "FlexTool — Q"
+    _with_dialog(main, lambda dialog: _click(dialog, "P", times=2))
+    assert main.title() == "FlexTool — P"
+
+    def delete_q(dialog: ProjectDialog) -> None:
+        _click(dialog, "Q")
+        with boxes(dialog, "delete") as texts:
+            press(dialog._delete_btn)
+        assert texts[0].startswith("Delete this project?")
+        assert dialog._project_listbox.get(0, "end") == ("P",)
+
+    _with_dialog(main, delete_q)
+    assert not (tmp_path / "projects" / "Q").exists()
+    assert main.title() == "FlexTool — P"
+
+
+def test_f2_renames_and_export_and_import_open_their_windows(window, tmp_path: Path) -> None:
+    from flextool.gui.dialogs.project_package_dialog import ExportDialog, ImportDialog
+
+    opened: list[str] = []
+
+    def close(package: tk.Toplevel) -> None:
+        opened.append(type(package).__name__)
+        close_window(package)
+
+    def act(dialog: ProjectDialog) -> None:
+        _click(dialog, "Q")
+        key(dialog._project_listbox, "<F2>")
+        _type_name(dialog, "Q2")
+        assert dialog._project_listbox.get(0, "end") == ("P", "Q2")
+        _click(dialog, "Q2")
+        with in_dialog(dialog, ExportDialog, close):
+            press(dialog._export_btn)
+        with in_dialog(dialog, ImportDialog, close):
+            press(dialog._import_btn)
+
+    _with_dialog(window, act)
+    assert opened == ["ExportDialog", "ImportDialog"]
+    assert (tmp_path / "projects" / "Q2").is_dir()
