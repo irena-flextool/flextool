@@ -28,6 +28,7 @@ Reload-only fixtures of the loader tests (moved from
 """
 from __future__ import annotations
 
+import functools
 import re
 import shutil
 from pathlib import Path
@@ -56,6 +57,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         item.add_marker(pytest.mark.csv_reload)
         if not named:
             item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def scenario_run(_scenario_run_factory):
+    """These tests read or copy the whole work folder, so every run here keeps its result files."""
+    return functools.partial(_scenario_run_factory, results=True)
+
+
+@pytest.fixture(scope="session")
+def scenario_workdir(scenario_run):
+    return lambda *args: scenario_run(*args).work_folder
 
 
 @pytest.fixture(scope="function")

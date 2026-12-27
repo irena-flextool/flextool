@@ -3,6 +3,7 @@ name: Tests
 # Pull request (and a manual run on a branch): the suite on the latest Linux, six shards; on Windows and macOS the
 # platform set (`--platform-set`, tests/conftest.py): every folder but tests/engine and tests/model, and of those the
 # tests marked `platform`.  Merge to main: the Linux run alone, since a branch is up to date with main before it merges.
+# The runs of a model write their result files only where the test reads them; the nightly run writes them all.
 # LP results on Windows, macOS and an older Python: tests-nightly.yml and tests-weekly.yml.
 
 on:
@@ -88,6 +89,7 @@ jobs:
       python: "3.14"
       shards: "[1, 2, 3, 4, 5, 6]"
       markers: "not nightly_heavy and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      result_files: where_read
 
   windows:
     if: github.event_name != 'push' && !inputs.only
@@ -99,6 +101,7 @@ jobs:
       shards: "[1, 2, 3]"
       markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
       options: --platform-set
+      result_files: where_read
 
   macos:
     if: github.event_name != 'push' && !inputs.only
@@ -110,6 +113,7 @@ jobs:
       shards: "[1, 2]"
       markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
       options: --platform-set
+      result_files: where_read
 
   probe:
     # A manual run with the `only` input: the named tests on one runner (`os`, `python`), each `repeat` times alone

@@ -80,9 +80,9 @@ def test_dump_csvs_stamps_the_folder(base_run, tmp_path: Path) -> None:
     assert stamp["writers"] == ["dump_csvs"]
 
 
-def test_scenario_run_work_folder_is_a_stamped_dump(base_run) -> None:
+def test_scenario_run_work_folder_is_a_stamped_dump(scenario_workdir) -> None:
     """``run_scenario`` snapshots the last provider, so every ``ScenarioRun.work_folder`` carries a stamp."""
-    stamp = read_dump_stamp(base_run.work_folder)
+    stamp = read_dump_stamp(scenario_workdir("base", results=True))
     assert stamp is not None
     _assert_engine_identity(stamp)
     assert stamp["writers"] == ["snapshot_processed_inputs"]

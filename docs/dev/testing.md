@@ -402,6 +402,8 @@ Opt-in switches read by the test suite only (registered with audience `test` in 
 | Variable | Default | Set to | What it does |
 |---|---|---|---|
 | `FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN` | unset | `1` | Rewrite `tests/engine/data/solver_handoff_golden.json` from the current code (`tests/engine/test_solver_handoff_golden.py`; the test then skips). Only when a change to what the solvers are handed is intended. |
+| `FLEXTOOL_TEST_RESULT_FILES` | `where_read` | `all` | Every run of a model writes its result files, not only those whose test reads them (see "Result files" below). The scheduled CI runs set it. |
+| `FLEXTOOL_RESET_SEEDS` | `8` | number | How many random databases `tests/update_flextool/test_reset_defaults.py::test_random_databases` tries. |
 | `FLEXTOOL_TEST_WATCHDOG_DIR` | `<temp>/flextool_test_watchdog` | folder | Where each test process writes its watchdog file (see "Hang watchdog" below). The CI workflows set it under `$RUNNER_TEMP` and upload the folder. |
 | `FLEXTOOL_TEST_SOLVER_OPTION_FILES` | unset | folder | The `*.opt` files of this folder are copied into the session's solver option folder when the suite starts, so every run of the tests takes them (default: none, FlexTool's packaged files). For a diagnostic run, e.g. a `highs.opt` that writes the solver's log and model; the CI probe sets it (see "Probing a test on one CI runner" below). |
 | `FLEXTOOL_TEST_RSS_BUDGET_MB` | `1500` | MB | RSS budget of the input-derivation memory test `tests/spinedb_backend/test_memory_budget.py`, for machines with unrelated memory pressure. |
@@ -507,6 +509,25 @@ The schema and the fixtures are built once per process and copied, which saves
 about 0.4 s per database.  None of the three modules loads the engine when it is
 imported, so tests of workbooks, upgrades and the window can use them.  The strict
 autoscale mode is on for every test (`tests/conftest.py`); a test never sets it.
+
+## Result files
+
+A run writes about 115 files into `output_raw/`, up to a fifth of its time, and
+most tests read the solution in memory. So `run`, `RunCache.get`,
+`scenario_run` and `scenario_workdir` leave them out. A test that reads them
+says so:
+
+```python
+steps, folder, scenario = _RUNS.get(tmp_path_factory, alt=..., values=..., base_chain=..., results=True)
+folder = scenario_workdir("base", results=True)
+```
+
+Without `results=True` the run's folder raises when its `output_raw` is used,
+with the name of the switch, so that no test finds an empty folder and passes.
+A test that calls `run_chain_from_db` itself, and the goldens, always get their
+files. At night CI writes the files of every run
+(`FLEXTOOL_TEST_RESULT_FILES=all`), to see that the writers take every model of
+the tests; the folder still raises. `tests/_support/result_files.py` does it.
 
 ## Adding a new test
 

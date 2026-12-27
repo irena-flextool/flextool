@@ -248,7 +248,7 @@ def test_bad_fee_is_an_error(tmp_path_factory, value, words) -> None:
 def _outputs(tmp_path_factory, alt: str, values: list, chain: list[str] = FLOOR, **kw) -> Path:
     from tests.engine._unit_db import write_run_outputs
 
-    steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, **kw)
+    steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, results=True, **kw)
     return write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
 
 

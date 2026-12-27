@@ -66,8 +66,7 @@ EXPECTED_INVEST = {
 def recourse_run(scenario_run):
     """Cascade run of the recourse fixture under STRICT autoscale (a
     missing registry row would be loud — CLAUDE.md invariant 1)."""
-    return scenario_run("recourse",
-                        db_fixture="stoch_two_period_invest")
+    return scenario_run("recourse", db_fixture="stoch_two_period_invest", results=True)
 
 
 @pytest.fixture(scope="module")

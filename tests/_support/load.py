@@ -38,6 +38,7 @@ from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.preprocess.flex_data import FlexData, load_flextool
 from flextool.engine.solve._orchestration import run_chain_from_db
+from tests._support.result_files import FolderWithoutResults, result_files
 
 __all__ = [
     "ScenarioRun",
@@ -73,7 +74,8 @@ class ScenarioRun:
     """A finished cascade run, kept so tests can rebuild any step's FlexData (see :func:`load_scenario`).
 
     ``work_folder`` is the cascade's ``work_<scenario>`` folder; it also holds the provider snapshot CSVs
-    and a ``tests.sqlite`` copy of the DB (for tests that read those files).  ``load_folder`` is the empty
+    and a ``tests.sqlite`` copy of the DB (for tests that read those files); its result files (``output_raw``) are
+    there only for a run with ``results=True`` (``tests/_support/result_files.py``).  ``load_folder`` is the empty
     folder every :func:`load_scenario` loads from.  ``last_flex_data`` is the FlexData the cascade built
     for its last step (read-only, shared).
     """
@@ -81,7 +83,7 @@ class ScenarioRun:
     scenario: str
     db_fixture: str | None
     db_url: str
-    work_folder: Path
+    work_folder: Path | FolderWithoutResults
     load_folder: Path
     steps: tuple[StepInputs, ...]
     last_flex_data: FlexData | None
@@ -137,6 +139,7 @@ def run_scenario(
     *,
     solver_config_dir: Path,
     db_fixture: str | None = None,
+    results: bool = False,
 ) -> ScenarioRun:
     """Run the cascade for ``scenario`` in ``work_folder`` and keep what :func:`load_scenario` needs.
 
@@ -144,19 +147,21 @@ def run_scenario(
     step's provider), copies the DB to ``work_folder/tests.sqlite``, snapshots the last step's provider
     (the last that is not an engine-added realization solve) to CSVs under ``work_folder`` and creates the empty sibling ``load_<scenario>`` folder.  A step
     without a provider is kept with ``provider=None``; loading it raises (see :func:`load_scenario`).
+    *results*: the run writes its result files, and ``ScenarioRun.work_folder`` gives them.
     """
     work_folder = Path(work_folder)
     work_folder.mkdir(parents=True, exist_ok=True)
     load_folder = work_folder.parent / f"load_{scenario}"
     load_folder.mkdir()
-    steps = run_chain_from_db(
-        input_db_url=db_url,
-        scenario_name=scenario,
-        work_folder=work_folder,
-        solver_config_dir=solver_config_dir,
-        csv_dump=False,
-        keep_solutions=True,
-    )
+    with result_files(results):
+        steps = run_chain_from_db(
+            input_db_url=db_url,
+            scenario_name=scenario,
+            work_folder=work_folder,
+            solver_config_dir=solver_config_dir,
+            csv_dump=False,
+            keep_solutions=True,
+        )
     shutil.copy(sqlite_path_from_url(db_url), work_folder / "tests.sqlite")
     ordered = list(steps.items())
     step_inputs: list[StepInputs] = []
@@ -178,7 +183,7 @@ def run_scenario(
         scenario=scenario,
         db_fixture=db_fixture,
         db_url=db_url,
-        work_folder=work_folder,
+        work_folder=work_folder if results else FolderWithoutResults(work_folder, "results=True"),
         load_folder=load_folder,
         steps=tuple(step_inputs),
         last_flex_data=getattr(last_step, "flex_data", None),

@@ -2,7 +2,8 @@ name: Tests (nightly)
 
 # Every night, on `main`: the whole suite on the latest Linux, the `nightly_heavy` tier included, which runs nowhere
 # else; the suite without that tier and the `dev_tools` tests on the older Python; and on Windows and macOS the set
-# their pull request run has (tests-weekly.yml has the rest).  A scheduled run is skipped when `main` has no new commits
+# their pull request run has (tests-weekly.yml has the rest).  Every run of a model writes its result files, as in the
+# other scheduled runs (`result_files` of test-shards.yml).  A scheduled run is skipped when `main` has no new commits
 # since the last successful one.  A failed run opens or updates one GitHub issue, the next clean run closes it.
 #
 # A branch that changes what only the tier tests (the old migration steps, for example) can run the tier by hand:

@@ -77,7 +77,7 @@ def solved(tmp_path_factory, line: str, values: list, *, entities: list = (), ou
     if any(entity == "co2g" for _cls, entity, *_rest in values):
         names += [["group", "co2g", None], ["group__node", ["co2g", "mkt"], None]]
     steps, work, scenario = _RUNS.get(tmp_path_factory, alt="line_to_market", values=rows, entities=names,
-                                      base_chain=["Base", "lossless_2way"])
+                                      base_chain=["Base", "lossless_2way"], results=out)
     assert all(step.solution.optimal for step in steps.values())
     return steps, write_run_outputs(steps, work, scenario, tmp_path_factory.mktemp("out")) if out else None
 

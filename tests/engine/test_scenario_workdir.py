@@ -11,11 +11,13 @@ The CSV-reload checks (the snapshot loads with a provider-less
 """
 from __future__ import annotations
 
+import pytest
+
+from tests._support import result_files
+
+
 def test_scenario_workdir_smoke_base(scenario_workdir):
     work = scenario_workdir("base")
-    assert work.exists()
-    assert work.is_dir()
-
     input_dir = work / "input"
     solve_data_dir = work / "solve_data"
     assert input_dir.is_dir(), f"missing {input_dir}"
@@ -37,8 +39,10 @@ def test_scenario_workdir_smoke_base(scenario_workdir):
 
 
 def test_scenario_workdir_cached(scenario_workdir):
-    work_a = scenario_workdir("base")
-    work_b = scenario_workdir("base")
-    assert work_a is work_b, "factory must return the same Path on cache hit"
+    assert scenario_workdir("base") is scenario_workdir("base")
 
 
+def test_the_result_files_are_there_when_the_test_asks_for_them(scenario_workdir):
+    with pytest.raises(result_files.ResultFilesNotAskedFor, match="results=True"):
+        scenario_workdir("base") / "output_raw"
+    assert list((scenario_workdir("base", results=True) / "output_raw").glob("v_flow__*.parquet"))

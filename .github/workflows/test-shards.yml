@@ -35,6 +35,12 @@ on:
         description: "More pytest options, e.g. --platform-set (tests/conftest.py)"
         type: string
         default: ""
+      result_files:
+        description: >-
+          The runs that write their result files (tests/_support/result_files.py): `all`, or `where_read`, only those
+          whose test reads them
+        type: string
+        default: all
 
 permissions:
   contents: read
@@ -78,6 +84,7 @@ jobs:
           # gap-free (see docs/dev/architecture.md "Numerical scaling →
           # Layer 2").
           FLEXTOOL_AUTOSCALE_STRICT: "1"
+          FLEXTOOL_TEST_RESULT_FILES: ${{ inputs.result_files }}
           # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
           FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
         # The command-line -n overrides the addopts `-n auto`.

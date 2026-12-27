@@ -410,6 +410,9 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("_RJEM_MALLOC_CONF", "jemalloc settings of polars' allocator; FlexTool sets page decay"),
         # --- test suite -----------------------------------------------------------------------------------
         _test("FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN", "1 rewrites the solver hand-off golden record"),
+        _test("FLEXTOOL_TEST_RESULT_FILES", "all: every run of a model in the tests writes its result files (default "
+              "where_read: only those whose test reads them)"),
+        _test("FLEXTOOL_RESET_SEEDS", "number of random databases in the tests of flextool-reset-defaults (8)"),
         _test("FLEXTOOL_TEST_WATCHDOG_DIR", "folder of the test workers' watchdog files (default <temp>/"
               "flextool_test_watchdog)"),
         _test("FLEXTOOL_TEST_SOLVER_OPTION_FILES", "folder whose *.opt files the session's solver option folder "

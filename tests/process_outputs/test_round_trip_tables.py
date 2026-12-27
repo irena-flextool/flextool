@@ -41,7 +41,7 @@ def _free_runs():
 def _outputs(tmp_path_factory, name: str, base, part, extra_entities=(), extra_values=()):
     if name not in _OUT:
         steps, wf, scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1] + list(extra_values),
-                                    base_chain=["init"], entities=base[0] + part[0] + list(extra_entities))
+                                    base_chain=["init"], entities=base[0] + part[0] + list(extra_entities), results=True)
         out = tmp_path_factory.mktemp(f"{name}_out")
         url = "sqlite:///" + (out / "results.sqlite").as_posix()
         _OUT[name] = write_run_outputs(steps, wf, scen, out, write_methods=("parquet", "spinedb"),
@@ -245,7 +245,7 @@ def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> 
     base = _base(steps=1, inflow=[-10.0], cheap_avail=[1.0], peak=False)
     part = _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5)
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="rt_one_step", values=base[1] + part[1], base_chain=["init"],
-                                entities=base[0] + part[0])
+                                entities=base[0] + part[0], results=True)
     solved = tmp_path_factory.mktemp("rt_one_step_csv")
     parquet = write_run_outputs(steps, wf, scen, solved, write_methods=("parquet", "csv"))
     solved_csv = next(solved.rglob("output_csv")) / scen

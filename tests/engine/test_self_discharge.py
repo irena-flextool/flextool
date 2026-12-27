@@ -321,7 +321,8 @@ def test_rp_block_start_weighted(tmp_path_factory):
 
 def _run_wf(tmp_path_factory, alt: str, values: list, *, entities=None, chain=CHAIN):
     """``(steps, work folder, scenario)``; the work folder is shared with every test of the same model: read only."""
-    run_steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
+    run_steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities,
+                                    results=True)
     steps = list(run_steps.values())
     assert steps and all(s.solution is not None and s.solution.optimal for s in steps)
     return steps, wf, scen

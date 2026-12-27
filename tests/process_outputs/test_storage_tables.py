@@ -48,7 +48,7 @@ def outputs(tmp_path_factory):
     """``(parquet folder, results.sqlite url)`` of the run, written once."""
     if not _OUT:
         steps, wf, scen = _RUNS.get(tmp_path_factory, alt="store_names", values=VALUES, base_chain=["init"],
-                                    entities=ENTITIES)
+                                    entities=ENTITIES, results=True)
         out = tmp_path_factory.mktemp("store_names_out")
         url = "sqlite:///" + (out / "results.sqlite").as_posix()
         _OUT["parquet"] = write_run_outputs(steps, wf, scen, out, write_methods=("parquet", "spinedb"),

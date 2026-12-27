@@ -95,16 +95,17 @@ def _rolling(horizon: float, jump: float) -> list:
 
 
 def _steps(tmp_path_factory, alt: str, values: list, entities: list, *, base_chain=("init",),
-           fixture_json=None) -> tuple[dict, Path, str]:
+           fixture_json=None, results: bool = False) -> tuple[dict, Path, str]:
     kwargs = {} if fixture_json is None else {"fixture_json": fixture_json}
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=list(base_chain),
-                                entities=entities, **kwargs)
+                                entities=entities, results=results, **kwargs)
     assert steps and all(st.solution is not None for st in steps.values())
     return steps, wf, scen
 
 
 def _step(tmp_path_factory, alt: str, values: list, entities: list):
-    steps, _wf, _scen = _steps(tmp_path_factory, alt, values, entities)
+    # With the result files: ``_table`` reads those of the same runs.
+    steps, _wf, _scen = _steps(tmp_path_factory, alt, values, entities, results=True)
     assert len(steps) == 1, list(steps)
     return next(iter(steps.values()))
 
@@ -117,7 +118,7 @@ def _table(tmp_path_factory, alt: str, values: list, entities: list, name: str):
     the default output settings into a folder of its own (the cached work folder is only read)."""
     from flextool.lean_parquet import read_lean_parquet
 
-    steps, wf, scen = _steps(tmp_path_factory, alt, values, entities)
+    steps, wf, scen = _steps(tmp_path_factory, alt, values, entities, results=True)
     if alt not in _TABLES:
         _TABLES[alt] = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
     df = read_lean_parquet(_TABLES[alt] / f"{name}.parquet")
@@ -179,7 +180,7 @@ def test_results_database_has_the_start_up_energy(tmp_path_factory) -> None:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
 
-    steps, wf, scen = _steps(tmp_path_factory, "su_oil", _values(), _entities())
+    steps, wf, scen = _steps(tmp_path_factory, "su_oil", _values(), _entities(), results=True)
     out = tmp_path_factory.mktemp("su_oil_results_db")
     db_url = f"sqlite:///{out / 'results.sqlite'}"
     last = list(steps.values())[-1]

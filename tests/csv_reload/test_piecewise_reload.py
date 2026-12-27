@@ -32,7 +32,7 @@ def test_reload_without_database_refuses_piecewise_units(tmp_path_factory, tmp_p
     from it at the load boundary): the reader-less reload names the unit."""
     c = CASES["direct_linear"]
     steps, wf, _ = _RUNS.get(tmp_path_factory, alt="t1_direct_linear_pw", values=_twin_values(c, "pw"),
-                             base_chain=c["chain"], fixture_json=TESTS_JSON)
+                             base_chain=c["chain"], fixture_json=TESTS_JSON, results=True)
     work = tmp_path / "work"
     shutil.copytree(wf, work)  # the cached run's folder is shared: snapshot into a copy
     last = list(steps.values())[-1]

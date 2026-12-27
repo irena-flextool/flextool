@@ -399,13 +399,13 @@ def stoch_wf(scenario_workdir):
     """The ``stoch`` scenario workdir (cascade incl. HiGHS), built
     under ``FLEXTOOL_AUTOSCALE_STRICT=1`` — cached per (scenario,
     db_fixture) by the session-scoped factory."""
-    return scenario_workdir("stoch", db_fixture="stoch_two_period")
+    return scenario_workdir("stoch", db_fixture="stoch_two_period", results=True)      # the readers take a whole folder
 
 
 @pytest.fixture(scope="module")
 def det_wf(scenario_workdir):
     """A deterministic workdir on the same fixture (no fan rows)."""
-    return scenario_workdir("det", db_fixture="stoch_two_period")
+    return scenario_workdir("det", db_fixture="stoch_two_period", results=True)
 
 
 def _reader(wf: Path):

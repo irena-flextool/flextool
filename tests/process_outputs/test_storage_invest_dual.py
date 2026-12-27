@@ -45,7 +45,7 @@ def _solve(tmp_path_factory, name: str, part, outputs: bool = False):
     """``(objective in CUR (``v_obj``), the storage's dual in p2020 or None)``."""
     base = _base(**BASE)
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1], base_chain=["init"],
-                                entities=base[0] + part[0])
+                                entities=base[0] + part[0], results=True)
     (path,) = (wf / "output_raw").glob("v_obj__*.parquet")
     objective = float(read_lean_parquet(path).iloc[0, 0])
     if not outputs:

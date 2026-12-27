@@ -122,7 +122,7 @@ def _outputs(run, scenario: str):
 
 @pytest.fixture(scope="module", params=["midhorizon", "midhorizon_realized"])
 def midhorizon_run(request, scenario_run):
-    return request.param, scenario_run(request.param, db_fixture=DB_FIXTURE)
+    return request.param, scenario_run(request.param, db_fixture=DB_FIXTURE, results=True)
 
 
 @pytest.fixture(scope="module")

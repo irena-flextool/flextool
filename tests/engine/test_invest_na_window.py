@@ -59,12 +59,12 @@ def _strict(scenario_run, name):
 
 @pytest.fixture(scope="module")
 def na_window_run(scenario_run):
-    return _strict(scenario_run, "hedge_na_window")
+    return scenario_run("hedge_na_window", db_fixture="stoch_two_period_hedge", results=True)
 
 
 @pytest.fixture(scope="module")
 def na_ws_run(scenario_run):
-    return scenario_run("hedge_ws", db_fixture="stoch_two_period_hedge")
+    return scenario_run("hedge_ws", db_fixture="stoch_two_period_hedge", results=True)
 
 
 @pytest.fixture(scope="module")

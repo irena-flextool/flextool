@@ -67,7 +67,7 @@ FREE_OPS_COST = 60.3 * OPS_SCALE
 
 
 def _strict_run(scenario_run, name):
-    return scenario_run(name, db_fixture="stoch_two_period_free_ops")
+    return scenario_run(name, db_fixture="stoch_two_period_free_ops", results=True)
 
 
 @pytest.fixture(scope="module")

@@ -400,7 +400,7 @@ def test_fee_results_and_cost_line(tmp_path_factory) -> None:
 
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="pf_curt5",
                                 values=[_fee("unit__node__profile", WIND_LINK, "below", b64(5.0))],
-                                base_chain=BASE)
+                                base_chain=BASE, results=True)
     pq = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp("pf_curt5_out"))
     dt = pl.read_parquet(pq / "profile_fee_dt_eefstp.parquet")
     dev = [c for c in dt.columns if "'deviation'" in c]
@@ -414,7 +414,8 @@ def test_fee_results_and_cost_line(tmp_path_factory) -> None:
     assert costs[line].to_list() == pytest.approx([5.0 * c for c in curtailed], rel=1e-7)
     assert (pq / "profile_fee_d_eefstp.parquet").exists()
 
-    plain_steps, plain_wf, plain_scen = _RUNS.get(tmp_path_factory, alt="pf_free", values=[], base_chain=BASE)
+    plain_steps, plain_wf, plain_scen = _RUNS.get(tmp_path_factory, alt="pf_free", values=[], base_chain=BASE,
+                                                  results=True)
     plain = write_run_outputs(plain_steps, plain_wf, plain_scen, tmp_path_factory.mktemp("pf_free_out"))
     assert not (plain / "profile_fee_dt_eefstp.parquet").exists()
     assert not [c for c in pl.read_parquet(plain / "costs_dt_p.parquet").columns if "profile fee" in c]

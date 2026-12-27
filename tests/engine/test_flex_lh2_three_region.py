@@ -37,7 +37,7 @@ def test_coarse_node_dual_broadcast(scenario_run):
     import numpy as np
     import pandas as pd
 
-    run = scenario_run("lh2_three_region", db_fixture="lh2")
+    run = scenario_run("lh2_three_region", db_fixture="lh2", results=True)
     work = run.work_folder
     data = load_scenario(run)
     pb = Problem()

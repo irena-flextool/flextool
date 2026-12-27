@@ -586,7 +586,7 @@ def test_outputs_equal_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
         if kind == "coarse":
             # The coarse run is test_hand_built_coarse_unit_commitment's (min_uptime 30): read only.
             steps, folders[kind], _scen = _RUNS.get(tmp_path_factory, alt=alt, values=_hand_uc_values(30.0),
-                                                    base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES)
+                                                    base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES, results=True)
         else:
             _tied_fine(monkeypatch)
             url, scen = make_db(tmp_path_factory, alt=alt, values=_hand_uc_values(30.0), base_chain=_HAND_CHAIN,
@@ -1040,7 +1040,7 @@ def test_reserve_outputs_equal_tied_fine_model(tmp_path_factory, monkeypatch) ->
         if kind == "coarse":
             # The coarse run is test_hand_built_coarse_reserve's (no ramp): read only.
             steps, folders[kind], _scen = _RUNS.get(tmp_path_factory, alt=f"co_res_out_{kind}",
-                                                    **_hand_res_model(False))
+                                                    **_hand_res_model(False), results=True)
         else:
             _tied_fine(monkeypatch)
             url, scen = _hand_res_db(tmp_path_factory, f"co_res_out_{kind}", False)

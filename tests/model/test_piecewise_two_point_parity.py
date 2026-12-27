@@ -279,9 +279,9 @@ def test_written_outputs_are_those_of_min_load_efficiency(tmp_path_factory, case
     (the reported input of a direct unit adds the section on the units online, process_min_load_eff)."""
     c = CASES[case]
     _, wa, _ = _RUNS.get(tmp_path_factory, alt=f"t1_{case}_mle", values=_twin_values(c, "mle"),
-                         base_chain=c["chain"], fixture_json=TESTS_JSON)
+                         base_chain=c["chain"], fixture_json=TESTS_JSON, results=True)
     _, wb, _ = _RUNS.get(tmp_path_factory, alt=f"t1_{case}_pw", values=_twin_values(c, "pw"),
-                         base_chain=c["chain"], fixture_json=TESTS_JSON)
+                         base_chain=c["chain"], fixture_json=TESTS_JSON, results=True)
     fa = {p.relative_to(wa): p for p in wa.rglob("*.parquet")}
     fb = {p.relative_to(wb): p for p in wb.rglob("*.parquet")}
     assert fa and set(fa) == set(fb), sorted(map(str, set(fa) ^ set(fb)))

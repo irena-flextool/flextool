@@ -16,6 +16,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests._support.result_files import FolderWithoutResults, result_files
 from tests.db_utils import b64, new_db
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -108,11 +109,14 @@ def make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
 
 
 def run(tmp_path_factory, url: str, scenario: str) -> dict:
+    """The solved steps of *scenario*, for tests of the solution in memory: the run writes no result files
+    (``tests/_support/result_files.py``).  :class:`RunCache` gives the work folder too."""
     from flextool.engine import run_chain_from_db
 
-    steps = run_chain_from_db(
-        url, scenario, work_folder=tmp_path_factory.mktemp(f"{scenario}_w"),
-        keep_solutions=True)
+    with result_files(False):
+        steps = run_chain_from_db(
+            url, scenario, work_folder=tmp_path_factory.mktemp(f"{scenario}_w"),
+            keep_solutions=True)
     assert steps, "run_chain_from_db produced no orchestration steps"
     for step in steps.values():
         assert step.solution is not None, "solve produced no solution"
@@ -133,24 +137,31 @@ class RunCache:
     _all: "weakref.WeakSet[RunCache]" = weakref.WeakSet()
 
     def __init__(self) -> None:
-        self._runs: dict[str, tuple[dict, Path, str]] = {}
+        self._runs: dict[tuple[str, bool], tuple[dict, Path, str]] = {}
         self._all.add(self)
 
     def get(self, tmp_path_factory: pytest.TempPathFactory, *, alt: str, values: list, base_chain: list[str],
-            entities: list | None = None, fixture_json: Path = BASE_FIXTURE_JSON,
-            **run_kwargs) -> tuple[dict, Path, str]:
-        """``(steps, work_folder, scenario)`` of the model, solved on first use (``keep_solutions=True``)."""
+            entities: list | None = None, fixture_json: Path = BASE_FIXTURE_JSON, results: bool = False,
+            **run_kwargs) -> tuple[dict, Path | FolderWithoutResults, str]:
+        """``(steps, work_folder, scenario)`` of the model, solved on first use (``keep_solutions=True``).
+
+        *results*: the test reads the result files (``work_folder / "output_raw"``, :func:`write_run_outputs`).
+        Without it they are not written, and the folder raises when they are read
+        (``tests/_support/result_files.py``)."""
         from flextool.engine import run_chain_from_db
 
-        key = json.dumps([str(fixture_json), list(base_chain), values, entities, sorted(run_kwargs.items())],
-                         default=str)
+        model = json.dumps([str(fixture_json), list(base_chain), values, entities, sorted(run_kwargs.items())],
+                           default=str)
+        key = (model, results or (model, True) in self._runs)       # a run with its files serves both
         if key not in self._runs:
             url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=base_chain,
                                 entities=entities, fixture_json=fixture_json)
             wf = tmp_path_factory.mktemp(f"{alt}_w")
-            steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True, **run_kwargs)
+            with result_files(results):
+                steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True, **run_kwargs)
             self._runs[key] = (steps, wf, scen)
-        return self._runs[key]
+        steps, wf, scen = self._runs[key]
+        return steps, wf if results else FolderWithoutResults(wf, "RunCache.get(..., results=True)"), scen
 
     def clear(self) -> None:
         self._runs.clear()

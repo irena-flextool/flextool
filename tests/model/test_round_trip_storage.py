@@ -398,7 +398,7 @@ def test_r6_cost_table_equals_the_objective_term(tmp_path_factory, method) -> No
     values = _base(**R1_BASE)[1] + _round_trip(number_of_existing_storages=1.0, **R1_SIZES, other_operational_cost=2.0,
                                                other_operational_cost_method=method)[1]
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt=f"r6_{method}", values=values, base_chain=["init"],
-                                entities=entities)
+                                entities=entities, results=True)
     folder = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"r6_{method}_out"))
     table = read_lean_parquet(folder / "costs_dt_p.parquet")
     column = [c for c in table.columns if (c[-1] if isinstance(c, tuple) else c) == "other operational"]

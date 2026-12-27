@@ -71,7 +71,7 @@ def _table(tmp_path_factory, name: str):
     from flextool.lean_parquet import read_lean_parquet
 
     steps, wf, scen = _RUNS.get(tmp_path_factory, alt="group_co2", values=VALUES, base_chain=["init"],
-                                entities=ENTITIES)
+                                entities=ENTITIES, results=True)
     assert steps and all(st.solution is not None for st in steps.values())
     if "dir" not in _OUT:
         _OUT["dir"] = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp("group_co2_out"))

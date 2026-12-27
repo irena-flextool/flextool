@@ -60,7 +60,7 @@ _RUNS = RunCache()
 
 def _shared_run(tmp_path_factory, alt, chain):
     """``_run`` of an unpatched model with no overrides, shared within the module (read only)."""
-    steps, wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=[], base_chain=list(chain))
+    steps, wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=[], base_chain=list(chain), results=True)
     assert steps and all(s.solution is not None for s in steps.values())
     return steps, wf
 

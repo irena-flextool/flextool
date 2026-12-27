@@ -32,7 +32,7 @@ def _bundle(workdir_path: Path):
     """``load_block_bundle`` on the block CSVs of a solved workdir's ``solve_data/``, put into a
     provider (the loader reads only the provider it is given)."""
     provider = provider_from_csv_dirs(solve_data_dir=workdir_path / "solve_data", names=_BLOCK_CSV_STEMS)
-    return load_block_bundle(workdir_path, provider=provider)
+    return load_block_bundle(None, provider=provider)
 
 
 # ---------------------------------------------------------------------------

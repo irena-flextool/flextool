@@ -59,7 +59,7 @@ def _copy_fixture(tmp_path: Path, scenario_workdir) -> Path:
     """Copy a fresh cascade-produced ``work_base`` into ``tmp_path`` so
     the test isolates the manifest.json write from the session-cached
     fixture (and from any prior test that wrote its own manifest)."""
-    src = scenario_workdir("base")
+    src = scenario_workdir("base", results=True)
     dst = tmp_path / "work_base"
     shutil.copytree(src, dst)
     return dst

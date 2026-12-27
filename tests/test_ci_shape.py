@@ -17,6 +17,8 @@ from typing import NamedTuple
 import pytest
 import yaml
 
+from tests._support import result_files
+
 pytestmark = pytest.mark.dev_tools
 
 REPO = Path(__file__).resolve().parent.parent
@@ -40,6 +42,7 @@ class Cell(NamedTuple):
     shards: int
     markers: frozenset[str]
     options: str = ""
+    result_files: str = "all"       # FLEXTOOL_TEST_RESULT_FILES
 
 
 def _markers(*terms: str) -> frozenset[str]:
@@ -51,21 +54,23 @@ PULL_REQUEST = _markers("not nightly_heavy")
 OTHER_CELLS = _markers("not nightly_heavy", "not dev_tools")
 NIGHTLY_TIER = _markers("nightly_heavy")
 
-LINUX = Cell("ubuntu-latest", "3.14", 6, PULL_REQUEST)
+NIGHTLY = Cell("ubuntu-latest", "3.14", 6, ALL)
+LINUX = Cell("ubuntu-latest", "3.14", 6, PULL_REQUEST, result_files="where_read")
 PLATFORMS = {
     Cell("windows-latest", "3.14", 3, OTHER_CELLS, "--platform-set"),
     Cell("macos-15", "3.14", 2, OTHER_CELLS, "--platform-set"),
 }
+ON_A_PULL_REQUEST = {LINUX, *(cell._replace(result_files="where_read") for cell in PLATFORMS)}
 
 #: ``(workflow file, event, manual inputs)`` -> its cells.
 SHAPE = {
-    ("tests.yml", "pull_request", ()): {LINUX, *PLATFORMS},
-    ("tests.yml", "workflow_dispatch", ()): {LINUX, *PLATFORMS},
+    ("tests.yml", "pull_request", ()): ON_A_PULL_REQUEST,
+    ("tests.yml", "workflow_dispatch", ()): ON_A_PULL_REQUEST,
     ("tests.yml", "workflow_dispatch", ("only",)): set(),
     ("tests.yml", "push", ()): {LINUX},
     ("tests-nightly.yml", "schedule", ()): {
-        LINUX._replace(markers=ALL), Cell("ubuntu-latest", "3.13", 4, OTHER_CELLS), *PLATFORMS},
-    ("tests-nightly.yml", "workflow_dispatch", ("tier_only",)): {LINUX._replace(shards=1, markers=NIGHTLY_TIER)},
+        NIGHTLY, Cell("ubuntu-latest", "3.13", 4, OTHER_CELLS), *PLATFORMS},
+    ("tests-nightly.yml", "workflow_dispatch", ("tier_only",)): {NIGHTLY._replace(shards=1, markers=NIGHTLY_TIER)},
     ("tests-weekly.yml", "schedule", ()): {
         Cell("windows-latest", "3.14", 4, OTHER_CELLS), Cell("macos-15", "3.14", 4, OTHER_CELLS)},
     ("tests-old-python.yml", "schedule", ()): {
@@ -167,6 +172,7 @@ def _cells(name: str, event: str, inputs: tuple[str, ...] = ()) -> list[Cell]:
     """The cells that the workflow file *name* runs for *event*."""
     workflow = _workflow(name)
     assert event in workflow["on"], f"{name} does not run for {event}"
+    default = _workflow("test-shards.yml")["on"]["workflow_call"]["inputs"]["result_files"]["default"]
     out = []
     for job in workflow["jobs"].values():
         if job.get("uses") != SHARDS_WORKFLOW or not _holds(job.get("if", "true"), event, inputs):
@@ -179,7 +185,7 @@ def _cells(name: str, event: str, inputs: tuple[str, ...] = ()) -> list[Cell]:
             shards = json.loads(given["shards"])
             assert shards == list(range(1, len(shards) + 1)), f"{name}: shards {shards} are not 1..N"
             out.append(Cell(given["os"], given["python"], len(shards), frozenset(given["markers"].split(" and ")),
-                            given.get("options", "")))
+                            given.get("options", ""), given.get("result_files", default)))
     return out
 
 
@@ -220,6 +226,10 @@ def test_a_sharded_run_takes_the_whole_folder_and_only_the_given_filters():
         "python", ".github/scripts/peak_mem.py", "pytest", "tests/", "-v", "--tb=short", "-n", "logical",
         "--shard", *"${{ matrix.shard }}/${{ strategy.job-total }}".split(),
         "-m", *'"${{ inputs.markers }}"'.split(), *"${{ inputs.options }}".split()]
+    [step] = [s for s in job["steps"] if s.get("name") == "Run tests"]
+    assert step["env"][result_files.ENV] == "${{ inputs.result_files }}"
+    assert {cell.result_files for cells in SHAPE.values() for cell in cells} == {
+        result_files.ALL, result_files.WHERE_READ}
 
 
 def test_only_the_shards_and_the_canary_run_the_whole_suite():

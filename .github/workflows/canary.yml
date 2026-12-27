@@ -28,6 +28,8 @@ concurrency:
 env:
   FLEXTOOL_THREADS: "1"
   POLARS_MAX_THREADS: "1"
+  # Every run of a model writes its result files, also where the test does not read them.
+  FLEXTOOL_TEST_RESULT_FILES: all
 
 jobs:
   canary:

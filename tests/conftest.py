@@ -518,13 +518,13 @@ def test_solver_config_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="session")
 def _scenario_run_factory(fixture_db, test_solver_config_dir, tmp_path_factory):
     """Session cache behind ``scenario_run`` and ``scenario_workdir``: one cascade per
-    ``(scenario, db_fixture)``, kept as a :class:`tests._support.load.ScenarioRun`."""
+    ``(scenario, db_fixture, results)``, kept as a :class:`tests._support.load.ScenarioRun`."""
     from tests._support.load import run_scenario
 
     cache: dict = {}
 
-    def factory(scenario_name: str, db_fixture: str = "main"):
-        key = (scenario_name, db_fixture)
+    def factory(scenario_name: str, db_fixture: str = "main", *, results: bool = False):
+        key = (scenario_name, db_fixture, results)
         if key in cache:
             return cache[key]
         # The work folder keeps its exact ``work_<scenario>`` name (the reload
@@ -535,7 +535,7 @@ def _scenario_run_factory(fixture_db, test_solver_config_dir, tmp_path_factory):
         parent = tmp_path_factory.mktemp(f"_root_{scenario_name}_{db_fixture}")
         run = run_scenario(
             fixture_db(db_fixture), scenario_name, parent / f"work_{scenario_name}",
-            solver_config_dir=test_solver_config_dir, db_fixture=db_fixture,
+            solver_config_dir=test_solver_config_dir, db_fixture=db_fixture, results=results,
         )
         cache[key] = run
         return run
@@ -545,9 +545,9 @@ def _scenario_run_factory(fixture_db, test_solver_config_dir, tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def scenario_run(_scenario_run_factory):
-    """Factory: ``scenario_run(scenario, db_fixture="main") -> ScenarioRun``.
+    """Factory: ``scenario_run(scenario, db_fixture="main", results=False) -> ScenarioRun``.
 
-    Runs the full cascade once per ``(scenario, db_fixture)`` per session
+    Runs the full cascade once per set of arguments per session
     (shared with ``scenario_workdir``) and returns the
     :class:`tests._support.load.ScenarioRun`: every step's post-solve
     provider, the handoff each step consumed, the objectives and the last
@@ -562,23 +562,24 @@ def scenario_run(_scenario_run_factory):
     test in the session: never mutate them (``clone_provider`` first).
 
     ``db_fixture`` selects the JSON fixture backing the DB; valid values are
-    the names of :data:`_FIXTURE_DATABASES`.
+    the names of :data:`_FIXTURE_DATABASES`.  ``results=True``: the test reads the
+    result files; without it none are written and ``run.work_folder / "output_raw"``
+    raises (``tests/_support/result_files.py``).
     """
     return _scenario_run_factory
 
 
 @pytest.fixture(scope="session")
 def scenario_workdir(_scenario_run_factory):
-    """Factory: ``scenario_workdir(scenario, db_fixture="main") -> Path``.
+    """Factory: ``scenario_workdir(scenario, db_fixture="main", results=False) -> Path``.
 
     Returns the ``work_<scenario>`` folder of the cached
-    :class:`tests._support.load.ScenarioRun` (see ``scenario_run``; one
-    cascade per ``(scenario, db_fixture)`` per session, so calling it twice
-    returns the same ``Path``).  The folder holds the cascade's own outputs
-    (``output_raw/`` …), a CSV snapshot of the last sub-solve's
-    :class:`FlexDataProvider` under ``input/`` + ``solve_data/`` (for tests
-    that read those files) and a ``tests.sqlite`` copy of the DB the cascade
-    ran on.
+    :class:`tests._support.load.ScenarioRun` (see ``scenario_run``; the same
+    arguments give the same folder).  The folder holds a CSV snapshot of the
+    last sub-solve's :class:`FlexDataProvider` under ``input/`` +
+    ``solve_data/`` (for tests that read those files), a ``tests.sqlite`` copy
+    of the DB the cascade ran on and, with ``results=True`` only, the result
+    files (``output_raw/``).
 
     The cascade runs with ``csv_dump=False`` and ``keep_solutions=True``
     (``keep_solutions`` keeps every step's provider for ``load_scenario``).
@@ -588,8 +589,8 @@ def scenario_workdir(_scenario_run_factory):
     the step's provider + a DB reader).  ``load_flextool(work)`` alone raises,
     and the loader never reads the snapshot CSVs.
     """
-    def factory(scenario_name: str, db_fixture: str = "main") -> Path:
-        return _scenario_run_factory(scenario_name, db_fixture).work_folder
+    def factory(scenario_name: str, db_fixture: str = "main", *, results: bool = False):
+        return _scenario_run_factory(scenario_name, db_fixture, results=results).work_folder
 
     return factory
 

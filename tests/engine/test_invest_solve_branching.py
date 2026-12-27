@@ -39,7 +39,7 @@ def _objective(run) -> float:
 @pytest.mark.solver
 @pytest.mark.parametrize("scenario", list(EXPECTED))
 def test_objective_by_hand(scenario_run, scenario) -> None:
-    run = scenario_run(scenario, db_fixture="stoch_two_period_invest")
+    run = scenario_run(scenario, db_fixture="stoch_two_period_invest", results=True)
     assert _objective(run) == pytest.approx(EXPECTED[scenario], rel=1e-9)
 
 
@@ -48,7 +48,7 @@ def test_after_reveal_reports_the_shared_p2035_investment(scenario_run) -> None:
     """T5: the reported investment of a realized period is the label's own ``v_invest`` (0: the decision is on the
     branch copies) plus the branch-weighted ``v_invest_fan`` (``calc_costs._with_fan``).  The tied copies hold 80 each,
     weighted 0.25 + 0.75: p2035 reports 80 MW.  p2040 is per forecast and not realized: no row."""
-    run = scenario_run("after_reveal", db_fixture="stoch_two_period_invest")
+    run = scenario_run("after_reveal", db_fixture="stoch_two_period_invest", results=True)
     raw = run.work_folder / "output_raw"
     got: dict[str, float] = {}
     for name in ("v_invest", "v_invest_fan"):
@@ -60,7 +60,7 @@ def test_after_reveal_reports_the_shared_p2035_investment(scenario_run) -> None:
 @pytest.mark.solver
 def test_operations_only_reports_both_shared_investments(scenario_run) -> None:
     """T4: every investment is one plan and both periods are realized: p2035 80, p2040 40 MW."""
-    run = scenario_run("operations_only", db_fixture="stoch_two_period_invest")
+    run = scenario_run("operations_only", db_fixture="stoch_two_period_invest", results=True)
     inv = pl.read_parquet(run.work_folder / "output_raw" / f"v_invest__{SOLVE}.parquet")
     got = {r["period"]: round(float(r["peaker"]), 6) for r in inv.iter_rows(named=True)}
     assert got == {"p2035": 80.0, "p2040": 40.0}
