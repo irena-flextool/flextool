@@ -64,6 +64,18 @@ def test_space_toggles_the_selected_available_scenarios_from_another_widget(main
     assert _checked(main) == ["s1", "s3"]
 
 
+def test_ctrl_a_selects_the_rows_of_the_list_it_is_pressed_in(main):
+    """Ctrl+A in Executed scenarios selects its rows, not those of Available scenarios as A does; Ctrl+E ticks
+    nothing."""
+    for name in ("done", "too"):
+        main.executed_tree.insert("", "end", iid=name, values=(CHECK_OFF, 1, name, "", ""))
+    key(main.executed_tree, "<Control-Key-a>")
+    assert main.executed_tree.selection() == ("done", "too")
+    assert main.available_tree.selection() == ()
+    key(main.executed_tree, "<Control-Key-e>")
+    assert [main.executed_tree.set(iid, "check") for iid in ("done", "too")] == [CHECK_OFF, CHECK_OFF]
+
+
 def test_a_focused_button_keeps_its_space(main):
     pressed: list[str] = []
     main.select_all_btn.configure(command=lambda: pressed.append("pressed"))

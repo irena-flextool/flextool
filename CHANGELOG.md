@@ -423,6 +423,9 @@ changes in the results, see the first two sections below.
     area.
   - After a font size change the main window grows to the size its widgets need, up to the screen, so no button or
     name is cut (before: at 12 pt the run button was cut until the window was maximised).
+  - **Ctrl-A** in a list of the main window selects that list's rows.  Before, it did what **A** does: it selected
+    the available scenarios, so a press in Executed scenarios moved the focus away.  Ctrl-E, Ctrl-V and Ctrl-X no longer
+    act as **E**, **V** and **X**.
   - The Update dialog: after a check that could not tell (offline, or no answer), **Update** is off and the status
     says it stays off until a check finds a newer version.  Before, a failed check turned **Update** on.
   - The number fields of the Execution jobs window (Memory budget/job, Min free RAM, Allow swap, Max. parallel

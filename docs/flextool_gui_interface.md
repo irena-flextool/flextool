@@ -173,6 +173,7 @@ The keys below work wherever the focus is in the main window, except while you t
 | --- | --- |
 | V | Focus the Available scenarios list |
 | A | Select all rows (and focus the list) |
+| Ctrl-A | Select all rows of the list that has the focus (each of the three lists) |
 | Space | Check / uncheck the selected rows |
 | Alt-C | Same as Space |
 | F9 | Add the checked scenarios to the execution list |

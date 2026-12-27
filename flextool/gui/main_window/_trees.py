@@ -19,6 +19,10 @@ from flextool.gui.check_tree import CHECK_ON
 _TEXT_ENTRY_CLASSES = frozenset({"Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox", "Text"})
 
 
+#: The bit of ``event.state`` that says Ctrl is held, on every system.
+_CONTROL_HELD = 0x0004
+
+
 def _is_text_entry(widget: tk.Misc) -> bool:
     """Whether *widget* types the keys it gets, so the main window's single-key shortcuts must leave them."""
     cls = widget.winfo_class()
@@ -179,7 +183,10 @@ class TreesMixin:
     def _on_main_window_key(self, event: tk.Event, action: Callable[[], None]) -> str | None:  # type: ignore[type-arg]
         """Run *action* for a single-key shortcut pressed anywhere in the main window, unless the key belongs to
         the focused widget: a text entry types every key, and a widget whose class binds space (a button, check
-        button, radio button or menu button presses itself; a check list checks its own rows) keeps space."""
+        button, radio button or menu button presses itself; a check list checks its own rows) keeps space.  With Ctrl
+        held it is another key (Tk gives ``<Key-a>`` Ctrl+A too): Ctrl+A selects all in the focused list."""
+        if isinstance(event.state, int) and event.state & _CONTROL_HELD:
+            return None
         widget = event.widget
         if not isinstance(widget, tk.Misc) or _is_text_entry(widget):
             return None
