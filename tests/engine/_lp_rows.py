@@ -62,6 +62,43 @@ def assert_same_lp(a, b) -> None:
         assert list(getattr(a, field)) == list(getattr(b, field)), f"{field} differs"
 
 
+def part_of_lp(model, suffix: str) -> tuple[dict, dict, dict]:
+    """The part of an LP (:func:`lp_by_name`, or a step / FlexData / Problem) that belongs to the entities whose names end
+    with *suffix*, written ``*``: ``({column: {row: coefficient}}, {column: (lower, upper, cost)}, {row: (lower, upper)})``.
+
+    Two entities, or systems of entities, that stand side by side in one model are the same model when their parts are
+    equal: ``part_of_lp(step, "_a") == part_of_lp(step, "_b")``."""
+    rows, cols = model if isinstance(model, tuple) else lp_by_name(model)
+
+    def star(name: str) -> str | None:
+        family, _, index = name.partition("[")
+        parts = index.removesuffix("]").split(",")
+        if not any(part.endswith(suffix) for part in parts):
+            return None
+        return f"{family}[{','.join(part.removesuffix(suffix) + '*' if part.endswith(suffix) else part for part in parts)}]"
+
+    own = {name: starred for name in cols if (starred := star(name))}
+    columns: dict = {starred: {} for starred in own.values()}
+    for row, (_lower, _upper, terms) in rows.items():
+        for col, value in terms.items():
+            if col in own:
+                columns[own[col]][star(row) or row] = value
+    return (columns, {starred: cols[name] for name, starred in own.items()},
+            {starred: (lower, upper) for row, (lower, upper, _terms) in rows.items() if (starred := star(row))})
+
+
+def assert_same_part(model, a: str, b: str, *, rel: float | None = None) -> None:
+    """:func:`part_of_lp` of the suffixes *a* and *b* is the same and not empty; with *rel*, its numbers to that
+    relative tolerance."""
+    import pytest
+
+    lp = model if isinstance(model, tuple) else lp_by_name(model)
+    for of_a, of_b in zip(part_of_lp(lp, a), part_of_lp(lp, b)):
+        assert of_a and of_a.keys() == of_b.keys(), (a, b)
+        for name, value in of_a.items():
+            assert value == (of_b[name] if rel is None else pytest.approx(of_b[name], rel=rel)), (name, a, b)
+
+
 def lp_snapshot():
     """``tools/lp_snapshot.py`` as a module (the MPS capture, the canonical LP diff and the patches of its fixtures)."""
     name = "_lp_snapshot_for_tests"

@@ -750,7 +750,6 @@
   "tests/model/test_storage_reserves.py": {"*": 140.4},
   "tests/model/test_storage_unit_conversion.py": {"*": 40.7},
   "tests/model/test_time_series_off_timeline.py": {"*": 59.8},
-  "tests/model/test_unit_efficiency_above_one.py": {"*": 53.5},
   "tests/model/test_user_constraint_fees.py": {"*": 160.0},
   "tests/model/test_validators_no_false_positive.py": {"*": 60.5},
   "tests/model/test_window_limits.py": {"*": 120.0},

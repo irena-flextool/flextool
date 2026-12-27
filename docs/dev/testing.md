@@ -501,6 +501,7 @@ A copy written in another way passes it.
 | Run it; share the run of one model within a module | `tests.engine._unit_db.run`, `RunCache` |
 | The written results | `tests.engine._unit_db.write_run_outputs` |
 | Rows, bounds and costs of the LP by name; two LPs are the same | `tests.engine._lp_rows`: `row_terms`, `row_bounds`, `lp_by_name`, `assert_same_lp` |
+| Several cases in one model: two entities, or two systems of them, have the same rows and columns | `tests.engine._lp_rows.assert_same_part` (their names end with a suffix each) |
 | Through a workbook and back; stored values; values to compare | `tests.db_utils`: `round_trip`, `db_of_workbook`, `stored_values`, `plain` |
 | An empty database at an old data version | `tests.update_flextool._rerun.at_version` |
 
