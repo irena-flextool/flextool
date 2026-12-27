@@ -19,6 +19,7 @@ import pytest
 from flextool.update_flextool import flatten_storages as fs
 from flextool.update_flextool.migrate_before_run import migration_lock_path
 from tests.update_flextool import _v84_storage_db as v84
+from tests.update_flextool._rerun import version_of
 
 
 @pytest.fixture(scope="module")
@@ -26,6 +27,7 @@ def current_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     from flextool.update_flextool.db_migration import migrate_database
 
     path = v84.build(tmp_path_factory)
+    assert version_of(path) == 84
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(str(path), keep_copy=False)
     return path

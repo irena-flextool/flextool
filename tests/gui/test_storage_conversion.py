@@ -27,11 +27,14 @@ from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.main_window import upgrade_one
 from flextool.gui.settings_io import load_project_settings
 from tests.update_flextool import _v84_storage_db as v84
+from tests.update_flextool._rerun import version_of
 
 
 @pytest.fixture(scope="module")
 def v84_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return v84.build(tmp_path_factory)
+    path = v84.build(tmp_path_factory)
+    assert version_of(path) == 84
+    return path
 
 
 @pytest.fixture(autouse=True)
