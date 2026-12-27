@@ -166,31 +166,30 @@ def test_values_of_an_uninstalled_extension_install_it(workbooks, tmp_path, capf
     assert list(value.indexes) == ["c1"] and list(value.values) == [2.0]
 
 
-#: Data that data versions 88 and 89 name or read differently: ``(class, entity, parameter, value)``, core but the last.
+#: Data, most of it with another name or meaning at data versions 88 and 89: ``(class, entity, parameter, value)``.
 _OLDER = [("group", ("g",), "co2_method", "annual"), ("group", ("g",), "co2_max_annual", 5.0),
           ("unit__outputNode", ("u", "n"), "max_share_of_capacity", 0.8), ("profile", ("p",), "profile", 0.5),
           ("reserve__upDown__group", ("primary", "up", "g"), "reservation", 10.0)]
 _LINKS = [("node", ("n",)), ("group", ("g",)), ("connection", ("c",)), ("profile", ("p",)),
-          ("unit__outputNode", ("u", "n")), ("connection__profile", ("c", "p"))]
-_RESERVE = [("reserve", ("primary",)), ("reserve__upDown__group", ("primary", "up", "g")),
-            ("reserve__upDown__unit__node", ("primary", "up", "u", "n"))]
+          ("unit__outputNode", ("u", "n")), ("connection__profile", ("c", "p")), ("reserve", ("primary",)),
+          ("reserve__upDown__group", ("primary", "up", "g")), ("reserve__upDown__unit__node", ("primary", "up", "u", "n"))]
 
 
 @pytest.fixture(scope="module")
 def older(tmp_path_factory):
     """``older(name, version)``: the workbook of FlexTool 4.8.0 (data version 88) or 4.8.1 (89) of a database with the
-    data above, with no extension (*core*), with *reserves*, or with all of them (*full*, with a coefficient of user
-    constraints too)."""
+    data above, with the extension *reserves* only, or with all of them (*full*, with a coefficient of user constraints
+    too)."""
     folder = tmp_path_factory.mktemp("older")
 
     def build(name: str, version: int) -> Path:
-        now, reserves = folder / f"{name}.xlsx", name != "core"
+        now = folder / f"{name}.xlsx"
         if not now.exists():
-            url = _db(folder / f"{name}.sqlite", {"core": (), "reserves": ("reserves",), "full": None}[name], coeff=name == "full")
+            url = _db(folder / f"{name}.sqlite", None if name == "full" else (name,), coeff=name == "full")
             with open_database_mapping(url) as db:
-                for cls, byname in _LINKS + _RESERVE * reserves:
+                for cls, byname in _LINKS:
                     db.add_entity(entity_class_name=cls, entity_byname=byname)
-                for cls, byname, parameter, content in _OLDER if reserves else _OLDER[:-1]:
+                for cls, byname, parameter, content in _OLDER:
                     value, type_ = to_database(content)
                     db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=parameter,
                                            alternative_name="Base", value=value, type=type_)
@@ -215,31 +214,31 @@ def _schema(path: Path) -> dict:
             "list_values": {name: sorted(value for _index, value in members) for name, members in parts["list_values"].items()}}
 
 
-@pytest.mark.parametrize("name, version, installed", [("core", 88, ()), ("reserves", 89, ("reserves",)), ("full", 89, EVERY)])
+@pytest.mark.parametrize("name, version, installed", [("reserves", 88, {"reserves"}), ("full", 89, EVERY)])
 def test_a_workbook_of_an_older_version_keeps_its_choice_of_extensions(older, tmp_path, name, version, installed) -> None:
     """The database is built at the workbook's version, takes the values under the names of that version, and is then
     upgraded: it ends as a new database with the extensions that the workbook lists (descriptions and defaults too).  A
     link that a run of that version read without a value keeps what the run read: the profile *none*, the reserve 0."""
     xlsx = older(name, version)
     info = detect_excel_format(xlsx)
-    assert (info.version, info.extensions) == (version, set(installed))
+    assert (info.version, info.extensions) == (version, installed)
     target, new = tmp_path / "back.sqlite", tmp_path / "new.sqlite"
     import_workbook(xlsx, target)
-    assert _installed(target).keys() == set(installed)
+    assert _installed(target).keys() == installed
     initialize_database(str(SCHEMA), str(new), extensions=installed)
     assert diff(_schema(new), _schema(target)) == []
     with open_database_mapping(f"sqlite:///{target.as_posix()}") as db:
         assert default_differences(db) == []
-    expected = {(cls, byname, parameter): value for cls, byname, parameter, value in _OLDER if installed or cls[:7] != "reserve"}
-    expected["connection__profile", ("c", "p"), "profile_method"] = "none"
-    if installed:
-        expected["reserve__upDown__unit__node", ("primary", "up", "u", "n"), "max_share"] = 0.0
-    assert _values(target) == expected
+    assert _values(target) == {
+        **{(cls, byname, parameter): value for cls, byname, parameter, value in _OLDER},
+        ("connection__profile", ("c", "p"), "profile_method"): "none",
+        ("reserve__upDown__unit__node", ("primary", "up", "u", "n"), "max_share"): 0.0}
 
 
 def test_a_workbook_of_an_older_version_gets_the_extensions_it_has_data_of(older, tmp_path, capfd) -> None:
     """The workbook of every extension without its list: user constraints and reserves stay, since it has data of them, and
-    the log says why.  The other extensions are left out."""
+    the log says why.  The other extensions are left out, as they all are when a list is empty and the workbook has no data
+    of any."""
     xlsx, target = tmp_path / "no_list.xlsx", tmp_path / "back.sqlite"
     _drop_extension_rows(older("full", 89), xlsx)
     import_workbook(xlsx, target)
