@@ -30,6 +30,10 @@ if TYPE_CHECKING:
 _INFL_RATE_DEFAULT = 0.0
 _INFL_OFFSET_INV_DEFAULT = 0.0
 _INFL_OFFSET_OPS_DEFAULT = 0.5
+#: The ``model`` parameters read so that a value equal to the definition's default is no value: the number used then.
+EQUAL_TO_DEFAULT_IS_UNSET: dict[str, float] = {
+    "social_discount_rate": _INFL_RATE_DEFAULT, "discount_offset_investment": _INFL_OFFSET_INV_DEFAULT,
+    "discount_offset_operations": _INFL_OFFSET_OPS_DEFAULT}
 
 
 # ---------------------------------------------------------------------------
@@ -77,11 +81,8 @@ def _read_inflation_scalars(source: "InputSource") -> tuple[float, float, float]
         except Exception:
             return default
 
-    return (
-        _explicit_max("social_discount_rate", _INFL_RATE_DEFAULT),
-        _explicit_max("discount_offset_investment", _INFL_OFFSET_INV_DEFAULT),
-        _explicit_max("discount_offset_operations", _INFL_OFFSET_OPS_DEFAULT),
-    )
+    rate, investment, operations = (_explicit_max(par, unset) for par, unset in EQUAL_TO_DEFAULT_IS_UNSET.items())
+    return rate, investment, operations
 
 
 def _years_for_period_lf(source: "InputSource",

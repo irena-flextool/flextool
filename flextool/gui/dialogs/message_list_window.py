@@ -105,7 +105,7 @@ class MessageListWindow(ModalBase):
         self.docs_button = ttk.Button(row, name="docs", text="Open documentation", command=self._open_docs)
         self.docs_button.grid(row=0, column=0, padx=(0, self.cw))
         self.action_button = ttk.Button(row, name="action", command=self._run_action)
-        self.action_button.grid(row=0, column=1)
+        self.action_button.grid(row=0, column=1, padx=(0, self.cw))
         self.action_tooltip = attach_tooltip(self.action_button, "")
         self.dismiss_button = ttk.Button(row, name="dismiss", text="Dismiss message", command=self.dismiss_current)
         self.dismiss_button.grid(row=0, column=3, padx=(0, self.cw))

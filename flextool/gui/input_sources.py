@@ -21,6 +21,7 @@ from flextool.scenario_key import (
 if TYPE_CHECKING:
     from flextool.process_inputs import ExcelFormatInfo
     from flextool.update_flextool.value_list_history import Finding
+    from flextool.update_flextool.shipped_defaults import DefaultDifference
 
 logger = logging.getLogger(__name__)
 
@@ -671,6 +672,15 @@ class InputSourceManager:
         return self._cached_checks(
             "value list history",
             lambda p: list(value_list_history.possible_value_list_overwrite_ro(p, strict=True)), unreadable=True)
+
+    def changed_defaults(self) -> list[tuple[Path, list[DefaultDifference]]]:
+        """``(path, differences)`` of every registered ``.sqlite`` source whose defaults are not FlexTool's, so that a run
+        of it stops (:func:`~flextool.update_flextool.shipped_defaults.file_differences`), in source order.  Cached as
+        :meth:`_cached_checks`; a file that cannot be read now has no entry and is read again at the next refresh.  The
+        time does not grow with the database: only the definitions are read."""
+        from flextool.update_flextool.shipped_defaults import file_differences
+
+        return self._cached_checks("defaults", file_differences)
 
     def plan_db_migrations(
         self,

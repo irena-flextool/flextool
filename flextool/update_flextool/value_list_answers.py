@@ -37,6 +37,7 @@ from pathlib import Path
 
 from flextool.update_flextool import value_list_repair as vr
 from flextool.update_flextool import value_list_suspects as vs
+from flextool.update_flextool.database_copy import free_path as free_path
 
 COLUMNS = ("item", "file_key", "kind", "class", "parameter", "entity", "alternative", "current", "answer",
            "evidence", "context", "archive", "suggestion")
@@ -140,15 +141,6 @@ def write_answers(path: str | Path, suspects, key: str, answers=None) -> None:
             ans = answers.get(s.item)
             out.writerow([s.item, key, s.kind, s.cls, s.parameter, s.entity, s.alternative, s.current,
                           ans.text() if ans else "", s.label, s.context.text(), s.archive_note, suggestion_cell(s)])
-
-
-def free_path(path: str | Path) -> Path:
-    """*path*, or the first of ``<stem>-1<suffix>``, ``-2``, … that does not exist (never overwrite)."""
-    path = Path(path)
-    n = 0
-    while (p := path if n == 0 else path.with_name(f"{path.stem}-{n}{path.suffix}")).exists():
-        n += 1
-    return p
 
 
 def _same_number(x: str, y: str) -> bool:

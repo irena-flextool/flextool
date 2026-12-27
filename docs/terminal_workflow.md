@@ -97,6 +97,7 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 | `flextool-extensions` | `flextool.cli.cmd_extensions:main` (create a new database with core only or a choice of extensions, list and add extensions: [Database extensions](#database-extensions)) |
 | `flextool-freeze` | `flextool.cli.cmd_freeze_database:main` |
 | `flextool-repair-value-list` | `flextool.cli.cmd_repair_value_list:main` (repair a database that warning W-0490 names: [Repairing a value list](#repairing-a-value-list-w-0490)) |
+| `flextool-reset-defaults` | `flextool.cli.cmd_reset_defaults:main` (put a database right that a run stops for its changed defaults: [Resetting changed defaults](#resetting-changed-defaults)) |
 | `flextool-flatten-storages` | `flextool.cli.cmd_flatten_storages:main` (convert old storages, a storage node with one connection or with a charging and / or a discharging unit, into built-in storages in a copy of the database: [Converting existing storages](reference/storages.md#converting-existing-storages)) |
 | `flextool-project` | `flextool.cli.cmd_project_package:main` |
 | `flextool-time-runs` | `flextool.cli.cmd_time_runs:main` |
@@ -599,6 +600,29 @@ flextool-freeze input.sqlite --unfreeze
 
 Freezing writes into the file, so take the SHA-256 of the released file after freezing it. Editing a frozen database (in the database editor, or by importing data into it) is not prevented.
 
+### Resetting changed defaults
+
+A run stops when a parameter's default in the database is not FlexTool's, or when the *active by default* setting of an entity class is not. `flextool-reset-defaults` puts such a database right:
+
+```
+flextool-reset-defaults my_model.sqlite
+```
+
+- **Each changed default becomes a value.** Every entity that has no value of its own in some scenario gets the old default as its value, and the default is set back to FlexTool's. A changed *active by default* setting becomes an entity alternative of each entity that has none, so every scenario keeps its entities.
+- **The values go into one alternative**, the lowest of every scenario, so a value in any other alternative wins. If your scenarios share no such alternative, the command makes a new one, `former_defaults`, and adds it to all of them. Add it to scenarios you make later, too.
+- **An empty default** is set back to FlexTool's. Nothing is written, unless a run read the empty default as something else.
+- **Left out** are values that an entity cannot take, for example `efficiency` on a storage whose `storage_method` is `node_is_the_storage`. The report names them. A storage that has that method in some scenarios only gets no value either, because the value would stand in every scenario; the report names the scenarios that had the old default for it.
+
+The command changes the database in place. Before that it makes a backup, `my_model.sqlite.before_defaults_reset.bak`, which it keeps. It writes a report, `my_model.sqlite.defaults_reset.txt`, that lists every value it wrote. Earlier backups and reports are never overwritten: the next ones get `-1`, `-2`, ... before the suffix. If something fails, the database stays as it was.
+
+**Results can change.** Earlier FlexTool versions used a changed default for some parameters, for others only while no entity had a value of its own, and for others never. Now every entity gets it. The report lists the parameters concerned. It also names the entities that keep their own value but can still read the default: those whose map leaves out a period or a time step, and the node and connection inside a built-in storage. To keep the results of such a map, add the missing entries. If a run then stops with an input error that names one of the written values, remove that value or complete the input as the message says.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The defaults were set back, or they were FlexTool's already |
+| 1 | Nothing was changed: the database is at another data version (migrate it first), it may have the fault of warning W-0490 ([repair it](#repairing-a-value-list-w-0490) first), it is in use, or an error occurred |
+| 2 | Nothing was changed: the database is [frozen](#freeze-a-released-database). The message gives the two commands that reset a copy |
+
 ### Repairing a value list (W-0490)
 
 Warning [W-0490](reference/warnings.md#w-0490) says that an old Spine library may have overwritten the `not_allowed` member of the `invest_methods` value list when the database was upgraded (with it, the method parameter defaults and values that were `not_allowed` now read `cumulative_limits`; a run stops until the method parameter defaults are FlexTool's, and for each value `cumulative_limits` without a `cumulative_max_capacity`). `flextool-repair-value-list` repairs such a database.
@@ -651,7 +675,7 @@ The file is UTF-8 with `,` between columns. Excel with a Finnish (or other `;`) 
 
 **Swapping the repaired copy in.** Check the report, run a scenario on the repaired copy and compare the investments with earlier results. Then close Spine Toolbox and the FlexTool window, move the original out of the way (keep it as the backup) and rename `<name>_repaired.sqlite` to the original name. In a FlexTool GUI project the database is in the project's `input_sources/` folder, so the repaired copy appears there as one more input source until you swap it in; keep the backup outside `input_sources/`, or it is listed as an input source too.
 
-**Limits.** An `invest_method` default that was changed by hand after the last upgrade (FlexTool's own refresh and repair commits do not count) is not asked about: the tool names it and leaves it as it is. The GUI upgrades input databases by itself, so a `cumulative_limits` default you chose before the 4.7.0 upgrade is offered `not_allowed`: if you chose it yourself, give `cumulative_limits` to the entities as their own value. Removing the database's metadata (for example with a Spine Toolbox purge) removes the repair record, and the warning comes back: run the tool again. A database whose `invest_methods` list was cut down on purpose (a shipped member deleted) cannot get a repair record, so the warning stays. The tool repairs `.sqlite` files only.
+**Limits.** An `invest_method` default that was changed by hand after the last upgrade (FlexTool's own refresh and repair commits do not count) is not asked about: the tool names it and leaves it as it is (`flextool-reset-defaults` [sets it back](#resetting-changed-defaults)). The GUI upgrades input databases by itself, so a `cumulative_limits` default you chose before the 4.7.0 upgrade is offered `not_allowed`: if you chose it yourself, give `cumulative_limits` to the entities as their own value. Removing the database's metadata (for example with a Spine Toolbox purge) removes the repair record, and the warning comes back: run the tool again. A database whose `invest_methods` list was cut down on purpose (a shipped member deleted) cannot get a repair record, so the warning stays. The tool repairs `.sqlite` files only.
 
 ### Sharing a project
 

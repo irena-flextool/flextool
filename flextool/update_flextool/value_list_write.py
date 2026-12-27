@@ -28,7 +28,6 @@ import contextlib
 import datetime
 import os
 import sqlite3
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +35,9 @@ from flextool.update_flextool import value_list_answers as va
 from flextool.update_flextool import value_list_history as vlh
 from flextool.update_flextool import value_list_repair as vr
 from flextool.update_flextool import value_list_suspects as vs
+from flextool.update_flextool.database_copy import check_schema as check_schema
+from flextool.update_flextool.database_copy import move_new as _move
+from flextool.update_flextool.database_copy import remove_database
 
 SIDE_CSV, SIDE_TXT = ".value_list_repair.csv", ".value_list_repair.txt"
 _PART_A_STATES = (vr.HIT, vr.HIT_UNANCHORED, vr.RENAMED_BACK, vr.NOT_HIT)
@@ -59,28 +61,7 @@ def check_output(source: str | Path, output: str | Path) -> Path:
 
 def discard(snapshot: str | Path) -> None:
     """Delete a snapshot and its journal files (a quit, a dry run)."""
-    vr._remove(Path(snapshot))
-
-
-def check_schema(path: str | Path) -> None:
-    """Refuse a SpineDB schema revision this spinedb_api does not know (written by a newer Spine Toolbox)."""
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    from flextool.update_flextool.frozen import read_schema_revision_ro
-
-    revision = read_schema_revision_ro(path)
-    if revision is None:
-        return
-    config = Config()
-    config.set_main_option("script_location", "spinedb_api:alembic")
-    try:
-        known = ScriptDirectory.from_config(config).get_revision(revision) is not None
-    except Exception:
-        known = False
-    if not known:
-        raise vr.RepairError(f"The SpineDB schema of the database (revision {revision}) is newer than this "
-                             "FlexTool's Spine library: update FlexTool.")
+    remove_database(Path(snapshot))
 
 
 @dataclass(frozen=True)
@@ -251,37 +232,6 @@ def _verify(a: vr.Analysis, plan: va.Plan, before: _State, done: dict) -> None:
         bad.append("the W-0490 record does not end the finding")
     if bad:
         raise vr.RepairError("The repaired copy failed its check, so it was not written: " + "; ".join(bad) + ".")
-
-
-def _move(src: Path, dst: Path) -> None:
-    """Rename *src* to *dst*, never replacing a file at *dst*."""
-    appeared = vr.RepairError(f"{dst} appeared while the copy was being made; it was not overwritten.")
-    if os.name != "nt":
-        try:
-            os.link(src, dst)
-        except FileExistsError:
-            raise appeared from None
-        except OSError:  # a file system without hard links
-            if dst.exists():
-                raise appeared from None
-            os.replace(src, dst)
-            return
-        try:
-            os.unlink(src)
-        except BaseException:
-            dst.unlink(missing_ok=True)
-            raise
-        return
-    for attempt in range(20):
-        try:
-            os.rename(src, dst)
-            return
-        except FileExistsError:
-            raise appeared from None
-        except PermissionError:  # a virus scanner or the indexer still holds the file
-            if attempt == 19:
-                raise
-            time.sleep(0.25)
 
 
 def _report(a: vr.Analysis, plan: va.Plan, source: Path, sha: str, frozen, archive, today: str,

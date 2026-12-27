@@ -4,6 +4,7 @@ import functools
 import json
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from spinedb_api import Map, from_database, import_data, SpineDBAPIError, to_database
@@ -1001,43 +1002,97 @@ def scenarios_without(db, entity_class: str, bynames, scenarios) -> dict[tuple, 
     return {byname: frozenset(names) for byname, names in off.items()}
 
 
+def scenarios_on_the_default(db, cls: str, name: str) -> dict[tuple, tuple[str, ...]]:
+    """``{byname: scenarios}``: the scenarios that have the entity of *cls* in their model and read no value of *name* (a
+    null row reads as no value).  An entity without a row that no scenario has in its model: every scenario.  The
+    entities that rely on the default in no scenario are left out."""
+    scenarios = scenarios_or_all(db)
+    rows: dict[tuple, dict[str, object]] = {}
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        rows.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"]
+    without = scenarios_without(db, cls, {tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)},
+                                scenarios)
+    out = {}
+    for byname, absent in without.items():
+        held = rows.get(byname, {})
+        relying = tuple(s for s, alts in scenarios.items() if s not in absent and winning_value(alts, held) is None)
+        if relying or not held and len(absent) == len(scenarios):
+            out[byname] = relying or tuple(scenarios)
+    return out
+
+
 def write_former_default(db, cls: str, name: str, old, version: int) -> str:
-    """Write *old*, what a run read until data version *version*, for the entities of *cls* that a scenario has in its
-    model and reads without a value of *name*.  A null row reads as no value, so it gets *old* where it stands.  The
-    other entities get it in :func:`former_default_homes`; the scenarios that no alternative of theirs can serve get the
-    new alternative ``former_defaults_from_v<version>_migration`` at their lowest rank.  An entity without any value that
-    no scenario has in its model gets *old* too, where an alternative can hold it.  Returns how many were written in
-    which alternatives, as text (``""``: none).  No commit."""
-    floor = f"former_defaults_from_v{version}_migration"
+    """:func:`place_former_default` for the upgrade to data version *version*: *old* is what a run read until then, and
+    the new alternative is ``former_defaults_from_v<version>_migration``.  Returns how many were written in which
+    alternatives, as text (``""``: none).  No commit."""
+    written: dict[str, int] = {}
+    for _byname, alternative in place_former_default(
+            db, cls, name, old, f"former_defaults_from_v{version}_migration",
+            f"Made by the upgrade to data version {version}: former defaults that these scenarios relied on.  At their "
+            "lowest rank, so a value in any other alternative wins."):
+        written[alternative] = written.get(alternative, 0) + 1
+    return ", ".join(f"{n} in alternative {a}" for a, n in sorted(written.items()))
+
+
+def place_former_default(db, cls: str, name: str, old, floor: str = "", description: str = "", *,
+                         home: Callable[[], str] | None = None, skip=frozenset()) -> list[tuple[tuple, str]]:
+    """Write *old* for the entities of *cls* that a scenario has in its model and reads without a value of *name*.  A
+    null row reads as no value, so it gets *old* where it stands.  The other entities get it in
+    :func:`former_default_homes`; the scenarios that no alternative of theirs can serve get the new alternative *floor*
+    (*description*) at their lowest rank.  An entity without any value that no scenario has in its model gets *old* too,
+    where an alternative can hold it.
+
+    *home* (called when a value is to be written) gives one alternative that is the lowest of every scenario: the
+    entities get *old* there and nowhere else (but for the null rows).  *skip*: the bynames that get nothing.  Returns
+    ``[(byname, alternative)]`` of the values written.  No commit."""
     scenarios = scenarios_or_all(db)
     value, type_ = to_database(old)
     held: dict[tuple, set[str]] = {}
-    written: dict[str, int] = {}
+    written: list[tuple[tuple, str]] = []
     for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
-        held.setdefault(tuple(pv["entity_byname"]), set()).add(pv["alternative_name"])
-        if pv["parsed_value"] is None:
+        byname = tuple(pv["entity_byname"])
+        held.setdefault(byname, set()).add(pv["alternative_name"])
+        if pv["parsed_value"] is None and byname not in skip:
             db.update_parameter_value(id=pv["id"], value=value, type=type_)
-            written[pv["alternative_name"]] = written.get(pv["alternative_name"], 0) + 1
+            written.append((byname, pv["alternative_name"]))
     # A set: a file from before the SpineDB entity schema can hold two entities of the same members, with one value key.
     bynames = {tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)}
     without = scenarios_without(db, cls, bynames, scenarios)
     plans: dict[tuple, tuple] = {}
-    for byname in sorted(bynames):
+    for byname in sorted(bynames - set(skip)):
         key = (frozenset(held.get(byname, ())), without[byname])
         if key not in plans:
             homes, left = former_default_homes(key[0], scenarios, key[1])
             if not homes and not left and not key[0]:  # in no scenario's model, and no value at all
-                homes, _left = former_default_homes(key[0], scenarios)
+                homes, left = former_default_homes(key[0], scenarios)
+                left = left if home is not None else ()
             plans[key] = (homes, left)
         homes, left = plans[key]
-        if left:
-            add_floor_alternative(db, floor, f"Made by the upgrade to data version {version}: former defaults that these "
-                                  "scenarios relied on.  At their lowest rank, so a value in any other alternative wins.",
-                                  only=left)
+        if home is not None:
+            homes = (home(),) if homes or left else ()
+        elif left:
+            add_floor_alternative(db, floor, description, only=left)
             # An earlier default can have put it into a scenario already: then it can be among the homes.
             homes = tuple(dict.fromkeys((*homes, floor)))
-        for home in homes:
+        for alternative in homes:
             db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
-                                   alternative_name=home, value=value, type=type_)
-            written[home] = written.get(home, 0) + 1
-    return ", ".join(f"{n} in alternative {a}" for a, n in sorted(written.items()))
+                                   alternative_name=alternative, value=value, type=type_)
+            written.append((byname, alternative))
+    return written
+
+
+def lowest_alternative(db, name: str, description: str) -> str:
+    """The alternative that is the lowest of every scenario, so that a value in it is what a scenario reads where none of
+    its other alternatives has one: an existing one, else the new alternative *name* (``<name>_2``, ... when it is
+    taken), which :func:`add_floor_alternative` puts into every scenario.  No commit."""
+    lowest = {alternatives[0] for alternatives in scenarios_or_all(db).values() if alternatives}
+    if len(lowest) == 1:
+        return lowest.pop()
+    taken = {a["name"] for a in db.get_items("alternative")}
+    free = name
+    n = 1
+    while free in taken:
+        n += 1
+        free = f"{name}_{n}"
+    add_floor_alternative(db, free, description)
+    return free

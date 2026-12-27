@@ -19,6 +19,7 @@ from __future__ import annotations
 import functools
 import json
 from collections.abc import Callable, Collection, Iterable
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from flextool.update_flextool.extensions import shipped_definition_default, shipped_definitions
@@ -93,6 +94,23 @@ def default_differences(db) -> list[DefaultDifference]:
         ((c["name"], c["active_by_default"]) for c in db.find_entity_classes()))
 
 
+def file_differences(path: Path) -> list[DefaultDifference]:
+    """:func:`default_differences` of the database file *path*; ``[]`` when it is not at this FlexTool's data version or
+    Spine schema (a run then says so).  Raises when the file cannot be read now, also after a short wait for a program
+    that writes to it."""
+    from flextool.sqlite_url import sqlite_url_string
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.data_version import read_data_version_ro
+    from flextool.update_flextool.frozen import schema_outdated_ro
+
+    if read_data_version_ro(path) != FLEXTOOL_DB_VERSION or schema_outdated_ro(path):
+        return []
+    # Spine's own wait for a locked file is half an hour.
+    with open_database_mapping(sqlite_url_string(path), create=False, upgrade=False, sqlite_timeout=1) as db:
+        return default_differences(db)
+
+
 def differences(definitions: Iterable[tuple[str, str, bytes | None, str | None, Callable[[], Any]]],
                 classes: Iterable[tuple[str, bool]]) -> list[DefaultDifference]:
     """What is not FlexTool's in the *definitions* ``(class, name, stored default, its type, a function that parses
@@ -148,12 +166,14 @@ def difference_line(difference: DefaultDifference) -> str:
     return f"{cls}.{parameter}: {_shown(value, shipped)} (FlexTool: {_shown(shipped)})"
 
 
-def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = ()) -> str:
+def differences_message(found: list[DefaultDifference], overwritten: Collection[str] = (),
+                        location: str | None = None) -> str:
     """The message for a database with the differences *found*: at most :data:`MESSAGE_LINES` of them, and what to do.
 
     *overwritten*: the parameters (``class.parameter``) among them that an old Spine library probably changed
     (``value_list_history.overwritten_defaults``).  Their values must not go to the entities: the repair tool puts them
-    right, and the general advice is for the other differences only."""
+    right, and the general advice is for the other differences only.  *location*: the database file as a command line takes
+    it; with it, and nothing *overwritten*, the message ends with the command that resets the defaults."""
     lines = [f"  {difference_line(d)}" for d in found[:MESSAGE_LINES]]
     if len(found) > MESSAGE_LINES:
         lines.append(f"  and {len(found) - MESSAGE_LINES} more")
@@ -180,6 +200,9 @@ def differences_message(found: list[DefaultDifference], overwritten: Collection[
     if any(d.parameter is None for d in found):
         what.append("For an entity class, set active_by_default back and give the entities their own entity "
                     "alternatives.")
+    if location is not None and not overwritten:
+        # "Both": the values and the defaults.
+        what.append(f"This command does {'both' if changed else 'it'}:  flextool-reset-defaults {location}")
     count = "1 default that differs" if len(found) == 1 else f"{len(found)} defaults that differ"
     return "\n".join([f"The input database has {count} from FlexTool's:", *lines, *what])
 

@@ -14,6 +14,9 @@ changes in the results, see the first section below.
   - Before, a changed parameter default counted for some entities and not for others, without a message.  For example, a
     default `inertia_limit` was dropped for every group as soon as one group had a value of its own.
   - Give the value to the entities that should have it, and set the default back to FlexTool's.
+  - The command `flextool-reset-defaults model.sqlite` does both.  It gives the old default to each entity without a value,
+    sets FlexTool's default back, keeps a backup and writes a report.  Results can change where earlier versions did not
+    use the changed default.
   - The upgrade to data version 90 puts back the method defaults that the example databases of FlexTool 3.23 to 4.1.1 left
     empty.
   - Python code: `SpineDbReader` refuses such a database too, and `InMemoryReader` no longer takes `defaults`.
@@ -555,6 +558,8 @@ changes in the results, see the first section below.
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
 
 ### Improvements
+- **The FlexTool window says when a run of a database would stop** because its defaults are not FlexTool's: a message in the
+  project's message list names them, and a button copies the command that puts the database right.
 - **New links work without a method or a share.**  `profile_method` of a `storage__profile` and a `connection__profile` link
   now defaults to *upper_limit*, as that of a `unit__node__profile` link, and `max_share` of a reserve link (unit,
   connection or storage) to 1, the whole capacity.  Before, a link without them did nothing.

@@ -361,7 +361,8 @@ class _Reader:
 
     def hand_changed(self) -> tuple[str, ...]:
         return tuple(f"{cls}.invest_method: its default reads {self._member(payload, list_id)} and was changed by hand "
-                     f"on {self._when(commit)[0]}; this tool leaves it as it is"
+                     f"on {self._when(commit)[0]}; this tool leaves it as it is "
+                     "(flextool-reset-defaults sets it back)"
                      for _id, cls, _cid, list_id, payload, commit in self._definitions()
                      if self._on_r(list_id, payload) and vlh.changed_by_hand(commit, self.commits))
 

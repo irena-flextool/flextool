@@ -21,14 +21,14 @@ TODO(v5.0.0): remove with W-0490 (see ``value_list_history``).
 """
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
 from flextool.update_flextool import value_list_history as vlh
+from flextool.update_flextool.database_copy import DatabaseCopyError as RepairError
+from flextool.update_flextool.database_copy import snapshot as snapshot
 from flextool.update_flextool.list_default_repair import ListDefaultRepair, repair_list_defaults
 
 HIT = "hit"  # R reads the appended member, its commit is C (anchored), a sibling is older than C
@@ -41,11 +41,6 @@ NO_FINDING = "no-finding"  # version commits, but no W-0490 session
 STATES = (HIT, HIT_UNANCHORED, RENAMED_BACK, NOT_HIT, UNCLEAR, NO_HISTORY, NO_FINDING)
 SEVERAL = "several W-0490 sessions"  # the reason of an unclear file with more than one session
 
-_BUSY_TIMEOUT_S = 5.0
-
-
-class RepairError(Exception):
-    """A refusal or a failure; the message says why.  Nothing was written to the source."""
 
 
 def schema_outdated_message(name: str = "this database") -> str:
@@ -85,44 +80,6 @@ class Analysis:
     restore: tuple[str, ...] = ()
     position_proof: bool = False
     reason: str = ""
-
-
-def _remove(path: Path) -> None:
-    for suffix in ("", "-journal", "-wal", "-shm"):
-        Path(f"{path}{suffix}").unlink(missing_ok=True)
-
-
-def snapshot(source: str | Path, directory: str | Path, name: str | None = None) -> Path:
-    """Copy *source* to ``<directory>/<name or source name>.partial-<pid>`` with the ``sqlite3`` backup API (a
-    consistent copy even while Spine Toolbox has the file open) and return the copy's path."""
-    from flextool.update_flextool.frozen import ro_uri
-
-    source = Path(source)
-    if not source.is_file():
-        raise RepairError(f"{source} does not exist.")
-    target = Path(directory) / f"{name or source.name}.partial-{os.getpid()}"
-    if target.exists():
-        raise RepairError(f"{target} exists already; remove it and try again.")
-    try:
-        with contextlib.closing(sqlite3.connect(ro_uri(source), uri=True, timeout=_BUSY_TIMEOUT_S)) as src, \
-                contextlib.closing(sqlite3.connect(target)) as dst:
-            # Hold a read lock for the whole copy: the busy timeout applies here, while the backup itself would
-            # retry a locked source forever.
-            src.execute("BEGIN")
-            src.execute("SELECT count(*) FROM sqlite_master").fetchone()
-            src.backup(dst)
-            src.execute("ROLLBACK")
-            dst.execute("PRAGMA journal_mode=DELETE")
-    except sqlite3.Error as exc:
-        _remove(target)
-        if "locked" in str(exc).lower() or "busy" in str(exc).lower():
-            raise RepairError(f"{source.name} is in use: close Spine Toolbox / the FlexTool GUI and try again.") \
-                from exc
-        raise RepairError(f"{source} could not be copied: {exc}") from exc
-    except BaseException:
-        _remove(target)
-        raise
-    return target
 
 
 def analyse(snapshot_path: str | Path) -> Analysis:

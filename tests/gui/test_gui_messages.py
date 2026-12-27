@@ -1004,7 +1004,7 @@ def _w0490_project(tmp_path: Path, schema_db_url: str):
 
 def test_w0490_message_for_the_original_only(schema_db_url, tmp_path):
     """The hit file gives one non-dismissable W-0490 message, upgraded on 19.9.2024 (``HIT_DATE``); its repaired
-    copy, which holds a valid record, gives none.  The button copies exactly ``repair_command(path, shell=repair_shell())``."""
+    copy, which holds a valid record, gives none.  The button copies exactly ``repair_command(path, shell=user_shell())``."""
     from flextool.cli.cmd_repair_value_list import repair_command
 
     mgr, sources = _w0490_project(tmp_path, schema_db_url)
@@ -1021,10 +1021,10 @@ def test_w0490_message_for_the_original_only(schema_db_url, tmp_path):
         center.dismiss(msg)
     assert msg.action is not None and msg.action.label == "Copy repair command"
     assert msg.action.run() == "Copied"
-    assert copied == [repair_command(sources / "model.sqlite", shell=ms.repair_shell())]
+    assert copied == [repair_command(sources / "model.sqlite", shell=ms.user_shell())]
     assert msg.action.tooltip == ms.repair_tooltip()
     # Windows: the PowerShell form (Windows Terminal's default shell), said so on the button; posix elsewhere.
-    assert (ms.repair_shell("nt"), ms.repair_shell("posix")) == ("powershell", "posix")
+    assert (ms.user_shell("nt"), ms.user_shell("posix")) == ("powershell", "posix")
     assert (ms.repair_tooltip("nt"), ms.repair_tooltip("posix")) == ("Paste into PowerShell",
                                                                     "Paste into a terminal")
 
@@ -1122,3 +1122,124 @@ def test_a_file_flextool_cannot_read_gets_one_message_not_two(schema_db_url, tmp
     got = sorted((msg.subject_label, msg.spec.id) for msg in center.messages)
     assert got == [("broken.sqlite", UNREADABLE.id), ("external.sqlite", UNREADABLE.id),
                    ("model.sqlite", W0490.id)]
+
+
+# == defaults that are not FlexTool's ================================================================================
+
+
+def _defaults_project(tmp_path, schema_db_url, changes: dict[str, dict]):
+    """A project with one source per item of *changes* ``{name: {(class, parameter): default}}``."""
+    import shutil
+
+    from spinedb_api import to_database
+
+    from flextool.gui.data_models import ProjectSettings
+    from flextool.gui.input_sources import InputSourceManager
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    sources = tmp_path / "P" / "input_sources"
+    sources.mkdir(parents=True)
+    for name, defaults in changes.items():
+        shutil.copy2(schema_db_url.removeprefix("sqlite:///"), sources / name)
+        _change_defaults(open_database_mapping, to_database, sources / name, defaults)
+    return InputSourceManager(tmp_path / "P", ProjectSettings()), sources
+
+
+def _change_defaults(open_database_mapping, to_database, path: Path, defaults: dict) -> None:
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        for (cls, name), default in defaults.items():
+            raw, kind = to_database(default)
+            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=kind)
+        if defaults:
+            db.commit_session("defaults")
+
+
+def _defaults_center(tmp_path, mgr, copied=None) -> MessageCenter:
+    return _center(tmp_path / "s.json", ms.changed_defaults_source(
+        mgr.changed_defaults, lambda: [p for p, _f in mgr.value_list_findings()],
+        (copied if copied is not None else []).append))
+
+
+def test_changed_defaults_give_one_message_per_database(schema_db_url, tmp_path):
+    """Two of three databases have changed defaults.  The text is that of a run; the command that the button copies works
+    and ends the message."""
+    import subprocess
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {
+        "a.sqlite": {("unit", "efficiency"): 0.9, ("group", "has_inertia"): "yes"}, "b.sqlite": {},
+        "c.sqlite": {("unit", "efficiency"): 0.8}})
+    copied: list[str] = []
+    center = _defaults_center(tmp_path, mgr, copied)
+    assert center.recompute("project_open") == center.messages[0].key
+    assert [m.subject_label for m in center.messages] == ["a.sqlite", "c.sqlite"]
+    msg = center.messages[0]
+    assert msg.title == "A run of this database stops"
+    assert msg.paragraphs == (
+        "The input database has 2 defaults that differ from FlexTool's:",
+        "group.has_inertia: yes (FlexTool: no)\nunit.efficiency: 0.9 (FlexTool: 1)",
+        "FlexTool does not run such a database: a changed default would count for some entities and not for others.",
+        "To put it right, give the value to the entities that should have it and set the default back to FlexTool's.",
+        "The Copy reset command button copies the command that does this, to paste into a terminal; it keeps a backup and "
+        "writes a report, and results can change.")
+    _check_style(msg)
+    assert msg.action.label == "Copy reset command" and msg.action.run() == "Copied"
+    if os.name != "nt":                                     # the button's PowerShell form is tested with the repair tool
+        env = {**os.environ, "PYTHONPATH": str(Path(ms.__file__).resolve().parents[2])}
+        subprocess.run(copied[0], shell=True, check=True, env=env, capture_output=True, timeout=300)
+        center.recompute("refresh")
+        assert [m.subject_label for m in center.messages] == ["c.sqlite"]
+
+
+def test_a_dismissed_default_message_comes_back_for_other_defaults(schema_db_url, tmp_path):
+    from spinedb_api import to_database
+
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {("unit", "efficiency"): 0.9}})
+    center = _defaults_center(tmp_path, mgr)
+    center.recompute("project_open")
+    center.dismiss(center.messages[0])
+    assert _defaults_center(tmp_path, mgr).recompute("project_open") is None
+    _change_defaults(open_database_mapping, to_database, sources / "a.sqlite", {("unit", "min_load"): 0.3})
+    again = _defaults_center(tmp_path, mgr)
+    assert again.recompute("project_open") is not None and len(again.messages) == 1
+
+
+def test_no_default_message_for_another_version_or_beside_w0490(schema_db_url, tmp_path):
+    """A database at version 89 is for the upgrade; one that W-0490 names is repaired first (its three *invest_method*
+    defaults differ)."""
+    import shutil
+
+    from tests.update_flextool._rerun import restamp_file
+    from tests.update_flextool._value_list_cases import make_hit
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"old.sqlite": {("unit", "efficiency"): 0.9}})
+    restamp_file(sources / "old.sqlite", 89)
+    shutil.copy2(make_hit(tmp_path, schema_db_url).path, sources / "hit.sqlite")
+    assert [p.name for p, _found in mgr.changed_defaults()] == ["hit.sqlite"]
+    center = _defaults_center(tmp_path, mgr)
+    assert center.recompute("project_open") is None and center.messages == ()
+
+
+def test_the_defaults_are_read_once_and_a_busy_database_does_not_hold_the_window(schema_db_url, tmp_path, monkeypatch):
+    """An unchanged file is read once.  A file that another program is writing to is given up after a second, not after
+    Spine's half an hour, and read again at the next refresh."""
+    import sqlite3
+    import time
+
+    from flextool.update_flextool import shipped_defaults
+
+    mgr, sources = _defaults_project(tmp_path, schema_db_url, {"a.sqlite": {("unit", "efficiency"): 0.9}})
+    con = sqlite3.connect(sources / "a.sqlite", isolation_level=None)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        start = time.monotonic()
+        assert mgr.changed_defaults() == []
+        assert time.monotonic() - start < 30
+    finally:
+        con.close()
+    real, reads = shipped_defaults.file_differences, []
+    monkeypatch.setattr(shipped_defaults, "file_differences", lambda p: reads.append(p.name) or real(p))
+    assert len(mgr.changed_defaults()) == 1 and len(mgr.changed_defaults()) == 1
+    assert reads == ["a.sqlite"]
