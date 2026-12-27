@@ -237,6 +237,7 @@ class MainWindow(
         self._result_viewer: ResultViewer | None = None
         self.output_action_mgr: OutputActionManager | None = None
         self._output_action_failed: set[str] = set()
+        self._output_actions_opening = 0        # counts the projects left (_forget_output_actions)
         self._lock_check_timer_id: str | None = None
         self.db_editor_mgr = DbEditorManager()
         # The AI assistant: side-menu entry, chat window and runtime context file (flextool/gui/assistant/entry.py).

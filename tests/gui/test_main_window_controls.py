@@ -523,6 +523,45 @@ def test_gen_makes_each_output_and_show_opens_it(main, monkeypatch: pytest.Monke
                       "compare_1_scens.xlsx"]
 
 
+def test_the_gen_marks_are_the_projects_own(main, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """The Scenario pngs of ``base`` fail in ``P`` ("↻ ✗") and its csvs are still being made when ``R``, with a run of its
+    own, is opened: there no output has failed ("↻ –") and every Gen. can be pressed, also after the stopped command of
+    ``P`` has ended."""
+    import threading
+
+    make_project(tmp_path, "R", sources={"r.sqlite": ["s"]}, results={"s_1": "s"}, checked_executed_scenarios=["1|s"])
+    main._refresh_project_combo()
+    _tick(main.executed_tree, "base")
+    gen = main.output_status_labels
+    stopped = threading.Event()
+    workers: list[threading.Thread] = []
+
+    def command(_self, job, _cmd, **_kw) -> int:
+        workers.append(threading.current_thread())
+        if job.display_name == "Scenario csvs":
+            stopped.wait(20)
+        return 1
+
+    monkeypatch.setattr(ExecutionManager, "stream_child", command)
+    press(gen["scen_plots"])
+    pump(main, lambda: gen["scen_plots"].cget("text") == "↻ ✗", timeout=20)
+    press(gen["scen_csvs"])
+    assert not enabled(gen["scen_csvs"])
+    with boxes(main, "stop"):
+        choose(main.project_combo, "R")
+
+    def marks() -> dict[str, tuple[str, bool]]:
+        return {name: (gen[name].cget("text"), enabled(gen[name])) for name in GENERATED}
+
+    assert column(main.executed_tree, "check") == [CHECK_ON]
+    assert marks() == dict.fromkeys(GENERATED, ("↻ –", True))
+    stopped.set()
+    for worker in workers:
+        worker.join(20)
+    pump(main, main._main_thread_queue.empty)       # the window has taken what the workers reported
+    assert marks() == dict.fromkeys(GENERATED, ("↻ –", True))
+
+
 def test_the_comparison_database_is_only_opened(main, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Gen. and Open say that a run writes ``results.sqlite``; once it is there, Open hands it to the database editor."""
     with boxes(main, "close", "close") as texts:

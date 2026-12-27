@@ -426,6 +426,8 @@ changes in the results, see the first two sections below.
   - **Ctrl-A** in a list of the main window selects that list's rows.  Before, it did what **A** does: it selected
     the available scenarios, so a press in Executed scenarios moved the focus away.  Ctrl-E, Ctrl-V and Ctrl-X no longer
     act as **E**, **V** and **X**.
+  - The marks of **Gen.** belong to the open project.  Before, an output that failed (✗) in one project was marked as
+    failed in the project opened next, and one still being made when the project was left kept its button off there.
   - The Update dialog: after a check that could not tell (offline, or no answer), **Update** is off and the status
     says it stays off until a check finds a newer version.  Before, a failed check turned **Update** on.
   - The number fields of the Execution jobs window (Memory budget/job, Min free RAM, Allow swap, Max. parallel

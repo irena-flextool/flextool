@@ -300,15 +300,29 @@ class OutputsMixin:
             return self.output_action_mgr
         if not self.current_project:
             return None
-        project_path = get_projects_dir() / self.current_project
         self._ensure_execution_mgr()
-        self.output_action_mgr = OutputActionManager(
-            project_path=project_path,
+        self.output_action_mgr = self._new_output_action_mgr()
+        return self.output_action_mgr
+
+    def _new_output_action_mgr(self) -> OutputActionManager:
+        """The output-action manager of the open project.  What its worker threads report comes to the Tk thread with the
+        number of the project's opening, so a late report of a project that was left is told apart."""
+        opening = self._output_actions_opening
+        return OutputActionManager(
+            project_path=get_projects_dir() / self.current_project,
             settings=self.project_settings,
             execution_mgr=self.execution_mgr,
-            on_complete=self._on_output_action_complete,
+            on_complete=lambda *done: self.post_to_main(self._handle_output_action_done, opening, *done),
         )
-        return self.output_action_mgr
+
+    def _forget_output_actions(self) -> None:
+        """The open project is being left: its Gen. marks and running outputs are not the next project's."""
+        self.output_action_mgr = None
+        self._output_actions_opening += 1
+        self._output_action_failed.clear()
+        for key, button in self.output_status_labels.items():
+            self._stop_spinner(key)
+            button.configure(state="normal")
 
     def _start_output_action(self, key: str) -> list[tuple[int, str]] | None:
         """Common setup for output action buttons.
@@ -448,15 +462,11 @@ class OutputsMixin:
         self._save_current_settings()
         self._update_output_status()
 
-    def _on_output_action_complete(self, action_name: str, success: bool) -> None:
-        """Callback from OutputActionManager when an action finishes.
-
-        Called from a worker thread -- marshal GUI updates to the main thread.
-        """
-        self.post_to_main(self._handle_output_action_done, action_name, success)
-
-    def _handle_output_action_done(self, action_name: str, success: bool) -> None:
-        """Re-enable the action button and refresh output status (runs on main thread)."""
+    def _handle_output_action_done(self, opening: int, action_name: str, success: bool) -> None:
+        """Re-enable the action button and refresh output status (runs on main thread); nothing for an action of a
+        project that was left since (*opening*: :meth:`_new_output_action_mgr`)."""
+        if opening != self._output_actions_opening:
+            return
         self._stop_spinner(action_name)
         if not success:
             self._output_action_failed.add(action_name)

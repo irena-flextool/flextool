@@ -20,7 +20,6 @@ from flextool.gui.dialogs.project_dialog import PROJECT_EDITOR_OPEN, PROJECT_JOB
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
 from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
-from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.dialogs import message_box
 from flextool.gui.main_window._source_actions import status_glyph
 from flextool.gui.main_window._helpers import (
@@ -224,7 +223,7 @@ class ProjectMixin:
         """Stop the open project's jobs and drop its execution manager and output-action manager (the manager's
         watchdog stops; nothing keeps the old manager once its workers end)."""
         mgr, self.execution_mgr = self.execution_mgr, None
-        self.output_action_mgr = None
+        self._forget_output_actions()
         if mgr is not None:
             try:
                 mgr.retire(reason)
@@ -455,12 +454,7 @@ class ProjectMixin:
         self.exec_scenario_mgr = ExecutedScenarioManager(
             project_path, self.project_settings
         )
-        self.output_action_mgr = OutputActionManager(
-            project_path=project_path,
-            settings=self.project_settings,
-            execution_mgr=self.execution_mgr,
-            on_complete=self._on_output_action_complete,
-        )
+        self.output_action_mgr = self._new_output_action_mgr()
 
         # Sync auto-generate checkboxes with loaded settings
         self._load_auto_gen_vars()
