@@ -449,16 +449,14 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ─── Intraperiod-block (bind_intraperiod_blocks) sets ────────────────
     # Used by ``stateConstantWithinBlock_eq`` and ``nodeBalanceBlock_eq``
     # in model/core/ for nodes whose binding method is ``bind_intraperiod_blocks``.
-    # CSV-fallback seed for ``nodeStateBlock`` (the bind_intraperiod_blocks
-    # nodes).  ``apply_derived_e`` (``nodeStateBlock_from_source``) overlays the
-    # same set when active; for dump_csvs roundtrip workdirs (no DB) the
-    # canonical CSV is the only source.
+    # ``nodeStateBlock``: the bind_intraperiod_blocks nodes of the per-solve method frame, as the storage_bind_*
+    # sets above.  No later pass sets it from the database method, which does not show the methods a solve rewrites.
     nodeStateBlock = None
     nsb_path_seed = sd / "nodeStateBlock.csv"
     if _provider_has(provider, "solve_data/nodeStateBlock", nsb_path_seed):
         nsb_df_seed = _provider_read(provider, "solve_data/nodeStateBlock", nsb_path_seed)
         if nsb_df_seed.height > 0 and "node" in nsb_df_seed.columns:
-            nodeStateBlock = nsb_df_seed.pipe(rename_to_axis, {"node": "n"}).select("n").unique()
+            nodeStateBlock = nsb_df_seed.pipe(rename_to_axis, {"node": "n"}).select("n").unique(maintain_order=True)
     # ``period_block`` / ``period_block_succ`` / ``period_block_time`` / ``dtttdt_block_interior`` come from
     # ``apply_derived_e`` (``_derived._storage``) and, on a synthetic sub-solve, ``_db_overrides``.
 
@@ -575,8 +573,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
                 )
 
     # ─── Timeset blocks of bind_intraperiod_blocks nodes ─────────────────
-    # Built by the override chain (``period_block_family_from_source`` +
-    # ``nodeStateBlock_from_source`` + ``dtttdt_block_interior_from_dtttdt``).
+    # Built by the override chain (``period_block_family_from_source`` + ``dtttdt_block_interior_from_dtttdt``).
     # The coarse new_stepduration group frames are set by
     # ``_apply_coarse_frames`` at the end of ``load_flextool``.
 

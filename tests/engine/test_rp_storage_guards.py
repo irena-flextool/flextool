@@ -7,6 +7,8 @@
   representative period into the next without their weights while the flows count with them.  That is reasonable
   with equal weights or storage whose inflow timing does not matter; with unequal weights and a timed inflow, as in
   the reproduction below, energy charged in a period of low weight serves one of high weight.
+* A bind_intraperiod_blocks storage with fix_start_end in such a solve has the LP of the method that the reference
+  names for it, and delivers no energy that it did not take in.
 * A storage node with balance slack linked to a node with penalty_method off is named in a warning.
 * A solve on representative periods that hands its storage plan (plans_to_lower_solve_periods) to a solve it contains
   stops before it is solved for a storage the plan cannot carry: fix_usage / fix_price (the plan is a level) and
@@ -30,6 +32,7 @@ import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine import test_rolling_storage_scopes as T
+from tests.engine._lp_rows import assert_same_lp
 from tests.engine._unit_db import utf8
 from tests.update_flextool._rerun import upgrade_from_89
 
@@ -43,14 +46,17 @@ def _rp_solve(**extra) -> dict:
             "years_represented": T.tmap({"p1": 1.0}, "period"), "realized_periods": T.arr(["p1"]), **extra}
 
 
-def _run_rp(tmp_path, tanks: dict[str, str], solve: dict | None = None) -> dict:
+def _run_rp(tmp_path, tanks: dict[str, str], solve: dict | None = None, **tank) -> dict:
     """The tank model on the representative periods A and B, a tank of its own per ``{suffix: storage_binding_method}`` of
-    *tanks*, with a free start."""
+    *tanks*, with a free start, or the start and end of ``tank``.  The timeset ``plain`` holds the steps of A and B without
+    representative periods."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
 
-    url = T.build_db(tmp_path, {"rp_solve": solve or _rp_solve()}, top=["rp_solve"], timesets={"rp": {"t01": 4.0, "t09": 4.0}},
-                     systems={x: {"tank": {"storage_binding_method": method, "storage_start_end_method": "fix_nothing"},
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    url = T.build_db(tmp_path, {"rp_solve": solve or _rp_solve()}, top=["rp_solve"],
+                     timesets={ts: {"t01": 4.0, "t09": 4.0} for ts in ("rp", "plain")},
+                     systems={x: {"tank": {"storage_binding_method": method, "storage_start_end_method": "fix_nothing", **tank},
                                   "load": LOAD_B, "gen": GEN_A} for x, method in tanks.items()})
     rpw = api.Map(list(WEIGHTS), [api.Map([rep], [w], index_name="representative_period")
                                   for rep, w in WEIGHTS.values()], index_name="base_period")
@@ -128,6 +134,39 @@ def test_weighted_or_per_period_cycles_run(tmp_path, coded_log):
         assert charged <= 0.5 * 40.0 + 1e-6, x                # 10 MW in the four hours of A
         assert _unserved_mwh(step, f"load{x}") == pytest.approx(LOAD_MWH - delivered, abs=1e-6), x
     assert _weighted_mwh(step, "dis_block") == pytest.approx(0.0, abs=1e-6)
+
+
+HALF_TO_HALF = {"storage_start_end_method": "fix_start_end", "storage_state_start": 0.5, "storage_state_end": 0.5}
+
+
+def test_fix_start_end_blocks_chain_on_the_base_periods(tmp_path):
+    """bind_intraperiod_blocks with fix_start_end is run as bind_forward_only_blended_weights (reference/storages.md):
+    the two LPs are the same.
+
+    By hand: the tank ends as it starts and B stands for three base periods, so the charge in A is three times the
+    discharge in B.  The charger gives at most 4 · 10 = 40 MWh, so B gets 40 / 3 of its 20 MWh and 20 / 3 are unserved.
+    With the weights 0.5 (A) and 1.5 (B): 20 MWh charged at 1 CUR, 20 delivered and 10 unserved at 10 000 CUR, for the
+    8 h of a year of 8760 h: (20 · 1 + 10 · 10 000) · 1095 = 109 521 900.  Before, the tank also had block rows, which
+    served the whole load without a charge: 0."""
+    blocks = _run_rp(tmp_path / "blocks", {"": "bind_intraperiod_blocks"}, **HALF_TO_HALF)["rp_solve"]
+    assert blocks.solution.obj == pytest.approx(109_521_900.0, rel=1e-9)
+    assert _weighted_mwh(blocks, "gen") == pytest.approx(20.0, abs=1e-6)
+    assert _weighted_mwh(blocks, "dis") == pytest.approx(20.0, abs=1e-6)
+    blended = _run_rp(tmp_path / "blended", {"": "bind_forward_only_blended_weights"}, **HALF_TO_HALF)["rp_solve"]
+    assert_same_lp(blocks, blended)
+
+
+def test_fix_start_end_blocks_cycle_per_timeblock_beside_a_period_without_representative_periods(tmp_path):
+    """The same tank in a solve whose p1 has the representative periods and p2 not: it is run as bind_within_timeblock.
+
+    By hand: no energy moves from A to B, so the whole load is unserved: 1.5 · 20 MWh in p1 and 20 MWh in p2, at
+    10 000 CUR · 1095 = 547 500 000.  Before, the block rows moved the energy: 43 800."""
+    mixed = _rp_solve(period_timeset=T.tmap({"p1": "rp", "p2": "plain"}, "period"),
+                      years_represented=T.tmap({"p1": 1.0, "p2": 1.0}, "period"), realized_periods=T.arr(["p1", "p2"]))
+    blocks = _run_rp(tmp_path / "blocks", {"": "bind_intraperiod_blocks"}, mixed, **HALF_TO_HALF)["rp_solve"]
+    assert blocks.solution.obj == pytest.approx(547_500_000.0, rel=1e-9)
+    timeblock = _run_rp(tmp_path / "timeblock", {"": "bind_within_timeblock"}, mixed, **HALF_TO_HALF)["rp_solve"]
+    assert_same_lp(blocks, timeblock)
 
 
 def test_rolling_solve_on_representative_periods_is_an_error(tmp_path):

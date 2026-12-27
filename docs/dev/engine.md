@@ -1566,9 +1566,9 @@ solve without representative periods goes blended → plain →
 forward-only), mapping `bind_within_timeblock` / `_period` / `_solve` to
 `bind_forward_only` and the `*_blended_weights` cycles to
 `bind_forward_only_blended_weights`.  Every `storage_bind_*` set of the
-solve comes from that frame, and every sub-solve (rolling, nested,
-stochastic, the Benders region subproblems built from the solve's
-FlexData) passes that site.  `bind_intraperiod_blocks` stays (it is an
+solve and `nodeStateBlock` come from that frame, never from the database
+method, and every sub-solve (rolling, nested, stochastic, the Benders
+region subproblems built from the solve's FlexData) passes that site.  `bind_intraperiod_blocks` stays (it is an
 aggregation, not a cycle scope): `model._self_discharge.block_forward_nodes`
 (`nodeStateBlock ∩ storage_fix_start ∩ storage_fix_end`) chain their
 blocks forward in every period on `block_forward_lag` (the
@@ -1577,10 +1577,12 @@ roll uses in a period it holds in part), with the start in the first
 block's balance and the end pin on the last block.  So the start pin and
 the end pin never sit on one state: a cyclic node is pinned at its wrap
 target by `fix_start` only, and at its end by `fix_end` only.  In a solve
-on representative periods the mapping is `_FIX_START_END_FORWARD_RP`: a
-`bind_within_timeblock` fix_start_end node becomes
-`bind_forward_only_blended_weights` (plain `bind_forward_only` there is a
-configuration error, `_reject_plain_forward_in_rp_solve`, checked on the
+on representative periods the mapping is `_FIX_START_END_FORWARD_RP`: every
+cyclic method and `bind_intraperiod_blocks` become
+`bind_forward_only_blended_weights`; in a solve that also has periods
+without representative periods they become `bind_within_timeblock`
+(`_FIX_START_END_MIXED_RP`).  Plain `bind_forward_only` is a configuration
+error in both (`_reject_plain_forward_in_rp_solve`, checked on the
 database methods before this mapping).
 
 Then `_run_model._rolling_storage._timeblock_binds_within_period_in_roll` rewrites

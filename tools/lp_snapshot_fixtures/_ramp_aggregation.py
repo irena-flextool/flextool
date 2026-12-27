@@ -369,6 +369,17 @@ def _patch_agg_rp(data: dict) -> dict:
                     values=_agg_rp_values() + [["solve", "y2020_2day_dispatch", "new_stepduration", 2.0]])
 
 
+def _patch_rp_fix_start_end_blocks(data: dict) -> dict:
+    """agg_rp without the solve's new_stepduration and with the battery bind_intraperiod_blocks + fix_start_end (start
+    0.1, end 0.3): the binding method is ignored in a solve on representative periods, so the battery chains forward
+    on the base-period chain (bind_forward_only_blended_weights) and has no block rows."""
+    values = [v for v in _agg_rp_values() if v[2] != "storage_binding_method"]
+    return _overlay(data, name="rp_fix_start_end_blocks", base=_BATTERY + ["coal"], entities=[["timeset", "rpg"]],
+                    values=values + [["storage", "battery", "storage_binding_method", "bind_intraperiod_blocks"],
+                                     ["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                                     ["storage", "battery", "storage_state_end", 0.3]])
+
+
 _MLE_CHP = [["unit", "coal_chp", "startup_method", "linear"],
             ["unit", "coal_chp", "min_load", 0.3],
             ["unit", "coal_chp", "conversion_method", "min_load_efficiency"],

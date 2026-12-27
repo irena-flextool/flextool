@@ -217,6 +217,15 @@ changes in the results, see the first two sections below.
   the entity was in the model of FlexTool 4.7 and went out of it.  It now gets an active entity alternative there, unless
   its own entity alternatives kept it out.  In a database that is already upgraded, set the entity active in that
   alternative yourself.
+- **A block storage with a fixed start and end gave energy that it never took in, in a solve on representative periods**
+  (`storage_binding_method` *bind_intraperiod_blocks* with `storage_start_end_method` *fix_start_end*; wrong since 4.6.0).
+  The run log said that the storage chains forward, but its flows did not change its level.  So the cost and the unserved
+  load came out too low, and investments could too.  With a `self_discharge_loss` the run stopped after the solve
+  ("more than one previous state").
+  - The storage now runs as documented: as *bind_forward_only_blended_weights*, or as *bind_within_timeblock* in a solve
+    that also has periods without representative periods.
+  - Run such scenarios again, also the solves that use the investments or the storage levels of such a solve.  Other
+    storages, and solves without representative periods, do not change.
 - **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
   was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
