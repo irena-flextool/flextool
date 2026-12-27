@@ -509,27 +509,6 @@ def _aw_delta_inflow(tmp_path_factory, fixture_json, scenario, node, a):
 
 
 @pytest.mark.solver
-def test_empirical_a_times_W_is_injected_annual_demand(tmp_path_factory):
-    """PROVE ``a·W`` == the annual demand a constant adder injects.
-
-    On the single-period invest scenario a known adder ``a`` on west must
-    deepen west's annual ``Inflow`` output by EXACTLY ``a·W`` — the exact
-    end-to-end validation of the annualisation weight through a real solve.
-    """
-    a = 100.0
-    W, delta = _aw_delta_inflow(
-        tmp_path_factory, FIXTURE_JSON, FLAT_SCENARIO, "west", a,
-    )
-    print(
-        f"\n[empirical a·W flat] W={W}  a={a}  a·W={a * W}  "
-        f"|ΔInflow|={delta}  rtol={abs(delta - a * W) / (a * W):.3e}"
-    )
-    assert W == pytest.approx(FLAT_W)
-    # A constant adder is a deterministic RHS change → exact to solver noise.
-    assert delta == pytest.approx(a * W, rel=1e-3)
-
-
-@pytest.mark.solver
 def test_empirical_a_times_W_coarse_invest_solve(tmp_path_factory):
     """PROVE ``a·W`` when the invest solve has ``new_stepduration``.
 

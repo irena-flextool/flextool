@@ -815,7 +815,6 @@
   "tests/run_warnings/test_run_warnings.py": {"*": 0.1},
   "tests/spinedb_backend/test_axis_contract.py": {"*": 0.1},
   "tests/spinedb_backend/test_axis_enums.py": {"*": 8.4},
-  "tests/spinedb_backend/test_memory_budget.py": {"*": 0.7},
   "tests/spinedb_backend/test_parameter_value_dtypes.py": {"*": 3.5},
   "tests/spinedb_backend/test_parameter_values_filter_in_index.py": {"*": 2.7},
   "tests/spinedb_backend/test_parsed_value_eviction.py": {"*": 0.4},

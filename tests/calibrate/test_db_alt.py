@@ -10,6 +10,7 @@ duplicate), and an identical re-write is a no-op that does not crash.
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -36,10 +37,20 @@ SCENARIO = "multi_fullYear_battery_nested_24h_invest_one_solve"
 NODE = "west"  # a real node active in the target scenario
 
 
+@pytest.fixture(scope="module")
+def built_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The database of the JSON fixture, built once; no test opens it."""
+    path = tmp_path_factory.mktemp("built") / "calib.sqlite"
+    new_db(path, FIXTURE_JSON)
+    return path
+
+
 @pytest.fixture
-def db_url(tmp_path: Path) -> str:
-    """A tmp DB built from the JSON fixture; returns the sqlite URL."""
-    return new_db(tmp_path / "calib.sqlite", FIXTURE_JSON)
+def db_url(built_db: Path, tmp_path: Path) -> str:
+    """The test's own copy of that database; returns the sqlite URL."""
+    path = tmp_path / "calib.sqlite"
+    shutil.copy(built_db, path)
+    return f"sqlite:///{path.as_posix()}"
 
 
 # --- read-back helpers ------------------------------------------------------
