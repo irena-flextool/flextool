@@ -109,9 +109,10 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0113", "reserve link of a flow with a fixed profile; it provides no reserve",
        "Reserve link of a flow with a fixed profile", _GROUPS,
        "The link may hold reserve (its `max_share` is above 0; without a value it is 1), but the flow that would provide the "
-       "reserve has a profile with `profile_method` *fixed* and no compliance fee. Such a flow has no headroom, so the link provides no reserve, upward or "
+       "reserve has a profile with `profile_method` *fixed* and no compliance fee, or all the flows at the other end of the unit have (all its "
+       "fuels, or all its outputs). Such a flow has no headroom, so the link provides no reserve, upward or "
        "downward: other providers hold it, or it is left short at `penalty_reserve`. A storage is named only when none "
-       "of its flows is free. The requirement of the reserve still counts the flow (`increase_reserve_ratio`, "
+       "of its flows is free, and a link at a unit's input only when no other input could give way. The requirement of the reserve still counts the flow (`increase_reserve_ratio`, "
        "`large_failure_ratio`).\n\n"
        "**How to fix:** make the link inactive in the alternative, or give it a `max_share` of 0 if it should only raise "
        "the requirement. If the flow should provide reserve, use `profile_method` *upper_limit* or *lower_limit*, or give the profile a `fee_above` or "
