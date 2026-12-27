@@ -417,7 +417,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
               "flextool_test_watchdog)"),
         _test("FLEXTOOL_TEST_SOLVER_OPTION_FILES", "folder whose *.opt files the session's solver option folder "
               "starts with (default none: FlexTool's packaged files); the CI probe run sets it"),
-        _test("FLEXTOOL_TEST_RSS_BUDGET_MB", "RSS budget of the input-derivation memory test (1500)"),
         _test("FLEXTOOL_TEST_KEYRING_LOG", "set by the root conftest: the file the session's keyring violations go to"),
         _test("FLEXTOOL_TEST_SANDBOX", "set by the root conftest: the session's temp folder that HOME, XDG_* and "
               "APPDATA/LOCALAPPDATA point into"),
