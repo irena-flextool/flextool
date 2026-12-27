@@ -30,9 +30,10 @@ from flextool.assistant import chat_cli, endpoint, registry
 from flextool.assistant.chat_cli import WELCOME, Terminal
 from flextool.assistant.llm_adapter import Message, ModelEntry, Reply, ToolCall, Usage
 from flextool.assistant.registry import make_tool
+from flextool.assistant.session import TurnWorker
 from flextool.assistant.settings import load_settings
 from tests.assistant.llm.fake_backend import FakeBackend
-from tests.assistant.llm.local_server import FakeServer
+from tests.assistant.llm.local_server import FakeServer, start_serving
 from tests.assistant.llm.wire import openai_sse
 
 REMOTE = "https://llm.example.test/v1"
@@ -551,7 +552,7 @@ class SlowServer:
                 self.rfile.read(length)
                 slow.got.set()
                 if not slow.answer:
-                    slow.release.wait(30)
+                    slow.release.wait()
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -562,7 +563,7 @@ class SlowServer:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        start_serving(self.server)
 
     def close(self) -> None:
         self.release.set()
@@ -570,8 +571,18 @@ class SlowServer:
         self.server.server_close()
 
 
-def test_ctrl_c_before_the_first_byte_stops_within_a_second(project, echo_tool):
+def test_ctrl_c_before_the_first_byte_stops_the_question(project, echo_tool, monkeypatch):
+    """The server never answers.  The Stop ends the request: the chat does not have to give it up after its wait for it
+    (2 s) and close the connection."""
     server = SlowServer()
+    ended: list[bool] = []
+    join = TurnWorker.join
+
+    def joined(self, timeout: float | None = None) -> bool:
+        ended.append(join(self, timeout))
+        return ended[-1]
+
+    monkeypatch.setattr(TurnWorker, "join", joined)
     term = terminal()
     box: dict[str, int] = {}
     argv = ["--project-path", str(project), "--provider", "openai_compatible", "--base-url", server.url,
@@ -580,14 +591,12 @@ def test_ctrl_c_before_the_first_byte_stops_within_a_second(project, echo_tool):
     try:
         worker.start()
         assert server.got.wait(30), term.stderr.getvalue()
-        started = time.monotonic()
         term.interrupt.set()
         worker.join(5)
-        elapsed = time.monotonic() - started
+        assert not worker.is_alive()
+        assert ended and all(ended), "the Stop did not end the request; the chat gave it up"
     finally:
         server.close()
-    assert not worker.is_alive()
-    assert elapsed <= 1.0, elapsed
     assert box["code"] == 130
     assert term.stderr.getvalue().strip().endswith("Stopped.")
 

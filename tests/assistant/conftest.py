@@ -19,6 +19,9 @@ from tests.db_utils import new_db
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 PROJECT_DIR_NAME = "G #2 ä%25x project"
+#: The basic level's tools in the order they are listed, written from the design, not from the registry.
+BASIC_TOOLS = ("find_result_tables", "get_entity", "get_parameter", "list_runs", "list_sources", "query_result",
+               "read_doc", "search_docs")
 
 
 def _user_home_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -90,17 +93,29 @@ def fake_keyring(monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
         fake.block.set()
 
 
-@pytest.fixture(autouse=True)
-def fresh_input_cache() -> Iterator[None]:
-    """Each test loads its databases itself (a cached load would hide what the test checks)."""
+def _forget_loaded() -> None:
     from flextool.assistant.inputs import _db
     from flextool.assistant.results import _runs
 
     _db.clear_cache()
     _runs.clear_cache()
+
+
+@pytest.fixture(autouse=True, scope="module")
+def fresh_input_cache() -> Iterator[None]:
+    """Each module loads its databases itself; its tests share the loaded ones, as the calls of one session do."""
+    _forget_loaded()
     yield
-    _db.clear_cache()
-    _runs.clear_cache()
+    _forget_loaded()
+
+
+@pytest.fixture
+def nothing_loaded() -> Iterator[None]:
+    """For a test about the loading itself, or one that changes what a loaded database answers: it loads its
+    databases itself, and the next test does too."""
+    _forget_loaded()
+    yield
+    _forget_loaded()
 
 
 @pytest.fixture(scope="session")

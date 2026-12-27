@@ -558,8 +558,13 @@ To record one service:
    service is billed for a few requests. It writes the file only when both questions were answered, the model made
    at least two rounds of tool calls, the scrubbed recording passes the scrub check and it replays to the same
    answers; otherwise it says why and writes nothing (exit 1).
-3. Look through the file before committing it, then run
-   `pytest tests/assistant/llm/test_recorded_replies.py`.
+3. Look through the file before committing it. Write the tools that the model called in it, and which calls FlexTool
+   answers, into `CALLS` of `tests/assistant/llm/test_recorded_replies.py`, by hand from the arguments and the test
+   project. Then run `pytest tests/assistant/llm/test_recorded_replies.py`.
+
+A replay gives the recorded answers whatever FlexTool sends. So the test also checks what FlexTool did: the tools it
+offered in each request, the calls it answered and refused, that a result reaches the next request, and that an
+answered question has text.
 
 What the scrub does before writing: no request header is recorded; message, call, response and request ids
 (`chatcmpl-…`, `msg_…`, `toolu_…`, `gen-…`, `call_…`, `req_…`) become placeholders of the same format, the same

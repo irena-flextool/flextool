@@ -439,6 +439,7 @@ def test_an_inactive_entity_is_noted_with_its_tables_not_in_run(ectx) -> None:
     assert {"unit_capacity_ed_p", "unit_outputNode_d_ee", "cost_unit_discounted_d_ec"} <= set(out["not_in_run"])
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_an_entity_inactive_in_the_current_data_with_results_in_the_run(ectx, monkeypatch) -> None:
     """Whether the entity is part of the scenario is read from the current input data; when the run has results
     of it (coal_plant's capacity in multi_year_1), the note does not say it has none."""

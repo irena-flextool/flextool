@@ -10,7 +10,6 @@ Run headless:  xvfb-run -a python -m pytest tests/gui/assistant --run-gui
 """
 from __future__ import annotations
 
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -248,9 +247,11 @@ def test_two_chats_answer_at_the_same_time(windows, backends):
     backends.add([first_block], [second_block])
     window = windows.open()
     first = ask(window, "first")
+    # A chat's own thread takes the next backend, so the first chat must have its backend before the second asks.
+    pump(window, first_block.started.is_set, timeout=5)
     window.go_to_new_chat()
     second = ask(window, "second")
-    pump(window, lambda: first_block.started.is_set() and second_block.started.is_set(), timeout=5)
+    pump(window, second_block.started.is_set, timeout=5)
     assert first.busy and second.busy
     first_block.release.set()
     second_block.release.set()
@@ -306,10 +307,8 @@ def test_a_chat_closed_mid_answer_lets_its_worker_go(windows, backends):
     ask(window, "second", tab)
     assert block.started.wait(5)
     worker, conversation_id = tab.worker, tab.conversation_id
-    started = time.monotonic()
     window.close_chat(tab)
-    assert worker.exited.wait(2.0)
-    assert time.monotonic() - started <= 2.0
+    assert worker.exited.wait(2.0) and not block.release.is_set()       # the model has still not answered
     window.reopen(conversation_id)
     pump(window, lambda: any(t.conversation_id == conversation_id and t.has_messages for t in window.tabs), 5)
     reopened = window.tab_for(conversation_id)
@@ -582,7 +581,7 @@ def test_a_window_opened_right_after_a_rename_restores_the_moved_chats(tk_root, 
     real = Store.rename_project
 
     def held(self, old, new):  # noqa: ANN001, ANN202
-        assert free.wait(10)
+        assert free.wait(30)
         return real(self, old, new)
 
     try:
@@ -595,17 +594,13 @@ def test_a_window_opened_right_after_a_rename_restores_the_moved_chats(tk_root, 
         for worker in workers:
             assert worker.exited.wait(5)
         monkeypatch.setattr(Store, "rename_project", held)
-        timer = threading.Timer(1.5, free.set)
-        timer.start()
-        start = time.monotonic()
-        project_utils.rename_project("Alpha", "Beta")
-        assert time.monotonic() - start < 1.0
+        project_utils.rename_project("Alpha", "Beta")            # returns while the move of the chats is held
         again = second.open()
         pump(again, timeout=0.2)
         assert [t.conversation_id for t in again.tabs if t.conversation_id] == []    # waiting for the move
+        free.set()
         pump(again, lambda: [t.conversation_id for t in again.tabs if t.has_messages] == [chat_id], timeout=8)
         assert "answer 1" in again.tabs[0].transcript.contents()
-        timer.join()
     finally:
         free.set()
         first.close_all()

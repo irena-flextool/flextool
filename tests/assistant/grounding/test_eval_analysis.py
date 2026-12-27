@@ -1166,22 +1166,21 @@ def test_a_saved_turn_keeps_its_failed_attempts(evaluator, grounding: Path, tmp_
 
 
 class Timed(Harness):
-    """Plain answers; the time of each request and the connection of each backend."""
+    """Plain answers; the time of each request (on *clock*) and the connection of each backend."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock=lambda: 0.0) -> None:
         super().__init__()
+        self.clock = clock
         self.times: list[float] = []
         self.conns: list = []
 
     def factory(self, preset, conn):
-        import time
-
         backend = super().factory(preset, conn)
         self.conns.append(conn)
         stream = backend.stream
 
         def timed(req, on_event, cancel):
-            self.times.append(time.monotonic())
+            self.times.append(self.clock())
             return stream(req, on_event, cancel)
 
         backend.stream = timed
@@ -1189,25 +1188,34 @@ class Timed(Harness):
 
 
 @pytest.fixture
-def no_floor():
+def pacer_clock(monkeypatch):
+    """The time as the process's pacer has it, moved only by the pacer's own waits; its floor is taken off at the end."""
     from flextool.assistant.pacing import PROCESS_PACER
 
-    yield
+    now = [0.0]
+    wait = PROCESS_PACER.wait
+
+    def sleep(seconds: float) -> bool:
+        now[0] += seconds
+        return False
+
+    monkeypatch.setattr(PROCESS_PACER, "clock", lambda: now[0])
+    monkeypatch.setattr(PROCESS_PACER, "wait", lambda *args, **kw: wait(*args, **{**kw, "sleep": sleep}))
+    yield lambda: now[0]
     for state in PROCESS_PACER._states.values():
         state.floor = None
 
 
 def test_pace_spaces_the_requests_and_may_change_on_resume(evaluator, grounding: Path, tmp_path: Path,
-                                                           no_floor) -> None:
-    """``run --pace 0.6``: no two requests of the run start closer than 0.6 s (the pacing alone would send them
-    back to back).  The pace is recorded in run.json (each run) and in each cell; a --resume with another pace is
+                                                           pacer_clock) -> None:
+    """``run --pace 0.6``: the three requests of the run start 0.6 s apart (the pacing alone would send them back to
+    back).  The pace is recorded in run.json (each run) and in each cell; a --resume with another pace is
     not refused."""
     out = tmp_path / "out"
-    harness = Timed()
+    harness = Timed(pacer_clock)
     assert run(evaluator, grounding, out, "--questions", "G01,G03,G04", "--levels", "basic", "--pace", "0.6",
                harness=harness, model=PAID) == 0
-    gaps = [b - a for a, b in zip(harness.times, harness.times[1:])]
-    assert len(gaps) == 2 and min(gaps) >= 0.6 - 0.01
+    assert harness.times == pytest.approx([0.0, 0.6, 1.2])
     cells = evaluator.read_cells(out)
     assert {c["model"]["pace"] for c in cells.values()} == {0.6}
     assert {c["model"]["stream"] for c in cells.values()} == {True}

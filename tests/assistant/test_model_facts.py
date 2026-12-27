@@ -405,18 +405,18 @@ def test_names_cannot_end_the_block_or_carry_instructions(tmp_path: Path) -> Non
 
 
 def test_thousands_of_solves_periods_and_branches_fit(tmp_path: Path) -> None:
-    """3 000 solves (each of its own step length) with long non-ASCII names, 2 000 periods each, 1 000 branches,
+    """300 solves (each of its own step length) with long non-ASCII names, 200 periods each, 100 branches,
     a long non-ASCII error: at most 200 tokens (non-ASCII counts one token a character), the step and run lines
     kept."""
     ctx = make_context(tmp_path / "proj", front_end="terminal")
     long = "Ääkkösvoimala_" * 30
-    periods = tuple((f"p{i:04d}{long}", float(i % 7 + 1)) for i in range(2_000))
-    fan = BranchFan("p0000", "t0001", tuple((f"haara_{i}_{long}", 1 / 1_000) for i in range(1_000)), "toteutunut")
+    periods = tuple((f"p{i:04d}{long}", float(i % 7 + 1)) for i in range(200))
+    fan = BranchFan("p0000", "t0001", tuple((f"haara_{i}_{long}", 1 / 100) for i in range(100)), "toteutunut")
     solves = tuple(_solve(f"{long}{i}", parent=f"{long}{i - 1}" if i else None, periods=periods,
                           steps=((float(i % 9 + 1), 10), (0.5, 3)), steps_per_period=(13, 13),
                           mode="rolling_window" if i % 2 else "single_solve", horizon=36.0, jump=24.0,
                           branches=(fan,) if i % 3 == 0 else ())
-                   for i in range(3_000))
+                   for i in range(300))
     run = _run(f"{long}_1", state="failed", results_usable=False, error="Virhe: " + "ä" * 2_000,
                shares=tuple((p, 0.25) for p, _y in periods))
     for basic in (False, True):

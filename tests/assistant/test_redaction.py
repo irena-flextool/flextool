@@ -132,10 +132,10 @@ def test_redaction_takes_linear_time_on_hostile_input() -> None:
     r = _redactor()
     texts = ["/a" + " b" * 50_000, "'/" + "a " * 50_000, "\\\\" + "a\\" * 50_000 + " ", "x:" + "/" * 100_000,
              "sqlite://" + "a b/" * 25_000]
-    start = time.monotonic()
+    start = time.thread_time()                      # of this thread: other work on the computer does not count
     for text in texts:
         r.redact(text)
-    assert time.monotonic() - start < 5.0
+    assert time.thread_time() - start < 5.0
 
 
 # ---------------------------------------------------------------------------------------------------------

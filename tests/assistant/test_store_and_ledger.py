@@ -381,10 +381,12 @@ def test_delete_during_a_finishing_save_leaves_no_file(st, project, monkeypatch)
 
 
 def test_a_delete_does_not_wait_for_a_running_turn(st, project):
-    conv = saved(st, project)
-    started = time.monotonic()
-    assert st.delete_conversation(project, conv.id) == "deleted"
-    assert time.monotonic() - started < 1.0
+    conv = saved(st, project)                   # open until the last line, as in a turn that goes on
+    result: list[str] = []
+    deleter = threading.Thread(target=lambda: result.append(st.delete_conversation(project, conv.id)), daemon=True)
+    deleter.start()
+    deleter.join(5)
+    assert result == ["deleted"]
     assert st.save(conv) is False
     st.close(conv)
 

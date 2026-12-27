@@ -12,7 +12,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -364,9 +363,8 @@ def test_cancel_before_the_first_byte(rig):
     finished: list = []
     worker.start("question", r.events.append, finished.append)
     assert block.started.wait(5)
-    started = time.monotonic()
     worker.stop()
-    assert worker.join(5) and time.monotonic() - started < 1.0
+    assert worker.join(5) and not block.release.is_set()    # the model has still not answered
     assert finished == []                                   # a stopped turn's result is discarded
     assert roles(r.session.messages) == ["user"]
     assert r.ask("again").ok

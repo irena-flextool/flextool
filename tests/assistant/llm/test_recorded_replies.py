@@ -5,7 +5,8 @@ digits outside a signature, no absolute path, no e-mail address, no request head
 provider library, only the fixture's project name, no private address or host), and the recording replays through the real session and
 backend to its recorded final answers, each question answered or not as recorded.  The first question of the Ollama
 recording is not answered: at the tool limit the model asked for another tool (``ok`` was corrected by hand; the
-recorder refuses such a chat now).  The recordings are made by the owner with ``tools/record_llm_replies.py``
+recorder refuses such a chat now).  The answers come from the recording whatever is sent, so the test also checks what
+FlexTool did: the tools it called and refused, their results in the next request, and the tools it offered.  The recordings are made by the owner with ``tools/record_llm_replies.py``
 (``docs/dev/testing.md``, "Recorded provider replies").
 
 The recorder itself is tested here without any AI service: against a loopback server whose answers are written
@@ -17,23 +18,59 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from tests.assistant.conftest import PROJECT_DIR_NAME
+from tests.assistant.conftest import BASIC_TOOLS, PROJECT_DIR_NAME
 from tests.assistant.llm import recordings
+from tests.assistant.llm.local_server import start_serving
 from tests.assistant.llm.wire import openai_sse
 
 CASES = [pytest.param(p, id=f"{p.parent.name}/{p.stem}") for p in recordings.recordings()]
 
 
+#: Per question of a recording, the tools the model called in it and whether each call is answered, by hand from the
+#: recorded arguments and the project of the tests (tests.json, whose scenario coal has unit coal_plant with
+#: ``existing`` 500; three run folders; node_d_ee of coal_1 with 1 and 2 for west).  A new recording needs its own.
+ANSWERED, REFUSED = True, False
+CALLS = {
+    "anthropic/two_questions": [
+        [("get_entity", REFUSED),                   # no scenario named, and the source has many
+         ("get_parameter", REFUSED),                # unit has no parameter "existing_capacity"
+         ("search_docs", ANSWERED), ("get_parameter", ANSWERED)],
+        [("list_runs", ANSWERED), ("query_result", ANSWERED)]],
+    "ollama/two_questions": [
+        [("get_entity", ANSWERED),
+         ("get_parameter", REFUSED),                # unit has no parameter "capacity"
+         ("search_docs", ANSWERED)],
+        [("search_docs", ANSWERED), ("get_entity", ANSWERED), ("get_parameter", ANSWERED),
+         ("get_parameter", ANSWERED), ("list_runs", ANSWERED), ("query_result", ANSWERED), ("query_result", ANSWERED),
+         ("query_result", ANSWERED), ("find_result_tables", ANSWERED)]],
+}
+#: What the last request of a recording holds of the results: the existing capacity, from the database.
+CAPACITY = '"parameter":"existing","scenario":"coal","stored":true,"is_default":false,"value":500.0'
+
+
+def _results_sent(body: dict) -> str:
+    """The text of the tool results in a request (Anthropic's blocks or Chat Completions' messages)."""
+    texts = []
+    for message in body["messages"]:
+        if message["role"] == "tool":
+            texts.append(message["content"])
+        elif isinstance(message["content"], list):
+            texts += [json.dumps(b["content"], ensure_ascii=False) if isinstance(b["content"], list) else b["content"]
+                      for b in message["content"] if b.get("type") == "tool_result"]
+    return "\n".join(texts).replace('\\"', '"')
+
+
 def test_there_are_recordings() -> None:
     """Without one, the two tests below have no case and pytest passes over them in silence."""
     assert {case.values[0].parent.name for case in CASES} >= {"anthropic", "ollama"}
+    assert {case.id for case in CASES} == set(CALLS)
+
 
 @pytest.mark.parametrize("path", CASES)
 def test_a_recording_passes_the_scrub_check(path: Path) -> None:
@@ -48,6 +85,11 @@ def test_a_recording_replays_to_its_answers(path: Path, assistant_project: Path,
     outcomes, transport = recordings.replay(record, assistant_project, tmp_path / "replay_config")
     assert outcomes == recordings.recorded_outcomes(record)
     assert transport.served == len(transport.exchanges)
+    assert all(bool(text.strip()) == ok for text, ok in outcomes)        # an answer has text; no text is no answer
+    assert transport.calls == CALLS[f"{path.parent.name}/{path.stem}"]
+    assert record["tier"] == "small"
+    assert [recordings.sent_tools(body) for body in transport.sent] == [list(BASIC_TOOLS)] * transport.served
+    assert any(CAPACITY in _results_sent(body) for body in transport.sent)
 
 
 # --- the scrub and the check --------------------------------------------------------------------------------------
@@ -169,7 +211,7 @@ class ScriptedServer:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        start_serving(self.server)
 
     def close(self) -> None:
         self.server.shutdown()
@@ -190,6 +232,7 @@ def test_the_recorder_writes_a_recording_that_passes_the_check_and_replays(assis
     finally:
         server.close()
     assert [q["tools"] for q in raw["questions"]] == [["search_docs"], ["list_runs"]]
+    assert [len(recordings.sent_tools(body)) for body in server.bodies] == [19] * 4      # every tool above basic
     assert len(raw["exchanges"]) == 4 and all(e["phase"] == "chat" for e in raw["exchanges"])
     assert "x-request-id" not in raw["exchanges"][0]["headers"]
     clean = recorder.finish(raw, assistant_project, tmp_path)
@@ -199,7 +242,8 @@ def test_the_recorder_writes_a_recording_that_passes_the_check_and_replays(assis
     assert written["base_url"] == recordings.CUSTOM_BASE_URL
     assert recordings.problems(written, project_name=PROJECT_DIR_NAME) == []
     assert "<run id 1>" in json.dumps(written, ensure_ascii=False)       # list_runs returned run ids
-    outcomes, _transport = recordings.replay(written, assistant_project, tmp_path / "again")
+    outcomes, transport = recordings.replay(written, assistant_project, tmp_path / "again")
+    assert transport.calls == [[("search_docs", ANSWERED)], [("list_runs", ANSWERED)]]
     assert outcomes == [("coal_plant has an existing capacity in MW (default convention).", True),
                         ("The runs are coal_1, coal_chp_1 and base_1.", True)]
 

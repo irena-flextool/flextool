@@ -29,6 +29,8 @@ from flextool.run_record import read_status_file, write_status_atomic
 
 from tests.assistant.conftest import fail_with, make_project, record_run, succeed, fixture_count, write_parquet
 
+pytestmark = pytest.mark.usefixtures("nothing_loaded")      # each test checks what a first read does
+
 
 def _call(ctx, tool: str, **args) -> dict:
     out = call_tool(ctx, tool, args)

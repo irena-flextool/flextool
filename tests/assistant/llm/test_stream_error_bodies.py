@@ -21,6 +21,7 @@ from flextool.assistant.llm_adapter import RetryWait, TextDelta, make_backend
 from flextool.assistant.llm_retry import RetryPolicy, call_with_retries
 from flextool.assistant.providers import PRESETS
 from flextool.assistant.thoughts import stream_visible
+from tests.assistant.llm.local_server import start_serving
 from tests.assistant.llm.wire import collect, connection, openai_sse, request
 
 GOOGLE_ERROR = [{"error": {"code": 500, "message": "Internal error encountered.", "status": "INTERNAL"}}]
@@ -72,7 +73,7 @@ class Script:
 
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        start_serving(self.server)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
     def close(self) -> None:

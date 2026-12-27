@@ -207,12 +207,17 @@ def test_cancel_while_the_model_loads(server, monkeypatch):
     server.routes[("POST", "/api/generate")] = slow_load
     cancel = threading.Event()
     events: list[object] = []
-    timer = threading.Timer(0.4, cancel.set)
-    timer.start()
-    started = time.monotonic()
+    stopped: list[float] = []
+
+    def on_event(event: object) -> None:
+        events.append(event)
+        if isinstance(event, Waiting):
+            stopped.append(time.monotonic())
+            cancel.set()
+
     with pytest.raises(Cancelled):
-        probes.probe(preset, conn, cancel, needed=9000, on_event=events.append)
-    assert time.monotonic() - started < 2.0
+        probes.probe(preset, conn, cancel, needed=9000, on_event=on_event)
+    assert not server.release.is_set() and time.monotonic() - stopped[0] < 2.0      # the model is still loading
     assert any(isinstance(e, Waiting) for e in events)
     assert "/api/ps" not in server.paths
 

@@ -94,6 +94,7 @@ def test_an_inactive_entity_shows_its_values_as_stored_not_used(ctx) -> None:
     assert unit["stored_not_used_total"] == 1
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_a_cut_names_the_stored_values_of_an_inactive_entity(ctx, monkeypatch) -> None:
     """coal_plant made inactive in scenario coal, where alternative coal sets its efficiency 0.4 and existing 500:
     cut to one row, stored_not_used keeps the first by name and the truncated text names that key."""
@@ -396,6 +397,7 @@ class _NoScan(dict):
     __iter__ = keys = items = values = _scan
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_entity_lookups_use_the_index_of_stored_parameters(ctx, monkeypatch) -> None:
     """get_entity and stored_parameters read an index built at load, never every stored value.  In
     scenario coal (init, west, coal) only alternative coal sets values of unit coal_plant: efficiency 0.4 and
@@ -447,6 +449,7 @@ def _scenarios_sharing_values(path):
         db.commit_session("test: two scenarios sharing values")
 
 
+@pytest.mark.usefixtures("nothing_loaded")
 def test_compare_inputs_parses_only_values_that_differ(tmp_path, tests_db, monkeypatch) -> None:
     """Shared values (the same item, or the same stored bytes) are never parsed: only c5 (1 vs 1.0,
     equal once parsed) and c6 (5 vs 6, the one difference) are, two parses each."""

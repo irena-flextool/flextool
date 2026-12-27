@@ -28,6 +28,8 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 from tests.assistant.conftest import compare_rows, make_project
 
+pytestmark = pytest.mark.usefixtures("nothing_loaded")      # each test checks what a first read does
+
 CALLS = [
     ("get_gui_context", {}),
     ("list_sources", {}),

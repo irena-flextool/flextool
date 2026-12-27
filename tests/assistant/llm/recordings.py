@@ -547,12 +547,14 @@ def response_of(exchange: dict[str, Any]):
 
 
 class ReplayTransport:
-    """Answers each chat request with the next recorded chat exchange."""
+    """Answers each chat request with the next recorded chat exchange, and keeps what was sent."""
 
     def __init__(self, record: dict[str, Any]) -> None:
         self.exchanges = [e for e in record.get("exchanges") or [] if e.get("phase", "chat") == "chat"]
         self.served = 0
         self.paths: list[str] = []
+        self.sent: list[dict[str, Any]] = []        # the body of each request
+        self.calls: list[list[tuple[str, bool]]] = []       # per question, each tool called and whether it answered
 
     def __call__(self, request):
         if self.served >= len(self.exchanges):
@@ -560,7 +562,13 @@ class ReplayTransport:
         exchange = self.exchanges[self.served]
         self.served += 1
         self.paths.append(request.url.path)
+        self.sent.append(json.loads(request.content))
         return response_of(exchange)
+
+
+def sent_tools(body: dict[str, Any]) -> list[str]:
+    """The names of the tools that a request offers the model (Anthropic's form or Chat Completions')."""
+    return [tool["name"] if "name" in tool else tool["function"]["name"] for tool in body.get("tools") or []]
 
 
 def recorded_outcomes(record: dict[str, Any]) -> list[tuple[str, bool]]:
@@ -571,12 +579,13 @@ def recorded_outcomes(record: dict[str, Any]) -> list[tuple[str, bool]]:
 def replay(record: dict[str, Any], project: Path,
            config_root: Path) -> tuple[list[tuple[str, bool]], ReplayTransport]:
     """Run the recorded questions through the real session and backend, the network replaced by the recorded
-    answers; returns per question its final text and whether it was answered (:func:`recorded_outcomes`)."""
+    answers; returns per question its final text and whether it was answered (:func:`recorded_outcomes`), and the
+    transport, which has the requests sent and the tools called."""
     import httpx2
 
     from flextool.assistant.context import make_context
     from flextool.assistant.endpoint import route_for
-    from flextool.assistant.llm_adapter import Connection, make_backend
+    from flextool.assistant.llm_adapter import Connection, ToolDone, make_backend
     from flextool.assistant.probes import ModelFacts
     from flextool.assistant.providers import PRESETS
     from flextool.assistant.session import Session, TurnCaps, result_caps_for
@@ -603,8 +612,15 @@ def replay(record: dict[str, Any], project: Path,
     outcomes = []
     try:
         for question in record.get("questions") or []:
-            result = session.run_turn(question["question"], lambda _event: None, threading.Event())
+            calls: list[tuple[str, bool]] = []
+
+            def on_event(event, calls=calls) -> None:
+                if isinstance(event, ToolDone):
+                    calls.append((event.name, event.ok))
+
+            result = session.run_turn(question["question"], on_event, threading.Event())
             outcomes.append((result.text, result.ok))
+            transport.calls.append(calls)
     finally:
         store.close(conversation)
         backend.close()
