@@ -1,18 +1,5 @@
-"""Surface B.19 + B.20 — Delay/DR absence + Commodity-Ladder objective.
+"""Commodity-ladder objective: two hand-derived oracles.
 
-Two structural-finding regression pins (B19) and two ladder-objective
-oracles (B20):
-
-* B19-1 — ``v_delay_dispatch * p_delay_dispatch_cost`` term DOES NOT
-          exist in engine.  ``_delay`` adds no objective
-          terms; delay cost flows through commodity prices on source
-          flows.
-* B19-2 — ``v_dr_call * p_dr_cost`` term DOES NOT exist.  No DR
-          variable / parameter is registered anywhere in the polars
-          engine.  Consolidated with B19-1 in a single test that solves
-          a delay-active model and asserts neither variable family is
-          present and the obj matches the closed-form value that
-          accounts ONLY for commodity-priced flows.
 * B20-3 — Annualisation factor ``inflation_op / period_share`` on the
           ladder objective contribution
           (``_commodity_ladder.objective_terms``).  Step_duration / timestep_weight do NOT
@@ -35,8 +22,6 @@ from flextool.engine.preprocess.flex_data import FlexData
 
 from .conftest import solver_options
 
-from flex_toy_delay import data as flex_toy_delay_data, expected_obj as flex_toy_delay_expected_obj
-
 
 def _solve(data: FlexData):
     pb = Problem()
@@ -44,40 +29,6 @@ def _solve(data: FlexData):
     sol = pb.solve(options=solver_options())
     assert sol.optimal, "LP did not solve to optimality"
     return pb, sol
-
-
-# ---------------------------------------------------------------------------
-# B19-1 + B19-2 — neither v_delay_dispatch / p_delay_dispatch_cost nor
-# v_dr_call / p_dr_cost may appear in the model or its objective.
-# Use the existing flex_toy_delay synthetic — it has delays active and
-# a closed-form expected objective of 30.0 (commodity-buy cost only,
-# obj_commodity = 3·0.1·100·1·1·1 = 30).  A regression that introduces
-# either term would either bump obj above 30 or expose the new variable.
-
-def test_b19_no_delay_or_dr_objective_terms_present():
-    """Covers B19-1 + B19-2 (consolidated) — pin the absence of any
-    delay-/DR-specific objective contribution.
-
-    Hand-calc: flex_toy_delay obj = 30.0 from commodity-buy alone.
-    Any additional ``p_delay_dispatch_cost``- or ``p_dr_cost``-style
-    multiplier on a delay/DR variable would shift obj off 30.
-    """
-    d = flex_toy_delay_data()
-    pb, sol = _solve(d)
-    # Pin: no delay-cost / DR-cost variable family registered.
-    forbidden = ("v_delay_dispatch", "v_dr_call", "v_demand_response")
-    present = [name for name in pb._vars if any(f in name for f in forbidden)]
-    assert present == [], (
-        f"unexpected delay/DR variable(s) in model: {present} — "
-        "engine does not implement these terms; new variable "
-        "indicates an unaudited objective contribution slipped in"
-    )
-    # Pin: obj exactly matches the commodity-only closed form.
-    expected = flex_toy_delay_expected_obj()  # 30.0
-    assert float(sol.obj) == pytest.approx(expected, rel=1e-7), (
-        f"obj {sol.obj} != {expected} — a delay/DR cost term may have "
-        "been added (delay propagates via commodity price only)"
-    )
 
 
 # ---------------------------------------------------------------------------

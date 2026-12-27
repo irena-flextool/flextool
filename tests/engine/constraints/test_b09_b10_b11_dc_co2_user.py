@@ -16,8 +16,8 @@
   v3.32.0 .mod:4019-4055).  Extends ``toy_2node_chp`` over two periods
   with a CO2 content + a horizon-wide cap that is forced to bind, and
   verifies (a) the constraint name is emitted, (b) row count equals the
-  number of capped groups (NOT one per period), and (c) the cap actually
-  limits emissions — slack absorbs the over-cap demand.
+  number of capped groups (NOT one per period), and (c) the energy the cap
+  leaves unserved, by hand: 20 MWh, all of it electricity.
 
 * ``test_b11_user_cstr_state_and_prebuilt_coefs`` — covers **B11-3**,
   **B11-4**, **B11-5** in one fixture: storage node with
@@ -375,27 +375,14 @@ def test_b10_co2_max_cumulative_constraint_emitted_and_binds(toy_2node_chp):
     """Covers the v3.32.0 ``co2_max_cumulative`` port — multi-period CO2 cap
     aggregating emissions across the whole horizon.  See .mod:4019-4055.
 
-    Setup: extend toy_2node_chp from 1 period (d1, 2t) to 2 periods (d1,
-    d2; 2t each).  Demand per timestep is heat=5, elec=10; sink coefs
-    are heat=0.5, elec=1.0; ``p_unitsize=100``.  conversion_indirect
-    forces the input flow ``v_flow[chp,fuel,chp]`` to satisfy
-    ``v_in * 100 = 0.5 * v_h * 100 + 1.0 * v_e * 100`` ⇒
-    ``v_in = 0.5 * v_h + v_e``; satisfying demand requires
-    ``v_h * 100 * 0.5 ≥ 5`` and ``v_e * 100 * 1.0 ≥ 10``, so v_h ≥ 0.1
-    and v_e ≥ 0.1, giving v_in ≥ 0.15.  Per-(d, t) emissions =
-    ``v_in * 100 * co2_content(2.0) * step_duration(1) * rp_weight(1) /
-    period_share(1) * years_represented(1)``.  Across 4 (d, t) cells the unconstrained total
-    is at least ``4 * 0.15 * 100 * 2.0 = 120`` tonnes.
+    Setup: extend toy_2node_chp from 1 period (d1, 2t) to 2 periods (d1, d2; 2t each), so 4 steps of 1 h.  Demand per
+    step: heat 5, elec 10 MWh.  The output coefficients (heat 0.5, elec 1.0) are the fuel per MWh of output
+    (conversion_indirect), so a step needs 0.5 * 5 + 10 = 12.5 MWh of fuel, and the four steps emit
+    4 * 12.5 * 2 t/MWh = 100 t without a cap.
 
-    Pin a horizon cap of 60 tonnes — comfortably below 120.  The cap
-    must bind; the engine's slack (vq_state_up / vq_state_down on
-    nodeBalance, penalty 1e6) absorbs the unmet demand so the LP stays
-    feasible.  Asserts:
-      (a) ``co2_max_cumulative`` constraint name registered;
-      (b) row count = 1 (one capped group, NOT one row per period);
-      (c) the LP solves to optimality and the cap actually binds —
-          slack is non-zero, confirming the constraint is the binding
-          one and not just a slack-free decorator.
+    Cap 60 t over the horizon: 30 MWh of fuel.  Unserved energy costs the same 1e6 per MWh at both nodes, and a MWh of
+    fuel gives 2 MWh of heat or 1 of electricity: heat is served first, 4 * 5 * 0.5 = 10 MWh of fuel.  The other 20 MWh
+    give 20 of the 40 MWh of electricity.  Unserved: 20 MWh, all at ``elec``.
     """
     d = _toy_2node_chp_with_co2_total(toy_2node_chp,
                                         cap=60.0,
@@ -409,18 +396,11 @@ def test_b10_co2_max_cumulative_constraint_emitted_and_binds(toy_2node_chp):
     assert pb.cstr_row_count("co2_max_cumulative") == 1, (
         f"co2_max_cumulative row count {pb.cstr_row_count('co2_max_cumulative')} != 1 "
         f"— expected one row per capped group (NOT per period)")
-    # (c) cap binds — slack absorbs the over-cap demand.  Sum slack
-    # across both directions and all (n, d, t) cells; non-zero means
-    # the engine had to deviate from the unconstrained dispatch to
-    # honour the cap.
-    slack_up = sol.value("vq_state_up")
-    slack_dn = sol.value("vq_state_down")
-    total_slack = (slack_up["value"].sum() if slack_up is not None else 0.0) \
-                  + (slack_dn["value"].sum() if slack_dn is not None else 0.0)
-    assert total_slack > 1e-6, (
-        f"total nodeBalance slack {total_slack} ≈ 0 — co2_max_cumulative cap "
-        f"didn't bind, which contradicts the hand-calc (cap=60 < min "
-        f"unconstrained emissions ≈ 120)")
+    # (c) the unserved energy of each node, by hand (docstring); nothing is dumped.
+    unserved = dict(sol.value("vq_state_up").with_columns(pl.col("n").cast(pl.Utf8))
+                    .group_by("n").agg(pl.col("value").sum()).rows())
+    assert unserved == pytest.approx({"heat": 0.0, "elec": 20.0}, abs=1e-6)
+    assert sol.value("vq_state_down")["value"].sum() == pytest.approx(0.0, abs=1e-6)
 
 
 # ---------------------------------------------------------------------------

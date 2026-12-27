@@ -8,9 +8,10 @@ polar-high; here we pin the FlexTool-side pieces the plan calls for:
   cost) and SYMPTOM (worst penalty-flow) node groups from two ``{region: cost}``
   maps, à la ``test_benders_cut_tolerance``'s pure-function style, including the
   tie and zero-autarky edge cases.
-* the assembled three-section stall message stays in FlexTool class vocabulary
-  (the ``_FORBIDDEN`` regex — no trade/pipe/line/region literals) while
-  interpolating the runtime node-group names.
+* the text of the error (``_raise_stalled``) names the node groups with their
+  ratios, and stays in FlexTool class vocabulary (the ``_FORBIDDEN`` regex — no
+  trade/pipe/line/region literals), also where it is put together from
+  variables, which ``test_benders_failure_messages`` cannot see.
 * the env resolver ``FLEXTOOL_BENDERS_MAX_STALL`` mirrors the workers knob.
 """
 
@@ -18,8 +19,11 @@ from __future__ import annotations
 
 import re
 
+import pytest
+from polar_high.benders import BendersStalled
+
 from flextool.engine.solve._benders import (
-    _benders_failure_message,
+    _raise_stalled,
     _resolve_benders_max_stall,
     _stall_worst_offenders,
     _STALL_WINDOW_DEFAULT,
@@ -108,86 +112,38 @@ def test_empty_inputs_degrade_gracefully():
 
 
 # ---------------------------------------------------------------------------
-# Assembled diagnostic — FlexTool vocabulary
+# The error text
 # ---------------------------------------------------------------------------
-def _assemble_stall_message(root, autarky_ratio, symptom, symptom_ratio, *,
-                            iterations, k, gap, tol):
-    """Reproduce the loop's stall-message assembly (kept in lock-step with the
-    call site in ``_solve_benders_inner``) so we can vocab-check the runtime
-    text without driving a full solve."""
-    root_clause = (
-        f"Node group {root!r} is the likely cause — its stand-alone "
-        f"cost is already {autarky_ratio:.0f}x the next largest, i.e. it "
-        f"cannot meet its own demand without imports."
-    )
-    symptom_clause = (
-        ""
-        if symptom == root
-        else (
-            f" At the stalled iteration node group {symptom!r} is the "
-            f"one forced worst into penalty/slack flow "
-            f"({symptom_ratio:.0f}x its stand-alone cost)."
-        )
-    )
-    return _benders_failure_message(
-        summary=(
-            f"Benders stalled at iteration {iterations}: the best "
-            f"feasible cost has not improved for {k} iterations and the "
-            f"relative gap is stuck at ~{gap:.2f}, far from the {tol} "
-            "tolerance."
-        ),
-        meaning=(
-            "The master keeps proposing node-group coupling flows that "
-            "force one or more node groups into large penalty/slack "
-            f"flow (recourse ~{symptom_ratio:.0f}x their stand-alone "
-            "cost), so no improving feasible solution is found and the "
-            f"bound cannot close. {root_clause}{symptom_clause}"
-        ),
-        how_to_avoid=(
-            f"First, give the import/boundary nodes of {root!r} a "
-            "finite, moderate import price (penalty) a small multiple "
-            "above the real marginal supply cost — an over-large penalty "
-            "is what inflates the recourse and freezes the bound (any "
-            "price above the true import cost gives the same optimum). "
-            f"Then check {root!r} in isolation for missing local "
-            "capacity or imports, and rescale any extreme "
-            "coupling-connection cost or capacity magnitudes. Only raise "
-            "the iteration limit if the gap is still slowly improving "
-            "(it is not here). If it persists, please report it with the "
-            "model."
-        ),
-    )
+def _stalled(sub_costs: dict, sub_reference_costs: dict) -> str:
+    """The text of the error that ends a stalled run with these costs of the node groups: in the last iteration, and
+    alone (without the others)."""
+    with pytest.raises(RuntimeError) as error:
+        _raise_stalled(BendersStalled("stalled (synthetic)", iteration=9, gap=1.02, tol=1e-4, window=8,
+                                      reference_scale=1.0, sub_costs=sub_costs,
+                                      sub_reference_costs=sub_reference_costs))
+    message = str(error.value)
+    offenders = sorted({m.group(0).lower() for m in _FORBIDDEN.finditer(message)})
+    assert not offenders, f"model-instance vocab leaked: {offenders}\n{message}"
+    return message
 
 
-def test_stall_message_uses_flextool_vocabulary():
-    """The assembled stall diagnostic (both root==symptom and root!=symptom
-    shapes) must stay in FlexTool class vocabulary."""
-    # Coinciding root/symptom.
-    msg1 = _assemble_stall_message(
-        "decomp_KOR", 1077.0, "decomp_KOR", 1000.0,
-        iterations=8, k=8, gap=1.02, tol=1e-4,
-    )
-    # Diverging root/symptom (exercises the extra symptom clause).
-    msg2 = _assemble_stall_message(
-        "decomp_X", 10.0, "decomp_Y", 5000.0,
-        iterations=8, k=8, gap=1.02, tol=1e-4,
-    )
-    for msg in (msg1, msg2):
-        assert "What this means:" in msg
-        assert "How to avoid it:" in msg
-        assert "node group" in msg
-        offenders = sorted({m.group(0).lower() for m in _FORBIDDEN.finditer(msg)})
-        assert not offenders, f"model-instance vocab leaked: {offenders}\n{msg}"
+def test_stall_message_names_cause_and_symptom():
+    """``decomp_X`` costs the most alone, 1e10 / 1e6 = 10000 times the next; ``decomp_Y`` is the one in penalty flow,
+    5e9 / 1e6 = 5000 times its cost alone (X: 2e8 / 1e10)."""
+    message = _stalled({"decomp_X": 2.0e8, "decomp_Y": 5.0e9}, {"decomp_X": 1.0e10, "decomp_Y": 1.0e6})
+    assert ("Node group 'decomp_X' is the likely cause — its stand-alone cost is already 10000x the next largest"
+            in message)
+    assert "node group 'decomp_Y' is the one forced worst into penalty/slack flow (5000x its stand-alone cost)" in message
+    assert "not improved for 8 iterations" in message and "iteration 9" in message
+    assert "What this means:" in message and "How to avoid it:" in message
 
 
-def test_stall_message_names_both_when_root_and_symptom_differ():
-    msg = _assemble_stall_message(
-        "decomp_X", 10.0, "decomp_Y", 5000.0,
-        iterations=8, k=8, gap=1.02, tol=1e-4,
-    )
-    assert "'decomp_X'" in msg  # root
-    assert "'decomp_Y'" in msg  # symptom
-    assert "forced worst" in msg
+def test_stall_message_names_one_node_group_that_is_both():
+    """``decomp_KOR``: 8e9 / 8e6 = 1000 times the next alone, and 1.6e13 / 8e9 = 2000 times its cost alone now."""
+    message = _stalled({"decomp_B": 8.0e9, "decomp_KOR": 1.6e13}, {"decomp_B": 8.0e6, "decomp_KOR": 8.0e9})
+    assert "Node group 'decomp_KOR' is the likely cause — its stand-alone cost is already 1000x" in message
+    assert "recourse ~2000x" in message
+    assert "forced worst" not in message and "decomp_B" not in message
 
 
 # ---------------------------------------------------------------------------

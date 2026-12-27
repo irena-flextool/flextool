@@ -1,11 +1,11 @@
-"""Surface B.7 / B.13 / B.14 — non-anticipativity (absent flow constraint),
+"""Surface B.7 / B.13 / B.14 — non-anticipativity (which ties each role has),
 group-level inertia source/sink + non_sync inside-exclusion, and reserve
 invest tightening.
 
-* ``test_b07_no_non_anticipativity_flow_constraint`` — covers **B7-4**
-  (structural finding): the engine never emits a constraint named
-  ``non_anticipativity_flow*``; flow continuity across siblings is
-  delegated to ``non_anticipativity_storage_use`` (positive control).
+* ``test_b07_only_the_market_role_ties_flows`` — covers **B7-4**: the
+  forecasts of an ordinary stochastic solve share the use of the storages
+  (``non_anticipativity_storage_use``), not each flow; a stochastic stage of
+  a market design that fixes flows ties the flows and no storage.
 
 * ``test_b13_inertia_source_and_sink_separately`` — covers **B13-4**:
   with ``inertia_constant`` set on BOTH source and sink of the same
@@ -37,13 +37,17 @@ from .conftest import _solve
 
 
 # ---------------------------------------------------------------------------
-# B7-4 — structural finding: no non_anticipativity_flow constraint emitted.
+# B7-4 — only the market role ties flows.
 
-def test_b07_no_non_anticipativity_flow_constraint(toy_2branch_2d):
-    """Covers B7-4 — pin: NO ``non_anticipativity_flow*`` constraint name
-    appears in ``cstr_names``.  Positive control: with stochastic storage
-    on AND a flow touching it, ``non_anticipativity_storage_use`` IS
-    emitted (the indirect mechanism that enforces flow continuity).
+@pytest.mark.parametrize(("market_ties", "family"), [
+    (None, "non_anticipativity_storage_use"),
+    (pl.DataFrame({"kind": ["flow"], "p": [None]}, schema={"kind": pl.Utf8, "p": pl.Utf8}), "non_anticipativity_flow"),
+], ids=["ordinary_solve", "market_stage"])
+def test_b07_only_the_market_role_ties_flows(toy_2branch_2d, market_ties, family):
+    """Covers B7-4 — one process into the storage ``s``, two forecasts of one step.  Each solve has one family of ties
+    and one row in it (the second forecast against the first): the net charge of ``s`` in an ordinary solve, the flow
+    itself in a market stage that fixes the flows (``na_market_ties``).  Which flows a stage leaves out (a fixed or
+    lower-limit profile) is in ``test_market_stochastic``.
     """
     d = toy_2branch_2d
     # Inject a process whose sink is the storage node so v_flow exists and
@@ -75,17 +79,12 @@ def test_b07_no_non_anticipativity_flow_constraint(toy_2branch_2d):
         flow_from_commodity_eff=flow_from_commodity_eff,
         flow_from_commodity_noEff=flow_from_commodity_noEff,
         p_unitsize=p_unitsize, p_flow_upper=p_flow_upper,
-        p_slope=p_slope, p_commodity_price=p_commodity_price,
+        p_slope=p_slope, p_commodity_price=p_commodity_price, na_market_ties=market_ties,
     )
     pb, sol = _solve(data)
     assert sol.optimal
-    names = set(pb.cstr_names())
-    # Hand-calc: by-design absence — no constraint named non_anticipativity_flow*.
-    assert not any(n.startswith("non_anticipativity_flow") for n in names), (
-        f"non_anticipativity_flow* should not exist; found "
-        f"{[n for n in names if n.startswith('non_anticipativity_flow')]}")
-    # Positive control: the storage net-charge variant IS emitted.
-    assert "non_anticipativity_storage_use" in names
+    rows = {n: pb.cstr_row_count(n) for n in pb.cstr_names() if n.startswith("non_anticipativity")}
+    assert rows == {family: 1}
 
 
 # ---------------------------------------------------------------------------
