@@ -31,9 +31,13 @@ def test_only_modal_grab_calls_grab_set() -> None:
     allowed = REPO / "flextool" / "gui" / "dialogs" / "_modal_base.py"
     found = []
     for path in sorted((REPO / "flextool").rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
         if path == allowed:
+            assert "grab_set" in source
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if "grab_set" not in source:
+            continue
+        for node in ast.walk(ast.parse(source)):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "grab_set"):
                 found.append(f"{path.relative_to(REPO)}:{node.lineno}")
