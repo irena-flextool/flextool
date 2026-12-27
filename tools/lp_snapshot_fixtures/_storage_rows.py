@@ -75,6 +75,30 @@ def _patch_storage_ties(data: dict) -> dict:
     return _overlay(data, name="storage_ties", base=_MULTI_PERIOD, entities=ents, values=vals)
 
 
+def _patch_storage_loss_changing_capacity(data: dict) -> dict:
+    """Storages with a self_discharge_loss on west whose capacity changes in the single solve over p2020 ... p2035: L_start
+    (fix_start 0.5) and L_hold (max holding time 2 h, baseline half full) each build 200 MWh in p2020 and retire 100 of
+    them in p2030; L_ext (max holding time 2 h) may extend the life of its existing 100 MWh in p2030.  The start energy of the retired and
+    of the extended capacity stands in one step only (tests/model/test_storage_loss_changing_capacity.py)."""
+    common = dict(unit_size_energy=100.0, unit_size_flow=50.0, invest_cost_energy=1.0, self_discharge_loss=0.01,
+                  storage_binding_method="bind_forward_only", lifetime_method="reinvest_choice")
+    holding = dict(storage_state_reference_value=0.5, storage_max_advance_time=2.0, storage_max_delay_time=2.0)
+    periods = ["p2020", "p2025", "p2030", "p2035"]
+
+    def pinned(period: str, mwh: float) -> dict:
+        return _pmap({d: mwh if d == period else 0.0 for d in periods})
+
+    built = dict(invest_method="invest_retire_period", lifetime_technical=20.0,
+                 invest_min_period=pinned("p2020", 200.0), invest_max_period=pinned("p2020", 200.0),
+                 retire_min_period=pinned("p2030", 100.0), retire_max_period=pinned("p2030", 100.0))
+    ents, vals = _merge(
+        _builtin("L_start", "west", storage_start_end_method="fix_start", storage_state_start=0.5, **built, **common),
+        _builtin("L_hold", "west", **built, **holding, **common),
+        _builtin("L_ext", "west", number_of_existing_storages=1.0, lifetime_technical=10.0, life_extension_years=10.0,
+                 life_extension_cost=0.001, **holding, **common))
+    return _overlay(data, name="storage_loss_changing_capacity", base=_MULTI_PERIOD, entities=ents, values=vals)
+
+
 _FO_B = "bind_forward_only_blended_weights"
 
 

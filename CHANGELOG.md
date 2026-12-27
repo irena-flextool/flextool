@@ -226,12 +226,24 @@ changes in the results, see the first two sections below.
     that also has periods without representative periods.
   - Run such scenarios again, also the solves that use the investments or the storage levels of such a solve.  Other
     storages, and solves without representative periods, do not change.
-- **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The optimisation was
-  right; the results showed too little loss after an investment and too much after a retirement.  Affected is one time
-  step of
-  - a storage with a `self_discharge_loss` that starts from `storage_state_start` (since 4.6.0): the first step of the
-    solve that decides the capacity, and
-  - one with a max holding time too (since 4.8.0): the first step of a period in which its capacity changes.
+- **A storage with a `self_discharge_loss` lost energy in every time step after capacity that it built was retired, and
+  gained energy from nothing after its life was extended** (wrong since 4.6.0).  The start energy of a storage belongs in
+  one time step; the part of the retired or the extended capacity stood in every step of that period.
+  - Affected is a storage with all of these: a `self_discharge_loss`; a level it starts from (`storage_state_start` or a
+    reference value, since 4.8.0 also a max holding time); and an `invest_method` that both builds and retires
+    (*invest_retire_…*, *cumulative_limits*) or a `life_extension_cost`.
+  - Costs, storage use and investments were wrong.  For example, a storage that built 300 MWh and retired 100 of them five
+    years later lost 49 MWh too much in every hour from then on.  Retiring looked too dear and extending the life too cheap.
+    A storage with a max holding time whose capacity falls from one period to the next could have no solution.
+  - Run such models again.  Without a `self_discharge_loss`, or without these options, nothing changes.
+- **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The results showed too
+  little loss after an investment and too much after a retirement.  Affected is a storage with a `self_discharge_loss`
+  - that starts from `storage_state_start` (since 4.6.0): the first time step of the solve that decides the capacity, and
+  - with a max holding time (since 4.8.0): the first time step of a period in which its capacity changes.
+
+  With *bind_intraperiod_blocks* it is the whole first block, and with a group's `new_stepduration` the whole first coarse
+  step.  Run such scenarios again to get the right loss.  Storage levels, costs and investments stay as they were, except
+  for the storages of the entry above.
 - **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
   was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The
