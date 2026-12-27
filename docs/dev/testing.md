@@ -308,7 +308,8 @@ modules, balanced by the seconds in `tests/ci_durations.json`, which `tools/ci_d
 - The scheduled runs test `main`, and skip when it has no new commits since their last successful scheduled run.
   GitHub starts them late, by hours at times.
 - A failed nightly or weekly run opens or updates an issue (label `scheduled-tests`, `.github/scripts/ci_issue.py`)
-  with the failed jobs and tests; the next clean run closes it.
+  with the failed jobs and tests; the next clean run closes it. When all that is wrong is that GitHub had no runner for
+  some jobs, the issue stays as it is; the run still does not count as successful, so the next night tests again.
 - `main` requires one check, `Smoke (per-commit gate)` of `ci.yml`. A path filter or another job name would leave it
   pending, and then a pull request cannot be merged. A pull request that changes only `CHANGELOG.md` skips every check
   and can be merged: the `changes` job of `ci.yml` finds that out, and a job that its own `if:` skips counts as passed.

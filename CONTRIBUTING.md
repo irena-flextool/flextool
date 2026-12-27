@@ -478,7 +478,8 @@ Which tests run on which system, and when: [docs/dev/testing.md](docs/dev/testin
   *Run workflow*; a scheduled run skips its tests when `main` has no commits since the workflow's last successful
   scheduled run (`.github/scripts/new_commits.sh`). A failed nightly or weekly run opens or updates an issue, "nightly:
   tests fail on main" or "weekly: tests fail on Windows or macOS" (label `scheduled-tests`,
-  `.github/scripts/ci_issue.py`); the next clean run closes it. None is a required check.
+  `.github/scripts/ci_issue.py`); the next clean run closes it, and a run that only lacked runners leaves it as it is.
+  None is a required check.
 - **`test-shards.yml`** — the sharded run that these four call; it has no trigger of its own.
 - **`ci.yml`** — on every pull request and push to `main`: the smoke gate (`Smoke (per-commit gate)`, the only check
   `main` requires: keep its name, and no path filter on pull requests), the docs check and the Tk tests, all skipped

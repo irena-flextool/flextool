@@ -8,7 +8,8 @@ The weekly canary uses the functions (``dependency_caps.py issue``).  The nightl
         --run-id 123 --run-url https://github.com/<owner>/<repo>/actions/runs/123 [--dry-run]
 
 ``--results`` are the results of the run's jobs: anything but ``success`` is a problem.  The issue lists the failed
-jobs of the run and the failed tests in their logs.  Uses the ``gh`` CLI (``GH_TOKEN``, ``GH_REPO``) and the standard
+jobs of the run and the failed tests in their logs.  A job that GitHub gave no runner ran no test: when that is all
+that is wrong with the run, the issue stays as it is.  Uses the ``gh`` CLI (``GH_TOKEN``, ``GH_REPO``) and the standard
 library only.  ``--dry-run`` reads the run, but prints what it would do to the issue.
 """
 from __future__ import annotations
@@ -81,19 +82,37 @@ def failed_tests(log: str, limit: int = 60) -> str:
     return "\n".join(out + summary[-1:]) or "(no failures listed)"
 
 
-def failed_jobs(run_id: str) -> str:
-    """Markdown: the jobs of the run that ended without success, each with the failed tests in its log."""
+class Job(NamedTuple):
+    id: int
+    name: str
+    conclusion: str
+    url: str
+    steps: int
+
+    @property
+    def got_no_runner(self) -> bool:
+        """GitHub cancels a job that waited too long for a runner, before its first step.  A job cancelled at its time
+        limit has steps."""
+        return self.conclusion == "cancelled" and self.steps == 0
+
+
+def failed_jobs(run_id: str) -> list[Job]:
+    """The jobs of the run that ended without success."""
     listed = gh("api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=100",
-                "--jq", ".jobs[] | [.id, .name, .conclusion, .html_url] | @json")
+                "--jq", ".jobs[] | [.id, .name, .conclusion, .html_url, (.steps | length)] | @json")
+    jobs = [Job(*json.loads(line)) for line in listed.splitlines()]
+    return [job for job in jobs if job.conclusion not in (None, "success", "skipped", "neutral")]   # None: this job itself
+
+
+def described(jobs: list[Job]) -> str:
+    """Markdown: *jobs*, each with the failed tests in its log."""
     parts = []
-    for job_id, name, conclusion, url in map(json.loads, listed.splitlines()):
-        if conclusion in (None, "success", "skipped", "neutral"):     # None: still running, this job itself
-            continue
+    for job in jobs:
         try:
-            tests = failed_tests(gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs"), limit=20)
+            tests = failed_tests(gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job.id}/logs"), limit=20)
         except subprocess.CalledProcessError:
             tests = "(the job has no log)"
-        parts.append(f"**[{name}]({url})**: {conclusion}\n```\n{tests}\n```")
+        parts.append(f"**[{job.name}]({job.url})**: {job.conclusion}\n```\n{tests}\n```")
     return "\n\n".join(parts)
 
 
@@ -108,8 +127,13 @@ def main(argv: list[str] | None = None) -> int:
 
     problem = None
     if set(args.results.split()) != {"success"}:
+        jobs = failed_jobs(args.run_id)
+        if jobs and all(job.got_no_runner for job in jobs):
+            print("no test failed, but GitHub had no runner for " + ", ".join(job.name for job in jobs)
+                  + "; the issue stays as it is")
+            return 0
         problem = (f"Opened and updated by the {args.run_name} tests (`.github/workflows/tests-{args.run_name}.yml`); "
-                   f"the next clean run closes it.\n\nLatest run: {args.run_url}\n\n{failed_jobs(args.run_id)}\n")
+                   f"the next clean run closes it.\n\nLatest run: {args.run_url}\n\n{described(jobs)}\n")
     settle(TEST_RUNS[args.run_name], problem=problem, run_url=args.run_url, clean=f"Run {args.run_url} is clean. Closing.",
            dry_run=args.dry_run)
     return 0

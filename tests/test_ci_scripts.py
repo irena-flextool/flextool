@@ -40,10 +40,10 @@ def github(ci_issue, monkeypatch):
     class GitHub:
         issues = [{"number": 3, "title": "weekly: tests fail on Windows or macOS"}]
         jobs = [
-            [11, "Linux 3.14 / shard 1/6", "success", "url11"],
-            [12, "Linux 3.14 / shard 2/6", "failure", "url12"],
-            [13, "macOS 3.14 / shard 1/2", "cancelled", "url13"],
-            [14, "Open, update or close the issue", None, "url14"],
+            [11, "Linux 3.14 / shard 1/6", "success", "url11", 9],
+            [12, "Linux 3.14 / shard 2/6", "failure", "url12", 9],
+            [13, "macOS 3.14 / shard 1/2", "cancelled", "url13", 0],      # GitHub had no runner for it
+            [14, "Open, update or close the issue", None, "url14", 2],
         ]
         logs = {12: "2026-12-25T01:02:03.4567890Z [gw0] [ 1%] FAILED tests/a.py::t\n"
                     "2026-12-25T01:02:04.4567890Z FAILED tests/a.py::t - assert 1 == 2\n"
@@ -62,7 +62,7 @@ def github(ci_issue, monkeypatch):
                 raise subprocess.CalledProcessError(1, "gh")
             return state.logs[job]
         if args[0] == "api":
-            assert "actions/runs/7/jobs" in args[2]
+            assert "actions/runs/7/jobs" in args[2] and args[-1].endswith("(.steps | length)] | @json")
             return "\n".join(json.dumps(job) for job in state.jobs)
         if args[:2] == ("label", "create"):
             return ""
@@ -104,10 +104,30 @@ def test_a_clean_run_closes_its_own_issue_only(ci_issue, github):
     assert [(verb, number) for verb, number, _ in github.changes] == [("close", "5")]
 
 
-@pytest.mark.parametrize("results", ["success skipped", "failure skipped skipped", "success cancelled"])
-def test_only_a_run_whose_every_job_succeeded_is_clean(ci_issue, github, results):
+@pytest.mark.parametrize(("results", "jobs"), [
+    ("success skipped", [[11, "Linux", "success", "url11", 9]]),
+    ("failure skipped skipped", [[12, "The gate", "failure", "url12", 3]]),
+    ("success cancelled", [[13, "macOS", "cancelled", "url13", 7]]),      # stopped at its time limit
+    ("success cancelled cancelled", [[13, "macOS", "cancelled", "url13", 7], [15, "macOS 2", "cancelled", "url15", 0]]),
+], ids=["skipped", "gate_failed", "time_limit", "time_limit_and_no_runner"])
+def test_only_a_run_whose_every_job_succeeded_is_clean(ci_issue, github, results, jobs):
+    github.jobs = jobs
     _finish(ci_issue, results)
     assert [verb for verb, _, _ in github.changes] == ["create"]
+
+
+@pytest.mark.parametrize("more", [(), ("--dry-run",)], ids=["", "dry_run"])
+def test_a_run_that_only_lacked_runners_leaves_the_issue_alone(ci_issue, github, capsys, more):
+    """No test failed there and none was seen to pass: an open issue is neither updated nor closed."""
+    github.issues = [*github.issues, {"number": 5, "title": "nightly: tests fail on main"}]
+    github.jobs = [[11, "Linux 3.14 / shard 1/6", "success", "url11", 9],
+                   [13, "macOS 3.14 / shard 1/2", "cancelled", "url13", 0],
+                   [15, "macOS 3.14 / shard 2/2", "cancelled", "url15", 0],
+                   [14, "Open, update or close the issue", None, "url14", 2]]
+    _finish(ci_issue, "success cancelled", *more)
+    assert github.changes == []
+    assert ("GitHub had no runner for macOS 3.14 / shard 1/2, macOS 3.14 / shard 2/2; the issue stays as it is"
+            in capsys.readouterr().out)
 
 
 def test_a_dry_run_changes_nothing(ci_issue, github, capsys):
