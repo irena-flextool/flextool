@@ -195,6 +195,8 @@ CASES = {
     "split_blocks": ("stochastics.json", _patch("rk_blocks")),
     "no_profile": ("tests.json", _howto_demand_basic),
 }
+#: The cases whose result tables are compared too.
+OUTPUT_CASES = ("retire", "rolling", "fan_forward", "no_profile")
 
 
 def _relabel(obj, unpadded: bool):
@@ -229,13 +231,24 @@ def _scenario_of(data: dict) -> str:
     return data["scenarios"][-1][0]
 
 
-def _run(case: str, unpadded: bool, folder: Path) -> list:
-    folder.mkdir(parents=True, exist_ok=True)
-    data = _fixture(case, unpadded)
-    path = folder / "f.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    built, _steps = scm.run_capturing(scm.build_db(path, folder), _scenario_of(data), folder)
-    return built
+@pytest.fixture(scope="module")
+def run_of(tmp_path_factory):
+    """``run_of(case, unpadded)``: ``(captured LPs, scenario, last step, folder)`` of the case's run, solved once: the LPs
+    and the result tables are read from the same run."""
+    got: dict[tuple[str, bool], tuple] = {}
+
+    def run(case: str, unpadded: bool) -> tuple:
+        if (case, unpadded) not in got:
+            folder = tmp_path_factory.mktemp(f"{case}_{'unpadded' if unpadded else 'padded'}")
+            data = _fixture(case, unpadded)
+            path = folder / "f.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            scenario = _scenario_of(data)
+            built, steps = scm.run_capturing(scm.build_db(path, folder), scenario, folder)
+            got[case, unpadded] = (built, scenario, next(reversed(list(steps.values()))) if case in OUTPUT_CASES else None, folder)
+        return got[case, unpadded]
+
+    return run
 
 
 def _back(name: str) -> str:
@@ -267,9 +280,8 @@ def _renames(built: list) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("case", list(CASES))
-def test_lp_invariant_under_label_order(tmp_path, case):
-    padded = _run(case, False, tmp_path / "padded")
-    unpadded = _run(case, True, tmp_path / "unpadded")
+def test_lp_invariant_under_label_order(run_of, case):
+    padded, unpadded = run_of(case, False)[0], run_of(case, True)[0]
     lps = lp_snapshot()
     renames = _renames(unpadded)
     # The unpadded run really carries the unpadded step names (else the comparison is vacuous).
@@ -285,17 +297,11 @@ def test_lp_invariant_under_label_order(tmp_path, case):
     assert not diffs, diffs
 
 
-def _outputs(case: str, unpadded: bool, folder: Path) -> Path:
-    """The CSV result tables of the case's run (:func:`_run`)."""
+def _outputs(run: tuple) -> Path:
+    """The CSV result tables of a run (:func:`run_of`)."""
     from flextool.process_outputs.write_outputs import write_outputs
 
-    folder.mkdir(parents=True, exist_ok=True)
-    data = _fixture(case, unpadded)
-    path = folder / "f.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    scenario = _scenario_of(data)
-    _built, steps = scm.run_capturing(scm.build_db(path, folder), scenario, folder)
-    last = next(reversed(list(steps.values())))
+    _built, scenario, last, folder = run
     work = folder / "w"
     write_outputs(scenario_name=scenario, output_location=str(work), subdir=scenario, write_methods=["csv"],
                   solution=last.solution, solve_name=last.solve_name,
@@ -321,8 +327,8 @@ def _cells(path: Path, rename: bool) -> list[list[str]]:
 _NOT_RESULTS = {"timings.csv"}
 
 
-@pytest.mark.parametrize("case", ["retire", "rolling", "fan_forward", "no_profile"])
-def test_output_tables_invariant_under_label_order(tmp_path, case):
+@pytest.mark.parametrize("case", OUTPUT_CASES)
+def test_output_tables_invariant_under_label_order(run_of, case):
     """Every CSV result table of the unpadded run equals the padded run's, row for row, after renaming.  In the
     ``retire`` case ``coal_plant``'s ``existing`` falls 500 → 400 MW from the first to the second period, so the
     second period has 100 MW of end of life (results.md: total[d] − total[d⁻] = invested − end_of_life −
@@ -330,8 +336,7 @@ def test_output_tables_invariant_under_label_order(tmp_path, case):
     ``no_profile`` case the unpadded run's output processing stopped ("Join on level between two MultiIndex objects
     is ambiguous"): its profile frame (no profile entity) was in time order and its availability frame in text
     order."""
-    padded = _outputs(case, False, tmp_path / "padded")
-    unpadded = _outputs(case, True, tmp_path / "unpadded")
+    padded, unpadded = _outputs(run_of(case, False)), _outputs(run_of(case, True))
     if case == "retire":
         with (unpadded / "unit_retirement__d.csv").open(encoding="utf-8", newline="") as f:
             rows = [r for r in csv.DictReader(f) if r["unit"] == "coal_plant"]
