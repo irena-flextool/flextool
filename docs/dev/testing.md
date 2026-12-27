@@ -486,8 +486,10 @@ test so scenarios that share solve names cannot cross-contaminate.
 
 A test of a small model builds its own database, solves it and reads it back
 with three shared modules.  The data and the hand values stand in the test.
-`tests/test_invariant_guards.py` (`SHARED_TEST_HELPERS`) refuses a new copy
-of these helpers.
+`tests/test_invariant_guards.py` (`SHARED_TEST_HELPERS`) refuses the copies
+that a text pattern can tell from other code: packing, building, the scenario's
+alternatives, the way through a workbook and the LP matrix in their usual form.
+A copy written in another way passes it.
 
 | What | Function |
 |---|---|

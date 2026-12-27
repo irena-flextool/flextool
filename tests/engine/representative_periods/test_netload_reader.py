@@ -1,7 +1,6 @@
 """DB-reader tests for ``read_netload_inputs`` (invariant #3: build from schema).
 
-Builds a minimal model on top of a fresh schema DB (``initialize_database`` off
-``schemas/spinedb_schema.json`` — never a checked-in .sqlite), then asserts the
+Builds a minimal model on the shipped schema (``new_db``), then asserts the
 reader returns the right aggregation units, VRE set (including the default
 ``upper_limit`` case — item (e)), demand series, profiles, and durations.
 """
@@ -11,20 +10,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, Map, import_data
+from spinedb_api import Array, Map
 
 from flextool.representative_periods.netload_inputs import VreUnit, _print_unit_count_capacity_note, read_netload_inputs
-from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db
-
-_SCHEMA = (
-    Path(__file__).resolve().parents[3]
-    / "flextool"
-    / "schemas"
-    / "spinedb_schema.json"
-)
 
 _KEYS = ["t01", "t02", "t03", "t04"]
 
@@ -325,20 +316,10 @@ def test_reader_flag_undefined_falls_back(tmp_path: Path):
     current-schema DB: the reader's definition-probe must detect the genuine
     absence and use the per-node fallback without raising.
     """
-    db_path = tmp_path / "no_flag_def.sqlite"
-    initialize_database(str(_SCHEMA), str(db_path))
-    url = f"sqlite:///{db_path}"
+    url = new_db(tmp_path / "no_flag_def.sqlite", alternatives=[["base", ""]],
+                 entities=[["node", ["n_p"], None], ["node", ["n_q"], None]])
 
     with open_database_mapping(url) as db:
-        _count, errors = import_data(
-            db,
-            alternatives=[["base", ""]],
-            entities=[
-                ["node", ["n_p"], None],
-                ["node", ["n_q"], None],
-            ],
-        )
-        assert not errors, errors
         # Remove the flag definition to emulate a pre-v68 database.
         pdef = db.get_parameter_definition_item(
             entity_class_name="group",

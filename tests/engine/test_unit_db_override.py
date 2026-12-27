@@ -18,7 +18,7 @@ from spinedb_api import Array, Map
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import b64_map, new_db, plain
-from tests.engine._lp_rows import assert_same_lp
+from tests.engine._lp_rows import assert_same_lp, lp_by_name, row_bounds, row_terms
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, make_db
 
 VALUES = [["node", "west", "inflow", b64(-500.0, "float")],
@@ -123,11 +123,26 @@ def test_values_that_differ_in_an_index_name_only_are_not_equal() -> None:
 #: min x + 2 y, x + 3 y >= 4 (row ``r``), 0 <= x <= 5, y in {0, 1}.
 LP = {"row_names": ["r"], "col_names": ["x", "y"], "col_ptr": [0, 1, 2], "row_idx": [0, 0], "val": [1.0, 3.0],
       "row_lb": [4.0], "row_ub": [float("inf")], "sense_char": [">"], "col_obj": [1.0, 2.0], "col_lb": [0.0, 0.0],
-      "col_ub": [5.0, 1.0], "col_int": [False, True]}
+      "col_ub": [5.0, 1.0], "col_int": [False, True], "n_cols": 2}
 
 
 def _problem(**changed):
     return types.SimpleNamespace(canonicalise=lambda: types.SimpleNamespace(**{**LP, **changed}))
+
+
+def test_the_rows_and_columns_of_an_lp_by_name() -> None:
+    """cap[a,p1]: x >= 4;  cap[b,p1]: 0 <= 2 y <= 7;  bal[a]: 3 x + 5 y <= 9;  cap[b,p2]: 0 <= 8."""
+    inf = float("inf")
+    pb = _problem(row_names=["cap[a,p1]", "cap[b,p1]", "bal[a]", "cap[b,p2]"], col_ptr=[0, 2, 4],
+                  row_idx=[0, 2, 1, 2], val=[1.0, 3.0, 2.0, 5.0], row_lb=[4.0, 0.0, -inf, 0.0],
+                  row_ub=[inf, 7.0, 9.0, 8.0])
+    assert lp_by_name(pb) == (
+        {"cap[a,p1]": [4.0, inf, {"x": 1.0}], "cap[b,p1]": [0.0, 7.0, {"y": 2.0}],
+         "bal[a]": [-inf, 9.0, {"x": 3.0, "y": 5.0}], "cap[b,p2]": [0.0, 8.0, {}]},
+        {"x": (0.0, 5.0, 1.0), "y": (0.0, 1.0, 2.0)})
+    assert row_terms(pb, "cap") == {"cap[a,p1]": {"x": 1.0}, "cap[b,p1]": {"y": 2.0}, "cap[b,p2]": {}}
+    assert row_terms(pb, "bal", "a") == {"bal[a]": {"x": 3.0, "y": 5.0}}
+    assert row_bounds(pb, "cap", "b,") == {"cap[b,p1]": (0.0, 7.0), "cap[b,p2]": (0.0, 8.0)}
 
 
 def test_the_same_lp() -> None:

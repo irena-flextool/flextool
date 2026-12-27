@@ -4,7 +4,10 @@ An ``invest_method`` alone offers investment even without ``invest_cost`` (free
 investment), so the builder must not write one for a spec without a cost.
 """
 
+from spinedb_api import import_data
+
 from flextool.model_builder.build_model import ModelBuilder
+from flextool.update_flextool.db_handle import open_database_mapping
 
 from tests.db_utils import new_db
 
@@ -88,7 +91,12 @@ def test_a_storage_is_written_in_the_storage_class(tmp_path):
         assert params[("storage", name, "discount_rate")] == 0.05
         assert not [key for key in params if key[0] == "node" and key[1] == name]
 
-    url = new_db(tmp_path / "built.sqlite", **result)
+    # As the builder writes its database: Spine's own import (new_db would unpack values that are lists).
+    url = new_db(tmp_path / "built.sqlite")
+    with open_database_mapping(url) as db:
+        _count, errors = import_data(db, **result)
+        assert not errors, errors
+        db.commit_session("model")
     reader = SpineDbReader(url, scenario=builder.scenario)
 
     def by_node(parameter: str) -> dict[str, object]:

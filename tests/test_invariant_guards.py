@@ -109,17 +109,22 @@ TEMPLATE_DB_READERS: frozenset[str] = frozenset({
 #: What a test takes from the shared helpers instead of a copy of its own: a pattern, the helper, and the modules that
 #: may use the pattern (a folder ends with a slash).
 SHARED_TEST_HELPERS: tuple[tuple[re.Pattern[str], str, tuple[str, ...]], ...] = (
-    (re.compile(r"b64encode\("), "tests.db_utils.b64 / b64_map (a packed value)", (
-        "tests/db_utils.py", "tests/fixtures/",
-        "tests/engine/test_label_order_invariance.py",  # the texts inside packed values, renamed
-        # the bytes a database holds, not a value of a test
-        "tests/update_flextool/_raw_seed.py", "tests/update_flextool/test_release_seeds.py",
-        "tests/update_flextool/test_v88_within_solve_designs.py")),
-    (re.compile(r"json_to_db\((?:[^()]|\([^()]*\))*\)\s*\n\s*(?:\w+\.)?migrate_database\(\w+\)"
-                r"|migrate_database\(\s*json_to_db\((?:[^()]|\([^()]*\))*\)\)"),
+    (re.compile(r"b64encode\(\s*json\.dumps\("), "tests.db_utils.b64 / b64_map (a packed value)", (
+        "tests/db_utils.py", "tests/fixtures/")),
+    (re.compile(r"json_to_db\((?:[^()]|\([^()]*\))*\)\s*\n\s*(?:\w+\.)?migrate_database\(\w+(?:, keep_copy=False)?\)"
+                r"|migrate_database\(\s*json_to_db\((?:[^()]|\([^()]*\))*\)(?:, keep_copy=False)?\)"),
      "tests.db_utils.new_db (a fixture at the current version)", ()),
-    (re.compile(r"\bif \w+ not in (?:set\()?\w+\.values\(\)"), "tests.db_utils.scenario_chain",
-     ("tests/db_utils.py",)),
+    (re.compile(r"(?i:initialize_database\([^\n]*schema)(?:(?!\n(?:def|class) )[\s\S]){0,5000}?\bimport_data\("),
+     "tests.db_utils.new_db (a model on the shipped schema)", (
+        "tests/engine/_tiny_model_db.py",)),    # chooses the extensions
+    (re.compile(r"next\(\s*(\w+) for \1 in (\w+) if \1 not in (?:set\()?\2\.values\(\)"),
+     "tests.db_utils.scenario_chain", ("tests/db_utils.py",)),
+    (re.compile(r"export_to_excel\((?:(?!\n *(?:def|class) )[\s\S]){0,2500}?write_sheet_data_to_db\("
+                r"(?:(?!\n *(?:def|class) )[\s\S]){0,1500}?(?:from_database|get_items)\("),
+     "tests.db_utils.round_trip and stored_values", (
+        "tests/test_export_workbook_layout.py",)),  # its own comparison: a workbook gives an unnamed map a name
+    (re.compile(r"\n(_\w*RUNS) = RunCache\(\)[\s\S]*?yield\s*\n\s*\1\.clear\(\)"),
+     "nothing: tests/conftest.py frees the runs of a module when it ends", ()),
     (re.compile(r'spec_from_file_location\([^)]*"lp_snapshot\.py"'), "tests.engine._lp_rows.lp_snapshot",
      ("tests/engine/_lp_rows.py",)),
     (re.compile(r"\.col_ptr\b"), "tests.engine._lp_rows (row_terms, lp_by_name, assert_same_lp)", (
@@ -206,14 +211,28 @@ def test_no_test_module_has_its_own_copy_of_a_shared_helper():
 @pytest.mark.parametrize("text", [
     "def _pack(v):\n    return [base64.b64encode(json.dumps(v).encode()).decode(), 'float']\n",
     'url = json_to_db(work / "f.json", work / "f.sqlite")\n    migrate_database(url)\n',
-    'migrate_database(json_to_db(FIXTURES / "tests.json", path))\n',
+    'migrate_database(json_to_db(FIXTURES / "tests.json", path), keep_copy=False)\n',
+    'initialize_database(str(SCHEMA), str(path))\n    with open_database_mapping(url) as db:\n        import_data(db, x=1)\n',
     "alt = next(a for a in nxt if a not in set(nxt.values()))\n",
+    'export_to_excel(url, book)\n    write_sheet_data_to_db(sheets, back)\n    v = from_database(p["value"], p["type"])\n',
+    "\n_RUNS = RunCache()\n\n@pytest.fixture(autouse=True)\ndef _free():\n    yield\n    _RUNS.clear()\n",
     'spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "lp_snapshot.py")\n',
     "for k in range(m.col_ptr[c], m.col_ptr[c + 1]):\n",
     'monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")\n',
-], ids=["pack", "build", "build_in_one", "chain", "lp_snapshot", "matrix", "strict"])
+], ids=["pack", "build", "build_in_one", "schema", "chain", "workbook", "free", "lp_snapshot", "matrix", "strict"])
 def test_a_copy_of_a_shared_helper_is_found(text):
     assert _own_copies({"tests/model/test_new.py": text})
+
+
+@pytest.mark.parametrize("text", [
+    "data = base64.b64encode(png_bytes)\n",
+    "missing = [name for name in wanted if name not in renamed.values()]\n",
+    "migrate_database(json_to_db(SEED, path), up_to=84)\n",
+    "initialize_database(str(SCHEMA), str(path))\n\n\ndef test_other():\n    import_data(db, x=1)\n",
+    "_STEPS = {}\n\n@pytest.fixture(autouse=True)\ndef _free():\n    yield\n    _STEPS.clear()\n",
+], ids=["bytes", "values", "old_version", "schema_alone", "own_cache"])
+def test_code_that_only_looks_like_a_shared_helper_is_not_refused(text):
+    assert not _own_copies({"tests/model/test_new.py": text})
 
 
 def test_the_modules_that_may_copy_a_shared_helper_still_do():
