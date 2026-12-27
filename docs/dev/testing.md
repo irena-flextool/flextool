@@ -502,6 +502,7 @@ A copy written in another way passes it.
 | The written results | `tests.engine._unit_db.write_run_outputs` |
 | Rows, bounds and costs of the LP by name; two LPs are the same | `tests.engine._lp_rows`: `row_terms`, `row_bounds`, `lp_by_name`, `assert_same_lp` |
 | Several cases in one model, their names apart; two entities, or two systems of them, have the same rows and columns | `tests.db_utils.named_apart`; `tests.engine._lp_rows.assert_same_part` |
+| More units like coal_plant in one model; the full-year solves with fewer periods, in rolls of a day | `tests.engine._unit_db.beside_coal_plant`; `fullyear_first_periods` and `FULLYEAR_DAY_ROLLS` |
 | Through a workbook and back; stored values; values to compare | `tests.db_utils`: `round_trip`, `db_of_workbook`, `stored_values`, `plain` |
 | An empty database at an old data version | `tests.update_flextool._rerun.at_version` |
 
