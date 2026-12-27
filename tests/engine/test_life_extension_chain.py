@@ -23,7 +23,7 @@ import pytest
 from tests.db_utils import b64_map
 from tests.engine._unit_db import PLANT, RunCache, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
-from tests.engine.test_life_extension import MW, V, _values
+from tests.engine.test_life_extension import MODEL, MW, V, plant_values
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
 
 _RUNS = RunCache()
@@ -31,7 +31,7 @@ X = "extend:p2030:existing:p2020"
 
 
 def _steps(tmp_path_factory, alt: str, chain: list[str]) -> dict:
-    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=_values(cost=200.0, method="invest_total"),
+    steps, _, _ = _RUNS.get(tmp_path_factory, alt=alt, values=MODEL + plant_values(PLANT, cost=200.0, method="invest_total"),
                             base_chain=_no_battery_invest(chain))
     return steps
 

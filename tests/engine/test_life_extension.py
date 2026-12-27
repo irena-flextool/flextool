@@ -53,17 +53,24 @@ def span(a: int, b: int) -> float:
     return sum(V ** (y + 1) for y in range(a, b))
 
 
-def _plant(name: str, *, cost: float = 200.0, years: float = 10.0, salvage: float | None = None, method: str = "invest_no_limit",
-           lifetime_method: str = "reinvest_choice", extra: dict | None = None) -> tuple[list, list]:
-    """The entities and values of a plant and its town; *extra*: further parameters of the plant."""
-    town = f"{name}_town"
+MODEL = [["model", "flexTool", "social_discount_rate", b64(R)], ["model", "flexTool", "discount_offset_investment", b64(1.0)]]
+
+
+def plant_values(name: str, *, cost: float = 200.0, years: float = 10.0, salvage: float | None = None,
+                 method: str = "invest_no_limit", lifetime_method: str = "reinvest_choice", extra: dict | None = None) -> list:
+    """The values of a plant; *extra*: further parameters of it."""
     given = {"existing": MW, "efficiency": 0.4, "discount_rate": R, "fixed_cost": 0.0, "invest_method": method,
              "lifetime_method": lifetime_method, "lifetime_technical": 10.0, "invest_cost": 400.0, "life_extension_cost": cost,
              "life_extension_years": years, **({} if salvage is None else {"net_salvage_value": salvage}), **(extra or {})}
+    return [["unit", name, param, value if isinstance(value, list) else b64(value)] for param, value in given.items()]
+
+
+def _plant(name: str, **values) -> tuple[list, list]:
+    """The entities and values of a plant (:func:`plant_values`) and its town."""
+    town = f"{name}_town"
     ents = [["unit", name, None], ["node", town, None], ["unit__inputNode", [name, "coal_market"], None],
             ["unit__outputNode", [name, town], None]]
-    vals = [["unit", name, param, value if isinstance(value, list) else b64(value)] for param, value in given.items()]
-    return ents, vals + [["node", town, param, b64(value)] for param, value in (
+    return ents, plant_values(name, **values) + [["node", town, param, b64(value)] for param, value in (
         ("node_type", "balance"), ("inflow", -2.0 * MW), ("penalty_up", 900.0), ("penalty_down", 800.0))]
 
 
@@ -90,8 +97,7 @@ def solved(tmp_path_factory):
     """``solved(run)``: ``(steps, work folder, scenario)`` of a run of :data:`RUNS`, solved once."""
     def get(name: str) -> tuple:
         ents, vals = MARGIN if name == "plain" else ([], [])
-        vals = [["model", "flexTool", "social_discount_rate", b64(R)], ["model", "flexTool", "discount_offset_investment", b64(1.0)],
-                *vals]
+        vals = MODEL + vals
         for plant, values in RUNS[name].items():
             more = _plant(plant, **values)
             ents, vals = ents + more[0], vals + more[1]

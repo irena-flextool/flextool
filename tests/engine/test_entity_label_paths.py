@@ -20,8 +20,8 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.fields import field_diff
 from tests.db_utils import new_db
 from tests.engine._lp_rows import lp_snapshot
-from tests.engine._unit_db import CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
-from tests.engine.test_ladder_by_shape import TESTS_JSON, _tier
+from tests.engine._unit_db import BASE_FIXTURE_JSON, CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
+from tests.engine.test_ladder_by_shape import _tier
 from flextool.update_flextool.db_handle import open_database_mapping
 
 CHAIN = ["init", "west", "coal_chp", "heat", "coal"]
@@ -79,7 +79,7 @@ def test_period_name_on_the_tier_level_of_a_ladder_is_an_error(tmp_path_factory)
 
     ladder = {"index_type": "str", "rank": 2, "index_name": "period",
               "data": [["1", _tier(20.0, 100000.0)], ["2", _tier(30.0, float("inf"))]]}
-    data = json.loads(TESTS_JSON.read_text())
+    data = json.loads(BASE_FIXTURE_JSON.read_text(encoding="utf-8"))
     data["parameter_values"] = [
         v for v in data["parameter_values"]
         if not (v[0] == "commodity" and v[1] == "coal" and v[2] == "price_ladder_annual")]
