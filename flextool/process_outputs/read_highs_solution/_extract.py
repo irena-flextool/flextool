@@ -285,39 +285,47 @@ def extract_variable(
     row_dims = [f"r{i}" for i in range(n_rows_dims)]
     col_dims = [f"c{i}" for i in range(len(full_col_names))]
     index = [*col_dims[:len(col_names)], *row_dims, *col_dims[len(col_names):]]
-    cells = (cells.rename(dict(zip(cells.columns, index)))
-             .with_columns(pl.col("value") * value_scale))
-    # Columns: every one the LP has, in its order, also one without a realized cell.
-    columns = cells.select(col_dims).unique(maintain_order=True)
+    # ``__first``: the position of the first cell of the same output column, so its distinct values are the columns in the
+    # order of the LP, also those without a realized cell.  One lazy query: a small LP has many tables of a few cells.
+    row_labels = [c for c, i in zip(cells.columns, index) if i in row_dims]
+    col_labels = [c for c, i in zip(cells.columns, index) if i in col_dims]
+    placed = cells.lazy().with_row_index("__first").select(
+        *(pl.col(c).alias(i) for c, i in zip(cells.columns, index)), pl.col("value") * value_scale,
+        pl.col("__first").first().over(col_labels))
 
-    lp_rows = cells.select(row_dims)
     from flextool.engine.output import _coarse_flows
 
+    steps = None
     if name in _coarse_flows.COARSE_VARS and has_period and has_time:
         steps = coarse_steps if coarse_steps is not None else _coarse_flows.coarse_steps(flex_data, name)
-        if steps is not None and steps.height > 0:
-            cells = _coarse_flows.expand_steps(cells, steps, mode=_coarse_flows.COARSE_VARS[name], p="c0", d="r0", t="r1")
+    if steps is not None and steps.height > 0:
+        placed = _coarse_flows.expand_steps(placed.collect(), steps, mode=_coarse_flows.COARSE_VARS[name],
+                                            p="c0", d="r0", t="r1").lazy()
 
     if canonical_rows is None:
         # No canonical source: the rows in the order of the LP, then those the coarse steps add.
-        canonical_rows = pl.concat([lp_rows, cells.select(row_dims)]).unique(maintain_order=True).rows()
+        lp_rows = cells.select(pl.col(c).alias(r) for c, r in zip(row_labels, row_dims))
+        canonical_rows = pl.concat([lp_rows, placed.select(row_dims).collect()]).unique(maintain_order=True).rows()
 
     if row_dims:
-        rows = (pl.DataFrame(canonical_rows, schema=dict.fromkeys(row_dims, pl.Utf8), orient="row")
-                .with_row_index("__row").unique(row_dims, keep="last"))
+        position = {row: i for i, row in enumerate(canonical_rows)}
+        rows = pl.LazyFrame([(*row, i) for row, i in position.items()],
+                            schema={**dict.fromkeys(row_dims, pl.Utf8), "__row": pl.UInt32}, orient="row")
         # The inner join drops the cells of a row that is not in the output (e.g. a look-ahead step).
-        cells = cells.join(rows, on=row_dims, how="inner")
+        realized = placed.join(rows, on=row_dims, how="inner").select("__row", "__first", "value")
     else:
-        cells = cells.with_columns(__row=pl.lit(0, dtype=pl.UInt32))
-    cells = cells.join(columns.with_row_index("__col"), on=col_dims, how="inner")
-    matrix = np.zeros((len(canonical_rows), columns.height), dtype=float)
-    matrix[cells["__row"].to_numpy(), cells["__col"].to_numpy()] = cells["value"].to_numpy()
+        realized = placed.select("__first", "value", __row=pl.lit(0, dtype=pl.UInt32))
+    firsts, realized = pl.collect_all([placed.select(pl.col("__first").unique().sort()), realized])
+    first = firsts["__first"].to_numpy()
+    matrix = np.zeros((len(canonical_rows), len(first)), dtype=float)
+    matrix[realized["__row"].to_numpy(), np.searchsorted(first, realized["__first"].to_numpy())] = (
+        realized["value"].to_numpy())
     # Normalise IEEE negative zeros to positive zero — HiGHS occasionally
     # returns ``-0.0`` for variables pinned at the lower bound, and pandas
     # ``assert_frame_equal`` distinguishes ``-0.0`` from ``0.0``.
     matrix += 0.0
 
-    seen_cols = columns.rows()
+    seen_cols = list(zip(*(cells[c].gather(first).to_list() for c in col_labels)))
     if len(full_col_names) >= 2:
         col_idx: pd.Index = pd.MultiIndex.from_tuples(
             seen_cols, names=list(full_col_names),

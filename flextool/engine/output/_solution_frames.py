@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import polars as pl
 
-from flextool.engine.input._axis_enums import non_value_utf8
-
 #: A decision that the LP keeps as one variable of the processes and one of the storage nodes, under the one name the
 #: result files have.  The two have no entity in common.
 SPLIT_FAMILIES: dict[str, tuple[str, str]] = {"v_invest": ("v_invest_p", "v_invest_n"),
@@ -24,9 +22,12 @@ def family_values(sol, name: str) -> "pl.DataFrame | None":
             continue
         frame = sol.value(part)
         if frame is not None and frame.height > 0:
-            frame = non_value_utf8(frame).with_columns(pl.col("value").cast(pl.Float64))
-            parts.append(frame.rename(dict(zip(frame.columns, parts[0].columns))) if parts else frame)
-    return pl.concat(parts, how="vertical") if parts else None
+            names = parts[0].columns if parts else frame.columns
+            parts.append(frame.select(pl.col(c).cast(pl.Float64 if c == "value" else pl.Utf8).alias(n)
+                                      for c, n in zip(frame.columns, names)))
+    if len(parts) < 2:
+        return parts[0] if parts else None
+    return pl.concat(parts, how="vertical")
 
 
 def variable_frame(sol, name: str, dims: tuple[str, ...]) -> pl.DataFrame:

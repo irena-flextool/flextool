@@ -1,8 +1,7 @@
 ## 4.8.3 (unreleased)
 
 ### Improvements
-- **Writing the results of a solve takes less time**, most of all in rolling runs, which write them for every roll.  The
-  results do not change.
+- **Writing the variables of a large solve takes less time.**  The results do not change.
 
 ## Unreleased
 
