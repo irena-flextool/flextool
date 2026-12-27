@@ -27,10 +27,12 @@ parameters, for others only while no entity of the class had a value, and for ot
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import logging
+import sqlite3
 import textwrap
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -386,7 +388,7 @@ def reset_database(path: Path, *, today: str | None = None) -> Outcome | None:
     if not _found(path):
         return None
     _refuse(path)
-    with migration_lock(path):
+    with migration_lock(path), _watched(path) as only_ours:
         backup = free_path(path.with_name(path.name + BACKUP_SUFFIX))
         move_new(snapshot(path, path.parent), backup)
         report: Path | None = None
@@ -401,9 +403,11 @@ def reset_database(path: Path, *, today: str | None = None) -> Outcome | None:
                 staged = stage_reset(db, found)
                 report = free_path(path.with_name(path.name + REPORT_SUFFIX))
                 write_text_atomic(report, report_text(path, staged, backup, today or datetime.date.today().isoformat()))
+                only_ours(db)
                 db.commit_session(COMMIT)
         except BaseException as exc:
-            if before is None or _unchanged(path, before):
+            # A refusal comes before the commit, whatever another program has made of the differences.
+            if before is None or isinstance(exc, ResetRefused) or _unchanged(path, before):
                 backup.unlink(missing_ok=True)
                 if report is not None:
                     report.unlink(missing_ok=True)
@@ -411,6 +415,32 @@ def reset_database(path: Path, *, today: str | None = None) -> Outcome | None:
                 exc.add_note(f"The database may have been changed. It is as it was in the backup {backup}.")
             raise
     return Outcome(staged, backup, report)
+
+
+@contextlib.contextmanager
+def _watched(path: Path) -> Iterator[Callable[[Any], None]]:
+    """Watch *path* for commits of other programs from here on.  Call the function it gives with the open mapping right
+    before its commit: the first row that the commit inserts takes SQLite's write lock, and if another program has
+    committed since the start, the backup lacks that change, so the commit is then given up (:class:`ResetRefused`)."""
+    from sqlalchemy import event
+
+    from flextool.update_flextool.frozen import ro_uri
+
+    with contextlib.closing(sqlite3.connect(ro_uri(path), uri=True, timeout=_BUSY_TIMEOUT_S)) as con:
+        def version() -> int:
+            return con.execute("PRAGMA data_version").fetchone()[0]     # changes when another connection commits
+
+        start = version()
+
+        def only_ours(db) -> None:
+            def locked(_connection, _cursor, statement, *_args) -> None:
+                if statement.lstrip()[:6].upper() == "INSERT" and version() != start:
+                    raise ResetRefused(f"{path.name} was not changed by this command: another program changed it "
+                                       "meanwhile. Close that program and try again.")
+
+            event.listen(db.engine, "after_cursor_execute", locked)
+
+        yield only_ours
 
 
 def _unchanged(path: Path, before: list[str]) -> bool:

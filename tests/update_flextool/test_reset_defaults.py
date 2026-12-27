@@ -527,6 +527,32 @@ def test_refused_while_another_program_writes(schema_db_url, tmp_path, capsys, m
         con.close()
 
 
+@pytest.mark.parametrize("what", ["a value", "a default"])
+def test_a_change_of_another_program_after_the_backup_is_not_lost(schema_db_url, tmp_path, capsys, monkeypatch, what) -> None:
+    """Committed after the session has read the database and before it writes: refused, nothing written, no files left."""
+    path = _case_1(schema_db_url, tmp_path)
+    real = reset_defaults.report_text
+
+    def another_program(*args) -> str:
+        with open_database_mapping(url_of(path)) as db:
+            if what == "a value":
+                _put(db, "unit", ("coal_plant",), "existing", "init", 5.0)
+            else:
+                _set_defaults(db, {("unit", "min_load"): 0.3})
+            db.commit_session("someone else")
+        return real(*args)
+
+    monkeypatch.setattr(reset_defaults, "report_text", another_program)
+    assert main([str(path)]) == 1
+    assert "another program changed it meanwhile" in capsys.readouterr().err
+    assert set(_files(path)) == {"model.sqlite"}
+    monkeypatch.undo()
+    with open_database_mapping(url_of(path)) as db:
+        assert ("unit", "efficiency") in [(d.entity_class, d.parameter) for d in default_differences(db)]
+    assert main([str(path)]) == 0
+    _passes(path)
+
+
 @pytest.mark.parametrize("error", [RuntimeError("boom"), KeyboardInterrupt(), OSError("disk full")])
 @pytest.mark.parametrize("where", ["stage", "report", "commit"])
 def test_a_failure_leaves_nothing(schema_db_url, tmp_path, capsys, monkeypatch, where, error) -> None:
