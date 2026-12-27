@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import shutil
 import sqlite3
 from pathlib import Path
@@ -385,9 +386,139 @@ def test_what_an_entity_cannot_take(schema_db_url, tmp_path) -> None:
     assert efficiency.written == ((("built_in",), "x"), (("valued",), "x"))
     assert [e for e, _why in efficiency.left_out] == [("node",), ("own",)]
     assert branching.can_change and efficiency.can_change
-    assert "    not written (it is node_is_the_storage, which does not take the parameter): node, own" in \
-        outcome.report.read_text(encoding="utf-8").splitlines()
+    text = " ".join(outcome.report.read_text(encoding="utf-8").split())
+    assert "not written on node: it is node_is_the_storage, which does not take the parameter" in text
+    # S1 had 0.8 for *own*, whose method is a built-in one there.
+    assert ("not written on own: in scenario S2 it is node_is_the_storage, which does not take the parameter. Scenario S1 "
+            "had the default 0.8 for it and now has 1. To keep 0.8 there, give own the value in an alternative that only "
+            "scenario S1 has.") in text
+    assert "not written on dispatch, invest: only an investment solve with stochastic_branches takes the parameter" in text
     _passes(path)
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_the_console_does_not_say_cannot_take_of_a_value_that_a_scenario_had(schema_db_url, tmp_path, capsys, both) -> None:
+    on = {"x": True}
+    path = _model(schema_db_url, tmp_path, {("storage", "efficiency"): 0.8}, TWO,
+                  {("storage", "own"): on, **({("storage", "node"): on} if both else {})},
+                  [("storage", ("own",), "storage_method", "hi", "node_is_the_storage"),
+                   *([("storage", ("node",), "storage_method", "x", "node_is_the_storage")] if both else [])])
+    assert main([str(path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3 + both] == [
+        "1 default of model.sqlite set back to FlexTool's.",
+        "Nothing written on entities.  Results can change: see the report.",
+        *(["1 value not written, because it cannot be used: see the report."] if both else []),
+        "1 value not written although some scenarios had it: they now have FlexTool's default, see the report."]
+
+
+def test_a_solve_that_invests_with_forecasts_in_one_scenario_only(schema_db_url, tmp_path) -> None:
+    path = _model(
+        schema_db_url, tmp_path, {("solve", "invest_solve_branching_method"): "investments_after_reveal_period"}, TWO,
+        {("solve", "s"): {}},
+        [("solve", ("s",), "invest_periods", "x", Map(["m"], ["p"])),
+         ("solve", ("s",), "stochastic_branches", "hi", Map(["p"], [Map(["b"], [1.0])]))])
+    text = " ".join(reset_database(path).report.read_text(encoding="utf-8").split())
+    assert ("not written on s: in scenario S1 only an investment solve with stochastic_branches takes the parameter. "
+            "Scenario S2 had the default investments_after_reveal_period for it and now has operations_only.") in text
+
+
+# ── a default that a run reads beside an entity's own value ─────────────────────────────────────────────────────
+
+
+def test_a_map_with_gaps_can_read_the_default(schema_db_url, tmp_path) -> None:
+    """Nothing is written on any node, but where the map of *own* leaves out a period, a run reads the default.  *constant*
+    has no gaps.  The storage's penalty becomes that of a node inside the engine, with the node's default."""
+    on, gaps = {"x": True}, Map(["p2020", "p2025"], [500.0, 500.0])
+    path = _model(schema_db_url, tmp_path, {("node", "penalty_up"): 3000.0, ("group", "co2_price"): 9.0}, TWO,
+                  {("node", "own"): on, ("node", "constant"): on, ("node", "above"): on, ("storage", "s"): on, ("group", "g"): on},
+                  [("node", ("own",), "penalty_up", "x", gaps), ("node", ("constant",), "penalty_up", "x", 400.0),
+                   ("node", ("above",), "penalty_up", "x", 400.0), ("node", ("above",), "penalty_up", "hi", gaps),
+                   ("storage", ("s",), "penalty_up", "x", gaps), ("group", ("g",), "co2_price", "x", 5.0)])
+    outcome = reset_database(path)
+    assert [(r.difference.parameter, r.can_change, r.written) for r in outcome.staged.resets] == [
+        ("co2_price", False, ()), ("penalty_up", True, ())]
+    text = " ".join(outcome.report.read_text(encoding="utf-8").split())
+    assert ("node.penalty_up: 3000 (FlexTool: 10000) nothing written: no entity relied on it these have a map: above, own "
+            "(node), s (storage). Where a map leaves out a period or a time step that a run uses, the run can read the "
+            "default there: 3000 before, 10000 now. To keep the results, add the missing entries to the map.") in text
+
+
+def test_the_discount_rate_of_units_reaches_the_other_classes(schema_db_url, tmp_path) -> None:
+    """The engine takes a missing ``discount_rate`` of a connection or storage from the default of ``unit``."""
+    on = {"x": True}
+    path = _model(schema_db_url, tmp_path, {("unit", "discount_rate"): 0.1}, TWO,
+                  {("unit", "u"): on, ("connection", "c"): on, ("connection", "own"): on, ("storage", "s"): on},
+                  [("unit", ("u",), "discount_rate", "x", 0.07), ("connection", ("own",), "discount_rate", "x", 0.07)])
+    (reset,) = reset_database(path).staged.resets
+    assert reset.can_change and reset.written == ()
+    assert "c (connection), s (storage)" in " ".join(reset.notes)
+
+
+def test_the_parts_of_a_built_in_storage_read_the_default_of_their_class(schema_db_url, tmp_path) -> None:
+    """The connection inside *b* has no value of its own; *n* is its node, without a connection."""
+    on = {"x": True}
+    path = _model(schema_db_url, tmp_path, {("connection", "other_operational_cost"): 3.0, ("unit", "fixed_cost"): 3.0}, TWO,
+                  {("connection", "c"): on, ("storage", "b"): on, ("storage", "n"): on, ("unit", "u"): on},
+                  [("connection", ("c",), "other_operational_cost", "x", 1.0), ("unit", ("u",), "fixed_cost", "x", 1.0),
+                   ("storage", ("n",), "storage_method", "x", "node_is_the_storage")])
+    cost, fixed = reset_database(path).staged.resets
+    assert cost.written == () and cost.can_change and "read this default: b: 3 before, no default now." in cost.notes[0]
+    assert fixed.written == () and not fixed.can_change
+
+
+def test_a_model_value_that_equals_the_changed_default(schema_db_url, tmp_path) -> None:
+    """The engine reads a model's own value that equals the default as no value, and takes its own default."""
+    key = ("model", "discount_offset_operations")
+    for name, own, can_change in (("equal", 0.3, True), ("other", 0.2, False)):
+        (tmp_path / name).mkdir()
+        path = _model(schema_db_url, tmp_path / name, {key: 0.3}, TWO, {("model", "m"): {}}, [(key[0], ("m",), key[1], "x", own)])
+        (reset,) = reset_database(path).staged.resets
+        assert (reset.can_change, reset.written) == (can_change, ())
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize(("key", "default"), [(("node", "penalty_up"), 3000.0), (("group", "co2_price"), 30.0)])
+def test_the_lp_of_a_map_with_gaps_changes_and_the_report_says_so(tmp_path, monkeypatch, key, default) -> None:
+    """*multi_year* has the periods p2020 to p2035; every entity has a map of the first two."""
+    path = tmp_path / "model.sqlite"
+    url = new_db(path, FIXTURES / "tests.json")
+    with open_database_mapping(url) as db:
+        for scenario in [s for s in db.find_scenarios() if s["name"] != "multi_year"]:
+            scenario.remove()
+        chain = sorted((r["rank"], r["alternative_name"]) for r in db.find_scenario_alternatives(scenario_name="multi_year"))
+        for pv in db.find_parameter_values(entity_class_name=key[0], parameter_definition_name=key[1]):
+            pv.remove()
+        for entity in db.find_entities(entity_class_name=key[0]):
+            _put(db, key[0], tuple(entity["entity_byname"]), key[1], chain[0][1], Map(["p2020", "p2025"], [500.0, 500.0]))
+        _set_defaults(db, {key: default})
+        db.commit_session("maps with gaps")
+
+    def lps(work: str) -> list:
+        return list(run_chain_from_db(url, "multi_year", work_folder=tmp_path / work, keep_solutions=True).values())
+
+    with monkeypatch.context() as off:
+        off.setattr(_db_reader, "check_defaults", lambda db: None)
+        before = lps("before")
+    (reset,) = reset_database(path).staged.resets
+    assert reset.can_change and reset.written == ()
+    with pytest.raises(AssertionError):
+        for a, b in zip(before, lps("after"), strict=True):
+            assert_same_lp(a, b)
+
+
+def test_every_reader_of_a_default_is_known() -> None:
+    """What the engine takes from a definition's default beside the values, each covered by ``_beside_own_values`` or a
+    text without gaps.  A new reader must be looked at there."""
+    root = Path(reset_defaults.__file__).resolve().parents[1] / "engine"
+    found = {(p.relative_to(root).as_posix(), n) for p in root.rglob("*.py")
+             if (n := len(re.findall(r"\w\.parameter_default\(|\w\.parameter_defaults\(", p.read_text(encoding="utf-8"))))}
+    assert found == {
+        ("preprocess/_annuity.py", 1),                      # discount_rate, over the classes
+        ("preprocess/params/_arithmetic.py", 1),            # the node penalties: gaps of a map
+        ("preprocess/params/_direct/_groups.py", 1),        # the group penalties: gaps of a map
+        ("preprocess/params/_discount.py", 1),              # a model value that equals the default
+        ("preprocess/params/_projection/_topology.py", 1)}  # node_type: a text, only for a node without one
 
 
 @pytest.mark.parametrize("empty", [False, True])

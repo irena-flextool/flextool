@@ -609,11 +609,11 @@ flextool-reset-defaults my_model.sqlite
 - **Each changed default becomes a value.** Every entity that has no value of its own in some scenario gets the old default as its value, and the default is set back to FlexTool's. A changed *active by default* setting becomes an entity alternative of each entity that has none, so every scenario keeps its entities.
 - **The values go into one alternative**, the lowest of every scenario, so a value in any other alternative wins. If your scenarios share no such alternative, the command makes a new one, `former_defaults`, and adds it to all of them. Add it to scenarios you make later, too.
 - **An empty default** is set back to FlexTool's. Nothing is written, unless a run read the empty default as something else.
-- **Left out** are values that an entity cannot take, for example `efficiency` on a storage whose `storage_method` is `node_is_the_storage`. The report names them.
+- **Left out** are values that an entity cannot take, for example `efficiency` on a storage whose `storage_method` is `node_is_the_storage`. The report names them. A storage that has that method in some scenarios only gets no value either, because the value would stand in every scenario; the report names the scenarios that had the old default for it.
 
 The command changes the database in place. Before that it makes a backup, `my_model.sqlite.before_defaults_reset.bak`, which it keeps. It writes a report, `my_model.sqlite.defaults_reset.txt`, that lists every value it wrote. Earlier backups and reports are never overwritten: the next ones get `-1`, `-2`, ... before the suffix. If something fails, the database stays as it was.
 
-**Results can change.** Earlier FlexTool versions used a changed default for some parameters, for others only while no entity had a value of its own, and for others never. Now every entity gets it. The report lists the parameters concerned. If a run then stops with an input error that names one of the written values, remove that value or complete the input as the message says.
+**Results can change.** Earlier FlexTool versions used a changed default for some parameters, for others only while no entity had a value of its own, and for others never. Now every entity gets it. The report lists the parameters concerned. It also names the entities that keep their own value but can still read the default: those whose map leaves out a period or a time step, and the node and connection inside a built-in storage. To keep the results of such a map, add the missing entries. If a run then stops with an input error that names one of the written values, remove that value or complete the input as the message says.
 
 | Exit code | Meaning |
 |---|---|

@@ -55,12 +55,15 @@ def summary(path: Path, outcome) -> list[str]:
     alternatives = sorted({alternative for _byname, alternative in values + settings})
     where = f", in alternative{'s' if len(alternatives) > 1 else ''} {', '.join(alternatives)}" if alternatives else ""
     written = f"{' and '.join(parts)} written{where}." if alternatives else "Nothing written on entities."
-    left = sum(len(r.left_out) for r in resets)
+    lost = sum(len(r.lost) for r in resets)
+    left = sum(len(r.left_out) for r in resets) - lost
     return [
         f"{_count(len(resets), 'default', 'defaults')} of {path.name} set back to FlexTool's.",
         written + ("  Results can change: see the report." if outcome.staged.can_change else "  Results do not change."),
-        *([f"{_count(left, 'value', 'values')} not written, because the entity cannot take it: see the report."]
-          if left else []),
+        *([f"{_count(left, 'value', 'values')} not written, because {'it' if left == 1 else 'they'} cannot be used: see the "
+           "report."] if left else []),
+        *([f"{_count(lost, 'value', 'values')} not written although some scenarios had {'it' if lost == 1 else 'them'}: they "
+           "now have FlexTool's default, see the report."] if lost else []),
         f"Report: {outcome.report}",
         f"Backup: {outcome.backup}"]
 

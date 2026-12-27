@@ -23,7 +23,8 @@ What is written (:func:`stage_reset`), always in one alternative that is the low
 
 **Whether results can change** is not known per parameter: FlexTool up to 4.8.1 used a changed default for some
 parameters, for others only while no entity of the class had a value, and for others never.  The report therefore says
-"can change" for every default whose value was written or left out, and for an empty default whose effect is not known.
+"can change" for every default whose value was written or left out, for an empty default whose effect is not known, and where an entity
+can read the default beside a value of its own (:func:`_beside_own_values`).
 """
 from __future__ import annotations
 
@@ -70,12 +71,14 @@ class ResetRefused(DatabaseCopyError):
 @dataclass(frozen=True)
 class Reset:
     """One default that was set back.  *written*: ``(entity, alternative)`` of each value (of each entity alternative for
-    a class); *left_out*: ``(entity, why)``; *notes*: more lines for the report."""
+    a class); *left_out*: ``(entity, why)``; *lost*: ``(entity, scenarios)`` of those left out that some scenarios could
+    have used, which now have FlexTool's default; *notes*: more lines for the report."""
 
     difference: DefaultDifference
     can_change: bool
     written: tuple[tuple[Byname, str], ...] = ()
     left_out: tuple[tuple[Byname, str], ...] = ()
+    lost: tuple[tuple[Byname, tuple[str, ...]], ...] = ()
     notes: tuple[str, ...] = ()
 
 
@@ -123,13 +126,14 @@ def stage_reset(db, found: Iterable[DefaultDifference]) -> Staged:
     definitions = {(d["entity_class_name"], d["name"]): d for d in db.find_parameter_definitions()}
     # What an entity cannot use depends on other parameters, whose defaults may be among those that change: before them.
     left_out = {(d.entity_class, d.parameter): _no_use(db, d, definitions) for d in found if d.parameter is not None}
+    built_in = _built_in_storages(db, definitions)
     resets = {}
     # The classes last: which scenario has an entity in its model is read with the old setting.
     for d in sorted(found, key=lambda d: d.parameter is None):
         resets[d.entity_class, d.parameter] = (
             _reset_class(db, d, home) if d.parameter is None
             else _reset_parameter(db, d, definitions[(d.entity_class, d.parameter)], home,
-                                  left_out[(d.entity_class, d.parameter)]))
+                                  left_out[(d.entity_class, d.parameter)], built_in))
     if rest := default_differences(db):
         raise RuntimeError("these defaults could not be set back: " + "; ".join(map(difference_line, rest)))
     made = home.name if home.name is not None and home.name not in home.before else None
@@ -154,7 +158,8 @@ def _reset_class(db, d: DefaultDifference, home: _Home) -> Reset:
     return Reset(d, False, tuple(written))
 
 
-def _reset_parameter(db, d: DefaultDifference, definition, home: _Home, no_use: dict[Byname, str]) -> Reset:
+def _reset_parameter(db, d: DefaultDifference, definition, home: _Home,
+                     no_use: dict[Byname, tuple[str, tuple[str, ...]]], built_in: list[Byname]) -> Reset:
     from flextool.update_flextool.db_migration.common import place_former_default, scenarios_on_the_default
     from flextool.update_flextool.db_migration.v90 import (
         SENSE,
@@ -165,14 +170,17 @@ def _reset_parameter(db, d: DefaultDifference, definition, home: _Home, no_use: 
 
     key = (d.entity_class, d.parameter)
     relying = scenarios_on_the_default(db, *key)
+    read = {(cls, name): _values_read(db, cls, name) for cls, name in _readers(key)}
     notes: tuple[str, ...] = ()
     written: list[tuple[Byname, str]] = []
     left_out: dict[Byname, str] = {}
+    lost: dict[Byname, tuple[str, ...]] = {}
     if d.value is not None:
         if why := _not_taken(d, definition):
             left_out = dict.fromkeys(relying, why)
         else:
-            left_out = no_use
+            left_out = {byname: why for byname, (why, _having) in no_use.items()}
+            lost = {byname: having for byname, (_why, having) in no_use.items() if having}
             written = place_former_default(db, *key, d.value, home=home, skip=frozenset(no_use))
         can_change = bool(written or left_out)
     elif key in V90_CHANGED_DEFAULTS:
@@ -190,7 +198,101 @@ def _reset_parameter(db, d: DefaultDifference, definition, home: _Home, no_use: 
                      + _names(sorted(relying)),)
     value, type_ = to_database(d.shipped) if d.shipped is not None else (None, None)
     db.update_parameter_definition(id=definition["id"], default_value=value, default_type=type_)
-    return Reset(d, can_change, tuple(written), tuple(sorted(left_out.items())), notes)
+    if beside := _beside_own_values(d, read, built_in):
+        notes += beside
+        can_change = True
+    return Reset(d, can_change, tuple(written), tuple(sorted(left_out.items())), tuple(sorted(lost.items())), notes)
+
+
+def _readers(key: tuple[str, str]) -> list[tuple[str, str]]:
+    """The parameters, *key* first, whose entities read the default of *key* in the engine: those of the storage class that
+    become *key* on the node or connection inside a storage, and ``discount_rate``, for which the engine takes the default
+    of its first class for every class."""
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
+    from flextool.engine.preprocess._annuity import DISCOUNT_RATE_CLASSES
+
+    first, *others = [(cls, "discount_rate") for cls in DISCOUNT_RATE_CLASSES]
+    engine = [key, *(others if key == first else [])]
+    inside = {**{name: ("node", node_name) for name, node_name in NODE_PARAMETERS.items()}, **BUILT_IN_ENGINE_PARAMETERS}
+    return [*dict.fromkeys([key, *engine, *(("storage", name) for name, becomes in inside.items() if becomes in engine)])]
+
+
+def _values_read(db, cls: str, name: str) -> dict[Byname, list[Any]]:
+    """``{entity: the value that each scenario with it in its model reads}`` (``None``: none); empty without the class or
+    the parameter."""
+    from flextool.update_flextool.db_migration.common import scenarios_or_all, scenarios_without, winning_value
+
+    if not db.find_parameter_definitions(entity_class_name=cls, name=name):
+        return {}
+    scenarios = scenarios_or_all(db)
+    rows: dict[Byname, dict[str, Any]] = {}
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        rows.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"]
+    bynames = {tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=cls)}
+    return {byname: [winning_value(alternatives, rows.get(byname, {})) for s, alternatives in scenarios.items()
+                     if s not in absent]
+            for byname, absent in scenarios_without(db, cls, bynames, scenarios).items()}
+
+
+def _built_in_storages(db, definitions) -> list[Byname]:
+    """The storages that have a built-in ``storage_method`` in a scenario: the engine makes a node and a connection of each,
+    which read the defaults of those classes."""
+    from flextool.engine.input._storage_view import NODE_IS_THE_STORAGE
+
+    if _STORAGE_METHOD not in definitions:
+        return []
+    default = _storage_method_default(definitions)
+    return sorted(byname for byname, methods in _values_read(db, *_STORAGE_METHOD).items()
+                  if any((method or default) != NODE_IS_THE_STORAGE for method in methods))
+
+
+def _storage_method_default(definitions) -> str:
+    """What a storage without a ``storage_method`` has in the database (an empty default is read as the ``unset`` of
+    ``V90_CHANGED_DEFAULTS``)."""
+    from flextool.update_flextool.db_migration.v90 import V90_CHANGED_DEFAULTS
+
+    return definitions[_STORAGE_METHOD]["parsed_value"] or V90_CHANGED_DEFAULTS[_STORAGE_METHOD].unset
+
+
+def _beside_own_values(d: DefaultDifference, read: dict[tuple[str, str], dict[Byname, list[Any]]],
+                       built_in: list[Byname]) -> tuple[str, ...]:
+    """The lines for the entities that can read the default of *d* although nothing is written on them.
+
+    - A map that leaves out a period or a step: the reader of the node and group penalties fills it from the default, and the
+      reader of period and time shapes takes the default for a solve that no map of the class has an entry for.  Which
+      periods each scenario's solves use is not worked out here, so every map is named.
+    - An entity of another class, without a value, that takes this default (:func:`_readers`).
+    - The node and the connection that the engine makes of a built-in storage (*built_in*).
+    - A model whose own value equals the old default: the engine reads it as no value."""
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS
+    from flextool.engine.preprocess.params._discount import EQUAL_TO_DEFAULT_IS_UNSET
+
+    key = (d.entity_class, d.parameter)
+    before, now = _default(d.value).removeprefix("the default "), _default(d.shipped).removeprefix("the default ")
+
+    def named(test) -> str:
+        by_class = [(cls, sorted(b for b, values in read[cls, name].items() if any(test(cls, v) for v in values)))
+                    for cls, name in read]
+        return ", ".join(f"{_names(bynames)} ({cls})" for cls, bynames in by_class if bynames)
+
+    out = []
+    if maps := named(lambda _cls, v: v is not None and not isinstance(v, (bool, int, float, str))):
+        out.append(f"these have a map: {maps}.  Where a map leaves out a period or a time step that a run uses, the run can "
+                   f"read the default there: {before} before, {now} now.  To keep the results, add the missing entries to "
+                   "the map.")
+    # For a class that has the default itself, "written on" says it.
+    if others := named(lambda cls, v: v is None and cls != d.entity_class and key[1] == "discount_rate"):
+        out.append(f"these have no value and can read this default: {others}: {before} before, {now} now.  To keep the "
+                   "results, give them the value.")
+    if built_in and d.entity_class in {cls for cls, _name in BUILT_IN_ENGINE_PARAMETERS.values()}:
+        out.append(f"FlexTool makes a node and a connection of each built-in storage, which can read this default: "
+                   f"{_names(built_in)}: {before} before, {now} now.")
+    if d.entity_class == "model" and d.parameter in EQUAL_TO_DEFAULT_IS_UNSET:
+        old = d.value if isinstance(d.value, (int, float)) else None
+        if equal := named(lambda _cls, v: isinstance(v, (int, float)) and old is not None and float(v) == float(old)):
+            out.append(f"own value equal to the changed default: {equal}.  An earlier run read it as no value and used "
+                       f"{_number(EQUAL_TO_DEFAULT_IS_UNSET[d.parameter])}; now it counts.")
+    return tuple(out)
 
 
 def _not_taken(d: DefaultDifference, definition) -> str:
@@ -225,13 +327,19 @@ _INVESTS = ("invest_periods", "realized_invest_periods")
 _STORAGE_METHOD = ("storage", "storage_method")
 
 
-def _no_use(db, d: DefaultDifference, definitions) -> dict[Byname, str]:
-    """``{entity: why}``: the entities that would get the value of *d* although it is an input error on them, because
+def _no_use(db, d: DefaultDifference, definitions) -> dict[Byname, tuple[str, tuple[str, ...]]]:
+    """``{entity: (why, scenarios)}``: the entities that would get the value of *d* although it is an input error on them, because
     their method has no use for it: a parameter of the built-in storage methods on a storage that is its node, and
-    ``invest_solve_branching_method`` on a solve that has no forecasts or does not invest."""
+    ``invest_solve_branching_method`` on a solve that has no forecasts or does not invest.  One such scenario is
+    enough, since the value would stand in an alternative of every scenario; *scenarios*: the others, which had the default
+    and could use it."""
     from flextool.engine.input._storage_view import BUILT_IN_PARAMETERS, NODE_IS_THE_STORAGE
-    from flextool.update_flextool.db_migration.common import scenarios_on_the_default, scenarios_or_all, winning_value
-    from flextool.update_flextool.db_migration.v90 import V90_CHANGED_DEFAULTS
+    from flextool.update_flextool.db_migration.common import (
+        scenarios_on_the_default,
+        scenarios_or_all,
+        scenarios_text,
+        winning_value,
+    )
 
     built_in = d.entity_class == _STORAGE_METHOD[0] and d.parameter in BUILT_IN_PARAMETERS
     if d.value is None or not (built_in or (d.entity_class, d.parameter) == _BRANCHING):
@@ -245,21 +353,27 @@ def _no_use(db, d: DefaultDifference, definitions) -> dict[Byname, str]:
         return rows
 
     relying = scenarios_on_the_default(db, d.entity_class, d.parameter)
-    out = {}
+    out: dict[Byname, tuple[str, tuple[str, ...]]] = {}
+
+    def split(byname: Byname, using, refusing: list[str], why: str) -> None:
+        if refusing:
+            having = tuple(s for s in using if s not in refusing)
+            out[byname] = (f"in {scenarios_text(refusing)} {why}" if having else why, having)
+
     if built_in:
-        default = definitions[_STORAGE_METHOD]["parsed_value"] or V90_CHANGED_DEFAULTS[_STORAGE_METHOD].unset
+        default = _storage_method_default(definitions)
         methods = read(_STORAGE_METHOD[1])
         for byname, using in relying.items():
-            if any((winning_value(scenarios[s], methods.get(byname, {})) or default) == NODE_IS_THE_STORAGE for s in using):
-                out[byname] = f"it is {NODE_IS_THE_STORAGE}, which does not take the parameter"
+            split(byname, using, [s for s in using if (winning_value(scenarios[s], methods.get(byname, {})) or default)
+                                  == NODE_IS_THE_STORAGE], f"it is {NODE_IS_THE_STORAGE}, which does not take the parameter")
         return out
     given = {name: read(name) for name in (_FORECASTS, *_INVESTS)}
     for byname, using in relying.items():
         def has(name: str, scenario: str, byname=byname) -> bool:
             return winning_value(scenarios[scenario], given[name].get(byname, {})) is not None
 
-        if any(not has(_FORECASTS, s) or not any(has(name, s) for name in _INVESTS) for s in using):
-            out[byname] = "only an investment solve with stochastic_branches takes the parameter"
+        split(byname, using, [s for s in using if not has(_FORECASTS, s) or not any(has(name, s) for name in _INVESTS)],
+              f"only an investment solve with {_FORECASTS} takes the parameter")
     return out
 
 
@@ -268,12 +382,23 @@ def _number(value: Any) -> str:
     return repr(float(value)).removesuffix(".0") if isinstance(value, (int, float)) else str(value)
 
 
+def _default(value: Any) -> str:
+    """*value* in a sentence of the report."""
+    if value is None:
+        return "no default"
+    if value is UNREADABLE or not isinstance(value, (bool, int, float, str)):
+        return "the default of the database"
+    return f"the default {_number(value)}"
+
+
 def _names(bynames: Iterable[Byname]) -> str:
     return ", ".join(b[0] if len(b) == 1 else f"({', '.join(b)})" for b in bynames)
 
 
 def _lines(reset: Reset) -> list[str]:
     """The lines of one default under its first line."""
+    from flextool.update_flextool.db_migration.common import scenarios_text
+
     out = []
     by_alternative: dict[str, list[Byname]] = {}
     for byname, alternative in reset.written:
@@ -283,10 +408,23 @@ def _lines(reset: Reset) -> list[str]:
         what = (f"{'set to active' if reset.difference.value else 'set to not active'} for"
                 if reset.difference.parameter is None else "written on")
         out.append(f"{what} {n} {'entity' if n == 1 else 'entities'}, in alternative {alternative}: {_names(bynames)}")
-    by_reason: dict[str, list[Byname]] = {}
+    lost = dict(reset.lost)
+    by_reason: dict[tuple, list[Byname]] = {}
     for byname, why in reset.left_out:
-        by_reason.setdefault(why, []).append(byname)
-    out += [f"not written ({why}): {_names(bynames)}" for why, bynames in sorted(by_reason.items())]
+        by_reason.setdefault((why, lost.get(byname, ())), []).append(byname)
+    old, new = _default(reset.difference.value), _default(reset.difference.shipped)
+    for (why, having), bynames in sorted(by_reason.items()):
+        them, one = _names(bynames), len(bynames) == 1
+        line = f"not written on {them}: {why}"
+        if having:
+            some = scenarios_text(having)
+            line += (f".  {some[0].upper()}{some[1:]} had {old} for {'it' if one else 'them'} and now "
+                     f"{'has' if len(having) == 1 else 'have'} {new.removeprefix('the default ')}.  To keep "
+                     f"{old.removeprefix('the default ')} there, give {them} the value in an alternative that only "
+                     f"{some} {'has' if len(having) == 1 else 'have'}.")
+        out.append(line)
+    if not out and reset.notes and reset.difference.value is not None:
+        out.append("nothing written: no entity relied on it")
     out += reset.notes
     return out or ["set back; nothing written"]
 
