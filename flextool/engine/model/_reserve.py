@@ -1080,48 +1080,53 @@ def _single_input_curve_pairs(d) -> "pl.DataFrame | None":
     return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
 
 
-def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
-    """``(p, source, sink, __conv)``, keys in the dtypes of ``process_source_sink``: each indirect unit's input node
-    × output node, from the inputs and outputs conversion_indirect sums (``process_input_flows`` /
-    ``process_output_flows``: an arc with a 0 conversion_flow_coeff moves no energy through the conversion and is
-    not among them), restricted to the arcs with a flow variable; the units of ``paired``
-    (:func:`_single_input_curve_pairs`) left out.  ``__conv = conv_out[p,sink] / conv_in[p,source]``
-    (conversion_flow_coeff, default 1): the weighted input a unit of output at sink needs, per unit of flow at
-    source, before the slope.  None without such pairs."""
+def _indirect_flows(d, paired: "pl.DataFrame | None") -> "tuple[pl.LazyFrame, pl.LazyFrame] | None":
+    """``(inputs, outputs)`` of each indirect unit, the units of ``paired`` (:func:`_single_input_curve_pairs`) left out:
+    ``(_p, _source, source, __in)`` and ``(_p, _sink, p, sink, __out)``, the inputs and outputs conversion_indirect sums
+    (``process_input_flows`` / ``process_output_flows``: an arc with a 0 conversion_flow_coeff moves no energy through the
+    conversion and is not among them), restricted to the arcs with a flow variable, with their conversion_flow_coeff
+    (default 1).  ``_p`` … are Utf8 keys, the others in the dtypes of ``process_source_sink``.  None without such units."""
     indirect = getattr(d, "process_indirect", None)
     in_flows = getattr(d, "process_input_flows", None)
     out_flows = getattr(d, "process_output_flows", None)
     if not (_has_rows(indirect) and _has_rows(getattr(d, "process_source_sink", None)) and _has_rows(in_flows)
             and _has_rows(out_flows)):
         return None
-    pss = d.process_source_sink
     keys = ["p", "source", "sink"]
-    arcs = _utf8_keys(pss.lazy().select(keys), keys).select("_p", "_source", "_sink", *keys)
+    arcs = _utf8_keys(d.process_source_sink.lazy().select(keys), keys).select("_p", "_source", "_sink", *keys)
 
-    def _of(flows: pl.DataFrame) -> pl.LazyFrame:
+    def _of(flows: pl.DataFrame, side: str, col: str) -> pl.LazyFrame:
         u = (_utf8_keys(flows.lazy().select(keys), keys).select("_p", "_source", "_sink")
              .join(arcs, on=["_p", "_source", "_sink"], how="inner")
              .join(_utf8_keys(indirect.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="semi"))
         if paired is not None:
             u = u.join(_utf8_keys(paired.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="anti")
-        return u
-
-    ins = _of(in_flows).select("_p", "_source", "source")
-    outs = _of(out_flows).select("_p", "_sink", "p", "sink")
-    out = outs.join(ins, on="_p", how="inner")
-    for side, col in (("source", "__in"), ("sink", "__out")):
         coeff = getattr(d, f"p_process_{side}_conversion_flow_coeff", None)
         if coeff is None:
-            out = out.with_columns(pl.lit(1.0).alias(col))
-            continue
+            return u.with_columns(pl.lit(1.0).alias(col))
         frame = _utf8_keys(coeff.frame.lazy().select("p", side, "value"), ["p", side]).select(
             "_p", f"_{side}", pl.col("value").cast(pl.Float64).alias(col))
-        out = out.join(frame, on=["_p", f"_{side}"], how="left").with_columns(pl.col(col).fill_null(1.0))
-    out = (out.sort("_p", "_source", "_sink")
-           .select(*keys, (pl.col("__out") / pl.col("__in")).alias("__conv")).collect())
+        return u.join(frame, on=["_p", f"_{side}"], how="left").with_columns(pl.col(col).fill_null(1.0))
+
+    return (_of(in_flows, "source", "__in").select("_p", "_source", "source", "__in"),
+            _of(out_flows, "sink", "__out").select("_p", "_sink", "p", "sink", "__out"))
+
+
+def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``(p, source, sink, __conv)``, keys in the dtypes of ``process_source_sink``: each indirect unit's input node
+    × output node (:func:`_indirect_flows`).  ``__conv = conv_out[p,sink] / conv_in[p,source]``
+    (conversion_flow_coeff, default 1): the weighted input a unit of output at sink needs, per unit of flow at
+    source, before the slope.  None without such pairs."""
+    flows = _indirect_flows(d, paired)
+    if flows is None:
+        return None
+    ins, outs = flows
+    out = (outs.join(ins, on="_p", how="inner").sort("_p", "_source", "_sink")
+           .select("p", "source", "sink", (pl.col("__out") / pl.col("__in")).alias("__conv")).collect())
     if out.height == 0:
         return None
-    return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
+    pss = d.process_source_sink
+    return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in ("p", "source", "sink"))
 
 
 def with_unit_slope(d, grid: pl.DataFrame, *, smallest: bool) -> pl.DataFrame:

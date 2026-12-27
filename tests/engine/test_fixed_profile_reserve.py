@@ -57,6 +57,11 @@ def _chp() -> dict:
             ("unit__outputNode", ("plant", "h")): {}}
 
 
+def _two_fuels(**values) -> dict:
+    """The plant with a second input, y, with plenty of free fuel too: 2 MW of the two together per MW of output."""
+    return {**_plant(**values), ("node", "y"): _system(0.0)[("node", "x")], ("unit__inputNode", ("plant", "y")): {}}
+
+
 #: One input and one output with a curve of three lines, so also two flows: 2 MW of input per MW up to 70 MW, 250 in all at 100.
 CURVE = {"conversion_method": "piecewise_linear",
          "piecewise_linear_efficiency": Map([0.4, 0.7, 1.0], [0.5, 0.5, 0.4], index_name="load")}
@@ -79,11 +84,11 @@ def _store(method: str) -> dict:
 
 
 def _profiles(flow: tuple, *profiles: tuple, node: str = "w", target: str | None = None) -> dict:
-    """The profiles ``(profile_method, value, fees)`` of *flow*; a unit's are at *node*, a storage's on its *target*, or each on
-    the target it names itself, ``(…, target)``."""
+    """The profiles ``(profile_method, value, fees)`` of *flow*; a unit's are at *node*, a storage's on its *target*, or each at
+    the node or on the target it names itself, ``(…, node or target)``."""
     rows: dict = {}
     for i, (method, value, fees, *own) in enumerate(profiles):
-        target = own[0] if own else target
+        node, target = (own[0], None) if own and flow == PLANT else (node, own[0] if own else target)
         ends = (flow[1], node, f"p{i}") if flow == PLANT else (flow[1], f"p{i}")
         rows[("profile", f"p{i}")] = {"profile": value}
         rows[(LINKS[flow][1], ends)] = {"profile_method": method, **fees, **({"profile_target": target} if target else {})}
@@ -264,8 +269,7 @@ def test_limits_of_both_kinds_of_flow_in_one_model(tmp_path) -> None:
     (_chp(), ("fixed", 0.6, {}), "w", {"down@x": 1000.0}, {"down@x": 80.0}),
     (_plant(**CURVE), ("fixed", 0.6, {}), "w", {"up@x": 1000.0, "down@x": 1000.0}, {"up@x": 0.0, "down@x": 0.0}),
     (_plant(**CURVE), ("fixed", 0.6, {}), "x", {"up@w": 1000.0, "down@x": 1000.0}, {"up@w": 0.0, "down@x": 0.0}),
-    ({**_plant(), ("node", "y"): _system(0.0)[("node", "x")], ("unit__inputNode", ("plant", "y")): {}},
-     ("fixed", 0.6, {}), "x", {"up@w": 1000.0}, {"up@w": 70.0})],
+    (_two_fuels(), ("fixed", 0.6, {}), "x", {"up@w": 1000.0}, {"up@w": 70.0})],
     ids=["fuel_fixed", "fuel_at_most", "weighted_fuel", "fuel_at_least", "one_output_fixed", "curve_output", "curve_input", "second_input"])
 def test_the_other_end_of_a_unit(tmp_path, parts, profile, node, need, held) -> None:
     """The only fuel input ties the reserve at the outputs: with 120 MW of fuel, 60 of output, nothing up or down; at most 120 lets
@@ -274,6 +278,70 @@ def test_the_other_end_of_a_unit(tmp_path, parts, profile, node, need, held) -> 
     130).  A second fuel can take over: 60 MW of the first give 30, the second up to 70 more."""
     run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, profile, node=node), _reserve(PLANT, need))
     assert run.held == pytest.approx(held, abs=1e-5)
+
+
+#: The CHP plant with the curve: 2 MW of fuel per MW of output up to 70 MW, 11 / 3 beyond: 250 for 100.
+CURVE_CHP = {**_chp(), PLANT: {**_plant(**CURVE)[PLANT]}}
+
+
+@pytest.mark.parametrize("parts, profiles, need, held", [
+    (_two_fuels(), [("fixed", 0.6, {}, "x"), ("fixed", 0.6, {}, "y")], {"up@w": 1000.0, "down@w": 1000.0}, {"up@w": 0.0, "down@w": 0.0}),
+    (_chp(), [("fixed", 0.4, {}, "w"), ("fixed", 0.3, {}, "h")], {"up@x": 1000.0, "down@x": 1000.0}, {"up@x": 0.0, "down@x": 0.0}),
+    (_two_fuels(), [("fixed", 0.6, {}, "x")], {"down@w": 1000.0}, {"down@w": 70.0}),
+    (_two_fuels(), [("upper_limit", 0.6, {}, "x"), ("upper_limit", 0.5, {}, "y")], {"up@w": 1000.0}, {"up@w": 55.0}),
+    (_two_fuels(), [("fixed", 0.6, {}, "w")], {"down@x": 1000.0}, {"down@x": 120.0}),
+    (_two_fuels(), [("fixed", 0.6, {}, "y")], {"down@x": 1000.0}, {"down@x": 140.0}),
+    ({**_chp(), ("unit__outputNode", ("plant", "h")): {"conversion_flow_coeff": 0.5}}, [("fixed", 0.4, {}, "w")], {"down@x": 1000.0},
+     {"down@x": 60.0}),
+    (CURVE_CHP, [("upper_limit", 1.2, {}, "x")], {"up@w": 1000.0}, {"up@w": 60.0}),
+    (CURVE_CHP, [("upper_limit", 1.8, {}, "x")], {"up@w": 1000.0}, {"up@w": (180 + 350 / 3) / (11 / 3)})],
+    ids=["both_fuels", "both_outputs", "one_fuel_down", "both_fuels_at_most", "other_fuel_gives_way", "other_fuel_stays",
+         "output_of_another_weight", "flat_line", "steep_line"])
+def test_the_flows_at_the_other_end_together(tmp_path, parts, profiles, need, held) -> None:
+    """What all flows at the other end can do together limits the reserve.  Both fuels fixed at 60 MW: 120 for 60 of output, nothing
+    up or down (before: 40 and 60).  Both outputs fixed: the fuel stays at 140 (before: 140 up and 60 down).  One fuel fixed at 60, 100
+    of output: only the other one can go, down to 30 of output (before: 100).  At most 60 and 50: 110 of fuel, 55 of output (before:
+    100).  Output fixed at 60 on 120 of fuel y: x can take over all of it (before: 200).  Fuel y fixed at 60: x can take the rest of the 200 that the
+    plant burns at full output (before: 200).  Power fixed at 40, heat at half the fuel of power and at most the 60 MW left: fuel up to
+    2 · (40 + 30) = 140 from 80 (before: 120 more).  With the curve, idle and at most 120 or 180 MW of fuel: 60 MW on the first line,
+    80.9 on the second (before: 32.7 and 49.1, all of it at the steep line)."""
+    run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, *profiles), _reserve(PLANT, need))
+    assert run.held == pytest.approx(held, abs=1e-5)
+
+
+@pytest.mark.parametrize("energy, parts, profiles, need, cost", [
+    (20.0, _two_fuels(), [("fixed", 0.6, {"fee_above": 35.0}, "x"), ("fixed", 0.6, {}, "y")], {"up@w": 10.0}, 20 * 35),
+    (15.0, _two_fuels(), [("fixed", 0.6, {"fee_above": _ladder((10.0, 10.0), (40.0, INF))}, "x"), ("fixed", 0.6, {"fee_above": 25.0}, "y")],
+     {"up@w": 10.0}, 10 * 10 + 10 * 25),
+    (20.0, _two_fuels(), [("fixed", 0.6, {"fee_below": 10.0}, "x"), ("fixed", 0.6, {"fee_below": 100.0}, "y")], {"down@w": 50.0},
+     60 * 10 + 40 * 100),
+    (20.0, _chp(), [("fixed", 0.3, {"fee_above": 35.0}, "w"), ("fixed", 0.3, {}, "h")], {"down@x": 20.0}, 10 * 35),
+    (20.0, _chp(), [("fixed", 1.2, {"fee_above": 35.0}, "x")], {"up@w": 10.0, "down@x": 20.0}, 20 * 35),
+    (20.0, _plant(), [("fixed", 0.6, {"fee_above": 35.0}, "w")], {"up@w": 10.0, "down@x": 20.0}, 10 * 35),
+    (20.0, _plant(), [("fixed", 0.6, {"fee_below": 35.0}, "w")], {"down@w": 10.0, "up@x": 20.0}, 10 * 35),
+    (20.0, _plant(**CURVE), [("fixed", 0.6, {"fee_above": 35.0}, "w")], {"up@w": 10.0, "down@x": 20.0}, 10 * 35),
+    (20.0, CURVE_CHP, [("fixed", 1.2, {"fee_above": 35.0}, "x")], {"up@w": 10.0}, 20 * 35)],
+    ids=["one_of_two_fuels", "ladder_and_fee", "a_fuel_gives_no_more_than_it_has", "one_of_two_outputs", "both_ends_of_a_chp",
+         "both_ends", "both_ends_less", "both_ends_with_a_curve", "line_of_the_curve"])
+def test_the_reserve_pays_the_fee_of_the_flow_that_takes_it(tmp_path, energy, parts, profiles, need, cost) -> None:
+    """10 MW of output are 20 MW of fuel: the flow with a fee takes them, the cheapest first.  50 MW down are 100 of fuel: 60 of the
+    fuel at 10, all that there is, and 40 of the one at 100.  20 MW of fuel are 10 MW of power.  One change of the unit serves the
+    reserve at both its ends and pays once (before: twice).  With the curve 10 MW more at 60 MW need 2 MW of fuel each (before: 11 / 3,
+    the steepest line)."""
+    run = _Run(tmp_path, _system(energy), parts, _profiles(PLANT, *profiles), _reserve(PLANT, need, penalty=1000.0))
+    output = run.flow.get(("x", "w"), 0.0) + run.flow.get(("plant", "w"), 0.0)
+    heat = 3000 * run.flow.get(("plant", "h"), 0.0)
+    assert run.cost["s"] == pytest.approx((200 - output) * energy + heat + cost)
+    assert output == pytest.approx(30.0 if profiles[0][1] == 0.3 else 60.0)
+    assert run.held == pytest.approx(need)
+
+
+def test_the_reserve_at_both_ends_of_a_unit_needs_its_fuel_once(tmp_path) -> None:
+    """At most 120 MW of fuel, idle: 60 MW up at the power output or 120 down at the fuel, each on its own (before: 0 and 120)."""
+    run = _Run(tmp_path, _system(0.0), _chp(), _profiles(PLANT, ("upper_limit", 1.2, {}), node="x"),
+               _reserve(PLANT, {"up@w": 60.0, "down@x": 120.0}))
+    assert run.held == pytest.approx({"up@w": 60.0, "down@x": 120.0})
+    assert run.cost["s"] == pytest.approx(0.0, abs=1e-6)
 
 
 def test_a_unit_with_a_delay_is_left_out(tmp_path) -> None:
