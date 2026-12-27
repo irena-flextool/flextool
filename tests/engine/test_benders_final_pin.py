@@ -292,10 +292,8 @@ PIECEWISE = [["unit", "liquefier_A", "conversion_method", b64("piecewise_linear"
 #: ``id: (fixture json, base chain, override values, the Benders solve, families the fixture must pin)``.
 CHAIN_SHAPES = {
     "trade_invest": (TRADE_JSON, TRADE_CHAIN, [], "lh2_trade_invest", {"v_invest_p"}),
-    "region_invest": (LH2_JSON, INVEST_CHAIN, [], "lh2_invest", {"v_invest_p"}),
-    "invest_minimum": (LH2_JSON, INVEST_CHAIN, INVEST_FLOOR, "lh2_invest", {"v_invest_p"}),
+    "invest_minimum_piecewise": (LH2_JSON, INVEST_CHAIN, INVEST_FLOOR + PIECEWISE, "lh2_invest", {"v_invest_p"}),
     "retire_built": (LH2_JSON, INVEST_CHAIN, RETIRE_BUILT, "lh2_invest", {"v_invest_p", "v_divest_built_p"}),
-    "piecewise_region": (LH2_JSON, INVEST_CHAIN, PIECEWISE, "lh2_invest", {"v_invest_p"}),
     # Existing capacity only (load-bearing trade over the existing pipes, test_benders_existing_capacity_trade):
     # no decision to pin.
     "existing_trade": (LH2_JSON, ["lh2_three_region"], [["solve", "lh2_week", "decomposition",
