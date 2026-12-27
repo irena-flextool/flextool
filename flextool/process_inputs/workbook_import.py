@@ -41,8 +41,8 @@ class UnknownWorkbook(ValueError):
 
 
 class WorkbookVersionError(UnknownWorkbook):
-    """A FlexTool workbook whose data version cannot be read, or is newer than this FlexTool's: it is not imported
-    (its parameter names cannot be known)."""
+    """A FlexTool workbook whose data version cannot be read, is newer than this FlexTool's, or is not that of the
+    database it would be written into (:func:`refuse_other_version`): it is not imported."""
 
 
 class OldExportWorkbook(UnknownWorkbook):
@@ -66,6 +66,30 @@ def refuse_frozen_target(target: Path, source: str) -> None:
             f"{target.name} is frozen ({frozen.describe()}): FlexTool does not replace the data of a frozen "
             f"database. Read {source} into another database file, or unfreeze this one first: "
             f"flextool-freeze \"{target}\" --unfreeze")
+
+
+def refuse_other_version(source: Path | str, info: ExcelFormatInfo, db_url: str) -> None:
+    """Raise :class:`WorkbookVersionError` when the workbook *source* (its format *info*) and the database *db_url* that it
+    would be written into as it is are at different data versions: a parameter can have another name in one of them, and
+    an entity without a value another default.  A workbook without a readable version passes."""
+    from flextool.update_flextool.data_version import db_data_version
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    if info.version is None:
+        return
+    with open_database_mapping(db_url, create=False) as db:
+        version = db_data_version(db, db_url)
+    if info.version == version:
+        return
+    if info.version < version:
+        advice = ("To replace the data of the database by the workbook, use flextool-read-tabular-input, which upgrades it. "
+                  "To add its data to the database, first bring the workbook to the current version: \"Update to current "
+                  "version\" in the right-click menu of the input source in the FlexTool window.")
+    else:
+        advice = "Migrate the database first (flextool-migrate-database)."
+    raise WorkbookVersionError(
+        f"The workbook '{Path(source).name}' is of FlexTool data version {info.version} and the database is at {version}: "
+        f"names and defaults of parameters can differ between them. Nothing was imported. {advice}")
 
 
 @dataclass(frozen=True)

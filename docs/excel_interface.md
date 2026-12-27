@@ -246,6 +246,9 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 This import first deletes the data of the target database (entities, alternatives, scenarios and parameter
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give `--no-purge`:
 see [How to replace a dataset and keep the old one as an alternative](how_to/outputs.md#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative).
+The workbook and the database must be at the same data version: for another one the import stops before it changes
+anything.  An older workbook goes through `cmd_read_tabular_input` (below), or is updated first (*Update to current
+version…* in the FlexTool window).
 
 Sheets of your own (calculations, notes) can stay in the workbook: the import leaves out every sheet that is not a
 FlexTool sheet and names them in one line of its log.  If a sheet you meant to import is named there, its
@@ -284,6 +287,7 @@ parameters the database has, and lists its extensions on the navigate sheet belo
 (`flextool_extension:<name>` rows). The import gives the new database exactly those extensions. A workbook that
 holds data of an extension it does not list (a sheet copied from another workbook) gets that extension too, and the
 import log says so: `Installed the extension User constraints (user_constraints): the workbook has data of ...`.
+A workbook that FlexTool 4.8.0 or a later version exported keeps this choice when it is upgraded.
 Workbooks from before FlexTool 4.8.0 import with every extension.
 
 ## Limitations

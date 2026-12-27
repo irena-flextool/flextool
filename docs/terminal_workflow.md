@@ -407,6 +407,8 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
 | `--no-purge` | Do not purge existing data before importing |
 
+The workbook must be at the data version of the database: otherwise the command changes nothing and says what to do
+(`flextool-read-tabular-input`, below, takes a workbook of any version).
 A sheet that is not a FlexTool sheet (a calculation sheet of your own, say) is left out and named in one line of the
 log.  Values the database refuses are listed after everything else is written, and the command exits with status 1.
 

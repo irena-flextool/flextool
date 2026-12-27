@@ -267,6 +267,13 @@ changes in the results, see the first section below.
   (4.8.0, 4.8.1): the model could keep to the cap although the fee was cheaper.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
+- **`flextool-read-self-describing-tabular-input` took a workbook of another data version than the database.**  It upgrades
+  nothing, so parameters with a new name were refused after the data of the database was gone, and a link without a value
+  got today's default.  It now stops before it changes anything.
+  - To replace the data of a database by an older workbook, use `flextool-read-tabular-input`, which upgrades it as the
+    window does.
+  - To add the data of an older workbook (`--no-purge`), update the workbook first: right-click it in the window →
+    **Update to current version…**.
 - **The Excel export left values out, or changed them, without a message.**  It reads each sheet back as the import does
   and compares the values with the database.  It writes every value now, or stops and names those that a workbook
   cannot hold and why (then no file is written).  The export of a large database takes about a third longer.

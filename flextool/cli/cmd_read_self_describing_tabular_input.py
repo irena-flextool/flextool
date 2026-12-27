@@ -1,8 +1,9 @@
 """CLI entry point for importing a self-describing FlexTool Excel file to a Spine DB.
 
-Exits with an error (status 1) and a message when the workbook was written by the old-format export (nothing is
-written), or when the database refuses any of the workbook's items (everything else is written; the message lists
-the refused items).  A sheet that is not a FlexTool sheet (a user's own calculations) is left out with a note.
+Exits with an error (status 1) and a message when the workbook was written by the old-format export or is not at the
+data version of the database (nothing is written), or when the database refuses any of the workbook's items (everything
+else is written; the message lists the refused items).  A sheet that is not a FlexTool sheet (a user's own calculations)
+is left out with a note.
 """
 
 import argparse
@@ -15,6 +16,7 @@ from flextool.process_inputs.read_self_describing_excel import (
 )
 from flextool.process_inputs.write_to_input_db import IncompleteImport
 from flextool.process_inputs import ExcelFormat, detect_excel_format, old_export_message
+from flextool.process_inputs.workbook_import import WorkbookVersionError, refuse_other_version
 from flextool.process_inputs.write_self_describing_to_db import (
     restore_behaviour_markers,
     settle_workbook_extensions,
@@ -61,6 +63,11 @@ def main() -> None:
     info = detect_excel_format(args.xlsx_path)
     if info.format == ExcelFormat.OLD_EXPORT:
         sys.exit(old_export_message(Path(args.xlsx_path).name))
+    if not args.new_target:     # the import plan built that one at the workbook's version
+        try:
+            refuse_other_version(args.xlsx_path, info, args.target_db_url)
+        except WorkbookVersionError as exc:
+            sys.exit(str(exc))
     sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
 
     total_records = sum(len(s.records) for s in sheets)
