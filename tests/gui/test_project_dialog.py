@@ -24,24 +24,23 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 """
 from __future__ import annotations
 
-import gc
 import shutil
 import subprocess
 import sys
 import time
 import tkinter as tk
-from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
 
 import pytest
 
-from flextool.gui import main_window as main_window_module
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs.project_dialog import PROJECT_EDITOR_OPEN, PROJECT_JOBS_RUNNING, ProjectDialog
-from flextool.gui.execution_manager import ExecutionManager, JobType
+from flextool.gui.execution_manager import JobType
+from flextool.gui.main_window import MainWindow
 from flextool.gui.project_utils import list_projects
+from tests.gui.window_kit import make_project
 from tests.test_project_package_cli import db_template  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.gui
@@ -69,27 +68,10 @@ def told(monkeypatch: pytest.MonkeyPatch) -> _Told:
 
 
 @pytest.fixture
-def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
-    monkeypatch.setattr(main_window_module.MainWindow, "_open_or_raise_execution_window", lambda self: None)
+def window(open_window, tmp_path: Path, told) -> MainWindow:
     for name in ("P", "Q"):
-        (tmp_path / "projects" / name / "input_sources").mkdir(parents=True)
-        (tmp_path / "projects" / name / "output_parquet").mkdir()
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        main._switch_project("P")
-        main.update()
-        yield main
-    finally:
-        main.destroy()
-        gc.collect()
+        make_project(tmp_path, name)
+    return open_window("P")
 
 
 def _with_dialog(main, action) -> None:
@@ -212,32 +194,22 @@ def test_every_button_of_the_project_dialog_is_whole(window) -> None:
 
 
 def test_first_start_makes_no_project_and_shows_the_project_dialog(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, told) -> None:
+        open_window, monkeypatch: pytest.MonkeyPatch, told) -> None:
     import flextool.update_flextool as uf
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
-    monkeypatch.setattr(main_window_module.MainWindow, "_check_polars_async", lambda self: None)
+    monkeypatch.setattr(MainWindow, "_check_polars_async", lambda self: None)
     dialogs: list[str] = []
-    monkeypatch.setattr(main_window_module.MainWindow, "_show_project_dialog_if_needed",
+    monkeypatch.setattr(MainWindow, "_show_project_dialog_if_needed",
                         lambda self: dialogs.append("project dialog"))
     seeded: list[bool] = []
     monkeypatch.setattr(uf, "ensure_runtime_files", lambda progress=None, **_kw: seeded.append(True))
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        _pump(main, 30, until=lambda: main._runtime_files_done.is_set() and dialogs)
-        _pump(main, 0.3)
-        assert seeded == [True]
-        assert list_projects() == []
-        assert main.current_project is None
-        assert dialogs == ["project dialog"]
-    finally:
-        main.destroy()
-        gc.collect()
+    main = open_window(startup=True)
+    _pump(main, 30, until=lambda: main._runtime_files_done.is_set() and dialogs)
+    _pump(main, 0.3)
+    assert seeded == [True]
+    assert list_projects() == []
+    assert main.current_project is None
+    assert dialogs == ["project dialog"]
 
 
 def test_ctrl_a_selects_all_in_text_fields(window) -> None:

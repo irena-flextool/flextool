@@ -18,13 +18,13 @@ from __future__ import annotations
 import threading
 import time
 import tkinter as tk
-from collections.abc import Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from flextool.gui import main_window as main_window_module
 from flextool.gui.data_models import GlobalSettings
+from flextool.gui.main_window import MainWindow
 from flextool.gui.settings_io import save_global_settings
 
 pytestmark = pytest.mark.gui
@@ -55,29 +55,12 @@ def seeding(monkeypatch: pytest.MonkeyPatch) -> dict:
 
 
 @pytest.fixture
-def window_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
+def window_factory(open_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], MainWindow]:
+    """The window with its start-up, but for the solver check and the Project dialog."""
     for name in ("_check_polars_async", "_show_project_dialog_if_needed"):
-        monkeypatch.setattr(main_window_module.MainWindow, name, lambda self: None)
+        monkeypatch.setattr(MainWindow, name, lambda self: None)
     (tmp_path / "projects").mkdir()
-    made: list[main_window_module.MainWindow] = []
-
-    def make() -> main_window_module.MainWindow:
-        try:
-            window = main_window_module.MainWindow()
-        except tk.TclError:
-            pytest.skip("No display available")
-        made.append(window)
-        return window
-
-    yield make
-    for window in made:
-        try:
-            window._runtime_files_done.set()
-            window.destroy()
-        except tk.TclError:
-            pass
+    return lambda: open_window(startup=True)
 
 
 def test_the_window_shows_while_the_files_are_made(window_factory, seeding: dict, monkeypatch):

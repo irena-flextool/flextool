@@ -20,19 +20,16 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 """
 from __future__ import annotations
 
-import gc
-import tkinter as tk
-from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from flextool.gui import main_window as main_window_module
-from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
+from flextool.gui.execution_manager import JobStatus, JobType
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
 
-from tests.db_utils import new_db
+from tests.gui.window_kit import make_database, make_project
 
 pytestmark = pytest.mark.gui
 
@@ -40,39 +37,16 @@ SCENARIOS = ["s1", "s2", "s3", "s4", "s5"]
 SOURCE = "input_sources/five.sqlite"
 
 
-def _database(path: Path, scenarios: list[str]) -> None:
-    new_db(path, scenarios=[(s, True, "") for s in scenarios])
-
-
 @pytest.fixture
-def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    # Jobs stay where the test puts them (no engine); the execution window is not opened.
-    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
-    monkeypatch.setattr(main_window_module.MainWindow, "_open_or_raise_execution_window", lambda self: None)
-    project = tmp_path / "projects" / "P"
-    (project / "input_sources").mkdir(parents=True)
-    (project / "output_parquet").mkdir()
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        main._switch_project("P")
-        main.update()
-        assert main.input_sources_tree.get_children() == ()
-        old_sources = set(main.input_sources_tree.get_children())
-        _database(project / "input_sources" / "five.sqlite", SCENARIOS)
-        main._refresh_input_sources()
-        main._autocheck_new_sources(old_sources)
-        main.update()
-        yield main
-    finally:
-        main.destroy()
-        gc.collect()
+def window(open_window, tmp_path: Path) -> main_window_module.MainWindow:
+    project = make_project(tmp_path)
+    main = open_window("P")
+    assert main.input_sources_tree.get_children() == ()
+    make_database(project / "input_sources" / "five.sqlite", SCENARIOS)
+    main._refresh_input_sources()
+    main._autocheck_new_sources(set())
+    main.update()
+    return main
 
 
 def _checks(tree) -> dict[str, str]:

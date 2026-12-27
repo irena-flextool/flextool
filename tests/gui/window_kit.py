@@ -1,0 +1,281 @@
+"""Small projects for the real FlexTool window, and the presses a user makes in it.
+
+The window comes from the fixture ``open_window`` (``tests/gui/conftest.py``).  A press here goes to the control, as
+the mouse does: mouse events on the button, the row or the heading (:func:`press`, :func:`click_row`,
+:func:`click_heading`), an entry of the menu that a right click posted (:func:`choose_entry`), a button of the box or
+dialog that opened (:func:`boxes`, :func:`in_dialog`).  A control that is hidden or disabled cannot be pressed: the
+helper fails.  Tk thread only.
+"""
+from __future__ import annotations
+
+import contextlib
+import tkinter as tk
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from tkinter import ttk
+
+from flextool import project_paths
+from flextool.gui.dialogs.message_box import MessageBox
+from flextool.run_record import write_status_atomic
+
+from tests.db_utils import new_db
+from tests.gui.assistant.tk_helpers import pump, widgets
+
+# == projects ==========================================================================================================
+
+#: When the runs of :func:`make_result` finished.
+RUN_AT = datetime(2026, 12, 22, 14, 2, 40)
+
+
+def make_database(path: Path, scenarios: Sequence[str]) -> None:
+    """A current FlexTool database whose only rows are *scenarios*."""
+    new_db(path, scenarios=[(name, True, "") for name in scenarios])
+
+
+def make_project(workspace: Path, name: str = "P", *, sources: Mapping[str, Sequence[str]] | None = None,
+                 results: Mapping[str, str] | None = None, settings: str = "") -> Path:
+    """The project *name* in *workspace*: ``input_sources/<file>`` with the scenarios of each of *sources*, a finished
+    run per item of *results* (folder → scenario) and *settings* as its ``settings.yaml``.  Returns its folder."""
+    project = workspace / "projects" / name
+    (project / "input_sources").mkdir(parents=True)
+    project_paths.parquet_dir(project).mkdir()
+    for file, scenarios in (sources or {}).items():
+        make_database(project / "input_sources" / file, scenarios)
+    for folder, scenario in (results or {}).items():
+        make_result(project, folder, scenario)
+    if settings:
+        (project / "settings.yaml").write_text(settings, encoding="utf-8")
+    return project
+
+
+def make_result(project: Path, folder: str, scenario: str, *, state: str = "succeeded",
+                finished: datetime = RUN_AT) -> Path:
+    """The result folder *folder* of a run of *scenario* that ended as *state* at *finished*, as its run record says."""
+    path = project_paths.parquet_dir(project) / folder
+    path.mkdir(parents=True)
+    done = state == "succeeded"
+    if done:
+        (path / "unit_flow.parquet").write_bytes(b"PAR1")
+    at = finished.astimezone().isoformat(timespec="seconds")
+    write_status_atomic(path, {
+        "run_id": f"run-{folder}", "state": state, "started_at": at, "finished_at": at, "input": {"scenario": scenario},
+        "outputs": {"parquet_state": "written" if done else "not_written", "results_format": 2},
+    })
+    return path
+
+
+# == what the window shows =============================================================================================
+
+
+def column(tree: ttk.Treeview, name: str) -> list[str]:
+    """The texts of the column *name* of *tree*, from the top."""
+    return [str(tree.set(iid, name)) for iid in tree.get_children()]
+
+
+def row(tree: ttk.Treeview, text: str, name: str = "scenario_name") -> str:
+    """The row of *tree* with *text* in the column *name*."""
+    (iid,) = [iid for iid in tree.get_children() if str(tree.set(iid, name)) == text]
+    return iid
+
+
+def selected(tree: ttk.Treeview, name: str = "scenario_name") -> list[str]:
+    return [str(tree.set(iid, name)) for iid in tree.selection()]
+
+
+def enabled(widget: tk.Misc) -> bool:
+    return str(widget.cget("state")) != "disabled"
+
+
+def buttons(widget: tk.Misc) -> dict[str, ttk.Button]:
+    """The buttons inside *widget* by their text."""
+    return {str(w.cget("text")): w for w in widgets(widget) if isinstance(w, ttk.Button)}
+
+
+# == presses ===========================================================================================================
+
+
+def press(widget: tk.Misc) -> None:
+    """A left click in the middle of *widget*."""
+    widget.update()
+    assert widget.winfo_viewable(), f"{widget} is not on the screen"
+    if isinstance(widget, ttk.Widget):
+        assert widget.instate(["!disabled"]), f"{widget} is disabled"
+    at = {"x": widget.winfo_width() // 2, "y": widget.winfo_height() // 2}
+    widget.event_generate("<Enter>", **at)
+    widget.event_generate("<ButtonPress-1>", **at)
+    widget.event_generate("<ButtonRelease-1>", **at)
+    with contextlib.suppress(tk.TclError):      # the press may have closed the window it is in
+        widget.update()
+
+
+def _spot(tree: ttk.Treeview, iid: str, name: str) -> dict[str, int]:
+    tree.see(iid)
+    tree.update()
+    assert tree.winfo_viewable(), f"{tree} is not on the screen"
+    x, y, width, height = tree.bbox(iid, name)
+    x, y = x + width // 2, y + height // 2
+    return {"x": x, "y": y, "rootx": tree.winfo_rootx() + x, "rooty": tree.winfo_rooty() + y}
+
+
+def click_row(tree: ttk.Treeview, iid: str, name: str, *, times: int = 1) -> None:
+    """A left click (*times* 2: a double click) on the cell of row *iid* in the column *name*."""
+    at = _spot(tree, iid, name)
+    for _ in range(times):
+        tree.event_generate("<ButtonPress-1>", **at)
+        tree.event_generate("<ButtonRelease-1>", **at)
+    tree.update()
+
+
+def drag_rows(tree: ttk.Treeview, first: str, last: str, name: str) -> None:
+    """The mouse pressed on row *first*, moved to row *last* and released there."""
+    start, end = _spot(tree, first, name), _spot(tree, last, name)
+    tree.event_generate("<ButtonPress-1>", **start)
+    tree.event_generate("<B1-Motion>", **end)
+    tree.event_generate("<ButtonRelease-1>", **end)
+    tree.update()
+
+
+def point_at(tree: ttk.Treeview, iid: str, name: str) -> None:
+    """The mouse over the cell of row *iid* in the column *name*."""
+    tree.event_generate("<Motion>", **_spot(tree, iid, name))
+    tree.update()
+
+
+def click_heading(tree: ttk.Treeview, name: str) -> None:
+    """A left click on the heading of the column *name*."""
+    tree.update()
+    iid = tree.get_children()[0]
+    x, row_top, width, _height = tree.bbox(iid, name)
+    at = {"x": x + width // 2, "y": row_top // 2}
+    assert tree.identify_region(at["x"], at["y"]) == "heading"
+    tree.event_generate("<ButtonPress-1>", **at)
+    tree.event_generate("<ButtonRelease-1>", **at)
+    tree.update()
+
+
+def choose(combo: ttk.Combobox, value: str) -> None:
+    """Open the list of *combo* and pick *value* in it."""
+    combo.update()
+    call = combo.tk.call
+    call("ttk::combobox::Post", combo)
+    listbox = call("ttk::combobox::PopdownWindow", combo) + ".f.l"
+    index = [str(v) for v in combo["values"]].index(value)
+    call(listbox, "selection", "clear", 0, "end")
+    call(listbox, "selection", "set", index)
+    call("ttk::combobox::LBSelected", listbox)      # what a click on the line and Enter run
+    combo.update()
+
+
+# == menus =============================================================================================================
+
+
+def right_click(tree: ttk.Treeview, iid: str, name: str) -> tk.Menu:
+    """A right click on the cell of row *iid*; returns the menu it posted."""
+    before = set(tree.winfo_toplevel().winfo_children())
+    tree.event_generate("<Button-3>", **_spot(tree, iid, name))
+    return posted_menu(tree.winfo_toplevel(), before)
+
+
+def posted_menu(window: tk.Misc, before: set[tk.Misc]) -> tk.Menu:
+    """The menu on the screen that *window* did not have among its children *before*."""
+    (menu,) = [w for w in window.winfo_children() if isinstance(w, tk.Menu) and w not in before]
+    pump(window, menu.winfo_ismapped)
+    return menu
+
+
+def entries(menu: tk.Menu) -> list[str]:
+    """The labels of *menu*, separators left out."""
+    last = menu.index("end")
+    return [] if last is None else [
+        str(menu.entrycget(i, "label")) for i in range(last + 1) if menu.type(i) != "separator"]
+
+
+def choose_entry(menu: tk.Menu, *labels: str) -> None:
+    """Close *menu* and run the entry that *labels* lead to (the last one; the others are cascades)."""
+    window = menu.master
+    target = menu
+    for i, label in enumerate(labels):
+        index = next(k for k in range(target.index("end") + 1)
+                     if target.type(k) != "separator" and str(target.entrycget(k, "label")) == label)
+        if i < len(labels) - 1:
+            target = target.nametowidget(target.entrycget(index, "menu"))
+    assert str(target.entrycget(index, "state")) != "disabled", labels[-1]
+    menu.tk.call("tk::MenuUnpost", menu)
+    target.invoke(index)
+    window.update()
+
+
+# == boxes and dialogs =================================================================================================
+
+
+def _open_windows(window: tk.Misc, kind: type) -> list[tk.Toplevel]:
+    return [w for w in widgets(window) if isinstance(w, kind) and w.winfo_exists() and w.winfo_viewable()]
+
+
+@contextlib.contextmanager
+def boxes(window: tk.Misc, *answers: str) -> Iterator[list[str]]:
+    """The message boxes that open while inside are answered in turn by the buttons *answers* (their Tk names:
+    ``"delete"``, ``"cancel"``, ``"close"``).  Yields the texts of the boxes as they come.  A box more than the answers
+    is closed and fails the test, and so does an answer that no box asked for."""
+    texts: list[str] = []
+    left = list(answers)
+    unexpected: list[str] = []
+    seen: set[str] = set()
+    timer: list[str] = []
+
+    def look() -> None:
+        for box in _open_windows(window, MessageBox):
+            if str(box) in seen:
+                continue
+            seen.add(str(box))
+            timer[:] = [window.after(20, look)]     # a press may open the next box before it returns
+            if left:
+                texts.append(box.text)
+                press(box.nametowidget(f"{box.body}.buttons.{left.pop(0)}"))
+            else:
+                unexpected.append(box.text)
+                box.cancel()
+            return
+        timer[:] = [window.after(20, look)]
+
+    timer[:] = [window.after(20, look)]
+    try:
+        yield texts
+        window.update()
+    finally:
+        window.after_cancel(timer[0])
+    assert unexpected == [], "a box nobody expected"
+    assert left == [], f"no box asked for {left}; the boxes: {texts}"
+
+
+@contextlib.contextmanager
+def in_dialog(window: tk.Misc, kind: type, act: Callable[[tk.Toplevel], None]) -> Iterator[None]:
+    """The first window of class *kind* that opens while inside gets ``act(dialog)`` once it is on the screen.  The call
+    that opens it may wait until it closes; *act* that raises closes it and fails the test."""
+    known = {str(w) for w in _open_windows(window, kind)}
+    raised: list[BaseException] = []
+    done: list[bool] = []
+
+    def look() -> None:
+        new = [w for w in _open_windows(window, kind) if str(w) not in known]
+        if not new:
+            timer[:] = [window.after(20, look)]
+            return
+        done.append(True)
+        try:
+            act(new[0])
+        except BaseException as exc:  # noqa: BLE001 — raised again in the test
+            raised.append(exc)
+            if new[0].winfo_exists():
+                new[0].destroy()
+
+    timer = [window.after(20, look)]
+    try:
+        yield
+        window.update()
+    finally:
+        window.after_cancel(timer[0])
+    if raised:
+        raise raised[0]
+    assert done, f"no {kind.__name__} opened"

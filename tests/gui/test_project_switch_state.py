@@ -23,47 +23,29 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 from __future__ import annotations
 
 import gc
-import tkinter as tk
 import types
 import weakref
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from flextool.gui import main_window as main_window_module
 from flextool.gui.data_models import ProjectSettings, ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs.project_dialog import PROJECT_JOBS_RUNNING, ProjectDialog
 from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
 from flextool.gui.execution_manager._memory_guard import MemoryWatchdog
-from flextool.gui.main_window import _project
+from flextool.gui.main_window import MainWindow, _project
 from flextool.gui.settings_io import load_project_settings
+from tests.gui.window_kit import make_project
 
 pytestmark = pytest.mark.gui
 
 
 @pytest.fixture
-def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
+def window(open_window, tmp_path: Path) -> MainWindow:
     for name in ("P", "Q"):
-        (tmp_path / "projects" / name / "input_sources").mkdir(parents=True)
-        (tmp_path / "projects" / name / "output_parquet").mkdir()
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        main._switch_project("P")
-        main.update()
-        yield main
-    finally:
-        main._close_result_viewer()
-        main.destroy()
-        gc.collect()
+        make_project(tmp_path, name)
+    return open_window("P")
 
 
 class _CalibrateDialog:
@@ -156,42 +138,29 @@ def test_deleting_the_open_project_clears_the_window(window, tmp_path: Path) -> 
     assert not project.exists()
 
 
-def _covered(main: main_window_module.MainWindow) -> list[bool]:
+def _covered(main: MainWindow) -> list[bool]:
     return [bool(cover.winfo_manager()) for cover in main._list_covers]
 
 
-def test_the_lists_are_covered_while_no_project_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_lists_are_covered_while_no_project_is_open(open_window, tmp_path: Path) -> None:
     import shutil
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    project = tmp_path / "projects" / "P"
-    (project / "input_sources").mkdir(parents=True)
-    (project / "output_parquet").mkdir()
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        assert _covered(main) == [True, True, True]
-        assert "No project is open" in main._list_covers[0].cget("text")
-        assert main.add_source_btn.instate(["disabled"]) and main.refresh_btn.instate(["disabled"])
+    project = make_project(tmp_path)
+    main = open_window()
+    assert _covered(main) == [True, True, True]
+    assert "No project is open" in main._list_covers[0].cget("text")
+    assert main.add_source_btn.instate(["disabled"]) and main.refresh_btn.instate(["disabled"])
 
-        main._switch_project("P")
-        main.update()
-        assert _covered(main) == [False, False, False]
-        assert not main.add_source_btn.instate(["disabled"]) and not main.refresh_btn.instate(["disabled"])
+    main._switch_project("P")
+    main.update()
+    assert _covered(main) == [False, False, False]
+    assert not main.add_source_btn.instate(["disabled"]) and not main.refresh_btn.instate(["disabled"])
 
-        shutil.rmtree(project)
-        main._reset_to_no_project()
-        main.update()
-        assert _covered(main) == [True, True, True]
-        assert main.add_source_btn.instate(["disabled"]) and main.refresh_btn.instate(["disabled"])
-    finally:
-        main.destroy()
-        gc.collect()
+    shutil.rmtree(project)
+    main._reset_to_no_project()
+    main.update()
+    assert _covered(main) == [True, True, True]
+    assert main.add_source_btn.instate(["disabled"]) and main.refresh_btn.instate(["disabled"])
 
 
 def test_rename_and_delete_are_refused_while_jobs_wait(window, tmp_path: Path,

@@ -19,12 +19,9 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 """
 from __future__ import annotations
 
-import gc
 import shutil
 import subprocess
 import sys
-import tkinter as tk
-from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,12 +30,12 @@ import pytest
 
 from flextool.gui import main_window as main_window_module
 from flextool.gui.dialogs import message_box
-from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
 from flextool.gui.platform_utils import SPINE_DB_EDITOR_MODULE
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.db_utils import new_db
 from tests.gui.test_gui_messages import _set_version
+from tests.gui.window_kit import make_project
 
 pytestmark = pytest.mark.gui
 
@@ -70,31 +67,15 @@ def shown(monkeypatch: pytest.MonkeyPatch) -> _Shown:
 
 
 @pytest.fixture
-def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
-    monkeypatch.setattr(main_window_module.MainWindow, "_open_or_raise_execution_window", lambda self: None)
-    for name in ("P", "Q"):
-        (tmp_path / "projects" / name / "input_sources").mkdir(parents=True)
-        (tmp_path / "projects" / name / "output_parquet").mkdir()
-    sources = tmp_path / "projects" / "P" / "input_sources"
+def window(open_window, tmp_path: Path, shown) -> main_window_module.MainWindow:
+    make_project(tmp_path, "Q")
+    sources = make_project(tmp_path, "P") / "input_sources"
     built = tmp_path / "built.sqlite"
     new_db(built, FIXTURE)
     shutil.copy2(built, sources / "tests.sqlite")
     shutil.copy2(built, sources / "newer.sqlite")
     _set_version(sources / "newer.sqlite", 999)
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        yield main
-    finally:
-        main.destroy()
-        gc.collect()
+    return open_window()
 
 
 def _open_with_new_sources(main, tmp_path: Path) -> None:

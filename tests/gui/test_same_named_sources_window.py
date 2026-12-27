@@ -19,10 +19,6 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 """
 from __future__ import annotations
 
-import gc
-import tkinter as tk
-from collections.abc import Iterator
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -30,60 +26,24 @@ import pytest
 from flextool import project_paths
 from flextool.gui import main_window as main_window_module
 from flextool.gui.data_models import ScenarioInfo
-from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
+from flextool.gui.execution_manager import JobStatus, JobType
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON
-from flextool.run_record import write_status_atomic
 
-from tests.db_utils import new_db
+from tests.gui.window_kit import make_database, make_project, make_result
 
 pytestmark = pytest.mark.gui
 
 INTERNAL = "input_sources/model.sqlite"
 EXTERNAL = "../../ext/model.sqlite"
-_STAMP = datetime(2026, 12, 22, 14, 2, 40).astimezone().isoformat(timespec="seconds")
-
-
-def _database(path: Path, scenarios: list[str]) -> None:
-    new_db(path, scenarios=[(s, True, "") for s in scenarios])
-
-
-def _result_folder(project: Path, folder: str, scenario: str) -> None:
-    """A finished run of *scenario* into ``output_parquet/<folder>/``, its record naming the scenario."""
-    path = project_paths.parquet_dir(project) / folder
-    path.mkdir(parents=True)
-    (path / "unit_flow.parquet").write_bytes(b"PAR1")
-    write_status_atomic(path, {
-        "run_id": f"run-{folder}", "state": "succeeded", "started_at": _STAMP, "finished_at": _STAMP,
-        "input": {"scenario": scenario}, "outputs": {"parquet_state": "written", "results_format": 2},
-    })
 
 
 @pytest.fixture
-def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    project = tmp_path / "projects" / "P"
-    (project / "input_sources").mkdir(parents=True)
-    (project / "output_parquet").mkdir()
+def window(open_window, tmp_path: Path) -> main_window_module.MainWindow:
     (tmp_path / "ext").mkdir()
-    _database(project / "input_sources" / "model.sqlite", ["base", "high"])
-    _database(tmp_path / "ext" / "model.sqlite", ["base"])
-    (project / "settings.yaml").write_text(f"external_refs:\n  model.sqlite: {EXTERNAL}\n", encoding="utf-8")
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        main._switch_project("P")
-        main.update()
-        yield main
-    finally:
-        if main._result_viewer is not None and main._result_viewer.winfo_exists():
-            main._result_viewer.destroy()
-        main.destroy()
-        gc.collect()
+    make_database(tmp_path / "ext" / "model.sqlite", ["base"])
+    make_project(tmp_path, sources={"model.sqlite": ["base", "high"]},
+                 settings=f"external_refs:\n  model.sqlite: {EXTERNAL}\n")
+    return open_window("P")
 
 
 def _rows(tree) -> list[tuple]:
@@ -113,9 +73,7 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     main._on_input_sources_toggled([INTERNAL])
     assert sorted(r[1:] for r in _rows(main.available_tree)) == [("1", "base"), ("1", "high"), ("2", "base")]
 
-    # Queue: jobs stay pending (no engine); the execution window is not opened.
-    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
-    monkeypatch.setattr(main_window_module.MainWindow, "_open_or_raise_execution_window", lambda self: None)
+    # Queue: jobs stay pending (no engine).
     told: list[str] = []
     monkeypatch.setattr(main_window_module._execution.message_box, "tell",
                         lambda _parent, title, *text, **_kw: told.append(title))
@@ -130,8 +88,8 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     assert jobs[1].source_path == (tmp_path / "ext" / "model.sqlite").resolve()
 
     # Run: both finish; the success of base_2 ticks (2, base) and writes its time there.
-    _result_folder(project, "base_1", "base")
-    _result_folder(project, "base_2", "base")
+    make_result(project, "base_1", "base")
+    make_result(project, "base_2", "base")
     job2 = jobs[1]
     job2.status, job2.finish_timestamp = JobStatus.SUCCESS, "22.12.26 15:00"
     main._apply_job_status_change(job2)

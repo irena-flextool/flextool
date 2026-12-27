@@ -111,6 +111,63 @@ def sv_ttk_root(sv_ttk_theme):
         root.destroy()
 
 
+@pytest.fixture
+def open_window(tmp_path, monkeypatch):
+    """``open_window(project=None, *, startup=False)`` → the real FlexTool window with *project* open, its working folder
+    ``tmp_path`` (projects: ``window_kit.make_project``).
+
+    Its start-up is left out (*startup* keeps it) and no process starts: queued runs wait, and a child process of a job
+    is what the test puts in ``ExecutionManager.stream_child`` (else it fails).  An error in a Tk callback, which Tk only
+    prints, fails the test."""
+    import tkinter as tk
+    import traceback
+
+    from flextool.gui.execution_manager import ExecutionManager
+    from flextool.gui.main_window import MainWindow
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
+    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
+
+    def no_child(self, job, cmd, **_kwargs):
+        raise AssertionError(f"the test starts a process: {cmd}")
+
+    monkeypatch.setattr(ExecutionManager, "stream_child", no_child)
+    windows: list[MainWindow] = []
+    errors: list[str] = []
+
+    def open_(project: str | None = None, *, startup: bool = False) -> MainWindow:
+        if not startup:
+            monkeypatch.setattr(MainWindow, "_startup", lambda self: None)
+        monkeypatch.setattr(MainWindow, "report_callback_exception",
+                            lambda self, *exc: errors.append("".join(traceback.format_exception(*exc))))
+        try:
+            window = MainWindow()
+        except tk.TclError as exc:
+            pytest.skip(f"No display available: {exc}")
+        windows.append(window)
+        window.update()
+        if project is not None:
+            window._switch_project(project)
+            window.update()
+        return window
+
+    yield open_
+    for window in windows:
+        try:
+            exists = bool(window.winfo_exists())
+        except tk.TclError:
+            exists = False                      # the test closed it
+        if exists:
+            window._runtime_files_done.set()
+            window._close_result_viewer()
+            window.destroy()
+        del window
+    windows.clear()
+    gc.collect()
+    assert errors == [], "an error in a Tk callback:\n" + "\n".join(errors)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _collect_garbage_on_the_tk_thread():
     """The garbage collector runs in whichever thread allocates: a worker thread of a window, or the timer that

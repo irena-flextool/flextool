@@ -15,19 +15,16 @@ Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/
 """
 from __future__ import annotations
 
-import gc
 import tkinter as tk
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from flextool.gui import main_window as main_window_module
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
 from flextool.gui.execution_window import ExecutionWindow, _format_status_text, _limit_status_color, progress_parts
-from flextool.gui.main_window import CHECK_ON
-from tests.gui.test_check_marks_and_queueing import _database
+from flextool.gui.main_window import CHECK_ON, MainWindow
+from tests.gui.window_kit import make_project
 
 pytestmark = pytest.mark.gui
 
@@ -36,30 +33,12 @@ RED = "#d9534f"
 
 
 @pytest.fixture
-def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    monkeypatch.setattr(ExecutionManager, "start", lambda self: None)
-    project = tmp_path / "projects" / "P"
-    (project / "input_sources").mkdir(parents=True)
-    (project / "output_parquet").mkdir()
-    try:
-        main = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        main.update()
-        main._switch_project("P")
-        old_sources = set(main.input_sources_tree.get_children())
-        _database(project / "input_sources" / "four.sqlite", SCENARIOS)
-        main._refresh_input_sources()
-        main._autocheck_new_sources(old_sources)
-        main.update()
-        yield main
-    finally:
-        main.destroy()
-        gc.collect()
+def window(open_window, tmp_path: Path) -> MainWindow:
+    make_project(tmp_path, sources={"four.sqlite": SCENARIOS})
+    main = open_window("P")
+    main._autocheck_new_sources(set())          # as if the file was added just now: its scenarios are checked
+    main.update()
+    return main
 
 
 def _progress(main) -> tuple[str, str, str]:

@@ -8,16 +8,12 @@ Run headless:  xvfb-run -a ~/venv-spi/bin/python -m pytest tests/gui/test_main_w
 """
 from __future__ import annotations
 
-import gc
 import tkinter as tk
-from collections.abc import Iterator
-from pathlib import Path
 from tkinter import ttk
 
 import pytest
 
-from flextool.gui import main_window as main_window_module
-from flextool.gui.main_window import CHECK_OFF, CHECK_ON
+from flextool.gui.main_window import CHECK_OFF, CHECK_ON, MainWindow
 from tests.gui.assistant.tk_helpers import key
 
 pytestmark = pytest.mark.gui
@@ -26,26 +22,15 @@ ROWS = ("s1", "s2", "s3")
 
 
 @pytest.fixture
-def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[main_window_module.MainWindow]:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
-    try:
-        window = main_window_module.MainWindow()
-    except tk.TclError:
-        pytest.skip("No display available")
-    try:
-        window.update()
-        for n, name in enumerate(ROWS, start=1):
-            window.available_tree.insert("", "end", iid=name, values=(CHECK_OFF, n, name))
-        window.update()
-        yield window
-    finally:
-        window.destroy()
-        gc.collect()
+def main(open_window) -> MainWindow:
+    window = open_window()
+    for n, name in enumerate(ROWS, start=1):
+        window.available_tree.insert("", "end", iid=name, values=(CHECK_OFF, n, name))
+    window.update()
+    return window
 
 
-def _checked(window: main_window_module.MainWindow) -> list[str]:
+def _checked(window: MainWindow) -> list[str]:
     tree = window.available_tree
     return [iid for iid in tree.get_children() if tree.set(iid, "check") == CHECK_ON]
 
