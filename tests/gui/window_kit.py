@@ -173,12 +173,17 @@ def click_heading(tree: ttk.Treeview, name: str) -> None:
     click_at(tree, at["x"], at["y"])
 
 
+def open_list(combo: ttk.Combobox) -> str:
+    """Open the list of *combo*, as its arrow does; returns the Tk path of the list box."""
+    combo.update()
+    combo.tk.call("ttk::combobox::Post", combo)
+    combo.update()
+    return combo.tk.call("ttk::combobox::PopdownWindow", combo) + ".f.l"
+
+
 def choose(combo: ttk.Combobox, value: str) -> None:
     """Open the list of *combo* and pick *value* in it."""
-    combo.update()
-    call = combo.tk.call
-    call("ttk::combobox::Post", combo)
-    listbox = call("ttk::combobox::PopdownWindow", combo) + ".f.l"
+    listbox, call = open_list(combo), combo.tk.call
     index = [str(v) for v in combo["values"]].index(value)
     call(listbox, "selection", "clear", 0, "end")
     call(listbox, "selection", "set", index)
@@ -275,8 +280,9 @@ def boxes(window: tk.Misc, *answers: str) -> Iterator[list[str]]:
 
 @contextlib.contextmanager
 def in_dialog(window: tk.Misc, kind: type, act: Callable[[tk.Toplevel], None]) -> Iterator[None]:
-    """The first window of class *kind* that opens while inside gets ``act(dialog)`` once it is on the screen.  The call
-    that opens it may wait until it closes; *act* that raises closes it and fails the test."""
+    """The first window of class *kind* that opens while inside gets ``act(dialog)`` once it is on the screen.  *act*
+    closes it as a user does (the call that opened it may be waiting for that); a window that it leaves open is closed
+    here and fails the test, and so does an error in *act*."""
     known = {str(w) for w in _open_windows(window, kind)}
     raised: list[BaseException] = []
     done: list[bool] = []
@@ -289,6 +295,7 @@ def in_dialog(window: tk.Misc, kind: type, act: Callable[[tk.Toplevel], None]) -
         done.append(True)
         try:
             act(new[0])
+            assert not new[0].winfo_exists(), f"the window {new[0].title()!r} is still open"
         except BaseException as exc:  # noqa: BLE001 — raised again in the test
             raised.append(exc)
             if new[0].winfo_exists():

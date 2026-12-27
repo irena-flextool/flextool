@@ -379,6 +379,14 @@ manager never maps a transient of a withdrawn window: open dialogs over a
 mapped window. The Tk-free modules of `tests/gui/` run in the sharded
 Tests workflow. Windows and macOS Tk are checked by hand.
 
+A test of the main window takes it from the fixture `open_window` (`tests/gui/conftest.py`): the real window on a
+small project, without its start-up and without any process it would start. `tests/gui/window_kit.py` makes the
+project and presses the controls as a user does: mouse events on buttons, rows and headings, entries of the menu
+that a right click posted, buttons of the boxes and dialogs that open. Such a test presses the control and reads
+what the window shows. A test that calls the handler passes when nothing is connected to the button. A new control gets its
+press in `test_main_window_controls.py`, `test_main_window_lists.py`, `test_result_viewer_controls.py` or
+`test_project_dialog.py`.
+
 ### Test-suite environment variables
 
 Opt-in switches read by the test suite only (registered with audience `test` in `ENV_KNOBS`,

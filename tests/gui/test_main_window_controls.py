@@ -25,10 +25,11 @@ import pytest
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.main_window import CHECK_OFF, CHECK_ON, MainWindow, _outputs
+from flextool.gui.settings_io import load_project_settings
 from tests.gui.assistant.tk_helpers import key, pump, widgets
 from tests.gui.window_kit import (
     boxes, buttons, choose, choose_entry, click_row, click_at, close_window, column, enabled, entries, in_dialog, make_database, make_project,
-    make_result, posted_menu, press, right_click, row, selected)
+    make_result, open_list, posted_menu, press, right_click, row, selected)
 
 pytestmark = pytest.mark.gui
 
@@ -286,6 +287,26 @@ def _open_list(main, by: Callable[[], None]):
     return window
 
 
+def _close_list(window) -> None:
+    press(buttons(window)["Close dialog"])
+    assert not window.winfo_exists()
+
+
+@pytest.mark.parametrize("way", [
+    lambda main, iid: (click_row(main.input_sources_tree, iid, "name"), main.input_sources_tree.focus(iid),
+                       key(main.input_sources_tree, "<Return>")),
+    lambda main, iid: click_row(main.input_sources_tree, iid, "name", times=2),
+], ids=["Enter", "double click"])
+def test_a_file_that_cannot_be_used_opens_its_message(main, tmp_path: Path, way: Callable):
+    """``broken.sqlite`` is no database: its row has ✗, and Enter or a double click on it opens the message about it (no
+    editor)."""
+    (tmp_path / "projects" / "P" / "input_sources" / "broken.sqlite").write_bytes(b"not a database")
+    _close_list(_open_list(main, lambda: press(main.refresh_btn)))
+    assert column(main.input_sources_tree, "status") == ["✗", "✓"]
+    window = _open_list(main, lambda: way(main, "input_sources/broken.sqlite"))
+    assert "broken.sqlite" in _texts(window)
+
+
 def _set_default(db: Path, parameter: str, value: float) -> None:
     from spinedb_api import to_database
 
@@ -316,7 +337,7 @@ def test_a_changed_default_is_said_until_it_is_dismissed(main, tmp_path: Path):
     window = _open_list(main, refresh)
     assert {title, "model.sqlite", "unit.efficiency: 0.9 (FlexTool: 1)"} <= set(_texts(window))
     assert main.messages_btn.cget("text") == "Messages (1)"
-    press(buttons(window)["Close dialog"])
+    _close_list(window)
 
     choose(main.project_combo, "Q")
     assert main.messages_btn.cget("text") == "Messages"
@@ -332,7 +353,7 @@ def test_a_changed_default_is_said_until_it_is_dismissed(main, tmp_path: Path):
     press(buttons(window)["Dismiss message"])
     assert "No messages." in _texts(window)
     assert main.messages_btn.cget("text") == "Messages"
-    press(buttons(window)["Close dialog"])
+    _close_list(window)
     refresh()
     choose(main.project_combo, "Q")
     choose(main.project_combo, "P")
@@ -593,6 +614,17 @@ def test_the_project_list_opens_the_chosen_project(main):
     assert column(main.input_sources_tree, "name") == ["model.sqlite"]
 
 
+def test_the_project_list_shows_all_projects_that_fit(main, tmp_path: Path):
+    """Twenty projects, more than the ten rows that a drop-down list has by itself: all are in sight."""
+    for n in range(18):
+        (tmp_path / "projects" / f"more{n:02}").mkdir()
+    main._refresh_project_combo()
+    listbox = open_list(main.project_combo)
+    assert main.tk.call(listbox, "size") == 20
+    assert main.tk.splitlist(main.tk.call(listbox, "yview")) == (0.0, 1.0)
+    main.tk.call("ttk::combobox::Unpost", main.project_combo)
+
+
 @pytest.mark.parametrize("way", [
     lambda main: key(main.project_combo, "<F2>"), lambda main: click_at(main.project_combo, 5, 5, times=2),
 ], ids=["F2", "double click"])
@@ -610,9 +642,9 @@ def test_the_project_list_renames_the_open_project(main, tmp_path: Path, way: Ca
     assert column(main.executed_tree, "scenario_name") == ["base", "high"]
 
 
-def test_the_ticks_beside_the_lists_are_the_projects_own(main):
-    """Save memory, Debug and the six Auto-gen boxes: pressed in ``P`` they are the other way there, as they were in
-    ``Q``, and still the other way when ``P`` is opened again."""
+def test_the_ticks_beside_the_lists_are_the_projects_own(main, tmp_path: Path):
+    """Save memory, Debug and the six Auto-gen boxes: each press is in the project's settings at once.  Pressed in ``P``
+    they are the other way there, as they were in ``Q``, and still the other way when ``P`` is opened again."""
     side = main.save_memory_cb.master
     ticks = [main.save_memory_cb, *(w for w in widgets(main.output_frame) if w.winfo_class() == "TCheckbutton")]
     debug = {str(w.cget("text")): w for w in widgets(side) if w.winfo_class() == "TRadiobutton"}
@@ -622,13 +654,19 @@ def test_the_ticks_beside_the_lists_are_the_projects_own(main):
         main.update()
         return [w.instate(["selected"]) for w in ticks], [t for t, w in debug.items() if w.instate(["selected"])]
 
+    def saved(name: str):
+        return getattr(load_project_settings(tmp_path / "projects" / "P"), name)
+
     before = state()
     assert before[1] == ["Off"]
     for mode in ("Full", "Off", "Basic"):
         press(debug[mode])
-        assert state()[1] == [mode]
-    for tick in ticks:
+        assert (state()[1], saved("debug_level")) == ([mode], mode.lower())
+    names = ["save_memory", *(f"auto_generate_{output}" for output in (
+        "scen_plots", "scen_excels", "scen_csvs", "comp_plots", "comp_spinedb", "comp_excel"))]
+    for tick, name, on in zip(ticks, names, before[0], strict=True):
         press(tick)
+        assert saved(name) is not on, name
     changed = ([not on for on in before[0]], ["Basic"])
     assert state() == changed
     choose(main.project_combo, "Q")

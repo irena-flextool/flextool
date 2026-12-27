@@ -123,15 +123,17 @@ def test_rows_are_selected_by_dragging_and_with_shift(main):
     for tree, shown in ((main.input_sources_tree, "name"), (main.available_tree, "scenario_name"),
                         (main.executed_tree, "scenario_name")):
         rows, names = tree.get_children(), column(tree, shown)
+        others = [t for t in (main.input_sources_tree, main.available_tree, main.executed_tree) if t is not tree]
+        for other in others:
+            other.selection_set(other.get_children()[0])
         drag_rows(tree, rows[0], rows[1], shown)
         assert selected(tree, shown) == names[:2]
+        assert [other.selection() for other in others] == [(), ()]
         for start, press_key, expected in ((0, "<Shift-Down>", names[:2]), (-1, "<Shift-Up>", names[-2:])):
             tree.selection_set(rows[start])
             tree.focus(rows[start])
             key(tree, press_key)
             assert selected(tree, shown) == expected, press_key
-        others = [t for t in (main.input_sources_tree, main.available_tree, main.executed_tree) if t is not tree]
-        assert [t.selection() for t in others] == [(), ()]
 
 
 def test_the_source_buttons_follow_the_selected_row(main):
