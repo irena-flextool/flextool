@@ -239,7 +239,17 @@ def choose_entry(menu: tk.Menu, *labels: str) -> None:
 
 
 def _open_windows(window: tk.Misc, kind: type) -> list[tk.Toplevel]:
-    return [w for w in widgets(window) if isinstance(w, kind) and w.winfo_exists() and w.winfo_viewable()]
+    """The windows of class *kind* on the screen; a tooltip, which has no frame, is none."""
+    return [w for w in widgets(window) if isinstance(w, kind) and w.winfo_exists() and w.winfo_viewable()
+            and not w.wm_overrideredirect()]
+
+
+def _run_until(window: tk.Misc, done: Callable[[], bool]) -> None:
+    """Run the Tk loop until *done()*, or give up.  A modal dialog runs the loop until it is closed, so its ``look`` has
+    had its turn when the press returns.  Other windows (the message list, the result viewer, …) return at once: they
+    may be on the screen before the first ``look`` is due."""
+    with contextlib.suppress(AssertionError):       # the caller says what did not come
+        pump(window, done)
 
 
 @contextlib.contextmanager
@@ -271,7 +281,7 @@ def boxes(window: tk.Misc, *answers: str) -> Iterator[list[str]]:
     timer[:] = [window.after(20, look)]
     try:
         yield texts
-        window.update()
+        _run_until(window, lambda: not left)
     finally:
         window.after_cancel(timer[0])
     assert unexpected == [], "a box nobody expected"
@@ -304,7 +314,7 @@ def in_dialog(window: tk.Misc, kind: type, act: Callable[[tk.Toplevel], None]) -
     timer = [window.after(20, look)]
     try:
         yield
-        window.update()
+        _run_until(window, lambda: bool(done))
     finally:
         window.after_cancel(timer[0])
     if raised:
