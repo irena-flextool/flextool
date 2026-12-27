@@ -6,7 +6,7 @@ groups that a new database has: 17 definitions lacked types (e.g. period + time 
 `new_stepduration` and `timeset_weights` were in the group *solve_advanced*.  `price_ladder_cumulative` takes a ladder
 per period too, and `co2_max_cumulative` (before `co2_max_total`) a period map.  Some parameters and choices have new names.
 No stored value changes; the links and storages that relied on a default that changes here get a value written.  For what
-changes in the results, see the first section below.
+changes in the results, see the first two sections below.
 
 ### Behaviour changes — read before upgrading
 - **A database whose defaults differ from FlexTool's no longer runs.**  The run stops before it reads the data and names
@@ -45,24 +45,6 @@ changes in the results, see the first section below.
     before you compare it with a new run.
   - A parameter of your own that already has one of the new names is kept as `<name>_own`; the upgrade says so.
 
-- **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
-  the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
-  results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
-  the session, also a single one: re-running one scenario replaced a three-scenario comparison made with **Gen.** by a
-  "comparison" of that one scenario in the same folder.  The comparison job's log starts with "Comparing N
-  scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
-  are no longer printed.
-
-- Input that matches nothing stops the run with a message instead of a warning: time-series keys that are no time
-  step of any timeline in the database (was W-0309), period-map keys that look like time steps but are on no
-  timeline (W-0311), a price ladder that cannot be read (W-0400), and a DC power-flow group whose `reference_node`
-  is not one of its members (W-0402).  Before, the values were left out and the run went on.
-
-- Every run writes `summary_solve.csv` into `output_csv/<scenario>/`, also with CSV output off (**Scenario csvs**
-  without **Auto-gen**, or `--write-methods` without `csv`); it is then the only result file there, next to
-  `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
-  **Gen.** deleted it.
-
 - **`cumulative_limits` needs `cumulative_max_capacity`** in a run that invests.  A unit, connection, storage or group
   with that `invest_method` and only a `cumulative_min_capacity`, or whose maximum is cancelled by an empty map, now
   stops with an input error.  Give `inf` for no upper limit; the results are then the same as before.
@@ -72,9 +54,6 @@ changes in the results, see the first section below.
   the limit is missing and would act: the group has a balance node, and some solve has the limit (for a capacity margin:
   invests).  Before, the margin and the non-synchronous share were read as 0 and inertia as no requirement, with a
   warning (W-0102): give 0 to keep the results.  The run log names a switched-on limit that is 0 (W-0112).
-
-- **`rolling_duration` 0 stops the run**, as does a negative value other than -1.  Before, 0 meant the whole timeline on
-  a market design, and one roll of a single step on a rolling solve.  Give no value for the whole timeline.
 
 - **The `quantity` of a cumulative price ladder is one total over all the periods that the scenario solves**, as its
   documentation says.  A purchase counts for the time it stands for: a sample week is scaled up to its year and
@@ -117,6 +96,7 @@ changes in the results, see the first section below.
   - `co2_price_cumulative_d_g` gives each period the price in the rolls or solves that realized it, weighted by hours.  Before,
     every period showed the price of the last roll or solve.
 
+### Fixes
 - **Energy traded over a lossless connection at a commodity node now has its price in both directions.**  This concerns a
   connection with `transfer_method` *no_losses_no_variable_cost*, or a line of a `dc_power_flow_with_angles` group, with a
   commodity node at one end.  In releases 4.0.0 to 4.8.1 the optimisation priced only what flows from its first node to its
@@ -130,22 +110,49 @@ changes in the results, see the first section below.
   - The results show energy bought in `commodity_cost` and energy sold in `commodity_sales`, and the cost tables add up to the
     objective.  Before, a purchase could stand as a negative sale, and its CO2 was missing where no group had a CO2 price or
     cap.
-  - Lossless connections between other nodes change only with a *lower_limit* or *fixed* profile, a negative *upper_limit*, a
-    profile fee, an *upper_limit* on a connection that also holds reserve, or a *fix_usage* storage (see Fixes).
-
-- **A flow with a *fixed* profile offers no reserve**: it has no headroom.  Before, a unit, connection or storage could hold
-  reserve there that would take it off its profile when used.  Other providers now hold the reserve, or it is left short at
-  `penalty_reserve`; the run log names the links that can offer nothing (W-0113).
-  - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
-    with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
-  - A storage with a fixed charge or discharge still offers reserve with its other flow.
-  - **Profiles at one end of a unit now also limit the reserve at its other end**, with every `profile_method`.  This also changes
+  - **A *lower_limit* or *fixed* profile holds on a lossless connection**, as documented: it limits the signed flow, from the
+    first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
+    could deliver 50, and a negative *upper_limit*, which asks for flow from the second node to the first, had no solution.  A
+    profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways at once could avoid it.
+    In a market design, a flow that an earlier stage fixed beyond the limit is lowered to it, and a stochastic stage plans one flow
+    for all its forecasts unless the profile asks for flow: a *fixed* one, a *lower_limit* above 0 or an *upper_limit* below 0.
+  - Lossless connections between other nodes change only with such a profile or fee, with an *upper_limit* on a connection that
+    also holds reserve, or with a *fix_usage* storage (both have an entry below).
+- **Reserve now keeps to the profiles of the flows that hold it.**  Affected are models where a unit, connection or storage has both
+  a profile and a reserve: run them again.
+  - **A flow with a *fixed* profile offers no reserve**: it has no headroom.  Before, a unit, connection or storage could hold
+    reserve there that would take it off its profile when used.  Other providers now hold the reserve, or it is left short at
+    `penalty_reserve`; the run log names the links that can offer nothing (W-0113).
+    - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
+      with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
+    - A storage with a fixed charge or discharge still offers reserve with its other flow.
+    - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
+  - **Profiles at one end of a unit also limit the reserve at its other end**, with every `profile_method`.  This also changes
     units with *upper_limit* and *lower_limit* profiles.  A CHP plant could hold upward reserve for which its *upper_limit* left no fuel, and a
     plant with both its fuels or both its outputs fixed still held reserve.  Now all the flows at the other end count together: a fuel or an
     output without a limit still leaves room for the reserve, and with fees the reserve pays that of the flow that gives the room.
-  - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
-
-### Fixes
+  - **The reserve at both ends of a unit keeps to a profile on its own**, as one change of the unit would cover both.  Before, a unit with one
+    input and one output and a profile added up the upward reserve at its output and the downward reserve at its input (or the other
+    way round): it could hold less than it was able to, and a fee was paid twice.  It can now hold more reserve under a profile.
+  - **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
+    break the limit before.
+    - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
+      *upper_limit* of 0.5 that sends 40 MW could hold 60 MW of downward reserve at its first node; now 10.
+    - A two-way connection (*regular*, *variable_cost_only*, *exclusive_mip*) did not count its downward reserve under an
+      *upper_limit*, nor its upward reserve at the node that a *lower_limit* makes it draw from.
+    - With online variables, the other direction of a two-way connection counts only up to the online capacity.  A *regular* line of 100 MW with
+      an efficiency of 0.8, a *lower_limit* of 0.3 and 60 MW online that sends 60 MW and gets 30 MW back could hold 100 MW of upward
+      reserve at its first node; now 67.5.
+    - A lossless connection also counts the reverse flow that its reserve can stop, so it can hold more than before: the same line
+      with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
+    - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
+      what is above the limit.
+  - **A storage keeps the profiles of its charge and discharge when it provides reserve** (wrong since 4.8.0, in these cases):
+    - *round_trip_exclusive_mip* with a *lower_limit*: it counted on the other direction, which it cannot use in that step.  A
+      storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
+    - *round_trip_combined_limit* with a *lower_limit*: it counted on the whole capacity for the other direction, beside the
+      limited one that shares it.
+    - Profiles on both the charge and the discharge: each was kept on its own, not both together.
 - **The upgrade could limit a unit by a profile that did not limit it before**, in releases 4.8.0 and 4.8.1.  The examples of
   FlexTool 4.0.0 to 4.1.1 have no default for `profile_method` of `unit__node__profile`, and a run up to 4.7.3 did not
   apply the profile of a link without a method of its own.  The upgrade to data version 87 set the default *upper_limit*,
@@ -211,38 +218,10 @@ changes in the results, see the first section below.
   *no_losses_no_variable_cost*; wrong since 4.0.0), and over the storage's own flow with `storage_method`
   *round_trip_simultaneous_allowed* and `efficiency` 1 (since 4.8.0).  Before, only one of the two counted, both in the use
   that the containing solve planned and in the limit of the solve below it, so that solve could use too much or too little.
-- **A *lower_limit* or *fixed* profile holds on a lossless connection**, as documented: it limits the signed flow, from the
-  first node to the second (wrong since 4.0.0).  Before, flow in the other direction could cancel it, so a line fixed at 60 MW
-  could deliver 50, and a negative *upper_limit*, which asks for flow from the second node to the first, had no solution.  A
-  profile fee (`fee_above`, `fee_below`) counts the net flow too; before, sending energy both ways at once could avoid it.
-  In a market design, a flow that an earlier stage fixed beyond the limit is lowered to it, and a stochastic stage plans one flow
-  for all its forecasts unless the profile asks for flow: a *fixed* one, a *lower_limit* above 0 or an *upper_limit* below 0.
-- **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
-  break the limit before.  Models with a profile and a reserve on the same connection are affected (for units, see "Behaviour changes").
-  - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
-    *upper_limit* of 0.5 that sends 40 MW could hold 60 MW of downward reserve at its first node; now 10.
-  - A two-way connection (*regular*, *variable_cost_only*, *exclusive_mip*) did not count its downward reserve under an
-    *upper_limit*, nor its upward reserve at the node that a *lower_limit* makes it draw from.
-  - With online variables, the other direction of a two-way connection counts only up to the online capacity.  A *regular* line of 100 MW with
-    an efficiency of 0.8, a *lower_limit* of 0.3 and 60 MW online that sends 60 MW and gets 30 MW back could hold 100 MW of upward
-    reserve at its first node; now 67.5.
-  - A lossless connection also counts the reverse flow that its reserve can stop, so it can hold more than before: the same line
-    with 40 MW coming back holds 90 MW of upward reserve at its second node, before 50.
-  - A *charge_only* or *discharge_only* storage with a *lower_limit* could count on stopping all of its flow (since 4.8.0); now only
-    what is above the limit.
 - **A fee on a profile at the input of a `piecewise_linear` unit with one input and one output is charged as documented**
   (wrong since 4.8.0, where the curve has several lines).  The profile limits the unit's output, but its `fee_above` or
   `fee_below` stayed with the input.  So the profile stayed hard on a side that a fee should have made soft, and a curtailment
   cost was charged on the fuel.  With the profile at the output the fee was right.
-- **The reserve at both ends of a unit keeps to a profile on its own**, as one change of the unit would cover both.  Before, a unit with one
-  input and one output and a profile added up the upward reserve at its output and the downward reserve at its input (or the other
-  way round): it could hold less than it was able to, and a fee was paid twice.  It can now hold more reserve under a profile.
-- **A storage keeps the profiles of its charge and discharge when it provides reserve** (wrong since 4.8.0, in these cases):
-  - *round_trip_exclusive_mip* with a *lower_limit*: it counted on the other direction, which it cannot use in that step.  A
-    storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.
-  - *round_trip_combined_limit* with a *lower_limit*: it counted on the whole capacity for the other direction, beside the
-    limited one that shares it.
-  - Profiles on both the charge and the discharge: each was kept on its own, not both together.
 - **A run stopped with "constraint 'profile_flow_upper_limit_reserve' already declared"** when a storage had an *upper_limit* (or a
   *lower_limit*) on both its charge and its discharge and provided upward and downward reserve (4.8.0 and 4.8.1).
 - **`co2_max_cumulative` and `co2_max_annual` no longer stop a roll when the rolls before it have used up the cap**
@@ -263,6 +242,12 @@ changes in the results, see the first section below.
   CO2.**  Before, the cap was left out of such a group without a word, so nothing had to be removed.
 - `fee_above_co2_max_cumulative` had too large a weight in the objective of a run with a period of 0 `years_represented`
   (4.8.0, 4.8.1): the model could keep to the cap although the fee was cheaper.
+- **`rolling_duration` 0 stops the run**, as does a negative value other than -1.  Before, 0 meant the whole timeline on
+  a market design, and one roll of a single step on a rolling solve.  Give no value for the whole timeline.
+- Input that matches nothing stops the run with a message instead of a warning: time-series keys that are no time
+  step of any timeline in the database (was W-0309), period-map keys that look like time steps but are on no
+  timeline (W-0311), a price ladder that cannot be read (W-0400), and a DC power-flow group whose `reference_node`
+  is not one of its members (W-0402).  Before, the values were left out and the run went on.
 - `flextool-flatten-storages` and the window's storage conversion read a null `existing` or `virtual_unitsize` of a
   connection or unit as cancelled, not as the value of the lower alternative.
 - **`flextool-read-self-describing-tabular-input` took a workbook of another data version than the database.**  It upgrades
@@ -289,6 +274,17 @@ changes in the results, see the first section below.
   - An empty text is exported as `(empty)`, which the import reads back in a column of texts; it was lost before.  So
     were maps of a solve whose index is named *time*.  A text that reads as a number in a map of texts (the solver option
     `10800`, a timeset named *2030*) stays a text; it came back as a number.
+- Every run writes `summary_solve.csv` into `output_csv/<scenario>/`, also with CSV output off (**Scenario csvs**
+  without **Auto-gen**, or `--write-methods` without `csv`); it is then the only result file there, next to
+  `timings.csv`.  A later **Gen.** of the csvs keeps it.  Before, only a run with CSV output wrote it, and a later
+  **Gen.** deleted it.
+- **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
+  the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
+  results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
+  the session, also a single one: re-running one scenario replaced a three-scenario comparison made with **Gen.** by a
+  "comparison" of that one scenario in the same folder.  The comparison job's log starts with "Comparing N
+  scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
+  are no longer printed.
 - The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
   folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
   it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario
