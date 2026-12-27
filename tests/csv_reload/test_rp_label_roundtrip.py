@@ -43,7 +43,7 @@ _SCENARIO = "lh2_three_region_rp_invest"
 
 
 @pytest.fixture(scope="module")
-def rp_build(tmp_path_factory, lh2_rp_invest_db_url, test_solver_config_dir):
+def rp_build(tmp_path_factory, fixture_db, test_solver_config_dir):
     """Run the full cascade for the RP-invest fixture and return
     ``(workdir, db_url, flex_data)`` — the workdir carries the emitted
     CSVs on disk (provider snapshot, stamped) and ``flex_data`` is the
@@ -56,7 +56,7 @@ def rp_build(tmp_path_factory, lh2_rp_invest_db_url, test_solver_config_dir):
     wf = parent / f"work_{_SCENARIO}"
     wf.mkdir()
     steps = run_chain_from_db(
-        input_db_url=lh2_rp_invest_db_url,
+        input_db_url=fixture_db("lh2_rp_invest"),
         scenario_name=_SCENARIO,
         work_folder=wf,
         solver_config_dir=test_solver_config_dir,
@@ -68,7 +68,7 @@ def rp_build(tmp_path_factory, lh2_rp_invest_db_url, test_solver_config_dir):
     assert provider is not None
     assert last_step.flex_data is not None
     provider.snapshot_processed_inputs(wf)
-    return wf, lh2_rp_invest_db_url, last_step.flex_data
+    return wf, fixture_db("lh2_rp_invest"), last_step.flex_data
 
 
 def _read_csv_labels(sd: Path, name: str, col: str) -> set[str]:

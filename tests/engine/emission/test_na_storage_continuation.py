@@ -8,8 +8,8 @@ Fixture: an in-memory storage-bearing variant of
 ``reservoir`` (fed by inflow, drained by a free ``hydro`` unit into
 ``city``) is added to the stochastic group via ``group__node``.  The
 variant is derived in-memory so the committed hand-calc fixture stays
-the single source of truth (mirrors the ``lh2_master_build_db_url``
-pattern); no hand calculation is needed — this is a structural
+the single source of truth (as the ``lh2_master_build``
+database of ``tests/conftest.py``); no hand calculation is needed — this is a structural
 constraint-domain test.
 
 Forecast-to-forecast ground: the base ``stoch_two_period`` fixture has a

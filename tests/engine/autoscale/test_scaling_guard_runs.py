@@ -351,14 +351,14 @@ def test_commercial_solver_only_warns(dbs, tmp_path, monkeypatch, coded_log):
 # --------------------------------------------------------------------- h2_trade_parity
 
 
-def test_h2_trade_parity_warns_that_layer2_widened_the_span(h2_trade_parity_db_url, tmp_path, coded_log):
+def test_h2_trade_parity_warns_that_layer2_widened_the_span(fixture_db, tmp_path, coded_log):
     """The one fixture of the decision snapshot that warns: Layer 2 widens its limits from 10.8 to 13.8
     decades (2.14e-5 … 1.36e9 after it).  Layer 3 (tol 1e-8, smallest-side tier) aims the small end at
     100·tol: N = ceil(log2(1e-6 / 2.14e-5)) = -4 (the clamp-large tier value
     floor(log2(1e6 / 1.36e9)) = -11 is raised to it); the large end fits (N_max = floor(log2(1e10 /
     1.36e9)) = 2).  The verdict reports the hard window: n_min = ceil(log2(1e-7 / 2.14e-5)) = -7."""
     work = tmp_path / "work"
-    run_chain_from_db(input_db_url=h2_trade_parity_db_url, scenario_name="scenario_test_6h_no_carrier_storage",
+    run_chain_from_db(input_db_url=fixture_db("h2_trade_parity"), scenario_name="scenario_test_6h_no_carrier_storage",
                       work_folder=work, solver_config_dir=_solver_cfg(tmp_path))
     printed = coded_log()
     assert "limits and bounds span 13.8 decades" in printed

@@ -135,7 +135,7 @@ def mb_data(_runs):
     """Build-through fixture data: trade-invest sibling with node invest
     on ``lh2_B``, unit invest on ``liquefier_B`` and a second
     ``liquefier_B`` output arc (⇒ INDIRECT nvar unit).  See
-    ``lh2_master_build_db_url`` in ``tests/conftest.py``."""
+    ``_master_build`` in ``tests/conftest.py``."""
     return load_scenario(_runs[2])
 
 

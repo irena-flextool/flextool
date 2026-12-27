@@ -81,11 +81,8 @@ Canonical fixtures currently in `tests/fixtures/`:
 |---|---|
 | `tests.json` | Main fixture; `tests/scenarios.yaml` and most engine tests build their work-folders from here. Also the source for the generated `templates_examples.json` canonical DB. |
 | `stochastics.json` | Stochastic / forecast-branch scenarios. Source for the generated `howto_stochastics.json` canonical DB. |
-| `stochastics_pbt_inflow.json` | PBT inflow scenarios (period-block-time stochastic inflow). |
 | `lh2_three_region.json` | LH2 three-region monolithic + Benders parity fixture (see [`decomposition.md`](decomposition.md)). |
 | `h2_trade_parity.json` | H2-trade Benders parity fixture. |
-| `multi_ts_branch1.json` | Multi-timeseries branch-1 fixture. |
-| `branch2_parent_period.json` | Branch-2 / parent-period stochastic fixture. |
 | `case14_dc_power_flow.json` | PGLib IEEE case14 MATPOWER export (~8200 lines), used by `test_flex_dc_power_flow.py`. |
 
 The `_augment_*.py`, `build_*.py` and `regen_lh2_three_region.py` scripts
@@ -105,8 +102,8 @@ pattern. It shares one cached run with `scenario_run` (which returns the
 `tests._support.load.ScenarioRun` instead of the folder). For a requested
 `(scenario, db_fixture)` pair it:
 
-1. Resolves `db_fixture` against the per-fixture session-scoped DB
-   (built once per session from the matching JSON).
+1. Asks `fixture_db(name)` for the database, which is built from its JSON
+   when a test of the process first needs it.
 2. Runs the full cascade (`tests._support.load.run_scenario`:
    `csv_dump=False`, `keep_solutions=True`) in a `tmp_path_factory`
    work folder.
@@ -119,9 +116,10 @@ pattern. It shares one cached run with `scenario_run` (which returns the
    each scenario pays its ~2 s cascade cost once per test session
    regardless of how many tests consume it.
 
-Valid `db_fixture` keys map 1:1 to the JSONs listed above (`main`,
-`stochastic`, `lh2`, `case14`, `h2_trade_parity`, `multi_ts_branch1`,
-`stochastics_pbt_inflow`, `branch2_parent_period`).
+The names are the keys of `_FIXTURE_DATABASES` in `tests/conftest.py` (`main`,
+`stochastic`, `lh2`, `case14`, ...), which gives the JSON of each and what is
+changed in it. A test that starts its own runs takes the URL from
+`fixture_db("lh2_rp_invest")`; `test_db_url` is `fixture_db("main")`.
 
 ```python
 def test_foo(scenario_workdir):

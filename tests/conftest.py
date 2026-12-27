@@ -108,7 +108,7 @@ REPO_ROOT = TEST_DIR.parent
 if str(TEST_DIR) not in sys.path:
     sys.path.insert(0, str(TEST_DIR))
 
-from tests.db_utils import b64, json_to_db, round_for_comparison  # noqa: E402
+from tests.db_utils import b64, new_db, round_for_comparison  # noqa: E402
 
 __all__ = ["round_for_comparison"]  # re-export for test modules
 
@@ -348,500 +348,129 @@ def schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     return f"sqlite:///{db_path}"
 
 
-@pytest.fixture(scope="session")
-def test_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Import JSON fixture → fresh SQLite DB once per test session.
-
-    The ``migrate_database`` call is defensive — idempotent at the
-    current schema and only does work if the committed JSON lags the
-    code's ``FLEXTOOL_DB_VERSION``.  Without it, a code-side rename
-    (e.g. commit 109bd689) goes silent until someone reruns
-    ``test_fixtures migrate-all``.  Mirrors the pattern used by all
-    other DB fixtures below.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db") / "tests.sqlite"
-    url = json_to_db(FIXTURES_DIR / "tests.json", db_path)
-    migrate_database(url)
-    return url
+TRADE_INVEST_JSON = FIXTURES_DIR / "lh2_three_region_trade_invest.json"
+_TRADE_INVEST = "lh2_three_region_trade_invest"     # its scenario, and the scenario's own alternative
 
 
-@pytest.fixture(scope="session")
-def stochastic_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Stochastic-feature scenarios DB.
+def _trade_invest_retuned() -> dict:
+    """Region A's chain enlarged (wind_A 1 500 MW, electrolyser_A 1 000 MW, liquefier_A 800 MW).
 
-    Built from ``tests/fixtures/stochastics.json`` (a JSON dump of the
-    user-facing ``how to example databases/stochastics.sqlite``).  The
-    committed JSON is kept current with ``FLEXTOOL_DB_VERSION`` via
-    ``python -m flextool.update_flextool.test_fixtures migrate-all``
-    (see CONTRIBUTING.md), so the ``migrate_database`` call below is
-    defensive — it is idempotent at the current schema and only does
-    work if someone bumps the schema without re-running migrate-all.
-    Kept in place to future-proof the fixture against that window.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_stoch") / "stochastics.sqlite"
-    url = json_to_db(FIXTURES_DIR / "stochastics.json", db_path)
-    migrate_database(url)
-    return url
+    With the fixture's 800 MW of wind, 250 MW electrolyser and 200 MW liquefier region A cannot ship LH2 on to C, as
+    every electrolyser hour consumes electricity: only pipe_AB is built and Benders converges in 2 iterations.  Here
+    the monolith builds both pipes and ships A→B→C (C's LH2 demand is served without slack), and λ = 0 Benders needs
+    several iterations."""
+    return {"source": TRADE_INVEST_JSON, "parameter_values": [
+        ["unit", "wind_A", "existing", b64(1500.0), _TRADE_INVEST],
+        ["connection", "electrolyser_A", "existing", b64(1000.0), _TRADE_INVEST],
+        ["unit", "liquefier_A", "existing", b64(800.0), _TRADE_INVEST]]}
 
 
-@pytest.fixture(scope="session")
-def lh2_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Three-region LH2 fixture DB.
-
-    Built from ``tests/fixtures/lh2_three_region.json``.  Like
-    :func:`stochastic_db_url`, the migration is defensive — idempotent
-    at the current schema, only doing work if the schema is bumped
-    without re-running ``migrate-all``.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_lh2") / "lh2.sqlite"
-    url = json_to_db(FIXTURES_DIR / "lh2_three_region.json", db_path)
-    migrate_database(url)
-    return url
+def _hosted_investments() -> list:
+    """Investments that a Benders master hosts: the storage ``lh2_B`` (the reduced master build must emit
+    ``v_invest_n``) and the unit ``liquefier_B`` (local to the master)."""
+    return [[entity_class, entity, name, b64(value), _TRADE_INVEST] for entity_class, entity, name, value in (
+        ("storage", "lh2_B", "invest_method", "invest_no_limit"),
+        ("storage", "lh2_B", "invest_cost_energy", 40.0),
+        ("storage", "lh2_B", "lifetime_technical", 20.0),
+        ("storage", "lh2_B", "lifetime_method", "reinvest_automatic"),
+        ("unit", "liquefier_B", "invest_method", "invest_no_limit"),
+        ("unit", "liquefier_B", "invest_cost", 25.0),
+        ("unit", "liquefier_B", "lifetime_technical", 20.0),
+        ("unit", "liquefier_B", "lifetime_method", "reinvest_automatic"))]
 
 
-@pytest.fixture(scope="session")
-def lh2_trade_invest_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Benders greenfield-trade LH2 fixture DB.
-
-    Built from ``tests/fixtures/lh2_three_region_trade_invest.json`` — a
-    2-day / 48h sibling of the LH2 fixture whose pipes are greenfield
-    investable, exercising the greenfield-trade decomposition bug.
-    Defensive migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_lh2ti") / "lh2_trade_invest.sqlite"
-    url = json_to_db(
-        FIXTURES_DIR / "lh2_three_region_trade_invest.json", db_path
-    )
-    migrate_database(url)
-    return url
+def _master_build() -> dict:
+    """:func:`_hosted_investments`, and a second output of ``liquefier_B`` (to ``lh2_A``): the fork makes the unit
+    indirect (``method_1way_nvar``), so the build of a unit local to the master covers the right side of ``maxFlow``
+    of an output arc."""
+    arc = ["unit__outputNode", ["liquefier_B", "lh2_A"]]
+    return {"source": TRADE_INVEST_JSON, "entities": [[*arc, None]],
+            "entity_alternatives": [[*arc, _TRADE_INVEST, True]], "parameter_values": _hosted_investments()}
 
 
-@pytest.fixture(scope="session")
-def lh2_trade_invest_retuned_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Re-tuned sibling of the trade-invest LH2 fixture (cycle c15b review F3).
+def _master_hourly() -> dict:
+    """:func:`_hosted_investments` on the plain hourly grid: every row of ``daily_group`` (its members and its
+    ``new_stepduration``) is removed.  Region↔master coupling arcs must join nodes of the same resolution (the driver
+    refuses a mixed boundary), so the exactness and driver tests run on this one."""
+    data = json.loads(TRADE_INVEST_JSON.read_text(encoding="utf-8"))
+    data["parameter_values"] += [
+        *_hosted_investments(),
+        # Small, distinct flow costs on the (potential) coupling connections: the pure-hourly storage coupling has
+        # flat optimal-flow faces otherwise, which gives the Benders exactness gate a very long convergence tail.
+        # Pricing each boundary flow makes the optimal flows unique; the monolith and Benders share the data.
+        *(["connection", name, "other_operational_cost", b64(cost), _TRADE_INVEST] for name, cost in (
+            ("electrolyser_A", 0.7), ("electrolyser_B", 0.9), ("electrolyser_C", 0.8), ("pipe_AB", 0.3),
+            ("pipe_BC", 0.4)))]
 
-    Derived IN-MEMORY from ``lh2_three_region_trade_invest.json`` (same
-    single-source-of-truth rationale as :func:`lh2_master_build_db_url`).
-    Since every electrolyser hour consumes electricity (c15b, coarse
-    groups sum their hourly flows), region A's base 800 MW wind / 250 MW
-    electrolyser / 200 MW liquefier cannot ship LH2 on to C, so the base
-    fixture builds pipe_AB only and Benders converges in 2 iterations.
-    Here region A's chain is enlarged (wind_A 1 500 MW, electrolyser_A
-    1 000 MW, liquefier_A 800 MW), in the scenario's own alternative:
-    the monolith builds BOTH pipes, ships A→B→C (C's LH2 demand served,
-    no lh2_C slack) and λ = 0 Benders needs several iterations.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
+    def of_daily_group(row: list) -> bool:
+        names = [row[1]] if isinstance(row[1], str) else row[1]
+        return row[0].startswith("group") and "daily_group" in names
 
-    spec = json.loads(
-        (FIXTURES_DIR / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8")
-    )
-    alt = "lh2_three_region_trade_invest"
+    for section in ("entities", "entity_alternatives", "parameter_values"):
+        data[section] = [row for row in data[section] if not of_daily_group(row)]
+    return {"source": data}
 
-    spec["parameter_values"] += [
-        ["unit", "wind_A", "existing", b64(1500.0), alt],
-        ["connection", "electrolyser_A", "existing", b64(1000.0), alt],
-        ["unit", "liquefier_A", "existing", b64(800.0), alt],
-    ]
-    root = tmp_path_factory.mktemp("db_lh2tir")
-    json_path = root / "lh2_trade_invest_retuned.json"
-    json_path.write_text(json.dumps(spec), encoding="utf-8")
-    url = json_to_db(json_path, root / "lh2_trade_invest_retuned.sqlite")
-    migrate_database(url)
-    return url
+
+#: The databases that several tests run scenarios on, by the name that a test or ``scenarios.yaml`` (``db_fixture``)
+#: gives: a file of ``tests/fixtures``, or a sibling of one as the arguments of ``tests.db_utils.new_db`` (derived
+#: here, not committed, so that it follows the migrations of its fixture).
+_FIXTURE_DATABASES: dict[str, str | Callable[[], dict]] = {
+    "main": "tests.json",
+    "stochastic": "stochastics.json",
+    "lh2": "lh2_three_region.json",
+    # 48 h of the three regions, the pipes are new investments; and three siblings.
+    "lh2_trade_invest": "lh2_three_region_trade_invest.json",
+    "lh2_trade_invest_retuned": _trade_invest_retuned,
+    "lh2_master_build": _master_build,
+    "lh2_master_hourly": _master_hourly,
+    # 48 h with two representative periods whose weights are not 1 (base, swapped and uniform weights).
+    "lh2_rp_invest": "lh2_three_region_rp_invest.json",
+    "h2_trade_parity": "h2_trade_parity.json",
+    # A fan over several periods; the script tests/fixtures/build_<name>.py of each describes its model.
+    "stoch_two_period": "stoch_two_period.json",
+    "stoch_two_period_invest": "stoch_two_period_invest.json",
+    "stoch_two_period_invest_na": "stoch_two_period_invest_na.json",
+    "stoch_two_period_hedge": "stoch_two_period_hedge.json",
+    "stoch_two_period_free_ops": "stoch_two_period_free_ops.json",
+    "stoch_two_period_nreal0": "stoch_two_period_nreal0.json",
+    "stoch_two_period_midhorizon_nreal0": "stoch_two_period_midhorizon_nreal0.json",
+    # PGLib IEEE case 14 (DC power flow).
+    "case14": "case14_dc_power_flow.json",
+}
 
 
 @pytest.fixture(scope="session")
-def lh2_master_build_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Master-hosted build-through sibling of the trade-invest LH2
-    fixture (Benders C7).
+def fixture_db(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], str]:
+    """``fixture_db(name) -> URL`` of a database of :data:`_FIXTURE_DATABASES`, built when a test of this process first
+    asks for it.  Tests only read it (copy it before writing)."""
+    urls: dict[str, str] = {}
 
-    Derived IN-MEMORY from ``lh2_three_region_trade_invest.json`` —
-    deriving (rather than committing a JSON sibling) keeps the
-    trade-invest fixture the single source of truth and auto-inherits
-    its migrations.  Three additions, all in the scenario's own
-    ``lh2_three_region_trade_invest`` alternative:
+    def url_of(name: str) -> str:
+        if name not in urls:
+            if name not in _FIXTURE_DATABASES:
+                raise ValueError(f"Unknown db_fixture {name!r}; valid: {sorted(_FIXTURE_DATABASES)}")
+            how = _FIXTURE_DATABASES[name]
+            stem = Path(how).stem if isinstance(how, str) else name
+            made_of = {"source": FIXTURES_DIR / how} if isinstance(how, str) else how()
+            urls[name] = new_db(tmp_path_factory.mktemp(f"db_{name}") / f"{stem}.sqlite", **made_of)
+        return urls[name]
 
-    * node invest on ``lh2_B`` — a master-hosted STORAGE node invest,
-      so the reduced master build must emit ``v_invest_n``;
-    * unit invest on ``liquefier_B`` — a master-local UNIT invest;
-    * a second ``liquefier_B`` output arc (→ ``lh2_A``), which flips its
-      fork classification to INDIRECT (``method_1way_nvar``) so the
-      master-local-unit build-through test exercises the post-cf08c082
-      ``maxFlow`` output-arc RHS (plan F4, the shipping-composition
-      case).
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    spec = json.loads(
-        (FIXTURES_DIR / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8")
-    )
-    alt = "lh2_three_region_trade_invest"
-
-    spec["entities"].append(
-        ["unit__outputNode", ["liquefier_B", "lh2_A"], None])
-    spec["entity_alternatives"].append(
-        ["unit__outputNode", ["liquefier_B", "lh2_A"], alt, True])
-    spec["parameter_values"] += [
-        ["storage", "lh2_B", "invest_method", b64("invest_no_limit"), alt],
-        ["storage", "lh2_B", "invest_cost_energy", b64(40.0), alt],
-        ["unit", "liquefier_B", "invest_method", b64("invest_no_limit"),
-         alt],
-        ["unit", "liquefier_B", "invest_cost", b64(25.0), alt],
-        ["storage", "lh2_B", "lifetime_technical", b64(20.0), alt],
-        ["unit", "liquefier_B", "lifetime_technical", b64(20.0), alt],
-        # The lifetime_method default before data version 86.
-        ["storage", "lh2_B", "lifetime_method", b64("reinvest_automatic"), alt],
-        ["unit", "liquefier_B", "lifetime_method", b64("reinvest_automatic"), alt],
-    ]
-    root = tmp_path_factory.mktemp("db_lh2mb")
-    json_path = root / "lh2_master_build.json"
-    json_path.write_text(json.dumps(spec), encoding="utf-8")
-    db_path = root / "lh2_master_build.sqlite"
-    url = json_to_db(json_path, db_path)
-    migrate_database(url)
-    return url
+    return url_of
 
 
 @pytest.fixture(scope="session")
-def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Same-resolution (pure hourly) master-hosted driver sibling of the
-    trade-invest LH2 fixture (Benders C8).
-
-    Derived IN-MEMORY from ``lh2_three_region_trade_invest.json`` (same
-    single-source-of-truth rationale as :func:`lh2_master_build_db_url`).
-    Two changes, both in the scenario's own alternative:
-
-    * node invest on ``lh2_B`` and unit invest on ``liquefier_B`` — so a
-      Benders master hosting the B carrier chain invests in a hosted
-      STORAGE node (``v_invest_n``) and in a master-local UNIT;
-    * every ``daily_group`` membership row (nodes, units, connections)
-      and its ``new_stepduration`` parameter are REMOVED, putting the
-      whole model on the plain hourly grid.  Region↔master coupling
-      arcs must join SAME-resolution nodes — the driver hard-errors on
-      a mixed-resolution boundary (the C9 handover pattern mirrors the
-      hosted node's time-aggregation groups for exactly this reason) —
-      so the C8 exactness/driver tests run on this all-hourly sibling.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    spec = json.loads(
-        (FIXTURES_DIR / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8")
-    )
-    alt = "lh2_three_region_trade_invest"
-
-    spec["parameter_values"] += [
-        ["storage", "lh2_B", "invest_method", b64("invest_no_limit"), alt],
-        ["storage", "lh2_B", "invest_cost_energy", b64(40.0), alt],
-        ["unit", "liquefier_B", "invest_method", b64("invest_no_limit"),
-         alt],
-        ["unit", "liquefier_B", "invest_cost", b64(25.0), alt],
-        ["storage", "lh2_B", "lifetime_technical", b64(20.0), alt],
-        ["unit", "liquefier_B", "lifetime_technical", b64(20.0), alt],
-        # The lifetime_method default before data version 86.
-        ["storage", "lh2_B", "lifetime_method", b64("reinvest_automatic"), alt],
-        ["unit", "liquefier_B", "lifetime_method", b64("reinvest_automatic"), alt],
-        # Small DISTINCT flow costs on the (potential) coupling
-        # connections: the pure-hourly storage coupling is otherwise
-        # heavily degenerate (flat optimal-flow faces), which gives the
-        # Benders exactness gate a very long convergence tail.  Pricing
-        # each boundary flow uniquifies the optimal flows without
-        # changing the exactness property (monolith and Benders share
-        # the data).
-        ["connection", "electrolyser_A", "other_operational_cost",
-         b64(0.7), alt],
-        ["connection", "electrolyser_B", "other_operational_cost",
-         b64(0.9), alt],
-        ["connection", "electrolyser_C", "other_operational_cost",
-         b64(0.8), alt],
-        ["connection", "pipe_AB", "other_operational_cost", b64(0.3), alt],
-        ["connection", "pipe_BC", "other_operational_cost", b64(0.4), alt],
-    ]
-
-    def _mentions_daily(byname) -> bool:
-        if isinstance(byname, str):
-            return byname == "daily_group"
-        return "daily_group" in list(byname)
-
-    spec["entities"] = [
-        e for e in spec["entities"]
-        if not (e[0].startswith("group") and _mentions_daily(e[1]))
-    ]
-    spec["entity_alternatives"] = [
-        r for r in spec["entity_alternatives"]
-        if not (r[0].startswith("group") and _mentions_daily(r[1]))
-    ]
-    spec["parameter_values"] = [
-        r for r in spec["parameter_values"]
-        if not (r[0].startswith("group") and _mentions_daily(r[1]))
-    ]
-
-    root = tmp_path_factory.mktemp("db_lh2mh")
-    json_path = root / "lh2_master_hourly.json"
-    json_path.write_text(json.dumps(spec), encoding="utf-8")
-    db_path = root / "lh2_master_hourly.sqlite"
-    url = json_to_db(json_path, db_path)
-    migrate_database(url)
-    return url
+def test_db_url(fixture_db) -> str:
+    return fixture_db("main")
 
 
 @pytest.fixture(scope="session")
-def lh2_rp_invest_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Benders representative-period invest LH2 fixture DB.
-
-    Built from ``tests/fixtures/lh2_three_region_rp_invest.json`` — a
-    2-day / 48h sibling of the LH2 fixture with two representative
-    periods carrying NON-UNIT ``representative_period_weights`` (the
-    RP-weight regression vehicle).  Three scenarios share the base
-    topology (base / swapped / uniform weights).  Defensive migration as
-    in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_lh2rp") / "lh2_rp_invest.sqlite"
-    url = json_to_db(
-        FIXTURES_DIR / "lh2_three_region_rp_invest.json", db_path
-    )
-    migrate_database(url)
-    return url
+def stochastic_db_url(fixture_db) -> str:
+    return fixture_db("stochastic")
 
 
 @pytest.fixture(scope="session")
-def h2_trade_parity_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """``h2_trade_parity`` fixture DB.
-
-    Built from ``tests/fixtures/h2_trade_parity.json``.  Defensive
-    migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_h2tp") / "h2_trade_parity.sqlite"
-    url = json_to_db(FIXTURES_DIR / "h2_trade_parity.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stochastics_pbt_inflow_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stochastics_pbt_inflow`` fixture DB.
-
-    Built from ``tests/fixtures/stochastics_pbt_inflow.json``.
-    Defensive migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (
-        tmp_path_factory.mktemp("db_spbti") / "stochastics_pbt_inflow.sqlite"
-    )
-    url = json_to_db(FIXTURES_DIR / "stochastics_pbt_inflow.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """``stoch_two_period`` fixture DB — multi-period stochastic
-    continuation fan-out (design
-    ``specs/step05_continuation_fanout_design.md`` §5.1).
-
-    Built from ``tests/fixtures/stoch_two_period.json`` (generated by
-    ``tests/fixtures/build_stoch_two_period.py``).  Defensive migration
-    as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_stp") / "stoch_two_period.sqlite"
-    url = json_to_db(FIXTURES_DIR / "stoch_two_period.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_invest_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stoch_two_period_invest`` fixture DB — Slice D per-scenario
-    (wait-and-see) stochastic-investment gate (design
-    ``specs/sliceD_recourse_invest_design.md`` §15.1).
-
-    Built from ``tests/fixtures/stoch_two_period_invest.json`` (generated
-    by ``tests/fixtures/build_stoch_two_period_invest.py``).  Defensive
-    migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (tmp_path_factory.mktemp("db_stpi")
-               / "stoch_two_period_invest.sqlite")
-    url = json_to_db(FIXTURES_DIR / "stoch_two_period_invest.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_invest_na_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stoch_two_period_invest_na`` fixture DB — Slice D variant B
-    (cross-scenario coupling; design §15.6).
-
-    Built from ``tests/fixtures/stoch_two_period_invest_na.json``
-    (generated by ``tests/fixtures/build_stoch_two_period_invest_na.py``):
-    the proven ``stochastics.json`` storage shape extended with a
-    ``recourse_na`` scenario that makes the stochastic-group storage node
-    investable under ``recourse``.  Defensive migration as in
-    :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (tmp_path_factory.mktemp("db_stpina")
-               / "stoch_two_period_invest_na.sqlite")
-    url = json_to_db(
-        FIXTURES_DIR / "stoch_two_period_invest_na.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_hedge_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stoch_two_period_hedge`` fixture DB — Slice E hedged two-stage
-    (mid-horizon reveal) gate (design ``specs/sliceE_invest_na_design.md``
-    §8).
-
-    Built from ``tests/fixtures/stoch_two_period_hedge.json`` (generated
-    by ``tests/fixtures/build_stoch_two_period_hedge.py``): two scenarios
-    (``hedge`` = mid-horizon reveal at p2040 → RP 165 000; ``hedge_ws`` =
-    wait-and-see fan-at-p2035 → WS 150 000) on identical scenario data.
-    Defensive migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (tmp_path_factory.mktemp("db_stph")
-               / "stoch_two_period_hedge.sqlite")
-    url = json_to_db(FIXTURES_DIR / "stoch_two_period_hedge.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_free_ops_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stoch_two_period_free_ops`` fixture DB — Slice G configurable
-    non-anticipativity gate (design
-    ``specs/sliceG_configurable_nonanticipativity_design.md`` §7).
-
-    Built from ``tests/fixtures/stoch_two_period_free_ops.json`` (generated
-    by ``tests/fixtures/build_stoch_two_period_free_ops.py``): one scenario
-    ``free_ops``, an investment solve whose operations branch from the
-    reveal at t0.  Defensive migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (tmp_path_factory.mktemp("db_stpf")
-               / "stoch_two_period_free_ops.sqlite")
-    url = json_to_db(FIXTURES_DIR / "stoch_two_period_free_ops.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_nreal0_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stoch_two_period_nreal0`` fixture DB — n_real=0 forecast-to-forecast
-    non-anticipativity witness (R-NA re-grounding).
-
-    Built from ``tests/fixtures/stoch_two_period_nreal0.json`` (generated by
-    ``tests/fixtures/build_stoch_two_period_nreal0.py``): the Slice G
-    ``free_ops`` topology with all three branches as FORECASTS
-    (``realized: no``, nonzero weight ⟹ ``n_real = 0``) in a dispatch
-    solve, tied over its committed window (p2035, p2040).  Exercises the
-    forecast star re-ground with NO realised/trunk anchor.  Defensive
-    migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (tmp_path_factory.mktemp("db_stpn0")
-               / "stoch_two_period_nreal0.sqlite")
-    url = json_to_db(FIXTURES_DIR / "stoch_two_period_nreal0.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def stoch_two_period_midhorizon_nreal0_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``stoch_two_period_midhorizon_nreal0`` fixture DB — a mid-horizon
-    forecasts-only fan and the pre-reveal data witnesses (item 250).
-
-    Built from ``tests/fixtures/stoch_two_period_midhorizon_nreal0.json``
-    (generated by ``build_stoch_two_period_midhorizon_nreal0.py``): a
-    mid-horizon reveal (at ``p2040``) with a genuine forecasts-only
-    ``{high, low}`` fan (both ``realized: no``, nonzero weight ⟹
-    ``n_real = 0``) on the DEFAULT ``invest_solve_branching_method``
-    (``operations_only``); ``p2035`` is a lone PRE-REVEAL trunk.  ``midhorizon`` has a plain
-    wind profile; ``midhorizon_stoch_profile`` a stochastic one (an error:
-    no realized branch provides p2035's data); ``midhorizon_realized`` adds
-    the realized branch ``real`` that does.  Defensive migration as in
-    :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (tmp_path_factory.mktemp("db_stpmn0")
-               / "stoch_two_period_midhorizon_nreal0.sqlite")
-    url = json_to_db(
-        FIXTURES_DIR / "stoch_two_period_midhorizon_nreal0.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def branch2_parent_period_db_url(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> str:
-    """``branch2_parent_period`` fixture DB.
-
-    Built from ``tests/fixtures/branch2_parent_period.json``.  Defensive
-    migration as in :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = (
-        tmp_path_factory.mktemp("db_b2pp") / "branch2_parent_period.sqlite"
-    )
-    url = json_to_db(FIXTURES_DIR / "branch2_parent_period.json", db_path)
-    migrate_database(url)
-    return url
-
-
-@pytest.fixture(scope="session")
-def case14_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """PGLib IEEE case-14 DC OPF fixture DB.
-
-    Built from ``tests/fixtures/case14_dc_power_flow.json``, which is a
-    one-shot export of the MATPOWER-derived test DB used by
-    ``test_flex_dc_power_flow.py``.  Defensive migration as in
-    :func:`stochastic_db_url`.
-    """
-    from flextool.update_flextool.db_migration import migrate_database
-
-    db_path = tmp_path_factory.mktemp("db_case14") / "case14_dc_power_flow.sqlite"
-    url = json_to_db(FIXTURES_DIR / "case14_dc_power_flow.json", db_path)
-    migrate_database(url)
-    return url
+def lh2_db_url(fixture_db) -> str:
+    return fixture_db("lh2")
 
 
 @pytest.fixture(scope="session")
@@ -868,43 +497,10 @@ def examples_db_url(examples_db_path: Path) -> str:
     return f"sqlite:///{examples_db_path}"
 
 
-# Map scenarios.yaml ``db_fixture`` values to fixture names — kept in
-# conftest so adding a new fixture requires touching exactly two
-# places: the fixture definition above and this map.
-_DB_FIXTURE_NAMES: dict[str, str] = {
-    "main": "test_db_url",
-    "stochastic": "stochastic_db_url",
-    "lh2": "lh2_db_url",
-    "lh2_trade_invest": "lh2_trade_invest_db_url",
-    "lh2_master_build": "lh2_master_build_db_url",
-    "lh2_master_hourly": "lh2_master_hourly_db_url",
-    "lh2_rp_invest": "lh2_rp_invest_db_url",
-    "h2_trade_parity": "h2_trade_parity_db_url",
-    "stochastics_pbt_inflow": "stochastics_pbt_inflow_db_url",
-    "stoch_two_period": "stoch_two_period_db_url",
-    "stoch_two_period_invest": "stoch_two_period_invest_db_url",
-    "stoch_two_period_invest_na": "stoch_two_period_invest_na_db_url",
-    "stoch_two_period_hedge": "stoch_two_period_hedge_db_url",
-    "stoch_two_period_free_ops": "stoch_two_period_free_ops_db_url",
-    "stoch_two_period_nreal0": "stoch_two_period_nreal0_db_url",
-    "stoch_two_period_midhorizon_nreal0":
-        "stoch_two_period_midhorizon_nreal0_db_url",
-    "branch2_parent_period": "branch2_parent_period_db_url",
-    "case14": "case14_db_url",
-}
-
-
 @pytest.fixture
-def scenario_db_url(request: pytest.FixtureRequest, db_fixture: str) -> str:
-    """Resolve the per-scenario DB url according to ``db_fixture`` field
-    in scenarios.yaml.  Defaults to ``main`` (== ``test_db_url``)."""
-    fixture_name = _DB_FIXTURE_NAMES.get(db_fixture)
-    if fixture_name is None:
-        raise ValueError(
-            f"Unknown db_fixture {db_fixture!r}; "
-            f"valid: {sorted(_DB_FIXTURE_NAMES)}"
-        )
-    return request.getfixturevalue(fixture_name)
+def scenario_db_url(fixture_db, db_fixture: str) -> str:
+    """The database of a ``scenarios.yaml`` entry (its ``db_fixture``, else ``main``)."""
+    return fixture_db(db_fixture)
 
 
 @pytest.fixture(scope="session")
@@ -920,55 +516,10 @@ def test_solver_config_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
-def _scenario_run_factory(
-    test_db_url,
-    stochastic_db_url,
-    lh2_db_url,
-    lh2_trade_invest_db_url,
-    lh2_trade_invest_retuned_db_url,
-    lh2_master_build_db_url,
-    lh2_master_hourly_db_url,
-    lh2_rp_invest_db_url,
-    h2_trade_parity_db_url,
-    stochastics_pbt_inflow_db_url,
-    stoch_two_period_db_url,
-    stoch_two_period_invest_db_url,
-    stoch_two_period_invest_na_db_url,
-    stoch_two_period_hedge_db_url,
-    stoch_two_period_free_ops_db_url,
-    stoch_two_period_nreal0_db_url,
-    stoch_two_period_midhorizon_nreal0_db_url,
-    branch2_parent_period_db_url,
-    case14_db_url,
-    test_solver_config_dir,
-    tmp_path_factory,
-):
+def _scenario_run_factory(fixture_db, test_solver_config_dir, tmp_path_factory):
     """Session cache behind ``scenario_run`` and ``scenario_workdir``: one cascade per
     ``(scenario, db_fixture)``, kept as a :class:`tests._support.load.ScenarioRun`."""
     from tests._support.load import run_scenario
-
-    url_by_fixture = {
-        "main": test_db_url,
-        "stochastic": stochastic_db_url,
-        "lh2": lh2_db_url,
-        "lh2_trade_invest": lh2_trade_invest_db_url,
-        "lh2_trade_invest_retuned": lh2_trade_invest_retuned_db_url,
-        "lh2_master_build": lh2_master_build_db_url,
-        "lh2_master_hourly": lh2_master_hourly_db_url,
-        "lh2_rp_invest": lh2_rp_invest_db_url,
-        "h2_trade_parity": h2_trade_parity_db_url,
-        "stochastics_pbt_inflow": stochastics_pbt_inflow_db_url,
-        "stoch_two_period": stoch_two_period_db_url,
-        "stoch_two_period_invest": stoch_two_period_invest_db_url,
-        "stoch_two_period_invest_na": stoch_two_period_invest_na_db_url,
-        "stoch_two_period_hedge": stoch_two_period_hedge_db_url,
-        "stoch_two_period_free_ops": stoch_two_period_free_ops_db_url,
-        "stoch_two_period_nreal0": stoch_two_period_nreal0_db_url,
-        "stoch_two_period_midhorizon_nreal0":
-            stoch_two_period_midhorizon_nreal0_db_url,
-        "branch2_parent_period": branch2_parent_period_db_url,
-        "case14": case14_db_url,
-    }
 
     cache: dict = {}
 
@@ -976,13 +527,6 @@ def _scenario_run_factory(
         key = (scenario_name, db_fixture)
         if key in cache:
             return cache[key]
-        try:
-            url = url_by_fixture[db_fixture]
-        except KeyError:
-            raise ValueError(
-                f"Unknown db_fixture {db_fixture!r}; valid: "
-                f"{sorted(url_by_fixture)}"
-            ) from None
         # The work folder keeps its exact ``work_<scenario>`` name (the reload
         # tests in ``tests/csv_reload/`` check that a ``work_<scenario>`` folder
         # holding ``tests.sqlite`` is not discovered).  ``tmp_path_factory.mktemp`` appends a
@@ -990,7 +534,7 @@ def _scenario_run_factory(
         # holds the empty ``load_<scenario>`` folder ``load_scenario`` loads from.
         parent = tmp_path_factory.mktemp(f"_root_{scenario_name}_{db_fixture}")
         run = run_scenario(
-            url, scenario_name, parent / f"work_{scenario_name}",
+            fixture_db(db_fixture), scenario_name, parent / f"work_{scenario_name}",
             solver_config_dir=test_solver_config_dir, db_fixture=db_fixture,
         )
         cache[key] = run
@@ -1018,7 +562,7 @@ def scenario_run(_scenario_run_factory):
     test in the session: never mutate them (``clone_provider`` first).
 
     ``db_fixture`` selects the JSON fixture backing the DB; valid values are
-    the keys of :data:`_DB_FIXTURE_NAMES`.
+    the names of :data:`_FIXTURE_DATABASES`.
     """
     return _scenario_run_factory
 

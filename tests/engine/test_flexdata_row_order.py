@@ -32,21 +32,21 @@ import pytest
 
 # (case id, db fixture, scenarios, FlexData fields that must be present in some step of the case)
 _CASES = [
-    pytest.param(("lh2", "lh2_db_url", ["lh2_three_region_invest"],
+    pytest.param(("lh2", "lh2", ["lh2_three_region_invest"],
                   ["nodeState_first_dt", "storage_bind_within_timeblock", "storage_bind_forward_only",
                    "storage_bind_within_solve", "period_block", "period_block_time", "cohort_alive"]),
                  marks=pytest.mark.release_only),
-    ("main", "test_db_url",
+    ("main", "main",
      ["wind_battery_invest_lifetime_renew_4solve", "network_coal_wind_battery_invest_cumulative", "test_a_lot"],
      ["cohort_alive", "ed_invest_cumulative", "period_in_use_set", "dtt__delay_duration",
       "flow_constraint_idx"]),
-    pytest.param(("nested", "test_db_url", ["multi_fullYear_battery_nested_multi_invest"],
+    pytest.param(("nested", "main", ["multi_fullYear_battery_nested_multi_invest"],
                   ["ndt_fix_storage_quantity", "dtt_timeline_matching"]),
                  marks=pytest.mark.release_only),  # ~12 min: four runs of a nested rolling cascade
-    pytest.param(("stochastic", "stochastic_db_url", ["2_day_stochastic_dispatch", "1_week_rolling_wind"],
+    pytest.param(("stochastic", "stochastic", ["2_day_stochastic_dispatch", "1_week_rolling_wind"],
                   ["label_steps", "period_last", "period_branch"]),
                  marks=pytest.mark.release_only),
-    pytest.param(("rp", "lh2_rp_invest_db_url", ["lh2_three_region_rp_invest"],
+    pytest.param(("rp", "lh2_rp_invest", ["lh2_three_region_rp_invest"],
                   ["nodeState_rp", "p_rp_last_step", "rp_base_first", "rp_base_last", "rp_base_period_set",
                    "rp_block_first"]),
                  marks=pytest.mark.release_only),
@@ -113,9 +113,9 @@ def test_importing_flextool_selects_the_in_memory_engine(first, env_affinity, ex
 
 @pytest.mark.solver
 @pytest.mark.parametrize("case", _CASES, ids=["lh2", "main", "nested", "stochastic", "rp"])
-def test_row_order_same_across_runs_and_processes(case, request, tmp_path, test_solver_config_dir) -> None:
+def test_row_order_same_across_runs_and_processes(case, fixture_db, tmp_path, test_solver_config_dir) -> None:
     case_id, db_fixture, scenarios, fields = case
-    db_url = request.getfixturevalue(db_fixture)
+    db_url = fixture_db(db_fixture)
     runs: dict[int, dict[int, dict[str, pl.DataFrame]]] = {}
     for seed in (1, 2):
         out = tmp_path / f"seed{seed}"

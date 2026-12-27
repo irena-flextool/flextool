@@ -33,7 +33,7 @@ keeps the assertions on the published pandas frames (not on round-tripped
 CSV text).
 
 CLAUDE.md invariant #3: the DB is built from JSON/schema via the
-``test_db_url`` fixture (``json_to_db``); no checked-in ``.sqlite`` is read.
+``test_db_url`` fixture; no checked-in ``.sqlite`` is read.
 """
 from __future__ import annotations
 

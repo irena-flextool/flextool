@@ -55,20 +55,12 @@ def _lh2(function: str) -> Callable[[Path], None]:
     return lambda out: getattr(_module("regen_lh2_three_region"), function)(out)
 
 
-def _augment(module: str, source: str) -> Callable[[Path], None]:
-    return lambda out: _module(module).build(FIXTURES / source, out)
-
-
 BUILDERS: dict[str, tuple[Callable[[Path], None], str]] = {
     **{module: (_spec_builder(module), fixture) for module, fixture in SPEC_BUILDERS.items()},
     "regen_lh2_three_region": (_lh2("regenerate_json"), "lh2_three_region.json"),
     "regen_lh2_three_region:trade_invest": (_lh2("regenerate_trade_invest_json"),
                                             "lh2_three_region_trade_invest.json"),
     "regen_lh2_three_region:rp_invest": (_lh2("regenerate_rp_invest_json"), "lh2_three_region_rp_invest.json"),
-    "_augment_stochastics_pbt_inflow": (_augment("_augment_stochastics_pbt_inflow", "stochastics.json"),
-                                        "stochastics_pbt_inflow.json"),
-    "_augment_branch2_parent_period": (_augment("_augment_branch2_parent_period", "stochastics_pbt_inflow.json"),
-                                       "branch2_parent_period.json"),
 }
 
 

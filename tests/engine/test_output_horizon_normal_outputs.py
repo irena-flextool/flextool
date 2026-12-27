@@ -52,13 +52,13 @@ def _case(url: str, scenario: str, tmp_path_factory, tag: str) -> dict:
 
 
 @pytest.fixture(scope="module")
-def runs(stoch_two_period_db_url, stoch_two_period_invest_db_url, stochastic_db_url, tmp_path_factory) -> dict:
+def runs(fixture_db, tmp_path_factory) -> dict:
     out = {}
     for scen in ("stoch", "stoch_horizon"):
-        out[scen] = _case(stoch_two_period_db_url, scen, tmp_path_factory, f"no_{scen}")
+        out[scen] = _case(fixture_db("stoch_two_period"), scen, tmp_path_factory, f"no_{scen}")
     for scen in ("recourse", "recourse_horizon"):
-        out[scen] = _case(stoch_two_period_invest_db_url, scen, tmp_path_factory, f"no_{scen}")
-    out["rolling_horizon"] = _case(stochastic_db_url, "1_week_rolling_wind", tmp_path_factory, "no_roll_on")
+        out[scen] = _case(fixture_db("stoch_two_period_invest"), scen, tmp_path_factory, f"no_{scen}")
+    out["rolling_horizon"] = _case(fixture_db("stochastic"), "1_week_rolling_wind", tmp_path_factory, "no_roll_on")
     out["rolling"] = _case(_db_without_flag(tmp_path_factory, "stochastics.json"), "1_week_rolling_wind",
                            tmp_path_factory, "no_roll_off")
     return out

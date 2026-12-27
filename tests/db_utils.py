@@ -14,7 +14,7 @@ To (re-)create the SQLite DB from the JSON fixture (e.g. after pulling changes):
     python test/db_utils.py import test/fixtures/tests.json test/tests.sqlite
 
 The SQLite DB is NOT committed to git. The JSON fixture is.
-The test suite calls json_to_db() automatically at session start via conftest.py.
+The fixture ``fixture_db`` of ``tests/conftest.py`` builds the databases that several tests share.
 """
 from __future__ import annotations
 

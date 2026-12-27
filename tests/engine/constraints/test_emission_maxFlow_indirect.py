@@ -90,11 +90,10 @@ def _maxflow_record(pb: Problem):
 
 
 @pytest.mark.emission
-def test_indirect_output_arcs_existing_only_rhs(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_output_arcs_existing_only_rhs(fixture_db) -> None:
     """(a) Every indirect greenfield OUTPUT arc gets RHS = 0 and carries a
     ``−v_invest`` LHS term."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = _build(fixture_db("h2_trade_parity"))
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame  # Param frame (post coef/availability folds)
 
@@ -136,13 +135,12 @@ def test_indirect_output_arcs_existing_only_rhs(
 
 
 @pytest.mark.emission
-def test_indirect_input_arcs_follow_invested_capacity(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_input_arcs_follow_invested_capacity(fixture_db) -> None:
     """(b) Every indirect INPUT/fuel arc row carries ``−M·v_invest`` with
     ``M > 0`` (input limit per unit of capacity × availability) and RHS
     ``M · existing`` (0 for these greenfield converters) — the fuel follows
     the BUILT capacity, so it is never pinned to 0 (hard infeasibility)."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = _build(fixture_db("h2_trade_parity"))
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame
 
@@ -169,11 +167,10 @@ def test_indirect_input_arcs_follow_invested_capacity(
 
 
 @pytest.mark.emission
-def test_indirect_zero_coef_aux_arcs_unconstrained(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_zero_coef_aux_arcs_unconstrained(fixture_db) -> None:
     """(c) Zero-flow-coef aux arcs (in neither process_input_flows nor
     process_output_flows) keep their loose ``p_flow_upper`` value."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = _build(fixture_db("h2_trade_parity"))
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame
 
@@ -197,7 +194,7 @@ def test_indirect_zero_coef_aux_arcs_unconstrained(
 
 
 @pytest.mark.emission
-def test_sinkless_indirect_raises(h2_trade_parity_db_url: str) -> None:
+def test_sinkless_indirect_raises(fixture_db) -> None:
     """S1 guard — a sink-less indirect invest unit (no output arc) must
     raise a clear error, never emit silently (which would grant free
     capacity on its un-tightened source arc).
@@ -209,7 +206,7 @@ def test_sinkless_indirect_raises(h2_trade_parity_db_url: str) -> None:
     """
     with tempfile.TemporaryDirectory() as wd:
         steps = run_chain_from_db(
-            h2_trade_parity_db_url, _SCENARIO,
+            fixture_db("h2_trade_parity"), _SCENARIO,
             work_folder=Path(wd), csv_dump=False, keep_solutions=True,
         )
         d = next(reversed(steps.values())).flex_data
@@ -222,7 +219,7 @@ def test_sinkless_indirect_raises(h2_trade_parity_db_url: str) -> None:
 
 
 @pytest.mark.solver
-def test_indirect_model_stays_feasible(h2_trade_parity_db_url: str) -> None:
+def test_indirect_model_stays_feasible(fixture_db) -> None:
     """B2 — the RHS split must not make any indirect converter infeasible.
 
     The fixture has multiple converters (``*_H2toNH3``, ``*_H2toMeOH``,
@@ -234,7 +231,7 @@ def test_indirect_model_stays_feasible(h2_trade_parity_db_url: str) -> None:
     """
     with tempfile.TemporaryDirectory() as wd:
         steps = run_chain_from_db(
-            h2_trade_parity_db_url, _SCENARIO,
+            fixture_db("h2_trade_parity"), _SCENARIO,
             work_folder=Path(wd), csv_dump=False, keep_solutions=True,
         )
         d = next(reversed(steps.values())).flex_data
@@ -280,11 +277,10 @@ def test_indirect_model_stays_feasible(h2_trade_parity_db_url: str) -> None:
 
 
 @pytest.mark.emission
-def test_indirect_rhs_row_count_parity(
-        h2_trade_parity_db_url: str) -> None:
+def test_indirect_rhs_row_count_parity(fixture_db) -> None:
     """(d) ``flow_upper_rhs`` covers exactly ``pss_dt`` — no dropped or
     duplicated rows introduced by the RHS split."""
-    d, pb = _build(h2_trade_parity_db_url)
+    d, pb = _build(fixture_db("h2_trade_parity"))
     rec = _maxflow_record(pb)
     rhs = rec.proto.rhs.frame
 

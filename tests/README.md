@@ -30,9 +30,8 @@ test fails if any value in the selected CSVs drifts.
   module, so the CI shards and xdist workers can spread the solves)
 - **Manifest:** `tests/scenarios.yaml` (87 scenarios as of this writing)
 - **Goldens:** `tests/expected/<scenario>/`
-- **Source DB:** `tests/fixtures/tests.json` → `tests.sqlite` via
-  `tests/db_utils.py:json_to_db` (rebuilt fresh per session by the
-  `test_db_url` fixture in `conftest.py`)
+- **Source DB:** `tests/fixtures/tests.json` → `tests.sqlite` (built fresh per
+  session by the `fixture_db` fixture in `conftest.py`)
 - **Solver:** HiGHS, with `tests/highs.opt` in place of the shipped
   `flextool/solver_config/highs.opt.template` (a workspace's `solver_config/highs.opt`)
   for tighter tolerances and `threads=1` (deterministic)

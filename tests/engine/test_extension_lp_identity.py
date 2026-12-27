@@ -321,14 +321,14 @@ def test_benders_runs_on_the_full_database(lh2_db_url: str, tmp_path: Path) -> N
     assert steps["lh2_invest"].is_benders
 
 
-def test_representative_periods_run_on_the_full_database(lh2_rp_invest_db_url: str, tmp_path: Path) -> None:
-    full = _copy(lh2_rp_invest_db_url, tmp_path / "rp.sqlite")
+def test_representative_periods_run_on_the_full_database(fixture_db, tmp_path: Path) -> None:
+    full = _copy(fixture_db("lh2_rp_invest"), tmp_path / "rp.sqlite")
     built, _ = scm.run_capturing(full, "lh2_three_region_rp_invest", tmp_path / "run")
     assert any(r.startswith("rp_inter_period_") for r in lp_snapshot().parse_mps(built[0][1]).rows)
 
 
-def test_dc_power_flow_runs_on_the_full_database(case14_db_url: str, tmp_path: Path) -> None:
-    full = _copy(case14_db_url, tmp_path / "case14.sqlite")
+def test_dc_power_flow_runs_on_the_full_database(fixture_db, tmp_path: Path) -> None:
+    full = _copy(fixture_db("case14"), tmp_path / "case14.sqlite")
     with open_database_mapping(full) as db:
         assert TP in read_installed(db)
     built, _ = scm.run_capturing(full, "dc_opf_test", tmp_path / "run")

@@ -117,7 +117,7 @@ SHARED_TEST_HELPERS: tuple[tuple[re.Pattern[str], str, tuple[str, ...]], ...] = 
         "tests/update_flextool/test_v88_within_solve_designs.py")),
     (re.compile(r"json_to_db\((?:[^()]|\([^()]*\))*\)\s*\n\s*(?:\w+\.)?migrate_database\(\w+\)"
                 r"|migrate_database\(\s*json_to_db\((?:[^()]|\([^()]*\))*\)\)"),
-     "tests.db_utils.new_db (a fixture at the current version)", ("tests/conftest.py", "tests/fixtures/")),
+     "tests.db_utils.new_db (a fixture at the current version)", ()),
     (re.compile(r"\bif \w+ not in (?:set\()?\w+\.values\(\)"), "tests.db_utils.scenario_chain",
      ("tests/db_utils.py",)),
     (re.compile(r'spec_from_file_location\([^)]*"lp_snapshot\.py"'), "tests.engine._lp_rows.lp_snapshot",

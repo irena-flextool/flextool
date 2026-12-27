@@ -65,16 +65,16 @@ def _inv_scale(work: Path) -> float:
 
 
 @pytest.fixture(scope="module")
-def stoch_horizon(stoch_two_period_db_url, tmp_path_factory):
+def stoch_horizon(fixture_db, tmp_path_factory):
     work = tmp_path_factory.mktemp("hz_stoch") / "work"
-    steps = _run(stoch_two_period_db_url, "stoch_horizon", work)
+    steps = _run(fixture_db("stoch_two_period"), "stoch_horizon", work)
     return steps, work, _write_outputs(steps, work, "stoch_horizon", work.parent / "out")
 
 
 @pytest.fixture(scope="module")
-def recourse_horizon(stoch_two_period_invest_db_url, tmp_path_factory):
+def recourse_horizon(fixture_db, tmp_path_factory):
     work = tmp_path_factory.mktemp("hz_recourse") / "work"
-    steps = _run(stoch_two_period_invest_db_url, "recourse_horizon", work)
+    steps = _run(fixture_db("stoch_two_period_invest"), "recourse_horizon", work)
     return steps, work, _write_outputs(steps, work, "recourse_horizon", work.parent / "out")
 
 
@@ -212,7 +212,7 @@ def test_rolling_dump_appends_rolls(rolling_horizon) -> None:
             assert match[col][0] == pytest.approx(r["value"], rel=1e-12, abs=1e-12), (roll, r)
 
 
-def test_flag_off_has_no_dump_and_clears_stale(stoch_horizon, stoch_two_period_db_url, tmp_path_factory) -> None:
+def test_flag_off_has_no_dump_and_clears_stale(stoch_horizon, fixture_db, tmp_path_factory) -> None:
     """Without the flag nothing is dumped (no ``horizon/`` under ``output_raw`` or the parquet folder), and
     a flag-off run written to a location that holds an earlier flag-on dump removes it."""
     _steps, _work, pq_on = stoch_horizon
@@ -220,7 +220,7 @@ def test_flag_off_has_no_dump_and_clears_stale(stoch_horizon, stoch_two_period_d
     shutil.copytree(pq_on, out / "output_parquet" / "stoch")
     assert (out / "output_parquet" / "stoch" / "horizon").is_dir()
     work = out / "work"
-    steps = _run(stoch_two_period_db_url, "stoch", work)
+    steps = _run(fixture_db("stoch_two_period"), "stoch", work)
     assert not (work / "output_raw" / "horizon").exists()
     pq = _write_outputs(steps, work, "stoch", out)
     assert not (pq / "horizon").exists()

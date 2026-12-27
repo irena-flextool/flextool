@@ -8,9 +8,7 @@ per day.  The liquefiers and pipes (between daily nodes only) have one
 flow per day, written at every hour; the electrolysers (hourly ->
 daily) have hourly flows.
 
-The fixture is built fresh per pytest session from
-``tests/fixtures/lh2_three_region.json`` (no .sqlite is checked into the
-repo).  The integration tests are intentionally lightweight — they assert
+The database is the ``lh2`` one of ``tests/conftest.py``.  The integration tests are intentionally lightweight — they assert
 solve success, lock the objective against a golden and spot-check the
 written outputs.  The coarse-group rows themselves are tested in
 ``tests/engine/test_coarse_groups.py``.
@@ -23,8 +21,6 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-
-from tests.db_utils import new_db
 
 TEST_DIR = Path(__file__).parent
 EXPECTED_DIR = TEST_DIR / "expected"
@@ -61,18 +57,6 @@ HOURLY_TWIN_OBJECTIVE = 5_855_731_058.77
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def lh2_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Build the LH2 fixture once per session and return the sqlite URL.
-
-    Mirrors the ``tests.json → tests.sqlite`` pattern from
-    ``tests/conftest.py``: the JSON fixture is the committed source of
-    truth, and ``json_to_db`` materialises a fresh SQLite for each
-    pytest session (no stale state from previous runs).
-    """
-    return new_db(tmp_path_factory.mktemp("lh2_db") / "lh2_three_region.sqlite", FIXTURES_DIR / "lh2_three_region.json")
 
 
 @pytest.fixture(scope="session")
