@@ -21,7 +21,8 @@ def test_csv_reload_keeps_text_labels(tmp_path_factory, test_solver_config_dir) 
     (work / "f.json").write_text(json.dumps(_data("annual", "lbl_reload", _ladder(["01", "02", "03"], ANN_TIERS))))
     url = json_to_db(work / "f.json", work / "f.sqlite")
     migrate_database(url)
-    run = run_scenario(url, "lbl_reload", work / "work_lbl_reload", solver_config_dir=test_solver_config_dir)
+    run = run_scenario(url, "lbl_reload", work / "work_lbl_reload", solver_config_dir=test_solver_config_dir,
+                       results=True)
     dump = work / "dump"
     run.last_flex_data.dump_csvs(dump, include_heavy=True)
     assert copy_runner_meta(run.work_folder, dump) > 0

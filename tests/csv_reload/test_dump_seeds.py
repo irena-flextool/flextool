@@ -155,7 +155,7 @@ def run_of(tmp_path_factory, scenario_run, test_solver_config_dir):
             url = json_to_db(root / "db.json", root / "db.sqlite")
             migrate_database(url)
             cache[scenario] = run_scenario(url, scenario, root / f"work_{scenario}",
-                                           solver_config_dir=test_solver_config_dir)
+                                           solver_config_dir=test_solver_config_dir, results=True)
         return cache[scenario]
 
     return factory
