@@ -54,7 +54,7 @@ jobs:
       os: ubuntu-latest
       python: "3.14"
       shards: "[1, 2, 3, 4, 5, 6]"
-      markers: "not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not release_only and not axis_enums and not commercial_shim"
 
   linux-older-python:
     needs: gate
@@ -65,7 +65,7 @@ jobs:
       os: ubuntu-latest
       python: "3.13"
       shards: "[1, 2, 3, 4]"
-      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
 
   windows:
     needs: gate
@@ -76,7 +76,7 @@ jobs:
       os: windows-latest
       python: "3.14"
       shards: "[1, 2, 3]"
-      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
       options: --platform-set
 
   macos:
@@ -88,7 +88,7 @@ jobs:
       os: macos-15
       python: "3.14"
       shards: "[1, 2]"
-      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
       options: --platform-set
 
   tier:
@@ -100,7 +100,7 @@ jobs:
       os: ubuntu-latest
       python: "3.14"
       shards: "[1]"
-      markers: "nightly_heavy and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "nightly_heavy and not release_only and not axis_enums and not commercial_shim"
 
   issue:
     # Opens or updates one GitHub issue when a job of the run failed, and closes it after a clean run.  Runs on `main`

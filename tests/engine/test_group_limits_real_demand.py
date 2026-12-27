@@ -8,8 +8,8 @@ device: it adds demand to the node balance only.  The group rows measure the gro
     capacityMargin        … ≥ capacity_margin − Σ_n inflow_real[n,d,t] / Δt[d,t] − …
 
 so a model with a margin has the same group rows as the model without it, and a different node balance.
-Checked in a single invest solve, a nested invest + dispatch chain, a stochastic invest solve and after a
-``--csv-dump`` dump (the reload is in ``tests/csv_reload/``).  Every database is a JSON fixture plus an override
+Checked in a single invest solve, a nested invest + dispatch chain, a stochastic invest solve and in a
+``--csv-dump`` dump.  Every database is a JSON fixture plus an override
 alternative.
 """
 from __future__ import annotations
@@ -188,12 +188,12 @@ def test_stochastic_invest_group_rows(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# --csv-dump reload
+# --csv-dump
 
 
 def test_csv_dump_writes_real_demand(tmp_path_factory) -> None:
     """With a margin, ``dump_csvs`` of the solved FlexData writes ``pdtNodeInflow_unmargined.csv``, holding the
-    real inflow.  The reload half is ``tests/csv_reload/test_group_limits_real_demand.py`` (c24 S1-8)."""
+    real inflow."""
     import polars as pl
 
     from flextool.engine import run_chain_from_db

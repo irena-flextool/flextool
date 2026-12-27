@@ -8,9 +8,7 @@ returns ``None`` independently, so a single source-only / sink-only /
 process-only fixture suffices to verify the disjoint-routing contract.  The
 four ``pssdt_varCost_*`` index sets and ``p_pssdt_varCost`` are not seeded by
 the loader: the DB overlay builds them (``_direct.apply_varcost_params``,
-``tests/engine/test_varcost_index_sets.py``), and a reader-less CSV reload
-seeds them in ``flextool.engine._csv_reload._field_seeds``; the A8 checks of
-those reads are with the reload hook (``tests/csv_reload/test_dump_seeds.py``).
+``tests/engine/test_varcost_index_sets.py``).
 
 A.9 covers ``flextool.engine.preprocess.flex_data._load_co2._load_co2_cap`` — the loader
 behind the per-period CO2-cap constraint family.  Tests focus on the

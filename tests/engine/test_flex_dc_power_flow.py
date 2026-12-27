@@ -96,12 +96,9 @@ def test_hvdc_link_with_startup_method_outside_dc_power_flow(tmp_path_factory, c
     assert "dc_power_flow_with_angles groups" not in capsys.readouterr().out
 
 
-def test_dc_power_flow_sets_survive_a_dump_reload(tmp_path_factory):
-    """The dump of a DC power-flow run reloads to the same DC power-flow sets.
-
-    Before, the dump wrote ``connection_dc_power_flow.csv`` with a ``connection`` column while the loader reads
-    ``process`` (the column derive_dc_power_flow writes), so the reload failed.
-    """
+def test_the_dump_holds_the_dc_power_flow_sets(tmp_path_factory):
+    """The dump of a DC power-flow run holds its DC power-flow sets, with the column names of the run's own tables
+    (``process`` in ``connection_dc_power_flow.csv``, which derive_dc_power_flow writes)."""
     from flextool.engine.model import _dc_power_flow
     from tests._support.provider import provider_from_csv_dirs
     from tests.engine._unit_db import make_db
@@ -111,8 +108,8 @@ def test_dc_power_flow_sets_survive_a_dump_reload(tmp_path_factory):
     fd = _run_one(tmp_path_factory, url, scen).flex_data
     dump = fd.dump_csvs(tmp_path_factory.mktemp("case14_dump") / "dump")
     provider = provider_from_csv_dirs(dump / "input", dump / "solve_data")
-    reloaded = _dc_power_flow.load_data(dump / "input", provider=provider)
+    dumped = _dc_power_flow.load_data(dump / "input", provider=provider)
     for field, col in (("node_dc_power_flow", "n"), ("connection_dc_power_flow", "p"),
                        ("node_reference_angle", "n")):
-        assert _names(reloaded[field], col) == _names(getattr(fd, field), col), field
+        assert _names(dumped[field], col) == _names(getattr(fd, field), col), field
     assert len(_names(fd.connection_dc_power_flow, "p")) == 20

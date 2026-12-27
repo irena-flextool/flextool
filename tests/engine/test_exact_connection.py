@@ -133,9 +133,7 @@ def test_exact_with_online(tmp_path_factory) -> None:
 
 
 def test_process_exact_dump_writes_csv(tmp_path_factory) -> None:
-    """Critique 8f, writer half: the solved FlexData has process_exact = {ll}, and dump_csvs writes it to
-    solve_data/process_exact.csv.  The CSV reload half is ``tests/csv_reload/test_exact_connection.py``
-    (c24 S1-8)."""
+    """The solved FlexData has process_exact = {ll}, and dump_csvs writes it to solve_data/process_exact.csv."""
     from flextool.engine import run_chain_from_db
 
     url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exclusive_mip"), base_chain=LL)

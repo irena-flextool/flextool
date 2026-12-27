@@ -6,7 +6,7 @@ check the switch itself on a chain of solves (``test_axis_enums_env_switch.py``)
 out of the normal suite and run in the nightly, non-gating ``enum-mode`` job of ``.github/workflows/ci.yml``.
 
 Every test collected under this folder gets the ``axis_enums`` marker.  The default ``addopts``
-(``-m "not csv_reload and not axis_enums"``) deselects them.  A command-line ``-m`` replaces the addopts one
+(``-m "... not axis_enums ..."``) deselects them.  A command-line ``-m`` replaces the addopts one
 (CI's ``-m smoke`` and the shards' ``-m``), so they are also skipped unless the ``-m`` expression names ``axis_enums``.
 """
 from __future__ import annotations

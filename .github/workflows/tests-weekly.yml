@@ -44,7 +44,7 @@ jobs:
       os: windows-latest
       python: "3.14"
       shards: "[1, 2, 3, 4]"
-      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
 
   macos:
     needs: gate
@@ -55,7 +55,7 @@ jobs:
       os: macos-15
       python: "3.14"
       shards: "[1, 2, 3, 4]"
-      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"
 
   issue:
     # Opens or updates one GitHub issue when a job of the run failed, and closes it after a clean run.  Runs on `main`

@@ -27,7 +27,7 @@ Hard rules:
   CLI wrapper in :mod:`flextool.cli.cmd_run_flextool`, not by
   ``run_chain_from_db`` itself.
 * A provider snapshot carries the objective scale the solve was built with
-  (one row), so an offline reload does not need it passed separately.
+  (one row).
 * A ``decomposition=benders`` solve dumps its (undecomposed) inputs the same
   way, and its provider carries the scale the Benders master and regions
   were built with.
@@ -122,8 +122,8 @@ class TestCsvDumpRoundTrip:
 
         assert dump_calls, "csv_dump=True never called dump_csvs (the flag did not reach the per-sub-solve gate)"
         assert set(dump_calls) == {workdir}
-        # Written only by ``dump_csvs``.
-        assert (workdir / "input" / "p_entity_unitsize.csv").is_file()
+        # In this run only ``dump_csvs`` writes it.
+        assert (workdir / "solve_data" / "steps_in_use.csv").is_file()
         stamp = read_dump_stamp(workdir)
         assert stamp is not None and "dump_csvs" in stamp["writers"], stamp
         solve_data_csvs = _csv_files_under(workdir / "solve_data")
@@ -145,7 +145,7 @@ class TestCsvDumpRoundTrip:
         steps = _run(small_db_url, "coal", workdir)
         assert next(reversed(list(steps.values()))).optimal
         assert dump_calls == []
-        assert not (workdir / "input" / "p_entity_unitsize.csv").exists()
+        assert not (workdir / "solve_data" / "steps_in_use.csv").exists()
         assert read_dump_stamp(workdir) is None
 
     def test_csv_dump_keeps_the_lp(
@@ -228,7 +228,7 @@ class TestCsvDumpRoundTrip:
         assert len(built_scales) == 1, built_scales
 
         assert dump_calls == [workdir], "the Benders solve did not run the per-sub-solve dump_csvs"
-        assert (workdir / "input" / "p_entity_unitsize.csv").is_file()
+        assert (workdir / "solve_data" / "steps_in_use.csv").is_file()
         stamp = read_dump_stamp(workdir)
         assert stamp is not None and "dump_csvs" in stamp["writers"], stamp
         failed = [r.getMessage() for r in caplog.records if "dump_csvs failed" in r.getMessage()]

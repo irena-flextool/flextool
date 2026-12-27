@@ -265,8 +265,7 @@ def one_variable_efficiency_ignored(source: "InputSource", classified: pl.DataFr
 
 def _one_variable_slope_in_provider(provider, ignored: set[str]) -> None:
     """The provider's ``solve_data/pdtProcess_slope`` (the emit seed, raw efficiency) gets slope 1 on *ignored*
-    too, so a CSV reload of the run's provider snapshot (or of a light ``dump_csvs`` that takes the slope from it)
-    has the slope of the solved model."""
+    too, so the run's CSV dump shows the slope of the solved model."""
     if provider is None:
         return
     key = "solve_data/pdtProcess_slope"

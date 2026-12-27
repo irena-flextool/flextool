@@ -16,14 +16,9 @@ clone of a finished run's provider, never into CSV files:
 * :func:`drop_frame` removes a key (the provider form of "the file is
   missing").
 
-A key the DB path re-derives on every load ignores its overlay; a test
-on such a key checks a reload-only seed and belongs in
-``tests/csv_reload/``.  Every overlay test therefore also asserts that
-its overlay is consumed (the loaded value differs from the un-overlaid
-load).
-
-The reload-only loader tests and their fixtures (``tiny_workdir``,
-``write_csv``) are in ``tests/csv_reload/``.
+A key the DB path re-derives on every load ignores its overlay.  Every
+overlay test therefore also asserts that its overlay is consumed (the
+loaded value differs from the un-overlaid load).
 """
 from __future__ import annotations
 

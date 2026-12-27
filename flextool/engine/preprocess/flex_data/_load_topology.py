@@ -8,7 +8,6 @@ import polars as pl
 from polar_high import Param
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from flextool.engine.input._input_source import InputSource
 
 from flextool.engine.input._axis_enums import cast_dim, get_global_axis_enums, rename_to_axis
@@ -190,9 +189,8 @@ def _load_inflow_unmargined(sd: Path, *, provider=None) -> "Param | None":
 # Process-topology helpers (skipped if no processes)
 
 def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
-                            *, source: "InputSource | None" = None,
-                            provider: "object | None" = None,
-                            dump_topology: "Callable[[Path, object], dict | None] | None" = None):
+                            *, source: "InputSource",
+                            provider: "object | None" = None):
     # ``process_source_sink_canonical`` produces flextool's
     # preprocessing-side collapsed shape directly from Spine (DIRECT methods
     # cross-joined; INDIRECT methods kept as 2-arc form; 2way reverse arcs
@@ -204,67 +202,53 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                                        "unitsize","slope","commodity_price",
                                        "pss_source_canonical","pss_sink_canonical")}
 
-    # Without a DB reader the topology comes only from ``dump_topology``, which only
-    # ``flextool.engine._csv_reload`` passes (built from its seeded provider): ``None`` means "no processes",
-    # otherwise a dict with the five frames below.
-    if source is None:
-        if dump_topology is None:
-            from flextool.engine.input._solve_state import FlexToolConfigError
-            raise FlexToolConfigError("process topology needs the DB reader")
-        parts = dump_topology(sd, provider)
-        if parts is None:
-            return empty_return
-        pss, pss_eff, pss_noEff = parts["pss"], parts["pss_eff"], parts["pss_noEff"]
-        pss_source_canonical = parts["pss_source_canonical"]
-        pss_sink_canonical = parts["pss_sink_canonical"]
-    else:
-        from flextool.engine.preprocess.params._projection import process_source_sink_canonical, _try_entities
-        canonical = process_source_sink_canonical(source)
-        if canonical.height == 0:
-            return empty_return
-        pss = (canonical.select("p", "source", "sink")
-                          .unique()
-                          .sort("p", "source", "sink"))
-        pss_eff = (canonical
-            .filter(pl.col("method") == "eff")
-            .select("p", "source", "sink").unique()
-            .sort("p", "source", "sink"))
-        pss_noEff = (canonical
-            .filter(pl.col("method") == "noEff")
-            .select("p", "source", "sink").unique()
-            .sort("p", "source", "sink"))
+    from flextool.engine.preprocess.params._projection import process_source_sink_canonical, _try_entities
+    canonical = process_source_sink_canonical(source)
+    if canonical.height == 0:
+        return empty_return
+    pss = (canonical.select("p", "source", "sink")
+                      .unique()
+                      .sort("p", "source", "sink"))
+    pss_eff = (canonical
+        .filter(pl.col("method") == "eff")
+        .select("p", "source", "sink").unique()
+        .sort("p", "source", "sink"))
+    pss_noEff = (canonical
+        .filter(pl.col("method") == "noEff")
+        .select("p", "source", "sink").unique()
+        .sort("p", "source", "sink"))
 
-        # Canonical source/sink per process from the original entity tables:
-        # unit__inputNode → (p, source), unit__outputNode → (p, sink),
-        # connection__node__node → (p, source=node_1) and (p, sink=node_2).
-        src_parts: list[pl.DataFrame] = []
-        snk_parts: list[pl.DataFrame] = []
-        _uin = _try_entities(source, "unit__inputNode")
-        if _uin is not None and _uin.height > 0:
-            src_parts.append(
-                _uin.pipe(rename_to_axis, {"unit": "p", "node": "source"})
-                    .select("p", "source"))
-        _uout = _try_entities(source, "unit__outputNode")
-        if _uout is not None and _uout.height > 0:
-            snk_parts.append(
-                _uout.pipe(rename_to_axis, {"unit": "p", "node": "sink"})
-                     .select("p", "sink"))
-        _cnn = _try_entities(source, "connection__node__node")
-        if _cnn is not None and _cnn.height > 0:
-            src_parts.append(
-                _cnn.pipe(rename_to_axis,
-                          {"connection": "p", "node_1": "source"})
-                    .select("p", "source"))
-            snk_parts.append(
-                _cnn.pipe(rename_to_axis,
-                          {"connection": "p", "node_2": "sink"})
-                    .select("p", "sink"))
-        pss_source_canonical = (
-            pl.concat(src_parts).unique().sort("p", "source") if src_parts else None
-        )
-        pss_sink_canonical = (
-            pl.concat(snk_parts).unique().sort("p", "sink") if snk_parts else None
-        )
+    # Canonical source/sink per process from the original entity tables:
+    # unit__inputNode → (p, source), unit__outputNode → (p, sink),
+    # connection__node__node → (p, source=node_1) and (p, sink=node_2).
+    src_parts: list[pl.DataFrame] = []
+    snk_parts: list[pl.DataFrame] = []
+    _uin = _try_entities(source, "unit__inputNode")
+    if _uin is not None and _uin.height > 0:
+        src_parts.append(
+            _uin.pipe(rename_to_axis, {"unit": "p", "node": "source"})
+                .select("p", "source"))
+    _uout = _try_entities(source, "unit__outputNode")
+    if _uout is not None and _uout.height > 0:
+        snk_parts.append(
+            _uout.pipe(rename_to_axis, {"unit": "p", "node": "sink"})
+                 .select("p", "sink"))
+    _cnn = _try_entities(source, "connection__node__node")
+    if _cnn is not None and _cnn.height > 0:
+        src_parts.append(
+            _cnn.pipe(rename_to_axis,
+                      {"connection": "p", "node_1": "source"})
+                .select("p", "source"))
+        snk_parts.append(
+            _cnn.pipe(rename_to_axis,
+                      {"connection": "p", "node_2": "sink"})
+                .select("p", "sink"))
+    pss_source_canonical = (
+        pl.concat(src_parts).unique().sort("p", "source") if src_parts else None
+    )
+    pss_sink_canonical = (
+        pl.concat(snk_parts).unique().sort("p", "sink") if snk_parts else None
+    )
 
     # ``n`` derives from sink/source which are entity-union (``e``)
     # axis values — they may carry node OR process tokens (indirect

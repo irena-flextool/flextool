@@ -257,22 +257,11 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 | `nightly_heavy` | The nightly tier: at night on the latest Linux only (see "What CI runs, and when") |
 | `platform`      | The platform list: a test of `tests/engine` or `tests/model` that Windows and macOS run on a pull request too |
 | `dev_tools`     | Static guards of the repository and tests of the developer tools: on the latest Linux only |
-| `csv_reload`    | CSV reload contract tests in `tests/csv_reload/` — opt-in     |
 | `release_only`  | Fringe, expensive tests run locally at each minor release — opt-in |
 | `gui`           | Opens a real Tk window — opt-in with `--run-gui` (see "GUI tests" below) |
 
 The `smoke` marker is attached automatically to scenarios in
 `scenarios.yaml` that set `smoke: true`.
-
-`csv_reload` is attached by `tests/csv_reload/conftest.py` to every test
-in that folder: tests that load a CSV work folder (a provider snapshot, a
-`dump_csvs` tree, hand-written CSVs) with the unsupported
-`flextool.engine._csv_reload.load_from_dump` (a provider seeded from the
-folder's CSVs), which production never does: `load_flextool` needs the
-sub-solve's provider and a DB reader, and never reads the work folder. The default `addopts` (`-m 'not csv_reload'`)
-deselects them, and because a command-line `-m` replaces that one, the
-conftest also skips them unless the `-m` expression names `csv_reload`.
-Run them with `pytest -m csv_reload tests/csv_reload/`.
 
 `release_only` marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
 rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
@@ -311,7 +300,7 @@ modules, balanced by the seconds in `tests/ci_durations.json`, which `tools/ci_d
 | Every Saturday | `tests-weekly.yml` | Windows 3.14, macOS 3.14 | 4, 4 | all but the nightly tier and `dev_tools` |
 | 1st and 15th of the month | `tests-old-python.yml` | Linux 3.11, 3.12 | 4, 4 | all but the nightly tier and `dev_tools` |
 
-- *All* leaves out the opt-in groups `release_only`, `csv_reload`, `commercial_shim` and `axis_enums` (the last has its
+- *All* leaves out the opt-in groups `release_only`, `commercial_shim` and `axis_enums` (the last has its
   own nightly job, `enum-mode` in `ci.yml`). The `gui` tests run in the `gui-tests` job of `ci.yml`.
 - *The platform set* (`--platform-set`) is every folder but `tests/engine` and `tests/model`, and of those two the tests
   marked `platform`; without the nightly tier and `dev_tools`. The scenario goldens are in it. What only a test of the

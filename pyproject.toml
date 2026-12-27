@@ -275,16 +275,13 @@ pythonpath = ["."]
 # in a file on ONE worker, so an expensive module-scoped fixture or run cache is
 # built once instead of being rebuilt on each worker that happens to receive one
 # of the module's tests.
-# ``-m "not csv_reload"`` deselects the opt-in CSV reload contract tests
-# (``tests/csv_reload/``; run them with ``pytest -m csv_reload tests/csv_reload/``).
-# A command-line ``-m`` replaces this one, so ``tests/csv_reload/conftest.py``
-# also skips them unless the ``-m`` expression names ``csv_reload``.
-# ``not axis_enums`` likewise deselects the opt-in axis-Enum mode LP parity run
-# (``tests/engine/axis_enums/``; ``pytest -m axis_enums tests/engine/axis_enums -n 8``),
-# skipped by ``tests/engine/axis_enums/conftest.py`` unless ``-m`` names ``axis_enums``.
+# ``-m "not axis_enums"`` deselects the opt-in axis-Enum mode LP parity run
+# (``tests/engine/axis_enums/``; ``pytest -m axis_enums tests/engine/axis_enums -n 8``).
+# A command-line ``-m`` replaces this one, so ``tests/engine/axis_enums/conftest.py``
+# also skips them unless the ``-m`` expression names ``axis_enums``.
 # ``not commercial_shim`` deselects the opt-in commercial-solver shim checks (``tests/engine/commercial_shim/``;
 # ``pytest -m commercial_shim tests/engine/commercial_shim -n 0``; they need the solvers' Python packages).
-addopts = "--import-mode=importlib -n auto --dist loadfile -m 'not csv_reload and not axis_enums and not commercial_shim and not release_only'"
+addopts = "--import-mode=importlib -n auto --dist loadfile -m 'not axis_enums and not commercial_shim and not release_only'"
 markers = [
     "nightly_heavy: the nightly tier: CI runs them at night on the latest Linux only, never on a pull request. Local runs include them",
     "platform: the platform list: a test of tests/engine or tests/model that Windows and macOS run on a pull request too (they run all of the other folders); see --platform-set",
@@ -293,7 +290,6 @@ markers = [
     "solver: marks tests that invoke a real solver (5-60s each); deselect with '-m \"not solver\"'",
     "smoke: fast Layer-1 scenarios for the per-commit gate",
     "gui: opens a real interactive Tk window; opt-in via --run-gui (deselected by default)",
-    "csv_reload: CSV reload contract tests in tests/csv_reload/; opt-in via -m csv_reload (deselected by default)",
     "axis_enums: axis-Enum mode LP parity run (tests/engine/axis_enums/); opt-in via -m axis_enums",
     "commercial_shim: item 230 against the commercial solvers' Python packages through CLI shims (tests/engine/commercial_shim/); opt-in via -m commercial_shim",
 ]

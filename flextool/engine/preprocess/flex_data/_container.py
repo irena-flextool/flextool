@@ -270,7 +270,7 @@ class FlexData:
     nd_invest_set: pl.DataFrame | None = None        # (n, d) — node-side
     nd_divest_set: pl.DataFrame | None = None        # (n, d)
     # The cohort table (preprocess/params/_cohorts.py; apply_derived_c / apply_synthetic_invest_sets, None in a
-    # solve without investment or retirement; the edd_invest seed of a reload without the investment walk):
+    # solve without investment or retirement; the edd_invest seed until the investment walk replaces it):
     # one row per block of capacity (the existing capacity of an entity, each investment decision) with its start
     # of operation and end of life; the periods each cohort is in service; (d_retire, d) the periods a retirement
     # decided in d_retire counts in.  The model's capacity in service is built from them (model/_capacity.py).
@@ -935,11 +935,9 @@ class FlexData:
         """Materialise this FlexData to flextool's CSV layout under ``workdir``.
 
         See :mod:`flextool.engine.output._dump_csvs` for the full mapping.
-        The dump is for inspection.  Reloading it is unsupported and lives
-        in ``flextool.engine._csv_reload`` (``copy_runner_meta`` +
-        ``load_from_dump``).
+        The dump is for inspection: nothing reads it back.
 
-        ``include_heavy`` (default ``None``) controls whether the seven
+        ``include_heavy`` (default ``None``) controls whether the eight
         gigabyte-scale CSVs (``p_flow_max.csv`` and friends) are
         written.  ``None`` honours the ``FLEXTOOL_DUMP_CSVS`` env var
         (off by default); pass ``True`` to force-write them.

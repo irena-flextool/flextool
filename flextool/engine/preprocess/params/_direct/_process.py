@@ -374,8 +374,7 @@ def apply_varcost_params(flex_data: object) -> None:
     process__source`` / ``(p, k) ∈ process__sink`` gates of the emit follow from the joins (the per-side
     Params are keyed by the unit's own arcs).  :func:`apply_direct_params_b` calls it right after it writes
     the three per-side Params (later steps there write none of the five fields), so on registered solves and
-    synthetic sub-solves alike; the loader seeds none of the five, and a reader-less CSV reload calls it on
-    the emit seeds of the per-side Params (``_csv_reload._field_seeds``).  Every set is an eager frame
+    synthetic sub-solves alike; the loader seeds none of the five.  Every set is an eager frame
     ``[p, source, sink, d, t]`` sorted by its columns, ``p_pssdt_varCost`` an eager Param sorted the same way;
     an empty result is None (the objective term is skipped).  First the cost of the one-variable connections is
     dropped (:func:`drop_one_variable_connection_cost`).

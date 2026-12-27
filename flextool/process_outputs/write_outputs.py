@@ -83,7 +83,6 @@ from flextool.process_outputs.drop_levels import in_period_order
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
     read_parameters_static,
-    warn_if_run_fields_missing,
 )
 from flextool.process_outputs.read_sets import read_sets_static
 from flextool.process_outputs.read_variables import read_variables
@@ -399,8 +398,6 @@ def _read_outputs(
     # post-hack; prior steps' flex_data/solution are nulled on the default
     # flow).  The last step's ``flex_data`` / ``solution`` supply the static
     # (solve-invariant) attrs + the per-attr shape template.
-    # A CSV-dump reload carries no run-level fields of the reported costs: say so (once per output write).
-    warn_if_run_fields_missing([flex_data])
     if (
         flex_data is not None
         and solution is not None

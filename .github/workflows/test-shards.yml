@@ -28,7 +28,7 @@ on:
       markers:
         description: >-
           pytest's -m expression.  It replaces the one of the addopts, so it names the opt-in groups (release_only,
-          csv_reload, axis_enums, commercial_shim) too
+          axis_enums, commercial_shim) too
         type: string
         required: true
       options:

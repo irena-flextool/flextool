@@ -16,10 +16,6 @@ Production-path tests (provider clone + DB reader, ``load_scenario``):
   directly with a stub source returning ``startup_cost=0`` and the
   ``coal_min_load`` provider (the ``filter(value != 0)`` branch is
   reachable only with a source).
-
-The reload-only online tests and the all-empty / ramp-speed parts of the
-ramp blank-path test (the DB re-derives those sets on every load) are in
-``tests/csv_reload/test_a04_a05_online_ramp.py`` (c24 S1-8).
 """
 from __future__ import annotations
 

@@ -163,8 +163,8 @@ def test_a_ring_cannot_circulate_energy(tmp_path_factory, efficiency: float) -> 
 
 def test_results_match_the_objective(tmp_path_factory) -> None:
     """Efficiency 0.5 between lw (MWh) and le (t) and cost 5: the reported connection cost is 0, the flow results
-    are the signed flow at le and twice it at lw, the balance results of lw add up to 0, and the varCost frame a
-    CSV reload reads has no row of ll (the cost is not charged again)."""
+    are the signed flow at le and twice it at lw, the balance results of lw add up to 0, and the varCost frame
+    of the CSV dump has no row of ll (the cost is not used)."""
     import pandas as pd
 
     from flextool.engine import run_chain_from_db

@@ -213,13 +213,7 @@ def boundary_runs(tmp_path_factory) -> dict:
     out = {}
     for warm in (True, False):
         wf = tmp_path_factory.mktemp(f"co2roll_boundary_w{int(warm)}")
-        # The cold run also writes the CSV dump (no effect on the LP) and a snapshot (``csv_workdir``), so a
-        # roll can be reloaded from disk (tests/csv_reload/test_co2_max_annual_rolling.py).
-        out[warm] = run_chain_from_db(url, scen, warm=warm, keep_solutions=True, work_folder=wf,
-                                      csv_dump=not warm)
-        if not warm:
-            out["csv_workdir"] = wf
-            next(reversed(list(out[warm].values()))).flex_data_provider.snapshot_processed_inputs(wf)
+        out[warm] = run_chain_from_db(url, scen, warm=warm, keep_solutions=True, work_folder=wf)
     assert list(out[True]) == list(out[False]) == [_roll(i) for i in range(16)]
     return out
 

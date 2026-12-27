@@ -262,10 +262,8 @@ pre-computed sets come from the sub-solve's `FlexDataProvider`, the
 parameters the override chain owns from the reader. The loader is
 provider-only: it never reads `input/` or `solve_data/` on disk, so a dump
 or stale CSVs in a reused work folder cannot change a run (Rule 4 of
-`tests/engine/test_meta_provider_invariants.py`). Only the unsupported
-`flextool.engine._csv_reload.load_from_dump` loads from CSVs (it seeds a
-provider from them first; architecture.md
-[CSV dump](architecture.md#csv-dump-supported-and-csv-reload-unsupported)).
+`tests/engine/test_meta_provider_invariants.py`; architecture.md
+[CSV dump](architecture.md#csv-dump)).
 
 ## LP build: `model/core/` and the feature modules
 
@@ -907,8 +905,7 @@ Known gaps (not exercised, or not Enum, in this mode):
   come out as `Categorical` instead of `String`; a manual `base` check
   found the output values equal to the Utf8 run's.
 - Providers built without a vocabulary stay Utf8 even with the switch
-  on: the staged input loader (`engine/input/_db_loader.py`), the CSV reload
-  (`engine/_csv_reload/load.py`), and the sub-solve provider that
+  on: the staged input loader (`engine/input/_db_loader.py`), and the sub-solve provider that
   `_run_model.native_run_model` builds when the run state carries none.
 - Engine Benders inherits the vocabulary through `FlexData`
   (`_region_filter.split` widens it per region); the lp_snapshot fixture
@@ -1272,8 +1269,7 @@ for inspection; nothing reads them.
 After a solve the `handoff/*` keys keep what that solve **consumed** (the
 translated carriers and the carried end states and totals), so `load_flextool(work_folder,
 provider=<post-solve provider>, db_reader=<the run's reader>)`
-(`tests._support.load.load_scenario`), or the unsupported reload of the
-provider's csv dump (`_csv_reload.load_from_dump`), rebuilds the LP that
+(`tests._support.load.load_scenario`) rebuilds the LP that
 was solved.  The solve's own (**produced**)
 `SolveHandoff` and realized end are written beside them under `produced_handoff/*`
 (`translate_produced_handoff_to_provider`, `translate_end_to_provider(produced=True)`), with the running totals after the solve

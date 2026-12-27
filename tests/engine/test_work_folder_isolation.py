@@ -208,8 +208,9 @@ def test_tests_sqlite_does_not_crash_rolling_separate_dispatch(tmp_path_factory:
 
 
 def test_load_flextool_requires_provider_and_reader(tmp_path) -> None:
-    """No provider: the error points to the CSV reload package; a provider but no reader: it names ``db_reader``."""
-    with pytest.raises(FlexToolConfigError, match=r"FlexDataProvider.*_csv_reload"):
+    """No provider: the error names it and says that a CSV dump is not loaded; a provider but no reader: it names
+    ``db_reader``."""
+    with pytest.raises(FlexToolConfigError, match=r"FlexDataProvider.*not loaded from a CSV dump"):
         load_flextool(tmp_path)
-    with pytest.raises(FlexToolConfigError, match=r"needs db_reader .*_csv_reload"):
+    with pytest.raises(FlexToolConfigError, match=r"needs db_reader \(a SpineDbReader"):
         load_flextool(tmp_path, provider=FlexDataProvider())

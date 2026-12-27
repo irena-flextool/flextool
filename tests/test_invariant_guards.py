@@ -204,7 +204,7 @@ def _own_copies(sources: dict[str, str]) -> dict[str, str]:
 
 def test_no_test_module_has_its_own_copy_of_a_shared_helper():
     found = _own_copies({rel: text for rel, text in _sources("tests").items()
-                         if not rel.startswith(("tests/csv_reload/", "tests/test_invariant_guards.py"))})
+                         if rel != "tests/test_invariant_guards.py"})
     assert not found, f"use the shared helper instead of a copy (docs/dev/testing.md, 'Small databases'): {found}"
 
 

@@ -11,10 +11,7 @@ side-by-side ``diff -r`` against another dump (for example
 ``FlexDataProvider.snapshot_processed_inputs`` of the same solve, or a
 dump from another commit) surfaces the divergence at file granularity.
 
-**Reload.**  The dump is for inspection.  Reloading it is unsupported
-and lives in ``flextool.engine._csv_reload`` (``copy_runner_meta`` +
-``load_from_dump``); its tests are in ``tests/csv_reload/`` (run with
-``pytest -m csv_reload tests/csv_reload/``).
+The dump is for inspection: nothing reads it back.
 
 **Scope.**  The mapping covers every FlexData field that
 ``flextool/input.py`` reads from a single canonical CSV via a
@@ -44,7 +41,7 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import rename_to_axis, schema_dtype
+from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess._dump_stamp import write_dump_stamp
 from flextool.engine.preprocess.params._cohorts import invest_alive
@@ -141,8 +138,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                      {"p": "process", "d": "period", "t": "time"}),
     "p_slope": ("solve_data", "pdtProcess_slope.csv",
                 {"p": "process", "d": "period", "t": "time"}),
-    # piecewise_linear units with two or more lines (params/_piecewise.py); a reload without a database refuses
-    # piecewise_linear units (_csv_reload/_field_seeds.py), so these are dumped for inspection.
+    # piecewise_linear units with two or more lines (params/_piecewise.py).
     "process_piecewise": ("solve_data", "process_piecewise.csv", {"p": "process"}),
     "process_piecewise_needs_online": ("solve_data", "process_piecewise_needs_online.csv", {"p": "process"}),
     "process_piecewise_remap": ("solve_data", "process_piecewise_remap.csv", {"p": "process"}),
@@ -215,13 +211,13 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                                 {"p": "process"}),
     "process_minload": ("solve_data", "process_minload.csv", {"p": "process"}),
     "process_exact": ("solve_data", "process_exact.csv", {"p": "process"}),
-    # Start-up input draws (startup_input_method): reloaded by flex_data._load_co2._load_startup_inputs.
     # ─── Delayed units: the time shift and the inflow realized before the solve (_derived._delay) ─────────
     "dtt__delay_duration": ("solve_data", "dtt__delay_duration.csv",
                             {"d_source": "period_source", "t_source": "time_source", "d": "period",
                              "t_sink": "time_sink", "td": "delay_duration", "share": "share"}),
     "p_delay_history_input": ("solve_data", "delay_history_input.csv",
                               {"p": "process", "d": "period", "t": "time", "value": "value"}),
+    # Start-up input draws (startup_input_method; flex_data._load_co2._load_startup_inputs).
     "p_startup_energy": ("solve_data", "process_node_startup_energy.csv",
                          {"p": "process", "n": "node", "d": "period", "value": "value"}),
     # ─── Storage ──────────────────────────────────────────────────────
@@ -358,10 +354,6 @@ def dump_csvs(data: "FlexData", workdir: Path | str,
     """Materialise ``data`` to ``workdir/input/`` + ``workdir/solve_data/``
     in flextool's CSV layout.
 
-    The dump is for inspection.  Reloading it is unsupported and lives in
-    ``flextool.engine._csv_reload`` (``copy_runner_meta`` +
-    ``load_from_dump``).
-
     Parameters
     ----------
     data : FlexData
@@ -373,9 +365,7 @@ def dump_csvs(data: "FlexData", workdir: Path | str,
         :data:`_HEAVY_CSV_FILES` regardless of the
         ``FLEXTOOL_DUMP_CSVS`` env var.  When ``False``, force-skip
         them.  When ``None`` (default), consult the env var — set to
-        ``"1"`` to enable.  The reload test
-        (``tests/csv_reload/test_dump_csvs_roundtrip.py``) passes
-        ``include_heavy=True`` to dump every field.
+        ``"1"`` to enable.
 
     Returns
     -------
@@ -439,161 +429,9 @@ def dump_csvs(data: "FlexData", workdir: Path | str,
     _write_pd_sliced(data, sd_dir)
     _write_p_input_sliced(data, inp_dir)
 
-    # ─── input/ entity-class set + wide-format unitsize  ────────
-    # ``input/p_entity_unitsize.csv`` (wide-transposed: ``entity,<e1>,<e2>,…``
-    # / ``value,<v1>,<v2>,…``) plus the entity-class set CSVs
-    # ``input/{entity,process_unit,process_connection,node}.csv``
-    # (single-column lists). Item 163 (design_163.md): these are now
-    # write-only ``--csv-dump`` debug output with NO main-code reader —
-    # ``read_highs_solution._writers._entity_class_members`` and every
-    # ``handoff_writers`` helper read the sub-solve's FlexDataProvider /
-    # FlexData, never these files. Kept for manual inspection of a dump and
-    # for parity with the historical slow-path preprocessing output; a grep
-    # across ``flextool/`` finds no reader of either file shape.
-    _write_input_entity_set_csvs(data, inp_dir)
-    _write_input_p_entity_unitsize_wide(data, inp_dir)
-
-    # ─── solve_data/ handoff stub CSVs  ─────────────────────────
-    # ``solve_data/solve__p_entity_pre_existing.csv`` (wide-by-entity,
-    # indexed by (solve, period)). Item 163: ``handoff_writers._load_pre_existing``
-    # is provider-only now (key ``solve_data/p_entity_pre_existing``) — this
-    # file has no main-code reader. Kept, header-only, for dump round-trip
-    # / manual inspection; idempotent — overwrites only when missing.
-    pre_existing_path = sd_dir / "solve__p_entity_pre_existing.csv"
-    if not pre_existing_path.exists():
-        pre_existing_path.write_text("solve,period\n")
-
     # ─── Dump format stamp (``_dump_meta.json``; never raises) ────────
     write_dump_stamp(work, writer="dump_csvs")
     return work
-
-
-def _write_input_entity_set_csvs(data: "FlexData", inp_dir: Path) -> None:
-    """write the four single-column entity-class set CSVs that
-    handoff_writers' ``_load_entity_class_set`` reads.
-
-    ``input/node.csv`` — every row in ``data.nodeBalance`` (column ``n``).
-    ``input/process_unit.csv`` — every row in ``data.process_unit``
-        (column ``p``).  Header-only when the field is None / empty.
-    ``input/process_connection.csv`` — every process in
-        ``data.process_source_sink`` whose ``p`` is NOT in
-        ``data.process_unit``.  Header-only when no connection processes
-        exist (the common case for unit-only fixtures).
-    ``input/entity.csv`` — union of nodes + processes.
-
-    All four files MUST exist for handoff_writers to walk them; an
-    empty (header-only) file is fine.
-    """
-    # node.csv
-    nb = _frame_of(data.nodeBalance) if data.nodeBalance is not None else None
-    if nb is not None:
-        node_lf = nb.pipe(rename_to_axis, {"n": "node"}).select("node")
-    else:
-        _enums = getattr(data, "_axis_enums", None)
-        node_lf = pl.DataFrame({"node": []},
-                                schema={"node": schema_dtype(_enums, "node")})
-    node_lf.write_csv(inp_dir / "node.csv")
-
-    # process_unit.csv
-    pu = _frame_of(data.process_unit) if data.process_unit is not None else None
-    if pu is not None:
-        pu_out = pu.rename({"p": "process_unit"}).select("process_unit")
-    else:
-        _enums = getattr(data, "_axis_enums", None)
-        pu_out = pl.DataFrame({"process_unit": []},
-                              schema={"process_unit": schema_dtype(_enums, "process_unit")})
-    pu_out.write_csv(inp_dir / "process_unit.csv")
-
-    # process_connection.csv = (every process in pss) - process_unit
-    pss = (
-        _frame_of(data.process_source_sink)
-        if data.process_source_sink is not None
-        else None
-    )
-    pu_set: set[str] = (
-        set(pu["p"].cast(pl.Utf8).to_list()) if pu is not None else set()
-    )
-    if pss is not None and "p" in pss.columns:
-        all_p = set(pss["p"].cast(pl.Utf8).to_list())
-        conn_processes = sorted(all_p - pu_set)
-    else:
-        conn_processes = []
-    pl.DataFrame({"process_connection": conn_processes}).write_csv(
-        inp_dir / "process_connection.csv"
-    )
-
-    # entity.csv = nodes + processes (sorted, unique).
-    nodes = (
-        nb["n"].cast(pl.Utf8).to_list() if nb is not None else []
-    )
-    processes = (
-        list(set(pss["p"].cast(pl.Utf8).to_list())) if pss is not None and "p" in pss.columns else []
-    )
-    entities = sorted(set(nodes) | set(processes))
-    pl.DataFrame(
-        {"entity": entities},
-        schema={"entity": schema_dtype(None, "entity")},
-    ).write_csv(inp_dir / "entity.csv")
-
-
-def _write_input_p_entity_unitsize_wide(data: "FlexData",
-                                         inp_dir: Path) -> None:
-    """write the wide-transposed ``input/p_entity_unitsize.csv``
-    that ``handoff_writers._load_unitsize`` consumes.
-
-    Layout (read with ``pd.read_csv(path, index_col=0)``):
-
-        entity,e1,e2,e3,...
-        value,v1,v2,v3,...
-
-    Source: union of ``data.p_unitsize`` (process unitsize, column ``p``)
-    and ``data.p_state_unitsize`` (node-state unitsize, column ``n``).
-    Entities not present in either Param fall back to 1000.0.
-    """
-    # Build the (entity → value) map.
-    entity_value: dict[str, float] = {}
-    pu_param = data.p_unitsize
-    pu_frame = _frame_of(pu_param) if pu_param is not None else None
-    if pu_frame is not None and "p" in pu_frame.columns and "value" in pu_frame.columns:
-        for row in pu_frame.iter_rows(named=True):
-            entity_value[str(row["p"])] = float(row["value"])
-    psu_param = getattr(data, "p_state_unitsize", None)
-    psu_frame = _frame_of(psu_param) if psu_param is not None else None
-    if psu_frame is not None and "n" in psu_frame.columns and "value" in psu_frame.columns:
-        for row in psu_frame.iter_rows(named=True):
-            entity_value[str(row["n"])] = float(row["value"])
-
-    # Discover the full entity universe so every node / process appears
-    # in the wide CSV — even when the Params didn't carry it.  Default
-    # 1000.0 mirrors flextool's preprocessing default.
-    nb = _frame_of(data.nodeBalance) if data.nodeBalance is not None else None
-    pss = (
-        _frame_of(data.process_source_sink)
-        if data.process_source_sink is not None
-        else None
-    )
-    nodes = (
-        nb["n"].cast(pl.Utf8).to_list() if nb is not None else []
-    )
-    processes = (
-        list(set(pss["p"].cast(pl.Utf8).to_list())) if pss is not None and "p" in pss.columns else []
-    )
-    universe = sorted(set(nodes) | set(processes))
-    rows: list[tuple[str, float]] = [
-        (e, entity_value.get(e, 1000.0)) for e in universe
-    ]
-
-    # Wide-transposed: header row "entity,e1,e2,...", value row "value,v1,v2,...".
-    if not rows:
-        # Header-only file — handoff_writers' _load_unitsize would fail,
-        # but _load_unitsize_map (the forgiving variant) tolerates a
-        # missing 'value' index.  Emit a single-column header so
-        # ``pd.read_csv(... index_col=0)`` returns an empty frame.
-        (inp_dir / "p_entity_unitsize.csv").write_text("entity\nvalue\n")
-        return
-    header = "entity," + ",".join(e for e, _ in rows)
-    values = "value," + ",".join(repr(v) for _, v in rows)
-    (inp_dir / "p_entity_unitsize.csv").write_text(header + "\n" + values + "\n")
 
 
 # ---------------------------------------------------------------------------

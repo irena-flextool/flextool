@@ -47,13 +47,8 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
 
     # Total cost from solver (M CUR).  Iterate solve names in
     # natural-sort order (so ``roll_0, roll_1, ..., roll_10, ...``
-    # not ``roll_1, roll_10, ...``).  ``v.obj.index`` carries the
-    # parquet-concat order, which depends on
-    # ``solve_data/solve__p_entity_pre_existing.csv`` — written as a
-    # header-only stub by the engine cascade for some rolling-solve
-    # paths, leaving the sort key unstable.  Natural-sort here is
-    # the writer-side guard that matches v3.32.0's numeric solve
-    # ordering.
+    # not ``roll_1, roll_10, ...``), whatever order ``v.obj.index``
+    # carries (that of the parquet concat), as v3.32.0 ordered them.
     f.write('\n')
     if investment_only:
         f.write('"Solve","Objective","The Benders upper bound (investment, operation and penalty costs); the run '

@@ -49,4 +49,4 @@ jobs:
       os: ubuntu-latest
       python: ${{ matrix.python }}
       shards: "[1, 2, 3, 4]"
-      markers: "not nightly_heavy and not dev_tools and not release_only and not csv_reload and not axis_enums and not commercial_shim"
+      markers: "not nightly_heavy and not dev_tools and not release_only and not axis_enums and not commercial_shim"

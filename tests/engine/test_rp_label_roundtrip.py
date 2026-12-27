@@ -19,9 +19,7 @@ DB reader, :func:`tests._support.load.load_scenario`) with the axis-Enum
 vocabulary activated (``axis_enums=True``: the sweep is what collided;
 production builds no Enums, c24 design_stage1 F2), and pins that the RP
 labels equal the emitted ones and that the seasonal-closure constraint
-fires with a non-empty index.  The disk-CSV reload and the disk-vs-provider
-agreement check are in ``tests/csv_reload/test_rp_label_roundtrip.py``
-(c24 S1-8).
+fires with a non-empty index.
 """
 from __future__ import annotations
 

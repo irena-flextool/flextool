@@ -54,9 +54,6 @@ The suite and every FlexTool run it starts are single-threaded (`tests/conftest.
 and the CI workflows set `FLEXTOOL_THREADS=1` and `POLARS_MAX_THREADS=1` unless
 they are already set); thread-budget tests set their own environment.
 
-Tests of the unsupported CSV reload are deselected by default; run them with
-`pytest -m csv_reload tests/csv_reload/`.
-
 The experimental axis-Enum LP parity run (`docs/dev/engine.md` "Enum-dtype axis
 convention") is deselected by default; run it with
 `pytest -m axis_enums tests/engine/axis_enums -n 8`.
@@ -104,7 +101,7 @@ one shard, so module-scoped fixtures are built once) and balanced by the
 worker seconds in `tests/ci_durations.json`. The shards partition
 exactly what the same command selects unsharded (`tests/test_ci_shard.py`).
 Reproduce a CI shard locally with e.g.
-`pytest tests/ --shard 2/6 -m "not nightly_heavy and not release_only and not csv_reload and not axis_enums and not commercial_shim"`
+`pytest tests/ --shard 2/6 -m "not nightly_heavy and not release_only and not axis_enums and not commercial_shim"`
 (a command-line `-m` replaces the `addopts` one, so it names the opt-in groups too).
 Only the tool writes that file, from the logs of at least three runs. Do it at a
 release, and when the shard times drift apart:
@@ -398,7 +395,7 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 - [ ] New `add_var` / `add_cstr` / schema parameter is registered in the autoscale registries (`flextool/engine/autoscale/_layer2_types.py`, `_quantity_types.py`); ran the affected tests with `FLEXTOOL_AUTOSCALE_STRICT=1`. A missing entry silently degrades the solve to an un-scaled LP — see [architecture.md "Numerical scaling"](docs/dev/architecture.md#layers-bottom-up).
 - [ ] Any parameter broadcast over `(d,t)` goes through `_param_shapes` (`resolve_param_shape` / `broadcast_to_period_time` / `promote_param_to_dt`), never column-name axis detection — see [architecture.md "Parameter shapes & (d,t) broadcasting"](docs/dev/architecture.md#parameter-shapes-dt-broadcasting).
 - [ ] New / changed tests build their DB from JSON or schema under `tmp_path` (no checked-in `.sqlite` dependency).
-- [ ] The CSV dump writers (`dump_csvs`, `snapshot_processed_inputs`) are supported; `flextool/engine/_csv_reload/` (CSV reload, offline outputs) is not kept in sync — do not update it or its `tests/csv_reload/` unless you need the reload, and never import it from outside the package.
+- [ ] A new `FlexData` field is written by the CSV dump (`flextool/engine/output/_dump_csvs.py`) or says why not (`tests/engine/test_flexdata_field_routes.py`).
 - [ ] A changed `preprocess/emit/` derive has a hand-derived test of the changed branch; a refactor shows a byte-identical `tools/lp_snapshot.py` (see "What a PR Should Contain").
 
 ### Review Process

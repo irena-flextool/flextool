@@ -5,9 +5,7 @@ Production builds every sub-solve's FlexData with one call (``_orchestration/_ca
     load_flextool(work_folder, provider=<the sub-solve's provider>,
                   db_reader=SpineDbReader(db_url, scenario), handoff=<prior solve's SolveHandoff>)
 
-Tests that need "the FlexData of sub-solve X" must make the same call, not reload a CSV dump of the
-provider (the reload path misses the in-memory handoff carry, ``storage_solve_last`` and other
-provider-only state, and builds axis Enums that production never builds).  This module is that call:
+Tests that need "the FlexData of sub-solve X" must make the same call.  This module is that call:
 
 * :func:`run_scenario` runs the cascade once and keeps, per step, the post-solve provider and the
   handoff the step consumed (:class:`ScenarioRun`).

@@ -363,31 +363,15 @@ parquet stash, `_solve_order.txt`, `manifest.json`) and the `solve_data/` handof
 refused rather than followed. The GUI and Spine Toolbox give each job / execution a fresh work folder, so
 this clearing is a no-op there. `ExecutionManager` starts at most one job per output folder ("Run record").
 
-#### CSV dump (supported) and CSV reload (unsupported)
+#### CSV dump
 
 `--csv-dump` / the GUI "Full" debug level, `FlexData.dump_csvs` and
 `FlexDataProvider.snapshot_processed_inputs` write a CSV dump for inspection. Both writers stamp the folder with
-`_dump_meta.json` (`dump_format`, FlexTool version, schema version, git hash; `preprocess/_dump_stamp.py`). The
-writers are supported; nothing in a run reads a dump back. The main loader is provider-only: it never reads `input/` or
+`_dump_meta.json` (`dump_format`, FlexTool version, schema version, git hash; `preprocess/_dump_stamp.py`).
+Nothing reads a dump back. The loader is provider-only: it never reads `input/` or
 `solve_data/` on disk, so a dump or stale CSVs in a reused work folder cannot change a run
-(`test_loader_and_model_have_no_disk_arms` in `tests/engine/test_meta_provider_invariants.py`).
-
-Reloading a model from a dump lives only in `flextool/engine/_csv_reload/`: `load_from_dump(dump_dir, *, db_url=None,
-scenario=None, force=False)`, `copy_runner_meta`, and the offline output writer (`python -m
-flextool.engine._csv_reload.offline_outputs`, outputs from an MPS + solution file). It is **unsupported**: it is not
-kept in sync with the engine, it warns on every call, and it refuses a dump without a stamp or with another dump
-format or schema version unless `force=True`. A reloaded model has no solve-to-solve carry and can differ from the
-solved model. The stamp does not detect leftover CSVs from earlier runs in a reused folder (the CLI work folder
-defaults to the current directory and is never cleaned), so reload only from a folder that holds a single dump. Nothing outside the package imports it (`test_csv_reload_is_a_leaf`), and its tests in
-`tests/csv_reload/` run only with `pytest -m csv_reload`. Do not update the package when you change the engine;
-whoever needs the reload brings it up to date first (and then updates `VERIFIED_FLEXTOOL` / `VERIFIED_SCHEMA` in
-`_csv_reload/_stamp.py`).
-
-The offline output writer replaces the removed `python -m flextool.process_outputs.read_highs_solution` and needs
-`--dump`. It reads the solve's `scale_the_objective` from the dump's `solve_data/scale_the_objective.csv`: the
-sub-solve provider holds the scale its LP was built with, so a provider snapshot (`--csv-dump`, a run's work folder)
-carries it. `--scale` is an optional override (an MPS built at another scale); a missing or header-only file is an
-error, never a silent default.
+(`test_loader_and_model_have_no_disk_arms` in `tests/engine/test_meta_provider_invariants.py`). A new `FlexData` field
+is written by the dump or says why not (`tests/engine/test_flexdata_field_routes.py`).
 
 #### Parameter shapes & `(d,t)` broadcasting
 

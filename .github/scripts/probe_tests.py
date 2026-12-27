@@ -108,7 +108,7 @@ def run_pytest(args: list[str], run_dir: Path, timeout: float) -> tuple[int, flo
     env = {**os.environ, "FLEXTOOL_TEST_SOLVER_OPTION_FILES": str(options),
            "FLEXTOOL_TEST_WATCHDOG_DIR": str(run_dir / "watchdog"), "FLEXTOOL_AUTOSCALE_STRICT": "1"}
     cmd = [sys.executable, "-m", "pytest", *args, "-v", "--tb=long", f"--timeout={timeout:g}", "-p", "no:cacheprovider",
-           "-m", "not csv_reload and not axis_enums and not release_only"]
+           "-m", "not axis_enums and not release_only"]
     print(f"\n===== {run_dir.relative_to(run_dir.parents[2])}: {' '.join(cmd[3:])}", flush=True)
     started = time.monotonic()
     with open(run_dir / "pytest.log", "w", encoding="utf-8") as log:

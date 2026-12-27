@@ -21,7 +21,7 @@ from flextool.engine.preprocess.flex_data._readers import _provider_has, _provid
 
 
 
-def _load_startup_inputs(inp: Path, sd: Path, dt: pl.DataFrame, pss: "pl.DataFrame | None",
+def _load_startup_inputs(inp: Path, dt: pl.DataFrame, pss: "pl.DataFrame | None",
                          nb: "pl.DataFrame | None", nbp: "pl.DataFrame | None", *,
                          source: "InputSource | None" = None,
                          provider: "object | None" = None) -> dict:
@@ -34,37 +34,24 @@ def _load_startup_inputs(inp: Path, sd: Path, dt: pl.DataFrame, pss: "pl.DataFra
     :func:`params._direct.p_startup_energy_from_source` (constant or period).  ``startup_to_balance``: the pairs
     whose node has an energy balance (nodeBalance or nodeBalancePeriod); ``startup_from_commodity`` (p, n, c):
     the pairs at a commodity node.  The CO2 sets come from :func:`_startup_co2_sets`.  Every field is None
-    without a start-up input.  A reader-less reload (``flextool.engine._csv_reload``) reads the dumped
-    ``p_startup_energy`` (``solve_data/process_node_startup_energy``, ``output._dump_csvs``) instead."""
+    without a start-up input."""
     blank = {f: None for f in STARTUP_FIELDS}
     if pss is None or pss.height == 0:
         return blank
     in_solve = pss.select(pl.col("p").cast(pl.Utf8)).unique()
     arcs_fn = getattr(source, "startup_arcs", None)
-    if arcs_fn is not None:
-        arcs = arcs_fn()
-        if arcs is None or arcs.height == 0:
-            return blank
-        from flextool.engine.preprocess.params._direct import p_startup_energy_from_source
-        se = p_startup_energy_from_source(source, period_filter=dt)
-        if se is None:
-            return blank
-        pn = (arcs.select(pl.col("unit").cast(pl.Utf8).alias("p"), pl.col("node").cast(pl.Utf8).alias("n"))
-              .join(in_solve, on="p", how="semi").unique().sort("p", "n"))
-        se_frame = se.frame
-        se_frame = se_frame.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
-                                   pl.col("value").cast(pl.Float64))
-    elif source is None and _provider_has(provider, "solve_data/process_node_startup_energy",
-                                          sd / "process_node_startup_energy.csv"):
-        # A reader-less reload of a dump: the dumped p_startup_energy (output._dump_csvs).
-        se_frame = _provider_read(provider, "solve_data/process_node_startup_energy",
-                                  sd / "process_node_startup_energy.csv")
-        se_frame = se_frame.select(pl.col("process").cast(pl.Utf8).alias("p"),
-                                   pl.col("node").cast(pl.Utf8).alias("n"),
-                                   pl.col("period").cast(pl.Utf8).alias("d"), pl.col("value").cast(pl.Float64))
-        pn = se_frame.select("p", "n").join(in_solve, on="p", how="semi").unique().sort("p", "n")
-    else:
+    arcs = arcs_fn() if arcs_fn is not None else None
+    if arcs is None or arcs.height == 0:
         return blank
+    from flextool.engine.preprocess.params._direct import p_startup_energy_from_source
+    se = p_startup_energy_from_source(source, period_filter=dt)
+    if se is None:
+        return blank
+    pn = (arcs.select(pl.col("unit").cast(pl.Utf8).alias("p"), pl.col("node").cast(pl.Utf8).alias("n"))
+          .join(in_solve, on="p", how="semi").unique().sort("p", "n"))
+    se_frame = se.frame
+    se_frame = se_frame.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
+                               pl.col("value").cast(pl.Float64))
     se_frame = (se_frame.join(pn, on=["p", "n"], how="semi")
                 .join(dt.select(pl.col("d").cast(pl.Utf8)).unique(), on="d", how="semi"))
     pn = pn.join(se_frame.filter(pl.col("value") != 0.0).select("p", "n").unique(), on=["p", "n"], how="semi")

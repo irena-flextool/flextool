@@ -4,10 +4,6 @@ Verifies:
   - The fixture can build a workdir for a scenario in tests.json
   - The workdir has the expected input/ + solve_data/ subdirs
   - The factory caches the workdir per scenario
-
-The CSV-reload checks (the snapshot loads with a provider-less
-``load_flextool``; the snapshot matches the gitignored seed) are in
-``tests/csv_reload/test_scenario_workdir.py`` (c24 S1-8).
 """
 from __future__ import annotations
 

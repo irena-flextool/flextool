@@ -254,8 +254,7 @@ does), so the printed objective of each solve, the cumulative CO2 cap price and 
 (`invest_marginal`, the value of one more MW of capacity) of every solve are on the run's discount base. The
 printed objectives still cover each solve's own horizon (its look-ahead periods too), so `cost_discounted_total` is
 not the sum of the solves' objectives. The CO2 price of a period is its dual divided by the discount factor of the
-solve that realizes the period. A CSV-dump reload has no run-level cost data: its reported costs are discounted
-from the start of the run with the solve's own factors over the solve's own periods (a warning is printed).
+solve that realizes the period.
 
 ## Cost by entity
 

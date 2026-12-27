@@ -291,27 +291,9 @@ def _with_fan_label_rows(param, flex_data: "FlexData"):
     return param if frame is param.frame else SimpleNamespace(frame=frame)
 
 
-RUN_FIELDS_MISSING_WARNING = (
-    "Warning: the reported costs are built from solve data without the run-level cost fields (a CSV-dump "
-    "reload): investment, retirement and fixed costs are those of each solve's own periods, not over the "
-    "periods of the whole run, and the annualized investment, retirement and fixed costs of new and retired "
-    "capacity are 0.")
-
-
-def warn_if_run_fields_missing(flex_datas) -> bool:
-    """Print :data:`RUN_FIELDS_MISSING_WARNING` (once) when a solve's FlexData has no run-level fields of the
-    reported costs (``p_inflation_op_run`` unset while the solve's own ``p_inflation_op`` is: a CSV-dump reload,
-    whose reported costs fall back to the per-solve lumps, :func:`_run_field`).  Returns whether it printed."""
-    missing = any(getattr(fd, "p_inflation_op_run", None) is None and getattr(fd, "p_inflation_op", None) is not None
-                  for fd in flex_datas if fd is not None)
-    if missing:
-        print(RUN_FIELDS_MISSING_WARNING, flush=True)
-    return missing
-
-
 def _run_field(flex_data: "FlexData", name: str):
     """The run-level field ``<name>_run`` of the reported costs, or the solve's own ``<name>`` when the run field
-    is not set (a csv-dump reload)."""
+    is not set (a FlexData built by hand)."""
     run = getattr(flex_data, f"{name}_run", None)
     return run if run is not None else getattr(flex_data, name, None)
 
@@ -620,7 +602,7 @@ def read_parameters(
     # retirement, also one an earlier solve of a chain realized (retirements are the divested column of their
     # period), and without the carried investments and life extensions (a carried life extension is an extension
     # cohort of its own).  So every solve holding a period gives it the same value.  Without the cohort fields (a
-    # csv-dump reload): ``entity_all_existing`` minus ``p_entity_previously_invested_capacity`` (the carried
+    # FlexData built by hand): ``entity_all_existing`` minus ``p_entity_previously_invested_capacity`` (the carried
     # investments in service, net of their own carried retirements).  Single solve: identical to
     # entity_all_existing.
     if getattr(flex_data, "p_entity_pre_existing", None) is not None:
@@ -666,8 +648,7 @@ def read_parameters(
     # entity_user_existing — the reported fixed cost of existing capacity is charged on the user's existing
     # capacity aged over its lifetime (``p_entity_pre_existing``, set for the reported costs, the same as
     # ``entity_pre_existing``): the capacity carried from earlier solves is charged in the lump of the solve that
-    # invested in it, a retirement's saving in the lump of the retirement.  A csv-dump reload does not carry it:
-    # there it is ``entity_pre_existing``.
+    # invested in it, a retirement's saving in the lump of the retirement.
     p.entity_user_existing = p.entity_pre_existing
 
     # entity_all_capacity — post-solve derived.
@@ -780,7 +761,6 @@ def read_parameters(
     # inflation factors — Series((solve, period)).  The reported costs discount from the start of the run
     # (``p_inflation_*_run``); ``inflation_factor_operations_solve`` is the solve's own factor, the one its
     # objective and duals carry (the CO2 price of a period is its dual ÷ this factor of the realizing solve).
-    # A csv-dump reload carries only the solve's own operations factor.
     p.inflation_factor_operations_yearly = _pd_series_solve_period(
         _run_field(flex_data, "p_inflation_op"), solve_name=solve_name,
     )

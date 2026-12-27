@@ -43,7 +43,7 @@ def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(scenario_run, sce
     Row for row and column for column: a step that only the cascade takes (the detail levels, which drop the units
     online of ``coal_min_load`` when they are wrong) shows as a missing row or column.
     Multi-solve scenarios (``multi_year``, the 4-solve chain, the stochastic rolling run) only match when the
-    prior solve's handoff carry reaches the load, which a CSV reload of the snapshot misses.
+    prior solve's handoff carry reaches the load.
     """
     run = scenario_run(scenario, db_fixture)
     assert run.last_obj is not None

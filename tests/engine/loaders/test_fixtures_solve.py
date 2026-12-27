@@ -4,9 +4,6 @@ Production-path fixtures: ``tiny_run`` gives a run and a provider clone
 that ``load_scenario`` accepts; ``put_frame`` types an overlay as the
 loader saw the key before; ``drop_frame`` removes a
 key; the clone never reaches the session-cached run.
-
-The self-tests of the reload-only fixtures (``tiny_workdir`` /
-``write_csv``) are in ``tests/csv_reload/test_fixtures_solve.py``.
 """
 from __future__ import annotations
 

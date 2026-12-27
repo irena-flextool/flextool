@@ -255,8 +255,7 @@ AXIS_ENUMS_ENV = "FLEXTOOL_AXIS_ENUMS"
 AXIS_ENUMS_WARNING = (
     "axis-Enum mode (FLEXTOOL_AXIS_ENUMS=1) is EXPERIMENTAL: development/test use only; production runs use "
     "Utf8 axes. Untested in this mode: writing results (process_outputs); region decomposition and the CLI "
-    "region export, the staged input loader and csv_reload build their providers without a vocabulary and "
-    "stay Utf8."
+    "region export and the staged input loader build their providers without a vocabulary and stay Utf8."
 )
 
 

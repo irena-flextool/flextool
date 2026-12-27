@@ -17,9 +17,8 @@ This module hosts **two** Protocols:
 
 The two Protocols coexist: :func:`flextool.engine.preprocess.flex_data.load_flextool` takes a
 ``FlexInputSource`` (or a plain work-folder ``Path``, wrapped as a :class:`CsvSource`) for the key paths and
-a required ``InputSource`` (``db_reader``, a :class:`SpineDbReader` in a run; only ``_csv_reload`` loads without
-one) for the DB-direct parameters; the live cascade (:func:`flextool.engine.run_chain_from_db`) passes both
-plus the sub-solve's provider.
+a required ``InputSource`` (``db_reader``, a :class:`SpineDbReader` in a run) for the DB-direct parameters; the
+live cascade (:func:`flextool.engine.run_chain_from_db`) passes both plus the sub-solve's provider.
 
 Work-folder source notes:
 

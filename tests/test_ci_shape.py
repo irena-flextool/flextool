@@ -28,7 +28,6 @@ SHARDS_WORKFLOW = "./.github/workflows/test-shards.yml"
 #: Groups that no sharded run takes, and where they run instead.
 OPT_IN = {
     "release_only": "by hand at a minor release",
-    "csv_reload": "by hand (a shelved feature)",
     "commercial_shim": "by hand (needs the solvers' packages)",
     "axis_enums": "the nightly enum-mode job of ci.yml",
 }

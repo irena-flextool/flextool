@@ -312,8 +312,7 @@ def _per_entity_resolved(
     """Split a depth-1 parameter frame's single, Spine-silent index column into ``period`` / ``t`` per
     entity, using ``axis_of`` (:func:`_silent_entity_axes`'s per-entity classification).
 
-    Only reached without the reader's own axis Enums (:class:`InMemoryReader`; the reader-less
-    ``_csv_reload`` fallback): with axis Enums, the recursive retry in :func:`resolve_param_shape` (after
+    Only reached without the reader's own axis Enums (:class:`InMemoryReader`): with axis Enums, the recursive retry in :func:`resolve_param_shape` (after
     any ``drop`` entities are removed) has the reader classify every remaining row itself, through its own
     per-row classifier against the reader's GLOBAL vocabulary — which is at least as wide as the active
     solve's — so this helper never runs there.  By the time control reaches here, ``resolve_param_shape``

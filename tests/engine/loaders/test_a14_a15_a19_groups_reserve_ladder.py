@@ -44,8 +44,7 @@ def test_inertia_constants_inertia_only_filter(tmp_path: Path):
 
     ``p_process_sink.csv`` rows get filtered to ``inertia_constant`` (and
     zero values dropped).  The three group sets are not read here (the
-    projection pass writes them; the reload's seed of them is in
-    ``tests/csv_reload/test_dump_seeds.py`` since c24 S4-4), and neither are
+    projection pass writes them), and neither are
     the non-synchronous arcs and internal transfers, so all five stay None
     whatever the flag, limit and arc files hold.
     """

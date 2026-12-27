@@ -163,8 +163,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                    *,
                    db_reader: "object | None" = None,
                    handoff: "object | None" = None,
-                   provider: "object | None" = None,
-                   _dump_hooks: "object | None" = None) -> FlexData:
+                   provider: "object | None" = None) -> FlexData:
     """Load a :class:`FlexData` from either a workdir on disk or a
     :class:`flextool._input_source.FlexInputSource`.
 
@@ -197,12 +196,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
     by the in-memory handoff (the in-memory handoff is the source of
     truth, even when the workdir's ``solve_data/*.csv`` already carries
     a value).
-
-    Private: ``_dump_hooks`` is passed only by ``flextool.engine._csv_reload.load_from_dump`` (the unsupported
-    CSV reload), and it is the only way to load without a reader.  It carries two callables: ``topology(sd,
-    provider)`` builds the process topology when there is no reader, and ``field_seeds(flex_data, sd, inp,
-    provider)`` runs where the DB overlay (``_apply_db_overrides``) would run on a reader-less load; it seeds the
-    fields that only that overlay writes in production.
     """
     _loadflex_prof("enter")
     # Late-import the Protocol + adapters to avoid a circular import
@@ -227,12 +220,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
     from flextool.engine.input._solve_state import FlexToolConfigError
     if provider is None:
         raise FlexToolConfigError(
-            "load_flextool needs the sub-solve's FlexDataProvider (the cascade passes it from _drive_cascade). "
-            "Loading a model from a CSV dump is unsupported; see flextool.engine._csv_reload.load_from_dump.")
-    if db_reader is None and _dump_hooks is None:
-        raise FlexToolConfigError(
-            "load_flextool needs db_reader (a SpineDbReader for the scenario); only flextool.engine._csv_reload "
-            "may load without one.")
+            "load_flextool needs the sub-solve's FlexDataProvider (the cascade passes it from _drive_cascade); "
+            "a model is not loaded from a CSV dump.")
+    if db_reader is None:
+        raise FlexToolConfigError("load_flextool needs db_reader (a SpineDbReader for the scenario).")
 
     inp = source.input_dir
     sd  = source.solve_data_dir
@@ -302,36 +293,34 @@ def load_flextool(source: "Path | str | FlexInputSource",
     try:
         # Stochastic branch periods inherit the period-keyed input values of their anchor period:
         # arm the solve's (anchor, branch) pairs for the DB-direct readers before any of them runs
-        # (_load_online already reads startup_cost), reset in the finally below.  Only DB reads use
-        # them; a reader-less load (the ``_dump_hooks`` CSV reload, no Spine DB) has no reader to
-        # arm.  Likewise the emit frames from which the readers take the values of entities
-        # authoring a stochastic-time map (the per-solve pbt fold).
-        if db_reader is not None:
-            _branch_tok = activate_branch_anchor_pairs(solve_branch_anchor_pairs(provider))
-            # The run's process classification (``input/process_method``) for the DB-direct producers.
-            _methods_tok = activate_process_methods(provider)
-            # Warning dedupe kept on the run's reader: one reader serves every roll of a run.
-            _memo = getattr(db_reader, "run_memo", None)
-            _stoch_tok = activate_stochastic_time_source(
-                provider, _memo(("stochastic_time_warnings",), set) if _memo is not None else None)
-            # The solve's new_stepduration steps (empty without one): the DB-direct readers combine a time
-            # series to them by its TIME_AGGREGATION kind.
-            _steps_key = _provider_key(Path("solve_data") / NEW_STEP_BASE_STEPS)
-            # A varying min_load is approximate only on the min_load_efficiency units (their curve).  Not on
-            # piecewise_linear units: their curve (piecewise_linear_efficiency) does not read min_load, which only
-            # bounds the online flow there, where the step mean is exact.
-            from flextool.engine.preprocess.params._direct import _names_with_method
+        # (_load_online already reads startup_cost), reset in the finally below.  Likewise the emit
+        # frames from which the readers take the values of entities authoring a stochastic-time map
+        # (the per-solve pbt fold).
+        _branch_tok = activate_branch_anchor_pairs(solve_branch_anchor_pairs(provider))
+        # The run's process classification (``input/process_method``) for the DB-direct producers.
+        _methods_tok = activate_process_methods(provider)
+        # Warning dedupe kept on the run's reader: one reader serves every roll of a run.
+        _memo = getattr(db_reader, "run_memo", None)
+        _stoch_tok = activate_stochastic_time_source(
+            provider, _memo(("stochastic_time_warnings",), set) if _memo is not None else None)
+        # The solve's new_stepduration steps (empty without one): the DB-direct readers combine a time
+        # series to them by its TIME_AGGREGATION kind.
+        _steps_key = _provider_key(Path("solve_data") / NEW_STEP_BASE_STEPS)
+        # A varying min_load is approximate only on the min_load_efficiency units (their curve).  Not on
+        # piecewise_linear units: their curve (piecewise_linear_efficiency) does not read min_load, which only
+        # bounds the online flow there, where the step mean is exact.
+        from flextool.engine.preprocess.params._direct import _names_with_method
 
-            def _mle_units() -> "dict[tuple[str, str], frozenset[str]]":
-                return {("unit", "min_load"): frozenset(_names_with_method(
-                    db_reader, "unit", "conversion_method", frozenset({"min_load_efficiency"})))}
+        def _mle_units() -> "dict[tuple[str, str], frozenset[str]]":
+            return {("unit", "min_load"): frozenset(_names_with_method(
+                db_reader, "unit", "conversion_method", frozenset({"min_load_efficiency"})))}
 
-            _steps = provider.get(_steps_key) if provider.has(_steps_key) else None
-            _approx = None
-            if _steps is not None and _steps.height > 0:
-                _approx = _memo(("solve_step_approx_entities",), _mle_units) if _memo is not None else _mle_units()
-            _steps_tok = activate_solve_step_aggregation(
-                _steps, _memo(("solve_step_aggregation_notes",), set) if _memo is not None else None, _approx)
+        _steps = provider.get(_steps_key) if provider.has(_steps_key) else None
+        _approx = None
+        if _steps is not None and _steps.height > 0:
+            _approx = _memo(("solve_step_approx_entities",), _mle_units) if _memo is not None else _mle_units()
+        _steps_tok = activate_solve_step_aggregation(
+            _steps, _memo(("solve_step_aggregation_notes",), set) if _memo is not None else None, _approx)
 
         # Reuse the recorder bound at the function entry above so the
         # sub-checkpoints (axis_enums / SpineDbReader / load_flextool
@@ -358,9 +347,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         proc = _load_process_topology(inp, sd, dt,
                                        source=db_reader,
-                                       provider=provider,
-                                       dump_topology=(_dump_hooks.topology
-                                                      if _dump_hooks is not None else None))
+                                       provider=provider)
         _load_mem("load_process_topology_end",
                   "load_flextool: process topology loaded")
 
@@ -410,7 +397,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                            .select("p", "source", "sink", "d", "value"))
 
         # Start-up input nodes and their CO2 groups: before the CO2 loaders, whose arc gates they widen.
-        startup = _load_startup_inputs(inp, sd, dt, proc["pss"], nb, nbp, source=db_reader, provider=provider)
+        startup = _load_startup_inputs(inp, dt, proc["pss"], nb, nbp, source=db_reader, provider=provider)
         startup.update(_startup_co2_sets(inp, sd, startup["process_startup_node"], provider=provider))
         flow_co2_p, flow_co2_p_noEff, flow_co2_p_rem = _load_co2_price(
             inp, sd, proc["pss_eff"], proc.get("pss_noEff"),
@@ -737,104 +724,98 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Enum once at the end — Var construction in ``model/core/`` and
         # the model-build cross-joins then operate on Enum-typed
         # frames.
-        if db_reader is not None:
-            _loadflex_prof("before_apply_db_overrides")
-            _apply_db_overrides(flex_data, db_reader, source, ctx=ctx,
-                                 provider=provider)
-            _loadflex_prof("after_apply_db_overrides")
+        _loadflex_prof("before_apply_db_overrides")
+        _apply_db_overrides(flex_data, db_reader, source, ctx=ctx,
+                             provider=provider)
+        _loadflex_prof("after_apply_db_overrides")
 
-            # Load-boundary invariant for derived Params that ``model/core/``
-            # dereferences UNCONDITIONALLY (no ``is not None`` guard) once
-            # their owning structural set is present.  ``_apply_db_overrides``
-            # produces these in ``apply_derived_b`` / ``apply_derived_e``, but
-            # the synthetic-solve early-return skips passes 3-10 entirely (the
-            # same gap class as RESERVE-1 / SECTION-1 documented in that
-            # function).  On a synthetic / rolling sub-solve they are then left
-            # ``None`` while the ctor-built index sets (``flow_constraint_idx``,
-            # ``process_source_sink``, ``nodeState``) are populated — and the
-            # build dies with ``TypeError: ... 'Expr' and 'NoneType'``.
-            #
-            # ``p_flow_constraint_coef`` is the one that actually bites: it has
-            # NO ctor seed (the ctor builds only the ``flow_constraint_idx``
-            # index — see ``_load_user_constraints``), so the user-defined
-            # flow-constraint block (``model/core/`` §user_defined_flow_constraints)
-            # does ``Where(v_flow * p_unitsize, flow_constraint_idx) *
-            # p_flow_constraint_coef`` with a ``None`` coefficient.  ``p_unitsize``
-            # / ``p_state_unitsize`` DO have ctor seeds so they are rarely
-            # ``None`` here, but we guard them too for symmetry (and because the
-            # producers are now complete-by-construction).
-            #
-            # Enforce the invariant for EVERY override path by rebuilding from
-            # the live ``db_reader`` source whenever a Param is missing but its
-            # set exists.  No-op on the non-synthetic path (the passes already
-            # set them), so it is parity-clean — not a guard that masks a
-            # divergence by silently dropping the term.
-            from flextool.engine.preprocess.params._arithmetic import (
-                p_state_unitsize_from_source,
-                p_unitsize_from_source,
-            )
-            from flextool.engine.preprocess.params._derived import (
-                p_flow_constraint_coef_from_source,
-            )
-            _pss_inv = getattr(flex_data, "process_source_sink", None)
-            _pss_ok = _pss_inv is not None and _pss_inv.height > 0
-            if flex_data.p_unitsize is None and _pss_ok:
-                flex_data.p_unitsize = p_unitsize_from_source(
-                    db_reader, _pss_inv)
-            if flex_data.p_state_unitsize is None:
-                _ns_inv = getattr(flex_data, "nodeState", None)
-                if _ns_inv is not None and _ns_inv.height > 0:
-                    flex_data.p_state_unitsize = p_state_unitsize_from_source(
-                        db_reader, _ns_inv)
-            _fci = getattr(flex_data, "flow_constraint_idx", None)
-            if (flex_data.p_flow_constraint_coef is None
-                    and _fci is not None and _fci.height > 0
-                    and _pss_ok):
-                flex_data.p_flow_constraint_coef = (
-                    p_flow_constraint_coef_from_source(db_reader, _pss_inv))
-            # ``p_years_represented_d`` (step 2b of ``apply_derived_a``) is
-            # skipped by the same early return, so a rolling or synthetic
-            # sub-solve would report every period as 1 year.  Build it over
-            # the sub-solve's dt periods; the provider's canonical
-            # ``p_years_represented.csv`` carries the parent solve's years.
-            if flex_data.p_years_represented_d is None:
-                try:  # the workdir as resolved in ``_apply_db_overrides``
-                    _wd_yr = (source.workdir if hasattr(source, "workdir")
-                              else source.input_dir.parent)
-                except Exception:  # pragma: no cover — defensive
-                    _wd_yr = None
-                flex_data.p_years_represented_d = _years_represented_boundary(
-                    getattr(flex_data, "dt", None), db_reader, provider, _wd_yr)
-            # piecewise_linear units: the load-boundary step (one authority on every path).
-            from flextool.engine.preprocess.params import _derived as _drv_k1
-            from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
-            apply_piecewise_curves(flex_data, db_reader, provider)
-            # One-variable connections: an efficiency that is not a unit conversion is not used.
-            _drv_k1.apply_one_variable_efficiency(flex_data, db_reader, provider)
-        elif _dump_hooks is not None:
-            # Reader-less CSV reload: the reload's own seeds of the fields the overlay above writes.
-            _dump_hooks.field_seeds(flex_data, sd, inp, provider)
+        # Load-boundary invariant for derived Params that ``model/core/``
+        # dereferences UNCONDITIONALLY (no ``is not None`` guard) once
+        # their owning structural set is present.  ``_apply_db_overrides``
+        # produces these in ``apply_derived_b`` / ``apply_derived_e``, but
+        # the synthetic-solve early-return skips passes 3-10 entirely (the
+        # same gap class as RESERVE-1 / SECTION-1 documented in that
+        # function).  On a synthetic / rolling sub-solve they are then left
+        # ``None`` while the ctor-built index sets (``flow_constraint_idx``,
+        # ``process_source_sink``, ``nodeState``) are populated — and the
+        # build dies with ``TypeError: ... 'Expr' and 'NoneType'``.
+        #
+        # ``p_flow_constraint_coef`` is the one that actually bites: it has
+        # NO ctor seed (the ctor builds only the ``flow_constraint_idx``
+        # index — see ``_load_user_constraints``), so the user-defined
+        # flow-constraint block (``model/core/`` §user_defined_flow_constraints)
+        # does ``Where(v_flow * p_unitsize, flow_constraint_idx) *
+        # p_flow_constraint_coef`` with a ``None`` coefficient.  ``p_unitsize``
+        # / ``p_state_unitsize`` DO have ctor seeds so they are rarely
+        # ``None`` here, but we guard them too for symmetry (and because the
+        # producers are now complete-by-construction).
+        #
+        # Enforce the invariant for EVERY override path by rebuilding from
+        # the live ``db_reader`` source whenever a Param is missing but its
+        # set exists.  No-op on the non-synthetic path (the passes already
+        # set them), so it is parity-clean — not a guard that masks a
+        # divergence by silently dropping the term.
+        from flextool.engine.preprocess.params._arithmetic import (
+            p_state_unitsize_from_source,
+            p_unitsize_from_source,
+        )
+        from flextool.engine.preprocess.params._derived import (
+            p_flow_constraint_coef_from_source,
+        )
+        _pss_inv = getattr(flex_data, "process_source_sink", None)
+        _pss_ok = _pss_inv is not None and _pss_inv.height > 0
+        if flex_data.p_unitsize is None and _pss_ok:
+            flex_data.p_unitsize = p_unitsize_from_source(
+                db_reader, _pss_inv)
+        if flex_data.p_state_unitsize is None:
+            _ns_inv = getattr(flex_data, "nodeState", None)
+            if _ns_inv is not None and _ns_inv.height > 0:
+                flex_data.p_state_unitsize = p_state_unitsize_from_source(
+                    db_reader, _ns_inv)
+        _fci = getattr(flex_data, "flow_constraint_idx", None)
+        if (flex_data.p_flow_constraint_coef is None
+                and _fci is not None and _fci.height > 0
+                and _pss_ok):
+            flex_data.p_flow_constraint_coef = (
+                p_flow_constraint_coef_from_source(db_reader, _pss_inv))
+        # ``p_years_represented_d`` (step 2b of ``apply_derived_a``) is
+        # skipped by the same early return, so a rolling or synthetic
+        # sub-solve would report every period as 1 year.  Build it over
+        # the sub-solve's dt periods; the provider's canonical
+        # ``p_years_represented.csv`` carries the parent solve's years.
+        if flex_data.p_years_represented_d is None:
+            try:  # the workdir as resolved in ``_apply_db_overrides``
+                _wd_yr = (source.workdir if hasattr(source, "workdir")
+                          else source.input_dir.parent)
+            except Exception:  # pragma: no cover — defensive
+                _wd_yr = None
+            flex_data.p_years_represented_d = _years_represented_boundary(
+                getattr(flex_data, "dt", None), db_reader, provider, _wd_yr)
+        # piecewise_linear units: the load-boundary step (one authority on every path).
+        from flextool.engine.preprocess.params import _derived as _drv_k1
+        from flextool.engine.preprocess.params._piecewise import apply_piecewise_curves
+        apply_piecewise_curves(flex_data, db_reader, provider)
+        # One-variable connections: an efficiency that is not a unit conversion is not used.
+        _drv_k1.apply_one_variable_efficiency(flex_data, db_reader, provider)
 
         # The investment-chain carriers from the provider's handoff keys (:func:`_overlay_handoff`, override first):
         # the divested capacity on every database-read sub-solve (an override can reach the first one too), the
         # carried cohorts and the chain-carried constants of :func:`apply_existing_chain` on a sub-solve that
-        # continues a handoff (db_reader is required for that path).
-        if handoff is not None or db_reader is not None:
-            sd_dir = (workdir_for_db / "solve_data"
-                      if workdir_for_db is not None and handoff is not None else None)
-            _overlay_handoff(flex_data, sd_dir, provider=provider)
-            _loadflex_prof("after_overlay_handoff")
-        if handoff is not None:
-            if db_reader is not None and workdir_for_db is not None:
-                from flextool.engine.preprocess.params import _existing as _ex
-                _ex.apply_existing_chain(flex_data, db_reader, workdir_for_db,
-                                              handoff=handoff, ctx=ctx,
-                                              provider=provider)
+        # continues a handoff.
+        sd_dir = (workdir_for_db / "solve_data"
+                  if workdir_for_db is not None and handoff is not None else None)
+        _overlay_handoff(flex_data, sd_dir, provider=provider)
+        _loadflex_prof("after_overlay_handoff")
+        if handoff is not None and workdir_for_db is not None:
+            from flextool.engine.preprocess.params import _existing as _ex
+            _ex.apply_existing_chain(flex_data, db_reader, workdir_for_db,
+                                          handoff=handoff, ctx=ctx,
+                                          provider=provider)
 
         # ``p_window_fraction``: the share of each period's complete-solve hours that this sub-solve's
         # dt covers.  ``apply_derived_a`` sets it to 1.0 next to ``p_period_share``; the sub-solves that
-        # skip it (rolls, synthetic nested sub-solves) and the reader-less loads (a dumped workdir) get
-        # it here from their own step durations and the (parent) period share.
+        # skip it (rolls, synthetic nested sub-solves) get it here from their own step durations and the
+        # (parent) period share.
         if (flex_data.p_window_fraction is None and getattr(flex_data, "dt", None) is not None
                 and flex_data.p_step_duration is not None and flex_data.p_period_share is not None):
             from flextool.engine.preprocess.params._derived import p_window_fraction_from_shares
@@ -867,31 +848,26 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Reserves of groups without nodes in the solve are left out (with a warning).  After every producer
         # of the reserve sets and parameters, and of group_node.
         _reserve.drop_groups_without_nodes(flex_data)
-        if db_reader is not None:
-            # A fixed reserve award of a market stage keeps its v_reserve columns whatever the roll's own requirement
-            # (prundt and the active relationships come from the DB overlay).
-            _reserve_market.keep_fixed_providers(flex_data)
+        # A fixed reserve award of a market stage keeps its v_reserve columns whatever the roll's own requirement
+        # (prundt and the active relationships come from the DB overlay).
+        _reserve_market.keep_fixed_providers(flex_data)
 
         # The margin of a relative_of_peak_demand capacity-margin group: capacity_margin_relative times its peak demand, in
         # pdGroup_capacity_margin with the absolute groups' MW.  After the direct-parameter pass (the share) and
         # load_data (the peak).
-        if db_reader is not None:
-            _group_slack.resolve_capacity_margin(flex_data)
+        _group_slack.resolve_capacity_margin(flex_data)
 
         # The minFlow_minload floor's units: min_load > 0 on some (d, t) of this solve, read from the
         # solve-resolved p_min_load (every DB path, synthetic sub-solves included, has produced it by now).
-        # A reader-less load keeps the dumped set.
-        if db_reader is not None:
-            from flextool.engine.preprocess.params._derived import process_minload_from_p_min_load
-            flex_data.process_minload = process_minload_from_p_min_load(flex_data.p_min_load)
+        from flextool.engine.preprocess.params._derived import process_minload_from_p_min_load
+        flex_data.process_minload = process_minload_from_p_min_load(flex_data.p_min_load)
 
         # Units / connections whose every balance node is coarse: their coarse steps.  After every set the
         # rule reads (process_minload above included).
         _apply_coarse_process_frames(flex_data)
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)
-        if db_reader is not None:
-            warn_links_without_headroom(flex_data, db_reader)
+        warn_links_without_headroom(flex_data, db_reader)
 
         # use_reference_value without fix_start: the start comes from the reference value.
         _reference_start_as_fix_start(flex_data)

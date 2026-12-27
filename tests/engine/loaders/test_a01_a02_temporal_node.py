@@ -6,11 +6,6 @@ dispatch-only seed (``base``) and asserts the resulting ``FlexData``
 field literally.  The node-inflow tests load through the production call:
 the overlay goes into a clone of the ``base`` run's provider (``tiny_run``
 + ``put_frame``) and ``load_scenario`` loads it with the DB reader.
-
-The A.1 step-duration, period-share and timestep-weight tests and the A.2
-penalty test check reload-only seeds (with a DB reader ``apply_derived_a``
-re-derives those fields on every load); they are in
-``tests/csv_reload/test_a01_a02_temporal_node.py`` (c24 S1-8).
 """
 from __future__ import annotations
 

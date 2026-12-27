@@ -515,11 +515,8 @@ def _scenario_run_factory(fixture_db, test_solver_config_dir, tmp_path_factory):
         key = (scenario_name, db_fixture, results)
         if key in cache:
             return cache[key]
-        # The work folder keeps its exact ``work_<scenario>`` name (the reload
-        # tests in ``tests/csv_reload/`` check that a ``work_<scenario>`` folder
-        # holding ``tests.sqlite`` is not discovered).  ``tmp_path_factory.mktemp`` appends a
-        # numeric suffix, so nest it in a uniquely-named parent; the parent also
-        # holds the empty ``load_<scenario>`` folder ``load_scenario`` loads from.
+        # A parent of its own for each run: it holds the work folder and, beside it, the empty
+        # ``load_<scenario>`` folder ``load_scenario`` loads from.
         parent = tmp_path_factory.mktemp(f"_root_{scenario_name}_{db_fixture}")
         run = run_scenario(
             fixture_db(db_fixture), scenario_name, parent / f"work_{scenario_name}",

@@ -1,16 +1,13 @@
 """Every :class:`FlexData` field is either in the CSV dump of the model contents or declared not to be.
 
-The CSV dump (``FlexData.dump_csvs``, ``flextool/engine/output/_dump_csvs.py``) is maintained; the CSV *reload*
-(``flextool/engine/_csv_reload/``) is shelved: don't extend it or add ``SEEDED_FIELDS`` seeds unless the owner asks.
-This static test (no solve, no DB) puts every field in exactly one route:
+The dump is ``FlexData.dump_csvs`` (``flextool/engine/output/_dump_csvs.py``).  This static test (no solve, no DB)
+puts every field in exactly one route:
 
 1. **written by the dump** (computed): a key of ``DIRECT_WRITES`` or a value of a ``_P*_SLICES`` map.
-2. **in the dump through the run's input CSVs** that the dump folder carries (``copy_runner_meta``), computed:
-   fields ``load_flextool`` builds from those CSVs without a DB reader (the ``FlexData(...)`` call, the dicts its
-   ``_load_*`` / ``load_data`` helpers return, the ``flex_data.<f> =`` writes outside the ``db_reader`` /
-   ``handoff`` branches) and the existing ``SEEDED_FIELDS`` (each reads a run CSV).  ``SEEDED_FIELDS`` is read
-   from the source of ``_csv_reload/_field_seeds.py``: nothing outside the shelved package imports it
-   (``test_csv_reload_is_a_leaf``).
+2. **in the dump through the run's own tables** that ``--csv-dump`` writes beside it
+   (``FlexDataProvider.snapshot_processed_inputs``), computed: fields ``load_flextool`` builds from those tables (the
+   ``FlexData(...)`` call, the dicts its ``_load_*`` / ``load_data`` helpers return, the ``flex_data.<f> =`` writes
+   that take neither ``db_reader`` nor ``handoff``).
 3. **not dumped**: :data:`NOT_DUMPED` (this module), with the reason per group.
 
 Adding a field: add a ``DIRECT_WRITES`` / slice entry in ``_dump_csvs.py``, or a :data:`NOT_DUMPED` entry with
@@ -29,11 +26,17 @@ from flextool.engine.preprocess.flex_data import FlexData
 
 _ENGINE = Path(__file__).resolve().parents[2] / "flextool" / "engine"
 _FLEX_DATA = _ENGINE / "preprocess" / "flex_data"  # the package: load_flextool and its helpers
-_FIELD_SEEDS = _ENGINE / "_csv_reload" / "_field_seeds.py"
 FIELDS: frozenset[str] = frozenset(f.name for f in dataclasses.fields(FlexData))
 
-#: Branches of ``load_flextool`` that need a DB reader or a handoff (not built from the run CSVs).
-_SKIPPED_BRANCHES = ("db_reader is not None", "handoff is not None")
+#: A branch, a call or a write of ``load_flextool`` that names one of these does not build a field from the run's own
+#: tables: the database reader, the handoff of the earlier solve, and the two steps that finish what the reader gave.
+_OTHER_SOURCES = frozenset({"db_reader", "handoff", "_overlay_handoff", "keep_fixed_providers",
+                            "resolve_capacity_margin"})
+
+
+def _takes_other_source(node: ast.AST) -> bool:
+    return any(getattr(n, "id", None) in _OTHER_SOURCES or getattr(n, "attr", None) in _OTHER_SOURCES
+               for n in ast.walk(node))
 
 
 @cache
@@ -60,34 +63,6 @@ def _resolve(func: ast.expr) -> ast.FunctionDef | None:
         path = _ENGINE / "model" / f"{func.value.id}.py"
         return _functions(path).get(func.attr) if path.exists() else None
     return None
-
-
-@cache
-def seeded_fields() -> frozenset[str]:
-    """``SEEDED_FIELDS`` of ``_field_seeds.py``, read from its source: a tuple of strings and ``*<name>`` of the
-    module's own string tuples."""
-    tuples: dict[str, ast.expr] = {}
-    for n in ast.parse(_FIELD_SEEDS.read_text(encoding="utf-8")).body:
-        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
-            tuples[n.target.id] = n.value
-        elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            tuples[n.targets[0].id] = n.value
-
-    def strings(node: ast.expr) -> list[str]:
-        assert isinstance(node, ast.Tuple), f"{_FIELD_SEEDS.name}: expected a tuple, got {ast.unparse(node)}"
-        out: list[str] = []
-        for e in node.elts:
-            if isinstance(e, ast.Constant) and isinstance(e.value, str):
-                out.append(e.value)
-            elif isinstance(e, ast.Starred) and isinstance(e.value, ast.Name) and e.value.id in tuples:
-                out.extend(strings(tuples[e.value.id]))
-            else:
-                raise AssertionError(f"{_FIELD_SEEDS.name}: SEEDED_FIELDS element {ast.unparse(e)} is not a "
-                                     "string or *<module string tuple>")
-        return out
-
-    assert "SEEDED_FIELDS" in tuples, f"{_FIELD_SEEDS.name} no longer defines SEEDED_FIELDS"
-    return frozenset(strings(tuples["SEEDED_FIELDS"]))
 
 
 def _is_none(node: ast.expr | None) -> bool:
@@ -137,14 +112,16 @@ def _returned_keys(fn: ast.FunctionDef) -> set[str]:
 
 
 def _attribute_writes(body: list[ast.stmt], obj: str, seen: set[str]) -> set[str]:
-    """``<obj>.<f> =`` / ``setattr(<obj>, "<f>", ...)`` in ``body`` outside :data:`_SKIPPED_BRANCHES`, following
-    calls that pass ``obj`` positionally into the callee."""
+    """``<obj>.<f> =`` / ``setattr(<obj>, "<f>", ...)`` in ``body`` without the statements of :data:`_OTHER_SOURCES`,
+    following calls that pass ``obj`` positionally into the callee."""
     out: set[str] = set()
 
     def visit(node: ast.AST) -> None:
-        if isinstance(node, ast.If) and any(s in ast.unparse(node.test) for s in _SKIPPED_BRANCHES):
+        if isinstance(node, ast.If) and _takes_other_source(node.test):
             for child in node.orelse:
                 visit(child)
+            return
+        if isinstance(node, (ast.Assign, ast.Expr)) and _takes_other_source(node.value):
             return
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
@@ -170,7 +147,7 @@ def _attribute_writes(body: list[ast.stmt], obj: str, seen: set[str]) -> set[str
 
 @cache
 def loader_writes() -> frozenset[str]:
-    """The fields ``load_flextool`` sets on a reader-less load (module docstring, route 2)."""
+    """The fields ``load_flextool`` builds from the run's own tables (module docstring, route 2)."""
     lf = _flex_data_functions()["load_flextool"]
     ctor = next(n for n in ast.walk(lf) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "FlexData")
     out = {k.arg for k in ctor.keywords if k.arg is not None and not _is_none(k.value)}
@@ -208,6 +185,11 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
     "not set by the load: model/core/ computes it on the build": ("nodeState_dt",),
     "the periods of the run in the order of time (_co2_carry.co2_totals_over_run), not model contents of the solve": (
         "co2_period_order",),
+    "from the DB overlay; the dump has the run's own table of the same name (snapshot_processed_inputs)": (
+        "e_invest_max_total", "ed_divest_max_period", "ed_invest_max_period", "groupCapacityMargin", "groupNonSync",
+        "p_process_delay_weight", "pssdt_varCost_eff_connection", "pssdt_varCost_eff_unit_sink",
+        "pssdt_varCost_eff_unit_source", "pssdt_varCost_noEff", "process_delayed__duration"),
+    f"{_OVERLAY} (follows from process_source_sink, group_node and groupNonSync)": ("process_group_inside_nonSync",),
     f"{_OVERLAY} (run-level costs, discounting)": (
         "p_years_represented_d", "p_inflation_op_run", "p_inflation_inv_run", "ed_entity_annual_discounted_run",
         "edl_invest_lines_run", "edl_divest_lines", "edl_existing_credit_lines", "edl_existing_replacement_lines",
@@ -265,7 +247,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
 def _routes() -> dict[str, set[str]]:
     return {
         "written by the dump": set(dumped()),
-        "in the run's input CSVs": set((loader_writes() | seeded_fields()) - dumped()),
+        "in the run's own tables": set(loader_writes() - dumped()),
         "NOT_DUMPED": {f for names in NOT_DUMPED.values() for f in names},
     }
 
@@ -277,8 +259,7 @@ def test_every_field_has_a_route():
     assert not missing, (
         f"FlexData field(s) {missing} are not in the CSV dump of the model contents.  Either add a DIRECT_WRITES "
         "or _P*_SLICES entry in flextool/engine/output/_dump_csvs.py, or list the field in NOT_DUMPED with the "
-        "reason (tests/engine/test_flexdata_field_routes.py).  The CSV reload (flextool/engine/_csv_reload/) is "
-        "shelved: don't extend it or add SEEDED_FIELDS seeds unless the owner asks.")
+        "reason (tests/engine/test_flexdata_field_routes.py).")
 
 
 def test_no_field_in_two_routes():
@@ -291,6 +272,6 @@ def test_no_field_in_two_routes():
 
 
 def test_no_stale_names():
-    """Every name NOT_DUMPED, the dump or SEEDED_FIELDS lists is a FlexData field."""
-    named = {f for names in NOT_DUMPED.values() for f in names} | dumped() | seeded_fields()
+    """Every name NOT_DUMPED or the dump lists is a FlexData field."""
+    named = {f for names in NOT_DUMPED.values() for f in names} | dumped()
     assert not named - FIELDS, sorted(named - FIELDS)

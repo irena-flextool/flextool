@@ -601,6 +601,10 @@ changes in the results, see the first two sections below.
 - `docs/results.md` describes the order of the labels in plots, and what "0" and a blank place mean.
 - Python library: `flextool.plot_outputs.plot_dict_of_dataframes` is replaced by `compute_all_plot_plans`, which computes
   the plots, and `write_plot_files`, which draws the image files.
+- `--csv-dump` no longer writes `input/p_entity_unitsize.csv` and `solve_data/solve__p_entity_pre_existing.csv`.  The unit
+  sizes are in `solve_data/p_entity_unitsize.csv`, one row each; the other file was always empty.
+- Developers: the unsupported reload of a CSV dump (`flextool.engine._csv_reload`, with its offline output writer) is
+  removed.  A model is loaded from its database.
 - Developers: `tools/plot_snapshot.py` keeps the plot plans, PNGs and plot-data CSVs of a fixed set of fixtures and
   scenario comparisons and compares two such snapshots (plans within `rtol 1e-12`, PNGs pixel by pixel, CSVs byte by
   byte), so a change of the plotting code shows every plot it changes.
