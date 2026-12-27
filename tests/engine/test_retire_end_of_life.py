@@ -8,28 +8,41 @@ once, CHAIN (``invest_solveSequence_5weeks``) solves y2020 … y2035, each its o
 End of life (``reinvest_choice`` / ``no_reinvestment``): the run year of the run's first period plus
 ``lifetime_technical``, one value per entity, in every solve of the run.  Lifetime 15: EOL = 0 + 15 = 15, so the
 existing 500 MW operate in p2020, p2025, p2030 (Y < 15) and are gone in p2035 (Y = 15 ≥ 15).
+
+The runs are shared: :func:`kept` (the plant ends, nothing retires), :func:`retired` (100 MW of it retire in p2025; every
+parameter a constant), :func:`retired_maps` (the same with period maps, beside a plant whose fixed cost rises) and
+:func:`plants` (one solve in which each case is a plant of its own beside coal_plant).
 """
 from __future__ import annotations
+
+import copy
 
 import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params._cohorts import in_service
 from tests.db_utils import b64_map
-from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, run, utf8, without_realization
+from tests._support.coded_warnings import capture_coded
+from tests.engine._unit_db import (
+    FLEXTOOL_ROOT, RunCache, b64, beside_coal_plant, build, make_db, run, uc, unitsize, utf8, without_realization,
+)
 from tests.engine.test_chain_costs import (
     F_OPS,
     FIXED,
     MEGA,
     PERIODS,
+    Solved,
     _assert_same_results,
     _no_battery_invest,
-    _results,
+    _solve,
+    _solve_case,
+    _solves,
 )
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, PLANT, SINGLE
-from flextool.update_flextool.db_handle import open_database_mapping
 
 FAN = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
+_RUNS = RunCache()
+KINDS = {"single": _no_battery_invest(SINGLE), "chain": _no_battery_invest(CHAIN)}
 
 
 def _ed(param, entity: str = PLANT) -> dict[str, float]:
@@ -42,6 +55,8 @@ def _lifetime(method: str, lifetime: float, entity: str = PLANT) -> list:
             ["unit", entity, "lifetime_method", b64(method, "str")]]
 
 
+NOTICE_ID = "retirement_of_existing_capacity_only"
+NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 NO_INVEST = [["unit", PLANT, "invest_method", b64("not_allowed", "str")]]
 
 
@@ -50,30 +65,35 @@ NO_INVEST = [["unit", PLANT, "invest_method", b64("not_allowed", "str")]]
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(scope="module")
+def kept(tmp_path_factory) -> dict[str, Solved]:
+    """reinvest_choice, lifetime 15, no retirement option in the model; the database has the marker of the notice."""
+    values = _lifetime("reinvest_choice", 15.0) + NO_INVEST
+    return {kind: _solve_case(tmp_path_factory, f"eol_{kind}", values, chain, marker=True, notice=NOTICE_ID,
+                              keep_solutions=True)
+            for kind, chain in KINDS.items()}
+
+
 @pytest.mark.solver
-def test_existing_capacity_ends_in_the_same_period_in_a_chain(tmp_path_factory) -> None:
+def test_existing_capacity_ends_in_the_same_period_in_a_chain(kept) -> None:
     """reinvest_choice, lifetime 15: the pre-existing capacity is 500 MW in p2020 … p2030 and 0 in p2035 in the
     single solve and in every solve of the chain (before: a later solve of the chain counted the lifetime from
     its own first period, so y2030 and y2035 kept 500 MW in p2035)."""
-    values = _lifetime("reinvest_choice", 15.0) + NO_INVEST
     want = {"p2020": 500.0, "p2025": 500.0, "p2030": 500.0, "p2035": 0.0}
-    for kind, chain in (("single", SINGLE), ("chain", CHAIN)):
-        url, scen = make_db(tmp_path_factory, alt=f"eol_{kind}", values=values, base_chain=_no_battery_invest(chain))
-        steps = run(tmp_path_factory, url, scen)
-        for name, step in steps.items():
+    assert [len(kept[kind].steps) for kind in KINDS] == [1, 4]
+    for kind, solved in kept.items():
+        for name, step in solved.steps.items():
             got = _ed(step.flex_data.p_entity_pre_existing)
-            assert got == {d: want[d] for d in got}, (kind, name)
+            assert got and got == {d: want[d] for d in got}, (kind, name)
             capacity = _ed(step.flex_data.p_entity_all_existing)
-            assert capacity == {d: want[d] for d in capacity}, (kind, name)
+            assert capacity and capacity == {d: want[d] for d in capacity}, (kind, name)
 
 
 @pytest.mark.solver
-def test_chain_reports_fixed_cost_of_existing_capacity_until_its_end_of_life(tmp_path_factory) -> None:
+def test_chain_reports_fixed_cost_of_existing_capacity_until_its_end_of_life(kept) -> None:
     """The reported fixed cost of the existing 500 MW: 500 · 1e5 · F_ops(d) in p2020 … p2030, nothing in p2035;
     the chain reports what the single solve reports (before: the chain charged it in p2035 too)."""
-    values = _lifetime("reinvest_choice", 15.0) + NO_INVEST
-    single = _results(tmp_path_factory, "eol_fc_single", values, _no_battery_invest(SINGLE))
-    chain = _results(tmp_path_factory, "eol_fc_chain", values, _no_battery_invest(CHAIN))
+    single, chain = kept["single"].costs(), kept["chain"].costs()
     _assert_same_results(chain, single)
     discounted = chain["cost_unit_discounted__d"]
     for d in PERIODS:
@@ -157,27 +177,48 @@ def _rows_by_period(pb, family: str, entity: str = PLANT) -> dict[str, list[tupl
     return out
 
 
-def _single(tmp_path_factory, alt: str, values: list):
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_no_battery_invest(SINGLE))
-    return list(run(tmp_path_factory, url, scen).values())[-1]
+def _plant(name: str, existing, *, lifetime: float = 30.0, method: str = "reinvest_automatic") -> list:
+    """The values of a plant like coal_plant under *name*, with *existing* MW (a constant or a period map)."""
+    return [["unit", name, "existing", b64_map(existing) if isinstance(existing, dict) else b64(existing, "float")],
+            ["unit", name, "fixed_cost", b64(100.0, "float")], ["unit", name, "discount_rate", b64(0.05, "float")],
+            ["unit", name, "invest_cost", b64(400.0, "float")], *_lifetime(method, lifetime, name)]
+
+
+#: ``existing`` of the plant *idle*: it falls inside the horizon.
+FALLING = {"p2020": 500.0, "p2025": 500.0, "p2030": 200.0, "p2035": 200.0}
+PLANTS, PLANT_VALUES = beside_coal_plant(["ended", "idle", "scrapped", "fresh"])
+PLANT_VALUES += (
+    _lifetime("reinvest_choice", 15.0) + _retire() + uc(PLANT, 0.3)
+    + _plant("ended", 500.0, lifetime=10.0, method="no_reinvestment") + _retire(entity="ended")
+    + _plant("idle", FALLING) + _retire(400.0, pinned=False, entity="idle")
+    + [["unit", "idle", "availability", b64(0.0, "float")]]
+    + _plant("scrapped", 500.0) + _retire(500.0, "p2020", entity="scrapped")
+    + _plant("fresh", 0.0) + [["unit", "fresh", "invest_method", b64("invest_retire_no_limit", "str")],
+                              ["unit", "fresh", "net_salvage_value", b64(SALVAGE, "float")]])
+
+
+@pytest.fixture(scope="module")
+def plants(tmp_path_factory):
+    """One solve of the four periods; its cases do not touch each other: a retirement is fixed by its plant's own data (or,
+    *idle*, by its own capacity), and the asserts read each plant's own rows and costs."""
+    with capture_coded() as log:
+        solved = _solve_case(tmp_path_factory, "ret_plants", PLANT_VALUES, KINDS["single"], entities=PLANTS, keep_solutions=True)
+    (step,) = solved.steps.values()
+    return step, build(step.flex_data), solved.costs(), log
 
 
 @pytest.mark.solver
-def test_retirement_counts_until_the_end_of_life(tmp_path_factory) -> None:
+def test_retirement_counts_until_the_end_of_life(plants) -> None:
     """reinvest_choice, lifetime 15 (EOL year 15 = p2035), 100 MW retired in p2025, with linear unit commitment.
     The capacity in service is 500 / 400 / 400 / 0 MW in p2020 … p2035 (before: −100 MW in p2035, infeasible):
     the retirement options are p2020, p2025 and p2030 (p2035 has no existing capacity left); every maxFlow and
     maxOnline row of p2030 carries the p2025 retirement, no row of p2035 carries one, and p2035's capacity is 0;
     maxRetired_existing_p caps the retired capacity at the 500 MW in p2025 and p2030 (and p2020)."""
-    from tests.engine._unit_db import build, uc, unitsize
-    values = _lifetime("reinvest_choice", 15.0) + _retire() + uc(PLANT, 0.3)
-    step = _single(tmp_path_factory, "ret_eol", values)
-    assert step.optimal
+    step, pb, _, _ = plants
     retired = _divest_mw(step)
     assert sorted(retired) == ["p2020", "p2025", "p2030"]
     assert retired["p2025"] == pytest.approx(100.0, abs=1e-6)
     assert retired["p2020"] == pytest.approx(0.0, abs=1e-6) and retired["p2030"] == pytest.approx(0.0, abs=1e-6)
-    pb = build(step.flex_data)
     size = unitsize(step, PLANT)
     for family in ("maxFlow", "maxOnline_linear"):
         rows = _rows_by_period(pb, family)
@@ -196,112 +237,105 @@ def test_retirement_counts_until_the_end_of_life(tmp_path_factory) -> None:
 
 
 @pytest.mark.solver
-def test_no_reinvestment_lifetime_ends_the_retirement(tmp_path_factory) -> None:
+def test_no_reinvestment_lifetime_ends_the_retirement(plants) -> None:
     """no_reinvestment, lifetime 10 (EOL year 10 = p2030): 100 MW retired in p2025 leave 400 MW in p2025 and nothing
-    from p2030 on; (coal, p2030) and (coal, p2035) are no retirement options (before: infeasible)."""
-    from tests.engine._unit_db import build
-    step = _single(tmp_path_factory, "ret_noinv", _lifetime("no_reinvestment", 10.0) + _retire())
-    assert step.optimal
-    retired = _divest_mw(step)
+    from p2030 on; p2030 and p2035 are no retirement options of it (before: infeasible)."""
+    step, pb, _, _ = plants
+    retired = _divest_mw(step, "ended")
     assert sorted(retired) == ["p2020", "p2025"]
     assert retired["p2025"] == pytest.approx(100.0, abs=1e-6)
-    rows = _rows_by_period(build(step.flex_data), "maxFlow")
+    rows = _rows_by_period(pb, "maxFlow", "ended")
     for period in ("p2030", "p2035"):
+        assert rows[period]
         for terms, (_, upper) in rows[period]:
-            assert _divest_columns(terms) == [] and upper == pytest.approx(0.0, abs=1e-9), period
-    assert all(_divest_columns(t) == [f"v_divest_p[{PLANT},p2020]", f"v_divest_p[{PLANT},p2025]"]
-               for t, _ in rows["p2025"])
+            assert _divest_columns(terms, "ended") == [] and upper == pytest.approx(0.0, abs=1e-9), period
+    assert rows["p2025"] and all(_divest_columns(t, "ended") == ["v_divest_p[ended,p2020]", "v_divest_p[ended,p2025]"]
+                                 for t, _ in rows["p2025"])
 
 
 @pytest.mark.solver
-def test_retired_capacity_stays_within_the_existing_capacity(tmp_path_factory) -> None:
+def test_retired_capacity_stays_within_the_existing_capacity(plants) -> None:
     """reinvest_automatic, ``existing`` 500 / 500 / 200 / 200 MW, up to 400 MW retirable in p2025, availability
     0 (the plant never runs, so retiring it only earns the salvage value and saves fixed cost: the solve retires
     as much as it may).  The retirement counts in p2025 … p2035, so maxRetired_existing_p caps it at the smallest
     existing capacity there, 200 MW (the p2030 and p2035 rows bind); the solve retires exactly 200 MW (before:
     no such row, and with availability 0 no capacity row held the retirement back)."""
-    from tests.engine._unit_db import build
-    existing = {"p2020": 500.0, "p2025": 500.0, "p2030": 200.0, "p2035": 200.0}
-    values = _retire(400.0, pinned=False) + [["unit", PLANT, "existing", b64_map(existing)],
-                                             ["unit", PLANT, "availability", b64(0.0, "float")]]
-    step = _single(tmp_path_factory, "ret_limit", values)
-    assert step.optimal
-    assert _divest_mw(step)["p2025"] == pytest.approx(200.0, rel=1e-9)
-    capped = _rows_by_period(build(step.flex_data), "maxRetired_existing_p")
-    assert {d: rows[0][1][1] for d, rows in capped.items()} == pytest.approx(existing, rel=1e-12)
+    step, pb, _, _ = plants
+    assert _divest_mw(step, "idle")["p2025"] == pytest.approx(200.0, rel=1e-9)
+    capped = _rows_by_period(pb, "maxRetired_existing_p", "idle")
+    assert {d: rows[0][1][1] for d, rows in capped.items()} == pytest.approx(FALLING, rel=1e-12)
 
 
 @pytest.mark.solver
-def test_entity_without_existing_capacity_has_no_retirement(tmp_path_factory, coded_log) -> None:
-    """coal_plant with existing 0 that may invest and retire (invest_retire_no_limit, reinvest_automatic): it has no
-    retirement of existing capacity, but the capacity it builds can be retired, so no warning names it.  With
-    retire_no_limit (no investment) it has nothing to retire: no retirement variable at all, and a warning."""
+def test_entity_without_existing_capacity_has_no_retirement(plants, tmp_path_factory) -> None:
+    """*fresh*, existing 0, may invest and retire (invest_retire_no_limit, reinvest_automatic): it has no retirement of
+    existing capacity, but the capacity it builds can be retired, so no warning names it.  coal_plant with existing 0 and
+    retire_no_limit (no investment) has nothing to retire: no retirement variable at all in any solve of the chain, and
+    one warning in the run, not one per solve."""
+    step, _, _, log = plants
+    assert utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == "fresh").height == len(PERIODS)
+    fd = step.flex_data
+    assert "fresh" not in utf8(fd.pd_divest_set)["p"].to_list() and "fresh" not in utf8(in_service(fd).retired_p)["p"].to_list()
+    assert utf8(fd.cd_divest_built).filter(pl.col("e") == "fresh").height > 0
+    assert log.names("W-0584") == []
+
     values = [["unit", PLANT, "existing", b64(0.0, "float")],
-              ["unit", PLANT, "invest_method", b64("invest_retire_no_limit", "str")],
+              ["unit", PLANT, "invest_method", b64("retire_no_limit", "str")],
               ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")]]
-    step = _single(tmp_path_factory, "ret_none", values)
-    assert step.optimal
-    assert utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == PLANT).height == len(PERIODS)
-    fd = step.flex_data
-    assert fd.pd_divest_set is None or utf8(fd.pd_divest_set).filter(pl.col("p") == PLANT).height == 0
-    assert utf8(in_service(fd).retired_p).filter(pl.col("p") == PLANT).height == 0
-    assert utf8(fd.cd_divest_built).filter(pl.col("e") == PLANT).height > 0
-    assert f"('{PLANT}') [W-0584]" not in coded_log()
-    retire_only = [v for v in values if v[2] != "invest_method"] + [
-        ["unit", PLANT, "invest_method", b64("retire_no_limit", "str")]]
-    step = _single(tmp_path_factory, "ret_none_retire_only", retire_only)
-    assert step.optimal
-    fd = step.flex_data
-    assert fd.pd_divest_set is None or utf8(fd.pd_divest_set).filter(pl.col("p") == PLANT).height == 0
-    assert fd.cd_divest_built is None or utf8(fd.cd_divest_built).filter(pl.col("e") == PLANT).height == 0
-    assert ("Warning: retirement option without existing capacity or an investment option "
-            f"('{PLANT}') [W-0584]") in coded_log()
+    url, scen = make_db(tmp_path_factory, alt="ret_nothing", values=values, base_chain=KINDS["chain"])
+    with capture_coded() as log:
+        steps = run(tmp_path_factory, url, scen)
+    assert len(steps) == 4
+    for name, step in steps.items():
+        assert step.optimal, name
+        assert "v_divest_p" not in step.solution._vars, name
+        fd = step.flex_data
+        assert fd.pd_divest_set is None or utf8(fd.pd_divest_set).filter(pl.col("p") == PLANT).height == 0, name
+        assert fd.cd_divest_built is None or utf8(fd.cd_divest_built).filter(pl.col("e") == PLANT).height == 0, name
+    assert log.lines("W-0584") == ["Warning: retirement option without existing capacity or an investment option "
+                                   f"('{PLANT}') [W-0584]"]
 
 
-def _config_error(tmp_path_factory, alt: str, values: list) -> str:
+def test_minimum_retirements_that_cannot_be_met_are_an_error(tmp_path_factory) -> None:
+    """One error with the reason of each plant (before, for *late*: an infeasible LP)::
+
+        late     reinvest_choice, lifetime 15: 100 MW must retire in p2035, but the existing capacity has ended there (year 15)
+        large    600 MW must retire in p2025 of the existing 500 MW
+        falling  ``existing`` 500 / 500 / 200 / 200 MW, retire_total with retire_min_total 300 MW: a retirement in any period
+                 counts until the end of the horizon, so at most min(…, 200, 200) = 200 MW can be retired (the largest
+                 existing capacity, 500 MW, is not the limit)
+
+    coal_plant, which may retire 100 of its 500 MW, is not named."""
     from flextool.engine.input._solve_state import FlexToolConfigError
+    entities, values = beside_coal_plant(["late", "large", "falling"])
+    values += (_retire() + _plant("late", 500.0, lifetime=15.0, method="reinvest_choice") + _retire(period="p2035", entity="late")
+               + _plant("large", 500.0) + _retire(600.0, entity="large")
+               + _plant("falling", FALLING) + [["unit", "falling", "invest_method", b64("retire_total", "str")],
+                                               ["unit", "falling", "retire_min_total", b64(300.0, "float")],
+                                               ["unit", "falling", "retire_max_total", b64(1000.0, "float")],
+                                               ["unit", "falling", "net_salvage_value", b64(SALVAGE, "float")]])
     with pytest.raises(FlexToolConfigError) as err:
-        _single(tmp_path_factory, alt, values)
-    return str(err.value)
-
-
-def test_minimum_retirement_after_the_end_of_life_is_an_error(tmp_path_factory) -> None:
-    """reinvest_choice, lifetime 15: retiring 100 MW in p2035 is required, but the existing capacity has ended
-    there (year 15) — an error naming the entity and the period (before: an infeasible LP)."""
-    msg = _config_error(tmp_path_factory, "ret_err_eol", _lifetime("reinvest_choice", 15.0) + _retire(period="p2035"))
-    assert PLANT in msg and "p2035" in msg and "retire_min_period" in msg and "year 15" in msg
-
-
-def test_minimum_retirement_above_the_existing_capacity_is_an_error(tmp_path_factory) -> None:
-    """600 MW required in p2025 of the existing 500 MW: an error naming the entity, the period and the 500 MW."""
-    msg = _config_error(tmp_path_factory, "ret_err_600", _retire(600.0))
-    assert PLANT in msg and "p2025" in msg and "600" in msg and "500" in msg
-
-
-def test_minimum_total_retirement_above_what_the_window_allows_is_an_error(tmp_path_factory) -> None:
-    """reinvest_automatic, ``existing`` 500 / 500 / 200 / 200 MW, retire_total with retire_min_total 300 MW: a
-    retirement in any period counts until the end of the horizon, so at most min(…, 200, 200) = 200 MW can be
-    retired (the largest existing capacity, 500 MW, is not the limit) — an error naming the entity."""
-    existing = {"p2020": 500.0, "p2025": 500.0, "p2030": 200.0, "p2035": 200.0}
-    values = [["unit", PLANT, "existing", b64_map(existing)],
-              ["unit", PLANT, "invest_method", b64("retire_total", "str")],
-              ["unit", PLANT, "retire_min_total", b64(300.0, "float")],
-              ["unit", PLANT, "retire_max_total", b64(1000.0, "float")],
-              ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")]]
-    msg = _config_error(tmp_path_factory, "ret_err_total", values)
-    assert PLANT in msg and "retire_min_total" in msg and "at most 200" in msg
+        _RUNS.get(tmp_path_factory, alt="ret_err", values=values, entities=entities, base_chain=KINDS["single"])
+    head, _, reasons = str(err.value).partition(": ")
+    assert head == "Minimum retirement cannot be met"
+    assert PLANT not in reasons
+    late, large, falling = (reasons[reasons.index(f"{name} must"):] for name in ("late", "large", "falling"))
+    assert late.startswith("late must retire at least 100 (retire_min_period) in p2035, but it has no capacity there")
+    assert "its existing capacity ends at year 15 of the run (lifetime_technical); gone from period p2035" in late
+    assert large.startswith("large must have retired at least 600 (retire_min_period of this and earlier periods) by p2025, "
+                            "more than its existing capacity there (500)")
+    assert falling.startswith("falling must retire at least 300 (retire_min_total) in this solve, more than its existing "
+                              "capacity allows (at most 200, retiring in p2020)")
 
 
 @pytest.mark.solver
-def test_group_minimum_retirement_above_the_members_existing_capacity_is_an_error(tmp_path_factory) -> None:
+def test_group_minimum_retirement_above_the_members_existing_capacity_is_an_error(plants) -> None:
     """A group retirement minimum (the group's ``retire_min_total``, set directly on the solve's data) of 600 MW
     over coal_plant's 500 MW existing capacity: building the LP raises an error naming the group."""
     from polar_high import Param
 
     from flextool.engine.input._solve_state import FlexToolConfigError
-    from tests.engine._unit_db import build
-    step = _single(tmp_path_factory, "ret_err_group", _retire(100.0, pinned=False))
-    fd = step.flex_data
+    fd = copy.copy(plants[0].flex_data)
     e_dtype = fd.p_entity_pre_existing.frame.schema["e"]
     fd.group_entity = pl.DataFrame({"g": ["retire_grp"], "e": [PLANT]}).with_columns(pl.col("e").cast(e_dtype))
     fd.p_group_retire_min_total = Param(("g",), pl.DataFrame({"g": ["retire_grp"], "value": [600.0]}))
@@ -315,10 +349,9 @@ def test_storage_retirement_counts_until_the_end_of_life(tmp_path_factory) -> No
     """The battery storage (existing 50 MWh) with reinvest_choice, lifetime 15, retires 10 MWh in p2025: feasible;
     the state capacity rows of p2030 carry the p2025 retirement, those of p2035 none (capacity 0 there, the
     existing storage has ended), and maxRetired_existing_n caps the retired storage at 50 MWh."""
-    from tests.engine._unit_db import build
     values = _lifetime("reinvest_choice", 15.0, "battery") + _retire(10.0, entity="battery", cls="storage")
     values = [[("storage" if v[1] == "battery" else v[0]), *v[1:]] for v in values]
-    step = _single(tmp_path_factory, "ret_storage", values)
+    (step,) = _RUNS.get(tmp_path_factory, alt="ret_storage", values=values, base_chain=KINDS["single"])[0].values()
     assert step.optimal
     retired = _divest_mw(step, "battery", "v_divest_n", "n")
     assert sorted(retired) == ["p2020", "p2025", "p2030"]
@@ -354,54 +387,85 @@ def _in_service(step, entity: str = PLANT) -> dict[str, float]:
     return capacity
 
 
+RETIRED = _lifetime("reinvest_choice", 15.0) + _retire()
+
+
+@pytest.fixture(scope="module")
+def retired(tmp_path_factory) -> dict[str, tuple[Solved, list[str]]]:
+    """reinvest_choice, lifetime 15, 100 MW retired in p2025, no lead time, payback time, ramp or online variable: as one
+    solve, as the chain y2020 … y2035, and *nested*, an investment solve that decides for all periods over a dispatch
+    solve.  Per kind the solves and the lines of W-0584.  The database of the chain has the marker of the notice."""
+    nested = (RETIRED + _solves(["cc_invest", "cc_dispatch"])
+              + _solve("cc_invest", PERIODS, invest_periods=PERIODS, realized_invest_periods=PERIODS)
+              + _solve("cc_dispatch", PERIODS, realized_periods=PERIODS))
+    out = {}
+    for kind, values, chain, entities in (
+            ("single", RETIRED, KINDS["single"], None), ("chain", RETIRED, KINDS["chain"], None),
+            ("nested", nested, KINDS["chain"], [["solve", "cc_invest", None], ["solve", "cc_dispatch", None]])):
+        with capture_coded() as log:
+            solved = _solve_case(tmp_path_factory, f"ret_{kind}", values, chain, entities=entities,
+                                 marker=kind == "chain", notice=NOTICE_ID, keep_solutions=True)
+        out[kind] = (solved, log.lines("W-0584"))
+    return out
+
+
+#: The fixed cost of *rising*, CUR/kW/yr.
+RISING = {"p2020": 100.0, "p2025": 100.0, "p2030": 100.0, "p2035": 200.0}
+
+
+@pytest.fixture(scope="module")
+def retired_maps(tmp_path_factory) -> dict[str, Solved]:
+    """:func:`retired` with coal_plant's lifetime, payback time (15 years, its lifetime) and fixed cost as period maps of one
+    value, beside the plant *rising*: lifetime 30, past the horizon, reinvest_automatic, fixed cost :data:`RISING`, 100 MW
+    retired in p2025.  Every lifetime, payback time and fixed cost of a plant is a map in this model."""
+    def flat(value: float) -> list:
+        return b64_map(dict.fromkeys(PERIODS, value))
+
+    entities, values = beside_coal_plant(["rising"])
+    values += (_retire() + [["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")],
+                            ["unit", PLANT, "lifetime_technical", flat(15.0)], ["unit", PLANT, "payback_time", flat(15.0)],
+                            ["unit", PLANT, "fixed_cost", flat(100.0)]]
+               + [v for v in _plant("rising", 500.0) if v[2] not in ("fixed_cost", "lifetime_technical")]
+               + _retire(entity="rising")
+               + [["unit", "rising", "lifetime_technical", flat(30.0)], ["unit", "rising", "fixed_cost", b64_map(RISING)]])
+    return {kind: _solve_case(tmp_path_factory, f"ret_maps_{kind}", values, chain, entities=entities, keep_solutions=True)
+            for kind, chain in KINDS.items()}
+
+
 @pytest.mark.solver
-def test_chain_carries_the_retirement_until_the_end_of_life(tmp_path_factory) -> None:
-    """reinvest_choice, lifetime 15, 100 MW retired in p2025, solved as one solve and as the chain y2020 … y2035.
+def test_chain_carries_the_retirement_until_the_end_of_life(retired, retired_maps) -> None:
+    """reinvest_choice, lifetime 15, 100 MW retired in p2025, solved as one solve and as the chain y2020 … y2035, the
+    lifetime a constant or a period map (the end of life counts from the run's first period in both).
     Capacity in service 500 / 400 / 400 / 0 MW in p2020 … p2035 in every solve that holds the period (before: the
     chain subtracted the 100 MW from every period of the later solves, so y2030 had −100 MW in p2035 and was
     infeasible); y2030 carries the retirement into p2030 (500 − 100) but not into p2035 (the existing capacity has
     ended).  The reported costs of the chain equal the single solve's."""
-    values = _lifetime("reinvest_choice", 15.0) + _retire()
     want = {"p2020": 500.0, "p2025": 400.0, "p2030": 400.0, "p2035": 0.0}
-    for kind, chain in (("single", SINGLE), ("chain", CHAIN)):
-        url, scen = make_db(tmp_path_factory, alt=f"ret_chain_{kind}", values=values,
-                            base_chain=_no_battery_invest(chain))
-        steps = run(tmp_path_factory, url, scen)
-        for name, step in steps.items():
-            assert step.optimal, (kind, name)
-            got = _in_service(step)
-            assert got == pytest.approx({d: want[d] for d in got}, abs=1e-6), (kind, name)
-        if kind == "chain":
-            y2030 = steps["y2030_5week"].flex_data
-            assert _ed(y2030.p_entity_retired_carried) == pytest.approx({"p2030": 100.0})
-            assert _ed(y2030.p_entity_all_existing) == pytest.approx({"p2030": 400.0, "p2035": 0.0})
-    single = _results(tmp_path_factory, "ret_chain_costs_single", values, _no_battery_invest(SINGLE))
-    chained = _results(tmp_path_factory, "ret_chain_costs_chain", values, _no_battery_invest(CHAIN))
-    _assert_same_results(chained, single)
+    #: The periods in which each solve may retire: existing capacity is there, and the retirement is realized or decided.
+    offered = {"single": [["p2020", "p2025", "p2030"]], "chain": [["p2020", "p2025"], ["p2025", "p2030"], ["p2030"], []]}
+    for shape, solved_of in (("constant", {kind: retired[kind][0] for kind in KINDS}), ("map", retired_maps)):
+        for kind, solved in solved_of.items():
+            assert [sorted(_divest_mw(step)) for step in solved.steps.values()] == offered[kind], (shape, kind)
+            for name, step in solved.steps.items():
+                got = _in_service(step)
+                assert got and got == pytest.approx({d: want[d] for d in got}, abs=1e-6), (shape, kind, name)
+                for d, mw in _divest_mw(step).items():
+                    assert mw == pytest.approx(100.0 if d == "p2025" else 0.0, abs=1e-6), (shape, kind, name, d)
+        y2030 = solved_of["chain"].steps["y2030_5week"].flex_data
+        assert _ed(y2030.p_entity_retired_carried) == pytest.approx({"p2030": 100.0}), shape
+        assert _ed(y2030.p_entity_all_existing) == pytest.approx({"p2030": 400.0, "p2035": 0.0}), shape
+    _assert_same_results(retired["chain"][0].costs(), retired["single"][0].costs())
 
 
 @pytest.mark.solver
-def test_nested_dispatch_solve_carries_the_retirement(tmp_path_factory) -> None:
+def test_nested_dispatch_solve_carries_the_retirement(retired) -> None:
     """An investment solve decides the retirement for p2020 … p2035 (realized, no dispatch) and a dispatch solve
     runs on the capacity it hands over: 500 / 400 / 400 / 0 MW (before: the dispatch solve subtracted the 100 MW in
     p2035 too, −100 MW, infeasible); the reported costs equal the single solve's."""
-    from tests.engine.test_chain_costs import _solve, _solves
-    values = _lifetime("reinvest_choice", 15.0) + _retire()
-    nested_values = (values + _solves(["cc_invest", "cc_dispatch"])
-                     + _solve("cc_invest", PERIODS, invest_periods=PERIODS, realized_invest_periods=PERIODS)
-                     + _solve("cc_dispatch", PERIODS, realized_periods=PERIODS))
-    entities = [["solve", "cc_invest", None], ["solve", "cc_dispatch", None]]
-    url, scen = make_db(tmp_path_factory, alt="ret_nested", values=nested_values,
-                        base_chain=_no_battery_invest(CHAIN), entities=entities)
-    steps = run(tmp_path_factory, url, scen)
-    dispatch = steps["cc_dispatch"]
-    assert dispatch.optimal
-    assert _ed(dispatch.flex_data.p_entity_all_existing) == pytest.approx(
+    nested = retired["nested"][0]
+    assert _ed(nested.steps["cc_dispatch"].flex_data.p_entity_all_existing) == pytest.approx(
         {"p2020": 500.0, "p2025": 400.0, "p2030": 400.0, "p2035": 0.0})
-    nested = _results(tmp_path_factory, "ret_nested_costs", nested_values, _no_battery_invest(CHAIN),
-                      entities=entities)
-    single = _results(tmp_path_factory, "ret_nested_single", values, _no_battery_invest(SINGLE))
-    _assert_same_results(nested, single)
+    _assert_same_results(nested.costs(), retired["single"][0].costs())
 
 
 @pytest.mark.solver
@@ -412,7 +476,6 @@ def test_fan_retirement_ends_with_the_existing_capacity(tmp_path_factory, chain)
     retires exactly 50 MW in p2035.  The retirement counts in the p2035 branch periods only: no maxFlow row of a
     p2040 branch carries a retirement and their capacity is 0 (before: the end of life was year 2, so the
     retirement and 50 MW stayed in p2040)."""
-    from tests.engine._unit_db import build
     pins = b64_map({"p2035": 50.0, "p2040": 0.0})
     values = (_lifetime("reinvest_choice", 1.0, "wind")
               + [["unit", "wind", "invest_method", b64("retire_period", "str")],
@@ -441,7 +504,8 @@ def test_fan_retirement_ends_with_the_existing_capacity(tmp_path_factory, chain)
 
 
 @pytest.mark.solver
-def test_retirement_costs_stop_at_the_end_of_life(tmp_path_factory) -> None:
+@pytest.mark.parametrize("shape", ["constant", "map"])
+def test_retirement_costs_stop_at_the_end_of_life(retired, retired_maps, shape) -> None:
     """reinvest_choice, lifetime 15 (EOL year 15), 100 MW retired in p2025: the window of the retirement (and of its
     fixed-cost saving) is p2025 and p2030.  The existing capacity's investment is sunk; it holds its salvage value
     200 · 1000 CUR/MW, received at its end of life (year 15, the start of p2035: net_salvage_value of p2035), as a
@@ -466,10 +530,8 @@ def test_retirement_costs_stop_at_the_end_of_life(tmp_path_factory) -> None:
     reports what the single solve reports (the chain's p2025 solve gives back the credit of its history period
     p2020 too)."""
     from tests.engine.test_chain_costs import F_INV
-    values = _lifetime("reinvest_choice", 15.0) + _retire()
-    single = _results(tmp_path_factory, "ret_cost_single", values, _no_battery_invest(SINGLE))
-    chain = _results(tmp_path_factory, "ret_cost_chain", values, _no_battery_invest(CHAIN))
-    _assert_same_results(chain, single)
+    solved_of = {kind: retired[kind][0] for kind in KINDS} if shape == "constant" else retired_maps
+    single, chain = (solved_of[kind].costs() for kind in KINDS)
     window = ["p2025", "p2030"]
     credit = SALVAGE * 1000.0 * 1.05 ** -15.0 * 0.05 / (1.0 - 1.05 ** -15.0) / 1.05
     assert credit == pytest.approx(8_827.10, abs=0.01)
@@ -477,20 +539,18 @@ def test_retirement_costs_stop_at_the_end_of_life(tmp_path_factory) -> None:
     lines = {("p2025", "salvage"): -100.0 * SALVAGE * 1000.0 * 1.04 ** -5,
              ("p2035", "salvage"): 100.0 * credit * served,
              ("p2035", "salvage pre-existing"): -500.0 * credit * served}
-    discounted = single["cost_unit_discounted__d"]
-    for d in PERIODS:
-        rows = discounted[(discounted["period"] == d) & (discounted["unit"] == PLANT)]
-        mw = 100.0 if d in window else 0.0
-        assert rows["fixed cost reduction of divestments"].sum() * MEGA == pytest.approx(
-            -mw * FIXED * F_OPS[d], rel=1e-7, abs=1e-6), d
-    for (d, line), amount in lines.items():
-        rows = discounted[(discounted["period"] == d) & (discounted["unit"] == PLANT)]
-        assert rows[line].sum() * MEGA == pytest.approx(amount, rel=1e-7), (d, line)
-        assert rows["retirement"].sum() == pytest.approx(0.0, abs=1e-9), d
-    for d in PERIODS:
-        rows = discounted[(discounted["period"] == d) & (discounted["unit"] == PLANT)]
-        want = 0.0 if d == "p2035" else 500.0 * FIXED * F_OPS[d]
-        assert rows["fixed cost pre-existing"].sum() * MEGA == pytest.approx(want, rel=1e-7, abs=1e-6), d
+    for discounted in (chain["cost_unit_discounted__d"], single["cost_unit_discounted__d"]):
+        for d in PERIODS:
+            rows = discounted[(discounted["period"] == d) & (discounted["unit"] == PLANT)]
+            mw = 100.0 if d in window else 0.0
+            assert rows["fixed cost reduction of divestments"].sum() * MEGA == pytest.approx(
+                -mw * FIXED * F_OPS[d], rel=1e-7, abs=1e-6), d
+            want = 0.0 if d == "p2035" else 500.0 * FIXED * F_OPS[d]
+            assert rows["fixed cost pre-existing"].sum() * MEGA == pytest.approx(want, rel=1e-7, abs=1e-6), d
+            assert rows["retirement"].sum() == pytest.approx(0.0, abs=1e-9), d
+        for (d, line), amount in lines.items():
+            rows = discounted[(discounted["period"] == d) & (discounted["unit"] == PLANT)]
+            assert rows[line].sum() * MEGA == pytest.approx(amount, rel=1e-7), (d, line)
     for annualized in (chain["cost_unit_annualized__d"], single["cost_unit_annualized__d"]):
         for d in PERIODS:
             rows = annualized[(annualized["period"] == d) & (annualized["unit"] == PLANT)]
@@ -503,14 +563,12 @@ def test_retirement_costs_stop_at_the_end_of_life(tmp_path_factory) -> None:
 
 
 @pytest.mark.solver
-def test_retirement_saves_exactly_the_fixed_cost_of_existing_capacity(tmp_path_factory) -> None:
+def test_retirement_saves_exactly_the_fixed_cost_of_existing_capacity(plants) -> None:
     """Retiring all 500 MW in p2020 (reinvest_automatic): the fixed cost of the existing capacity
     (500 · 1e5 · F_ops(d) over p2020 … p2035) and the retirement's saving cancel exactly, so the reported total of
     the two is 0 (before: the saving used the investment factor, F_inv = 1.04^0.5 · F_ops, a leftover of 2 %)."""
-    values = _retire(500.0, "p2020")
-    single = _results(tmp_path_factory, "ret_all", values, _no_battery_invest(SINGLE))
-    discounted = single["cost_unit_discounted__d"]
-    unit = discounted[discounted["unit"] == PLANT]
+    discounted = plants[2]["cost_unit_discounted__d"]
+    unit = discounted[discounted["unit"] == "scrapped"]
     existing = unit["fixed cost pre-existing"].sum()
     assert existing * MEGA == pytest.approx(500.0 * FIXED * sum(F_OPS[d] for d in PERIODS), rel=1e-7)
     # The CSV rounds each figure (M CUR); the two cancel up to that rounding.
@@ -518,7 +576,7 @@ def test_retirement_saves_exactly_the_fixed_cost_of_existing_capacity(tmp_path_f
 
 
 @pytest.mark.solver
-def test_fixed_cost_map_saving_of_a_chain_equals_the_single_solve(tmp_path_factory) -> None:
+def test_fixed_cost_map_saving_of_a_chain_equals_the_single_solve(retired_maps) -> None:
     """fixed_cost as the period map 100 / 100 / 100 / 200 CUR/kW/yr (reinvest_automatic), 100 MW retired in p2025:
     the saving is each period's own fixed cost, reported in that period, the same in the chain and the single
     solve.  By hand::
@@ -535,22 +593,20 @@ def test_fixed_cost_map_saving_of_a_chain_equals_the_single_solve(tmp_path_facto
     period p2035 (the plant lives past the horizon; a reinvest_automatic plant is replaced at its end of life), in
     the cost tables' *salvage* line."""
     from tests.engine.test_chain_costs import F_INV
-    fixed = {"p2020": 100.0, "p2025": 100.0, "p2030": 100.0, "p2035": 200.0}
-    values = _retire() + [["unit", PLANT, "fixed_cost", b64_map(fixed)]]
-    single = _results(tmp_path_factory, "ret_fcmap_single", values, _no_battery_invest(SINGLE))
-    chain = _results(tmp_path_factory, "ret_fcmap_chain", values, _no_battery_invest(CHAIN))
+    single, chain = (retired_maps[kind].costs() for kind in KINDS)
+    stems = ("cost_unit_discounted__d", "cost_unit_annualized__d")
     fixed_columns = ["fixed cost pre-existing", "fixed cost reduction of divestments"]
-    _assert_same_results({k: chain[k][["period", "unit", *fixed_columns]] for k in ("cost_unit_discounted__d",
-                                                                                   "cost_unit_annualized__d")},
-                         {k: single[k][["period", "unit", *fixed_columns]] for k in ("cost_unit_discounted__d",
-                                                                                    "cost_unit_annualized__d")})
+    chained, once = ({k: of[k].loc[of[k]["unit"] == "rising", ["period", "unit", *fixed_columns]] for k in stems}
+                     for of in (chain, single))
+    assert all(len(once[k]) == len(PERIODS) for k in stems)
+    _assert_same_results(chained, once)
     a_x = SALVAGE * 1000.0 * 1.05 ** -30 * 0.05 / (1.0 - 1.05 ** -30) / 1.05
     assert a_x == pytest.approx(2_866.94, abs=0.01)
     seen = {"single": list(PERIODS), "chain": ["p2020", "p2025", "p2030"]}
     for kind, results in (("chain", chain), ("single", single)):
         settlement = -100.0 * (SALVAGE * 1000.0 * 1.04 ** -5 - a_x * sum(F_INV[d] for d in seen[kind]))
         rows = results["cost_unit_discounted__d"]
-        unit = rows[rows["unit"] == PLANT].set_index("period")
+        unit = rows[rows["unit"] == "rising"].set_index("period")
         economic = unit.loc["p2025", "salvage"] * MEGA
         back = unit.loc["p2035", "salvage"] * MEGA
         assert economic == pytest.approx(-100.0 * SALVAGE * 1000.0 * 1.04 ** -5, rel=1e-7), kind
@@ -558,14 +614,14 @@ def test_fixed_cost_map_saving_of_a_chain_equals_the_single_solve(tmp_path_facto
     for results in (chain, single):
         discounted = results["cost_unit_discounted__d"]
         for d in PERIODS:
-            rows = discounted[(discounted["period"] == d) & (discounted["unit"] == PLANT)]
-            want = 0.0 if d == "p2020" else -100.0 * fixed[d] * 1000.0 * F_OPS[d]
+            rows = discounted[(discounted["period"] == d) & (discounted["unit"] == "rising")]
+            want = 0.0 if d == "p2020" else -100.0 * RISING[d] * 1000.0 * F_OPS[d]
             assert rows["fixed cost reduction of divestments"].sum() * MEGA == pytest.approx(
                 want, rel=1e-7, abs=1e-6), d
         annualized = results["cost_unit_annualized__d"]
         for d in PERIODS:
-            rows = annualized[(annualized["period"] == d) & (annualized["unit"] == PLANT)]
-            want = 0.0 if d == "p2020" else -100.0 * fixed[d] * 1000.0
+            rows = annualized[(annualized["period"] == d) & (annualized["unit"] == "rising")]
+            want = 0.0 if d == "p2020" else -100.0 * RISING[d] * 1000.0
             assert rows["fixed cost reduction of divestments"].sum() * MEGA == pytest.approx(
                 want, rel=1e-7, abs=1e-6), d
 
@@ -628,105 +684,36 @@ def test_retiring_and_rebuilding_identical_capacity_in_the_last_period(tmp_path_
 
 
 @pytest.mark.solver
-def test_no_warning_for_retirement_periods_past_the_end_of_life(tmp_path_factory, coded_log) -> None:
+def test_no_warning_for_retirement_periods_past_the_end_of_life(retired) -> None:
     """reinvest_choice, lifetime 15, retirement options in every period, solved as the chain y2020 … y2035: the
     solve y2035 has no existing capacity left (past its end of life), a valid model, so no solve warns about a
     retirement option without existing capacity (before: y2035 warned)."""
-    values = _lifetime("reinvest_choice", 15.0) + _retire(pinned=False)
-    url, scen = make_db(tmp_path_factory, alt="ret_warn_eol", values=values, base_chain=_no_battery_invest(CHAIN))
-    coded_log()
-    steps = run(tmp_path_factory, url, scen)
-    assert len(steps) == 4 and all(step.optimal for step in steps.values())
-    assert "[W-0584]" not in coded_log()
-
-
-@pytest.mark.solver
-def test_retirement_option_without_existing_capacity_warns_once_per_run(tmp_path_factory, coded_log) -> None:
-    """coal_plant with existing 0 and retire_no_limit (nothing to retire), solved as the chain y2020 … y2035: the
-    warning names it once in the run, not once per solve."""
-    values = [["unit", PLANT, "existing", b64(0.0, "float")],
-              ["unit", PLANT, "invest_method", b64("retire_no_limit", "str")],
-              ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")]]
-    url, scen = make_db(tmp_path_factory, alt="ret_warn_once", values=values, base_chain=_no_battery_invest(CHAIN))
-    coded_log()
-    steps = run(tmp_path_factory, url, scen)
-    assert len(steps) == 4
-    assert coded_log().count(f"('{PLANT}') [W-0584]") == 1
+    solved, warned = retired["chain"]
+    assert len(solved.steps) == 4
+    assert warned == []
 
 
 # ---------------------------------------------------------------------------
-# the lifetimes as a constant or as a period map; the behaviour-change notice
+# the behaviour-change notice
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("kind", ["single", "chain"])
-def test_lifetime_constant_equals_map(tmp_path_factory, kind) -> None:
-    """lifetime_technical and payback_time 15 as constants and as the period maps {p2020 … p2035: 15}: the same
-    solves (objective and retirement in every solve; the end of life counts from the run's first period in both)."""
-    chain = _no_battery_invest(SINGLE if kind == "single" else CHAIN)
-    outcomes = []
-    for shape, life in (("const", b64(15.0, "float")), ("map", b64_map(dict.fromkeys(PERIODS, 15.0)))):
-        values = ([["unit", PLANT, "lifetime_technical", life], ["unit", PLANT, "payback_time", life],
-                   ["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")]] + _retire())
-        url, scen = make_db(tmp_path_factory, alt=f"life_{shape}_{kind}", values=values, base_chain=chain)
-        steps = run(tmp_path_factory, url, scen)
-        outcomes.append({name: (step.solution.obj, _divest_mw(step)) for name, step in steps.items()})
-    const, mapped = outcomes
-    assert sorted(const) == sorted(mapped)
-    for name in const:
-        assert mapped[name][0] == pytest.approx(const[name][0], rel=1e-12), name
-        assert mapped[name][1] == pytest.approx(const[name][1], abs=1e-9), name
-
-
-NOTICE_ID = "retirement_of_existing_capacity_only"
-NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
-
-
-def _notice_lines(tmp_path_factory, log, alt: str, values: list, chain: list[str], marker: bool) -> list[str]:
-    from flextool.engine import run_chain_from_db
-    from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
-
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain)
-    if marker:
-        with open_database_mapping(url) as db:
-            db.add_item("metadata", name=NOTICE_MARKER, value="77")
-            db.commit_session("behaviour-change marker")
-    log()
-    run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
-    summary = BEHAVIOUR_CHANGES[NOTICE_ID].summary
-    return [ln for ln in log.notices() if summary in ln]
+@pytest.mark.parametrize("model", ["retired", "kept"])
+def test_notice_names_the_entities_of_a_chain_once(request, model) -> None:
+    """The chain y2020 … y2035 of an upgraded database: one notice, naming coal_plant, also where it only reaches its end of
+    life (reinvest_choice without a retirement option: its end of life now counts from the run's start in the later solves)."""
+    solved = request.getfixturevalue(model)["chain"]
+    (line,) = (solved[0] if model == "retired" else solved).notices
+    assert f"Affected entities: {PLANT}." in line and NOTICE_MARKER in line
 
 
 @pytest.mark.solver
-def test_notice_names_the_retiring_entities_once(tmp_path_factory, coded_log) -> None:
-    """The chain y2020 … y2035 with a retiring coal_plant: one notice line naming it."""
-    lines = _notice_lines(tmp_path_factory, coded_log, "ret_notice", _lifetime("reinvest_choice", 15.0) + _retire(),
-                          _no_battery_invest(CHAIN), marker=True)
-    assert len(lines) == 1
-    assert f"Affected entities: {PLANT}." in lines[0] and NOTICE_MARKER in lines[0]
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("chain", ["chain", "single"])
-def test_notice_names_the_end_of_life_entities_of_a_chain(tmp_path_factory, coded_log, chain) -> None:
-    """reinvest_choice existing capacity without retirement: a chain names coal_plant once (its end of life now
-    counts from the run's start in the later solves); a single solve prints nothing."""
-    values = _lifetime("reinvest_choice", 15.0) + NO_INVEST
-    lines = _notice_lines(tmp_path_factory, coded_log, f"eol_notice_{chain}", values,
-                          _no_battery_invest(CHAIN if chain == "chain" else SINGLE), marker=True)
-    if chain == "chain":
-        assert len(lines) == 1 and f"Affected entities: {PLANT}." in lines[0]
-    else:
-        assert lines == []
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("retiring, marker", [(True, False), (False, True)], ids=["no_marker", "no_retirement"])
-def test_no_retirement_notice(tmp_path_factory, coded_log, retiring, marker) -> None:
-    values = _retire() if retiring else NO_INVEST
-    alt = f"ret_no_notice_{retiring}_{marker}"
-    assert _notice_lines(tmp_path_factory, coded_log, alt, values, _no_battery_invest(SINGLE), marker) == []
+def test_no_retirement_notice(kept, retired) -> None:
+    """Nothing is said of a single solve without a retirement (upgraded database), nor of a retirement in a database that is
+    not upgraded."""
+    assert kept["single"].notices == []
+    assert retired["single"][0].notices == []
 
 
 def test_notice_is_registered_and_written_by_the_upgrade() -> None:

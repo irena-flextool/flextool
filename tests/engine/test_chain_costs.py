@@ -238,8 +238,9 @@ class Solved:
 
 
 def _solve_case(tmp_path_factory, alt: str, values: list, chain: list[str], *, entities: list | None = None,
-                fixture_json=None, marker: bool = False, keep_solutions: bool = False) -> Solved:
-    """Run the scenario and write its CSV results.  *marker*: the database was upgraded (the run-start notice);
+                fixture_json=None, marker: bool = False, notice: str = NOTICE_ID,
+                keep_solutions: bool = False) -> Solved:
+    """Run the scenario and write its CSV results.  *marker*: the database was upgraded (the run-start *notice*);
     *keep_solutions*: every step keeps its FlexData, not only the last.  Keep ``csv_dump=True``: the comparisons of a
     chain with a single solve then also hold that a dump changes nothing the later solves read."""
     from flextool.engine import run_chain_from_db
@@ -250,7 +251,7 @@ def _solve_case(tmp_path_factory, alt: str, values: list, chain: list[str], *, e
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities, **kw)
     if marker:
         with open_database_mapping(url) as db:
-            db.add_item("metadata", name=NOTICE_MARKER, value="77")
+            db.add_item("metadata", name=f"flextool_behaviour_change:{notice}", value="77")
             db.commit_session("behaviour-change marker")
     work = tmp_path_factory.mktemp(f"{alt}_w")
     with capture_coded() as log:
@@ -262,7 +263,7 @@ def _solve_case(tmp_path_factory, alt: str, values: list, chain: list[str], *, e
                   flex_data=last.flex_data, solution=last.solution, solve_name=last.solve_name,
                   flex_data_provider=getattr(last, "flex_data_provider", None),
                   raw_output_dir=str(work / "output_raw"))
-    summary = BEHAVIOUR_CHANGES[NOTICE_ID].summary
+    summary = BEHAVIOUR_CHANGES[notice].summary
     return Solved(steps, work / "output_csv" / scen,
                   [text for call in log.calls for text in call.details.values() if summary in text])
 
