@@ -383,3 +383,17 @@ def test_time_fee_on_one_constraint_and_period_rows_on_another(tmp_path_factory)
     step = _last(steps)
     assert utf8(step.solution.value("vq_constraint_below_period"))["value"].to_list() == pytest.approx([100.0])
     assert _coal(step) == [0.0] * 48
+
+
+def test_inf_beside_a_time_fee_on_another_constraint_is_no_fee(tmp_path_factory) -> None:
+    """coal_plant_floor has the constant inf (no fee: it stays hard, coal_plant 150 MW), cap_floor's sibling ``other`` a fee
+    that varies in time.  Before, the run stopped: the constant was taken for a time series with inf in some steps."""
+    varying = b64({"index_type": "str", "index_name": "time",
+                   "data": [[t, 20.0 if i % 2 else 25.0] for i, t in enumerate(T48)]}, "map")
+    steps = _run(tmp_path_factory, "fee_inf_beside_varying", [
+        ["constraint", "coal_plant_floor", "fee_below", b64(float("inf"))],
+        ["constraint", "other", "sense", b64("greater_than", "str")], ["constraint", "other", "constant", b64(0.0)],
+        ["unit__outputNode", ["wind_plant", "west"], "constraint_flow_coeff",
+         b64({"index_type": "str", "index_name": "constraint", "data": [["other", 1.0]]}, "map")],
+        ["constraint", "other", "fee_below", varying]], entities=[["constraint", "other", None]])
+    assert _coal(_last(steps)) == [150.0] * 48
