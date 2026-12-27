@@ -19,7 +19,6 @@ from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _arc_values,
     _arcs,
-    _effective_values,
     _has_hit,
     _entities_with_value,
     _entity_names,
@@ -756,52 +755,3 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         if key in methods:
             continue    # an explicit reserve_method: a choice
         run_warnings.warn("W-0109", key, details={key: "reserve_method is not set"})
-
-
-def validate_reserve_links_on_fixed_profiles(db) -> None:
-    """Warn once per active reserve link with a ``max_share`` above 0 (its own, else the default) whose flow has a *fixed*
-    profile without a fee: a fixed flow has no headroom, so the link holds no reserve (``model.core._profiles``).  A profile
-    on the only energy input of a unit ties its outputs too, and with one output the output ties the input (not with a
-    ``delay``); a storage has two flows, unless it only charges or only discharges.  ``db`` is scenario-filtered; the links
-    that the storage view makes of a storage's are not the user's."""
-    def fixed(cls: str) -> "dict[tuple, set[str]]":
-        """``{the link without its profile: the profile_targets}`` of the fixed links of *cls* without a fee."""
-        fees = {tuple(pv["entity_byname"]) for side in ("fee_above", "fee_below")
-                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=side)
-                if pv["type"] is not None and pv["parsed_value"] != float("inf")}
-        targets = _str_values(db, cls, "profile_target") if cls == "storage__profile" else {}
-        out: dict[tuple, set[str]] = {}
-        for link, method in _str_values(db, cls, "profile_method").items():
-            if method == "fixed" and link not in fees:
-                out.setdefault(link[:-1], set()).add(targets.get(link, "state"))
-        return out
-
-    units, connections, storages = (fixed(c) for c in ("unit__node__profile", "connection__profile", "storage__profile"))
-    if not (units or connections or storages):
-        return
-    inputs, outputs = _arcs(db, "unit__inputNode"), _arcs(db, "unit__outputNode")
-    delayed = _explicit_values(db, "unit", "delay")
-    no_energy = {arc for arc, values in _arc_values(db, "unit__inputNode", "conversion_flow_coeff").items() if not any(values)}
-    one_way = {(s,): {"charge_only": {"charge"}, "discharge_only": {"discharge"}}.get(m, {"charge", "discharge"})
-               for s, (m, _default) in _effective_values(db, "storage", "storage_method").items()}
-
-    def held(cls: str, link: tuple) -> bool:
-        if cls == "reserve__upDown__connection__node":
-            return (link[2],) in connections
-        if cls == "reserve__upDown__storage":
-            return one_way.get((link[2],), {"charge", "discharge"}) <= storages.get((link[2],), set())
-        unit, node = link[2:]
-        fuels, products = [n for n in inputs.get(unit, ()) if (unit, n) not in no_energy], outputs.get(unit, [])
-        ties = [node]
-        if len(fuels) == 1 and unit not in delayed:
-            ties += fuels if node in products else products if len(products) == 1 else []
-        return any((unit, n) in units for n in ties)
-
-    dead: list[tuple] = []
-    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node", "reserve__upDown__storage"):
-        shares = {tuple(pv["entity_byname"]): pv["parsed_value"] for pv in db.find_parameter_values(
-            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
-        default = parameter_definition_default(db, cls, "max_share")
-        links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=cls) if not is_projected(ent)]
-        dead += [link for link in links if shares.get(link, default) and held(cls, link)]
-    run_warnings.warn_grouped("W-0113", sorted(dead))

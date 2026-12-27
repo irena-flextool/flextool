@@ -516,12 +516,24 @@ def test_a_link_without_a_max_share_of_its_own_is_named_too(tmp_path) -> None:
     assert held.get_column("p").unique().to_list() == ["second"]
 
 
-def test_the_links_at_the_outputs_of_a_unit_with_fixed_fuel_are_named(tmp_path) -> None:
-    """Fuel fixed: the link at the power output is dead (W-0113), and the one at the fuel."""
+@pytest.mark.parametrize("parts, profiles, products, named", [
+    (_chp(), [("fixed", 1.2, {}, "x")], ["up@w", "down@x"], ["up@w", "down@x"]),
+    (_two_fuels(), [("fixed", 0.6, {}, "x"), ("fixed", 0.6, {}, "y")], ["up@w", "down@w"], ["up@w", "down@w"]),
+    (_two_fuels(), [("fixed", 0.6, {}, "x")], ["up@w", "up@x"], ["up@x"]),
+    (_chp(), [("fixed", 0.4, {}, "w"), ("fixed", 0.3, {}, "h")], ["up@x", "down@x"], ["up@x", "down@x"]),
+    ({**_chp(), ("unit__outputNode", ("plant", "h")): {"conversion_flow_coeff": 0.0}}, [("fixed", 1.2, {}, "x")], ["up@h", "up@w"], ["up@w"]),
+    ({**_two_fuels(startup_method="linear"), ("unit__inputNode", ("plant", "y")): {
+        "startup_input_method": "startup_only", "startup_energy": 1.0}}, [("fixed", 0.6, {}, "x")], ["up@w", "down@w"], ["up@w", "down@w"]),
+    (_plant(), [("fixed", 0.6, {"fee_above": _over("period", {"p1": INF})}, "w")], ["up@w"], ["up@w"]),
+    (_plant(), [("fixed", 0.6, {"fee_above": _ladder((INF, INF))}, "w")], ["up@w"], ["up@w"])],
+    ids=["fuel", "both_fuels", "one_fuel", "both_outputs", "output_without_fuel", "start_up_fuel", "fee_inf", "ladder_inf"])
+def test_the_links_that_are_named_hold_nothing_and_the_others_do(tmp_path, parts, profiles, products, named) -> None:
+    """W-0113 names just the links that the model leaves at 0: at an output when all the fuel is fixed, at a fuel when all outputs are.
+    An output with a ``conversion_flow_coeff`` of 0 needs no fuel; a fuel for the start-ups only gives no output; a fee of inf is none."""
     with capture_coded() as got:
-        _Run(tmp_path, _system(20.0), _chp(), _profiles(PLANT, ("fixed", 1.2, {}), node="x"),
-             _reserve(PLANT, {"up@w": 10.0, "down@x": 10.0}))
-    assert sorted(got.names("W-0113")) == ["down@x, down, plant, x", "up@w, up, plant, w"]
+        run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, *profiles), _reserve(PLANT, dict.fromkeys(products, 1000.0)))
+    assert sorted(got.names("W-0113")) == sorted(f"{product}, {product.split('@')[0]}, plant, {product[-1]}" for product in named)
+    assert {product for product, held in run.held.items() if held < 1e-5} == set(named)
 
 
 @pytest.mark.parametrize("energy, fees, flow, cost", [

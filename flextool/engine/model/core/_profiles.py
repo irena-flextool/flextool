@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 import polars as pl
 from polar_high import Param, Sum, Where
+from flextool import run_warnings
 from flextool.engine.model import _coarse_flows, _exact, _online, _reserve, _unit_floors
 from flextool.engine.input._axis_enums import join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import promote_param_to_dt
@@ -19,6 +20,7 @@ from flextool.engine.model._common import (
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build
 from flextool.engine.preprocess.params._coarse import ordered_sum
+from flextool.engine.preprocess.params._profile_fees import fixed_arcs_without_fee
 
 
 def _storage_connections(d) -> list[str]:
@@ -95,6 +97,44 @@ def reserve_holders(d) -> pl.DataFrame:
         return pl.DataFrame(schema=dict.fromkeys(keys, pl.Utf8))
     some = share.frame.filter(pl.col("value") > 0.0).select(pl.col(k).cast(pl.Utf8) for k in keys)
     return active.select(pl.col(k).cast(pl.Utf8) for k in keys).join(some, on=keys, how="semi").unique().sort(keys)
+
+
+def links_without_headroom(d, fixed: pl.DataFrame) -> "list[tuple[str, str, str, str]]":
+    """``(r, ud, p, n)``: the reserve links that the profile rows leave at 0, as nothing that their reserve would change can change.
+    ``fixed`` ``(p, source, sink)``: the arcs with a fixed profile and no fee.  The flow at the node is one (of a connection: all its
+    flows), or all flows at the other end of a unit are, and at an input the other inputs without that reserve."""
+    still = set(fixed.iter_rows())
+    links = reserve_holders(d).join(fixed.select("p").unique(), on="p", how="semi").select("p", "r", "ud", "n").rows()
+    if not links:
+        return []
+    arcs: dict = {}
+    for arc in d.process_source_sink.select(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink")).iter_rows():
+        arcs.setdefault(arc[0], []).append(arc)
+    ends, held_at = unit_ends(d), {(p, ud, n) for p, _r, ud, n in links}
+
+    def tied(p: str, ud: str, n: str) -> bool:
+        inputs, outputs = (ends.get(p, {}).get(side, {}) for side in ("source", "sink"))
+        if n in outputs and inputs and all((p, i, p) in still for i in inputs):
+            return True
+        others = [(p, i, p) for i in inputs if (p, ud, i) not in held_at]
+        return n in inputs and bool(outputs) and all(arc in still for arc in (*((p, p, o) for o in outputs), *others))
+
+    def dead(p: str, ud: str, n: str) -> bool:
+        own = [arc for arc in arcs.get(p, ()) if n in arc[1:]]
+        return bool(own) and all(arc in still for arc in own) or tied(p, ud, n)
+
+    return [(r, ud, p, n) for p, r, ud, n in links if dead(p, ud, n)]
+
+
+def warn_links_without_headroom(d, source) -> None:
+    """Name (W-0113, each link once per run) the reserve links that can hold nothing because of a fixed profile without a fee
+    (:func:`links_without_headroom`), a storage's as the user's own."""
+    if not _has_rows(d.process_profile_fixed) or not _has_rows(getattr(d, "process_reserve_upDown_node_active", None)):
+        return
+    internal = getattr(d, "storage_internal_entity", None)
+    owner = dict(internal.select(pl.col("e", "storage").cast(pl.Utf8)).iter_rows()) if _has_rows(internal) else {}
+    names = [(r, ud, owner[p]) if p in owner else (r, ud, p, n) for r, ud, p, n in links_without_headroom(d, fixed_arcs_without_fee(source))]
+    run_warnings.warn_grouped("W-0113", sorted(names), per_run=True)
 
 
 def _unit_reserve_rows(b: _Build) -> "dict[bool, list[_UnitRow]]":

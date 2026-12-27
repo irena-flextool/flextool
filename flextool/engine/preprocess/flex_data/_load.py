@@ -19,6 +19,7 @@ from flextool.engine.model import _reserve_market
 from flextool.engine.model import _delay
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _commodity_ladder
+from flextool.engine.model.core._profiles import warn_links_without_headroom
 from flextool.engine.input._axis_enums import cast_flexdata_axes, rename_to_axis, set_global_axis_enums
 from flextool.engine.input._param_shapes import (
     activate_stochastic_time_source,
@@ -889,6 +890,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         _apply_coarse_process_frames(flex_data)
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)
+        if db_reader is not None:
+            warn_links_without_headroom(flex_data, db_reader)
 
         # use_reference_value without fix_start: the start comes from the reference value.
         _reference_start_as_fix_start(flex_data)

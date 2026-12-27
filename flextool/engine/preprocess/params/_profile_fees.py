@@ -29,6 +29,7 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import align_join_dtypes
+from flextool.engine.input._param_shapes import facet_long_frame, resolve_ladder_param
 from flextool.engine.preprocess.params._fees import TIER, fee_from_source, free_tier_keys
 
 if TYPE_CHECKING:
@@ -91,6 +92,28 @@ def _zero_on_hard(fee: Param, quantity: Param, rows: pl.DataFrame, keys: tuple[s
     left, right = align_join_dtypes(zero.select(*keys).unique(), hard.select(*keys).unique(), list(keys))
     hit = left.join(right, on=list(keys), how="semi")
     return sorted({", ".join(str(v) for v in r) for r in hit.iter_rows()})
+
+
+def fixed_arcs_without_fee(source: "InputSource") -> pl.DataFrame:
+    """``(p, source, sink)`` (Utf8) of the unit and connection arcs with a *fixed* profile whose link has no fee on either side in any
+    period of the run: their flow cannot change.  A fee of ``inf`` is none."""
+    from flextool.engine.preprocess.params._projection import profile_arcs
+
+    text = [pl.col(c).cast(pl.Utf8) for c in (*ARC_KEYS, "n")]
+    arcs = profile_arcs(source, "fixed").select(text)
+    for cls, columns, mine in (("unit__node__profile", ["p", "n", "f"], pl.col("n").is_not_null()),
+                               ("connection__profile", ["p", "f"], pl.col("n").is_null())):
+        for side in SIDES:
+            numbers, ladders = resolve_ladder_param(source, cls, f"fee_{side}")
+            frames = [r.frame.select(*r.entity_dim_columns, "value") for r in (numbers,) if r is not None and r.frame is not None]
+            frames += [facet_long_frame(r, None).filter(pl.col("facet") == "price").select(*r.entity_dim_columns, "value")
+                       for r in ladders]
+            for frame in frames:
+                links = frame.filter(pl.col("value").cast(pl.Float64).is_finite()).drop("value")
+                links = links.select(pl.col(old).cast(pl.Utf8).alias(new) for old, new in zip(links.columns, columns))
+                hit = arcs.filter(mine).join(links.unique(), on=columns, how="semi")
+                arcs = arcs.join(hit, on=arcs.columns, how="anti", nulls_equal=True)
+    return arcs.select("p", "source", "sink").unique().sort("p", "source", "sink")
 
 
 def apply_profile_fees(source: "InputSource", flex_data: object, dt: "pl.DataFrame | None") -> None:
