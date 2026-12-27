@@ -159,7 +159,6 @@ class TestXlsxWorkflow(unittest.TestCase):
             f"Second conversion failed:\nstdout: {result2.stdout}\nstderr: {result2.stderr}",
         )
 
-    @pytest.mark.slow
     def test_full_workflow_from_xlsx(self) -> None:
         """Test the full workflow: xlsx -> sqlite -> model run -> outputs.
 

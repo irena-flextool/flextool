@@ -23,7 +23,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_storage_state_start_binding_emits_only_in_period_first(scenario_run)-> None:
     pb, data = build(scenario_run("wind_battery"))
 

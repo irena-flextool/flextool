@@ -70,7 +70,6 @@ def _co2_term(d, sol) -> float:
     return float(df["contrib"].sum())
 
 
-@pytest.mark.perturbation
 def test_perturb_co2_price_scales_co2_term(co2_data):
     if co2_data.p_co2_price is None:
         pytest.skip("p_co2_price not present in fixture")

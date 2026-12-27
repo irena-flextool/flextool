@@ -36,7 +36,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_user_constraint_equal_emits_correct_rows(scenario_run)-> None:
     pb, data = build(scenario_run("coal_chp"))
 

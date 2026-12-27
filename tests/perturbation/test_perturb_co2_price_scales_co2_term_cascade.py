@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from tests.perturbation._harness import (
     _parse_costs_discounted_by_category,
@@ -28,7 +27,6 @@ from tests.perturbation._harness import (
 )
 
 
-@pytest.mark.perturbation
 def test_perturb_co2_price_scales_co2_term(
     test_db_url: str, workdir: Path,
 ) -> None:

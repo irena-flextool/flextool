@@ -258,14 +258,14 @@ Roughly grouped:
   `test_timeset_weights.py`, `test_bind_intraperiod_blocks.py`,
   `test_dc_power_flow.py`, `test_unidirectional_connection.py`,
   `test_mod_varcost_node_as_process.py`,
-  `test_representative_periods.py` (some `@pytest.mark.slow`),
+  `test_representative_periods.py`,
   `test_gui_startup.py` (GUI-only smoke)
 
 ### Running
 
 ```bash
-# Layer 4 = everything not slow and not solver-dependent
-pytest -m "not slow and not solver"
+# Layer 4 = everything not solver-dependent
+pytest -m "not solver"
 ```
 
 ---
@@ -319,7 +319,7 @@ pytest tests/test_lh2_three_region.py tests/test_xlsx_workflow.py \
        tests/test_commodity_ladder_smoke.py
 
 # Layer 4 (fast — the smoke gate)
-pytest -m "not slow and not solver"
+pytest -m "not solver"
 ```
 
 Layer 1 is unmarked (the scenario sweep is fast individually but slow

@@ -529,14 +529,9 @@ def test_effective_type_uses_rhs_when_multiplier_param_set(register_test_familie
 # §6.4 — Memory smoke test (synthetic LP, bounded ~200k rows)
 
 
-@pytest.mark.slow
 def test_memory_smoke_synthetic_large(register_test_families):
     """Synthetic 200k-row × 100k-col LP: peak Python allocation during
     bucket_coefficients must stay sub-GB.
-
-    Marked ``slow`` — running every CI cycle is unnecessary.  Enable
-    via ``pytest -m slow``.  Run locally to verify the rewrite's
-    streaming behaviour before shipping.
     """
     import tracemalloc
 

@@ -30,7 +30,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_ramp_sink_up_emits_correct_rows(scenario_run)-> None:
     pb, data = build(scenario_run("coal_ramp_limit"))
 

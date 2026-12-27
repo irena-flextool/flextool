@@ -36,7 +36,6 @@ def coal_data(run):
     return load_scenario(run)
 
 
-@pytest.mark.perturbation
 def test_perturb_p_period_share_inversely_scales_dispatch_costs(coal_data):
     factor = 2.0
 

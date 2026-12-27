@@ -22,7 +22,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_maxFlow_emits_one_row_per_pss_dt(scenario_run)-> None:
     pb, data = build(scenario_run("coal"))
 

@@ -29,7 +29,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from tests.perturbation._harness import (
     cascade_baseline,
@@ -37,7 +36,6 @@ from tests.perturbation._harness import (
 )
 
 
-@pytest.mark.perturbation
 def test_perturb_step_duration_changes_storage_obj(
     test_db_url: str, workdir: Path,
 ) -> None:

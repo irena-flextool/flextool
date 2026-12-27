@@ -18,7 +18,6 @@ from tests.engine.emission._helpers import (
 
 
 @pytest.mark.smoke
-@pytest.mark.emission
 def test_minimum_uptime_emits_correct_rows(scenario_run)-> None:
     """72 rows of the linear family and none of the integer one (``coal_plant`` is the only unit with start-ups).
 

@@ -82,7 +82,6 @@ def _commodity_buy_eff_term(d, sol) -> float:
     return float(df["contrib"].sum())
 
 
-@pytest.mark.perturbation
 def test_perturb_p_unitsize_scales_commodity_buy_eff(coal_data):
     factor = 2.0  # applied to p_commodity_price (see module docstring)
 

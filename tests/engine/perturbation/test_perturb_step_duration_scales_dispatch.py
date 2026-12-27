@@ -48,7 +48,6 @@ def battery_data(run):
     return load_scenario(run)
 
 
-@pytest.mark.perturbation
 def test_perturb_step_duration_scales_dispatch(battery_data):
     factor = 2.0
 

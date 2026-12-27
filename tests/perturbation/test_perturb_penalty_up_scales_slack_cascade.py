@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from tests.perturbation._harness import (
     assert_obj_changed_by,
@@ -27,7 +26,6 @@ from tests.perturbation._harness import (
 )
 
 
-@pytest.mark.perturbation
 def test_perturb_penalty_up_scales_slack(
     test_db_url: str, workdir: Path,
 ) -> None:

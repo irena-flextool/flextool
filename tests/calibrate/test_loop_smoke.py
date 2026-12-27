@@ -7,7 +7,7 @@ calibration alternative is written, the baseline solve is launched, verified
 C1b sizing live) a positive adder raised on the shedding node.  The exact
 sizing math is pinned in ``test_sizing.py``.
 
-Marked ``solver``/``slow``: it launches a real ``cmd_run_flextool``
+Marked ``solver``: it launches a real ``cmd_run_flextool``
 subprocess.
 """
 
@@ -35,7 +35,7 @@ from flextool.calibrate._loop import (  # noqa: E402
 
 SCENARIO = "multi_fullYear_battery_nested_24h_invest_one_solve"
 
-pytestmark = [pytest.mark.solver, pytest.mark.slow]
+pytestmark = pytest.mark.solver
 
 
 def _alt_exists(url: str, alt: str) -> bool:

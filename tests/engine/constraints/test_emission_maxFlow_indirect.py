@@ -89,7 +89,6 @@ def _maxflow_record(pb: Problem):
     return rec
 
 
-@pytest.mark.emission
 def test_indirect_output_arcs_existing_only_rhs(fixture_db) -> None:
     """(a) Every indirect greenfield OUTPUT arc gets RHS = 0 and carries a
     ``−v_invest`` LHS term."""
@@ -134,7 +133,6 @@ def test_indirect_output_arcs_existing_only_rhs(fixture_db) -> None:
     assert out_inv.get_column("coef").max() < 0.0
 
 
-@pytest.mark.emission
 def test_indirect_input_arcs_follow_invested_capacity(fixture_db) -> None:
     """(b) Every indirect INPUT/fuel arc row carries ``−M·v_invest`` with
     ``M > 0`` (input limit per unit of capacity × availability) and RHS
@@ -166,7 +164,6 @@ def test_indirect_input_arcs_follow_invested_capacity(fixture_db) -> None:
         f"{inv.filter(pl.col('coef') >= 0.0)}")
 
 
-@pytest.mark.emission
 def test_indirect_zero_coef_aux_arcs_unconstrained(fixture_db) -> None:
     """(c) Zero-flow-coef aux arcs (in neither process_input_flows nor
     process_output_flows) keep their loose ``p_flow_upper`` value."""
@@ -193,7 +190,6 @@ def test_indirect_zero_coef_aux_arcs_unconstrained(fixture_db) -> None:
         f"p_flow_upper value: {aux_rows.filter(pl.col('value') <= 0.0)}")
 
 
-@pytest.mark.emission
 def test_sinkless_indirect_raises(fixture_db) -> None:
     """S1 guard — a sink-less indirect invest unit (no output arc) must
     raise a clear error, never emit silently (which would grant free
@@ -276,7 +272,6 @@ def test_indirect_model_stays_feasible(fixture_db) -> None:
         f"invest (free capacity leaked): {sorted(free_riders)}")
 
 
-@pytest.mark.emission
 def test_indirect_rhs_row_count_parity(fixture_db) -> None:
     """(d) ``flow_upper_rhs`` covers exactly ``pss_dt`` — no dropped or
     duplicated rows introduced by the RHS split."""

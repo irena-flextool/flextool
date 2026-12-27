@@ -12,7 +12,7 @@ Three layers:
    ``W = Σ_d n_d / share_d`` via the engine's own
    ``derive_per_solve_aggregates``.
 
-3. **Empirical W** (``solver``/``slow``) — proves ``a·W`` equals the annual
+3. **Empirical W** (``solver``) — proves ``a·W`` equals the annual
    demand a constant adder actually injects, on a REAL single-period invest
    solve, and that ``run_calibration`` drives unserved slack DOWN across
    iterations on a nested under-build fixture.
@@ -509,7 +509,6 @@ def _aw_delta_inflow(tmp_path_factory, fixture_json, scenario, node, a):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 def test_empirical_a_times_W_is_injected_annual_demand(tmp_path_factory):
     """PROVE ``a·W`` == the annual demand a constant adder injects.
 
@@ -531,7 +530,6 @@ def test_empirical_a_times_W_is_injected_annual_demand(tmp_path_factory):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 def test_empirical_a_times_W_coarse_invest_solve(tmp_path_factory):
     """PROVE ``a·W`` when the invest solve has ``new_stepduration``.
 
@@ -554,7 +552,6 @@ def test_empirical_a_times_W_coarse_invest_solve(tmp_path_factory):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 def test_empirical_a_times_W_representative_periods(tmp_path_factory):
     """PROVE ``a·W`` on an RP scenario — the calibrator's PRIMARY target.
 
@@ -577,7 +574,6 @@ def test_empirical_a_times_W_representative_periods(tmp_path_factory):
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 def test_timed_calibration_injects_the_residual_representative_periods(tmp_path):
     """A timed calibration step injects λ·residual annual MWh, through a solve.
 
@@ -612,7 +608,6 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
 
 
 @pytest.mark.solver
-@pytest.mark.slow
 @pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
 def test_run_calibration_drives_slack_down(tmp_path_factory):
     """On the nested under-build fixture, real sizing (undamped) must raise

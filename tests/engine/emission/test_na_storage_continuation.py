@@ -148,7 +148,6 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     )
 
 
-@pytest.mark.emission
 def test_na_storage_use_composes_with_continuation_cohorts(
     storage_variant_run,
 ) -> None:

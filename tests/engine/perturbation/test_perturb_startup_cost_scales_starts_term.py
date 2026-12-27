@@ -99,7 +99,6 @@ def _startup_term(d, sol) -> float:
     return total
 
 
-@pytest.mark.perturbation
 def test_perturb_startup_cost_scales_starts_term(mip_data):
     if mip_data.p_startup_cost is None:
         pytest.skip("p_startup_cost not present in fixture")

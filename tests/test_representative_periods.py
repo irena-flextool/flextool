@@ -393,7 +393,6 @@ technologies:
     return str(yaml_file)
 
 
-@pytest.mark.slow
 class TestRPAllRepresented:
     """When ALL periods are selected as representatives, the result should
     match the full model very closely."""
@@ -427,7 +426,6 @@ class TestRPAllRepresented:
         )
 
 
-@pytest.mark.slow
 class TestRPHalfRepresented:
     """With about half the periods represented, results should be reasonably
     close to the full model."""

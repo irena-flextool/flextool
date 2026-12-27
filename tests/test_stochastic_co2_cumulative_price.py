@@ -129,7 +129,6 @@ def runs(tmp_path_factory, test_solver_config_dir) -> dict:
             for scen in ("co2_det", "co2_stoch")}
 
 
-@pytest.mark.slow
 @pytest.mark.solver
 def test_stochastic_total_co2_price_equals_the_deterministic_one(runs) -> None:
     """Identical forecasts: the stochastic ``co2_price_cumulative_d_g`` is the deterministic one, period by period."""
@@ -143,7 +142,6 @@ def test_stochastic_total_co2_price_equals_the_deterministic_one(runs) -> None:
         assert stoch.at[d, GROUP] == pytest.approx(det.at[d, GROUP], rel=1e-6), d
 
 
-@pytest.mark.slow
 @pytest.mark.solver
 def test_each_path_dual_is_its_branch_weight_times_the_deterministic_dual(runs) -> None:
     """Weighted copies of the deterministic LP: path b's dual = w_b · the deterministic dual, so the

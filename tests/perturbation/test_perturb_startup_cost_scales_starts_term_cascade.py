@@ -35,7 +35,6 @@ from tests.perturbation._harness import (
 )
 
 
-@pytest.mark.perturbation
 @pytest.mark.xfail(
     reason=(
         "Blocked by NEW BUG A3/A4 (specs/model_bugs.md): every UC "

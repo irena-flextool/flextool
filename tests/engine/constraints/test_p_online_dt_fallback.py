@@ -28,7 +28,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import pytest
 
 from flextool.engine import run_chain_from_db
 
@@ -37,7 +36,6 @@ if str(_TEST_DIR) not in sys.path:
     sys.path.insert(0, str(_TEST_DIR))
 
 
-@pytest.mark.emission
 def test_p_online_dt_fallback_for_uc_without_process_block(
     test_db_url: str,
 ) -> None:

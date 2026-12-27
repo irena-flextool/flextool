@@ -146,7 +146,6 @@ def test_no_margin_frames_from_p_inflow(tmp_path_factory) -> None:
 # nested invest + storage + dispatch rolls; stochastic invest
 
 
-@pytest.mark.slow
 def test_nested_chain_group_rows(tmp_path_factory) -> None:
     """``multi_fullYear_battery_nested_24h_invest_one_solve`` with multiplier 1.5 on west and a non-sync group
     {west}: every sub-solve (invest, storage, dispatch rolls — the latter on the synthetic-solve path) has the

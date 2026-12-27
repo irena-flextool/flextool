@@ -17,7 +17,6 @@ fixture has a single connected component).
 
 from __future__ import annotations
 
-import pytest
 
 from tests.engine.emission._helpers import (
     assert_cstr_present,
@@ -26,7 +25,6 @@ from tests.engine.emission._helpers import (
 )
 
 
-@pytest.mark.emission
 def test_dc_flow_eq_emits_one_row_per_dc_arc_dt(scenario_run) -> None:
     pb, data = build(scenario_run("dc_opf_test", db_fixture="case14"))
 

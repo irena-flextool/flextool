@@ -28,7 +28,6 @@ Also asserts the three other non-anticipativity families are absent
 
 from __future__ import annotations
 
-import pytest
 
 from tests.engine.emission._helpers import (
     assert_cstr_absent,
@@ -38,7 +37,6 @@ from tests.engine.emission._helpers import (
 )
 
 
-@pytest.mark.emission
 def test_non_anticipativity_storage_use_emits_full_shape(
     scenario_run,
 ) -> None:

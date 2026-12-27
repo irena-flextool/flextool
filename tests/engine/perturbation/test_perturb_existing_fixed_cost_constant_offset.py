@@ -68,7 +68,6 @@ def _existing_fixed_cost_constant(d) -> float:
     return float(df["contrib"].sum())
 
 
-@pytest.mark.perturbation
 def test_perturb_p_entity_existing_fixed_cost_constant_obj_offset(retire_data):
     if retire_data.p_ed_fixed_cost is None:
         pytest.skip("p_ed_fixed_cost not present in fixture")

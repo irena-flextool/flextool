@@ -966,7 +966,6 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _CASE14_PATH = _PROJECT_ROOT / "tests" / "data" / "pglib_opf_case14_ieee.m"
 
 
-@pytest.mark.slow
 class TestPGLibCase14Integration:
     """Integration test: run FlexTool on PGLib case14 IEEE and validate DC-OPF results.
 

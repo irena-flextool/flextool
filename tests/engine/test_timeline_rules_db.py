@@ -382,7 +382,6 @@ def test_rolling_solve_without_period_timeset_builds_the_same_lp_in_three_rolls(
     _assert_same_lp(case, twin)
 
 
-@pytest.mark.slow
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_solve_without_period_timeset_builds_the_same_lp(tmp_path_factory) -> None:
     """``fullYear_roll`` without ``period_timeset`` (sole timeset ``fullYear``) builds, roll by roll, the LP of

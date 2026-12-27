@@ -254,13 +254,9 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 |-----------------|---------------------------------------------------------------|
 | `smoke`         | Layer-1 + scenarios on the per-commit CI gate (<1 min)        |
 | `solver`        | Touches a real solver (HiGHS), 5–60 s each                    |
-| `slow`          | >~30 s; CI runs them in the sharded Tests workflow            |
 | `nightly_heavy` | The nightly tier: at night on the latest Linux only (see "What CI runs, and when") |
 | `platform`      | The platform list: a test of `tests/engine` or `tests/model` that Windows and macOS run on a pull request too |
 | `dev_tools`     | Static guards of the repository and tests of the developer tools: on the latest Linux only |
-| `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios_*.py`) |
-| `perturbation`  | Tier 6 single-multiplier perturbation tests                   |
-| `emission`      | Tier 7 MPS row-count emission tests                           |
 | `csv_reload`    | CSV reload contract tests in `tests/csv_reload/` — opt-in     |
 | `release_only`  | Fringe, expensive tests run locally at each minor release — opt-in |
 | `gui`           | Opens a real Tk window — opt-in with `--run-gui` (see "GUI tests" below) |
@@ -543,8 +539,8 @@ the tests; the folder still raises. `tests/_support/result_files.py` does it.
   rather than editing the JSON by hand.
 - **Marker discipline.** Mark fast tests with `smoke` only if they
   belong in the per-commit gate; mark anything that builds and solves
-  an LP with `solver`; mark anything over ~30 s with `slow`.  Which CI run a
-  test is in: see "What CI runs, and when".
+  an LP with `solver`.  Which CI run a test is in: see "What CI runs,
+  and when".
 
 ## Recorded provider replies
 

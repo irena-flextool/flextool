@@ -286,7 +286,6 @@ pythonpath = ["."]
 # ``pytest -m commercial_shim tests/engine/commercial_shim -n 0``; they need the solvers' Python packages).
 addopts = "--import-mode=importlib -n auto --dist loadfile -m 'not csv_reload and not axis_enums and not commercial_shim and not release_only'"
 markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "nightly_heavy: the nightly tier: CI runs them at night on the latest Linux only, never on a pull request. Local runs include them",
     "platform: the platform list: a test of tests/engine or tests/model that Windows and macOS run on a pull request too (they run all of the other folders); see --platform-set",
     "dev_tools: static guards of this repository and tests of the developer tools: CI runs them on the latest Linux only",

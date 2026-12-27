@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from flextool.engine.preprocess.params._cost_lines import COST_LINES
 
@@ -28,7 +27,6 @@ from tests.perturbation._harness import (
 )
 
 
-@pytest.mark.perturbation
 def test_perturb_inflation_op_scales_all_dispatch_costs(
     test_db_url: str, workdir: Path,
 ) -> None:

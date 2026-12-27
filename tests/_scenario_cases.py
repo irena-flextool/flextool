@@ -449,7 +449,6 @@ def scenario_tests(group: str) -> tuple:
                     f"rel_err={rel_err:.3e} tolerance={expected_objective_tolerance:.3e}"
                 )
 
-    @pytest.mark.decomposition
     @pytest.mark.parametrize(
         "scenario,expected_last_objective,db_fixture",
         [pytest.param(e["scenario"], e.get("expected_last_objective"), e.get("db_fixture", "main"), marks=marks,

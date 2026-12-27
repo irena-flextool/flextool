@@ -57,7 +57,6 @@ def _summary_row(csv_dir: Path, label: str) -> float:
     raise AssertionError(f"summary_solve.csv has no {label!r} row")
 
 
-@pytest.mark.slow
 @pytest.mark.solver
 def test_shared_reveal_investment_cost_reconciles_to_objective(
     fixture_db,

@@ -4,8 +4,7 @@ These point the readers at REAL solve parquets.  The recon left a live
 solve at ``output_parquet/<SCENARIO>/`` in the repo; when present (the
 common case) the reader assertions run against it fast.  If it is absent, a
 tiny solve is generated once from the nested-invest fixture — in that case
-the whole module is marked ``solver``/``slow`` (the generation path drives
-HiGHS).
+the whole module is marked ``solver`` (the generation path drives HiGHS).
 
 The missing-``cost_node_discounted`` case is exercised directly with a
 directory that holds no cost parquet, asserting the zero-slack tolerance
@@ -37,10 +36,8 @@ SCENARIO = "multi_fullYear_battery_nested_24h_invest_one_solve"
 _REAL_DIR = _REPO_ROOT / "output_parquet" / SCENARIO
 
 # The checked-in real solve is the fast path.  Only when it is absent do we
-# generate one (which drives HiGHS) — mark the whole module slow then.
-pytestmark = (
-    [] if _REAL_DIR.is_dir() else [pytest.mark.solver, pytest.mark.slow]
-)
+# generate one (which drives HiGHS).
+pytestmark = [] if _REAL_DIR.is_dir() else [pytest.mark.solver]
 
 
 def _generate_solve(dest_root: Path) -> Path:

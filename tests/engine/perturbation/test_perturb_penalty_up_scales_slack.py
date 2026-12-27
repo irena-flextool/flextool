@@ -76,7 +76,6 @@ def _slack_up_term(d, sol) -> float:
     return float(df["contrib"].sum())
 
 
-@pytest.mark.perturbation
 def test_perturb_penalty_up_scales_slack(coal_data):
     factor = 2.0
 

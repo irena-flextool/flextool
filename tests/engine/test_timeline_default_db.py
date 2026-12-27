@@ -434,7 +434,6 @@ def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_pa
     assert sum(case_obj) == pytest.approx(sum(twin_obj), rel=1e-9)
 
 
-@pytest.mark.slow
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_whole_timeline_default_builds_the_same_lp(tmp_path_factory):
     """``fullYear_roll`` (72 rolls) with no ``timeset_duration`` anywhere must build the identical
