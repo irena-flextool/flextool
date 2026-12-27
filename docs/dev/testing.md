@@ -416,11 +416,11 @@ writes the stacks to the worker's terminal and ends the process.  Under xdist th
 forward a worker's output), and the timer cannot run while a test is stuck in C code that holds the GIL (a highspy
 or polars call that never returns).  `tests/_support/watchdog.py` arms with pytest-timeout, with its timeout *T*:
 
-- at `T - lead` (a quarter of *T*, at most 30 s) a Python timer writes every Python thread's stack to the file;
-  pytest-timeout then ends the test at *T*;
+- at `T - lead` (a quarter of *T*, at most 30 s), in an xdist worker, a Python timer writes every Python thread's
+  stack to the file; pytest-timeout then ends the test at *T*;
 - at `T + 60 s` (ini `flextool_watchdog_grace`) `faulthandler`'s watchdog, a C thread, writes every Python thread's
   stack (after `Timeout (h:mm:ss)!`) and ends the process without the GIL: the case pytest-timeout cannot reach;
-- the process that runs the session (the xdist controller, or the only process) watches the files: when a test
+- a process that runs no tests (the xdist controller; without xdist a child process) watches the files: when a test
   passes `T - lead` it writes the native stacks of the stuck process with a memory and process snapshot to
   `<worker>-<pid>.native.txt` (macOS `sample` and `vm_stat` / `top`; Linux `gdb`, `free` and `top`; Windows the
   process list only).  A worker on Linux allows any process of its user to trace it (Yama).  Where the tool needs
@@ -428,6 +428,9 @@ or polars call that never returns).  `tests/_support/watchdog.py` arms with pyte
 
 Either way xdist replaces a killed worker and reports the test as failed (`node down: Not properly terminated`).
 No timeout (`--timeout=0`) arms nothing.
+
+Without xdist, as the window tests run, the watchdog starts no Python thread beside the tests: the garbage collector
+runs in whichever thread allocates, and Tk aborts the process when its objects are freed outside their thread.
 
 The files are `<worker>-<pid>.log` (`main-<pid>.log` without xdist) in `FLEXTOOL_TEST_WATCHDOG_DIR`, else
 `<temp>/flextool_test_watchdog`.  The `.log` starts with the node id of the test, the armed delay and the deadlines;
@@ -478,9 +481,8 @@ polars sort keys on every set / parameter frame before it enters the
 `polar_high.Problem`. The downstream LP row / column IDs are then
 assigned in canonical order regardless of Python hash randomisation.
 
-The autouse fixture `_reset_flextool_module_caches` in
-`tests/conftest.py` clears the LP-scaling module cache around every
-test so scenarios that share solve names cannot cross-contaminate.
+The autouse fixture `_reset_global_axis_enums` in `tests/conftest.py`
+clears the axis vocabulary that a run leaves behind, around every test.
 
 ## Small databases
 

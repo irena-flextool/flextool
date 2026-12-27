@@ -110,9 +110,14 @@ def sv_ttk_root(sv_ttk_theme):
 
 @pytest.fixture(scope="module", autouse=True)
 def _collect_garbage_on_the_tk_thread():
-    """Collect what the module left (its Tk roots are destroyed by now: this fixture is torn down after them)."""
+    """The garbage collector runs in whichever thread allocates: a worker thread of a window, or the timer that
+    pytest-timeout starts for every test.  Tk aborts the process ("Tcl_AsyncDelete: async handler deleted by the wrong
+    thread") when it frees an interpreter there.  So the collector is off while the tests of a module run, and this
+    thread collects what the module left (its Tk roots are destroyed by now: this fixture is torn down after them)."""
+    gc.disable()
     yield
     gc.collect()
+    gc.enable()
 
 
 def pytest_configure(config: pytest.Config) -> None:
