@@ -3,10 +3,9 @@
 import polars as pl
 from polar_high import Sum, Where, Param
 from polar_high.engine import Expr
-from flextool.engine.model import _capacity
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
-from flextool.engine.input._axis_enums import align_join_dtypes, rename_to_axis
+from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.model._common import _has_rows, net_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
@@ -518,9 +517,9 @@ def _obj_invest_divest(b: _Build) -> Expr | None:
     # Saving from process capacity retired in period d, currency/MW: the fixed cost of the existing capacity it no
     # longer pays (each period's, with the factor the existing fixed cost has), and its salvage settlement.  The
     # investment in existing capacity is sunk; it holds its salvage value as a level credit a_x per year in service
-    # (existing_salvage); a retired MW receives its net salvage value at the start of d and gives back every credit,
+    # (a constant that the objective leaves out, reported as "salvage pre-existing"); a retired MW receives its net salvage value at the start of d and gives back every credit,
     # so it earns exactly S_d·D(d).  A kept plant's credits are counted inside the horizon only.  Existing
-    # reinvest_automatic capacity is replaced at its end of life (existing_replacement): retiring it also avoids every
+    # reinvest_automatic capacity is replaced at its end of life (left out too, "investment pre-existing"): retiring it also avoids every
     # replacement still to come, and retiring a replacement settles that plant's contract as it ran (a replacement
     # retired at its own start was never bought).
     if b.has_divest_p:
@@ -564,107 +563,3 @@ def _obj_invest_divest(b: _Build) -> Expr | None:
     # The life extensions (extend_cost_{p,n}): _extend.
     terms.extend(_extend.objective_terms(b))
     return _sum_terms(terms)
-
-
-def _obj_existing_fixed_cost(b: _Build) -> None:
-    """Fixed cost of existing capacity as an objective constant (opt-in)."""
-    d = b.d
-    if not (b.include_existing_fixed_cost
-            and d.p_ed_fixed_cost is not None
-            and b.cap.existing_mw_e is not None):
-        return
-
-    # ─── OBJ. ─── existing_fixed_cost ────────────────────────────────────────
-    # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{(e,d)} existing[e,d] · fixed_cost[e,d] · inflation_op[d] · bw[d]
-    #   bw = pd_branch_weight, factor 1 when absent
-    # Fixed cost of the capacity that exists in each period, currency (fixed_cost in currency/MW/year).
-    # A constant: it moves the objective value but not the solution.  Added only with
-    # include_existing_fixed_cost; when pd_branch_weight is present, periods without a weight row drop out.
-    # Multiplied by scale_the_objective like every other objective term.
-    fc_frame = (
-        b.cap.existing_mw_e.frame.rename({"value": "exist"})
-        .join(d.p_ed_fixed_cost.frame.rename({"value": "fc"}),
-              on=["e", "d"], how="inner")
-        .join(d.p_inflation_op.frame.rename({"value": "infl"}),
-              on="d", how="inner")
-    )
-    if d.pd_branch_weight is not None:
-        fc_frame = (fc_frame
-                    .join(d.pd_branch_weight.frame.rename({"value": "pdbw"}), on="d", how="inner")
-                    .with_columns(contrib=pl.col("exist") * pl.col("fc") * pl.col("infl") * pl.col("pdbw")))
-    else:
-        fc_frame = fc_frame.with_columns(
-            contrib=pl.col("exist") * pl.col("fc") * pl.col("infl"))
-    fc_const = fc_frame.sort("e", "d")["contrib"].sum()  # fixed summation order (the joins leave it unspecified)
-    if fc_const:
-        b.m.add_obj_constant(float(fc_const) * b.scale_the_objective)
-
-
-def _obj_existing_salvage(b: _Build) -> None:
-    """The salvage value of existing capacity as a level yearly credit, an objective constant (opt-in)."""
-    d = b.d
-    credit = getattr(d, "ed_existing_salvage_credit", None)
-    if not (b.include_existing_fixed_cost and credit is not None and b.cap.existing_cohort_size_e is not None):
-        return
-
-    # ─── OBJ. ─── existing_salvage ───────────────────────────────────────────
-    # ─────────────────────────────────────────────────────────────────────────
-    # − Σ_{(e,d) ∈ credit} (pre_existing[e,d] − retired_carried[e,d]) · a_x[e]·inflation_inv[d] · bw[d]
-    #   pre_existing = p_entity_pre_existing (the existing cohort's size, lifetime-gated, MW, MWh),
-    #   retired_carried = p_entity_retired_carried (its retirements realized by earlier solves of a chain)
-    #   credit = ed_existing_salvage_credit[e,d] = a_x[e]·inflation_inv[d] over the periods y0 ≤ yr[d] < EOL[e] of
-    #     an entity that may retire and has a constant existing (a_x: divest_cost_p; none for a per-period existing)
-    #   bw = pd_branch_weight, factor 1 when absent
-    # The salvage value of existing capacity, received at its end of life, as a level yearly income over its
-    # service years from the run start, the same credit as a built plant's (net of the retirements of earlier
-    # solves; a retirement in this solve gives its credits back through divest_cost_p).  A constant, added only with
-    # include_existing_fixed_cost, multiplied by scale_the_objective like every other objective term.
-    exist = _capacity.existing_not_retired(b).rename({"value": "exist"})
-    frame, credit_frame = align_join_dtypes(exist, credit.frame.rename({"value": "credit"}), ["e", "d"])
-    frame = frame.join(credit_frame, on=["e", "d"], how="inner")
-    if d.pd_branch_weight is not None:
-        frame, weights = align_join_dtypes(frame, d.pd_branch_weight.frame.rename({"value": "pdbw"}), ["d"])
-        frame = (frame.join(weights, on="d", how="inner")
-                      .with_columns(contrib=pl.col("exist") * pl.col("credit") * pl.col("pdbw")))
-    else:
-        frame = frame.with_columns(contrib=pl.col("exist") * pl.col("credit"))
-    constant = frame.sort("e", "d")["contrib"].sum()  # fixed summation order (the joins leave it unspecified)
-    if constant:
-        b.m.add_obj_constant(-float(constant) * b.scale_the_objective)
-
-
-def _obj_existing_replacement(b: _Build) -> None:
-    """The replacement of existing reinvest_automatic capacity at its end of life, an objective constant
-    (opt-in)."""
-    d = b.d
-    price = getattr(d, "ed_existing_replacement", None)
-    if not (b.include_existing_fixed_cost and price is not None and b.cap.existing_cohort_size_e is not None):
-        return
-
-    # ─── OBJ. ─── existing_replacement ───────────────────────────────────────
-    # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{(e,d) ∈ price} (pre_existing[e,d] − retired_carried[e,d]) · a_b[g(e,d)]·inflation_inv[d] · bw[d]
-    #   price = ed_existing_replacement[e,d] = a_b[g(e,d)]·inflation_inv[d], g(e,d) the replacement of e's existing
-    #     capacity in service in d (a generation g ≥ 2 of the existing reinvest_automatic chain: online at the end of
-    #     life of the one before, round_end_of_life(y_on + lifetime_technical[e, d_on(g)]), until the horizon end;
-    #     a constant existing only: a per-period existing is a schedule, never replaced)
-    #   a_b[g] = a_cap[g] − a_salv[g] (invest_cost_p) of one plant built in d_on(g) (on d's lineage in a stochastic
-    #     fan), its salvage at its end of life; 0 without an invest_cost (and no salvage value)
-    #   pre_existing, retired_carried as in existing_salvage; bw = pd_branch_weight, factor 1 when absent
-    # The replacement of existing capacity at its end of life, at the invest cost (and the other values) of the period
-    # the replacement comes online: no decision changes it except retiring the capacity first, whose retirement
-    # coefficient (divest_cost_p) gives the replacement back whether or not this constant is added.  A constant,
-    # added only with include_existing_fixed_cost, multiplied by scale_the_objective like every other objective term.
-    exist = _capacity.existing_not_retired(b).rename({"value": "exist"})
-    frame, price_frame = align_join_dtypes(exist, price.frame.rename({"value": "price"}), ["e", "d"])
-    frame = frame.join(price_frame, on=["e", "d"], how="inner")
-    if d.pd_branch_weight is not None:
-        frame, weights = align_join_dtypes(frame, d.pd_branch_weight.frame.rename({"value": "pdbw"}), ["d"])
-        frame = (frame.join(weights, on="d", how="inner")
-                      .with_columns(contrib=pl.col("exist") * pl.col("price") * pl.col("pdbw")))
-    else:
-        frame = frame.with_columns(contrib=pl.col("exist") * pl.col("price"))
-    constant = frame.sort("e", "d")["contrib"].sum()  # fixed summation order (the joins leave it unspecified)
-    if constant:
-        b.m.add_obj_constant(float(constant) * b.scale_the_objective)

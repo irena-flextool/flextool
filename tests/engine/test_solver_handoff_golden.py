@@ -334,7 +334,8 @@ def test_commercial_pairs_equal_the_file_read_back(tmp_path: Path) -> None:
         options = _random_options(rng, _NAMES[solver], accepted)
         build = _subprocess_solve._SCRIPTS[solver]
         written = _subprocess_solve._write_commercial_opt_file(options, record)
-        old_params = tuple(_subprocess_solve._parse_native_opt_file(written).items()) if written else ()
+        old_params = tuple(_subprocess_solve._parse_native_opt_text(
+            written.read_text(encoding="utf-8")).items()) if written else ()
         old = build(Path("bin"), Path("m.mps"), Path("m.sol"), old_params)
         new = build(Path("bin"), Path("m.mps"), Path("m.sol"), _subprocess_solve.commercial_params(options))
         assert new == old, (solver, options)

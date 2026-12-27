@@ -130,8 +130,7 @@ def apply_npv(flex_data: object,
       1. ``p_inflation_op``                 (depends on years_represented)
       2. ``p_ed_fixed_cost``                (depends on period_with_history)
       3. ``ed_entity_annual_discounted``    (depends on inv_factor + ed_invest)
-      4. ``ed_divest_salvage`` / ``ed_existing_salvage_credit``
-                                            (depends on inv_factor + ed_divest; in apply_invest_lumps)
+      4. ``ed_divest_salvage``              (depends on inv_factor + ed_divest; in apply_invest_lumps)
       5. ``ed_lifetime_fixed_cost``         (depends on ops_factor + period_with_history)
       6. ``ed_lifetime_fixed_cost_divest``  (depends on inv_factor + ed_divest)
 

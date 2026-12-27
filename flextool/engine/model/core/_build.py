@@ -63,9 +63,6 @@ from flextool.engine.model.core._objective import (
     _obj_co2_price,
     _obj_co2_price_noEff,
     _obj_commodity,
-    _obj_existing_fixed_cost,
-    _obj_existing_replacement,
-    _obj_existing_salvage,
     _obj_invest_divest,
     _obj_ramp_cost,
     _obj_startup_cost,
@@ -92,8 +89,7 @@ def _build_prof(label: str) -> None:
         pass
 
 
-def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
-                   scale_the_objective: float = 1.0, solve_name: str | None = None) -> None:
+def build_flextool(m, d, *, scale_the_objective: float = 1.0, solve_name: str | None = None) -> None:
     """Build the FlexTool LP into ``m`` from the data ``d``.
 
     Every block is conditional on its data: a feature with an empty index
@@ -101,10 +97,6 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
     required fields are ``None`` raises ``ValueError`` (requirement tuples
     above).
 
-    ``include_existing_fixed_cost``: add the fixed cost of existing
-    capacity, Σ existing · fixed_cost · inflation_op · pd_branch_weight, to
-    the objective as a constant (OBJ. existing_fixed_cost).  It changes the
-    objective value, not the solution.  Off by default.
     ``scale_the_objective``: multiplier on the whole objective, constant
     included (1.0 = none).  Declared to polar-high
     (``Problem.set_objective_scale``), which then reads objective-valued
@@ -112,8 +104,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
     currency.
     ``solve_name``: the solve this LP is for; named in the configuration errors and warnings of the build.
     """
-    b = _Build(m=m, d=d, include_existing_fixed_cost=include_existing_fixed_cost,
-               scale_the_objective=scale_the_objective, solve_name=solve_name)
+    b = _Build(m=m, d=d, scale_the_objective=scale_the_objective, solve_name=solve_name)
     # Objective steps return their term (or None); terms are summed in this
     # order.  Constraint steps return None.
     obj = None
@@ -179,9 +170,6 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _obj_storage_reference_price,
         _obj_storage_follow_shortfall,
         _obj_invest_divest,
-        _obj_existing_fixed_cost,
-        _obj_existing_salvage,
-        _obj_existing_replacement,
         _obj_user_constraint_fees,
         _profile_fees.objective_terms,
         _obj_co2_fees,

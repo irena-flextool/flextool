@@ -114,32 +114,6 @@ def test_free_replacement_without_salvage_has_no_settlement(tmp_path_factory) ->
 
 
 @pytest.mark.solver
-def test_replacement_constant_moves_the_objective_not_the_decisions(tmp_path_factory) -> None:
-    """invest_cost 400: the replacement of the 500 MW is the objective constant 500 · A·S[10, 20) = 122 782 650
-    with include_existing_fixed_cost (no fixed cost, no salvage, so nothing else is in it), and the retirements
-    are the same with and without it: the retirement coefficient gives the replacement back either way."""
-    from polar_high import Problem
-
-    from flextool.engine import build_flextool
-
-    step = _step(tmp_path_factory, "er_priced", _values(cost=400.0))
-    constant = 500.0 * 400_000.0 * ann(R, 10.0) * span(10, 20)
-    assert constant == pytest.approx(122_782_650.0, abs=1.0)
-
-    def solve(include: bool):
-        pb = Problem()
-        build_flextool(pb, step.flex_data, include_existing_fixed_cost=include)
-        sol = pb.solve()
-        assert sol.optimal
-        retired = utf8(sol.value("v_divest_p")).filter(pl.col("p") == PLANT)
-        return sol.obj, dict(zip(retired["d"].to_list(), retired["value"].to_list()))
-
-    (with_obj, with_retired), (without_obj, without_retired) = solve(True), solve(False)
-    assert with_retired == pytest.approx(without_retired, abs=1e-9)
-    assert with_obj - without_obj == pytest.approx(constant, rel=1e-9)
-
-
-@pytest.mark.solver
 def test_replacement_is_reported_as_investment_pre_existing(tmp_path_factory) -> None:
     """invest_cost 400, the 500 MW kept (no retirement option): the replacement is reported in p2030, the period it
     comes online, as 500 · A·S[10, 20) (M CUR), and annualized as that event divided by p2030's investment factor
@@ -203,10 +177,10 @@ def test_existing_plant_credit_of_a_rounded_life(tmp_path_factory, method) -> No
         ["unit", PLANT, "age_at_model_start", b64(29.0, "float")],
         ["unit", PLANT, "end_of_life_method", b64(method, "str")]]
     step = _step(tmp_path_factory, f"er_rounded_{method}", values)
-    credit = step.flex_data.ed_existing_salvage_credit
+    lines = step.flex_data.edl_existing_credit_lines
+    credits = [] if lines is None else lines.filter(pl.col("e") == PLANT)["value"].to_list()
     if method == "closest_seam":
-        assert credit is None or utf8(credit.frame).filter(pl.col("e") == PLANT).height == 0
+        assert not credits
         return
-    frame = utf8(credit.frame).filter(pl.col("e") == PLANT)
-    assert sum(frame["value"].to_list()) == pytest.approx(200_000.0 * V ** 5, rel=1e-12)
+    assert -sum(credits) == pytest.approx(200_000.0 * V ** 5, rel=1e-12)
     assert 200_000.0 * V ** 5 == pytest.approx(156_705.23, abs=0.01)

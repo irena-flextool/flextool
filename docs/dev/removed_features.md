@@ -28,3 +28,6 @@ Each line: name — what it did — why removed — commit to restore from (the 
 - CSV reload (`flextool/engine/_csv_reload/`) — rebuilds a model from a CSV dump without the database — shelved,
   not removed: the code and its opt-in tests (`tests/csv_reload/`, `-m csv_reload`) stay in the tree unmaintained;
   the CSV dump itself is maintained — see `flextool/engine/_csv_reload/CLAUDE.md`.
+- `include_existing_fixed_cost` (`build_flextool`, with the FlexData fields `ed_existing_salvage_credit` and
+  `ed_existing_replacement`) — added the fixed cost, the replacements and the salvage credits of existing capacity to
+  the objective, a constant — no run set it, only tests did; the cost tables report the same amounts — `8f343bd61`.

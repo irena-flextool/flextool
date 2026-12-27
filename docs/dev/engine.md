@@ -552,8 +552,8 @@ For a unit, connection or storage node `e` in period `d`:
   `generation` rows: each plant of the chain at the values of the period it comes
   online (`_npv.generation_prices`, `chain_lumps`; one price for the whole chain
   with constant values, the annuity bit for bit); the replacement of existing
-  capacity as one plant (`existing_replacement_prices`), outside the default
-  objective (`existing_replacement` OBJ header), and its retirement settled by
+  capacity as one plant (`existing_replacement_prices`), a constant that is
+  reported and not in the objective, and its retirement settled by
   `chain_retirement_costs`.  The cohort
   also carries the loan (`pay = A`, `n_pay = n`, `r_loan = r`) and `nsv_eol = S`.
   A life extension (kind `extend`, `parent` the cohort it extends) is priced as
@@ -564,8 +564,8 @@ For a unit, connection or storage node `e` in period `d`:
   periods in service (`extend_cost` OBJ header), and its retirement is one of
   model-built capacity.
   The existing cohort carries `r_loan = r_x`, `a_salv = a_x` and `nsv_eol = S_x`
-  of its salvage credit (`_existing_salvage.existing_salvage`, `divest_cost_p` /
-  `existing_salvage` OBJ headers).
+  of its salvage credit (`_existing_salvage.existing_salvage`, `divest_cost_p`
+  OBJ header).
 
 ### Worked example: storage
 
@@ -726,7 +726,7 @@ Representative entries:
 | `_npv.py` | The investment price: the per-method annuity, the level prices, the chain and generation prices of `reinvest_automatic`, the investment lump `ed_entity_annual_discounted` (`apply_invest_lumps`) and the cohort prices. |
 | `_fixed_costs.py` | The lifetime fixed costs: `ed_lifetime_fixed_cost`, the side a retirement saves `ed_lifetime_fixed_cost_divest` (`apply_retirement_fixed_cost`), `p_ed_fixed_cost`. |
 | `_retire_settlement.py` | The retirement settlement of model-built cohorts and of `reinvest_automatic` chains (`cd_divest_built_cost` / `cd_divest_built_fixed`, `apply_built_retirement_costs`). |
-| `_existing_salvage.py` | The salvage and replacement prices of existing capacity (`ed_divest_salvage`, `ed_existing_salvage_credit`; `apply_retirement_salvage`, `apply_existing_replacement`). |
+| `_existing_salvage.py` | The salvage and replacement prices of existing capacity (`ed_divest_salvage`, `edl_existing_credit_lines`; `apply_retirement_salvage`, `apply_existing_replacement`). |
 | `_lifetime_inputs.py` | The per-entity readers and the per-decision lifetime inputs the lifetime costs share: entity class, `invest_method` / `lifetime_method`, the lifetime at the period a decision comes online, the raw fixed cost, the per-period walk (`period_walk_iterator`) and its window to the end of life, the registration of the lumps set as values. |
 | `_discount.py` | Discount factors: the inflation scalars, the year rows, the per-period investment and operations factors (`p_inflation_op`), the solve's discount base from the run start (`solve_year_rows`), the run years (`run_years`). |
 | `_report_lines.py` | Placing a reported cost event in a period (`report_years`, `event_period`, `stack_lines`). |
@@ -1047,11 +1047,10 @@ expansion, stochastic branching and the per-solve setup), `_rolling_storage` /
 ### Monolithic — `polar_high.Problem`
 
 The default. One LP, one HiGHS run. Used for every single-shot solve
-and for the cold rebuild path inside a cascade. The
-`include_existing_fixed_cost` flag on `build_flextool` toggles the
-inclusion of the existing-capacity fixed-cost constant in the objective;
-default `False` to match the parquet writer (see the docstring on
-`build_flextool`).
+and for the cold rebuild path inside a cascade. The fixed cost, the
+replacements and the salvage credits of existing capacity are constants: no
+decision changes them, so the objective leaves them out and the cost tables
+report them.
 
 ### Warm-start cascade — `polar_high.WarmProblem`
 
@@ -1858,7 +1857,7 @@ API of the other packages is in architecture.md
 |---|---|
 | `FlexData` | The single input dataclass. Everything else either produces it, consumes it, or transforms it. Sets unprefixed, parameters `p_*`. |
 | `load_flextool(source, *, provider, db_reader, handoff=None)` | Builds `FlexData` for one sub-solve from its `FlexDataProvider` + `SpineDbReader`. `source` (a `Path`, a `str`, or a `CsvSource`) is the work folder; it only forms the provider keys and is never read. Without `provider` or `db_reader` it raises `FlexToolConfigError`. In the live cascade `_drive_cascade` passes both. |
-| `build_flextool(m, d, *, include_existing_fixed_cost=False, scale_the_objective=1.0, solve_name=None)` | The model build. `m` is a fresh `Problem` / `WarmProblem`; `d` is the populated `FlexData`. Returns `None`; mutates `m` in place. |
+| `build_flextool(m, d, *, scale_the_objective=1.0, solve_name=None)` | The model build. `m` is a fresh `Problem` / `WarmProblem`; `d` is the populated `FlexData`. Returns `None`; mutates `m` in place. |
 | `run_chain_from_db(input_db_url, scenario_name, work_folder, ...)` | The usual entry point: a DB scenario end to end. Fills the Provider and the `RunnerState` from the DB, then calls `run_orchestration`. |
 | `run_orchestration(state, work_folder, ...)` | One layer below: takes a pre-built `RunnerState` (with `SolveConfig` and `TimelineConfig` resolved), drives the rolling / nested / stochastic cascade and returns one `OrchestrationStep` per solve. |
 | `OrchestrationStep` | Per-solve result: `solve_name`, `solution`, `handoff`, `warm_used`, `obj`, `optimal`. |

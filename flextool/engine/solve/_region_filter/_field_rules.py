@@ -128,7 +128,7 @@ _BY_ENTITY: tuple[str, ...] = (
     "edd_invest_commission", "edd_invest_in_construction", "e_construction_lead_time", "p_entity_carried_commission",
     "p_entity_carried_in_construction", "p_entity_retired_carried", "p_entity_max_units", "ed_lifetime_fixed_cost",
     "ed_lifetime_fixed_cost_divest", "ed_entity_annual_discounted", "ed_divest_salvage",
-    "ed_existing_salvage_credit", "ed_existing_replacement", "cd_divest_built", "cdd_divest_built",
+    "cd_divest_built", "cdd_divest_built",
     "cohort_divest_built", "cd_divest_built_cost", "cd_divest_built_fixed", "cd_extend", "cdd_extend",
     "cohort_extend", "cd_extend_cost", "cd_extend_fixed", "ed_entity_annual_discounted_run", "edl_invest_lines_run",
     "edl_divest_lines", "edl_existing_credit_lines", "edl_existing_replacement_lines", "cdl_divest_built_lines",

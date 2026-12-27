@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from polar_high import Problem
 
-from flex_toy_existing_fixed_cost import data as toy_data
+from flex_toy_one_unit import data as toy_data
 
 from flextool.engine.input._solve_config import SolverConfig
 from flextool.engine.solve import _benders

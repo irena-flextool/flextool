@@ -226,8 +226,7 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_process_constraint_prebuilt_capacity_coeff"),
     f"{_OVERLAY} (investment cohorts, lead time, salvage, extension)": (
         "dd_forward", "ed_invest_commission", "edd_invest_commission", "edd_invest_in_construction",
-        "e_construction_lead_time", "ed_divest_salvage", "ed_existing_salvage_credit", "ed_existing_replacement",
-        "cd_divest_built", "cdd_divest_built", "cohort_divest_built", "cd_divest_built_cost", "cd_divest_built_fixed",
+        "e_construction_lead_time", "ed_divest_salvage", "cd_divest_built", "cdd_divest_built", "cohort_divest_built", "cd_divest_built_cost", "cd_divest_built_fixed",
         "cd_extend", "cdd_extend", "cohort_extend", "cd_extend_cost", "cd_extend_fixed", "p_entity_pre_existing"),
     f"{_OVERLAY} (ramp speeds and costs)": (
         "process_source_sink_ramp_cost", "p_ramp_cost_arc", "p_ramp_speed_up_sink", "p_ramp_speed_down_sink",

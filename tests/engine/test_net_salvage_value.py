@@ -18,9 +18,9 @@ Hand values (every sum written out year by year below, not the closed forms of t
   gives back every credit inside the horizon: S · 1.05^-5 − a_x · Σ_{j=1..20} 1.05^-j = 156 705.23 − 20 632.84 =
   136 072.39 (the ``divest_salvage`` term; the objective subtracts it).
 * existing capacity, lifetime 15 (ends inside the horizon, at the start of p2035): a_x over 15 years, whose credits
-  sum to S · 1.05^-15 = 96 203.42 (the objective constant per MW with include_existing_fixed_cost: the salvage
-  once); retiring in p2025: S · 1.05^-5 − 96 203.42 = 60 501.81, so constant and retirement together give the MW
-  exactly −S · 1.05^-5 = −156 705.23.
+  sum to S · 1.05^-15 = 96 203.42 (the salvage once; a constant that is reported and not in the objective);
+  retiring in p2025: S · 1.05^-5 − 96 203.42 = 60 501.81, so the credits and the retirement together give the MW
+  exactly S · 1.05^-5 = 156 705.23.
 * existing capacity, lifetime 30 and age 29, next_seam: the 1 remaining year is rounded to the period start at year
   5, so it serves 5 years; its credit is levelled over those 5 service years (not over the 1 exact year, which would
   pay 5 credits of a 1-year levelling, 4.4 times the salvage) and sums to S · 1.05^-5 = 156 705.23; retiring in
@@ -78,6 +78,12 @@ def _plant(param) -> dict[str, float]:
     return dict(zip(frame["d"].to_list(), frame["value"].to_list()))
 
 
+def _credits(step) -> list[float]:
+    """The salvage credits of a MW of the existing plant in the periods it serves, from the reported cost lines."""
+    lines = step.flex_data.edl_existing_credit_lines
+    return [] if lines is None else [-v for v in lines.filter(pl.col("e") == PLANT)["value"].to_list()]
+
+
 @pytest.mark.solver
 def test_salvage_lowers_the_yearly_price_of_new_capacity(tmp_path_factory) -> None:
     """New capacity, lifetime 40, built p2020 (module docstring): a_salv 1 655.63, price 21 655.63 a year in service,
@@ -110,15 +116,10 @@ def test_retiring_existing_capacity_that_outlives_the_horizon(tmp_path_factory) 
 
 @pytest.mark.solver
 def test_existing_capacity_is_salvaged_once(tmp_path_factory) -> None:
-    """Existing capacity, lifetime 15: its credits (the objective constant with include_existing_fixed_cost) sum to
-    S · 1.05^-15 = 96 203.42 a MW, and retiring a MW in p2025 earns S · 1.05^-5 − 96 203.42 = 60 501.81, so the two
-    give the MW exactly S · 1.05^-5.  The model constant of the 500 MW is −500 · 96 203.42."""
-    from polar_high import Problem
-
-    from flextool.engine import build_flextool
-
+    """Existing capacity, lifetime 15: its credits sum to S · 1.05^-15 = 96 203.42 a MW, and retiring a MW in p2025
+    earns S · 1.05^-5 − 96 203.42 = 60 501.81, so the two give the MW exactly S · 1.05^-5."""
     step = _step(tmp_path_factory, "nsv_existing_15", _values(15.0, "retire_no_limit"))
-    credits = sum(_plant(step.flex_data.ed_existing_salvage_credit).values())
+    credits = sum(_credits(step))
     by_hand = sum(_level(S, 15) * R ** -j for j in range(1, 16))
     assert by_hand == pytest.approx(S * R ** -15, rel=1e-12)
     assert credits == pytest.approx(96_203.42, abs=0.01)
@@ -126,15 +127,6 @@ def test_existing_capacity_is_salvaged_once(tmp_path_factory) -> None:
     retire = _plant(step.flex_data.ed_divest_salvage)["p2025"]
     assert retire == pytest.approx(60_501.81, abs=0.01)
     assert credits + retire == pytest.approx(S * R ** -5, rel=1e-12)
-
-    def objective(include: bool) -> float:
-        pb = Problem()
-        build_flextool(pb, step.flex_data, include_existing_fixed_cost=include)
-        sol = pb.solve()
-        assert sol.optimal
-        return sol.obj
-
-    assert objective(True) - objective(False) == pytest.approx(-500.0 * by_hand, rel=1e-9)
 
 
 @pytest.mark.solver
@@ -147,11 +139,10 @@ def test_credit_of_a_rounded_life_is_levelled_over_its_service_years(tmp_path_fa
     step = _step(tmp_path_factory, f"nsv_rounded_{method}", _values(30.0, "retire_no_limit", extra=[
         ["unit", PLANT, "age_at_model_start", b64(29.0, "float")],
         ["unit", PLANT, "end_of_life_method", b64(method, "str")]]))
-    credit = step.flex_data.ed_existing_salvage_credit
     if method == "closest_seam":
-        assert credit is None or not _plant(credit)
+        assert not _credits(step)
         return
-    credits = sum(_plant(credit).values())
+    credits = sum(_credits(step))
     assert credits == pytest.approx(S * R ** -5, rel=1e-12)
     assert credits == pytest.approx(156_705.23, abs=0.01)
     retire = _plant(step.flex_data.ed_divest_salvage)["p2020"]

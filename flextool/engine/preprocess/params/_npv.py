@@ -20,9 +20,8 @@ The cluster covers these FlexData fields:
   read of ``solve_data/ed_fixed_cost.csv``.
 * ``ed_entity_annual_discounted``              — invest-side NPV.
   Replaces ``solve_data/ed_entity_annual_discounted.csv``.
-* ``ed_divest_salvage`` / ``ed_existing_salvage_credit`` — the salvage
-  settlement of a retirement of existing capacity and the level salvage
-  credit of existing capacity (:func:`._existing_salvage.existing_salvage`).
+* ``ed_divest_salvage`` — the salvage settlement of a retirement of
+  existing capacity (:func:`._existing_salvage.existing_salvage`).
 * ``cd_divest_built_cost`` / ``cd_divest_built_fixed`` — the settlement of a
   retired MW of a model-built cohort less the level price given back, and the
   fixed cost it saves (:func:`._retire_settlement.built_retirement_costs`).

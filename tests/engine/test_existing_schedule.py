@@ -115,7 +115,8 @@ def test_schedule_under_reinvest_automatic_has_no_replacement(tmp_path_factory) 
     step = _step(tmp_path_factory, "sched_b", _existing(SCHEDULE) + _life("reinvest_automatic")
                  + [["unit", PLANT, "invest_cost", b64(400.0, "float")]])
     assert capacity(step) == SCHEDULE
-    assert _plant_rows(step.flex_data.ed_existing_replacement) == {}
+    lines = step.flex_data.edl_existing_replacement_lines
+    assert lines is None or lines.filter(pl.col("e").cast(pl.Utf8) == PLANT).height == 0
     run_cohorts = step.flex_data_provider.get(RUN_EXISTING_COHORT_KEY)
     generations = run_cohorts.filter((pl.col("kind") == KIND_GENERATION) & (pl.col("e").cast(pl.Utf8) == PLANT))
     assert generations.height == 0

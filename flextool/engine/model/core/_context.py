@@ -236,7 +236,6 @@ class _Build:
 
     m: Any
     d: Any
-    include_existing_fixed_cost: bool = False
     scale_the_objective: float = 1.0
     solve_name: str | None = None
 

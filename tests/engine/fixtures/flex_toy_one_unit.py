@@ -1,44 +1,9 @@
-"""Synthetic minimal-feature toy: existing-entity fixed cost (§8.1
-tripwire) — currently DEFERRED in polar_high.
+"""The smallest model that solves: one unit from a commodity node to a demand.
 
-Probes the constant-offset term
+* Node ``elec`` with a demand of 50 MW in each of two 1-h steps; commodity node ``gas`` at 10 CUR/MWh.
+* Unit ``u``: gas -> elec, unit size 100 MW, efficiency 1, so v_flow = 0.5 in both steps.
 
-    + Σ_{e ∈ entity, d ∈ period_in_use}
-          p_entity_all_existing[e, d] · ed_fixed_cost[e, d]
-              · p_inflation_factor_operations_yearly[d] · pd_branch_weight[d]
-
-(``pd_branch_weight ≡ 1.0`` in deterministic single-branch scenarios).
-
-This is a pure constant — the optimiser drops it, but flextool's
-reported ``v_obj`` includes it.  polar_high's loaders for
-``p_ed_fixed_cost`` and ``p_entity_all_existing`` are populated, but
-the objective term is added only with ``include_existing_fixed_cost=True``
-(``model._obj_existing_fixed_cost``).
-
-Topology
---------
-* 1 nodeBalance node ``elec``, 1 commodity node ``gas`` priced 10 €/MWh.
-* 1 unit process ``u``: source=``gas``, sink=``elec``, eff partition,
-  unitsize=100 MW, slope=1.0.
-* Demand at ``elec`` = 50 MW each of 2 timesteps (=> v_flow = 0.5).
-* ``p_entity_all_existing[u, p2020] = 100`` MW (existing capacity).
-* ``p_ed_fixed_cost[u, p2020] = 50`` €/MW/period (non-zero).
-
-Closed-form
------------
-Dispatch obj:
-    obj_commodity = 2 · 0.5 · 100 · 1.0 · 10 · 1.0 = 1000.0
-    obj_slack     = 0.
-
-§8.1 fixed-cost constant:
-    obj_fc = 100 · 50 · 1.0 · 1.0 = 5000.0
-
-Total expected obj (when §8.1 is wired) = 6000.0.
-
-Currently polar_high returns 1000.0 only — the ``xfail(strict=True)`` mark
-flips this test from ``passing`` to ``xfailed`` while §8.1 is deferred.
-When §8.1 lands, the test auto-passes (XPASS → strict-fail → review),
-prompting removal of the xfail mark.
+Objective: 2 · 0.5 · 100 · 10 = 1 000 CUR of fuel, no slack.
 """
 from __future__ import annotations
 
@@ -91,12 +56,6 @@ def data() -> FlexData:
         pl.DataFrame({"c": ["GAS_COM"]*2, "d": ["p2020"]*2,
                        "t": ["t01", "t02"], "value": [10.0, 10.0]}))
 
-    # ── §8.1 existing-entity fixed cost ────────────────────────────────
-    p_entity_all_existing = Param(("e", "d"),
-        pl.DataFrame({"e": ["u"], "d": ["p2020"], "value": [100.0]}))
-    p_ed_fixed_cost = Param(("e", "d"),
-        pl.DataFrame({"e": ["u"], "d": ["p2020"], "value": [50.0]}))
-
     return FlexData(
         dt=dt,
         p_step_duration=p_step_duration,
@@ -119,14 +78,4 @@ def data() -> FlexData:
         p_flow_upper=p_flow_upper,
         p_slope=p_slope,
         p_commodity_price=p_commodity_price,
-        p_entity_all_existing=p_entity_all_existing,
-        p_ed_fixed_cost=p_ed_fixed_cost,
     )
-
-
-def expected_obj() -> float:
-    """When §8.1 is wired, expected obj = dispatch + fixed_cost_constant.
-
-    obj_commodity = 1000.0,  obj_§8.1 = 5000.0  =>  total = 6000.0.
-    """
-    return 1000.0 + 5000.0

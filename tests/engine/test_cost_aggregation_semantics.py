@@ -48,10 +48,7 @@ Cases (each pins a different factor set):
                                Pins the co2_content × co2_price
                                coefficient pair on the CO2 bucket.
 
-Pre-existing fixed cost (§8.1) is NOT in flextool's published v_obj;
-polar_high mirrors that
-parquet alignment.  Tests assume ``include_existing_fixed_cost`` is
-False (the ``build_flextool`` default).
+The fixed cost of existing capacity is a constant and not in the objective.
 
 Tests run in <1 s each (small fixtures already used by the
 parity suite).

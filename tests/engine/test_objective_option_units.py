@@ -3,7 +3,7 @@
 An objective target / bound / cutoff or an absolute gap (HiGHS ``objective_bound``, ``objective_target``,
 ``mip_abs_gap``; Gurobi ``BestObjStop``, ``MIPGapAbs``; ...) is written in the currency of the model's cost data.
 The solver compares it with the objective it works on: the cost × ``scale_the_objective`` (s, default 1e-6) and,
-for HiGHS, × ``2**user_objective_scale`` (N).  The objective constant (the existing fixed cost, O) is part of the
+for HiGHS, × ``2**user_objective_scale`` (N).  The objective constant (O; profile fees have one) is part of the
 objective and is scaled with it (item 245).  So HiGHS must get ``2**N · (s·V − O)`` for a level V and
 ``2**N · s·G`` for a gap G.
 
@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from polar_high import Problem
 
-from flex_toy_existing_fixed_cost import data as toy_data
+from flex_toy_one_unit import data as toy_data
 
 from flextool.engine import build_flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -36,21 +36,20 @@ SOLVE = "y2020_2day_dispatch"
 
 
 # ---------------------------------------------------------------------------
-# Item 245 and the objective scale on the Problem (toy: dispatch 1 000 €, existing fixed cost 5 000 €)
+# Item 245 and the objective scale on the Problem (toy: dispatch 1 000 €, and a constant of 5 000 €)
 # ---------------------------------------------------------------------------
 
 
 def _toy(scale: float = 1e-6) -> Problem:
     pb = Problem()
-    build_flextool(pb, toy_data(), include_existing_fixed_cost=True, scale_the_objective=scale)
+    build_flextool(pb, toy_data(), scale_the_objective=scale)
+    pb.add_obj_constant(5000.0 * scale)
     return pb
 
 
-def test_existing_fixed_cost_constant_is_scaled_with_the_objective() -> None:
-    """The fixture's objective is 1 000 € of fuel plus a 5 000 € constant: with s = 1e-6 the solved objective is
-    6 000 × 1e-6 = 0.006 and the constant 5 000 × 1e-6 = 0.005 (before item 245 the constant stayed 5 000)."""
+def test_the_constant_is_in_the_solved_objective() -> None:
+    """1 000 € of fuel plus a 5 000 € constant: with s = 1e-6 the solved objective is 6 000 × 1e-6 = 0.006."""
     pb = _toy()
-    assert pb._obj_offset == pytest.approx(0.005, rel=1e-12)
     pb.set_solver_options({"output_flag": False})
     sol = pb.solve()
     assert sol.obj == pytest.approx(0.006, rel=1e-9)

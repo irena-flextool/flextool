@@ -298,15 +298,9 @@ class FlexData:
     ed_lifetime_fixed_cost: Param | None = None      # (e, d)
     ed_lifetime_fixed_cost_divest: Param | None = None
     ed_entity_annual_discounted: Param | None = None
-    # (e, d) the salvage term of a retirement of existing capacity (D(d)·S_d − a_x·S̄_x, CUR/MW) and (e, d) the level
-    # salvage credit of existing capacity in d (a_x·inflation_inv[d], the objective constant with
-    # include_existing_fixed_cost): ``_existing_salvage.apply_retirement_salvage``.
+    # (e, d) the salvage term of a retirement of existing capacity (D(d)·S_d − a_x·S̄_x, CUR/MW):
+    # ``_existing_salvage.apply_retirement_salvage``.
     ed_divest_salvage: Param | None = None
-    ed_existing_salvage_credit: Param | None = None
-    # (e, d) the yearly price of the replacement of existing reinvest_automatic capacity in service in d times
-    # inflation_inv[d] (CUR/MW; the objective constant with include_existing_fixed_cost):
-    # ``_existing_salvage.apply_existing_replacement``.
-    ed_existing_replacement: Param | None = None
     # Retirement of model-built capacity (preprocess/params/_retire_built.py; apply_derived_c, None without an
     # option): (e, cohort, d) the retirement options (the columns of v_divest_built), (e, cohort, d_divest, d) the
     # periods a retirement decided in d_divest counts in, one row per retirable cohort (its decision period in this

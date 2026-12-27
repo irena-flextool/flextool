@@ -557,8 +557,7 @@ def master_network_data(
     new.ed_lifetime_fixed_cost = _keep_entity_param(data.ed_lifetime_fixed_cost)
     new.ed_lifetime_fixed_cost_divest = _keep_entity_param(data.ed_lifetime_fixed_cost_divest)
     new.ed_entity_annual_discounted = _keep_entity_param(data.ed_entity_annual_discounted)
-    for name in ("ed_divest_salvage", "ed_existing_salvage_credit", "ed_existing_replacement",
-                 "ed_entity_annual_discounted_run",
+    for name in ("ed_divest_salvage", "ed_entity_annual_discounted_run",
                  "p_entity_pre_existing", "cd_divest_built_cost",
                  "cd_divest_built_fixed", "cd_extend_cost", "cd_extend_fixed"):
         setattr(new, name, _keep_entity_param(getattr(data, name, None)))
