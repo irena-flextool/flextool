@@ -83,9 +83,9 @@ def _offer(name: str, life, method: str | None = None, **parameters) -> tuple[li
 
 
 def _run(tmp_path_factory, alt: str, solves: list, units: list, markers: dict[str, str] | None = None):
-    """``([step, …], what the run printed)`` of the *units* over the rows *solves*; *markers*: the behaviour changes that
+    """``([step, …], what the run printed)`` of the *units* over the rows *solves* (values of solves and of the model); *markers*: the behaviour changes that
     the upgrade left in the database, with the entities that it names."""
-    names = list(dict.fromkeys(row[1] for row in solves))
+    names = list(dict.fromkeys(row[1] for row in solves if row[0] == "solve"))
     url, scenario = make_db(
         tmp_path_factory, alt=alt, base_chain=CHAIN,
         entities=[["solve", s, None] for s in names] + [row for entities, _ in units for row in entities],
@@ -96,7 +96,7 @@ def _run(tmp_path_factory, alt: str, solves: list, units: list, markers: dict[st
                 db.add_item("metadata", name=MARKER_PREFIX + change, value=value)
             db.commit_session("behaviour-change markers")
     with capture_coded() as log:
-        steps = run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{alt}_w"))
+        steps = run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
     return list(steps.values()), log
 
 
