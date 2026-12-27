@@ -236,6 +236,13 @@ changes in the results, see the first two sections below.
     years later lost 49 MWh too much in every hour from then on.  Retiring looked too dear and extending the life too cheap.
     A storage with a max holding time whose capacity falls from one period to the next could have no solution.
   - Run such models again.  Without a `self_discharge_loss`, or without these options, nothing changes.
+- **A reserve group could count its reserve twice** (wrong since 4.2.0), so too little reserve was held and the shortfall was
+  reported too small.
+  - It happened when all of these held: the group's `reserve_method` combines *timeseries* or *dynamic* with *large_failure*;
+    another group has the same reserve and direction with a method without *large_failure*; a unit, connection or storage that
+    provides it has a coarser time step (`new_stepduration` of a group); and the solve has at least 100 pairs of a provider
+    and a time step.
+  - Run such models again.  They can hold more reserve now, or pay more `penalty_reserve`.
 - **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The results showed too
   little loss after an investment and too much after a retirement.  Affected is a storage with a `self_discharge_loss`
   - that starts from `storage_state_start` (since 4.6.0): the first time step of the solve that decides the capacity, and
