@@ -12,6 +12,7 @@ with override alternatives built from JSON under the pytest tmp dir.
 """
 from __future__ import annotations
 
+import base64
 import re
 import logging
 
@@ -503,32 +504,51 @@ def _hand_values(cost, efficiency) -> list:
     return out
 
 
-def _hand(tmp_path_factory, alt: str, cost=None, efficiency=None):
+def _short_step_names(rows: list) -> list:
+    """The parameter rows with the steps t0001, t0002, … of their packed values named t1, t2, …"""
+    def short(packed: list) -> list:
+        text = base64.b64decode(packed[0]).decode("utf-8")
+        return [base64.b64encode(re.sub(r'"t0*(\d+)"', r'"t\1"', text).encode("utf-8")).decode("ascii"), packed[1]]
+
+    return [[*row[:3], short(row[3]), *row[4:]] for row in rows]
+
+
+def _hand(tmp_path_factory, alt: str, cost=None, efficiency=None, short_names: bool = False):
     vals = _hand_values(b64(3.0) if cost is None else cost, b64(2.0 / 3.0) if efficiency is None else efficiency)
-    url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES)
+    mutate = None
+    if short_names:
+        vals = _short_step_names(vals)
+        mutate = lambda data: data.update(parameter_values=_short_step_names(data["parameter_values"]))  # noqa: E731
+    url, scen = make_db(tmp_path_factory, alt=alt, values=vals, base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES,
+                        mutate=mutate)
     return last_stochastic(run(tmp_path_factory, url, scen))
 
 
-def _mw(step, p: str, source: str, sink: str) -> list[float]:
+def _mw(step, p: str, source: str, sink: str, hours: list[str]) -> list[float]:
+    """The flow in MW at each of *hours*, which are all its steps."""
     from flextool.engine.output._coarse_flows import var_values
 
     us = float(utf8(step.flex_data.p_unitsize.frame).filter(pl.col("p") == p)["value"][0])
     flows = var_values(step.solution, step.flex_data, "v_flow")
     f = utf8(flows.drop("value")).with_columns(value=flows["value"])
-    rows = f.filter((pl.col("p") == p) & (pl.col("source") == source) & (pl.col("sink") == sink)).sort("t")
-    assert rows["t"].to_list() == _HOURS
-    return [v * us for v in rows["value"].to_list()]
+    rows = f.filter((pl.col("p") == p) & (pl.col("source") == source) & (pl.col("sink") == sink))
+    flow = dict(zip(rows["t"], rows["value"]))
+    assert rows.height == len(flow) and flow.keys() == set(hours)
+    return [flow[t] * us for t in hours]
 
 
-def test_hand_built_coarse_flows(tmp_path_factory) -> None:
+@pytest.mark.parametrize("short_names", [False, True], ids=["t0001", "t1"])
+def test_hand_built_coarse_flows(tmp_path_factory, short_names) -> None:
     """The flows of the hand-built model (derivation above): src2 2 MW, hpipe 18 / 13 MW, src 20 / 14.4444 MW,
-    constant through each day; no reverse flow."""
-    step = _hand(tmp_path_factory, "cf_hand")
+    constant through each day; no reverse flow.  Also with steps named t1, …, t48, whose order as text is another: t10
+    comes before t2, and t3 of the first day after t25 of the second."""
+    step = _hand(tmp_path_factory, f"cf_hand_{int(short_names)}", short_names=short_names)
+    hours = [f"t{h}" for h in range(1, 49)] if short_names else _HOURS
     assert _coarse_procs(step.flex_data) == {"src", "src2", "hpipe"}
-    assert _mw(step, "src2", "coal_market", "hb") == pytest.approx([2.0] * 48, rel=1e-9)
-    assert _mw(step, "hpipe", "ha", "hb") == pytest.approx([18.0] * 24 + [13.0] * 24, rel=1e-9)
-    assert _mw(step, "src", "coal_market", "ha") == pytest.approx([20.0] * 24 + [13.0 / 0.9] * 24, rel=1e-9)
-    assert _mw(step, "hpipe", "hb", "ha") == pytest.approx([0.0] * 48, abs=1e-9)
+    assert _mw(step, "src2", "coal_market", "hb", hours) == pytest.approx([2.0] * 48, rel=1e-9)
+    assert _mw(step, "hpipe", "ha", "hb", hours) == pytest.approx([18.0] * 24 + [13.0] * 24, rel=1e-9)
+    assert _mw(step, "src", "coal_market", "ha", hours) == pytest.approx([20.0] * 24 + [13.0 / 0.9] * 24, rel=1e-9)
+    assert _mw(step, "hpipe", "hb", "ha", hours) == pytest.approx([0.0] * 48, abs=1e-9)
 
 
 def test_hand_built_cost_and_efficiency_are_step_means(tmp_path_factory, monkeypatch) -> None:

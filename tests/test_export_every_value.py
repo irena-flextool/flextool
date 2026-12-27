@@ -218,6 +218,17 @@ def test_a_value_the_import_would_not_give_back_stops_the_export(schema_db_url, 
     assert message.endswith("Correct or remove the value in the database and export again.")
 
 
+@pytest.mark.parametrize(("value", "kind"), [(None, "null"), (Map([], [], index_type=str), "empty")],
+                         ids=["null", "empty"])
+def test_a_price_ladder_without_a_tier_stops_the_export(schema_db_url, tmp_path, value, kind) -> None:
+    """A null or an empty map cancels the ladder of a lower alternative.  A ladder sheet has a row per tier, so nothing
+    on it can say that, and a workbook without it would bring the lower ladder back."""
+    ladder = ("commodity", ("gas",), "price_ladder_annual", value)
+    message = _refused(_database(tmp_path, schema_db_url, [ladder]), tmp_path)
+    assert message.startswith(f"The workbook cannot hold the {kind} value of commodity gas price_ladder_annual in "
+                              "alternative base: its sheet has no place for one.")
+
+
 def test_a_text_with_a_control_character_stops_the_export(schema_db_url, tmp_path) -> None:
     message = _refused(_database(tmp_path, schema_db_url, [("node", ("n1",), "unit_of_measure", "k\x07g")]), tmp_path)
     assert "node n1 unit_of_measure in alternative base (a text)" in message

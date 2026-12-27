@@ -80,7 +80,12 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
     fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in _made(method)}, "no"),
                     ("lower", {f"t0{k}": 3.0 for k in _made(method)}, "no"),
                     ("R", {"t01": 0.0}, "yes")])
-    spec = srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values)
+    return _as_method(srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values),
+                      method)
+
+
+def _as_method(spec: dict, method: str) -> dict:
+    """*spec* with its solve ``st`` made the two-stage market design when *method* is ``design``."""
     if method == "design":
         from tests.engine._unit_db import as_market_design
 
@@ -225,11 +230,14 @@ def test_outage_in_the_jump_on_a_fixed_unit(tmp_path):
     assert "W-0599" in got.codes() and not got.names("W-0592")
 
 
-def _min_up_toy() -> dict:
+def _min_up_toy(method: str = "within_solve") -> dict:
     """The toy's timeline, rolls and node with one ``coal`` unit of 10 MW (``virtual_unitsize`` 10, ``existing`` 1,
     ``integer``, min load 0.5, ``minimum_time_method`` min_uptime, ``min_uptime`` 2 h, 20 EUR/MWh, no start-up cost),
     ``peak`` 10 MW at 100 EUR/MWh and ``wind`` 10 MW: realized ``R`` 1, 0, 1, 1 at t01-t04 (made at t01);
-    forecasts ``upper`` (weight 1) / ``lower`` (weight 3) made at t02, t03, t04, 1.0 at every step they cover."""
+    forecasts ``upper`` (weight 1) / ``lower`` (weight 3) made at t02, t03, t04, 1.0 at every step they cover.  The
+    market design (*method* ``design``, whose stochastic stage fixes the units online of ``coal``) has forecasts made at
+    t01 too, and those made at t02 see the 0 of that hour."""
+    made = _made(method)
     entities = [["node", "elec", None], ["unit", "coal", None], ["unit", "peak", None], ["unit", "wind", None],
                 ["profile", "wp", None], ["unit__outputNode", ["coal", "elec"], None],
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
@@ -238,7 +246,9 @@ def _min_up_toy() -> dict:
     active = [("node", "elec"), ("unit", "coal"), ("unit", "peak"), ("unit", "wind")]
     series = {"R": {"t01": {"t01": 1.0, "t02": 0.0, "t03": 1.0, "t04": 1.0}}}
     for b in ("upper", "lower"):
-        series[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in (2, 3, 4)}
+        series[b] = {f"t0{k}": {t: 1.0 for t in STEPS[k - 1:]} for k in made}
+        if method == "design":
+            series[b]["t02"]["t02"] = 0.0
     values = [*srl._node("elec", "balance", b64(-10.0, "float")),
               *srl._unit("coal", "elec", 1.0, 20.0), *srl._unit("peak", "elec", 10.0, 100.0),
               *srl._unit("wind", "elec", 10.0, 0.0),
@@ -249,10 +259,11 @@ def _min_up_toy() -> dict:
               ["unit", "coal", "min_uptime", b64(2.0, "float"), "init"],
               ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", b64("upper_limit", "str"), "init"],
               ["profile", "wp", "profile", srl._series(series), "init"]]
-    fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in (2, 3, 4)}, "no"),
-                    ("lower", {f"t0{k}": 3.0 for k in (2, 3, 4)}, "no"),
+    fan = srl._fan([("upper", {f"t0{k}": 1.0 for k in made}, "no"),
+                    ("lower", {f"t0{k}": 3.0 for k in made}, "no"),
                     ("R", {"t01": 0.0}, "yes")])
-    return srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values)
+    return _as_method(srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values),
+                      method)
 
 
 def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(tmp_path):
@@ -273,6 +284,28 @@ def test_within_solve_min_uptime_across_the_seam_and_into_the_next_roll(tmp_path
     assert online[2][("p1", "t03")] == pytest.approx(1.0, abs=1e-9)
     assert _cells(rolls[2], "v_flow", "coal")[("p1", "t03")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / unit size 10
     assert srl._objectives(steps) == pytest.approx([0.0, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
+
+
+def test_min_uptime_across_the_rolls_of_a_stochastic_stage(tmp_path):
+    """The market design of the same toy (hand, factor 2190 per MWh-hour).  Each roll of the stochastic stage plans two
+    steps on the forecasts made at its first one, and fixes the units online of the first for the realization stage.
+    Roll 0 (t01, t02; forecasts made at t01 see wind 10 MW): coal stays offline, 0.
+    Roll 1 (t02, t03; made at t02: no wind, then 10): coal starts at t02, 10 MWh = 200, and its 2 h hold it online at
+    t03 at min load 5 MW = 100: 300.  The realization stage starts it at t02 too.
+    Roll 2 (t03, t04; made at t03: wind 10): only the start at t02 keeps coal online at t03, in both forecasts: 100; at
+    t04 the 2 h are over.  Without the carry the stage would plan coal offline: 0.
+    Roll 3 (t04): 0.
+    The realization stage: roll 0 has t01 on R (0) and t02 on the forecasts made there: 200; rolls 1 and 2 as the
+    stochastic ones, 300 and 100; roll 3: 0."""
+    built, steps = scm.run_spec(_min_up_toy("design"), tmp_path)
+    assert [s for s, _, _ in built] == ["st_uc", "st_dispatch"] * 4
+    online = [_cells(s, "v_online_integer", "coal") for s in steps.values()]
+    assert online[4] == pytest.approx({("p1_upper", "t03"): 1.0, ("p1_lower", "t03"): 1.0,
+                                       ("p1_upper", "t04"): 0.0, ("p1_lower", "t04"): 0.0}, abs=1e-9)
+    assert [online[2 * r + 1][("p1", t)] for r, t in enumerate(STEPS)] == pytest.approx([0.0, 1.0, 1.0, 0.0], abs=1e-9)
+    objectives = srl._objectives(steps)
+    assert objectives[0::2] == pytest.approx([0.0, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
+    assert objectives[1::2] == pytest.approx([200 * FACTOR, 300 * FACTOR, 100 * FACTOR, 0.0], rel=1e-9, abs=1e-6)
 
 
 def _prices(folder, roll: str) -> dict[tuple[str, str], float]:

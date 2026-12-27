@@ -2,8 +2,9 @@
 
 Windows cannot delete or replace a file that is still open, so a database a run left open cannot be swapped or
 removed by the caller after an in-process run (WinError 32).  ``with DatabaseMapping(...)`` closes only the
-session; the engine keeps the SQLite file open until it is disposed.  Each test lists the process's open files
-under the test folder right after the run.
+session; the engine keeps the SQLite file open until it is disposed.  Right after the run each test replaces the
+databases, which only Windows refuses for an open one, and lists the process's open files under the test folder where
+``/proc`` has them (Linux).
 """
 
 from __future__ import annotations
@@ -16,17 +17,16 @@ import pytest
 
 from tests.db_utils import new_db
 
-pytestmark = [
-    pytest.mark.solver,
-    pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="open files are listed from /proc"),
-]
+pytestmark = pytest.mark.solver
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "stoch_two_period.json"
 
 
 def _open_files_under(folder: Path) -> list[str]:
+    """The files under *folder* that this process has open; none where the system has no ``/proc``."""
     out = []
-    for fd in Path("/proc/self/fd").iterdir():
+    listed = Path("/proc/self/fd")
+    for fd in listed.iterdir() if listed.is_dir() else ():
         try:
             target = os.readlink(fd)
         except OSError:
@@ -36,6 +36,15 @@ def _open_files_under(folder: Path) -> list[str]:
     return out
 
 
+def _assert_released(folder: Path, *databases: str) -> None:
+    assert _open_files_under(folder) == []
+    for name in databases:
+        new = folder / f"new_{name}"
+        new.write_bytes(b"another file")
+        os.replace(new, folder / name)
+        assert (folder / name).read_bytes() == b"another file"
+
+
 @pytest.fixture
 def input_db(tmp_path) -> str:
     url = new_db(tmp_path / "input.sqlite", FIXTURE)
@@ -43,7 +52,7 @@ def input_db(tmp_path) -> str:
     return url
 
 
-@pytest.mark.parametrize("scenario", ["det", "stoch"])
+@pytest.mark.parametrize("scenario", [pytest.param("det", marks=pytest.mark.platform), "stoch"])
 def test_run_chain_from_db_releases_input_database(input_db, test_solver_config_dir, tmp_path, scenario) -> None:
     from flextool.engine import run_chain_from_db
 
@@ -51,7 +60,7 @@ def test_run_chain_from_db_releases_input_database(input_db, test_solver_config_
         input_db_url=input_db, scenario_name=scenario, work_folder=tmp_path / "work",
         solver_config_dir=test_solver_config_dir, warm=False,
     )
-    assert _open_files_under(tmp_path) == []
+    _assert_released(tmp_path, "input.sqlite")
 
 
 def test_cli_run_releases_all_databases(input_db, tmp_path, monkeypatch) -> None:
@@ -68,4 +77,4 @@ def test_cli_run_releases_all_databases(input_db, tmp_path, monkeypatch) -> None
     except SystemExit as exc:
         assert exc.code in (None, 0)
     assert (tmp_path / "info.sqlite").is_file() and (tmp_path / "results.sqlite").is_file()
-    assert _open_files_under(tmp_path) == []
+    _assert_released(tmp_path, "input.sqlite", "info.sqlite", "results.sqlite")

@@ -28,6 +28,7 @@ import logging
 import polars as pl
 import pytest
 
+from flextool.lean_parquet import read_lean_parquet_wide
 from tests.engine._unit_db import TIMESTEPS, assert_outputs_equal, b64, make_db, time_map, utf8
 
 pytestmark = [pytest.mark.platform, pytest.mark.solver]
@@ -197,6 +198,25 @@ def test_rolling_variable_step_duration_warm_equals_cold(tmp_path_factory) -> No
     assert {(1.0, 3.0), (3.0, 1.0)} <= steps, f"step durations do not alternate between rolls: {steps}"
     _assert_rolls_equal(runs)
     assert not any(st.warm_used for st in hot.values())
+
+
+def test_rolls_that_differ_only_in_their_steps_report_their_own_hours(tmp_path_factory) -> None:
+    """A constant demand of 400 MW and nothing else that changes in time, 24 h in rolls of 6 h: every number of the
+    second and the third roll is the same, and only the names of the steps differ.  Each roll reports its own six hours,
+    the second t0007-t0012, the third t0013-t0018: 400 MW from the unit of 500 MW, 0.8 of its size."""
+    from flextool.engine import run_chain_from_db
+
+    url, scen = make_db(tmp_path_factory, alt="reuse_labels", base_chain=["init", "west", "coal"],
+                        values=_rolling(6.0, 6.0) + [["solve", DISPATCH, "rolling_duration", b64(24.0, "float")],
+                                                     ["node", "west", "inflow", b64(-400.0, "float")]])
+    folder = tmp_path_factory.mktemp("reuse_labels_w")
+    steps = run_chain_from_db(url, scen, warm=True, keep_solutions=True, work_folder=folder)
+    assert list(steps) == [_roll(i) for i in range(4)]
+    reported = {}
+    for i in range(4):
+        flows = read_lean_parquet_wide(folder / "output_raw" / f"v_flow__{_roll(i)}.parquet")
+        reported[i] = dict(zip(flows["time"], flows["('coal_plant', 'coal_market', 'west')"]))
+    assert reported == {i: pytest.approx({f"t{6 * i + k:04d}": 0.8 for k in range(1, 7)}) for i in range(4)}
 
 
 # ---------------------------------------------------------------------------
