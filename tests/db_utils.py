@@ -93,8 +93,12 @@ def b64_map(values: dict, index_name: str | None = "period") -> list:
 
 def named_apart(suffix: str, entities: list, values: list, *, names: tuple[str, ...] = ()) -> tuple[list, list]:
     """The rows ``[class, entity, …]`` and ``[class, entity, parameter, packed value]`` with *suffix* on every name that
-    *entities* add, or on *names*, wherever it stands: several cases of one small system fit into one model this way."""
+    *entities* add, or on *names*, wherever it stands: several cases of one small system fit into one model this way.  Each
+    of *names* must stand in a row: a name written wrongly would leave its entity shared by the cases."""
     own = set(names) or {row[1] for row in entities if isinstance(row[1], str)}
+    in_rows = {n for row in (*entities, *values) for n in ([row[1]] if isinstance(row[1], str) else row[1])}
+    if own - in_rows:
+        raise ValueError(f"no row has the name(s) {', '.join(sorted(own - in_rows))}")
 
     def name(x):
         return [name(y) for y in x] if isinstance(x, list | tuple) else f"{x}{suffix}" if x in own else x

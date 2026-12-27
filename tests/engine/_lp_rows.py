@@ -65,6 +65,8 @@ def assert_same_lp(a, b) -> None:
 def part_of_lp(model, suffix: str) -> tuple[dict, dict, dict]:
     """The part of an LP (:func:`lp_by_name`, or a step / FlexData / Problem) that belongs to the entities whose names end
     with *suffix*, written ``*``: ``({column: {row: coefficient}}, {column: (lower, upper, cost)}, {row: (lower, upper)})``.
+    The first has every term of the system's rows, also one on a column of another entity (under that column's own name,
+    with the system's rows only); the second has the system's columns.
 
     Two entities, or systems of entities, that stand side by side in one model are the same model when their parts are
     equal: ``part_of_lp(step, "_a") == part_of_lp(step, "_b")``."""
@@ -80,18 +82,20 @@ def part_of_lp(model, suffix: str) -> tuple[dict, dict, dict]:
     own = {name: starred for name in cols if (starred := star(name))}
     columns: dict = {starred: {} for starred in own.values()}
     for row, (_lower, _upper, terms) in rows.items():
+        own_row = star(row)
         for col, value in terms.items():
-            if col in own:
-                columns[own[col]][star(row) or row] = value
+            if col in own or own_row:
+                columns.setdefault(own.get(col, col), {})[own_row or row] = value
     return (columns, {starred: cols[name] for name, starred in own.items()},
             {starred: (lower, upper) for row, (lower, upper, _terms) in rows.items() if (starred := star(row))})
 
 
 def assert_same_part(model, a: str, b: str, *, rel: float | None = None) -> None:
-    """:func:`part_of_lp` of the suffixes *a* and *b* is the same and not empty; with *rel*, its numbers to that
-    relative tolerance."""
+    """:func:`part_of_lp` of the suffixes *a* and *b*, two different ones, is the same and not empty; with *rel*, its
+    numbers to that relative tolerance."""
     import pytest
 
+    assert a != b, f"{a!r} is compared with itself"
     lp = model if isinstance(model, tuple) else lp_by_name(model)
     for of_a, of_b in zip(part_of_lp(lp, a), part_of_lp(lp, b)):
         assert of_a and of_a.keys() == of_b.keys(), (a, b)

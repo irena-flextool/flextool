@@ -178,14 +178,16 @@ def run_spec(spec: dict, folder: Path, scenario: str = "base"):
 
 
 def side_by_side(specs: "dict[str, dict]", names: tuple[str, ...]) -> dict:
-    """One spec with the systems of *specs* ``{case: spec}``, which have the same solves: the entities *names* of a case
-    are ``<name>_<case>`` (:func:`tests.db_utils.named_apart`), all others are shared."""
+    """One spec with the systems of *specs* ``{case: spec}``, which have the same solves: the entities *names* of a case,
+    each in every spec, are ``<name>_<case>`` (:func:`tests.db_utils.named_apart`), all others are shared."""
     first = next(iter(specs.values()))
     out = {**first, "entities": [], "entity_alternatives": [], "parameter_values": []}
     for case, spec in specs.items():
-        entities, values = named_apart(f"_{case}", spec["entities"], spec["parameter_values"], names=names)
-        activity, _ = named_apart(f"_{case}", spec["entity_alternatives"], [], names=names)
-        for section, rows in (("entities", entities), ("entity_alternatives", activity), ("parameter_values", values)):
+        count = len(spec["entities"])
+        entities, values = named_apart(f"_{case}", spec["entities"] + spec["entity_alternatives"], spec["parameter_values"],
+                                       names=names)
+        for section, rows in (("entities", entities[:count]), ("entity_alternatives", entities[count:]),
+                              ("parameter_values", values)):
             out[section] += [row for row in rows if row not in out[section]]
     return out
 
