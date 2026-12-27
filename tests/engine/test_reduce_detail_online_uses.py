@@ -297,6 +297,10 @@ CONSUMERS: dict[str, set[str]] = {
     "_online:add_constraints": {"online_model", "min_up_down", "reserves", "ramp_limits", "parent_commitment"},
     "_reserve:_drawn_terms": {"min_load_efficiency"},
     "_reserve_connection:_add_connection_reserve_constraints": {"reserves"},
+    # The reserve of a provider within the profiles of its flows, on the capacity that is online.
+    "core:_eq_net_profile_reserve": {"reserves"},
+    "core:_eq_unit_profiles_reserve": {"reserves"},
+    "core:_unit_reserve_rows": {"reserves"},
     "_reserve:_with_section": {"min_load_efficiency"},
     # The reserve report (outputs only): the drawn terms of _drawn_terms evaluated at the solution.  It reads the
     # units online only through process_min_load_eff, the use that keeps them, so a pruned unit has no online term
