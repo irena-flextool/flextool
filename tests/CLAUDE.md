@@ -6,7 +6,9 @@
   milestones only (a hook enforces this).  `tests/csv_reload/` (the shelved reload) runs only with
   `-m csv_reload`; `release_only` tests (fringe, expensive) only at a minor release, `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
   display.
-- **Databases come from JSON** in `tmp_path` (`json_to_db`, the session-scoped `schema_db_url`).  Never read a
+- **Databases come from JSON** in `tmp_path`: `make_db` (a fixture plus a few rows) or `new_db` (a model of the test's
+  own).  Pack values, find chains, compare LPs and read back with the shared helpers (`docs/dev/testing.md` "Small
+  databases"), never with a copy (guarded).  Data and hand values stay in the test.  Never read a
   template `.sqlite` in place: it lags the schema, and concurrent xdist opens of one SQLite file can hang a Windows
   shard.  If one must be read, open it read-only or from a `tmp_path` copy (`tests/test_invariant_guards.py`).
   Open a mapping with `open_database_mapping`, never `with DatabaseMapping(...)`: that block leaves the engine's
