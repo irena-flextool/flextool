@@ -85,10 +85,10 @@ def test_every_name_of_an_equation_header_counts() -> None:
 
 
 def test_a_model_module_relates_the_tests_that_name_a_later_name_of_a_header() -> None:
-    """test_coarse_flows and test_coarse_groups import no model module; they name ``maxFlow_coarse`` /
+    """test_coarse_flows and test_coarse_online_reserves import no model module; they name ``maxFlow_coarse`` /
     ``maxFlow_online_linear_coarse``, names of the ``<family>_coarse:`` header of _coarse_flows."""
     related = _tool().related(["flextool/engine/model/_coarse_flows.py"])
-    assert {"tests/engine/test_coarse_flows.py", "tests/engine/test_coarse_groups.py"} <= set(related)
+    assert {"tests/engine/test_coarse_flows.py", "tests/engine/test_coarse_online_reserves.py"} <= set(related)
 
 
 def test_a_tool_relates_the_tests_that_load_it() -> None:
