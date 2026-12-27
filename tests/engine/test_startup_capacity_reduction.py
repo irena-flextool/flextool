@@ -17,8 +17,10 @@ import polars as pl
 import pytest
 
 from tests.db_utils import b64_map
-from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
-from tests.engine._unit_db import CHP, COAL, PLANT, b64, build, inactive, make_db, run, unitsize, utf8
+from tests.engine._lp_rows import assert_same_part, coef, lp_by_name, part_of_lp, row_bounds, row_terms, step_of
+from tests.engine._unit_db import (
+    CHP, COAL, FLEXTOOL_ROOT, PLANT, b64, beside_coal_plant, build, inactive, make_db, run, unitsize, utf8,
+)
 
 pytestmark = pytest.mark.solver
 
@@ -135,21 +137,25 @@ def test_one_step_run_feasible(tmp_path_factory) -> None:
 def test_reduction_does_not_depend_on_availability(tmp_path_factory) -> None:
     """availability 0.4 (< SU = 0.45) and 0.9: the startup coefficient is 1 − SU = 0.55 in both, and v_online has
     coefficient −1 (a unit online has its full capacity); availability is in maxFlow's bound instead (v_flow ≤
-    availability · existing_count, existing_count = 1: coal_plant is one unit), and maxOnline keeps v_online ≤ 1.
+    availability · existing_count, existing_count = 1: each is one unit), and maxOnline keeps v_online ≤ 1.
     Before: availability · v_online, and a startup coefficient availability − SU (none at 0.4)."""
-    for avail, alt in ((0.4, "su_av4"), (0.9, "su_av9")):
-        step = _last(_solve(tmp_path_factory, alt, _uc() + _ramp() + [["unit", PLANT, "availability",
-                                                                         b64(avail, "float")]]))
-        pb = build(step.flex_data)
-        rows = row_terms(pb, "maxFlow_online_linear", ARC)
+    available = {PLANT: 0.4, "coal_more": 0.9}
+    entities, values = beside_coal_plant(available)
+    values.append(["unit", "coal_more", "existing", b64(500.0, "float")])
+    for unit, avail in available.items():
+        values += _uc(unit) + _ramp(rel=[unit, "west"]) + [["unit", unit, "availability", b64(avail, "float")]]
+    pb = build(_last(_solve(tmp_path_factory, "su_avail", values, entities=entities)).flex_data)
+    for unit, avail in available.items():
+        arc = f"{unit},coal_market,west,"
+        rows = row_terms(pb, "maxFlow_online_linear", arc)
         assert rows
         for row, terms in rows.items():
             d, t = step_of(row)
-            assert coef(terms, f"v_online_linear[{PLANT},{d},{t}]") == pytest.approx(-1.0), row
+            assert coef(terms, f"v_online_linear[{unit},{d},{t}]") == pytest.approx(-1.0), row
             assert coef(terms, "v_startup_linear") == pytest.approx(1.0 - SU), row
-        on_bounds = row_bounds(pb, "maxOnline_linear", f"{PLANT},")
+        on_bounds = row_bounds(pb, "maxOnline_linear", f"{unit},")
         assert on_bounds and all(ub == pytest.approx(1.0) for _lb, ub in on_bounds.values())
-        flow_bounds = row_bounds(pb, "maxFlow", ARC)
+        flow_bounds = row_bounds(pb, "maxFlow", arc)
         assert flow_bounds and all(ub == pytest.approx(avail * 1.0) for _lb, ub in flow_bounds.values())
 
 
@@ -217,60 +223,72 @@ def test_reduction_not_across_representative_blocks(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# min_load / availability shapes: constant vs equivalent maps give the same rows (CLAUDE.md shape rule)
+# min_load / availability shapes: constant vs equivalent maps give the same rows (CLAUDE.md shape rule), the online
+# capacity rows, the ramp rows and online_change_linear
 
 
-def _shape_values(kind: str, periods: list[str], value: float, param: str) -> list:
+#: The shapes ``(min_load, availability)`` of the units su_const, su_time, su_period and su_avail of one model.
+SHAPES = {"_const": ("constant", "constant"), "_time": ("time", "constant"), "_period": ("period", "constant"),
+          "_avail": ("constant", "time")}
+#: Per solve kind the shapes of su_const in a model of its own: no other unit has either parameter there.
+ALONE = {"single": ("period", "time"), "rolling": ("time", "period"), "stochastic": ("time", "period")}
+#: 36 h every 24 h: two rolls, the first with a look-ahead.
+TWO_ROLLS = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+             ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(36.0, "float")],
+             ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0, "float")]]
+
+
+def _shaped(kind: str, period: str, value: float) -> list:
     if kind == "constant":
-        return [["unit", PLANT, param, b64(value, "float")]]
+        return b64(value, "float")
     if kind == "time":
-        return [["unit", PLANT, param, b64_map({f"t{i:04d}": value for i in range(1, 49)}, "time")]]
-    return [["unit", PLANT, param, b64({"index_type": "str", "index_name": "period",
-                                        "data": [[p, value] for p in periods]}, "map")]]
+        return b64_map({f"t{i:04d}": value for i in range(1, 49)}, "time")
+    return b64_map({period: value})
 
 
-def _online_rows(steps) -> list:
-    out = []
-    for s in steps.values():
-        pb = build(s.flex_data)
-        out.append({fam: (row_terms(pb, fam), row_bounds(pb, fam))
-                    for fam in ("maxFlow", "maxFlow_online_linear", "maxFlow_online_shutdown_linear")})
-    return out
+def _shape_units(tmp_path_factory, solve_kind: str, shapes: dict[str, tuple[str, str]]) -> list:
+    """The solves of a model with a unit like coal_plant for each of *shapes*: linear online variables, a ramp limit,
+    min_load 0.3 and availability 0.9 in those shapes."""
+    stochastic = solve_kind == "stochastic"
+    chain = ("base", "init", "system", "2day") if stochastic else ("init", "west", "coal")
+    period, node = ("period1", "demand_node") if stochastic else ("p2020", "west")
+    # In rolls no demand: no unit runs, so what a roll takes from the one before is the same for all of them.
+    entities, values = [], [*TWO_ROLLS, *_demand({})] if solve_kind == "rolling" else []
+    for x, (min_load, availability) in shapes.items():
+        unit = f"su{x}"
+        entities += [["unit", unit, None], ["unit__inputNode", [unit, "coal_market"], None],
+                     ["unit__outputNode", [unit, node], None]]
+        values = [*values, ["unit", unit, "efficiency", b64(0.4, "float")], ["unit", unit, "existing", b64(500.0, "float")],
+                  ["unit", unit, "startup_method", b64("linear", "str")],
+                  ["unit", unit, "min_load", _shaped(min_load, period, ML)],
+                  ["unit", unit, "availability", _shaped(availability, period, 0.9)], *_ramp(rel=[unit, node])]
+    steps = _solve(tmp_path_factory, f"shp_{solve_kind}_{len(shapes)}", values, chain=chain, entities=entities,
+                   fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json" if stochastic else None)
+    return list(steps.values())
 
 
 @pytest.mark.parametrize("solve_kind", ["single", "rolling", "stochastic"])
 def test_min_load_and_availability_shapes_same_lp(tmp_path_factory, solve_kind) -> None:
-    from tests.engine._unit_db import FLEXTOOL_ROOT
-
-    if solve_kind == "stochastic":
-        fixture = FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json"
-        chain, periods, node = ("base", "init", "system", "2day"), ["period1"], "demand_node"
-        extra: list = []
-    else:
-        fixture, chain, periods, node = None, ("init", "west", "coal"), ["p2020"], "west"
-        extra = ([["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-                  ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(24.0, "float")],
-                  ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0, "float")]]
-                 if solve_kind == "rolling" else [])
-    base = _uc(ml=0.0)[:1] + _ramp(rel=[PLANT, node]) + extra
-    results = {}
-    for ml_kind in ("constant", "time", "period"):
-        for av_kind in ("constant", "time"):
-            if (ml_kind, av_kind) not in (("constant", "constant"), ("time", "constant"), ("period", "constant"),
-                                          ("constant", "time")):
-                continue
-            vals = (base + _shape_values(ml_kind, periods, ML, "min_load")
-                    + _shape_values(av_kind, periods, 0.9, "availability"))
-            steps = _solve(tmp_path_factory, f"shp_{solve_kind}_{ml_kind}_{av_kind}", vals, chain=chain,
-                           fixture_json=fixture)
-            results[(ml_kind, av_kind)] = _online_rows(steps)
-    ref = results[("constant", "constant")]
-    assert any(any("v_startup_linear" in c for terms in rows["maxFlow_online_linear"][0].values() for c in terms)
-               for rows in ref)
-    # availability 0.9 is in the maxFlow bounds (0.9 · existing_count), so the comparison covers its shapes.
-    assert all(rows["maxFlow"][1] for rows in ref)
-    for key, got in results.items():
-        assert got == ref, key
+    """Every row, column, cost and bound of the units is the same whatever the shapes; for su_const also in a model where a
+    map is the only shape of each parameter."""
+    steps = _shape_units(tmp_path_factory, solve_kind, SHAPES)
+    alone = _shape_units(tmp_path_factory, solve_kind, {"_const": ALONE[solve_kind]})
+    assert len(steps) == len(alone) == (2 if solve_kind == "rolling" else 1)
+    for step, own in zip(steps, alone):
+        model = lp_by_name(step)
+        for x in SHAPES:
+            if x != "_const":
+                assert_same_part(model, "_const", x)
+        columns, _, rows = part = part_of_lp(model, "_const")
+        assert part == part_of_lp(own, "_const")
+        families = {row.partition("[")[0] for row in rows}
+        assert {"maxFlow_online_linear", "maxFlow_online_shutdown_linear", "ramp_sink_up_constraint",
+                "ramp_sink_down_constraint", "online_change_linear"} <= families, families
+        online = [row for row in rows if row.startswith("maxFlow_online_linear[")]
+        # The start-ups are in the online rows; availability 0.9 is in the maxFlow bounds (0.9 · existing_count).
+        assert any(c.startswith("v_startup_linear") and any(r.startswith("maxFlow_online_linear") for r in terms)
+                   for c, terms in columns.items())
+        assert [upper for row, (_, upper) in rows.items() if row.startswith("maxFlow[")] == pytest.approx([0.9] * len(online))
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +315,14 @@ def _x(fd, y: float) -> float:
     return (slope * y + section) / (slope + section)
 
 
-def test_input_limit_keeps_derated_full_output(tmp_path_factory) -> None:
+@pytest.fixture(scope="module")
+def chp_without_ramp(tmp_path_factory):
+    """coal_chp of :func:`_chp_mle` with availability 0.8, no ramp limit and no reserve."""
+    return _last(_solve(tmp_path_factory, "av_noramp", _chp_mle(0.8, ramp=False),
+                        chain=("init", "west", "coal_chp", "heat")))
+
+
+def test_input_limit_keeps_derated_full_output(tmp_path_factory, chp_without_ramp) -> None:
     """coal_chp (min_load_efficiency, availability 0.8, demand far above capacity, online all the time): the
     output reaches the derated capacity, 0.8 × capacity, with or without the ramp limit (#102).  The fuel arc's
     online coefficient (maxInputFlow_online, ramp-limited case) is input_cap (a unit online draws up to its
@@ -305,8 +330,7 @@ def test_input_limit_keeps_derated_full_output(tmp_path_factory) -> None:
     bound on the fuel (maxFlow's M, a v_flow bound without investment) keeps input_cap · x(0.8), the fuel of the
     derated output with the section of every unit online.  Before: input_cap · x(0.8) · v_online in the online row
     too."""
-    no_ramp = _last(_solve(tmp_path_factory, "av_noramp", _chp_mle(0.8, ramp=False),
-                           chain=("init", "west", "coal_chp", "heat")))
+    no_ramp = chp_without_ramp
     with_ramp = _last(_solve(tmp_path_factory, "av_ramp", _chp_mle(0.8, ramp=True),
                              chain=("init", "west", "coal_chp", "heat")))
     f0 = _vals(no_ramp, "v_flow", CHP, {"sink": "west"})
@@ -330,7 +354,7 @@ def test_input_limit_keeps_derated_full_output(tmp_path_factory) -> None:
     assert min(on.values()) >= 0.8 * cap_units - 1e-6
 
 
-def test_consume_more_row_at_derated_full_output(tmp_path_factory) -> None:
+def test_consume_more_row_at_derated_full_output(tmp_path_factory, chp_without_ramp) -> None:
     """c13's "consume more" row (maxInputFlow_online on a fuel arc with downward reserve at coal_market) uses the
     same limit: fuel + reserve ≤ input_cap · online, the full-load fuel of the units online, so holding the reserve
     row does not lower the output below the unit's output without the reserve."""
@@ -352,9 +376,7 @@ def test_consume_more_row_at_derated_full_output(tmp_path_factory) -> None:
     for row, terms in rows.items():
         d, t = step_of(row)
         assert coef(terms, f"v_online_linear[{CHP},{d},{t}]") == pytest.approx(-cap), row
-    base = _last(_solve(tmp_path_factory, "av_nores", _chp_mle(0.8, ramp=False),
-                        chain=("init", "west", "coal_chp", "heat")))
     f = _vals(step, "v_flow", CHP, {"sink": "west"})
-    f0 = _vals(base, "v_flow", CHP, {"sink": "west"})
+    f0 = _vals(chp_without_ramp, "v_flow", CHP, {"sink": "west"})
     for k in f0:
         assert f[k] == pytest.approx(f0[k], abs=1e-6), k
