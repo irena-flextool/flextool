@@ -248,7 +248,6 @@ _GUI_DISPLAY_MODULES = frozenset({
     "test_check_tree",
     "test_main_window_calibrate_entry",
     "test_plot_canvas",
-    "test_plot_canvas_perf",
     "test_plot_settings_picker",
     "test_result_viewer_dispatch_tree",
     "test_result_viewer_recolor",

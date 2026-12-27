@@ -14,6 +14,8 @@ except Exception:
 
 from matplotlib.figure import Figure
 
+from tests.gui.assistant.tk_helpers import pump
+
 
 @pytest.fixture()
 def tk_root():
@@ -117,6 +119,42 @@ class TestDisplayFigure:
         canvas.master.update_idletasks()
 
         assert canvas._figure is fig
+
+    @pytest.mark.parametrize("switch", ["another figure", "the same figure", "another figure and other buttons"])
+    def test_a_switch_draws_once(self, tk_root, switch):
+        """In a window on the screen, showing a figure draws it once, also after the buttons over the plot changed
+        (a second draw doubles the time of every switch)."""
+        from tkinter import ttk
+
+        from flextool.gui.plot_canvas import PlotCanvas
+
+        def bars() -> Figure:
+            fig = Figure(figsize=(8, 5), dpi=100)
+            fig.add_subplot(111).bar(range(10), range(10))
+            return fig
+
+        tk_root.geometry("1200x800")
+        tk_root.deiconify()
+        buttons = [ttk.Button(tk_root, text=letter, width=3) for letter in "dtga"]
+        for button in buttons:
+            button.pack()
+        canvas = PlotCanvas(tk_root)
+        canvas.pack(fill="both", expand=True)
+        first = bars()
+        canvas.display_figure(first)
+        # The window manager has placed the window, and the redraw that follows a resize is done.
+        pump(tk_root, lambda: canvas.winfo_viewable() and canvas._resize_pending is None)
+
+        draws: list[str] = []
+        draw = canvas._canvas.draw
+        canvas._canvas.draw = lambda: (draws.append(switch), draw())
+        if switch == "another figure and other buttons":
+            for button, state in zip(buttons, ("disabled", "normal", "normal", "disabled")):
+                button.configure(style="Accent.TButton", state=state)
+        canvas.display_figure(first if switch == "the same figure" else bars())
+        tk_root.update()
+        canvas.cleanup()
+        assert draws == [switch]
 
 
 class TestWheelRouting:
