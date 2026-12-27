@@ -10,67 +10,94 @@ every period:
 
 #66: a constant ``invest_max_period`` or ``cumulative_max_capacity`` gave no ``p_entity_max_units`` row.  The
 max-units producer detected the period axis by column name and skipped the constant, so the cap defaulted to 0,
-``p_flow_upper`` (built from it) was 0 and the entity could not use any capacity.  The legacy CSV seed, which is
-authoritative for synthetic sub-solves (nested multi-invest steps, rolling rolls), dropped a constant
-``invest_max_period`` too, because the scalar ``p_process`` / ``p_node`` specs did not list it.
+``p_flow_upper`` (built from it) was 0 and the entity could not use any capacity.  So did the seed that nested
+sub-solves kept at the time.
 
-The criterion: the constant and the equivalent period map give identical ``FlexData`` (every DataFrame / Param
-field) and objective, deterministic and under recourse, and the named rows are present (so both variants cannot be
-empty together).
+The criterion: units that differ in the shape of one limit stand side by side, ``<limit>_const`` with a constant,
+``_map`` with the same value in every period and ``_x`` with that map under Spine's silent ``x`` index (how the shipped
+fixtures author ``cumulative_max_capacity``).  They have identical rows in every ``FlexData`` field and the same part of
+the LP.  ``_own`` has another value in each period, which its rows must show.  One model each, deterministic, under
+recourse and in nested sub-solves, from a JSON fixture (never a checked-in ``.sqlite``).
 
-Every DB is built from a JSON fixture plus an override alternative (never a checked-in ``.sqlite``).
+A parameter whose values have several shapes is read as one table; one that has a single shape in the whole model takes a
+path of that shape.  So each shape is solved on its own too, under recourse, against the hand values.
 """
 from __future__ import annotations
 
 import dataclasses
-import json
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import b64, make_db, run, utf8
+from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import FIXTURES, b64_map
+from tests.engine._lp_rows import assert_same_part
+from tests.engine._unit_db import RunCache, b64, make_db, run, utf8
+from tests.model._weekly_rolling import NESTED_CHAIN, NESTED_PERIODS, NO_CHILD_SOLVES
 
-REPO = Path(__file__).resolve().parents[2]
-RECOURSE_JSON = REPO / "tests" / "fixtures" / "stoch_two_period_invest.json"
-TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
+_RUNS = RunCache()
+RECOURSE_JSON = FIXTURES / "stoch_two_period_invest.json"
 
-DET = ["init", "base"]
-REC = ["init", "base", "stoch", "recourse"]
 DET_PERIODS = ["p2035", "p2040"]
-# Recourse periods: the period labels p2035 / p2040 (bookkeeping: parameters may carry them) and the forecast
-# branches.  The invest axis is the branches only: a label has no invest column under recourse.
+#: Under recourse the invest axis is the forecast branches only: a period label has no invest column.
 REC_INVEST_PERIODS = [f"{a}_{b}" for a in DET_PERIODS for b in ("high", "low")]
-REC_PERIODS = DET_PERIODS + REC_INVEST_PERIODS
-GROUP_ENTS = [["group", "ginv", None], ["group__unit", ["ginv", "peaker"], None]]
+CHAINS = {"det": (["init", "base"], DET_PERIODS), "rec": (["init", "base", "stoch", "recourse"], REC_INVEST_PERIODS)}
+
+#: The values that every unit has (the fixture's ``peaker``).
+UNIT = {"efficiency": 1.0, "existing": 0.0, "virtual_unitsize": 1.0, "invest_cost": 1.0, "discount_rate": 0.05,
+        "lifetime_technical": 1.0, "lifetime_method": "reinvest_automatic"}
+#: A divest variable needs existing capacity (the net_salvage_value only sets its annuity).
+RETIRABLE = {"existing": 100.0, "net_salvage_value": 1.0}
+
+#: limit -> (the class that has it, invest_method, the unit's other values, the constant, the unequal values of p2035 and
+#: p2040, the FlexData field with its rows and that field's entity column).
+LIMITS = {
+    "invest_max_period": ("unit", "invest_period", {}, 20.0, (20.0, 26.0), "p_entity_max_units", "e"),
+    "cumulative_max_capacity": ("unit", "cumulative_limits", {}, 20.0, (20.0, 30.0), "p_entity_max_units", "e"),
+    "invest_min_period": ("unit", "invest_period", {"invest_max_period": 50.0}, 30.0, (30.0, 36.0),
+                          "ed_invest_min_period", "e"),
+    "retire_max_period": ("unit", "retire_period", {**RETIRABLE, "fixed_cost": 1000.0}, 20.0, (20.0, 12.0),
+                          "ed_divest_max_period", "e"),
+    "retire_min_period": ("unit", "retire_period", {**RETIRABLE, "retire_max_period": 50.0}, 10.0, (10.0, 15.0),
+                          "ed_divest_min_period", "e"),
+    "cumulative_min_capacity": ("unit", "cumulative_limits", {"cumulative_max_capacity": 50.0}, 30.0, (30.0, 40.0),
+                                "ed_cumulative_min_capacity", "e"),
+    "group_invest_max_period": ("group", "invest_period", {"invest_max_period": 100.0}, 20.0, (20.0, 26.0),
+                                "p_group_invest_max_period", "g"),
+    "group_invest_min_period": ("group", "invest_period", {"invest_max_period": 100.0}, 30.0, (30.0, 36.0),
+                                "p_group_invest_min_period", "g"),
+}
+SHAPES = {"_const": lambda v, own: b64(v), "_map": lambda v, own: b64_map(dict.fromkeys(DET_PERIODS, v)),
+          "_x": lambda v, own: b64_map(dict.fromkeys(DET_PERIODS, v), None),
+          "_own": lambda v, own: b64_map(dict(zip(DET_PERIODS, own))),
+          "_own_x": lambda v, own: b64_map(dict(zip(DET_PERIODS, own)), None)}
+MIXED = ("_const", "_map", "_x", "_own")
 
 
-def M(v: float, periods=DET_PERIODS, index_name: str | None = "period") -> list:
-    """Period map with the same value in every period (``index_name=None``: Spine's silent ``x`` index)."""
-    m = {"type": "map", "index_type": "str", "rank": 1, "data": [[d, float(v)] for d in periods]}
-    if index_name is not None:
-        m["index_name"] = index_name
-    return b64(m, "map")
+def _side_by_side(shapes: tuple[str, ...]) -> tuple[list, list]:
+    """A unit per limit and shape; the other limits it has take the shape too."""
+    entities, values = [], []
+    for limit, (cls, method, others, v, own, _field, _col) in LIMITS.items():
+        for shape in shapes:
+            unit, pack = f"{limit}{shape}", SHAPES[shape]
+            entities += [["unit", unit, None], ["unit__outputNode", [unit, "elec"], None]]
+            values += [["unit", unit, name, pack(value, (value, value)) if name in LIMITS else b64(value)]
+                       for name, value in {**UNIT, "invest_method": method, **others}.items()]
+            if cls == "group":
+                entities += [["group", unit, None], ["group__unit", [unit, unit], None]]
+                values.append(["group", unit, "invest_method", b64(method)])
+                if limit == "group_invest_min_period":
+                    # the group's maximum its method reads: inf, no limit
+                    values.append(["group", unit, "invest_max_period", pack(float("inf"), (float("inf"),) * 2)])
+            values.append([cls, unit, limit.removeprefix("group_"), pack(v, own)])
+    return entities, values
 
 
-def method(ent: str, m: str, cls: str = "unit") -> list:
-    return [cls, ent, "invest_method", b64(m, "str")]
-
-
-# ---------------------------------------------------------------------------
-# Runner: one solve per distinct (fixture, chain, values, entities); reference runs are shared between tests.
-
-_RUNS: dict = {}
-
-
-def _solve(tmp_path_factory, values: list, chain: list[str], *, entities: list | None = None,
-           fixture_json: Path = RECOURSE_JSON) -> dict:
-    key = json.dumps([str(fixture_json), chain, values, entities])
-    if key not in _RUNS:
-        url, scen = make_db(tmp_path_factory, alt=f"c7_{len(_RUNS)}", values=values, base_chain=chain,
-                            entities=entities, fixture_json=fixture_json)
-        _RUNS[key] = run(tmp_path_factory, url, scen)
-    return _RUNS[key]
+def _solve(tmp_path_factory, chain: str, shapes: tuple[str, ...] = MIXED):
+    entities, values = _side_by_side(shapes)
+    steps, _folder, _scenario = _RUNS.get(tmp_path_factory, alt=f"limits_{chain}{''.join(shapes)}", values=values,
+                                          entities=entities, base_chain=CHAINS[chain][0], fixture_json=RECOURSE_JSON)
+    return list(steps.values())[-1]
 
 
 def _frame(x) -> pl.DataFrame | None:
@@ -80,135 +107,62 @@ def _frame(x) -> pl.DataFrame | None:
     return f if isinstance(f, pl.DataFrame) else None
 
 
-def _all_fields(fd) -> dict[str, pl.DataFrame]:
-    """Every DataFrame / Param field of a ``FlexData``, Enum columns as Utf8, sorted by all columns."""
+def _fields_of(fd, suffix: str) -> dict[str, list[tuple]]:
+    """The rows of every DataFrame / Param field of a ``FlexData`` that name an entity ending with *suffix*, written
+    ``*``."""
     out = {}
-    for f in dataclasses.fields(fd):
-        fr = _frame(getattr(fd, f.name, None))
-        if fr is None:
+    for field in dataclasses.fields(fd):
+        frame = _frame(getattr(fd, field.name, None))
+        if frame is None or not frame.width:
             continue
-        fr = fr.with_columns(pl.col(c).cast(pl.Utf8) for c in fr.columns
-                             if isinstance(fr.schema[c], (pl.Enum, pl.Categorical)))
-        out[f.name] = fr.sort(fr.columns) if fr.width else fr
+        rows = [row for row in utf8(frame).iter_rows() if any(isinstance(x, str) and x.endswith(suffix) for x in row)]
+        if rows:
+            out[field.name] = sorted((tuple(f"{x.removesuffix(suffix)}*" if isinstance(x, str) and x.endswith(suffix)
+                                            else x for x in row) for row in rows), key=repr)
     return out
+
+
+def _assert_same_shape(step, constant: str, other: str) -> None:
+    a, b = _fields_of(step.flex_data, constant), _fields_of(step.flex_data, other)
+    assert len(a) > 20 and a.keys() == b.keys()
+    assert not [name for name in a if a[name] != b[name]], f"fields differ between {constant} and {other}"
+    assert_same_part(step, constant, other)
 
 
 def _rows(fd, field: str, col: str, ent: str) -> dict[str, float]:
     f = _frame(getattr(fd, field, None))
-    if f is None:
-        return {}
-    f = utf8(f).filter(pl.col(col) == ent)
-    return {d: v for d, v in f.select("d", "value").iter_rows()}
+    return {} if f is None else dict(utf8(f).filter(pl.col(col) == ent).select("d", "value").iter_rows())
 
 
-def _assert_same(test_steps: dict, ref_steps: dict) -> None:
-    """Same objective and identical FlexData in every solve of the chain."""
-    assert list(test_steps) == list(ref_steps)
-    for name in test_steps:
-        t, r = test_steps[name], ref_steps[name]
-        assert t.solution.obj == pytest.approx(r.solution.obj, rel=1e-9), name
-        a, b = _all_fields(t.flex_data), _all_fields(r.flex_data)
-        assert set(a) == set(b), name
-        diff = sorted(k for k in a if not a[k].equals(b[k]))
-        assert not diff, f"{name}: fields differ between constant and map: {diff}"
+def _assert_limit_per_period(step, chain: str, limit: str, shape: str) -> None:
+    """The rows of the limit by hand: its own value in every period of the invest axis.  For the two maxima of a unit
+    ``p_entity_max_units``, which is the cap (existing 0, unit size 1), and which a constant did not reach before."""
+    _cls, _method, _others, v, own, field, col = LIMITS[limit]
+    value = dict(zip(DET_PERIODS, own if shape.startswith("_own") else (v, v)))
+    rows, periods = _rows(step.flex_data, field, col, f"{limit}{shape}"), CHAINS[chain][1]
+    assert {d: rows.get(d) for d in periods} == {d: value[d.split("_")[0]] for d in periods}, (limit, shape)
+    # under recourse a limit may keep the rows of the period labels too (bookkeeping)
+    assert rows.keys() <= {*periods, *DET_PERIODS}
 
 
-def _last(steps: dict):
-    return list(steps.values())[-1]
+@pytest.mark.parametrize("chain", list(CHAINS))
+@pytest.mark.parametrize("limit", list(LIMITS))
+def test_a_constant_equals_the_map_of_every_period(tmp_path_factory, limit, chain) -> None:
+    step = _solve(tmp_path_factory, chain)
+    for shape in ("_map", "_x"):
+        _assert_same_shape(step, f"{limit}_const", f"{limit}{shape}")
+    for shape in ("_const", "_own"):
+        _assert_limit_per_period(step, chain, limit, shape)
 
 
-# ---------------------------------------------------------------------------
-# p_entity_max_units (#66: these failed before the fix)
+@pytest.mark.parametrize("shape", ["_const", "_own", "_own_x"])
+def test_one_shape_in_the_whole_model(tmp_path_factory, shape) -> None:
+    step = _solve(tmp_path_factory, "rec", (shape,))
+    for limit in LIMITS:
+        _assert_limit_per_period(step, "rec", limit, shape)
 
 
-@pytest.mark.parametrize("param,inv_method", [("invest_max_period", "invest_period"),
-                                              ("cumulative_max_capacity", "cumulative_limits")])
-@pytest.mark.parametrize("chain", ["det", "rec"])
-def test_constant_cap_reaches_p_entity_max_units(tmp_path_factory, param, inv_method, chain):
-    base_chain, periods = (DET, DET_PERIODS) if chain == "det" else (REC, REC_INVEST_PERIODS)
-    const = _solve(tmp_path_factory, [method("peaker", inv_method), ["unit", "peaker", param, b64(20)]], base_chain)
-    ref = _solve(tmp_path_factory, [method("peaker", inv_method), ["unit", "peaker", param, M(20)]], base_chain)
-    _assert_same(const, ref)
-    # peaker: existing 0, unitsize 1 -> max units = the cap, in every invest period (the branch periods
-    # under recourse).
-    assert _rows(_last(const).flex_data, "p_entity_max_units", "e", "peaker") == {d: 20.0 for d in periods}
-
-
-def test_constant_next_to_map_in_one_class(tmp_path_factory):
-    """A constant on one unit and a period map on another unit of the same class."""
-    wind = [method("wind", "invest_period"), ["unit", "wind", "invest_cost", b64(1.0)],
-            ["unit", "wind", "lifetime_technical", b64(1.0)],
-            ["unit", "wind", "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
-            ["unit", "wind", "discount_rate", b64(0.05)],
-            ["unit", "wind", "invest_max_period", M(5)]]
-    common = [method("peaker", "invest_period")] + wind
-    mixed = _solve(tmp_path_factory, common + [["unit", "peaker", "invest_max_period", b64(20)]], DET)
-    ref = _solve(tmp_path_factory, common + [["unit", "peaker", "invest_max_period", M(20)]], DET)
-    _assert_same(mixed, ref)
-    fd = _last(mixed).flex_data
-    assert _rows(fd, "p_entity_max_units", "e", "peaker") == {d: 20.0 for d in DET_PERIODS}
-    assert set(_rows(fd, "p_entity_max_units", "e", "wind")) == set(DET_PERIODS)
-
-
-@pytest.mark.parametrize("param,inv_method", [("invest_max_period", "invest_period"),
-                                              ("cumulative_max_capacity", "cumulative_limits")])
-def test_silent_x_index_map(tmp_path_factory, param, inv_method):
-    """A period map without ``index_name`` (Spine's silent ``x`` index) equals the ``period``-named map.
-
-    This is how the shipped fixtures author ``cumulative_max_capacity``.
-    """
-    xmap = _solve(tmp_path_factory, [method("peaker", inv_method),
-                                     ["unit", "peaker", param, M(20, index_name=None)]], DET)
-    ref = _solve(tmp_path_factory, [method("peaker", inv_method), ["unit", "peaker", param, M(20)]], DET)
-    _assert_same(xmap, ref)
-    assert _rows(_last(xmap).flex_data, "p_entity_max_units", "e", "peaker") == {d: 20.0 for d in DET_PERIODS}
-
-
-# ---------------------------------------------------------------------------
-# The rest of the family (already shape-resolved; guards that a constant keeps meaning the map)
-
-# (id, invest_method, shape-independent values, (class, entity, parameter, value), checked field, field entity
-#  column, entity, group entities, group invest_method)
-# A divest variable needs existing capacity (the net_salvage_value only sets its annuity).
-RETIRABLE = [["unit", "peaker", "existing", b64(100)], ["unit", "peaker", "net_salvage_value", b64(1.0)]]
-
-FAMILY = [
-    ("invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(50)]],
-     ("unit", "peaker", "invest_min_period", 30), "ed_invest_min_period", "e", "peaker", None, None),
-    ("retire_max_period", "retire_period", RETIRABLE + [["unit", "peaker", "fixed_cost", b64(1000)]],
-     ("unit", "peaker", "retire_max_period", 20), "ed_divest_max_period", "e", "peaker", None, None),
-    ("retire_min_period", "retire_period", RETIRABLE + [["unit", "peaker", "retire_max_period", M(50)]],
-     ("unit", "peaker", "retire_min_period", 10), "ed_divest_min_period", "e", "peaker", None, None),
-    ("cumulative_min_capacity", "cumulative_limits",
-     [["unit", "peaker", "cumulative_max_capacity", M(50)]],
-     ("unit", "peaker", "cumulative_min_capacity", 30), "ed_cumulative_min_capacity", "e", "peaker", None, None),
-    ("group_invest_max_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)]],
-     ("group", "ginv", "invest_max_period", 20), "p_group_invest_max_period", "g", "ginv", GROUP_ENTS,
-     "invest_period"),
-    # the group's maximum its method reads: inf, no limit (what a missing one gave)
-    ("group_invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)],
-                                                  ["group", "ginv", "invest_max_period", b64(float("inf"))]],
-     ("group", "ginv", "invest_min_period", 30), "p_group_invest_min_period", "g", "ginv", GROUP_ENTS,
-     "invest_period"),
-]
-
-
-@pytest.mark.parametrize("case", FAMILY, ids=[c[0] for c in FAMILY])
-@pytest.mark.parametrize("chain", ["det", "rec"])
-def test_family_constant_equals_map(tmp_path_factory, case, chain):
-    _, inv_method, base, (cls, ent, param, v), field, col, fent, ents, gmethod = case
-    base_chain, periods = (DET, DET_PERIODS) if chain == "det" else (REC, REC_PERIODS)
-    common = [method("peaker", inv_method)] + base
-    if gmethod:
-        common.append(method("ginv", gmethod, cls="group"))
-    const = _solve(tmp_path_factory, common + [[cls, ent, param, b64(v)]], base_chain, entities=ents)
-    ref = _solve(tmp_path_factory, common + [[cls, ent, param, M(v)]], base_chain, entities=ents)
-    _assert_same(const, ref)
-    rows = _rows(_last(const).flex_data, field, col, fent)
-    assert rows and set(rows) <= set(periods) and all(x == float(v) for x in rows.values()), rows
-
-
-def test_recourse_cumulative_rows_on_the_invest_axis(tmp_path_factory):
+def test_recourse_cumulative_rows_on_the_invest_axis(tmp_path_factory) -> None:
     """Under recourse the cumulative-capacity rows sit on the forecast branch periods (the invest axis), never
     on a period label: the label has no invest column, so a label row read ``0 >= cumulative_min_capacity``
     and made the solve infeasible.  The floor binds on every branch path:
@@ -216,77 +170,66 @@ def test_recourse_cumulative_rows_on_the_invest_axis(tmp_path_factory):
         v_invest[p2035_b] >= 30                        (cumulative capacity in p2035_b)
         v_invest[p2035_b] + v_invest[p2040_b] >= 30    (in p2040_b, the p2035_b investment still alive)
     """
-    steps = _solve(tmp_path_factory, [method("peaker", "cumulative_limits"),
-                                      ["unit", "peaker", "cumulative_max_capacity", M(50)],
-                                      ["unit", "peaker", "cumulative_min_capacity", M(30)]], REC)
-    step = _last(steps)
-    rows = utf8(step.flex_data.ed_invest_cumulative).filter(pl.col("e") == "peaker")
+    step, unit = _solve(tmp_path_factory, "rec"), "cumulative_min_capacity_map"
+    rows = utf8(step.flex_data.ed_invest_cumulative).filter(pl.col("e") == unit)
     assert set(rows["d"].to_list()) == set(REC_INVEST_PERIODS)
-    inv = {str(d): v for d, v in utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == "peaker")
-           .select("d", "value").iter_rows()}
+    inv = dict(utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == unit).select("d", "value").iter_rows())
     assert set(inv) == set(REC_INVEST_PERIODS)
     for b in ("high", "low"):
         assert inv[f"p2035_{b}"] >= 30.0 - 1e-6, inv
         assert inv[f"p2035_{b}"] + inv[f"p2040_{b}"] >= 30.0 - 1e-6, inv
 
 
-# ---------------------------------------------------------------------------
-# Synthetic sub-solves read the legacy CSV seed (nested multi-invest steps; rolling rolls take the same path)
-
-NESTED_CHAIN = ["init", "west", "coal", "coal_invest", "wind", "battery", "5weeks", "invest_solveSequence_5weeks",
-                "invest_allYears_5weeks", "invest_oneYear4Times_5weeks", "invest_twoYears4Times_5weeks"]
-NESTED_PERIODS = ["p2020", "p2025", "p2030", "p2035"]
+#: unit -> its caps in MW per period of the nested solve; ``cap_const`` has the constant.
+NESTED_CAPS = {"cap_const": (300.0,) * 4, "cap_map": (300.0,) * 4, "cap_own": (300.0, 400.0, 100.0, 200.0)}
 
 
-def test_constant_invest_max_period_on_synthetic_sub_solves(tmp_path_factory):
-    """``invest_5weeks`` with nested ``invest_periods`` runs as the synthetic sub-solves ``invest_5weeks_<p>``.
-
-    These skip the DB-derived max-units producer and keep the CSV seed, which must carry a constant
-    ``invest_max_period`` (scalar ``p_process`` spec).  ``contains_solves`` is emptied to drop the full-year
-    storage/rolling children, which this check does not need.
-    """
-    common = [method("coal_plant", "invest_period"), ["unit", "coal_plant", "invest_cost", b64(1.0)],
-              ["unit", "coal_plant", "fixed_cost", b64(0.0)],
-              ["solve", "invest_5weeks", "contains_solves",
-               b64({"type": "array", "value_type": "str", "data": []}, "array")]]
-    const = _solve(tmp_path_factory, common + [["unit", "coal_plant", "invest_max_period", b64(300)]], NESTED_CHAIN,
-                   fixture_json=TESTS_JSON)
-    ref = _solve(tmp_path_factory, common + [["unit", "coal_plant", "invest_max_period", M(300, NESTED_PERIODS)]],
-                 NESTED_CHAIN, fixture_json=TESTS_JSON)
-    assert list(const) == [f"invest_5weeks_{p}" for p in NESTED_PERIODS]
-    _assert_same(const, ref)
-    for name, step in const.items():
-        rows = _rows(step.flex_data, "p_entity_max_units", "e", "coal_plant")
-        existing = _rows(step.flex_data, "p_entity_all_existing", "e", "coal_plant")
-        assert rows, name
-        # coal_plant: existing 500 MW (+ earlier steps' investment), unitsize 500 -> the 300 MW cap adds 0.6.
-        for d, v in rows.items():
-            assert v == pytest.approx(existing.get(d, 0.0) / 500.0 + 0.6, rel=1e-12), (name, d)
+@pytest.mark.parametrize("units", [["cap_const"], list(NESTED_CAPS)], ids=["constant", "side_by_side"])
+def test_invest_max_period_on_synthetic_sub_solves(tmp_path_factory, units) -> None:
+    """``invest_5weeks`` with nested ``invest_periods`` runs as the synthetic sub-solves ``invest_5weeks_<p>``.  By
+    hand: 500 MW existing (+ earlier steps' investment) and a unit size of 500, so a cap of 300 MW adds 0.6 units; the
+    unequal caps 300, 400, 100 and 200 MW add 0.6, 0.8, 0.2 and 0.4."""
+    entities, values = [], [NO_CHILD_SOLVES, ["unit", "coal_plant", "invest_method", b64("not_allowed")]]
+    for unit in units:
+        caps = NESTED_CAPS[unit]
+        entities += [["unit", unit, None], ["unit__inputNode", [unit, "coal_market"], None],
+                     ["unit__outputNode", [unit, "west"], None]]
+        values += [*(["unit", unit, name, b64(value)] for name, value in {
+            **UNIT, "efficiency": 0.4, "existing": 500.0, "virtual_unitsize": 500.0, "lifetime_technical": 30.0,
+            "invest_method": "invest_period"}.items()),
+            ["unit", unit, "invest_max_period",
+             b64(caps[0]) if unit == "cap_const" else b64_map(dict(zip(NESTED_PERIODS, caps)))]]
+    steps, _folder, _scenario = _RUNS.get(tmp_path_factory, alt=f"limits_nested_{len(units)}", values=values,
+                                          entities=entities, base_chain=[a for a in NESTED_CHAIN if a != "coal_invest"])
+    assert list(steps) == [f"invest_5weeks_{p}" for p in NESTED_PERIODS]
+    for name, step in steps.items():
+        if "cap_map" in units:
+            _assert_same_shape(step, "_const", "_map")
+        for unit in units:
+            rows = _rows(step.flex_data, "p_entity_max_units", "e", unit)
+            existing = _rows(step.flex_data, "p_entity_all_existing", "e", unit)
+            assert rows, name
+            for d, v in rows.items():
+                cap = NESTED_CAPS[unit][NESTED_PERIODS.index(d)]
+                assert v == pytest.approx((existing.get(d, 0.0) + cap) / 500.0, rel=1e-12), (name, unit, d)
 
 
 # ---------------------------------------------------------------------------
 # apply_derived_c: an error from the producer is not hidden behind the CSV seed (which misses recourse branch periods)
 
 
-@pytest.mark.parametrize("exc", ["config", "other"])
-def test_p_entity_max_units_config_error_propagates(tmp_path_factory, monkeypatch, exc):
+def test_p_entity_max_units_config_error_propagates(tmp_path_factory, monkeypatch) -> None:
     import flextool.engine.preprocess.params._derived as D
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    calls = []
 
     def boom(*args, **kwargs):
-        calls.append(1)
-        raise (FlexToolConfigError("bad shape") if exc == "config" else RuntimeError("legacy path"))
+        raise FlexToolConfigError("bad shape")
 
     monkeypatch.setattr(D._invest_apply, "p_entity_max_units_from_source", boom)
-    values = [method("peaker", "invest_period"), ["unit", "peaker", "invest_max_period", M(20)]]
-    url, scen = make_db(tmp_path_factory, alt=f"c7_raise_{exc}", values=values, base_chain=DET,
-                        fixture_json=RECOURSE_JSON)
-    with pytest.raises(FlexToolConfigError if exc == "config" else RuntimeError,
-                       match="bad shape" if exc == "config" else "legacy path"):
+    url, scen = make_db(tmp_path_factory, alt="c7_raise", base_chain=CHAINS["det"][0], fixture_json=RECOURSE_JSON,
+                        values=[["unit", "peaker", "invest_method", b64("invest_period")],
+                                ["unit", "peaker", "invest_max_period", b64(20.0)]])
+    with pytest.raises(FlexToolConfigError, match="bad shape"):
         run(tmp_path_factory, url, scen)
-    assert calls
 
 
 # ---------------------------------------------------------------------------
@@ -317,16 +260,14 @@ def test_group_min_total_only_group_is_no_longer_silently_dropped(tmp_path_facto
                 ["group__unit", ["ga", "peaker"], None],
                 ["group__unit", ["gb", "peaker"], None]]
     values = [
-        method("peaker", "invest_period"),
-        ["unit", "peaker", "invest_max_period", M(100)],
-        method("ga", "invest_total", cls="group"),
+        ["unit", "peaker", "invest_method", b64("invest_period")],
+        ["unit", "peaker", "invest_max_period", b64(100.0)],
+        ["group", "ga", "invest_method", b64("invest_total")],
         ["group", "ga", "invest_max_total", b64(50.0)],
-        method("gb", "invest_total", cls="group"),
+        ["group", "gb", "invest_method", b64("invest_total")],
         ["group", "gb", "invest_min_total", b64(95.0)],
     ]
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    url, scen = make_db(tmp_path_factory, alt="group_min_total_only", values=values, base_chain=DET,
+    url, scen = make_db(tmp_path_factory, alt="group_min_total_only", values=values, base_chain=CHAINS["det"][0],
                         entities=entities, fixture_json=RECOURSE_JSON)
     with pytest.raises(FlexToolConfigError, match="gb"):
         run(tmp_path_factory, url, scen)
