@@ -216,6 +216,16 @@ def fixed_costs_in_service(par, v) -> tuple[pd.DataFrame, pd.DataFrame]:
     return invested, divested
 
 
+def _flows_by_commodity(flows: pd.DataFrame, ends: list[str], members: pd.MultiIndex) -> pd.DataFrame:
+    """The columns of *flows* (process, source, sink), their levels named *ends*, that *members* (commodity, node, or process,
+    commodity, node) holds: one column per flow and commodity, as a node may have several, with the level ``commodity``
+    last."""
+    columns = flows.columns.set_names(ends).join(members, how='inner')
+    out = flows[columns.droplevel('commodity')]
+    out.columns = columns
+    return out
+
+
 def _ladder_cost_by_process(cost_node_d: pd.DataFrame, taken: pd.DataFrame, flows: pd.DataFrame,
                             step_x_rp: pd.Series, share: pd.Series) -> pd.DataFrame:
     """The price-ladder cost of each process per (d, t) (CUR, as ``cost_commodity_process_dt``): each node's ladder
@@ -281,8 +291,9 @@ def compute_costs(par, s, v, r) -> None:
     # the LP's commodity_cost_* terms; a draw is MWh per start-up, its MW-average × step_duration (as a flow).
     flows = flows_by_direction(r, s)
     taken = flows_with_startup(r, flows)
-    flow_from_commodity_node = taken[taken.columns[taken.columns.get_level_values(level=1).isin(commodity_node.get_level_values(level=1))]]
-    flow_to_commodity_node = flows[flows.columns[flows.columns.get_level_values(level=2).isin(commodity_node.get_level_values(level=1))]]
+    # A node may have several commodities, each with its price: its flows pay them all.
+    flow_from_commodity_node = _flows_by_commodity(taken, ['process', 'node', 'sink'], commodity_node)
+    flow_to_commodity_node = _flows_by_commodity(flows, ['process', 'source', 'node'], commodity_node)
 
     # Per-step scaling factor: step_duration × timestep_weight.  Used by all
     # per-(d, t) cost terms below to match the objective in flextool.mod.
@@ -290,14 +301,10 @@ def compute_costs(par, s, v, r) -> None:
     # realized (d, t) has branch weight 1, so no branch weight is applied here or below.
     step_x_rp = par.step_duration.mul(par.timestep_weight, axis=0)
 
-    # One price per commodity, whatever the number of its nodes: the flows get the commodity of their node.
+    # One price per commodity, whatever the number of its nodes.
     commodity_price = par.commodity_price[commodity_node.get_level_values('commodity').unique()]
-    flow_from_commodity_node.columns.names = ['process', 'node', 'sink']
-    flow_from_commodity_node.columns = flow_from_commodity_node.columns.join(commodity_node)
     flow_from_commodity = flow_from_commodity_node.T.groupby('commodity').sum().T
     r.cost_commodity_dt = flow_from_commodity.mul(commodity_price).mul(step_x_rp, axis=0)
-    flow_to_commodity_node.columns.names = ['process', 'source', 'node']
-    flow_to_commodity_node.columns = flow_to_commodity_node.columns.join(commodity_node)
     flow_to_commodity = flow_to_commodity_node.T.groupby('commodity').sum().T
     r.sales_commodity_dt = flow_to_commodity.mul(commodity_price).mul(step_x_rp, axis=0)
 
@@ -361,10 +368,7 @@ def compute_costs(par, s, v, r) -> None:
     # --- CO2 emissions ---
     # Emissions of the energy taken from a CO2 node: the flows and the start-up input draws (co2_price_startup,
     # the start-up terms of the CO2 caps).
-    flow_outof_cols = taken.columns.copy()
-    flow_outof_cols.names = ['process', 'node', 'sink']
-    flow_outof_cols = s.process__commodity__node_co2.join(flow_outof_cols)
-    flow_outof_cols = flow_outof_cols[~flow_outof_cols.get_level_values('sink').isna()]
+    flow_outof_node = _flows_by_commodity(taken, ['process', 'node', 'sink'], s.process__commodity__node_co2)
 
     # Removal credit (#19, Q14; c18a gap): join against the DEDICATED
     # removal set (keyed by the CREDITING process's own sink arc), not
@@ -380,19 +384,7 @@ def compute_costs(par, s, v, r) -> None:
     # emitting process's column -- correct, since results.md's per-process
     # CO2 cost attributes a removal flow's credit to the process that
     # delivers it, not to whichever process happens to emit at that node.
-    flow_into_cols = flows.columns.copy()
-    flow_into_cols.names = ['process', 'source', 'node']
-    flow_into_cols = s.process__commodity__node_co2_removal.join(flow_into_cols)
-    flow_into_cols = flow_into_cols[~flow_into_cols.get_level_values('source').isna()]
-    flow_into_cols = flow_into_cols.reorder_levels(order=['process', 'commodity', 'source', 'node'])
-
-    flow_outof_node = taken[flow_outof_cols.droplevel('commodity')]
-    flow_outof_node.columns.names = ['process', 'node', 'sink']
-    flow_outof_node.columns = flow_outof_node.columns.join(flow_outof_cols)
-
-    flow_into_node = flows[flow_into_cols.droplevel('commodity')]
-    flow_into_node.columns.names = ['process', 'source', 'node']
-    flow_into_node.columns = flow_into_node.columns.join(flow_into_cols)
+    flow_into_node = _flows_by_commodity(flows, ['process', 'source', 'node'], s.process__commodity__node_co2_removal)
 
     flow_into_node_grouped = flow_into_node.T.groupby(level=[0, 2, 3]).sum().T
     flow_outof_node_grouped = flow_outof_node.T.groupby(level=[0, 1, 3]).sum().T
@@ -400,10 +392,8 @@ def compute_costs(par, s, v, r) -> None:
     # Within the floors of its flows the net flow is 0 (_solver_noise).
     floors = flows_by_direction(r, s, floor=True)
     taken_floor = flows_with_startup(r, floors, floor=True)
-    floor_outof = taken_floor[flow_outof_cols.droplevel('commodity')]
-    floor_outof.columns = flow_outof_node.columns
-    floor_into = floors[flow_into_cols.droplevel('commodity')]
-    floor_into.columns = flow_into_node.columns
+    floor_outof = _flows_by_commodity(taken_floor, ['process', 'node', 'sink'], s.process__commodity__node_co2)
+    floor_into = _flows_by_commodity(floors, ['process', 'source', 'node'], s.process__commodity__node_co2_removal)
     net_floor = (floor_outof.T.groupby(level=[0, 1, 3]).sum().T
                  .add(floor_into.T.groupby(level=[0, 2, 3]).sum().T, fill_value=0))
     net_flow = snap_within(flow_outof_node_grouped.sub(flow_into_node_grouped, fill_value=0), net_floor)
