@@ -387,10 +387,18 @@ where the connection has one, σ the slope and K·P the limit:
 * A storage with a limit on both its charge y and its discharge x (`storage_profiles_reserve_{up,down}`):
   `x − σy + R↑ ≤ K·P_x − σ·K·P_y` with an upper limit of x and a lower one of y, `x − σy − R↓ ≥ K·P_x − σ·K·P_y` the other
   way round.  With one limit only, the rows above count on all of the other flow.
-* A unit with an arc for each input and output (`_profiles._far_reserves`): the profile rows of its only energy input also
-  hold the reserve at its outputs, `x + Σ_o slope·conv_o/conv_in·R↑_o ≤ K·P`, those of its only output (with one input)
-  the reserve at the input.  Of a `piecewise_linear` unit the line that changes the profiled flow most counts
-  (`_reserve.with_unit_slope`).  Delayed units are left out.
+* An online connection has the lower rows again with `K = v_online` (`profile_flow_lower_limit_reserve_online_*`).
+* A unit whose input and output are one flow holds the reserve at the output in its profile rows, and the one at the input
+  there too or, when both change the flow the same way, in `profile_flow_*_limit_reserve`: a row per end, one excess.  (The
+  capacity, floor and ramp rows of such a unit still add the two up.)
+* A unit with an arc for each input and output (`unit_profiles_reserve_{more,less}`, `_profiles._unit_reserve_rows`): one row
+  per end and direction holds the weighted sum of the flows at the other end, `Σ c·x + slope·Σ k·R↑ ≤ Σ c·(K·P + e)`.  Upward it
+  exists only when every flow there has an upper limit; downward a flow without a lower limit counts as 0.  The inputs without
+  the reserve can change, the outputs without it cannot.  A lower limit with a fee also gets the rows without it: a fuel with a
+  cheap fee cannot give more than all of it.  Outputs with different coefficients share the capacity: a row for each λ among
+  the coefficients (LP duality, the EQ header).  A `piecewise_linear` unit has one row per line of its curve for the upward reserve at
+  its outputs, which is exact; the other conditions are not convex, so their rows count the steepest line (downward at the outputs)
+  or the flattest (at the inputs).  Delayed units are left out.  `links_without_headroom` (W-0113) reads the same flows.
 * A *fixed* profile is both limits at once, for units, connections and storages.  A fixed arc with a reserve
   in these rows is in the rows of both (`_profiles._row_arcs`) and in no `profile_flow_fixed` row; without a fee its
   reserve is 0.  A fee relaxes the rows by one excess for the flow and its reserve, so that a ladder counts them

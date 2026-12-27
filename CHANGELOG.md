@@ -148,9 +148,10 @@ changes in the results, see the first section below.
   - With `fee_above` or `fee_below` on the profile it can offer reserve and pays the fee for what it holds beyond the profile, as
     with *upper_limit* and *lower_limit*.  The reserve price includes the fee, and the fee tables show the reserve's part.
   - A storage with a fixed charge or discharge still offers reserve with its other flow.
-  - A profile on the only fuel input of a unit with several outputs now also limits the reserve at its outputs, with every
-    `profile_method`: a CHP plant could hold upward reserve for which it had no fuel.  The same holds between the two ends of
-    a `piecewise_linear` unit with one input and one output.
+  - **Profiles at one end of a unit now also limit the reserve at its other end**, with every `profile_method`.  This also changes
+    units with *upper_limit* and *lower_limit* profiles.  A CHP plant could hold upward reserve for which its *upper_limit* left no fuel, and a
+    plant with both its fuels or both its outputs fixed still held reserve.  Now all the flows at the other end count together: a fuel or an
+    output without a limit can still take the change, and with fees the reserve pays that of the flow that takes it.
   - To keep reserve on such a flow, use *upper_limit* or *lower_limit*.
 
 ### Fixes
@@ -226,7 +227,7 @@ changes in the results, see the first section below.
   In a market design, a flow that an earlier stage fixed beyond the limit is lowered to it, and a stochastic stage plans one flow
   for all its forecasts unless the profile asks for flow: a *fixed* one, a *lower_limit* above 0 or an *upper_limit* below 0.
 - **The reserve of a connection stays within its *upper_limit* or *lower_limit* profile at both nodes.**  Using the reserve could
-  break the limit before.  Models with a profile and a reserve on the same connection are affected; units are not.
+  break the limit before.  Models with a profile and a reserve on the same connection are affected (for units, see "Behaviour changes").
   - A one-way or lossless connection counted only its reserve at the second node.  A one-way line of 100 MW with an
     *upper_limit* of 0.5 that sends 40 MW could hold 60 MW of downward reserve at its first node; now 10.
   - A two-way connection (*regular*, *variable_cost_only*, *exclusive_mip*) did not count its downward reserve under an
@@ -239,6 +240,9 @@ changes in the results, see the first section below.
   (wrong since 4.8.0, where the curve has several lines).  The profile limits the unit's output, but its `fee_above` or
   `fee_below` stayed with the input.  So the profile stayed hard on a side that a fee should have made soft, and a curtailment
   cost was charged on the fuel.  With the profile at the output the fee was right.
+- **The reserve at both ends of a unit keeps to a profile on its own**, as one change of the unit serves both.  Before, a unit with one
+  input and one output and a profile added up the upward reserve at its output and the downward reserve at its input (or the other
+  way round): it could hold less than it was able to, and a fee was paid twice.  It can now hold more reserve under a profile.
 - **A storage keeps the profiles of its charge and discharge when it provides reserve** (wrong since 4.8.0, in these cases):
   - *round_trip_exclusive_mip* with a *lower_limit*: it counted on the other direction, which it cannot use in that step.  A
     storage of 100 MW that discharges at 100 and must discharge at least 30 could hold 100 MW of downward reserve; now 70.

@@ -282,6 +282,13 @@ def test_the_other_end_of_a_unit(tmp_path, parts, profile, node, need, held) -> 
 
 #: The CHP plant with the curve: 2 MW of fuel per MW of output up to 70 MW, 11 / 3 beyond: 250 for 100.
 CURVE_CHP = {**_chp(), PLANT: {**_plant(**CURVE)[PLANT]}}
+STEEP = (180 + 350 / 3) / (11 / 3)
+
+
+def _online_at_most(share: float) -> dict:
+    """Units online up to *share* of the capacity."""
+    return {"startup_method": "linear", "constraint_online_coeff": _over("constraint", {"cap": 1.0})}, {
+        ("constraint", "cap"): {"sense": "less_than", "constant": share}}
 
 
 @pytest.mark.parametrize("parts, profiles, need, held", [
@@ -291,20 +298,24 @@ CURVE_CHP = {**_chp(), PLANT: {**_plant(**CURVE)[PLANT]}}
     (_two_fuels(), [("upper_limit", 0.6, {}, "x"), ("upper_limit", 0.5, {}, "y")], {"up@w": 1000.0}, {"up@w": 55.0}),
     (_two_fuels(), [("fixed", 0.6, {}, "w")], {"down@x": 1000.0}, {"down@x": 120.0}),
     (_two_fuels(), [("fixed", 0.6, {}, "y")], {"down@x": 1000.0}, {"down@x": 140.0}),
+    ({**_two_fuels(**_online_at_most(0.8)[0]), **_online_at_most(0.8)[1]}, [("fixed", 0.6, {}, "y")], {"down@x": 1000.0}, {"down@x": 100.0}),
     ({**_chp(), ("unit__outputNode", ("plant", "h")): {"conversion_flow_coeff": 0.5}}, [("fixed", 0.4, {}, "w")], {"down@x": 1000.0},
      {"down@x": 60.0}),
     (CURVE_CHP, [("upper_limit", 1.2, {}, "x")], {"up@w": 1000.0}, {"up@w": 60.0}),
-    (CURVE_CHP, [("upper_limit", 1.8, {}, "x")], {"up@w": 1000.0}, {"up@w": (180 + 350 / 3) / (11 / 3)})],
+    (CURVE_CHP, [("upper_limit", 1.8, {}, "x")], {"up@w": 1000.0}, {"up@w": STEEP}),
+    ({**CURVE_CHP, PLANT: {**CURVE_CHP[PLANT], "startup_method": "linear"}}, [("upper_limit", 1.8, {}, "x")], {"up@w": 1000.0}, {"up@w": STEEP}),
+    (CURVE_CHP, [("fixed", 1.2, {}, "x")], {"up@w": 1000.0}, {"up@w": 0.0})],
     ids=["both_fuels", "both_outputs", "one_fuel_down", "both_fuels_at_most", "other_fuel_gives_way", "other_fuel_stays",
-         "output_of_another_weight", "flat_line", "steep_line"])
+         "other_fuel_stays_online", "output_of_another_weight", "flat_line", "steep_line", "steep_line_online", "fixed_fuel_of_a_curve"])
 def test_the_flows_at_the_other_end_together(tmp_path, parts, profiles, need, held) -> None:
     """What all flows at the other end can do together limits the reserve.  Both fuels fixed at 60 MW: 120 for 60 of output, nothing
     up or down (before: 40 and 60).  Both outputs fixed: the fuel stays at 140 (before: 140 up and 60 down).  One fuel fixed at 60, 100
     of output: only the other one can go, down to 30 of output (before: 100).  At most 60 and 50: 110 of fuel, 55 of output (before:
     100).  Output fixed at 60 on 120 of fuel y: x can take over all of it (before: 200).  Fuel y fixed at 60: x can take the rest of the 200 that the
-    plant burns at full output (before: 200).  Power fixed at 40, heat at half the fuel of power and at most the 60 MW left: fuel up to
+    plant burns at full output (before: 200), or of 160 with 80 MW online.  Power fixed at 40, heat at half the fuel of power and at most the 60 MW left: fuel up to
     2 · (40 + 30) = 140 from 80 (before: 120 more).  With the curve, idle and at most 120 or 180 MW of fuel: 60 MW on the first line,
-    80.9 on the second (before: 32.7 and 49.1, all of it at the steep line)."""
+    80.9 on the second (before: 32.7 and 49.1, all of it at the steep line).  Fuel fixed: the plant cannot make less, burn the same and offer
+    the rest as reserve."""
     run = _Run(tmp_path, _system(20.0), parts, _profiles(PLANT, *profiles), _reserve(PLANT, need))
     assert run.held == pytest.approx(held, abs=1e-5)
 
@@ -347,9 +358,8 @@ def test_the_reserve_at_both_ends_of_a_unit_needs_its_fuel_once(tmp_path) -> Non
 def test_the_opposite_flow_of_a_line_has_only_its_online_capacity(tmp_path) -> None:
     """Two-way line, 0.8, at least 30 MW each way and at most 60 MW online.  It sends 60 to w and 30 back: 75 leave x and 30 arrive.
     With 30 to w and 60 back x gets 60 − 37.5 = 22.5 net, 67.5 more (before: 100, on 100 MW coming back)."""
-    online = {LINE: {"startup_method": "linear", "constraint_online_coeff": _over("constraint", {"cap": 1.0})},
-              ("constraint", "cap"): {"sense": "less_than", "constant": 0.6}}
-    run = _Run(tmp_path, _system(100.0), _line("regular", efficiency=0.8), online,
+    online, limit = _online_at_most(0.6)
+    run = _Run(tmp_path, _system(100.0), _line("regular", efficiency=0.8), {LINE: online}, limit,
                _profiles(LINE, ("lower_limit", 0.3, {})), _reserve(LINE, {"up@x": 1000.0}))
     assert run.flow == pytest.approx({("x", "w"): 60.0, ("w", "x"): 30.0})
     assert run.held == pytest.approx({"up@x": 67.5})
@@ -521,12 +531,13 @@ def test_a_link_without_a_max_share_of_its_own_is_named_too(tmp_path) -> None:
     (_two_fuels(), [("fixed", 0.6, {}, "x"), ("fixed", 0.6, {}, "y")], ["up@w", "down@w"], ["up@w", "down@w"]),
     (_two_fuels(), [("fixed", 0.6, {}, "x")], ["up@w", "up@x"], ["up@x"]),
     (_chp(), [("fixed", 0.4, {}, "w"), ("fixed", 0.3, {}, "h")], ["up@x", "down@x"], ["up@x", "down@x"]),
+    (_two_fuels(), [("fixed", 0.6, {}, "w")], ["up@w", "down@x"], ["up@w"]),
     ({**_chp(), ("unit__outputNode", ("plant", "h")): {"conversion_flow_coeff": 0.0}}, [("fixed", 1.2, {}, "x")], ["up@h", "up@w"], ["up@w"]),
     ({**_two_fuels(startup_method="linear"), ("unit__inputNode", ("plant", "y")): {
         "startup_input_method": "startup_only", "startup_energy": 1.0}}, [("fixed", 0.6, {}, "x")], ["up@w", "down@w"], ["up@w", "down@w"]),
     (_plant(), [("fixed", 0.6, {"fee_above": _over("period", {"p1": INF})}, "w")], ["up@w"], ["up@w"]),
     (_plant(), [("fixed", 0.6, {"fee_above": _ladder((INF, INF))}, "w")], ["up@w"], ["up@w"])],
-    ids=["fuel", "both_fuels", "one_fuel", "both_outputs", "output_without_fuel", "start_up_fuel", "fee_inf", "ladder_inf"])
+    ids=["fuel", "both_fuels", "one_fuel", "both_outputs", "output_of_two_fuels", "output_without_fuel", "start_up_fuel", "fee_inf", "ladder_inf"])
 def test_the_links_that_are_named_hold_nothing_and_the_others_do(tmp_path, parts, profiles, products, named) -> None:
     """W-0113 names just the links that the model leaves at 0: at an output when all the fuel is fixed, at a fuel when all outputs are.
     An output with a ``conversion_flow_coeff`` of 0 needs no fuel; a fuel for the start-ups only gives no output; a fee of inf is none."""
