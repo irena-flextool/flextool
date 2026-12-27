@@ -28,7 +28,8 @@ import polars as pl
 import pytest
 
 from tests.db_utils import b64_map, scenario_chain
-from tests.engine._unit_db import b64, last_stochastic, make_db, run, utf8
+from tests.engine._lp_rows import assert_same_lp
+from tests.engine._unit_db import b64, last_stochastic, make_db, run, utf8, without_realization
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
@@ -403,27 +404,21 @@ def _values_roll(as_map: bool) -> list:
         ["unit", "coal_plant", "availability", v(0.8)],
         ["unit", "coal_plant", "efficiency", v(0.5)],
         ["unit", "hydro_plant", "efficiency", v(1.5)],
+        ["profile", "wind", "profile", v(0.35)],
+        ["solve", "1week_rolling", "rolling_duration", b64(72.0)],
     ]
 
 
 def test_rolling_period_maps_equal_scalars(tmp_path_factory) -> None:
+    """Three stochastic rolls (72 h, the first two look ahead with forecasts), every parameter a period map keyed by the
+    anchor period, the wind profile too: each roll has the LP of the scalars."""
     maps = _steps(tmp_path_factory, "c6_roll_maps", _values_roll(True), scenario=CHAIN_ROLL_SCENARIO)
     scalars = _steps(tmp_path_factory, "c6_roll_scalars", _values_roll(False), scenario=CHAIN_ROLL_SCENARIO)
-    assert len(maps) == len(scalars) > 1
+    assert list(maps) == list(scalars) and len(without_realization(maps)) == 3
     for (name, s_map), s_scalar in zip(maps.items(), scalars.values()):
         slope = _by_period(s_map.flex_data.p_slope, p="coal_plant")
         assert slope and all(v == {2.0} for v in slope.values()), (name, slope)
-        assert s_map.solution.obj == pytest.approx(s_scalar.solution.obj, rel=1e-9), name
-
-
-def test_rolling_profile_period_map_equals_scalar(tmp_path_factory) -> None:
-    def values(as_map: bool) -> list:
-        return [["profile", "wind", "profile", b64_map({ANCHOR: 0.35}) if as_map else b64(0.35)]]
-
-    maps = _steps(tmp_path_factory, "c8_roll_profile_map", values(True), scenario=CHAIN_ROLL_SCENARIO)
-    scalars = _steps(tmp_path_factory, "c8_roll_profile_scalar", values(False), scenario=CHAIN_ROLL_SCENARIO)
-    assert len(maps) == len(scalars) > 1
-    for (name, s_map), s_scalar in zip(maps.items(), scalars.values()):
+        assert_same_lp(s_map, s_scalar)
         assert s_map.solution.obj == pytest.approx(s_scalar.solution.obj, rel=1e-9), name
 
 
@@ -455,8 +450,14 @@ def _recourse_steps(tmp_path_factory, alt: str, expand_branches: bool) -> dict:
                                 fixture_json=RECOURSE_JSON, scenario="recourse")
 
 
-def test_recourse_invest_period_caps_reach_branches(tmp_path_factory) -> None:
-    maps = _recourse_steps(tmp_path_factory, "c6_rec_maps", False)
+@pytest.fixture(scope="module")
+def recourse_maps(tmp_path_factory) -> dict:
+    """The caps of the unit and of the group keyed by the anchor periods."""
+    return _recourse_steps(tmp_path_factory, "c6_rec_maps", False)
+
+
+def test_recourse_invest_period_caps_reach_branches(tmp_path_factory, recourse_maps) -> None:
+    maps = recourse_maps
     explicit = _recourse_steps(tmp_path_factory, "c6_rec_explicit", True)
     d = _last(maps).flex_data
     for anchor, branches in TWO_P_BRANCHES.items():
@@ -473,10 +474,10 @@ def test_recourse_invest_period_caps_reach_branches(tmp_path_factory) -> None:
 # cheap enough, that peaker wants to invest at its cap in every invest period.
 
 
-def test_recourse_group_invest_period_cap_binds_in_branches(tmp_path_factory) -> None:
+def test_recourse_group_invest_period_cap_binds_in_branches(recourse_maps) -> None:
     from tests.engine._unit_db import unitsize
 
-    step = _last(_recourse_steps(tmp_path_factory, "c67_group_cap", False))
+    step = _last(recourse_maps)
     us = unitsize(step, "peaker")
     rows = utf8(step.solution.value("v_invest_p")).filter(pl.col("p") == "peaker")
     assert rows.height > 0, "no v_invest_p rows for peaker"

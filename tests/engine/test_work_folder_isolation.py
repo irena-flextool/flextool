@@ -195,16 +195,18 @@ ROLLING_SEPARATE_DISPATCH = Path(__file__).resolve().parents[1] / "fixtures" / "
 
 
 def test_tests_sqlite_does_not_crash_rolling_separate_dispatch(tmp_path_factory: pytest.TempPathFactory) -> None:
-    """The Enum switch made this model crash (``SchemaError: join keys b: enum vs enum``); now it runs as fresh."""
+    """The Enum switch made this model crash (``SchemaError: join keys b: enum vs enum``); now it runs, and no roll has an
+    axis Enum (that the LP is then the one of a fresh folder: the test above)."""
 
     db_dir = tmp_path_factory.mktemp("rsd_db")
     url = new_db(db_dir / "rolling_separate_dispatch.sqlite", ROLLING_SEPARATE_DISPATCH)
     dirty = tmp_path_factory.mktemp("rsd_sqlite_work")
     shutil.copy(sqlite_path_from_url(url), dirty / "tests.sqlite")
-    fresh = tmp_path_factory.mktemp("rsd_fresh_work")
 
-    scenario = "rolling_separate_dispatch"
-    _assert_same_lp(_run_steps(url, scenario, dirty, warm=False), _run_steps(url, scenario, fresh, warm=False))
+    steps = _run_steps(url, "rolling_separate_dispatch", dirty, warm=False)
+    assert len(steps) > 1
+    for step in steps:
+        assert step.optimal and step.flex_data._axis_enums is None, step.solve_name
 
 
 def test_load_flextool_requires_provider_and_reader(tmp_path) -> None:
