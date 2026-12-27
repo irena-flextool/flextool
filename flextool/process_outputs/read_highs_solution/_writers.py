@@ -16,6 +16,7 @@ from flextool.lean_parquet import write_lean_parquet
 
 if TYPE_CHECKING:
     import highspy
+    from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
 
@@ -367,6 +368,7 @@ def write_v_self_discharge(
     solve_name: str,
     output_dir: Path | str,
     flex_data: "FlexData | None",
+    solution: "Solution | None" = None,
     realized_dispatch_csv: Path | str | None = None,
     realized_periods_csv: Path | str | None = None,
     provider: "object | None" = None,
@@ -383,9 +385,14 @@ def write_v_self_discharge(
     # of the same solve, the carry or the invested start state, which the realized union of the outputs cannot
     # rebuild).  Rows: the realized (d, t) of v_state; columns: the storage nodes with a self_discharge_loss.
 
+    ``solution``: the solve's Solution, for the storage capacity it built and retired, by the variables' LP names
+    (``v_invest_n``): the output adapter has put the investments of processes and storages under one name in ``h``
+    (``engine.output._writer._rename_invest_columns``).  A solve with such a decision stops with an error without it.
+
     None (no file) without FlexData or without such a node.
     """
     from flextool.engine.model import _self_discharge as sd
+    from flextool.engine.model.core._storage_windows_handoff import chosen as solved_decisions
 
     if flex_data is None or flex_data.p_state_self_discharge is None or flex_data.nodeState is None:
         return None
@@ -404,7 +411,8 @@ def write_v_self_discharge(
     rp_start = None
     if fd.nodeState_rp is not None and fd.nodeState_rp.height > 0:
         rp_start = _solution_frame(names, values, "v_state_rp_start", ("n", "d", "t"))
-    start = sd.fix_start_energy(fd, chosen := lambda var, dims: _solution_frame(names, values, var, dims))
+    chosen = solved_decisions(solution)
+    start = sd.fix_start_energy(fd, chosen)
     carry = None
     roll = at(sd.roll_first(fd))
     open_start = sd.open_start_nodes(fd)

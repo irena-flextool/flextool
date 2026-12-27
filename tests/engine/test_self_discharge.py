@@ -246,11 +246,9 @@ def test_block_cycle(tmp_path_factory):
     assert s[("p2020", "t0049")] == pytest.approx(a * s_a, rel=1e-7)
 
 
-def test_fix_start_with_investment(tmp_path_factory):
-    """forward_only, fix_start 0.5, a forced storage build (invest_min_total), loss 0.05: the first-step row carries
-    the invested start energy as the step's previous state, (1 − β)·0.5·su on v_invest_n, the existing start energy
-    (1 − β)·0.5·capacity in the bound (1 existing storage × unit_size_energy 100 = 100 MWh) and −(1 + α)·su on the first
-    state."""
+def _invest_run(tmp_path_factory):
+    """``(step, work folder)`` of forward_only, fix_start 0.5 and loss 0.05 with 100 MWh existing and a forced build
+    of storages of 100 MWh."""
     vals = [v for v in _values(0.05) if v[2] not in ("storage_state_start", "unit_size_energy")] + [
         ["storage", "battery", "storage_state_start", b64(0.5, "float")],
         ["storage", "battery", "invest_method", b64("invest_total", "str")],
@@ -261,8 +259,16 @@ def test_fix_start_with_investment(tmp_path_factory):
         # the lifetime_method default before data version 86
         ["storage", "battery", "lifetime_method", b64("reinvest_automatic", "str")],
         ["storage", "battery", "unit_size_energy", b64(100.0, "float")]]
-    step = _solve(tmp_path_factory, "sd_inv", vals, chain=CHAIN + ["battery_invest", "5weeks"])
-    fd = step.flex_data
+    steps, wf, _ = _run_wf(tmp_path_factory, "sd_inv", vals, chain=CHAIN + ["battery_invest", "5weeks"])
+    return steps[-1], wf
+
+
+def test_fix_start_with_investment(tmp_path_factory):
+    """forward_only, fix_start 0.5, a forced storage build (invest_min_total), loss 0.05: the first-step row carries
+    the invested start energy as the step's previous state, (1 − β)·0.5·su on v_invest_n, the existing start energy
+    (1 − β)·0.5·capacity in the bound (1 existing storage × unit_size_energy 100 = 100 MWh) and −(1 + α)·su on the first
+    state."""
+    fd = _invest_run(tmp_path_factory)[0].flex_data
     su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
     d0, t0 = utf8(fd.dt).sort("d", "t").row(0)
     a, b = (float(x[0]) for x in _self_discharge.alpha_beta(np.array([math.log1p(0.05)])))
@@ -464,6 +470,51 @@ def test_output_node_dt_column(tmp_path_factory):
     lp = sum(_reported(wf, step.solve_name).values())
     assert lp > 1.0
     assert reported == pytest.approx(lp, rel=1e-3)      # node__dt is rounded to 4 decimals
+
+
+def test_output_counts_the_built_storage(tmp_path_factory):
+    """The solve of test_fix_start_with_investment builds 8 storages of 100 MWh beside the 100 MWh there are, so the
+    first hour starts from 0.5 · 900 = 450 MWh and ends at S₁ = 325.835: with α = 0.0245934 and β = 0.0241967 it loses
+    8.0134 + 10.8885 = 18.902 MWh.  Before, the start of the built storages was missing: 8.0134 + β · 50 = 9.223."""
+    step, wf = _invest_run(tmp_path_factory)
+    first = ("p2020", "t0001")
+    built = utf8(step.solution.value("v_invest_n")).filter((pl.col("n") == "battery") & (pl.col("d") == "p2020"))
+    assert built["value"].to_list() == pytest.approx([8.0])
+    s1 = _states(step)[first]
+    assert s1 == pytest.approx(325.835, abs=5e-4)
+    reported = _reported(wf, step.solve_name)[first]
+    assert reported == pytest.approx(18.902, abs=5e-4)
+    a, b = _ab(1.0, 0.05)
+    assert reported == pytest.approx(a * s1 + b * 450.0, rel=1e-9)
+
+
+def test_output_without_the_built_capacity_is_an_error(tmp_path_factory):
+    """The writer that does not get the investments of the solve stops, instead of a loss without them."""
+    from flextool.engine.output._writer import highs_with_names
+    from flextool.process_outputs.read_highs_solution import write_v_self_discharge
+
+    step, _wf = _invest_run(tmp_path_factory)
+    with pytest.raises(RuntimeError, match="has no 'v_invest_n', but the solve decides it"):
+        write_v_self_discharge(highs_with_names(step.solution), solve_name=step.solve_name,
+                               output_dir=tmp_path_factory.mktemp("sd_inv_alone"), flex_data=step.flex_data)
+
+
+def test_output_leaves_out_the_retired_storage(tmp_path_factory):
+    """300 MWh existing, 200 of them retired in p2020, fix_start 0.5, no flow in the first hour: the storage starts from
+    0.5 · 100 = 50 MWh and loses 50 · (1 − 1/1.05) = 2.380952 MWh.  Before, it was counted from 0.5 · 300 = 150 MWh:
+    4.800624."""
+    changed = ("storage_state_start", "unit_size_energy", "number_of_existing_storages")
+    vals = [v for v in _values(0.05) if v[2] not in changed] + [
+        ["storage", "battery", "storage_state_start", b64(0.5, "float")],
+        ["storage", "battery", "unit_size_energy", b64(100.0, "float")],
+        ["storage", "battery", "number_of_existing_storages", b64(3.0, "float")],
+        ["storage", "battery", "invest_method", b64("retire_total", "str")],
+        ["storage", "battery", "retire_min_total", b64(200.0, "float")],
+        ["storage", "battery", "retire_max_total", b64(200.0, "float")]]
+    steps, wf, _ = _run_wf(tmp_path_factory, "sdo_retire", vals, chain=CHAIN + ["5weeks"])
+    retired = utf8(steps[-1].solution.value("v_divest_n")).filter((pl.col("n") == "battery") & (pl.col("d") == "p2020"))
+    assert retired["value"].to_list() == pytest.approx([2.0])
+    assert _reported(wf, steps[-1].solve_name)[("p2020", "t0001")] == pytest.approx(2.380952, abs=1e-6)
 
 
 def test_output_roll(tmp_path_factory):

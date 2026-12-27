@@ -67,7 +67,7 @@ def _checked_nodes(fd: "FlexData") -> dict[str, float]:
     if carried is not None and carry is not None:
         values = dict(keys_utf8(carry.frame.select("n", pl.col("value").cast(pl.Float64))).iter_rows())
         start.update({n: values[n] for n in _names(carried) if n in values})
-    fixed = fix_start_energy(fd, lambda _var, _dims: None)
+    fixed = fix_start_energy(fd, None)
     if fixed is not None:
         start.update({n: v for n, v in fixed.select("n", "value").iter_rows() if n not in start})
     return {n: v for n, v in start.items() if n in nodes}

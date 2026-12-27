@@ -226,6 +226,12 @@ changes in the results, see the first two sections below.
     that also has periods without representative periods.
   - Run such scenarios again, also the solves that use the investments or the storage levels of such a solve.  Other
     storages, and solves without representative periods, do not change.
+- **The reported self-discharge of a storage counts the capacity that the solve builds or retires.**  The optimisation was
+  right; the results showed too little loss after an investment and too much after a retirement.  Affected is one time
+  step of
+  - a storage with a `self_discharge_loss` that starts from `storage_state_start` (since 4.6.0): the first step of the
+    solve that decides the capacity, and
+  - one with a max holding time too (since 4.8.0): the first step of a period in which its capacity changes.
 - **A spatial Benders run stops when two regions buy a commodity with a limited tier in its price ladder.**  Before, this
   was refused only when they bought at the same node.  With a node of the commodity in each region, every region planned
   with the whole quantity, so the investments could be too cheap; only the final solve counted the quantity once.  The

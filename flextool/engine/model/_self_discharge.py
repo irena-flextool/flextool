@@ -621,7 +621,8 @@ def fix_start_energy(d, chosen) -> "pl.DataFrame | None":
     storage_state_start × the capacity in service (existing + invested − retired) in the step's period.
 
     ``chosen(var, dims)`` returns a solved variable as ``(*dims, value)`` with Utf8 keys (``v_invest_n`` with dims
-    ``("n", "d_invest")``, ``v_divest_n`` with ``("n", "d_divest")``; None or empty when the solve has none).
+    ``("n", "d_invest")``, ``v_divest_n`` with ``("n", "d_divest")``; None or empty when it does not find it).
+    ``chosen`` None: before the solve, the existing capacity only.
     None when no step starts from fix_start.
     """
     fix_first = fix_start_first(d)
@@ -630,6 +631,24 @@ def fix_start_energy(d, chosen) -> "pl.DataFrame | None":
     share = d.p_state_start.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").cast(pl.Float64))
     return capacity_energy(d, fix_first.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")), share, chosen,
                            per_period=False)
+
+
+def _decided(d, chosen, var: str, dims: tuple) -> "pl.DataFrame | None":
+    """The solved storage capacity decision ``var`` as ``(*dims, value)`` (``chosen``: :func:`fix_start_energy`).  None
+    when the model of ``d`` does not have it (the condition of its ``add_var``) and before the solve (no ``chosen``).
+    An error when it has it and ``chosen`` does not find it: that capacity would be left out without a word."""
+    from flextool.engine.model import _extend, _retire_built
+    in_model = {"v_invest_n": lambda: _has_rows(getattr(d, "nd_invest_set", None)),
+                "v_divest_n": lambda: _has_rows(getattr(d, "nd_divest_set", None)),
+                "v_divested_built_n": lambda: _retire_built.options(d, "n") is not None,
+                "v_extended_n": lambda: _extend.options(d, "n") is not None}
+    if chosen is None or not in_model[var]():
+        return None
+    picked = chosen(var, dims)
+    if picked is None or picked.height == 0:
+        raise RuntimeError(f"The solution read for the storage energy has no '{var}', but the solve decides it: the "
+                           "capacity in service, and what is stored and lost with it, would be wrong.")
+    return picked
 
 
 def capacity_energy(d, cells: pl.DataFrame, share: pl.DataFrame, chosen, *, per_period: bool,
@@ -649,8 +668,8 @@ def capacity_energy(d, cells: pl.DataFrame, share: pl.DataFrame, chosen, *, per_
                                          ("v_divest_n", frames.retired_n, "n", "d_divest", -1.0)):
         if frame is None or frame.height == 0:
             continue
-        picked = chosen(var, ("n", d_col))
-        if picked is None or picked.height == 0:
+        picked = _decided(d, chosen, var, ("n", d_col))
+        if picked is None:
             continue
         alive = frame.select(pl.col(ent).cast(pl.Utf8).alias("n"), pl.col(d_col).cast(pl.Utf8),
                              pl.col("d").cast(pl.Utf8).alias("d_cap"))
@@ -659,8 +678,8 @@ def capacity_energy(d, cells: pl.DataFrame, share: pl.DataFrame, chosen, *, per_
         built = pl.concat([built, part], how="vertical")
     # Model-built capacity retired so far and extended capacity in service (units in d, as start_energy_terms).
     for var, sign in (("v_divested_built_n", -1.0), ("v_extended_n", 1.0)):
-        picked = chosen(var, ("n", "d_cap"))
-        if picked is not None and picked.height > 0:
+        picked = _decided(d, chosen, var, ("n", "d_cap"))
+        if picked is not None:
             built = pl.concat([built, picked.select("n", "d_cap", built=pl.col("value") * sign)], how="vertical")
     built = built.group_by("n", "d_cap").agg(pl.col("built").sum())
     keys = ["n", "d_cap"] if per_period else ["n"]

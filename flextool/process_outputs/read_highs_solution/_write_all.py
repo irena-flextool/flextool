@@ -9,6 +9,7 @@ from typing import Collection, Mapping, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import highspy
+    from polar_high import Solution
 
     from flextool.engine.preprocess.flex_data import FlexData
 
@@ -52,6 +53,7 @@ def write_all_variables(
     col_value: "object | None" = None,
     noise_floors: "object | None" = None,
     realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
+    solution: "Solution | None" = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
@@ -68,6 +70,7 @@ def write_all_variables(
     ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`) for the derived results.
     ``realized_shares``: the solve's realized part of each ladder purchase (``_handoff_commodity.ladder_realized_shares``)
     for the ``realized_part`` specs; None writes them whole.
+    ``solution``: the solve's Solution, for a writer that needs a variable under its LP name (:func:`write_v_self_discharge`).
     """
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
@@ -144,6 +147,7 @@ def write_all_variables(
         ("v_self_discharge", lambda: write_v_self_discharge(
             h, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
+            solution=solution,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,

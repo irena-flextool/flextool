@@ -508,6 +508,37 @@ def test_h15_window_and_start_level_see_the_seam(tmp_path_factory) -> None:
     assert start.filter(pl.col("node") == "S|state")["value"].to_list() == pytest.approx([40.0])
 
 
+# H16: the reported self-discharge at a seam that a decision moves.  H11's storage with 0.5 in both periods, holding
+# times of 1 h, the price 30 throughout and a loss of 0.05 per hour (h = ln 1.05); in p2025 it builds 200 MWh beside 100,
+# or retires 200 of 300.  It charges the leak of its baseline in every hour (H6), so p2025's first hour starts and ends at
+# the new baseline b = 0.5 · 300 = 150, or 0.5 · 100 = 50, and loses h · b = 7.318525, or 2.439508 MWh.  Without the
+# decision the hour would start from the old baseline (50, or 150): 4.898853, or 4.859180.
+
+@pytest.mark.parametrize("existing, decision, baseline, loss", [
+    (1.0, dict(invest_method="invest_total", invest_min_total=200.0, invest_max_total=200.0, invest_cost_energy=0.01,
+               lifetime_technical=20.0), 150.0, 7.318525),
+    (3.0, dict(invest_method="retire_total", retire_min_total=200.0, retire_max_total=200.0), 50.0, 2.439508)],
+    ids=["built", "retired"])
+def test_h16_the_reported_loss_counts_the_decided_capacity(tmp_path_factory, existing, decision, baseline, loss) -> None:
+    from flextool.lean_parquet import read_lean_parquet
+
+    entities, values = _storage(
+        unit_size_energy=100.0, unit_size_flow=30.0, storage_state_reference_value=0.5, storage_max_advance_time=1.0,
+        storage_max_delay_time=1.0, self_discharge_loss=0.05, number_of_existing_storages=existing,
+        tie_energy_power_ratio_method="tie_by_unit_size", **COST, **decision)
+    model = _model(12, {"gen": (200, 30.0)})
+    steps, wf, _scenario = _RUNS.get(
+        tmp_path_factory, alt="twb_h16", entities=model[0] + entities, base_chain=["init"], results=True,
+        values=model[1] + values + TWO_PERIODS + [["solve", "y2020_2day_dispatch", "invest_periods",
+                                                   b64({"value_type": "str", "index_name": "period",
+                                                        "data": ["p2025"]}, "array")]])
+    step = list(steps.values())[-1]
+    assert _two(step) == {"p2020": pytest.approx([50.0 * existing] * 12, abs=1e-6),
+                          "p2025": pytest.approx([baseline] * 12, abs=1e-6)}
+    reported = read_lean_parquet(wf / "output_raw" / f"v_self_discharge__{step.solve_name}.parquet")["S|state"]
+    assert reported[(step.solve_name, "p2025", "t0001")] == pytest.approx(loss, abs=1e-6)
+
+
 def test_time_varying_baseline_is_an_error(tmp_path_factory) -> None:
     params = dict(unit_size_energy=100.0, unit_size_flow=30.0, storage_max_delay_time=2.0,
                   storage_state_reference_value=_tmap([0.5] * 6 + [0.6] * 6))
