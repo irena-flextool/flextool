@@ -548,6 +548,9 @@ changes in the results, see the first two sections below.
 - An empty map in a commodity price ladder counts as not given.  A `price_method` whose ladder is an empty map stops the
   run and names the commodity; before, the commodity could not be bought, without a word.  An empty map for a period, a
   tier or a quantity gives nothing there; before, the run stopped with a message about map levels.
+- The list of a run's raw result files, `output_raw/manifest.json`, describes seven tables of investment duals as they
+  are: `v_dual_invest_unit`, `_connection` and `_node` have the level `entity`, and the four duals of the limits over the
+  whole horizon (`v_dual_maxInvest_total`, …) have no period.  The tables themselves do not change.
 
 ### Improvements
 - **The FlexTool window says when a run of a database would stop** because its defaults are not FlexTool's: a message in the

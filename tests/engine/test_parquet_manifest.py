@@ -7,9 +7,8 @@ Asserts:
   documented schema.
 * Every entry's ``key`` matches a REGISTRY entry.
 * Every present file the manifest references actually exists on disk.
-* Spot-checked entries' ``columns`` list matches the underlying parquet
-  schema (after stripping the index columns the lean-parquet writer
-  unrolls into the column list).
+* Every raw entry's ``indices`` and ``columns`` are the row and column levels
+  of the file on disk.
 
 The bundle root used here is the ``work_base`` test fixture, which
 ships pre-populated ``output_raw/v_*.parquet`` files from a prior
@@ -29,14 +28,11 @@ import json
 import shutil
 from pathlib import Path
 
-import polars as pl
-import pytest
-
 from flextool.engine.output._parquet_bundle import (
     REGISTRY,
-    ParquetSpec,
     write_manifest,
 )
+from flextool.lean_parquet import lean_parquet_layout
 
 
 # ---------------------------------------------------------------------------
@@ -162,68 +158,18 @@ def test_manifest_idempotent(
     )
 
 
-# ---------------------------------------------------------------------------
-# Spot-check: pick a couple of present raw entries and prove their
-# REGISTRY ``columns`` list matches the parquet schema.
-# ---------------------------------------------------------------------------
-
-
-def _present_keys_in_category(manifest: dict, category: str) -> list[str]:
-    return [e["key"] for e in manifest["files"]
-            if e["exists"] and e["category"] == category]
-
-
-@pytest.mark.parametrize("registry_key", ["v_obj", "v_invest", "v_state"])
-def test_registry_columns_match_parquet_schema(
-    tmp_path: Path, registry_key: str, scenario_workdir,
-) -> None:
-    """For per-solve raw variables, the parquet's column set should be
-    a SUPERSET of the REGISTRY ``columns`` declaration when the column
-    layout doesn't carry ``solve``/``period``/``time`` index columns
-    in the value-axis.
-
-    The lean-parquet writer stores the row-index columns under
-    ``__index_level_<n>__`` synthetic names, so we compare REGISTRY
-    columns against the parquet's COLUMN names (the wide-format value
-    columns) — those must intersect non-trivially.  A stricter check
-    would require parsing the ``flextool`` metadata blob on the
-    parquet file; we keep it loose to avoid coupling the test to that
-    implementation detail.
-    """
+def test_manifest_declares_the_levels_of_every_raw_file(tmp_path: Path, scenario_workdir) -> None:
+    """``indices`` are the names of the row levels in the file and ``columns`` those of its column levels, for every
+    file of ``output_raw`` the manifest lists.  A file whose columns have no level name has its columns declared by
+    their own names: ``v_obj`` holds the one column ``objective``."""
     work = _copy_fixture(tmp_path, scenario_workdir)
-    manifest = _manifest_for(work)
+    files = [e for e in _manifest_for(work)["files"] if e["exists"] and e["category"] == "raw"]
+    assert {"v_obj", "v_flow", "v_state", "v_dual_invest_unit", "v_dual_maxInvest_total"} <= {e["key"] for e in files}
 
-    present = _present_keys_in_category(manifest, "raw")
-    assert registry_key in present
-
-    # Find the parquet path for this key.
-    entry = next(e for e in manifest["files"]
-                 if e["key"] == registry_key and e["exists"])
-    parquet_path = work / entry["path"]
-
-    spec: ParquetSpec = REGISTRY[registry_key]
-    assert spec.columns
-
-    schema_cols = set(pl.scan_parquet(parquet_path).collect_schema().names())
-
-    # ``v_obj`` carries the value column ``objective`` which IS in the
-    # column-axis (single-column wide).  The lean-parquet writer
-    # serializes the row-index columns + the value columns side-by-side,
-    # so the spec's columns should at least intersect the parquet's
-    # column names.  A strict superset-check would over-fit to the
-    # writer's column-naming convention; we just assert the intersection
-    # is non-empty when ``spec.columns`` is non-empty.
-    spec_cols = set(spec.columns)
-
-    # The intersection represents either:
-    #   * declared value columns that the writer kept (e.g. objective,
-    #     entity, node), OR
-    #   * declared index columns that the writer serialized verbatim
-    #     (e.g. solve / period / time when stored as physical columns).
-    # We tolerate either path by checking against both axes.
-    overlap = (spec_cols & schema_cols) | (set(spec.indices) & schema_cols)
-    assert overlap, (
-        f"spec {registry_key!r} columns {spec_cols} (or indices "
-        f"{spec.indices}) must intersect parquet schema {schema_cols}; "
-        f"intersection empty — REGISTRY entry may be stale."
-    )
+    declared = {e["path"]: (e["indices"], e["columns"]) for e in files}
+    assert declared["output_raw/v_obj__y2020_2day_dispatch.parquet"] == (["solve"], ["objective"])
+    stored = {}
+    for path in declared:
+        layout = lean_parquet_layout(work / path)
+        stored[path] = (list(layout.idx), list(layout.physical if layout.col == ("column",) else layout.col))
+    assert declared == stored
